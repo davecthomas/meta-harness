@@ -44,6 +44,27 @@ test("a link to a need opens its goal's page at the need", () => {
   expect(needLink("g-1", "raise_budget")).toBe("/goals/g-1?need=raise_budget");
 });
 
+test("a link to a need with a key names that need, so two needs with one action open at their own cards", () => {
+  expect(needLink("g-1", "edit_issue", "edit_issue:github:o/r#2")).toBe("/goals/g-1?need=edit_issue&key=edit_issue%3Agithub%3Ao%2Fr%232");
+  expect(needLink("g-1", "edit_issue", null)).toBe("/goals/g-1?need=edit_issue");
+  expect(needLink("g-1", "edit_issue", "")).toBe("/goals/g-1?need=edit_issue");
+});
+
+test("a need's button sends its key with its action, on the goal's page and away from it", () => {
+  const heard: unknown[] = [];
+  const hear = (event: Event) => heard.push((event as CustomEvent).detail);
+  window.addEventListener("mh:open-need", hear);
+  show({ what: "", ref: "", action: "no_repo_found", key: "no_repo_found:g-1" }, "g-1");
+  fireEvent.click(screen.getByRole("button", { name: "Choose the repos" }));
+  window.removeEventListener("mh:open-need", hear);
+  expect(heard).toEqual([{ goalId: "g-1", action: "no_repo_found", key: "no_repo_found:g-1" }]);
+  cleanup();
+
+  show({ what: "", ref: "", action: "no_repo_found", key: "no_repo_found:g-1" }, "g-1", true);
+  fireEvent.click(screen.getByRole("button", { name: "Choose the repos" }));
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?need=no_repo_found&key=no_repo_found%3Ag-1");
+});
+
 test("Raise the budget on the goal's page opens the need's tab there", () => {
   const heard: unknown[] = [];
   const hear = (event: Event) => heard.push((event as CustomEvent).detail);
@@ -123,6 +144,48 @@ test("a missing GitHub permission has a button that opens GitHub's approval page
   vi.unstubAllGlobals();
 });
 
+const WORKFLOW = "Muxxy needs one more GitHub permission: to change workflow files";
+const held = (n: number) => Array.from({ length: n }, (_, i) => `github:o/r#${i + 1}`);
+
+test("the GitHub permission need links each issue it holds beside its button", () => {
+  show({ what: WORKFLOW, ref: "", action: "grant_github", scope: "workflow", issues: held(2) }, "g-1", true);
+  const waiting = screen.getByTestId("grant-issues");
+  expect(within(waiting).getByRole("link", { name: "o/r#1" }).getAttribute("href")).toBe("https://github.com/o/r/issues/1");
+  expect(within(waiting).getByRole("link", { name: "o/r#2" }).getAttribute("href")).toBe("https://github.com/o/r/issues/2");
+  expect(screen.getByRole("button", { name: "Give the permission" })).toBeTruthy();
+});
+
+test("past five issues the GitHub permission need shows their count, with the list one click away", () => {
+  show({ what: WORKFLOW, ref: "", action: "grant_github", scope: "workflow", issues: held(7) }, "g-1", true);
+  const waiting = screen.getByTestId("grant-issues");
+  const fold = waiting.querySelector("details")!;
+  expect(fold.open).toBe(false);
+  expect(within(fold).getByText("Waiting: 7 issues")).toBeTruthy();
+  // Every issue is in the fold, and none is drawn outside it.
+  expect(within(fold).getAllByRole("link").map((a) => a.textContent)).toEqual(held(7).map((r) => r.replace("github:", "")));
+  expect(within(waiting).getAllByRole("link").length).toBe(7);
+  fireEvent.click(within(fold).getByText("Waiting: 7 issues"));
+  expect(fold.open).toBe(true);
+});
+
+test("a GitHub permission need that holds no issue draws only its button", () => {
+  show({ what: "Muxxy needs one more GitHub permission: to read your organization", ref: "", action: "grant_github", scope: "read:org", issues: [] }, "g-1", true);
+  expect(screen.getByRole("button", { name: "Give the permission" })).toBeTruthy();
+  expect(screen.queryByTestId("grant-issues")).toBeNull();
+});
+
+test("on one of its own issues the GitHub permission need lists none of them", () => {
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <NeedButton need={{ what: WORKFLOW, ref: "", action: "grant_github", scope: "workflow", issues: held(2) }} planning={false} goalId="g-1" label={null} onDone={() => undefined} onIssue />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(screen.getByRole("button", { name: "Give the permission" })).toBeTruthy();
+  expect(screen.queryByTestId("grant-issues")).toBeNull();
+});
+
 test("Start now starts a waiting goal, then reads the needs again", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -138,6 +201,16 @@ test("Start now starts a waiting goal, then reads the needs again", async () => 
   await waitFor(() => expect(asked).toContain("POST /v1/goals/g-1/resume"));
   await waitFor(() => expect(asked.lastIndexOf("GET /v1/needs")).toBeGreaterThan(asked.indexOf("POST /v1/goals/g-1/resume")));
   vi.unstubAllGlobals();
+});
+
+test("a waiting goal whose start would find nothing to plan opens the goal that stopped, on its page and away", () => {
+  for (const away of [false, true]) {
+    show({ what: "It waits to take issues that g-2 holds, and g-2 is paused.", ref: "", action: "awaited_stopped", awaited_id: "g-2" }, "g-1", away);
+    expect(screen.queryByRole("button", { name: "Start now" })).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "Open the goal it waits for" }));
+    expect(screen.getByTestId("where").textContent).toBe("/goals/g-2");
+    cleanup();
+  }
 });
 
 test("Retry says it is retrying from the press until the needs have been read again", async () => {

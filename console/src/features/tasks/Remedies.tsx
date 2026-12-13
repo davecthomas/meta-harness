@@ -2,11 +2,13 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Group, Text } from "@mantine/core";
 import { IconArrowBackUp } from "@tabler/icons-react";
-import { api, issueUrl, trackerTitle, type Diagnosis, type Task } from "../../api";
+import { issueUrl, trackerTitle, type Diagnosis, type Task } from "../../api";
+import { described } from "../../commands";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ActionButton } from "../../components/ActionButton";
 import { PartlyDone, type Run } from "../../action";
 import { usd } from "../../money";
+import { TASK } from "./taskCommands";
 
 // The actions a diagnosis offers where its message covers tasks that failed the same way: Retry for all of
 // them, and links to the task, the issue and Configuration. Which apply is the server's (the diagnosis's
@@ -63,7 +65,7 @@ async function retryEach(run: Run, plan: Retry[], onChanged?: () => void): Promi
   let retried = 0;
   try {
     for (const p of plan) {
-      await run(api.retryTask(p.id, p.limit));
+      await run(described(TASK.retry, { task: p.id, amount: p.limit }));
       retried += 1;
     }
   } catch (err) {
@@ -124,7 +126,7 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, o
   };
 
   const one = plan[0]?.limit;
-  const label = tasks.length > 1 ? `Retry all ${tasks.length}` : more ? (one === undefined ? "Retry with double the limit" : `Retry with $${one.toFixed(2)}`) : "Retry";
+  const label = tasks.length > 1 ? `Retry all ${tasks.length}` : more ? (one === undefined ? "Retry with double the limit" : `Retry with ${usd(one)}`) : "Retry";
   const raisesManyLimits = more && tasks.length > 1;
   const total = raisesManyLimits ? plan.reduce((sum, p) => sum + (p.limit ?? 0), 0) : 0;
   const config = CONFIG_TAB[diagnosis.kind] ?? ["ai_models", "AI models"];

@@ -112,6 +112,24 @@ def test_a_plan_with_a_gap_the_planner_can_fix_gets_a_drafted_fix_to_accept(worl
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR, json={"track": True}).status_code == 200
 
 
+def test_a_fixs_words_go_through_the_writing_pass_as_a_planning_runs_do(world, waiting, monkeypatch):
+    """Accepted, a fix is the plan: its tasks are filed and a split's reason goes to the issue's tracker as Muxxy's
+    own text. A fix once skipped the pass that a planning run's words have."""
+    from .test_planning import _robust_dropped
+
+    client, events, tasks = world
+    goal, plan = _planned(client, events, tasks)
+    task = _start(goal, plan, tasks, events, Assessor())
+    _robust_dropped(monkeypatch)
+    _end(events, tasks, task, [draft("api", ("store",), title="Build the robust api")], [OPEN])
+
+    assert asyncio.run(suggestions.collect(goal, tasks, events))["status"] == "open"
+    accepted = client.post(f"/v1/goals/{goal['id']}/suggestion/accept", headers=OPERATOR)
+
+    assert accepted.status_code == 200, accepted.text
+    assert [d["title"] for d in accepted.json()["plan"]["drafts"]] == ["Build store", "Build the api"]
+
+
 def test_a_fix_keeps_the_answers_it_offers_for_a_gap_and_the_plan_made_from_it_has_them(world, waiting):
     client, events, tasks = world
     goal, plan = _planned(client, events, tasks)

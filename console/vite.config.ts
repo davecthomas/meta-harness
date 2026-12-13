@@ -2,16 +2,21 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
 // `npm run dev` serves the app with hot reload and sends /v1 to the local edge (`make serve`),
-// which adds the operator's identity and routes each path to its owning service.
+// which adds the operator's identity and routes each path to its owning service. A socket under /v1 goes the
+// same way (ws): a spoken conversation is one (src/features/speech).
 export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    proxy: { "/v1": { target: "http://127.0.0.1:8300", changeOrigin: false } },
+    proxy: { "/v1": { target: "http://127.0.0.1:8300", changeOrigin: false, ws: true } },
   },
   build: {
     outDir: "dist",
     sourcemap: true,
+    // A small file is written into the script that uses it, as a data: address. The file a browser runs apart
+    // from the page (*.worklet.js) is always shipped as a file: the page's content policy takes a script only
+    // from the console's own address.
+    assetsInlineLimit: (file) => (file.endsWith(".worklet.js") ? false : undefined),
     // React and Mantine change less often than the app, so browsers keep them cached across deploys.
     rollupOptions: {
       output: {

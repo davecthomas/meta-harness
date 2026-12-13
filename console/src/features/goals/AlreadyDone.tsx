@@ -6,9 +6,11 @@ import { IconChevronDown, IconChevronRight, IconCircleCheck } from "@tabler/icon
 import { api, type IssueProgress } from "../../api";
 import type { GoalPlan } from "./api";
 import { useData } from "../../data";
+import { reasonShown } from "./planReasons";
 
+// A gap the planner wrote about work the repository already has starts with this. The planner keeps it as written
+// through the writing pass (planning.plain_plan); a decision on an issue says the same with its kind.
 const PLANNED = /^already done:\s*/i;
-const SAME = /^same work as\b/i;
 
 // One piece of work the goal asked for and did not build, with where it already is.
 export interface DoneAlready {
@@ -29,9 +31,10 @@ export function found(plan: GoalPlan["plan"] | null | undefined, issues: IssuePr
   const titles = new Map((plan?.issues ?? []).map((i) => [i.ref, i.title]));
   const out: DoneAlready[] = [];
   for (const item of plan?.items ?? []) {
-    const reason = (item.reason ?? "").trim();
-    if (item.decision !== "leave_out" || !(PLANNED.test(reason) || SAME.test(reason))) continue;
-    out.push({ key: `item:${item.ref}`, by: "plan", ref: item.ref, taskId: "", title: titles.get(item.ref) ?? "", where: reason.replace(PLANNED, "") });
+    if (item.decision !== "leave_out" || !(item.kind === "already_done" || item.kind === "same_work")) continue;
+    // Where the work is: what the plan found in the repository, or the issue that asks for the same change.
+    const where = item.kind === "same_work" ? reasonShown(item) : (item.reason ?? "").trim();
+    out.push({ key: `item:${item.ref}`, by: "plan", ref: item.ref, taskId: "", title: titles.get(item.ref) ?? "", where });
   }
   (plan?.gaps ?? []).forEach((gap, n) => {
     if (PLANNED.test(gap.trim())) out.push({ key: `gap:${n}`, by: "plan", ref: "", taskId: "", title: "", where: gap.trim().replace(PLANNED, "") });

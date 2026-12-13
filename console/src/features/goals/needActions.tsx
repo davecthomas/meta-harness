@@ -1,21 +1,28 @@
 import { OpenHealthButton } from "../admin/OpenHealthButton";
-import { useState, type ReactNode } from "react";
-import { Button, Group, List, Stack, Text } from "@mantine/core";
+import { Fragment, useState, type ReactNode } from "react";
+import { Box, Button, Group, List, Stack, Text } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
 import { IconCheck, IconEyeOff, IconGitMerge, IconPlayerPlay, IconRefresh } from "@tabler/icons-react";
-import { api, type IssueProgress, type Task } from "../../api";
+import { api, type IssueProgress } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText } from "../../components/ReadFailed";
+import { Details } from "../../components/Said";
+import { IssueLink } from "../../components/ui";
+import { HEALTH } from "../admin/healthCommands";
 import { startConnect } from "../github/GitHubConnect";
 import { tasksApi } from "../tasks/api";
 import { retryLimit } from "../tasks/Remedies";
+import { TASK } from "../tasks/taskCommands";
 import { issueUrl } from "../trackers/refs";
 import { reviewLink } from "../tasks/reviewing";
 import { ChooseIssues } from "./NotReady";
 import { HeldActions, heldButtons } from "./sizing";
+import { NEED_KEY_PARAM, NEED_PARAM, needLink } from "./needLink";
 import { ActionButton } from "../../components/ActionButton";
-import { type Send } from "../../client";
-import type { Run } from "../../action";
+import { CommandButton } from "../../components/CommandButton";
+import { buttonLabel, described } from "../../commands";
+import { GOAL } from "./goalCommands";
+import { PLAN } from "./planCommands";
 import { useData } from "../../data";
 
 // The buttons for a need about a task or an issue, from the action the need carries (planner/actions.py decides
@@ -24,11 +31,34 @@ import { useData } from "../../data";
 // planner serves for it (sizing.tsx heldButtons) beside its task's. No status is read here.
 
 const findings = (taskId: string) => `/tasks/${taskId}?tab=reviews`;
+// What Update the plan asks first (planCommands.ts).
+const ACCEPT_FIX = PLAN.accept_fix.asks;
+
+// More than five of anything is a count, with the list one click away (First principles 10).
+const SHOWN = 5;
 
 // A GitHub connection missing a permission Muxxy asks for: the button opens GitHub's approval page the way Connect
 // GitHub does (startConnect), so the person comes back to where they were, and a form they were filling in stays.
-export function GrantGitHub() {
-  return <ActionButton size="xs" color="teal" doing="Opening GitHub…" leftSection={<IconCheck size={14} />} run={startConnect}>Give the permission</ActionButton>;
+// issues: the refs of the issues held until the person gives it (actions.for_scopes). Each is a link beside the
+// button, so the person sees which work waits on it. None for a scope that holds no issue.
+export function GrantGitHub({ issues = [] }: { issues?: string[] }) {
+  const button = <ActionButton size="xs" color="teal" doing="Opening GitHub…" leftSection={<IconCheck size={14} />} run={startConnect}>Give the permission</ActionButton>;
+  if (!issues.length) return button;
+  const links = issues.map((ref, i) => (
+    <Fragment key={ref}>
+      {i > 0 && ", "}
+      <IssueLink issueRef={ref} size="xs" />
+    </Fragment>
+  ));
+  // Aligned on the text's baseline, so the button stays put when the list opens under its count.
+  return (
+    <Group gap="xs" wrap="wrap" align="baseline">
+      {button}
+      <Box data-testid="grant-issues">
+        {issues.length > SHOWN ? <Details label={`Waiting: ${issues.length} issues`}>{links}</Details> : <Text size="xs" c="dimmed">Waiting: {links}</Text>}
+      </Box>
+    </Group>
+  );
 }
 
 export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; action: NeedAction | ""; onDone: () => void }) {
@@ -36,29 +66,14 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
   // keeps the limit the server holds (retryLimit). Which buttons show is the need's action.
   const task = useData(tasksApi.task(taskId)).data;
   const open = <Button size="xs" variant="default" component={Link} to={`/tasks/${taskId}`}>Open the task</Button>;
-  // The answer is the task's new row, shown at once in every list. The need is settled: the button stays busy
-  // until every page that lists the needs has read them again (the send's changes), so the press is answered
-  // until the need is gone.
-  const settle = (described: () => Send<Task>) => async (run: Run) => {
-    await run(described());
-    onDone();
-  };
+  // The task's commands (taskCommands.ts). The answer is the task's new row, shown at once in every list. The need
+  // is settled: the button stays busy until every page that lists the needs has read them again (the send's
+  // changes), so the press is answered until the need is gone.
   const merge = (label: string) => (
-    <ConfirmButton
-      size="xs"
-      color="teal"
-      label={label}
-      title="Merge this pull request?"
-      says="The pull request merges once its checks pass. You cannot undo a merge to main from here."
-      confirm="Merge"
-      leftSection={<IconGitMerge size={14} />}
-      onConfirm={settle(() => tasksApi.mergeTask(taskId))}
-    />
+    <CommandButton command={TASK.merge} given={{ task: taskId }} label={label} size="xs" color="teal" leftSection={<IconGitMerge size={14} />} onDone={onDone} />
   );
   const retry = (label: string) => (
-    <ActionButton size="xs" variant="default" doing="Retrying…" leftSection={<IconRefresh size={14} />} run={settle(() => tasksApi.retryTask(taskId, retryLimit(task, false)))}>
-      {label}
-    </ActionButton>
+    <CommandButton command={TASK.retry} given={{ task: taskId, amount: retryLimit(task, false) }} label={label} size="xs" variant="default" doing="Retrying…" leftSection={<IconRefresh size={14} />} onDone={onDone} />
   );
   let buttons;
   switch (action) {
@@ -89,41 +104,15 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
 
 // Starts the work of a goal that only planned: the same move as the goal page's Build this plan. A refusal says why
 // beside the button. The button stays busy until every page showing the goal and the needs has read them again.
-function BuildPlan({ goalId, onDone, label = "Build this plan" }: { goalId: string; onDone: () => void; label?: string }) {
-  return (
-    <ActionButton
-      size="xs"
-      color="teal"
-      doing="Starting…"
-      leftSection={<IconPlayerPlay size={14} />}
-      run={async (run) => {
-        await run(api.goalAction(goalId, "resume"));
-        onDone();
-      }}
-    >
-      {label}
-    </ActionButton>
-  );
+function BuildPlan({ goalId, onDone, command = GOAL.build, label }: { goalId: string; onDone: () => void; command?: typeof GOAL.build; label?: string }) {
+  return <CommandButton command={command} given={{ goal: goalId }} label={label} size="xs" color="teal" doing="Starting…" leftSection={<IconPlayerPlay size={14} />} onDone={onDone} />;
 }
 
 // Stops a watching goal's watch: it takes in no new issue, and ends once the issues it holds are done. A refusal
 // says why beside the button. The send names what it changes (the goal, the needs), so the button stays busy until
 // every page showing them has read them again.
 export function StopWatching({ goalId, onDone }: { goalId: string; onDone: () => void }) {
-  return (
-    <ActionButton
-      size="xs"
-      variant="default"
-      doing="Stopping…"
-      leftSection={<IconEyeOff size={14} />}
-      run={async (run) => {
-        await run(api.setWatch(goalId, false));
-        onDone();
-      }}
-    >
-      Stop watching
-    </ActionButton>
-  );
+  return <CommandButton command={GOAL.stop_watching} given={{ goal: goalId }} size="xs" variant="default" doing="Stopping…" leftSection={<IconEyeOff size={14} />} onDone={onDone} />;
 }
 
 // Files a System health problem as an issue. A refusal says why beside the button, and the Health page is a link
@@ -138,7 +127,7 @@ function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () 
         doing="Filing…"
         run={async (run) => {
           try {
-            await run(api.fileProblem(signature));
+            await run(described(HEALTH.file_issue, { problem: signature }));
             setError(null);
             onDone();
           } catch (err) {
@@ -170,7 +159,7 @@ function StartHealthGoal({ signature, label, onDone }: { signature: string; labe
         doing="Starting…"
         run={async (run) => {
           try {
-            await run(api.fixProblem(signature));
+            await run(described(HEALTH.fix, { problem: signature }));
             setError(null);
             onDone();
           } catch (err) {
@@ -222,8 +211,11 @@ export type NeedAction =
   // A watching goal its month's budget stopped (planner/actions.py WATCH_BUDGET), and a goal whose open issues
   // nothing moves (STUCK), whose button shows the goal's issues.
   | "raise_or_stop_watching" | "stuck_goal"
+  // A waiting goal whose start would find nothing to plan, while a goal it waits for has stopped (AWAITED): its
+  // button opens that goal.
+  | "awaited_stopped"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
-  | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step";
+  | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step" | "choose_repo";
 // The needs that ask to raise a goal's budget: a goal its budget stopped, and a watching goal its month's budget
 // stopped, which may stop watching instead. They belong to the goal's Spend tab, a row about one is keyed by its
 // goal, and the Overview offers the raise on the row itself.
@@ -237,7 +229,10 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // search: for fix_problem and check_events, the words the Logs page looks for to show the problem.
 // scope, issues: for grant_github, the GitHub permission asked for and the refs of the issues held until it is given.
 // signature: for file_health_issue and start_health_goal, the problem its button files or starts a goal for.
-export type Need = { what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; scope?: string; issues?: string[]; signature?: string; label?: string };
+// awaited_id: for awaited_stopped, the goal that stopped, which its button opens.
+// key: the need's name in GET /v1/needs (planner/needs.py key_of). A link to the need and its Board card name it
+// by this key, so two needs with one action each open at their own card. None for a need read another way.
+export type Need = { key?: string; what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -250,13 +245,10 @@ export const SHOW_ISSUES = "mh:show-issues";
 export const DO_BY_EVENT: Record<string, string> = { [APPROVE_PLAN]: "approve", [REPLAN]: "replan", [OPEN_SETTINGS]: "budget", [SHOW_ISSUES]: "issues" };
 export const EVENT_BY_DO: Record<string, string> = Object.fromEntries(Object.entries(DO_BY_EVENT).map(([event, name]) => [name, event]));
 // Opens the tab a need belongs to on the goal's page, at the need (tabs/needMarks.tsx). Its detail names the
-// goal and the need's action.
+// goal, the need's action and the need's key when it has one.
 export const OPEN_NEED = "mh:open-need";
-// A link to a goal's page that opens it at a need, `?need=<action>`: the tab the action belongs to.
-export const NEED_PARAM = "need";
-export function needLink(goalId: string, action: string): string {
-  return `/goals/${goalId}?${NEED_PARAM}=${encodeURIComponent(action)}`;
-}
+// A link to a goal's page that opens it at a need (needLink.ts).
+export { NEED_KEY_PARAM, NEED_PARAM, needLink };
 
 // The button for a need shown away from its goal's page: the Overview's Needs you list and the Inbox. Every need
 // with an action gets the button that does it, from the one switch below, so no list keeps its own idea of which
@@ -274,7 +266,9 @@ export function AwayNeedButton({ need, onDone }: { need: Need & { goal_id?: stri
 // place (its plan's approval, its Plan again, its budget, its issues) is then a link there that opens it.
 // heldShown: the page draws the buttons the planner serves for the need's issue beside this one (the Board's card),
 // so this draws only the rest.
-export function NeedButton({ need, planning, goalId, label, onDone, away = false, heldShown = false }: { need: Need; planning: boolean; goalId: string; label: string | null; onDone: () => void; away?: boolean; heldShown?: boolean }) {
+// onIssue: the button is drawn on one of the need's own issues (the Board's card, the graph's list of issues that
+// need attention). The place already names that issue, so the need lists none of the issues it holds.
+export function NeedButton({ need, planning, goalId, label, onDone, away = false, heldShown = false, onIssue = false }: { need: Need; planning: boolean; goalId: string; label: string | null; onDone: () => void; away?: boolean; heldShown?: boolean; onIssue?: boolean }) {
   const navigate = useNavigate();
   // On the goal's page a press sends its event; away from it, the same press opens the page with that event
   // sent on arrival (GoalPage reads `do`).
@@ -285,7 +279,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
   };
   // Opens the need's own tab at the need: in place on its goal's page, by a link from anywhere else.
   const openNeed = (action: NeedAction) => () => {
-    void (away ? navigate(needLink(goalId, action)) : window.dispatchEvent(new CustomEvent(OPEN_NEED, { detail: { goalId, action } })));
+    void (away ? navigate(needLink(goalId, action, need.key)) : window.dispatchEvent(new CustomEvent(OPEN_NEED, { detail: { goalId, action, key: need.key } })));
   };
   const task = need.task_id ?? "";
   const action = need.action || (planning && !need.ref ? "approve_plan" : "");
@@ -298,43 +292,36 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <BuildPlan goalId={goalId} onDone={onDone} />;
     // A goal that waits for a goal that stopped: its Start ends the wait.
     case "resume":
-      return <BuildPlan goalId={goalId} onDone={onDone} label="Start now" />;
+      return <BuildPlan goalId={goalId} onDone={onDone} command={GOAL.start} label="Start now" />;
+    // The same goal, when its start would find nothing to plan: the step is the stopped goal's, on its own page.
+    case "awaited_stopped":
+      return <Button size="xs" variant="default" component={Link} to={`/goals/${need.awaited_id || goalId}`}>Open the goal it waits for</Button>;
     case "answer_plan":
       // The question and its answers are on the Plan tab: a planned task would loosen a check, a limit or a review.
       return <Button size="xs" color="orange" component={Link} to={`/goals/${goalId}/plan`}>Answer the plan's question</Button>;
     case "accept_fix":
       return (
         <Group gap="xs" wrap="nowrap">
+          {/* The command's own question, with what the fix changes listed under its sentence. */}
           <ConfirmButton
             size="xs"
             color="teal"
-            label="Update the plan"
-            title="Update the plan with the planner's fix?"
+            label={buttonLabel(PLAN.accept_fix)}
+            title={ACCEPT_FIX.title}
             says={
               <Stack gap={4}>
-                <Text size="sm">The fix becomes the plan's next version. You still approve the plan before any task runs.</Text>
+                <Text size="sm">{ACCEPT_FIX.says}</Text>
                 <List size="sm" spacing={2}>{(need.changes ?? []).map((line) => <List.Item key={line}>{line}</List.Item>)}</List>
               </Stack>
             }
-            confirm="Accept"
+            confirm={ACCEPT_FIX.confirm}
             leftSection={<IconCheck size={14} />}
             onConfirm={async (run) => {
-              await run(api.acceptFix(goalId));
+              await run(described(PLAN.accept_fix, { goal: goalId }));
               onDone();
             }}
           />
-          <ActionButton
-            size="xs"
-            variant="default"
-            color="gray"
-            doing="Dismissing…"
-            run={async (run) => {
-              await run(api.dismissFix(goalId));
-              onDone();
-            }}
-          >
-            Dismiss
-          </ActionButton>
+          <CommandButton command={PLAN.dismiss_fix} given={{ goal: goalId }} size="xs" variant="default" color="gray" doing="Dismissing…" onDone={onDone} />
         </Group>
       );
     // A need about a task gets the buttons its action names (TaskNeedAction): merge or try another fix on a review
@@ -355,7 +342,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "read_then_run":
     case "remove_or_run":
     case "plan_or_run":
-    case "do_step": {
+    case "do_step":
+    case "choose_repo": {
       const issues = <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
       return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={issues} shown={heldShown} onDone={onDone} /> : issues;
     }
@@ -363,7 +351,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "choose_issues":
       return <ChooseIssues goalId={goalId} onDone={onDone} />;
     case "grant_github":
-      return <GrantGitHub />;
+      return <GrantGitHub issues={onIssue ? [] : need.issues} />;
     // No repo fit the goal: its Repos field, on the Settings tab.
     case "no_repo_found":
       return <Button size="xs" variant="default" onClick={openNeed("no_repo_found")}>Choose the repos</Button>;
@@ -383,33 +371,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "fix_base":
       return (
         <Group gap="xs">
-          {need.rerun && (
-            <ActionButton
-              size="xs"
-              color="teal"
-              leftSection={<IconRefresh size={14} />}
-              doing="Rerunning…"
-              run={async (run) => {
-                await run(api.rerunBase(goalId));
-                onDone();
-              }}
-            >
-              Rerun checks
-            </ActionButton>
-          )}
-          <ActionButton
-            size="xs"
-            color="teal"
-            variant={need.rerun ? "default" : "filled"}
-            leftSection={<IconCheck size={14} />}
-            doing="Starting the fix…"
-            run={async (run) => {
-              await run(api.fixBase(goalId));
-              onDone();
-            }}
-          >
-            Fix it
-          </ActionButton>
+          {need.rerun && <CommandButton command={GOAL.rerun_base} given={{ goal: goalId }} size="xs" color="teal" leftSection={<IconRefresh size={14} />} doing="Rerunning…" onDone={onDone} />}
+          <CommandButton command={GOAL.fix_base} given={{ goal: goalId }} size="xs" color="teal" variant={need.rerun ? "default" : "filled"} leftSection={<IconCheck size={14} />} doing="Starting the fix…" onDone={onDone} />
           {need.link && <Button size="xs" variant="default" component="a" href={need.link} target="_blank" rel="noreferrer">Open the check</Button>}
         </Group>
       );

@@ -96,7 +96,7 @@ def totals(rows: list[dict[str, Any]], writing_usd: Decimal = Decimal(0)) -> dic
 
 
 def watching(goal: dict[str, Any]) -> bool:
-    """Whether the goal watches a label, so its budget is per month (docs/specs/watch-a-label.md, part 4)."""
+    """Whether the goal watches a label, so its budget is per month (docs/technical-design.md, "Budgets")."""
     return bool(goal.get("watch"))
 
 

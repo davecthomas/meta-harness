@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from meta_harness import outbound
 from meta_harness.planner import drafting, enrich, spec_draft
 from meta_harness.planner.tracker import Issue, TrackerError
 
+from .test_enrich import COST_TABLES, PAT, cost_tables  # noqa: F401 - fixtures
 from .test_planner import registry  # noqa: F401
 
 OPERATOR = {"Authorization": "Bearer op-key"}
@@ -75,7 +77,7 @@ def world(monkeypatch, registry):  # noqa: F811
         Tracker(),
         object(),
         operator_keys={"op-key": "dave"},
-        service_keys={},
+        service_keys={"svc-key": "edge"},
         sweep_seconds=0,
         spec_drafter=drafter,
     )
@@ -103,6 +105,21 @@ def test_a_loaded_specification_is_drafted_into_a_title_and_a_statement_and_noth
     assert asked == [("exports-prd.md", SPEC)]
     [cost] = costs
     assert (cost.item, cost.goal_id, cost.operator) == (enrich.PLANNING, "", "dave"), "a planning cost of no goal"
+
+
+@pytest.mark.db
+def test_a_regular_users_spec_drafts_each_save_their_cost(world, cost_tables, caplog):  # noqa: F811
+    client = world[0]
+
+    for _ in range(2):
+        answered = client.post(
+            "/v1/goals/draft-from-spec", json={"repos": [], "spec": {"name": "a.md", "text": SPEC}}, headers=PAT
+        )
+        assert answered.status_code == 200, answered.text
+
+    planning = [(enrich.PLANNING, "", "pat@example.com", Decimal("0.004"))]
+    assert cost_tables() == {table: planning for table in COST_TABLES}, "a spec draft is a planning cost of no goal"
+    assert "could not record" not in caplog.text
 
 
 def test_a_specification_that_is_an_issue_is_read_from_the_tracker(world):

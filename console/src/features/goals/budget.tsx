@@ -3,6 +3,8 @@ import { Alert, Anchor, Badge, Button, Group, Modal, NumberInput, Stack, Text } 
 import { Link } from "react-router-dom";
 import { IconCoin, IconPlayerPlay } from "@tabler/icons-react";
 import { api, type BudgetAlertServed, type Goal } from "../../api";
+import { buttonLabel, described } from "../../commands";
+import { GOAL } from "./goalCommands";
 import type { BudgetResume } from "./api";
 import { BudgetEdit, type FieldProps } from "./GoalFields";
 import { InlineEdit } from "./InlineEdit";
@@ -10,13 +12,12 @@ import { useData } from "../../data";
 import { ReadFailed } from "../../components/ReadFailed";
 import { Failed } from "../../components/Failed";
 import { useAction } from "../../action";
+import { usd } from "../../money";
 
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
 // it is reached, the alert for a goal past it, and the one-step Resume that raises it.
 
 type Standing = BudgetAlertServed["state"];
-
-const usd = (value: string | number | null | undefined) => `$${Number(value ?? 0).toFixed(2)}`;
 
 // What the goal has spent, the one figure every page shows for it: what its tasks' runs cost (cost_usd, the
 // total of its Spend window). Before that is read, the spend the planner recorded at its last look.
@@ -91,7 +92,7 @@ export function BudgetRow(props: FieldProps) {
       <Text size="sm" c="dimmed">·</Text>
       {part("Overage", <OverageEdit {...props} />)}
       {goal.budget_ceiling && (
-        <Text size="xs" c="dimmed">The most one goal may spend is ${goal.budget_ceiling}</Text>
+        <Text size="xs" c="dimmed">The most one goal may spend is {usd(goal.budget_ceiling)}</Text>
       )}
       {goal.budget_policy === "track" && (
         <Text size="sm" c="dimmed" w="100%">
@@ -137,7 +138,7 @@ export function ResumeBudget(props: {
       if (!goal) return;
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
       const own = goal.budget_resume_to === null || goal.budget_resume_to === undefined || Number(to) !== Number(goal.budget_resume_to);
-      const answer = await run(api.resumeBudget(props.goalId, own ? Number(to) : undefined));
+      const answer = await run(described(GOAL.raise_budget, { goal: props.goalId, amount: own ? Number(to) : undefined }));
       setOpened(false);
       props.onResumed?.(answer);
     });
@@ -145,9 +146,9 @@ export function ResumeBudget(props: {
   return (
     <>
       <Button size={props.size} variant={props.variant} leftSection={<IconPlayerPlay size={16} />} onClick={open}>
-        Raise budget
+        {buttonLabel(GOAL.raise_budget)}
       </Button>
-      <Modal opened={opened} onClose={() => setOpened(false)} title="Raise the budget and carry on">
+      <Modal opened={opened} onClose={() => setOpened(false)} title={GOAL.raise_budget.asks.title}>
         <Stack gap="md">
           {goal && (
             <>
@@ -197,7 +198,7 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
       const own = goal.budget_resume_to == null || Number(to) !== Number(goal.budget_resume_to);
       // Sent first, on its own line: inside `onResumed?.(…)` it would not be sent at all when no onResumed is given.
-      const answer = await run(api.resumeBudget(props.goalId, own ? Number(to) : undefined));
+      const answer = await run(described(GOAL.raise_budget, { goal: props.goalId, amount: own ? Number(to) : undefined }));
       props.onResumed?.(answer);
     });
 
@@ -215,7 +216,7 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
           w={300}
         />
         <Button loading={busy} disabled={!(Number(to) > from)} onClick={() => void raise()}>
-          Raise the goal's budget and carry on
+          {GOAL.raise_budget.asks.confirm}
         </Button>
       </Group>
       {failed && <Failed failure={failed} />}

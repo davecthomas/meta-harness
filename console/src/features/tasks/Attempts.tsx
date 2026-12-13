@@ -6,27 +6,29 @@ import { api, type AttemptsCompare } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { CandidateName, DecisionBadge } from "./words";
 import { ActionButton } from "../../components/ActionButton";
+import { CommandButton } from "../../components/CommandButton";
+import { buttonLabel, described } from "../../commands";
 import { useData } from "../../data";
+import { usd } from "../../money";
+import { TASK } from "./taskCommands";
 
 // On a task that has not started: run it as several attempts at once, for an operator to compare and pick one.
-// Run attempts is busy until the page shows the task with its new count, with a failure beside it (action.ts).
+// Run attempts is the task's command (taskCommands.ts): busy until the page shows the task with its new count,
+// with a failure beside it (action.ts).
 export function RunAttempts({ taskId, attempts }: { taskId: string; attempts: number }) {
   const [count, setCount] = useState(String(Math.max(2, attempts)));
   return (
     <Paper withBorder p="sm" mb="md">
       <Group gap="sm" align="flex-end">
         <Select label="Attempts at once" data={["2", "3", "4"]} value={count} onChange={(v) => setCount(v ?? "2")} w={160} />
-        <ActionButton
+        <CommandButton
+          command={TASK.set_attempts}
+          given={{ task: taskId, count: Number(count) }}
           leftSection={<IconCopy size={16} />}
           variant="light"
           doing="Setting…"
-          run={async (run) => {
-            await run(api.setAttempts(taskId, Number(count)));
-            notifications.show({ color: "teal", title: `${count} attempts`, message: "The task runs them at the same time on its tier's models, then waits for you to pick one." });
-          }}
-        >
-          Run attempts
-        </ActionButton>
+          onDone={() => notifications.show({ color: "teal", title: `${count} attempts`, message: "The task runs them at the same time on its tier's models, then waits for you to pick one." })}
+        />
         {attempts > 1 && <Text size="sm" c="dimmed">Set to {attempts} attempts.</Text>}
       </Group>
     </Paper>
@@ -91,7 +93,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
                 </Group>
                 <CandidateName pair={a.candidate} />
                 <Text size="xs" c="dimmed">
-                  ${Number(a.spent_usd ?? 0).toFixed(2)} spent · {a.files.length} {a.files.length === 1 ? "file" : "files"} changed · {added} {added === 1 ? "line" : "lines"} added, {removed} removed
+                  {usd(a.spent_usd)} spent · {a.files.length} {a.files.length === 1 ? "file" : "files"} changed · {added} {added === 1 ? "line" : "lines"} added, {removed} removed
                 </Text>
                 {a.decision !== "finished" && a.detail && <WhyNot detail={a.detail} why={a.why} />}
                 {a.patch && <PatchView patch={a.patch} />}
@@ -102,12 +104,12 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
                     disabled={picked !== null}
                     doing="Picking…"
                     run={async (run) => {
-                      await run(api.messageTask(taskId, String(a.attempt), "choose"));
+                      await run(described(TASK.pick_attempt, { task: taskId, attempt: a.attempt }));
                       setPicked(a.attempt);
                       notifications.show({ color: "teal", title: `Attempt ${a.attempt} picked`, message: "Its changes become the pull request." });
                     }}
                   >
-                    {picked === a.attempt ? "Picked" : "Pick this one"}
+                    {picked === a.attempt ? "Picked" : buttonLabel(TASK.pick_attempt)}
                   </ActionButton>
                 )}
               </Stack>

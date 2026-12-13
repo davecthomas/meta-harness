@@ -72,7 +72,9 @@ export interface AiModelsPage {
 // The config feature's calls; src/api.ts spreads them into `api`.
 export const configApi = {
   // max_sandboxes: the most sandboxes the deployment's VM holds, the ceiling on max_parallel; null when unset.
-  configKinds: () => read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null }>("/v1/config", { on: ["config"] }),
+  // default_system_parallel: the slots a task policy that names no system_parallel keeps for system health.
+  configKinds: () =>
+    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; default_system_parallel?: number }>("/v1/config", { on: ["config"] }),
   configModels: () =>
     read<{ name: string; engine: string; model: string; status: string }[]>("/v1/config/models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
   // The harness images the deployment builds, which a profile's image is picked from; default: the image a

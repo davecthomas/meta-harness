@@ -33,6 +33,11 @@ here. The edge signs operators in itself, with Google:
   for up to an hour. That address answers the console's origin for the stream
   only (CORS), and the ticket never reaches the event service.
 
+- A conversation with Muxxy is a WebSocket, which Firebase Hosting does not pass, so the console opens it on
+  MH_STREAM_ORIGIN too. POST /auth/talk-ticket gives a signed-in console a ticket for WS /v1/me/talk only, good
+  for five minutes, which the console sends in the socket's first frame. The edge takes the socket from the
+  console's origins only and passes it on to the planner as that person (meta_harness.edge.talk).
+
 With MH_GOOGLE_CLIENT_ID unset (locally), MH_CONSOLE_DEV_IDENTITY names the
 operator and there is no sign-in.
 
@@ -55,10 +60,11 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import jwt
-from fastapi import Body, FastAPI, Query, Request
+from fastapi import Body, FastAPI, Query, Request, WebSocket
 from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
@@ -71,6 +77,8 @@ from meta_harness.edge.logs import EDGE, MAX_MINUTES, UNITS, BadRange, LogsError
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import environment
+from meta_harness import inbound
+from meta_harness.edge import talk
 
 log = logging.getLogger("meta_harness.edge")
 
@@ -193,6 +201,17 @@ def canonical(path: str) -> bool:
     return "\\" not in path and all(s not in ("", ".", "..") for s in segments)
 
 
+# What a forwarded path keeps as it is: the characters a path part may hold unencoded. `%` is not one of them.
+PATH_SAFE = "/:@!$&'()*+,;="
+
+
+def forwarded_path(request: Request) -> str:
+    """The path the edge checked, encoded once for the service. uvicorn has decoded the path once already, and the
+    service decodes what the edge sends once more, so the service routes on the path the checks read. The path as
+    Starlette shows it leaves a `%` as it is, and the service would decode that a second time."""
+    return quote(request.scope["path"], safe=PATH_SAFE)
+
+
 def service_only(method: str, path: str) -> bool:
     """Whether a request is one only a control-plane service may make, never a browser."""
     if path == "/v1/events" or path.startswith("/v1/events/"):
@@ -228,9 +247,17 @@ SESSION_COOKIE = "__session"
 # 36 hours: a sign-in in the morning lasts through the next day's work. Length costs little, since every request
 # checks the access list again, so an operator taken off it is refused at once, signed in or not.
 SESSION_SECONDS = 36 * 3600
-# A stream ticket opens the event stream; long enough to cover a reconnect after a dropped connection.
+# A ticket opens one thing on the edge's own address, which no session cookie reaches: the event stream or a
+# conversation. Long enough to cover a reconnect after a dropped connection.
 TICKET_SECONDS = 300
 STREAM_PATH = "/v1/events/tail"
+STREAM = "stream"
+# What a person off the access list is told, and one who asks before the edge has read the list.
+NOT_LISTED = "{who} is not on the console's access list. Ask an admin to add you"
+NOT_READY = (
+    "Muxxy has not read the list of the console's users yet, so it lets nobody in for now. "
+    "Try again in a few seconds. If this goes on, the planner is down: see Admin, Logs"
+)
 # Changes, which must come from the console's origin.
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -288,27 +315,22 @@ def new_session(who: str, key: str, now: float | None = None, as_user: bool = Fa
     return jwt.encode(claims, key, algorithm="HS256")
 
 
-def session_claims(token: str, key: str) -> dict[str, Any]:
-    """What a valid session holds, or {} when it is missing, forged, expired or a stream ticket."""
+def session_claims(token: str, key: str, scope: str = "session") -> dict[str, Any]:
+    """What a valid session holds (or, with another scope, a ticket of that scope), or {} when it is missing,
+    forged, expired or of another scope: a ticket is no session, and a ticket for one thing opens no other."""
     if not token:
         return {}
     try:
         claims = jwt.decode(token, key, algorithms=["HS256"], options={"require": ["exp", "sub"]})
     except jwt.PyJWTError:
         return {}
-    return claims if claims.get("scope", "session") == "session" else {}
+    return claims if claims.get("scope", "session") == scope else {}
 
 
 def session_identity(token: str, key: str, scope: str = "session") -> str:
-    """The operator a session (or, with scope "stream", a stream ticket) names, or "" when it is missing,
-    forged, expired, or of the other scope."""
-    if not token:
-        return ""
-    try:
-        claims = jwt.decode(token, key, algorithms=["HS256"], options={"require": ["exp", "sub"]})
-    except jwt.PyJWTError:
-        return ""
-    return str(claims["sub"]) if claims.get("scope", "session") == scope else ""
+    """The operator a session (or, with another scope, a ticket of that scope) names, or "" when it is missing,
+    forged, expired, or of another scope."""
+    return str(session_claims(token, key, scope).get("sub") or "")
 
 
 def content_policy(stream_base: str) -> str:
@@ -322,7 +344,9 @@ def content_policy(stream_base: str) -> str:
             f"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com {google}style",
             "font-src 'self' data: https://fonts.gstatic.com",
             "img-src 'self' data: blob:",
-            f"connect-src 'self' {google}" + (f" {stream_base}" if stream_base else ""),
+            # The event stream's address, and the same address as a WebSocket's for a conversation.
+            f"connect-src 'self' {google}"
+            + (f" {stream_base} {stream_base.replace('http', 'ws', 1)}" if stream_base else ""),
             f"frame-src {google}",
             "frame-ancestors 'none'",
             "base-uri 'self'",
@@ -347,9 +371,13 @@ def page_headers(stream_base: str) -> dict[str, str]:
     }
 
 
-def new_ticket(who: str, key: str, now: float | None = None) -> str:
+def new_ticket(who: str, key: str, now: float | None = None, scope: str = STREAM, as_user: bool = False) -> str:
+    """A ticket for one thing (`scope`). as_user: a sysadmin's who is viewing the console as a regular user,
+    as their session says."""
     issued = int(now if now is not None else time.time())
-    claims = {"sub": who, "scope": "stream", "iat": issued, "exp": issued + TICKET_SECONDS}
+    claims = {"sub": who, "scope": scope, "iat": issued, "exp": issued + TICKET_SECONDS}
+    if as_user:
+        claims["view"] = "user"
     return jwt.encode(claims, key, algorithm="HS256")
 
 
@@ -478,7 +506,7 @@ def create_app(
         if verify is not None:
             who = session_identity(request.cookies.get(SESSION_COOKIE, ""), signing_key)
             if not who and request.url.path == STREAM_PATH:
-                who = session_identity(request.query_params.get("ticket", ""), signing_key, scope="stream")
+                who = session_identity(request.query_params.get("ticket", ""), signing_key, scope=STREAM)
             if not who:
                 return "", private(JSONResponse({"detail": "not signed in"}, status_code=401))
         else:
@@ -488,9 +516,7 @@ def create_app(
         if not users.ready():
             return who, not_ready()
         if not users.allowed(who):
-            return who, private(
-                JSONResponse({"detail": f"{who} is not on the console's access list. Ask an admin to add you"}, 403)
-            )
+            return who, private(JSONResponse({"detail": NOT_LISTED.format(who=who)}, 403))
         return who, None
 
     def not_ready() -> Response:
@@ -498,10 +524,7 @@ def create_app(
         It lets nobody in on a guess: the answer says to try again, and the console does."""
         return private(
             JSONResponse(
-                {
-                    "detail": "Muxxy has not read the list of the console's users yet, so it lets nobody in for now. "
-                    "Try again in a few seconds. If this goes on, the planner is down: see Admin, Logs"
-                },
+                {"detail": NOT_READY},
                 status_code=503,
                 headers={"Retry-After": str(NOT_READY_RETRY_SECONDS), "X-MH-Not-Sent": "1"},
             )
@@ -547,11 +570,7 @@ def create_app(
         if not users.ready():
             return not_ready()
         if not users.allowed(who):
-            return private(
-                JSONResponse(
-                    {"detail": f"{who} is not on the console's access list. Ask an admin to add you"}, status_code=403
-                )
-            )
+            return private(JSONResponse({"detail": NOT_LISTED.format(who=who)}, status_code=403))
         users.signed_in(who, first_name(credential))
         response = private(JSONResponse({"identity": who}))
         response.set_cookie(
@@ -565,17 +584,59 @@ def create_app(
         )
         return response
 
-    @app.post("/auth/stream-ticket")
-    def stream_ticket(request: Request) -> Response:
-        """Where to open the live event stream, and the ticket that opens it."""
-        who, denied = signed_in(request)
-        if denied:
-            return denied
-        refused = foreign(request)
-        if refused:
-            return refused
-        ticket = new_ticket(who, signing_key) if verify is not None else None
-        return private(JSONResponse({"base": stream_base, "ticket": ticket}))
+    def ticket_for(scope: str) -> Callable[[Request], Response]:
+        """The route that gives a signed-in console the edge's own address and a ticket for one thing there."""
+
+        def issue(request: Request) -> Response:
+            who, denied = signed_in(request)
+            if denied:
+                return denied
+            refused = foreign(request)
+            if refused:
+                return refused
+            ticket = new_ticket(who, signing_key, scope=scope, as_user=as_user(request)) if verify is not None else None
+            return private(JSONResponse({"base": stream_base, "ticket": ticket}))
+
+        return issue
+
+    # Where to open the live event stream, or a conversation with Muxxy, and the ticket that opens it.
+    app.post("/auth/stream-ticket")(ticket_for(STREAM))
+    app.post("/auth/talk-ticket")(ticket_for(talk.SCOPE))
+
+    def admit(ticket: str) -> dict[str, str]:
+        """The headers the planner is sent for the person a talk ticket names: who they are and their role, as on
+        every request the edge forwards. With no sign-in (locally) the operator is MH_CONSOLE_DEV_IDENTITY.
+
+        Raises:
+            UnknownKey: The ticket is missing, forged, expired or for something else.
+            NotReady: The edge has not read the console's users yet.
+            NotAllowed: The person is not on the access list.
+        """
+        claims = (
+            session_claims(ticket, signing_key, scope=talk.SCOPE) if verify is not None else {"sub": local_identity}
+        )
+        who = str(claims.get("sub") or "")
+        if not who:
+            raise inbound.UnknownKey(*talk.NO_TICKET)
+        if not users.ready():
+            raise inbound.NotReady(NOT_READY)
+        if not users.allowed(who):
+            raise inbound.NotAllowed(NOT_LISTED.format(who=who))
+        role = "admin" if is_admin(who) and claims.get("view") != "user" else "user"
+        return {"Authorization": f"Bearer {key}", "X-MH-Actor": who, "X-MH-Role": role}
+
+    # The service that owns the conversation's path, as the route table says, for its socket. A handshake is
+    # retried as any call to it is, long enough to outlast its restart in a deploy.
+    planner = remote.connect("planner", target_for(talk.PATH) or "", transport=transport)
+
+    @app.websocket(talk.PATH)
+    async def talk_socket(websocket: WebSocket) -> None:
+        """A conversation with Muxxy, passed on to the planner as the person the console's ticket names."""
+        if origin and websocket.headers.get("origin", "").rstrip("/") not in origins:
+            raise inbound.NotAllowed(
+                f"A conversation opens only from {origin}.", "Open the console there and press Talk with Muxxy."
+            )
+        await talk.carry(await inbound.accept(websocket), admit, planner)
 
     @app.post("/auth/logout")
     def sign_out() -> Response:
@@ -767,7 +828,7 @@ def create_app(
         waited, pause = 0.0, 0.25
         while True:
             upstream = client.build_request(
-                request.method, f"{base}{request.url.path}", params=params, headers=headers, content=content
+                request.method, f"{base}{forwarded_path(request)}", params=params, headers=headers, content=content
             )
             try:
                 response = await client.send(upstream, stream=True)

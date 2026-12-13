@@ -9,7 +9,7 @@ import { saysOnce } from "../../saysOnce";
 import { sentences } from "../../said";
 import { holdSends, isBusy, pressRefused } from "../../pressTest";
 import { planApi } from "./api";
-import { DecisionBar, Glance, History, ReviewPart, OpenQuestions, SHOWN_BEFORE_COUNTING, WhatChanged } from "./PlanPage";
+import { DecisionBar, Glance, History, LaterWork, ReviewPart, OpenQuestions, SHOWN_BEFORE_COUNTING, WhatChanged } from "./PlanPage";
 
 afterEach(() => {
   cleanup();
@@ -99,6 +99,20 @@ const PLAN = {
     diff: { added: [], removed: [], reordered: [{ id: "api", title: "Build api" }], changed: [], reworded: Array.from({ length: 38 }, (_, i) => ({ id: `t${i}`, title: `Task ${i}` })) },
   },
 } as unknown as Plan;
+
+// A goal is built a few tasks at a time: the plan says what Muxxy plans once these tasks have ended.
+test("the work a plan leaves for later is listed under its heading, and a plan that leaves none shows nothing", () => {
+  const { unmount } = shown(<LaterWork lines={["The export API", "The console page"]} />);
+
+  const part = screen.getByTestId("plan-later-work");
+  expect(within(part).getByText("Planned after these tasks")).toBeTruthy();
+  expect(part.textContent).toContain("The export API");
+  expect(part.textContent).toContain("The console page");
+  unmount();
+
+  shown(<LaterWork lines={[]} />);
+  expect(screen.queryByTestId("plan-later-work")).toBeNull();
+});
 
 test("what changed leads with why, then counts each kind, and lists a kind's tasks only when its count is opened", () => {
   shown(<WhatChanged plan={PLAN} />);
@@ -463,6 +477,33 @@ test("a yolo plan that holds nothing for its owner draws no decision box, and on
   forgetNeeds();
   shown(<PlanBody goal={goal} onApproved={() => undefined} onChanged={() => undefined} />);
   expect((await screen.findByTestId("plan-decision-says")).textContent).toContain("only you can raise it");
+});
+
+// A goal canceled while it planned: its plan was never approved. The plan showed nothing under its decision, and
+// the goal's Plan tab said the goal had no plan.
+test("a plan nobody approved shows its tasks under the decision's sentence, with nothing to press", async () => {
+  const { forgetNeeds } = await import("../overview/needsYou");
+  const { PlanBody } = await import("./PlanPage");
+  const says = "This plan was not approved: the goal was canceled.";
+  const drafts = [
+    { draft_id: "store", repo: "o/r", title: "Build the store", body: "", labels: [], depends_on: [] },
+    { draft_id: "api", repo: "o/r", title: "Build the api", body: "", labels: [], depends_on: ["store"] },
+  ];
+  serve([], {}, { state: "not_approved", says, buttons: [], planning: false }, {
+    status: "canceled",
+    plan: { version: 8, drafts, gaps: [], gap_choices: {}, invalid: [], source: "planned", task_id: "t-plan", note: null, created: {}, created_by: "x", created_at: "2025-01-01T00:00:00Z" },
+  });
+  forgetNeeds();
+  shown(<PlanBody goal={{ id: "g-1", status: "canceled", tracker: "github" } as unknown as Goal} onApproved={() => undefined} onChanged={() => undefined} />);
+  const plan = await screen.findByTestId("approved-plan");
+  expect(screen.getByTestId("plan-decision-says").textContent).toBe(says);
+  expect(within(plan).getByTestId("draft-store").textContent).toContain("Build the store");
+  expect(within(plan).getByTestId("draft-api").textContent).toContain("Build the api");
+  // It names its version once and claims nothing approving would have done: nothing was approved.
+  expect(within(plan).getByText(/^Plan version 8\./).textContent).not.toMatch(/approved|adds|issues in GitHub/);
+  expect(screen.getByTestId("plan-body").textContent!.match(/not approved/gi)).toHaveLength(1);
+  expect(within(screen.getByTestId("plan-decision")).queryAllByRole("button")).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: /Approve|Plan again/ })).toBeNull();
 });
 
 test("a decision box whose ask already says nothing needs you does not say it again", () => {

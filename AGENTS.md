@@ -12,7 +12,8 @@ is. Its Classes section lists the main classes.
 - Test: `uv run pytest -q`. Tests marked `db` need Postgres at
   `MH_DATABASE_URL` and skip without it. No test calls a model provider.
   `uv run pytest -q -n auto` runs them across cores, as CI does: each worker
-  has a database of its own, so a test may read a whole table.
+  of each checkout has a database of its own (`tests/conftest.py`), so a
+  test may empty or read a whole table.
 - While you work, run the tests of what you changed, such as
   `uv run pytest -q tests/planner/test_plans.py`. Run the whole suite once,
   at the end, with `-n auto`. In a task's sandbox the whole suite takes
@@ -61,7 +62,7 @@ is. Its Classes section lists the main classes.
   the call is for, refuses work that named nobody to pay, checks the spend limits (`src/meta_harness/spend.py`),
   makes the call under the payer's keys and records its cost. A feature builds no gateway request and holds no
   spend limit of its own: a limit is a rule registered with `spend.limit`. `tests/test_ai.py` lists the files
-  still to move, and the list only shrinks.
+  still to move, and the list only shrinks. A spoken conversation is `ai.converse`, under the same rules.
 - A transient failure is retried before anything reports it. Every HTTP client
   is built with `retrying.transport()` or `retrying.async_transport()`
   (`src/meta_harness/retrying.py`): exponential backoff with jitter, a bounded
@@ -73,7 +74,8 @@ is. Its Classes section lists the main classes.
   answer's data or raises `remote.Unreachable` or `remote.Refused`, which name the system. A status that is part
   of the answer comes from `answered`, and a streamed answer from `lines`. Code builds no `httpx` client and
   reads no status code: `tests/test_remote.py` fails one that does, and names the two clients that keep a loop
-  of their own (the edge's streaming proxy and the sandbox's readiness check).
+  of their own (the edge's streaming proxy and the sandbox's readiness check). A WebSocket to another system
+  is `Remote.socket`, with the same two errors, and no other module imports a WebSocket client.
 - One Muxxy service calls another through the client `src/meta_harness/clients.py` gives it: `clients.tasks()`,
   `clients.planner()`, `clients.events(source)`, and `clients.operator_tasks()` or `clients.operator_planner()`
   for the person at the command line. No other code builds a client, reads the service key or names a sibling
@@ -103,7 +105,9 @@ is. Its Classes section lists the main classes.
 - A route returns data or raises an error of the family; `inbound.found(row, what)` raises the one for a row that
   is not there (`src/meta_harness/inbound.py`), which also holds the refusals a route may need: `NotAllowed`,
   `Refused` (a list of reasons), `TooLarge`, `TooMany` and `NotReady`. No code builds an `HTTPException`:
-  `tests/test_inbound.py` fails a file that does.
+  `tests/test_inbound.py` fails a file that does. A WebSocket a caller opens is taken with `inbound.accept`,
+  which gives a `Socket`: a caller who has gone is a value it returns. The same test fails a file that reads
+  one another way.
 - A list of files still to move (`NOT_MOVED` in the tests named above) never grows, and no count in one rises.
   New code uses the interface the list waits on. When the interface lacks what the code needs, the same pull
   request adds it to the interface. Every coding run and review loads the `design-and-scope` skill
@@ -199,6 +203,10 @@ from colliding:
   its name, its labels and the fields it reads, and update each copy. Merge
   the copies when that is small; otherwise the summary names them as a
   follow-up.
+- Money reads the same everywhere. The console writes every dollar amount
+  with `console/src/money.ts`, and a new way to write one goes there.
+  `console/src/money.test.ts` fails a file that writes a dollar sign before
+  a value of its own.
 
 ## Style
 
@@ -219,7 +227,9 @@ from colliding:
   names the kinds of change that make its answer out of date, the goal or task it is about, and whether it is a
   task's or a goal's row or a list of them. A pace (`every`) is only for what no event says, with why. A page
   shows it with `useData(api.member())` (`console/src/data.ts`): every part showing a path shares one copy and
-  one read, and a failed read keeps what was shown and gives the reason. The console's one stream of changes
+  one read, and a failed read keeps what was shown and gives the reason. A part whose range or filter is in the
+  path asks for `useData(read, { keep: true })`: the store shows its last answer until the new one lands, and no
+  page keeps a copy of an answer to do that itself. The console's one stream of changes
   (`console/src/changes.ts`) tells the store what each event changes, and the store reads again only what that
   touches. A row that arrives shows in every list that holds it. A line that counts time uses `useNow`
   (`console/src/clock.ts`). No page calls `setInterval`, runs a described read outside the store, reads again when the

@@ -1,6 +1,6 @@
 # Created by the meta-harness in run t-343872899a1c:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""The label watch (docs/specs/watch-a-label.md, part 2): the one reader of a watching goal's label.
+"""The label watch (docs/technical-design.md, "The label watch"): the one reader of a watching goal's label.
 
 A repeating pass of the planner, every MH_LABEL_WATCH_SECONDS (300). Each turn takes the goals that watch and
 have not stopped, oldest watch first, and looks at each (`look`), as that goal's work and in a part of its own
@@ -39,7 +39,8 @@ from meta_harness.events.client import Events
 from meta_harness.planner import epics, planning, reach, repo_pick, store, watch
 from meta_harness.planner.sweep import SweepResult, goal_tracker
 from meta_harness.planner.tracker import Issue, Tracker
-from meta_harness.trackers import github, jira, own
+from meta_harness.trackers import jira, own
+from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import TrackerError
 
 log = logging.getLogger("meta_harness.planner")
@@ -49,8 +50,6 @@ JOIN, REOPEN, PLACE, LEAVE = "join", "reopen", "place", "leave"
 ONE_GOAL = "label watch of one goal"
 # The name the watch's errors are kept under on a goal, beside the sweep's (service.swept).
 SOURCE = "label watch"
-# The trackers whose issues are in a code repo already: the issue's `repo` is where its work is done.
-IN_THEIR_REPO = (github.SCHEME, own.SCHEME)
 
 
 def every_seconds() -> float:
@@ -276,7 +275,8 @@ async def _place(goal: dict, issue: Issue, limit: list[str], writable: _Writable
     """The repo the issue's work is done in. None leaves it alone: it is in, or names, a repo outside the goal's
     limit."""
     scheme = issue.ref.partition(":")[0]
-    if scheme in IN_THEIR_REPO and issue.repo:
+    # An issue in a code repo already, as a GitHub issue is: its `repo` is where its work is done.
+    if not tracker_registry.repo_from_goal(issue.ref) and issue.repo:
         if limit and not _has(limit, issue.repo):
             return None
         # A GitHub issue is in a repo its owner's access reaches. Muxxy's own tracker holds every repo's issues.

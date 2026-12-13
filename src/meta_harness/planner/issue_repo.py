@@ -1,0 +1,128 @@
+"""Where an issue's work is done, when its goal's repos do not settle it.
+
+A GitHub issue is in a repo, and its work is done there. An issue whose tracker keeps issues in projects takes its
+repo from its goal (trackers/base.py, `repo_from_goal`): a Jira issue takes the repo its text names or the goal's
+one repo (trackers/jira.py `repo_for`). Such an issue with no repo is held for one (`store.NO_REPO`). Its link
+keeps a stand-in repo, no intake takes it, and only `store.place_link` lets it go on. This module holds the cause
+of that hold a plan finds, and what a person's change to the goal's repos does for it.
+
+- A planning run reads the goal's repos. When an issue's code is in none of them, its plan leaves the issue out
+  with the kind `other_repo` (plans.OTHER_REPO). For an issue whose repo comes from its goal
+  (plans.left_for_repo), `hold` holds it for its repo in the commit that saves the plan, and keeps the repos the
+  run read as the ones its code is not in (`not_in_repos`). The issue is never left for a person: a step a person
+  takes ends with Done, which closes the issue as done, and nobody did this work.
+- While every one of the goal's repos is ruled out so (`elsewhere`), no plan is given the issue and its recorded
+  reason stands.
+- When a person changes the goal's repos, the issue stays the goal's (store.update), `place` gives it the one
+  repo of the goal no plan ruled out for it, and the planner plans the goal again with `note` as the change asked
+  for (service.py). With no such repo, or more than one, the issue stays held, and its need offers the goal's
+  Repos field (actions.lifted_by). An issue held because its own text names no repo keeps the need it had:
+  a change of repos does not place it (`ruled_out`).
+- The sweep runs an issue in the repo Muxxy gave it, and a planning run plans it there (`given`).
+
+Muxxy never guesses where work runs: `place` moves an issue only when one repo is left.
+"""
+
+from typing import Any
+
+import psycopg
+
+from meta_harness import goal_repos
+from meta_harness.planner import plans, splits, store
+
+# What the recorded reason of an issue a plan found in another repo starts with (actions._HELD reads it).
+FOUND = "a plan found its code is not in the goal's repos"
+
+
+def reason(repos: list[str], words: str) -> str:
+    """Why an issue a plan found in another repo waits, as its link records it and its tracker is told
+    (tracker_replies.py): the repos the plan read, then the planner's own words, which had the writing pass as
+    the plan was saved (planning.plain_plan)."""
+    return f"{FOUND} ({', '.join(repos)}). {words}".strip()
+
+
+def read_by(task: dict[str, Any]) -> list[str]:
+    """The repos a planning run read: the one it worked in and the ones it read besides (goal_repos.run_repos).
+    These, and not the goal's repos as they are when its plan is saved, are the ones an issue's code is not in."""
+    return [name for name in (task.get("repo"), *(task.get("reads") or [])) if name]
+
+
+def hold(
+    conn: psycopg.Connection,
+    goal: dict[str, Any],
+    items: list[dict[str, Any]],
+    issues: list[dict[str, Any]],
+    read: list[str],
+) -> list[str]:
+    """Hold for its repo each issue the plan's items leave out as work in another repo. issues: the issues the
+    plan was made over, each with the repo its tracker gave it. read: the repos the planning run read
+    (read_by). Returns the refs held. An issue whose task is under way is left as it is, and so is one another
+    open goal holds: approving the plan says so (planning.approve)."""
+    repo_of = {issue["ref"]: issue.get("repo") for issue in issues}
+    held: list[str] = []
+    for item in items:
+        if not plans.left_for_repo(item):
+            continue
+        stand_in = goal_repos.item_repo(goal.get("repos") or [], repo_of.get(item["ref"]))
+        try:
+            if store.hold_for_repo(conn, goal["id"], item["ref"], stand_in, reason(read, item["reason"]), read):
+                held.append(item["ref"])
+        except store.GoalError:
+            continue
+    return held
+
+
+def chosen(not_in: list[str]) -> str:
+    """Why an issue went to the one repo left for it, as its row on the goal's page says (the link's
+    `repo_reason`)."""
+    return f"A plan found its code is not in {plans.listed(not_in)}, which leaves this repo."
+
+
+def left(link: dict[str, Any], repos: list[str]) -> list[str]:
+    """The goal's repos no plan ruled out for the issue, in the goal's order."""
+    ruled_out = {name.lower() for name in link.get("not_in_repos") or []}
+    return [repo for repo in repos if repo.lower() not in ruled_out]
+
+
+def ruled_out(link: dict[str, Any] | None) -> bool:
+    """Whether the issue is held for its repo because a plan found its code in none of the repos it read. Only
+    this hold is one a change of the goal's repos lifts (`place`), so only its need offers the Repos field
+    (actions.lifted_by). One held because its own text names no repo waits for its text."""
+    return bool(link and link.get("held_kind") == store.NO_REPO and link.get("not_in_repos"))
+
+
+def elsewhere(link: dict[str, Any] | None, repos: list[str]) -> bool:
+    """Whether the issue is held because a plan found its code in none of these repos, the goal's. No plan is
+    given it again, since it would find the same, and its recorded reason stands (sweep._take_in_one)."""
+    return ruled_out(link) and not left(link or {}, repos)
+
+
+def given(link: dict[str, Any] | None, repos: list[str]) -> str:
+    """The repo Muxxy gave an issue whose tracker names none: the one its link holds with why
+    (store.place_link), while the goal still names it. The sweep runs the issue there and a planning run plans
+    it there. "" for an issue Muxxy gave no repo."""
+    if not link or not link.get("repo_reason"):
+        return ""
+    return link["repo"] if link["repo"].lower() in {name.lower() for name in repos} else ""
+
+
+def place(conn: psycopg.Connection, goal: dict[str, Any]) -> list[tuple[str, str]]:
+    """Give each issue the goal holds for its repo the one repo of the goal no plan ruled out for it. Returns
+    each issue placed with its repo. An issue no plan ruled a repo out for is left held: nothing says which of
+    the goal's repos its work is in, and only its own text settles that (sweep._take_in_one)."""
+    placed: list[tuple[str, str]] = []
+    for link in store.links(conn, goal["id"]):
+        if not ruled_out(link):
+            continue
+        fits = left(link, goal.get("repos") or [])
+        if len(fits) == 1 and store.place_link(
+            conn, goal["id"], link["ref"], fits[0], chosen(sorted(link["not_in_repos"]))
+        ):
+            placed.append((link["ref"], fits[0]))
+    return placed
+
+
+def note(placed: list[tuple[str, str]]) -> str:
+    """The change a plan is asked to take in once issues were placed (goal_changes.add): where each one's work is
+    done now. The planning run reads it, and the plan's page shows it as what was asked for."""
+    return f"The goal's repos changed: plan {plans.listed([f'{splits.short(ref)} in {repo}' for ref, repo in placed])}."

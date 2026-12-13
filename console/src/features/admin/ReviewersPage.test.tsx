@@ -48,6 +48,28 @@ test("each reviewer shows its rounds, what became of its findings, and what its 
   await waitFor(() => expect(asked.at(-1)).toBe("/v1/reviewers?days=7"));
 });
 
+test("another time keeps the reviewers shown until its answer lands", async () => {
+  let release!: () => void;
+  const out = new Promise<void>((done) => (release = done));
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.endsWith("days=7")) await out;
+    const reviewers = [{ ...ROW, rounds: url.endsWith("days=7") ? 1 : 4 }];
+    return new Response(JSON.stringify({ since: "", until: "", reviewers }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <ReviewersPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect((await screen.findByTestId("reviewer")).children[1].textContent).toBe("4");
+  fireEvent.click(screen.getByText("7 days"));
+  expect(screen.getByTestId("reviewer").children[1].textContent).toBe("4");
+  release();
+  await waitFor(() => expect(screen.getByTestId("reviewer").children[1].textContent).toBe("1"));
+});
+
 test("a time with no review round says so", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ since: "", until: "", reviewers: [] }), { status: 200, headers: { "Content-Type": "application/json" } })));
   render(

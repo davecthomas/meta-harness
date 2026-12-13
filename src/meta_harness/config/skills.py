@@ -123,6 +123,17 @@ def standard_rules() -> list[tuple[str, str]]:
     return found
 
 
+def shipped_text(name: str) -> str:
+    """A shipped skill's own file, without its frontmatter: what a model is given. Never the stored copy: the
+    control plane puts this in a prompt, so a pull request decides what it says (the skill is locked).
+
+    Raises:
+        OSError: The file cannot be read.
+    """
+    text = (skills_dir() / name / "SKILL.md").read_text(encoding="utf-8")
+    return re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.DOTALL).strip()
+
+
 def check_locked(needed: list[str]) -> None:
     """Raises RuntimeError when config/skills/locked.json is unusable, or does not lock a skill the control
     plane depends on. needed: the names of those skills."""

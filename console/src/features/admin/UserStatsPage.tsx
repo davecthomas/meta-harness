@@ -4,6 +4,7 @@ import { useData } from "../../data";
 import { Refreshing } from "../../components/Refreshing";
 import { DataTable, Empty, ErrorAlert, PageHeader, NameCell, usePageTitle } from "../../components/ui";
 import { StatGrid, StatTile } from "../../components/StatTile";
+import { usd } from "../../money";
 
 // The answer's types live with its read in api.ts.
 export type { SystemStats, UserStats, UserStatsAnswer } from "./api";
@@ -27,7 +28,7 @@ export function UserStatsPage() {
           <StatTile label="Have signed in" value={found.totals.signed_in} />
           <StatTile label="Open goals" value={found.totals.open_goals} />
           <StatTile label="Running tasks" value={found.totals.running_tasks} />
-          <StatTile label="Spent" value={`$${found.totals.spent_usd}`} />
+          <StatTile label="Spent" value={usd(found.totals.spent_usd)} />
           {found.capacity && <StatTile label="Sandboxes in use" value={found.capacity.sandboxes === null ? found.capacity.sandboxes_in_use : `${found.capacity.sandboxes_in_use} of ${found.capacity.sandboxes}`} />}
           {found.capacity && <StatTile label="Waiting for a sandbox" value={found.capacity.waiting_for_sandbox} />}
         </StatGrid>
@@ -46,7 +47,7 @@ export function UserStatsPage() {
               <Table.Td>{when(u.last_sign_in_at)}</Table.Td>
               <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{u.goals}{u.open_goals > 0 ? ` (${u.open_goals} open)` : ""}</Table.Td>
               <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{u.tasks}{u.running_tasks > 0 ? ` (${u.running_tasks} running)` : ""}</Table.Td>
-              <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>${u.spent_usd}</Table.Td>
+              <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{usd(u.spent_usd)}</Table.Td>
               <Table.Td>{u.key_providers.length ? u.key_providers.map((p) => PROVIDERS[p] ?? p).join(", ") : "None"}</Table.Td>
               <Table.Td>{u.github_login ?? "Not connected"}</Table.Td>
             </Table.Tr>
@@ -57,7 +58,7 @@ export function UserStatsPage() {
               <Table.Td />
               <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{found.system.goals}{found.system.open_goals > 0 ? ` (${found.system.open_goals} open)` : ""}</Table.Td>
               <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{found.system.tasks}{found.system.running_tasks > 0 ? ` (${found.system.running_tasks} running)` : ""}</Table.Td>
-              <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>${found.system.spent_usd}</Table.Td>
+              <Table.Td style={{ fontVariantNumeric: "tabular-nums" }}>{usd(found.system.spent_usd)}</Table.Td>
               <Table.Td>The deployment's keys</Table.Td>
               <Table.Td />
             </Table.Tr>

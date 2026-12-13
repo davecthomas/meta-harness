@@ -23,6 +23,7 @@ import json
 from decimal import Decimal
 from typing import Any
 
+from meta_harness import shown
 from meta_harness.events.client import Events
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 
@@ -173,13 +174,13 @@ def give(goals: list[dict]) -> None:
 
 
 def on_cancel(task: dict) -> str | None:
-    """What canceling its goal does to the task. canceled: it has not started. stopped: it runs, with a pull
-    request or not, since a canceled goal spends nothing more. left: it holds a pull request and does not run, so
-    the pull request stays open on the code host. None: it has ended, or it stopped with no pull request on a code
-    host (a local repo's), so there is nothing to end. The one rule the cancel applies (sweep.cancel_goal_tasks)
-    and its dialog counts (cancel_effect)."""
+    """What canceling its goal does to the task. canceled: it has not started. stopped: its workflow runs
+    (shown.LIVE: running, or taken over by a person), with a pull request or not, since a canceled goal spends
+    nothing more. left: it holds a pull request and does not run, so the pull request stays open on the code host.
+    None: it has ended, or it stopped with no pull request on a code host (a local repo's), so there is nothing to
+    end. The one rule the cancel applies (sweep.cancel_goal_tasks) and its dialog counts (cancel_effect)."""
     status = task.get("status")
-    if status == "running":
+    if status in shown.LIVE:
         return "stopped"
     if status not in (*NOT_STARTED, *AT_PULL_REQUEST):
         return None

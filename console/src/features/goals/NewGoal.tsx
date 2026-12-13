@@ -1,13 +1,13 @@
+import { StepPanel } from "./steps/StepPanel";
 import { speaking } from "../speech/SpeakButton";
 import { IssueLink, usePageTitle } from "../../components/ui";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Checkbox,
   Anchor,
   ActionIcon,
   Alert,
-  Badge,
   Button,
   Collapse,
   Group,
@@ -26,7 +26,6 @@ import {
 } from "@mantine/core";
 import {
   IconArrowRight,
-  IconCheck,
   IconChevronDown,
   IconChevronRight,
   IconDeviceFloppy,
@@ -64,6 +63,7 @@ import { useLatestAction } from "./useLatestAction";
 import { useSent } from "./useSent";
 import { useAction, type Run } from "../../action";
 import { Failed } from "../../components/Failed";
+import { usdShort } from "../../money";
 
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -120,32 +120,6 @@ export function LabelIssues({ label, issues }: { label: string; issues: LabeledI
       {free.length > SHOWN && <Text size="xs" c="dimmed">and {free.length - SHOWN} more</Text>}
       <Text size="sm" c="dimmed">The goal works on every open issue with this label, including issues labeled later. Use Pick issues to add others.</Text>
     </Stack>
-  );
-}
-
-// One panel of the flow: its number and question, and once answered and closed, its answer with a pencil.
-function Panel(props: { n: number; question: string; answer: string; open: boolean; done: boolean; onEdit: () => void; children: ReactNode }) {
-  return (
-    <Paper withBorder p={props.done && !props.open ? "sm" : "lg"} radius="md" maw={960} data-testid={`step-${props.n}`} data-open={props.open || undefined}>
-      <Group justify="space-between" wrap="nowrap" align="center">
-        <Group gap="sm" wrap="nowrap">
-          <Badge size="lg" circle variant={props.done && !props.open ? "light" : "filled"} color={props.done && !props.open ? "teal" : undefined}>
-            {props.done && !props.open ? <IconCheck size={14} /> : props.n}
-          </Badge>
-          <Stack gap={0}>
-            <Text fw={600}>{props.question}</Text>
-            {!props.open && props.done && <Text size="sm" c="dimmed" data-testid={`answer-${props.n}`}>{props.answer}</Text>}
-          </Stack>
-        </Group>
-        {!props.open && props.done && (
-          <ActionIcon variant="subtle" aria-label={`Change: ${props.question}`} onClick={props.onEdit}>
-            <IconPencil size={18} />
-          </ActionIcon>
-        )}
-      </Group>
-      {/* Shown at once, not animated: a panel that opens is where the eye already is. */}
-      {props.open && <Stack gap="md" mt="md">{props.children}</Stack>}
-    </Paper>
   );
 }
 
@@ -404,13 +378,13 @@ export function NewGoal() {
   // that approves its own plan, the build too.
   const builds = approvesItself(autonomy) && !plansOnly;
   const startLabel = watching ? "Start watching" : builds ? "Save, plan, and build" : "Save and plan";
-  const runsAnswer = `${plansOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget $${budget}${watching ? " per month" : ""}`}`;
+  const runsAnswer = `${plansOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${usdShort(budget)}${watching ? " per month" : ""}`}`;
 
   // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
   // again when the choice changes. What the operator wrote is kept, even when they write it while a draft runs.
   // What More holds, and while it is closed, each of its settings that is not at its default.
   const moreHolds = `budget, plan review, priority, parallel tasks, overage${source !== "issues" ? ", label" : ""}`;
-  const moreChanged = [budget !== "" && `Budget $${budget}`, reviews && "plan review on"].filter(Boolean).join(" \u00b7 ");
+  const moreChanged = [budget !== "" && `Budget ${usdShort(budget)}`, reviews && "plan review on"].filter(Boolean).join(" \u00b7 ");
   const moreLine = !more && moreChanged ? moreChanged : moreHolds;
 
   // A label with no free issue, such as one half typed, has nothing to write from. One whose issues could not be
@@ -822,7 +796,7 @@ export function NewGoal() {
       {unsaved.element}
       <form onSubmit={submit}>
         <Stack gap="sm">
-          <Panel n={1} question="What does the goal start from?" answer={sourceAnswer} open={open(1)} done={!!source} onEdit={() => go(1)}>
+          <StepPanel n={1} question="What does the goal start from?" answer={sourceAnswer} open={open(1)} done={!!source} onEdit={() => go(1)}>
             <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="md">
               {SOURCES.map((s) => {
                 const blocked = s.value === "issues" && trackersRead && !realTrackers.length;
@@ -839,10 +813,10 @@ export function NewGoal() {
                 );
               })}
             </SimpleGrid>
-          </Panel>
+          </StepPanel>
 
           {reached >= 2 && source && (
-            <Panel n={2} question="Which repositories and issue tracker?" answer={whereAnswer} open={open(2)} done={done(2)} onEdit={() => go(2)}>
+            <StepPanel n={2} question="Which repositories and issue tracker?" answer={whereAnswer} open={open(2)} done={done(2)} onEdit={() => go(2)}>
               <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
                 <RepoPick offered={reposRead ? repos : null} value={chosen} onChange={setChosen} label="Repositories" required={!picksRepos && !watching} description={picksRepos && !chosen.length ? "Muxxy picks the repos when you save the goal." : watching ? "Optional. Pick repos to limit the goal." : undefined} placeholder={watching ? "Every repo you can push to" : undefined} />
                 <FailingBases repos={chosen} />
@@ -869,11 +843,11 @@ export function NewGoal() {
               <Group justify="flex-end">
                 <Button rightSection={<IconArrowRight size={16} />} disabled={!whereReady} onClick={() => answer(2)}>Continue</Button>
               </Group>
-            </Panel>
+            </StepPanel>
           )}
 
           {reached >= 3 && source && (
-            <Panel n={3} question={watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which spec?" : "What should it do?"} answer={madeAnswer} open={open(3)} done={done(3)} onEdit={() => go(3)}>
+            <StepPanel n={3} question={watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which spec?" : "What should it do?"} answer={madeAnswer} open={open(3)} done={done(3)} onEdit={() => go(3)}>
               {watching && (
                 <Stack gap="md" data-testid="watch-label">
                   <LabelField value={label} onChange={setLabel} repos={chosen} source={readable ? issueSource : null} />
@@ -931,11 +905,11 @@ export function NewGoal() {
               <Group justify="flex-end">
                 <Button rightSection={<IconArrowRight size={16} />} disabled={!madeReady} onClick={() => answer(3)}>Continue</Button>
               </Group>
-            </Panel>
+            </StepPanel>
           )}
 
           {reached >= 4 && source && (
-            <Panel n={4} question="How should it run?" answer={runsAnswer} open={open(4)} done={done(4) || reached >= 4} onEdit={() => go(4)}>
+            <StepPanel n={4} question="How should it run?" answer={runsAnswer} open={open(4)} done={done(4) || reached >= 4} onEdit={() => go(4)}>
               {/* Written by Muxxy from the issues or the spec: shown here, where the goal is looked over before it is saved. */}
               {source !== "describe" && !watching && describing}
               {asksEpic && createEpic && (
@@ -1029,7 +1003,7 @@ export function NewGoal() {
                   </Stack>}
                 </Collapse>
               </div>}
-            </Panel>
+            </StepPanel>
           )}
 
           <IssuesPicker opened={picking} onClose={() => setPicking(false)} repos={chosen} chosen={refs} viaLabel={viaLabel} action="Use these issues" onPick={setRefs} source={issueSource} />

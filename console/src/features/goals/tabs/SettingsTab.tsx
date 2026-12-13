@@ -2,6 +2,7 @@
 
 import { type ReactNode } from "react";
 import { Stack, Text } from "@mantine/core";
+import { LOCKED_SENTENCE } from "../steps/locked";
 import { ActsAs } from "../ActsAs";
 import { BudgetRow } from "../budget";
 import { issueSourceLabel } from "../issueSource";
@@ -25,7 +26,7 @@ export function SettingsTab({ goal, open, saveField }: GoalTabProps) {
             "Where its issues come from",
             <Stack gap={0}>
               <Text size="sm">{issueSourceLabel(goal.modality)}</Text>
-              <Text size="sm" c="dimmed">Set when the goal was created. It can't be changed.</Text>
+              <Text size="sm" c="dimmed">{LOCKED_SENTENCE}</Text>
             </Stack>,
           ],
           // One tracker for all the goal's issues, fixed when it was created.
@@ -34,7 +35,7 @@ export function SettingsTab({ goal, open, saveField }: GoalTabProps) {
             <Text size="sm">
               {trackerTitle(goal.tracker ?? "github")}
               {Object.entries(goal.tracker_settings ?? {}).filter(([name]) => name !== "assignee" && name !== "parent").map(([name, value]) => (name === "assigned" && value === "yes" ? ", takes the issues assigned to Muxxy" : `, ${name} ${value}`)).join("")}
-              <Text span size="sm" c="dimmed" display="block">Set when the goal was created. It can't be changed.</Text>
+              <Text span size="sm" c="dimmed" display="block">{LOCKED_SENTENCE}</Text>
             </Text>,
           ],
           ["Assignee", <AssigneeField goal={goal} />],

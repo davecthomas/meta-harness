@@ -39,6 +39,8 @@ test("the rank is a big number, and the board opens with Muxxy in its place amon
   expect(marks).toHaveLength(1);
   expect(within(table).getByTestId("board-row-muxxy").contains(marks[0])).toBe(true);
   expect(marks[0].getAttribute("height")).toBe("20");
+  // The small symbol, built with a cyan rim that shows at the height of text on a dark background.
+  expect(marks[0].getAttribute("src")).toContain("muxxy-symbol-small.svg");
   // No fine print under the board: the rows and the figures are the whole of it.
   expect(screen.queryByTestId("board-candid")).toBeNull();
   expect(screen.queryByText("Lower is better.")).toBeNull();
@@ -67,6 +69,18 @@ test("the chart is logarithmic, so a figure a thousand times another still fits 
 test("with no figure to place, the rank says so and the board is still the measured pairs", () => {
   show(<RankCard board={{ ...BOARD, rank: null, of: 3, multiple_of_best: null, tasks: 0, rows: BOARD.rows.filter((r) => !r.muxxy) }} />);
   expect(screen.getByTestId("board-rank").textContent).toContain("No task finished in this range, so there is nothing to rank");
+});
+
+test("for a person who sees only their own goals, Muxxy's row says the figure is of their goals", async () => {
+  show(<><RankCard board={BOARD} own /><BoardChart board={BOARD} own /></>);
+  expect(screen.getByTestId("board-bar-muxxy").textContent).toBe("Muxxy on your goals2.50");
+  fireEvent.click(screen.getByRole("button", { name: "Show the leaderboard" }));
+  expect((await screen.findByTestId("board-row-muxxy")).textContent).toBe("3Muxxy on your goals2.50");
+});
+
+test("for a person who sees only their own goals, no figure to place says none of their tasks finished", () => {
+  show(<RankCard board={{ ...BOARD, rank: null, of: 3, multiple_of_best: null, tasks: 0, rows: BOARD.rows.filter((r) => !r.muxxy) }} own />);
+  expect(screen.getByTestId("board-rank").textContent).toContain("None of your tasks finished in this range, so there is nothing to rank");
 });
 
 afterEach(() => vi.unstubAllGlobals());

@@ -17,15 +17,21 @@ function plainDetail(detail: unknown): string {
 
 export class ApiError extends Error {
   // `reasons`: every reason a configuration save was refused, when the service listed them.
-  constructor(public status: number, public detail: string, public reasons: string[] = []) {
+  // `code`: the error's name for code to read (src/meta_harness/errors.py, `code`), or "" when the answer names none.
+  constructor(public status: number, public detail: string, public reasons: string[] = [], public code = "") {
     super(detail);
   }
 }
 
-// Whether a request was refused with 409: the record is busy or in a state the route will not change now, and
-// the answer's detail says why.
-export function conflicted(err: unknown): err is ApiError {
-  return err instanceof ApiError && err.status === 409;
+// The error codes a page tells one refusal from another by. Each is the name of an error class in the services,
+// and the class keeps its name. tests/test_console_error_codes.py fails a code here that no such class has.
+export const ERROR_CODES = ["IssueInRun", "ApprovalRunning"] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+// Whether a request was refused with this error. A page branches on the code alone, never on `detail`: the words
+// are for people, and the service may change them.
+export function refusedAs(err: unknown, code: ErrorCode): err is ApiError {
+  return err instanceof ApiError && err.code === code;
 }
 
 // Whether a request was refused with 401: the session ended, and only signing in again helps. The status alone says
@@ -56,7 +62,9 @@ const READ_AGAIN = new Set([408, 425, 429, 500, 502, 503, 504]);
 // A change goes again only when the edge says it never sent it on: it marks that 503 with this header.
 const NOT_SENT = "X-MH-Not-Sent";
 
-function waitBefore(attempt: number, response?: Response): number {
+// How long to wait before the try after `attempt`: what the answer asks for, else longer each time, never the
+// same twice. A connection that is opened again waits the same way (features/speech/conversation.ts).
+export function waitBefore(attempt: number, response?: Response): number {
   const asked = Number(response?.headers.get("Retry-After"));
   if (retries.baseMs === 0) return 0;
   if (Number.isFinite(asked) && asked > 0) return Math.min(asked * 1000, retries.capMs);
@@ -113,7 +121,8 @@ export async function call<T>(path: string, init?: RequestInit, ends?: AbortSign
   if (!response.ok) {
     const reasons: string[] = Array.isArray(body?.detail?.reasons) ? body.detail.reasons : [];
     const detail = body && typeof body.detail === "string" ? body.detail : reasons.join("; ") || plainDetail(body?.detail ?? body);
-    const error = new ApiError(response.status, detail || response.statusText || "The request failed. Try again.", reasons);
+    const code = typeof body?.error === "string" ? body.error : "";
+    const error = new ApiError(response.status, detail || response.statusText || "The request failed. Try again.", reasons, code);
     // A sign-in that failed is the sign-in screen's to say, not a sign-out.
     if (sessionEnded(error) && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SIGNED_OUT));
     throw error;

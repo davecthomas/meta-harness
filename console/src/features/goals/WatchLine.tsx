@@ -2,10 +2,10 @@
 
 import { Badge, Group, Text } from "@mantine/core";
 import { IconEye, IconEyeOff } from "@tabler/icons-react";
-import { ActionButton } from "../../components/ActionButton";
+import { CommandButton } from "../../components/CommandButton";
 import { when } from "../../components/ui";
-import type { Run } from "../../action";
-import { api, type Goal } from "../../api";
+import type { Goal } from "../../api";
+import { GOAL } from "./goalCommands";
 
 export const EVERY_REPO = "Every repo you can push to";
 
@@ -17,11 +17,8 @@ export function WatchLine({ goal, open, onChanged }: { goal: Goal; open: boolean
   const stopped = !!watch.stopped_at;
   const label = goal.label ?? "its label";
   const count = watch.last?.refs.length ?? 0;
-  const set = (on: boolean) => async (run: Run) => {
-    await run(api.setWatch(goal.id, on));
-    // The send names what it changes (goal, needs), so the store reads both again before this button is free.
-    onChanged?.();
-  };
+  // The send names what it changes (goal, needs), so the store reads both again before the button is free.
+  const given = { goal: goal.id };
   return (
     <Group gap="sm" mb="sm" wrap="wrap" data-testid="watch-line">
       <Badge variant="light" color={stopped ? "gray" : "blue"} tt="none" leftSection={stopped ? <IconEyeOff size={12} /> : <IconEye size={12} />}>
@@ -32,10 +29,10 @@ export function WatchLine({ goal, open, onChanged }: { goal: Goal; open: boolean
         {!stopped && (watch.last ? ` Took in ${count} ${count === 1 ? "issue" : "issues"} on ${when(watch.last.at)}.` : " It has taken in no issues yet.")}
       </Text>
       {open && !stopped && (
-        <ActionButton size="compact-xs" variant="default" doing="Stopping…" leftSection={<IconEyeOff size={14} />} run={set(false)}>Stop watching</ActionButton>
+        <CommandButton command={GOAL.stop_watching} given={given} size="compact-xs" variant="default" doing="Stopping…" leftSection={<IconEyeOff size={14} />} onDone={onChanged} />
       )}
       {open && stopped && (
-        <ActionButton size="compact-xs" variant="default" doing="Starting…" leftSection={<IconEye size={14} />} run={set(true)}>Watch again</ActionButton>
+        <CommandButton command={GOAL.watch} given={given} size="compact-xs" variant="default" doing="Starting…" leftSection={<IconEye size={14} />} onDone={onChanged} />
       )}
     </Group>
   );

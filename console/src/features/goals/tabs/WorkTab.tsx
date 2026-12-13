@@ -6,9 +6,9 @@ import { withTasks } from "../issueTasks";
 import { type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
-import { useNeedsYou } from "../../overview/needsYou";
+import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
 import { UnstickGoal } from "../Unstick";
-import { GoalBoard, GoalGraph, GoalProgress, needOf } from "../GoalBoard";
+import { GoalBoard, GoalGraph, GoalProgress, servedNeed } from "../GoalBoard";
 import { NeedButton } from "../needActions";
 import { heldBy, useOutside } from "../../../components/Outside";
 import { holderLabel, isSystemHolder } from "../holder";
@@ -52,7 +52,7 @@ export function WorkTab(props: GoalTabProps) {
   const progress = useMemo(() => withTasks(props.progress, tasks), [props.progress, tasks]);
   // The goal's needs, from the one list every page reads: what puts an issue in Needs attention.
   const { items: needItems, error: needsError, reload: readNeedsAgain } = useNeedsYou();
-  const goalNeeds = useMemo(() => (needItems ?? []).filter((i) => i.need.goal_id === goal.id).map((i) => i.need), [needItems, goal.id]);
+  const goalNeeds = useMemo(() => needsOfGoal(needItems, goal.id), [needItems, goal.id]);
   const [view, setView] = useState<"board" | "graph" | "table" | null>(null);
   // An active goal opens on its board; any other on the table, until the operator picks a view.
   const shownView = view ?? (goal.status === "active" ? "board" : "table");
@@ -139,7 +139,7 @@ export function WorkTab(props: GoalTabProps) {
         </Alert>
       )}
       {open && !heldBy(goal) && <UnstickGoal goalId={goal.id} onChanged={() => reload()} />}
-      {progress && <GoalFailures issues={progress} tasks={tasks} need={needOf(goalNeeds)} ended={!open} onChanged={() => reload()} />}
+      {progress && <GoalFailures issues={progress} tasks={tasks} need={servedNeed(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
       {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
       <ListBox count={issues.length} split={(progress ?? []).filter((i) => i.split_in_place).length}>

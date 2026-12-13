@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, type GoalSpend as Spent } from "../../api";
 import { useData } from "../../data";
 import { DataTable, ErrorAlert, StatusBadge } from "../../components/ui";
+import { usd as money } from "../../money";
 
 const KINDS: [string, string][] = [["task", "Tasks' own runs"], ["review", "Reviews"], ["fix", "Fixes"]];
 
@@ -21,17 +22,17 @@ export function GoalSpend({ goalId, unit = "" }: { goalId: string; unit?: string
       {spend && (
         <>
           <Text size="sm">
-            <Text span fw={650}>${total.toFixed(2)}</Text>
+            <Text span fw={650}>{money(total)}</Text>
             {unit
-              ? ` spent in all, across ${tasks.length} tasks.${spend.max_usd ? ` The budget is $${Number(spend.max_usd).toFixed(2)}${unit}.` : ""}`
-              : ` spent${spend.max_usd ? ` of a $${Number(spend.max_usd).toFixed(2)} budget` : ""}, across ${tasks.length} tasks.`}
+              ? ` spent in all, across ${tasks.length} tasks.${spend.max_usd ? ` The budget is ${money(spend.max_usd)}${unit}.` : ""}`
+              : ` spent${spend.max_usd ? ` of a ${money(spend.max_usd)} budget` : ""}, across ${tasks.length} tasks.`}
           </Text>
           <Group gap="xl" data-testid="goal-spend-kinds">
             {KINDS.map(([kind, name]) => {
               const usd = Number((spend.by_kind ?? {})[kind] ?? 0);
               return (
                 <Stack key={kind} gap={2} w={180}>
-                  <Text size="xs" c="dimmed">{name}: ${usd.toFixed(2)}{total ? ` (${Math.round((100 * usd) / total)}%)` : ""}</Text>
+                  <Text size="xs" c="dimmed">{name}: {money(usd)}{total ? ` (${Math.round((100 * usd) / total)}%)` : ""}</Text>
                   <Progress aria-label={`${name} share of spend`} value={total ? (100 * usd) / total : 0} color={kind === "review" ? "grape" : kind === "fix" ? "orange" : "blue"} />
                 </Stack>
               );
@@ -45,9 +46,9 @@ export function GoalSpend({ goalId, unit = "" }: { goalId: string; unit?: string
                 <Table.Td><Text size="sm">{task.runs}</Text></Table.Td>
                 <Table.Td><Text size="sm">{task.turns}</Text></Table.Td>
                 {(["task", "review", "fix"] as const).map((kind) => (
-                  <Table.Td key={kind}><Text size="sm">${Number(task.by_kind[kind] ?? 0).toFixed(2)}</Text></Table.Td>
+                  <Table.Td key={kind}><Text size="sm">{money(task.by_kind[kind])}</Text></Table.Td>
                 ))}
-                <Table.Td><Text size="sm" fw={650}>${Number(task.usd).toFixed(2)}</Text></Table.Td>
+                <Table.Td><Text size="sm" fw={650}>{money(task.usd)}</Text></Table.Td>
               </Table.Tr>
             ))}
             <Table.Tr data-testid="goal-spend-total" style={{ borderTop: "2px solid var(--mantine-color-default-border)" }}>
@@ -56,9 +57,9 @@ export function GoalSpend({ goalId, unit = "" }: { goalId: string; unit?: string
               <Table.Td><Text size="sm" fw={650}>{sum((t) => t.runs)}</Text></Table.Td>
               <Table.Td><Text size="sm" fw={650}>{sum((t) => t.turns)}</Text></Table.Td>
               {(["task", "review", "fix"] as const).map((kind) => (
-                <Table.Td key={kind}><Text size="sm" fw={650}>${Number((spend.by_kind ?? {})[kind] ?? 0).toFixed(2)}</Text></Table.Td>
+                <Table.Td key={kind}><Text size="sm" fw={650}>{money((spend.by_kind ?? {})[kind])}</Text></Table.Td>
               ))}
-              <Table.Td><Text size="sm" fw={650}>${total.toFixed(2)}</Text></Table.Td>
+              <Table.Td><Text size="sm" fw={650}>{money(total)}</Text></Table.Td>
             </Table.Tr>
           </DataTable>
         </>

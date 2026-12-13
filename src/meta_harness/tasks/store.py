@@ -556,7 +556,9 @@ def set_status(
 
 
 def request_cancel(conn: psycopg.Connection, task_id: str, reason: str) -> tuple[dict, str]:
-    """Cancel a task that has not started, or flag a running one for the meta-harness run service to stop."""
+    """Cancel a task whose workflow does not run, or flag one whose workflow runs (shown.LIVE) for the scheduler to
+    stop. It decides on the status read under the row's lock, so a task that starts meanwhile is flagged, not
+    marked canceled while its workflow goes on."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT status FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
         row = cur.fetchone()
@@ -565,7 +567,7 @@ def request_cancel(conn: psycopg.Connection, task_id: str, reason: str) -> tuple
         status = row["status"]
         if status in TERMINAL:
             raise TaskError(f"the task is already {status}. Reload the page to see it")
-        if status in {"queued", "blocked", "ready", "review_unresolved"}:
+        if status not in shown.LIVE:
             return set_status(conn, task_id, "canceled", reason, reason_author="person")
         cur.execute(
             f"UPDATE tasks.task SET cancel_requested = true, updated_at = now() WHERE id = %s RETURNING {COLUMNS}",
@@ -734,6 +736,7 @@ def drive(
     spent_usd: Decimal,
     counted: bool = True,
     complexity: str | None = None,
+    after_restart: bool | None = None,
 ) -> tuple[dict, str]:
     """Sends a parked task back to the queue for the supervisor: a `ready` or `review_unresolved` task whose
     workflow ended with its pull request open, which the supervisor found it can move on.
@@ -744,9 +747,11 @@ def drive(
     task whose failure was the system's runs again, from the work its last run kept (retried_from). Any way the workflow
     counts spent_usd, what the task's runs spent so far, against its spend limit: unlike an operator's retry,
     a drive never gives a task its limit again. Refused once the task has been driven MAX_DRIVES times.
-    counted False: the drive is not one of those tries, for a retry after the worker's own restart, which a
-    deploy causes. A retry so sent adds to restart_retries, which the supervisor caps at MAX_RESTART_RETRIES;
-    the spend it carries also bounds it. complexity: set on the task, so its next runs route
+    counted False: the drive is not one of those tries, as for a retry after the worker's own restart, which a
+    deploy causes, or after an outside system came back. after_restart True: the retry follows the worker's own
+    restart, so it adds to restart_retries, which the supervisor caps at MAX_RESTART_RETRIES (rules.retries); the
+    spend it carries also bounds it. after_restart None, from a supervisor that does not say, as during a deploy:
+    every uncounted retry adds to restart_retries, as before. complexity: set on the task, so its next runs route
     to a stronger tier (high: complex). Returns (task, previous status).
     """
     if action not in ("merge", "review", "retry", "restart"):
@@ -774,6 +779,7 @@ def drive(
             "restart": "started it over from the current default branch",
         }[action]
         resume, carries = _next_work(row, action if action != "retry" else retried_from(row, complexity))
+        restarted = (not counted and action == "retry") if after_restart is None else after_restart
         cur.execute(
             "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'supervisor', "
             f"{carries}"
@@ -796,7 +802,7 @@ def drive(
                 restart,
                 1 if counted else 0,
                 restart,
-                1 if not counted and action == "retry" else 0,
+                1 if restarted else 0,
                 spent_usd,
                 complexity,
                 task_id,

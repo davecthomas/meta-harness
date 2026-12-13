@@ -70,12 +70,36 @@ def test_a_completion_model_in_the_embedding_jobs_list_is_refused():
     assert any("Find similar goals" in r for r in ai_models.check(document, OTHERS))
 
 
+def test_talking_takes_one_speech_model_and_no_other_kind():
+    spoken = sorted(ai_models.known_for(ai_models.BY_KEY["talk"]))
+    document = made()
+    document["jobs"]["talk"] = {"allowed": spoken[:1], "models": spoken[:1]}
+    assert ai_models.check(document, OTHERS) == []
+
+    document["jobs"]["talk"] = {"allowed": spoken[:2], "models": spoken[:2]}
+    assert any(
+        r.startswith("Talk with Muxxy takes one model: it has no second model to try")
+        for r in ai_models.check(document, OTHERS)
+    )
+
+    document["jobs"]["talk"] = {"allowed": ["claude:claude-haiku-4-5"], "models": ["claude:claude-haiku-4-5"]}
+    assert any(
+        "Talk with Muxxy" in r and "does not know claude:claude-haiku-4-5 for this job" in r
+        for r in ai_models.check(document, OTHERS)
+    )
+
+    document = made()
+    document["jobs"]["plan"]["allowed"].append(spoken[0])
+    assert any("Plan a goal" in r and spoken[0] in r for r in ai_models.check(document, OTHERS))
+
+
 def test_the_page_tells_which_models_fit_each_job():
     jobs = {j["key"]: set(j["known"]) for j in ai_models.page()["jobs"]}
 
     assert "openai:text-embedding-3-small" in jobs["similar_goals"]
     assert "openai:text-embedding-3-small" not in jobs["plan"]
     assert "claude:claude-opus-5-5" in jobs["plan"]
+    assert jobs["talk"] and not jobs["talk"] & (jobs["plan"] | jobs["similar_goals"])
 
 
 def _console(name: str) -> str:

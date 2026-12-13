@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from urllib.parse import unquote
 
 import httpx
 import pytest
@@ -107,6 +108,30 @@ def test_a_browser_cannot_submit_a_task_or_make_a_service_only_task_call(tmp_pat
     assert seen == []
     assert client.get("/v1/tasks").status_code == 200, "listing tasks stays open"
     assert client.post("/v1/tasks/t-1/cancel", json={}).status_code == 200
+
+
+def test_the_service_reads_the_path_the_edge_checked(tmp_path):
+    """uvicorn decodes a path once, and the service decodes what the edge sends once more. So the edge sends the
+    path it checked, encoded once: a `%`, `#`, `?` or encoded slash reaches the service as the console sent it. The
+    TestClient decodes a path twice, so this runs the edge the way uvicorn hands it a request."""
+    client, seen = _edge(tmp_path)
+    edge = client.app
+
+    async def as_uvicorn(scope, receive, send):
+        if scope["type"] == "http":
+            scope = {**scope, "path": unquote(scope["raw_path"].decode("ascii"))}
+        await edge(scope, receive, send)
+
+    sent = {
+        "/v1/goals/g-1/issues/github%3Ao/r%237": "/v1/goals/g-1/issues/github:o/r#7",
+        "/v1/goals/g-1/issues/jira%3AA%2541": "/v1/goals/g-1/issues/jira:A%41",
+        "/v1/goals/g-1/issues/jira%3AA%3Fb%23c": "/v1/goals/g-1/issues/jira:A?b#c",
+        "/v1/tasks/t-1%252Fstatus": "/v1/tasks/t-1%2Fstatus",
+    }
+    for path in sent:
+        TestClient(as_uvicorn).post(path, json={})
+
+    assert [r.url.path for r in seen] == list(sent.values())
 
 
 def test_an_admin_changes_configuration_and_reads_what_is_deployed(tmp_path, monkeypatch):
@@ -1013,6 +1038,53 @@ def test_a_slow_path_is_said_again_after_the_hour_with_its_count():
     reads.saw("/v1/needs", 0.9)
     assert reads.paths["/v1/needs"].last_warned == 3601.0
     assert reads.paths["/v1/needs"].over == 0
+
+
+def test_a_restarted_edge_s_slow_read_warning_is_held_and_sent_with_the_next_send():
+    """The slow-read tally lives in the edge's memory, so each restart warns again at a path's next slow read.
+    The Reporter (problems.py) holds that warning like any repeat, so a deploy adds no sighting."""
+    import logging
+    from datetime import UTC, datetime
+
+    from meta_harness import problems
+    from meta_harness.edge.slow import SlowReads
+
+    clock, wall = [0.0], [1_000_000.0]
+    events: list[dict] = []
+
+    def emit(kind: str, payload: dict, **fields: object) -> None:
+        events.append(
+            {"event_type": kind, "payload": payload, "time_utc": datetime.fromtimestamp(wall[0], UTC).isoformat()}
+        )
+
+    def read(from_position: int = 0, limit: int = 500, before_position: int | None = None, **filters: str) -> dict:
+        return {"events": list(events)}
+
+    edge = logging.getLogger("meta_harness.edge")
+
+    def start() -> tuple[problems.Reporter, SlowReads]:
+        reporter = problems.Reporter("console", emit, clock=lambda: clock[0], wall=lambda: wall[0], read=read)
+        edge.addHandler(reporter)
+        return reporter, SlowReads(0.5, clock=lambda: clock[0])
+
+    reporter, reads = start()
+    try:
+        reads.saw("/v1/needs", 1.0)
+        assert len(events) == 1
+        edge.removeHandler(reporter)
+        reporter.close()
+
+        # A deploy restarts the edge ten minutes on: a new process, whose clocks start again.
+        clock[0], wall[0] = 0.0, wall[0] + 600
+        reporter, reads = start()
+        reads.saw("/v1/needs", 2.0)
+        assert len(events) == 1, "held: the edge sent this warning ten minutes ago"
+
+        clock[0], wall[0] = 3600.0, wall[0] + 3600
+        reads.saw("/v1/needs", 3.0)
+        assert len(events) == 2 and events[1]["payload"]["count"] == 2, "the held re-warn, and this one"
+    finally:
+        edge.removeHandler(reporter)
 
 
 def test_a_json_answer_is_compressed_for_a_browser_that_takes_it(tmp_path):

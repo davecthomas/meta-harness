@@ -4,6 +4,7 @@ import { IconCheck, IconDots } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import type { Send } from "../../client";
+import { buttonLabel, described } from "../../commands";
 import { ActionButton } from "../../components/ActionButton";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { Said } from "../../components/Said";
@@ -16,6 +17,8 @@ import { shortWhen } from "./healthTime";
 import { HealthTrend } from "./HealthTrend";
 import type { Run } from "../../action";
 import { ActionMenu } from "../../components/ActionMenu";
+import { usd } from "../../money";
+import { HEALTH } from "./healthCommands";
 
 // One problem on the Health page, as a card: where it stands and its buttons on top, what was logged, how often
 // and when, and what it names.
@@ -156,12 +159,12 @@ function More({ problem, kinds }: { problem: HealthProblem; kinds: string[] }) {
 function Actions({ problem, list }: { problem: HealthProblem; list: HealthList }) {
   // A press's failure shows beside its button (ActionButton). The send names what it changes (api.ts), so the
   // list and the needs are read again before the button lets go.
-  const settle = (described: () => Send<unknown>) => (run: Run) => run(described());
+  const settle = (send: () => Send<unknown>) => (run: Run) => run(send());
   // The planner's fixed order (health/moves.py), the same on every card: the one it recommends is the filled button.
   // Reading the logs is no move: it sits with the technical details.
   const look = (move: string) => (problem.recommended ? (problem.recommended === move ? "filled" : "default") : undefined);
   // File and fix it while the problem has no issue: the planner names it (health/store.py, fix_label).
-  const fixLabel = problem.fix_label || "Fix it";
+  const fixLabel = problem.fix_label || buttonLabel(HEALTH.fix);
   const where = problem.open_fix;
   const drawn: Record<string, () => ReactNode> = {
     // The setup problem's whole fix is a press away: the page that fixes it, the recommended move.
@@ -174,10 +177,10 @@ function Actions({ problem, list }: { problem: HealthProblem; list: HealthList }
         )
       ) : null,
     file_issue: () => (
-      <ActionButton key="file_issue" size="xs" variant={look("file_issue")} doing="Filing…" run={settle(() => api.fileProblem(problem.signature))}>File issue</ActionButton>
+      <ActionButton key="file_issue" size="xs" variant={look("file_issue")} doing="Filing…" run={settle(() => described(HEALTH.file_issue, { problem: problem.signature }))}>{buttonLabel(HEALTH.file_issue)}</ActionButton>
     ),
     fix_it: () => (
-      <ActionButton key="fix_it" size="xs" variant={look("fix_it")} doing="Starting…" run={settle(() => api.fixProblem(problem.signature))}>{fixLabel}</ActionButton>
+      <ActionButton key="fix_it" size="xs" variant={look("fix_it")} doing="Starting…" run={settle(() => described(HEALTH.fix, { problem: problem.signature }))}>{fixLabel}</ActionButton>
     ),
     dismiss: () => <Dismiss key="dismiss" problem={problem} choices={list.dismiss_for} first={problem.recommended === "dismiss"} />,
     undismiss: () => (
@@ -437,7 +440,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         {problem.fix && <Fix fix={problem.fix} goal={problem.goal_id || problem.goal_ended?.id || ""} error={problem.fix_error} />}
         {problem.tasks.length > 0 && Number(problem.tasks_usd ?? 0) > 0 && (
           <Text size="xs" c="dimmed" data-testid="health-tasks-usd">
-            {`${problem.tasks.length} ${problem.tasks.length === 1 ? "task" : "tasks"} named here spent $${Number(problem.tasks_usd).toFixed(2)}`}
+            {`${problem.tasks.length} ${problem.tasks.length === 1 ? "task" : "tasks"} named here spent ${usd(problem.tasks_usd)}`}
           </Text>
         )}
         <Names ids={[...problem.tasks, ...problem.goals]} />

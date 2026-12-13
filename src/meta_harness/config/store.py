@@ -592,13 +592,14 @@ def max_usd_for_size(size: str | None) -> str | None:
 
 
 def _checked_policy() -> dict[str, Any]:
-    """The active task policy, once it passes every check but whether it fits the VM.
+    """The active task policy, once it passes every check but whether it fits the VM and the ones only a new save
+    makes (check_task_policy's stored).
 
     Raises:
         ConfigError: The task policy is one the save check would refuse for another reason.
     """
     policy = current_document("task_policy")
-    reasons = check_task_policy(policy, None, fits_vm=False)
+    reasons = check_task_policy(policy, None, fits_vm=False, stored=True)
     if reasons:
         raise ConfigError([f"task_policy: {r}" for r in reasons])
     return policy

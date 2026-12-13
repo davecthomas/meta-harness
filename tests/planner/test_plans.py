@@ -152,7 +152,14 @@ def test_a_planning_runs_last_word_on_an_issue_and_its_last_summary_are_the_plan
         },
     ]
     assert plans.latest_items(events) == [
-        {"ref": "jira:VL-1", "decision": "keep", "reason": "Fine after all", "depends_on": ["a"], "replaced_by": []}
+        {
+            "ref": "jira:VL-1",
+            "decision": "keep",
+            "kind": "",
+            "reason": "Fine after all",
+            "depends_on": ["a"],
+            "replaced_by": [],
+        }
     ]
     summaries = [
         {"position": 4, "payload": {"summary": " Second. ", "gaps": ["None covers export", ""]}},

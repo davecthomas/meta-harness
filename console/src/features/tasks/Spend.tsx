@@ -79,7 +79,7 @@ export function SpendLine({ spend, turn, total, running, model }: { spend: TaskS
         <Group gap={6}>
           {spend.byAttempt.map((a) => (
             <Badge key={a.attempt} size="xs" variant="light" color={a.decision === "finished" ? "teal" : "gray"} tt="none">
-              attempt {a.attempt}: ${a.usd.toFixed(2)}
+              attempt {a.attempt}: {money(a.usd)}
             </Badge>
           ))}
         </Group>

@@ -4,22 +4,19 @@ import { useState } from "react";
 import { Button, Group, Modal, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { IconListCheck } from "@tabler/icons-react";
 import { api, type Goal, type IssueLink } from "../../api";
+import { buttonLabel, described } from "../../commands";
+import { GOAL } from "./goalCommands";
 import { Failed } from "../../components/Failed";
 import { speaking } from "../speech/SpeakButton";
 import { useData } from "../../data";
 import { useAction } from "../../action";
 import { sayEach } from "./sayEach";
+import { usdShort } from "../../money";
 
 // The most a described change may hold, as the planner takes it (planner/goal_changes.py MAX_TEXT).
 const MAX_TEXT = 4000;
 const ADD = "Add issues";
 const DESCRIBE = "Describe a change";
-
-// What the button says it may spend, worded as Plan again words a limit: "$4", or "$4.50".
-function dollars(amount: string): string {
-  const n = Number(amount);
-  return `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
-}
 
 // The goal page's one way to change a goal that has not ended: pick issues by hand, or describe a change in words
 // for the planner. It offers no epic, specification, repos or autonomy: those are set when the goal is made.
@@ -41,7 +38,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
 
   const send = () =>
     act(async (run) => {
-      const saved = await run(api.changeGoal(goalId, text.trim()));
+      const saved = await run(described(GOAL.change, { goal: goalId, words: text.trim() }));
       setOpened(false);
       setText("");
       // The change is saved. When no planning run started, this says why.
@@ -51,7 +48,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
 
   return (
     <>
-      <Button variant="default" leftSection={<IconListCheck size={16} />} onClick={open}>Change goal</Button>
+      <Button variant="default" leftSection={<IconListCheck size={16} />} onClick={open}>{buttonLabel(GOAL.change)}</Button>
       <Modal opened={opened} onClose={() => setOpened(false)} title="Change goal" data-testid="change-goal">
         <Stack gap="md">
           <SegmentedControl fullWidth value={mode} onChange={setMode} data={[ADD, DESCRIBE]} aria-label="How to change the goal" />
@@ -80,7 +77,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
               <Group justify="flex-end">
                 <Button variant="default" onClick={() => setOpened(false)}>Cancel</Button>
                 <Button loading={busy} disabled={!text.trim()} onClick={() => void send()}>
-                  {limit ? `Plan the change (up to ${dollars(limit)})` : "Plan the change"}
+                  {limit ? `Plan the change (up to ${usdShort(limit)})` : "Plan the change"}
                 </Button>
               </Group>
             </>

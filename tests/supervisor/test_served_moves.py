@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from meta_harness import budget_request
 from meta_harness.planner.service import supervisor_late
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import moves
@@ -80,10 +81,12 @@ def test_a_failed_task_a_person_has_offers_retry_and_never_a_cancel_the_task_api
 @pytest.mark.parametrize("autonomy", LEVELS)
 def test_a_budget_hold_offers_its_panel_while_the_task_still_waits(autonomy):
     facts = Facts("running", workflow="running", goal="active", waiting_on="budget", autonomy=autonomy)
-    served = _served(facts)
+    goal_hold = budget_request.hold_reason("run 2", "3", budget_request.goal_why("g-1", "9", "10", "0.5", 2))
+    served = _served(facts, status_reason=goal_hold)
     assert served["moves"] == ["raise_task_budget", "end_task", "cancel"]
     assert served["recommended"] == "raise_task_budget"
-    assert served["diagnosis"]["kind"] == "budget_hold"
+    # The goal's budget, as the page's panel offers it from the same reason (budget_request.for).
+    assert served["diagnosis"]["kind"] == "budget_hold_goal"
     # The record is a pass behind: the task was answered and runs on, so its form is gone at once.
     gone = _served(facts, waiting_on="")
     assert gone["moves"] == ["cancel"]

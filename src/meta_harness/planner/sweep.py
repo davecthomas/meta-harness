@@ -39,7 +39,8 @@ A sweep also watches the pull request of each of the goal's tasks that ended
 `ready` or `review_unresolved`, which no RunTask workflow watches any more. It
 reads the pull request and its head commit's checks from GitHub, records each
 change as an event (`pull_request_checks` once a new head commit's checks
-settle, `pull_request_merged`, `pull_request_closed`) with the event id the
+settle, and again when a re-run there ends another way, `pull_request_merged`,
+`pull_request_closed`) with the event id the
 workflow uses for the same fact, so the fact is recorded once whoever sees it,
 and reports a merge to the task service as `closed` and a close without
 merging as `canceled`. It reads too the pull request of each of the goal's
@@ -110,6 +111,8 @@ from meta_harness.planner import (
     epics,
     goal_moves,
     intake,
+    issue_repo,
+    later_work,
     repos,
     sizing,
     ready,
@@ -123,15 +126,14 @@ from meta_harness.planner.tracker import Issue, Tracker, outside_author, task_te
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.run_service import base_failures
+from meta_harness.run_service.events import checks_id
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError, TaskClient
-from meta_harness import work
+from meta_harness import shown, work
 from meta_harness.events.client import Events
 
 TASK_TYPES = {"bug", "feature", "refactor", "dependency", "test", "security", "docs"}
-# A goal's task in one of these still has work to do, or waits for it: the goal is not met.
-UNFINISHED_TASK_STATUSES = ["queued", "blocked", "running", "taken_over", "ready", "review_unresolved"]
 # The goals no sweep covers, which a follow-up looks at instead, and how often.
 # A watching goal in one of these has a timed sweep, which leaves out its ended closed issues.
 SWEPT_WATCHING_STATUSES = ("active", "budget_exhausted")
@@ -164,6 +166,9 @@ class SweepResult:
     # Task ids, canceled with their pull request open, whose pull request the sweep found merged or closed.
     ended: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # The goal's tasks have ended and its plan names later work: that is planned now, and the goal is not met
+    # (later_work.py).
+    later_due: bool = False
     # Refs whose tracker was told how their task is going (tracker_progress.py).
     told: list[str] = field(default_factory=list)
     # Refs whose tracker was given, in a comment, the reason the issue was not started (tracker_replies.py).
@@ -391,7 +396,8 @@ async def _note_set_aside(goal: dict, tasks: TaskClient, events: Events, result:
 async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult):
     """Move an active goal to met once every issue it holds is closed and none of its tasks has work left. A
     goal that watches its label is never met while it watches. One that stopped watching before any issue came
-    holds none, and is met once none of its tasks has work left: no issue will ever come to it."""
+    holds none, and is met once none of its tasks has work left: no issue will ever come to it. A goal whose
+    plan names later work is not met either: the result says that work is due (later_work.py)."""
     if watch.watching(goal):
         return
     links = await asyncio.to_thread(_links, goal["id"])
@@ -400,7 +406,7 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
         return
     left = {link["task_id"] for link in links if link.get("set_aside") and link.get("task_id")}
     try:
-        unfinished = await asyncio.to_thread(tasks.list, UNFINISHED_TASK_STATUSES, goal["id"], None if left else 1)
+        unfinished = await asyncio.to_thread(tasks.list, list(shown.NOT_OVER), goal["id"], None if left else 1)
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return
@@ -428,6 +434,9 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
             # from this goal does not: the goal never takes it again. One another goal removed is free to take.
             if existing is None or (mine and not removed) or (removed and not mine):
                 return
+    if await asyncio.to_thread(later_work.waits, goal):
+        result.later_due = True
+        return
     met, changed = await asyncio.to_thread(_complete, goal["id"])
     if not changed:
         return
@@ -460,9 +469,7 @@ async def _take_in_added(
 ):
     """Take in the issues an operator added to the goal by ref, or its label watch did, which its label did not
     list. One in a repo the goal no longer names makes no task there. One whose tracker cannot tell its repo
-    works in the repo the planner picked for it (label_watch.py), which its link holds with the reason: the
-    watch placed it, and holding it again for its repo would ask the goal's owner what Muxxy already decided.
-    One that has closed is left to `_record_closed`, which records the close, so a reopen later finds it closed
+    works in the repo Muxxy gave it, as any issue does (_take_in_one). One that has closed is left to `_record_closed`, which records the close, so a reopen later finds it closed
     (store.reopen_link)."""
     names = {name.lower() for name in goal["repos"]}
     for link in await asyncio.to_thread(_links, goal["id"]):
@@ -476,8 +483,6 @@ async def _take_in_added(
         except (TrackerError, ValueError) as err:
             result.errors.append(f"{link['ref']}: {err}")
             continue
-        if not issue.repo and link.get("repo_reason"):
-            issue = replace(issue, repo=link["repo"])
         if issue.state == "open":
             seen.add(issue.ref)
             await _take_in(goal, issue, tracker, tasks, events, result, sizer)
@@ -549,6 +554,11 @@ async def _take_in_one(
         # The plan left it for a person: it stays held with their step until they close it.
         result.held.append(issue.ref)
         return
+    # An issue whose tracker cannot tell its repo works in the repo Muxxy gave it, which its link holds with the
+    # reason: the label watch placed it (label_watch.py), or a change of the goal's repos did (issue_repo.py).
+    # Holding it again for its repo would ask the goal's owner what Muxxy already decided.
+    if not issue.repo and (given := issue_repo.given(existing, goal["repos"])):
+        issue = replace(issue, repo=given)
     # An outsider's issue an operator let run is run as they read it. Its author can edit it afterwards: then
     # it waits to be read again, and no task is made, made over or split from the new text.
     if existing and not await still_as_read(issue, existing):
@@ -586,6 +596,9 @@ async def _take_in_one(
         # owner can push to (label_watch._place). That reason stays: the sweep's, written over it each turn,
         # would change what the goal's page and the tracker say back and forth.
         kept = watch.watching(goal) and (existing or {}).get("held_kind") == store.NO_REPO
+        # So does a plan's finding that its code is in none of the goal's repos (issue_repo.hold): naming one of
+        # them in the issue, which the sweep's reason asks for, would not be true.
+        kept = kept or issue_repo.elsewhere(existing, goal["repos"])
         if not existing:
             await asyncio.to_thread(
                 _save,
@@ -1001,7 +1014,7 @@ async def _size(
 async def _unended_task_ids(goal: dict, tasks: TaskClient, result: SweepResult) -> set[str] | None:
     """The ids of the goal's tasks that have not ended, or None when they could not be read."""
     try:
-        found = await asyncio.to_thread(tasks.list, UNFINISHED_TASK_STATUSES, goal["id"], None)
+        found = await asyncio.to_thread(tasks.list, list(shown.NOT_OVER), goal["id"], None)
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return None
@@ -1227,19 +1240,21 @@ async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_h
         # A pull request whose base the code host did not name leaves every failure the change's.
         whose = await base_failures.of_head(pull.repo, pull.base, pull.head_sha, failed, host=host)
         failed, inherited = whose.caused, whose.inherited
+    state = "failed" if failed else "passed"
     events.emit(
         "pull_request_checks",
         {
             "head_sha": pull.head_sha,
-            "state": "failed" if failed else "passed",
+            "state": state,
             "failed": failed,
             **({"inherited": inherited} if inherited else {}),
         },
         task_id=task["id"],
         actor="planner",
         tags={"goal_id": goal["id"]},
-        # The workflow's event id for the same fact, so the event service keeps one, whoever saw it first.
-        event_id=stable_event_id(task["id"], "pull_request_checks", pull.head_sha),
+        # The workflow's event id for the same outcome, so the event service keeps one, whoever saw it first. A
+        # re-run at the same head that ends another way is a new outcome, and its event is kept.
+        event_id=checks_id(task["id"], pull.head_sha, state, failed),
     )
 
 

@@ -32,6 +32,7 @@ import { SignIn, signOut } from "./features/auth/SignIn";
 import { Inbox } from "./components/Inbox";
 import { FEATURES } from "./features";
 import { CommandPalette } from "./components/CommandPalette";
+import { TalkButton } from "./features/speech/TalkButton";
 import { AdminMenu } from "./components/AdminMenu";
 import { AdminProvider } from "./components/Role";
 import { loadTrackers } from "./features/trackers/refs";
@@ -46,6 +47,7 @@ import { Announcer } from "./components/Announcer";
 import { Footer } from "./components/Footer";
 import { SkipLink, MAIN_ID } from "./components/SkipLink";
 import { RouteFocus } from "./components/RouteFocus";
+import { NoSuchRecord } from "./components/NoSuchRecord";
 import lockup from "./brand/muxxy-lockup.svg";
 import symbol from "./brand/muxxy-symbol.svg";
 import { LOGO_HEIGHT } from "./brand/sizes";
@@ -217,6 +219,7 @@ export function App() {
             {who && <Box visibleFrom="sm"><NewVersion /></Box>}
             {who && admin && <KillSwitchButton />}
             {who && <CommandPalette admin={admin} />}
+            {who && <TalkButton />}
             {who && <Inbox />}
             <ColorSchemeToggle />
             {who && <UserMenu who={who} view={view} />}
@@ -304,7 +307,7 @@ export function App() {
             {FEATURES.flatMap((f) => f.routes).map((r) => (
               <Route key={r.path} path={r.path} element={r.admin && !admin ? <AdminOnly viewing={view === "user"} /> : r.element} />
             ))}
-            <Route path="*" element={<NoSuchPage />} />
+            <Route path="*" element={<NoSuchRecord kind="page" id={location.pathname} />} />
           </Routes>
           </AdminProvider>
         )}
@@ -316,7 +319,6 @@ export function App() {
   );
 }
 
-// An address that is no page's: a mistyped or old link says so, with the ways on, where it once showed nothing.
 // An admin page opened by someone who is not one now: the page is not drawn, since every call it makes would be
 // refused. A sysadmin viewing as a regular user is offered the way back.
 function AdminOnly({ viewing }: { viewing: boolean }) {
@@ -333,22 +335,6 @@ function AdminOnly({ viewing }: { viewing: boolean }) {
           <Anchor component={RouterLink} to="/" size="sm">Overview</Anchor>
         </>
       )}
-    </Alert>
-  );
-}
-
-function NoSuchPage() {
-  const location = useLocation();
-  return (
-    <Alert color="yellow" title="No such page" maw={640} data-testid="no-such-page">
-      <Text size="sm" mb="xs">
-        Nothing is at <Text span ff="monospace">{location.pathname}</Text>. The link may be old, or the address mistyped.
-      </Text>
-      <Group gap="md">
-        <Anchor component={RouterLink} to="/" size="sm">Overview</Anchor>
-        <Anchor component={RouterLink} to="/goals" size="sm">Goals</Anchor>
-        <Anchor component={RouterLink} to="/tasks" size="sm">Tasks</Anchor>
-      </Group>
     </Alert>
   );
 }

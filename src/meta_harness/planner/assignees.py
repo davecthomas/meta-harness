@@ -22,7 +22,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from meta_harness import db, owners
+from meta_harness import db, owners, shown
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers.base import ASSIGNEE, TrackerError, scheme_of
 
@@ -34,7 +34,7 @@ ASSIGNED = "issue_assigned"
 # The trackers a goal names by default, and the meta-harness's own, whose people are console users by email.
 DEFAULT_TRACKER, OWN = "github", "mh"
 # A task in one of these has started and has not ended: its issue is assigned now, if it has no one.
-STARTED = ("running", "taken_over", "ready", "review_unresolved")
+STARTED = (*shown.LIVE, "ready", "review_unresolved")
 # The events the goal's page reads in one request; it pages back until it has all the goal's.
 EVENTS_READ = 500
 # The most requests it makes for one goal.

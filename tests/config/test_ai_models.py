@@ -96,7 +96,7 @@ def test_the_shipped_files_make_a_document_the_check_accepts(monkeypatch):
 
     document = ai_models.seed()
 
-    assert all(document["jobs"][key]["models"] for key in ai_models.JOB_KEYS)
+    assert [key for key in ai_models.JOB_KEYS if not document["jobs"][key]["models"]] == []
     assert ai_models.check(document, {"profiles": KINDS["profiles"].seed()}) == []
 
 
@@ -168,5 +168,35 @@ def test_a_document_saved_before_the_job_was_added_is_still_accepted(monkeypatch
     from meta_harness.config.kinds import KINDS
 
     document = ai_models.seed()
-    del document["jobs"]["health_issue"]
+    for added in ai_models.ADDED_LATER:
+        del document["jobs"][added]
     assert ai_models.check(document, {"profiles": KINDS["profiles"].seed()}) == []
+
+
+def test_talking_with_muxxy_is_a_job_of_one_speech_model_from_its_own_section():
+    job = ai_models.BY_KEY["talk"]
+    assert (job.name, job.tool, job.optional, job.many, job.catalog) == ("Talk with Muxxy", "", True, False, "speech")
+    planner = {**PLANNER, "talk": {"engine": "openai-realtime", "model": "gpt-realtime-2.1"}}
+    assert ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]["talk"] == {
+        "models": ["openai-realtime:gpt-realtime-2.1"],
+        "allowed": ["openai-realtime:gpt-realtime-2.1"],
+    }
+    # A file from before the job has none, and the engine `none` turns it off.
+    off = {**PLANNER, "talk": {"engine": "none", "model": ""}}
+    for file in (PLANNER, off):
+        assert ai_models.derive(TIERS, PLANNING, POLICY, file)["jobs"]["talk"] == {"models": [], "allowed": []}
+    # The one that ships is a speech model the library lists and prices.
+    assert ai_models.seed()["jobs"]["talk"]["models"][0] in ai_models.known_for(job)
+
+
+def test_a_model_that_takes_and_gives_speech_is_offered_to_talking_and_to_no_run():
+    from meta_harness.config import models
+
+    speech = {m["name"] for m in models.speech_catalog()}
+    assert speech and all(name.startswith("openai-realtime:") for name in speech)
+    assert all(m["input_per_1m"] and m["output_per_1m"] for m in models.speech_catalog()), "each is priced"
+    # The registry prices one as it prices a completions model: no coding tier and no other job is offered it.
+    for listed in (models.catalog(), models.embedding_catalog()):
+        assert not {m["model"] for m in listed} & {name.partition(":")[2] for name in speech}
+    assert speech <= ai_models.known() and ai_models.known_for(ai_models.BY_KEY["talk"]) == speech
+    assert not speech & ai_models.known_for_tiers()

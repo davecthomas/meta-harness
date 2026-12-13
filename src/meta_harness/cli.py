@@ -37,7 +37,7 @@ def _serve_logs(tag: str) -> None:
         from meta_harness import problems
 
         client = clients.events(tag)
-        problems.install(tag, client.emit)
+        problems.install(tag, client.emit, client.read, client.flush)
         # What this service sees of the systems outside Muxxy is shared with the others (outside.py).
         from meta_harness import outside
 

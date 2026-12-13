@@ -24,12 +24,13 @@ _OPERATORS = ("edited",)
 
 
 def versions(conn: psycopg.Connection, goal_id: str) -> list[dict[str, Any]]:
-    """The plan's versions, oldest first, each with who or what made it and how many tasks it has. The tasks
-    themselves are left out: `plans.at` reads one version whole."""
+    """The plan's versions, oldest first, each with who or what made it, how many tasks it has, and whether
+    its tasks became issues (`built`). The tasks themselves are left out: `plans.at` reads one version whole."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT version, source, created_by, created_at, note, stopped_at, jsonb_array_length(drafts) AS tasks, "
-            "jsonb_array_length(invalid) AS problems FROM planner.plan WHERE goal_id = %s ORDER BY version",
+            "jsonb_array_length(invalid) AS problems, coalesce(created, '{}'::jsonb) <> '{}'::jsonb AS built "
+            "FROM planner.plan WHERE goal_id = %s ORDER BY version",
             (goal_id,),
         )
         rows = cur.fetchall()
@@ -42,7 +43,13 @@ def baseline(history: list[dict[str, Any]]) -> int | None:
     """The version the latest one is compared with: the last an operator made, else the first of the planner's
     own run of versions. None when the latest is itself the baseline, so there is nothing to compare.
 
+    A version whose tasks became issues (`built`) is compared with nothing after it. The plan that follows it
+    plans the goal's later work, or plans over those issues: set against the built plan, it read as that plan's
+    tasks removed.
+
     Every operator sees the same comparison, since it comes from the versions and not from who looked when."""
+    built = max((n for n, row in enumerate(history[:-1]) if row.get("built")), default=-1)
+    history = history[built + 1 :]
     if len(history) < 2:
         return None
     latest = history[-1]

@@ -5,6 +5,8 @@ import { IconPlayerPlay } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { api } from "../../api";
+import { described } from "../../commands";
+import { GOAL } from "./goalCommands";
 import type { UnstickPlan, UnstickResult } from "./api";
 import { useData } from "../../data";
 import type { Run } from "../../action";
@@ -25,7 +27,7 @@ export function UnstickGoal({ goalId, onChanged }: { goalId: string; onChanged?:
   const task = (id: string, name: string) => <Anchor component={Link} to={`/tasks/${id}`} size="sm">{name}</Anchor>;
 
   async function go(run: Run) {
-    const did = await run(api.unstick(goalId));
+    const did = await run(described(GOAL.unstick, { goal: goalId }));
     setResult(did);
     onChanged?.();
   }

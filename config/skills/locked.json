@@ -3,7 +3,8 @@
     "no-ai-slop2",
     "adversarial-plan-review",
     "speak-simply",
-    "design-and-scope"
+    "design-and-scope",
+    "talk-with-muxxy"
   ],
   "renamed": {
     "architectural-coherence": "design-and-scope"

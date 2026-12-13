@@ -2,7 +2,7 @@
 
 import pytest
 
-from meta_harness.planner import board
+from meta_harness.planner import board, needs
 from meta_harness.planner.store import AUTONOMY
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
 
@@ -123,6 +123,7 @@ def test_an_issue_held_for_the_github_permission_is_in_needs_attention_while_tha
         "action": "grant_github",
         "asks": "Give a GitHub permission",
         "issues": ["github:o/r#1"],
+        "signature": "github_scope:ana@example.com:workflow",
     }
 
     found = _place([held, other], needs=[grant])
@@ -133,6 +134,41 @@ def test_an_issue_held_for_the_github_permission_is_in_needs_attention_while_tha
     )
     assert found["github:o/r#1"]["shown"] == "needs_you"
     assert found["github:o/r#2"]["column"] != "attention", "the need does not name it"
+    assert (found["github:o/r#1"]["need_key"], found["github:o/r#2"]["need_key"]) == (needs.key_of(grant), None)
+
+
+def test_each_card_names_the_need_that_asks_about_it_by_the_key_the_list_serves():
+    """The console matched a card to its need by a copy of this rule, and the copies differed: the copy read
+    `need_ref` and named the GitHub permission by hand. The card now names the need by its key, which is the key
+    the one list serves for it (needs.gather_both), the shared GitHub permission need included."""
+    reason = "it changes .github/workflows/ci.yml, and Muxxy may not change a workflow file"
+    held = _row("github:o/r#1", held_reason=reason, held_kind="access")
+    failed = _row("github:o/r#2", task_id="t2", task_status="failed")
+    calm = _row("github:o/r#3", task_id="t3", task_status="running")
+    grant = {
+        "ref": "",
+        "task_id": "",
+        "action": "grant_github",
+        "asks": "Give a GitHub permission",
+        "issues": ["github:o/r#1"],
+        "scope": "workflow",
+        "signature": "github_scope:ana@example.com:workflow",
+        "goal_id": "g-1",
+    }
+    retry = {"ref": "", "task_id": "t2", "action": "retry", "asks": "Failed", "goal_id": "g-1"}
+    tasks = [_task("t2", "failed", "operator"), _task("t3", "running")]
+
+    found = _place([held, failed, calm], tasks, [grant, retry])
+
+    assert {ref: row["need_key"] for ref, row in found.items()} == {
+        "github:o/r#1": "grant_github:github_scope:ana@example.com:workflow",
+        "github:o/r#2": "retry:t2",
+        "github:o/r#3": None,
+    }
+    # Another goal that acts as the same connection folds its need into this one (needs.one_each): the key stays.
+    other = {**grant, "goal_id": "g-2", "issues": ["github:o/r#9"]}
+    [served] = needs.one_each([grant, other])
+    assert needs.key_of(served) == found["github:o/r#1"]["need_key"]
 
 
 def test_a_stuck_goals_need_leaves_each_stuck_issue_where_it_stands():
@@ -353,9 +389,20 @@ def test_a_split_issue_whose_part_needs_a_person_is_in_needs_attention_naming_th
     need = {"ref": _ref(12), "task_id": "t-12", "action": "retry", "what": "It failed."}
     rows = [_split(1, 11, 12, 13), _closed(11), _part(12, "failed"), _part(13, "running")]
     found = _place(rows, needs=[need])[_ref(1)]
-    assert (found["column"], found["need_ref"]) == ("attention", _ref(12))
+    assert (found["column"], found["need_ref"], found["need_key"]) == ("attention", _ref(12), "retry:t-12")
     assert found["says"] == "Split into 3 parts: 1 done, 1 needs you (o/r#12), 1 at work"
-    assert _place([_split(1, 11, 12), _closed(11), _part(12, "running")])[_ref(1)]["need_ref"] is None
+    calm = _place([_split(1, 11, 12), _closed(11), _part(12, "running")])[_ref(1)]
+    assert (calm["need_ref"], calm["need_key"]) == (None, None)
+    # A part held for the GitHub permission: the split issue offers the one need that names that part.
+    grant = {
+        "ref": "",
+        "task_id": "",
+        "action": "grant_github",
+        "issues": [_ref(12)],
+        "signature": "github_scope:a:workflow",
+    }
+    held = _place([_split(1, 11, 12), _closed(11), _part(12, None)], needs=[grant])[_ref(1)]
+    assert held["need_key"] == "grant_github:github_scope:a:workflow"
 
 
 @pytest.mark.parametrize("states", [("queued", None), ("closed", "queued"), ("blocked", None)])

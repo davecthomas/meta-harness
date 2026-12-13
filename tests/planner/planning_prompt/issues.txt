@@ -39,6 +39,10 @@ its code, its tests, its recent commits. Work the repository already has is not 
   files or the commit that hold it.
 - For work the goal or its specification asks for, write no task, and add a gap that starts
   'Already done:' and says what is there and where.
+- For an issue whose code is in a repository this goal does not have, decide leave_out, with a reason
+  that starts 'In another repo:' and says where its code is and what in the issue or the code shows
+  it. Name that repository as owner/name when you can. Plan no task for it, and do not call it a
+  step for a person: nobody can do it until the goal has that repository.
 - For an issue whose work no change to the repository can do (granting a permission, changing a
   setting, a decision only a person can make), decide leave_out, with a reason that starts
   'Needs a person:' and says the step in one sentence. When the step is done in one place, end the

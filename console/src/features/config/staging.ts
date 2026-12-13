@@ -1,4 +1,5 @@
 import type { ConfigKind } from "../../api";
+import { REMEDIES } from "./remedies";
 
 // Changes to a configuration kind are staged on a copy of its document and saved together as one version.
 // These are the pieces that work on documents: reading and writing a value at a path, counting what
@@ -109,6 +110,7 @@ const JOBS: [string, string][] = [
   ["clean_up", "Clean up text"],
   ["health_issue", "Write a System health issue"],
   ["similar_goals", "Find similar goals"],
+  ["talk", "Talk with Muxxy"],
 ];
 
 // The targets of every job's reasons: its row and its allowed list. AiModelsView shows them together when the
@@ -152,6 +154,23 @@ const SYSTEM_HEALTH_FIELDS = [
   "high.per_day", "high.spread", "high.hours", "monthly_budget", "level",
 ];
 
+// The task policy settings a refused save's reason starts with (`check_task_policy` in config/kinds.py), each with
+// the target of the control that shows it. A reason names a setting whole (fieldOf): remedies.retry is the start of
+// remedies.retry_stronger, so a match on the start alone would put one's reasons under the other.
+const TASK_POLICY_FIELDS: Record<string, string> = {
+  max_parallel: "max_parallel",
+  system_parallel: "system_parallel",
+  "review.reviewers": "reviewers",
+  reviewer: "reviewers",
+  "review.max_rounds": "max_rounds",
+  "review.hold_minutes": "hold_minutes",
+  autonomy_modes: "autonomy_modes",
+  budget_policy: "budget_policy",
+  writing_pass: "writing_pass",
+  credential_redaction: "credential_redaction",
+  ...Object.fromEntries(REMEDIES.map(({ name }) => [`remedies.${name}`, name])),
+};
+
 // The field a reason names after its "<name>: " prefix: "<name>: resources.memory_gb must be ..." is about
 // resources.memory_gb, "<name>: unknown tools x" about tools.
 function fieldOf(rest: string, fields: string[]): string | null {
@@ -165,7 +184,7 @@ function fieldOf(rest: string, fields: string[]): string | null {
 // "profile:<name>:<field>" (field as in PROFILE_FIELDS, such as "resources.memory_gb"), "repo:<name>:<field>",
 // "tier:<name>:thinking", "tier:<name>:candidates", "tier:<name>:allowed", "tier:<name>:candidate:<i>" with
 // ":profile" or ":model" when the reason is about that part, or a field ("classifier", "classifier:allowed",
-// "default_tier", "on_exhausted", "max_parallel", "reviewers", "max_rounds"). A reason about a tier, profile or
+// "default_tier", "on_exhausted", a task policy target in TASK_POLICY_FIELDS). A reason about a tier, profile or
 // repo as a whole targets "tier:<name>", "profile:<name>" or "repo:<name>". null: no value in the view is about
 // it, so it shows above the view.
 export function reasonTarget(kind: ConfigKind, document: Record<string, any>, reason: string): string | null {
@@ -235,17 +254,8 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
   if (kind === "machine_prices") {
     return reason.match(/^(machines\.\d+(\.\w+)?|region) /)?.[1] ?? null;
   }
-  if (reason.startsWith("max_parallel")) return "max_parallel";
-  if (reason.startsWith("system_parallel")) return "system_parallel";
-  if (reason.startsWith("review.reviewers") || reason.startsWith("reviewer ")) return "reviewers";
-  if (reason.startsWith("review.max_rounds")) return "max_rounds";
-  if (reason.startsWith("review.hold_minutes")) return "hold_minutes";
-  if (reason.startsWith("remedies.retry_stronger")) return "retry_stronger";
-  if (reason.startsWith("remedies.fix_again")) return "fix_again";
-  if (reason.startsWith("remedies.raise_limit")) return "raise_limit";
-  if (reason.startsWith("remedies.auto_split")) return "auto_split";
-  if (reason.startsWith("remedies.rerun_checks")) return "rerun_checks";
-  return null;
+  const field = fieldOf(reason, Object.keys(TASK_POLICY_FIELDS));
+  return field ? TASK_POLICY_FIELDS[field] : null;
 }
 
 // A candidate's parts: harness:<profile>/<engine>:<model>.

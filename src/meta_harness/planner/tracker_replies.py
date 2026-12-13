@@ -67,7 +67,8 @@ async def write(goal: dict, tracker: Tracker, errors: list[str]) -> list[str]:
         try:
             signed = Provenance(COMMENT, goal=goal["id"])
             # A step only a person can take is a model's words (the plan's, or its run's check's): the writing
-            # pass reads it.
+            # pass reads it. Any other reason is this code's, or is composed of parts already prepared: the reason
+            # a plan gave for a split went through the writing pass when the plan was saved (planning.plain_plan).
             stepped = link.get("held_kind") == person_steps.HOLD
             text, source = (
                 (person_steps.told(reason), outbound.GENERATED) if stepped else (reply_for(reason), outbound.FIXED)

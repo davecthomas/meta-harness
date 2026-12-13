@@ -101,6 +101,30 @@ async def test_a_restart_retry_is_recorded_with_its_restart_retries_not_its_driv
     assert (payload["try"], payload["of"]) == (5, 5)
 
 
+async def test_only_a_retry_after_the_workers_own_restart_uses_up_a_restart_retry():
+    """A retry after an outside system came back and one after the worker's own restart are both none of the task's
+    tries. Only the second counts against the restart retries (rules.retries): an outage that used one up left the
+    task fewer for the next deploy that stopped it."""
+    from meta_harness.supervisor.loop import Supervisor
+    from meta_harness.supervisor.remedies import Context
+
+    tasks, events = Tasks(), Events()
+    supervisor = Supervisor(tasks, events, Workflows(), Host())
+    outage = tasks.add(
+        "failed", status_reason="TaskFailed: every candidate failed (3 runs)", drives=1, restart_retries=2
+    )
+    restarted = tasks.add("failed", status_reason=RESTARTED, drives=1, restart_retries=2)
+    retry = registry.get("retry")
+
+    for task, situation in ((outage, "retry_after_outside"), (restarted, "retry_due")):
+        decision = rules.Decision("supervisor", situation, "why", action="retry", kind=situation)
+        await retry.apply(Context(task, None, None, decision, supervisor))
+
+    assert (outage["drives"], outage["restart_retries"]) == (1, 2), "the outage's retry is none of its restart retries"
+    assert (restarted["drives"], restarted["restart_retries"]) == (1, 3)
+    assert tasks.uncounted == [outage["id"], restarted["id"]]
+
+
 async def test_a_remedy_that_cannot_be_applied_is_recorded_as_failed_with_its_error():
     from meta_harness.supervisor.loop import Supervisor
 

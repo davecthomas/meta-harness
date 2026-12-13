@@ -3,6 +3,7 @@ browser, with the same words. These run without Postgres."""
 
 import pytest
 
+from meta_harness import budget_request
 from meta_harness.supervisor import explain
 
 
@@ -68,11 +69,31 @@ def test_the_supervisor_finding_a_clean_review_says_it_as_a_conflict():
     assert found["kind"] == "clean_conflict" and found["summary"] == explain.CLEAN_CONFLICT["summary"]
 
 
+TASK_HOLD = budget_request.hold_reason("fix run 2", "1.65", budget_request.task_why("0.4", "3"))
+GOAL_HOLD = budget_request.hold_reason("fix run 2", "1.65", budget_request.goal_why("g-1", "9.5", "10", "0.25", 2))
+PARALLEL_HOLD = budget_request.hold_reason(
+    "a parallel run", "5", budget_request.goal_left_why("g-1", "10", "3", "5"), parallel=True
+)
+
+
 def test_only_a_failure_or_a_budget_hold_has_a_diagnosis():
     assert explain.diagnose({"status": "running", "status_reason": "working"}) is None
     assert explain.diagnose({"status": "ready"}) is None
-    held = explain.diagnose({"status": "running", "waiting_on": "budget", "status_reason": "held"})
+    held = explain.diagnose({"status": "running", "waiting_on": "budget", "status_reason": TASK_HOLD})
     assert held["kind"] == "budget_hold" and held["remedies"] == ["task"]
+
+
+def test_a_budget_hold_is_diagnosed_with_only_the_one_budget_that_lifts_it():
+    def said(reason: str) -> tuple[str, str]:
+        found = explain.diagnose({"status": "running", "waiting_on": "budget", "status_reason": reason})
+        assert found is not None and found["detail"] == reason and found["remedies"] == ["task"]
+        return found["kind"], " ".join((found["summary"], found["cause"], found["fix"])).lower()
+
+    kind, words = said(TASK_HOLD)
+    assert kind == "budget_hold" and "spend limit" in words and "budget" not in words
+    for reason in (GOAL_HOLD, PARALLEL_HOLD):
+        kind, words = said(reason)
+        assert kind == "budget_hold_goal" and "goal's budget" in words and "limit" not in words
 
 
 def test_an_issue_the_planner_refused_says_why():

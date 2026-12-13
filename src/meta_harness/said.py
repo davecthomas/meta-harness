@@ -313,9 +313,14 @@ KINDS: dict[str, Kind] = {
         "The task is paused: its next run needs more than any one task may spend.",
         "End the task, or first raise the most one task may spend in the task policy.",
     ),
+    # A budget hold names the one budget that lifts it (budget_request.held_for): the task's limit, or the goal's.
     "budget_hold": Kind(
-        "The task is paused at its spend limit or its goal's budget.",
-        "Raise the limit or the budget to carry on, or end the task.",
+        "The task is paused at its spend limit.",
+        "Raise its spend limit to carry on, or end the task.",
+    ),
+    "budget_hold_goal": Kind(
+        "The task is paused: its goal has too little budget left for the next run.",
+        "Raise the goal's budget to carry on, or end the task.",
     ),
     "review_hold": Kind(
         "The review asks for changes, and the fix run waits for you.",
@@ -1383,7 +1388,10 @@ HELD: dict[str, Kind] = {
         "Read it again, then press Run as written.",
     ),
     "outsider": Kind("Someone without write access opened this issue.", "Read it, then press Run as written."),
-    "no_repo": Kind("This issue does not say which of the goal's repos it is for.", "Edit the issue to name its repo."),
+    "no_repo": Kind(
+        "Muxxy does not know which repo this issue's work is in.",
+        "Name the repo in the issue, or change the goal's repos when its code is in none of them.",
+    ),
     "copy": Kind("This issue is the same work as another issue in its goal.", "Remove the copy, or press Run it too."),
     "after_plan": Kind(
         "This issue joined the goal after its plan was approved.",

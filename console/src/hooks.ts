@@ -100,7 +100,7 @@ export function useEventStream(taskIds: string[], from: number | null, onEvent: 
     let position = from;
 
     const open = () =>
-      api.streamTicket().then(
+      api.ticket("stream").then(
         ({ base, ticket }) => {
           if (!live) return;
           stream = new EventSource(tailUrl(key.split(","), position, base, ticket));

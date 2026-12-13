@@ -1,6 +1,9 @@
 """The privacy policy and the terms of service are the sysadmin's to write in the console
 (planner/public_pages.py), and anyone may read them."""
 
+import re
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -37,6 +40,18 @@ def test_a_page_names_muxxy_shows_its_text_and_links_to_the_other_page_and_to_si
     said = '<p class="tagline">The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale</p>'
     assert page.index("<b>Muxxy</b></header>" + said) < page.index("<h1>Privacy policy</h1>")
     assert "Last updated" not in public_pages.document("terms", public_pages.TERMS)
+
+
+def test_the_pages_mark_and_tab_icon_are_files_the_console_ships():
+    """The pages draw their images from the console's public files, so a renamed or missing one is a broken image.
+    The mark is the one built for 44 pixels, so its cyan rim shows on the dark theme."""
+    page = public_pages.document("terms", public_pages.TERMS)
+    shipped = Path(__file__).resolve().parents[2] / "console" / "public"
+
+    named = re.findall(r'(?:src|href)="/([\w.-]+\.(?:png|svg))"', page)
+    assert "logo-44.png" in named and "favicon.svg" in named
+    for name in named:
+        assert (shipped / name).is_file(), f"{name} is not in console/public"
 
 
 @pytest.fixture

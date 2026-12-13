@@ -113,6 +113,7 @@ def test_a_running_tasks_issue_is_left_as_it_is_and_its_draft_is_kept_for_the_ne
     # While the task runs, a draft is refused without a model call, and says the kept draft waits.
     drafted = client.post(_url(goal, "fix-draft"), json={"ref": ref}, headers=OPERATOR)
     assert drafted.status_code == 409 and "kept draft is offered once the task ends" in drafted.json()["detail"]
+    assert accepted.json()["error"] == drafted.json()["error"] == "IssueInRun"
     assert gateway["seen"] == []
 
     # Once the task ends, the kept draft is offered again with no model call.

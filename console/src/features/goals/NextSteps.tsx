@@ -3,13 +3,15 @@ import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Te
 import { IconArrowRight, IconBulb, IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../api";
-import { ActionButton } from "../../components/ActionButton";
+import { CommandButton } from "../../components/CommandButton";
 import { VoiceMark } from "../../components/Voice";
 import { Said } from "../../components/Said";
 import { useData } from "../../data";
 import { beingWritten } from "../narratives/api";
 import { AUTONOMY, approvesItself, type Autonomy } from "./autonomy";
 import type { NextStep } from "./api";
+import { GOAL } from "./goalCommands";
+import { usd } from "../../money";
 
 export type { NextStep, NextStepsRead } from "./api";
 
@@ -41,15 +43,15 @@ function Step({ step, goalId, onStarted }: { step: NextStep; goalId: string; onS
           </Group>
         ) : (
           // Busy until every page counting what needs the operator shows the new goal's plan, then on to the goal.
-          <ActionButton
+          <CommandButton
+            command={GOAL.next_step}
+            given={{ goal: goalId, step: step.id }}
             size="sm"
             color="teal"
             doing="Starting…"
             rightSection={<IconArrowRight size={16} />}
-            run={async (run) => onStarted((await run(api.startNextStep(goalId, step.id))).goal_id)}
-          >
-            Start a goal from this
-          </ActionButton>
+            onDone={(started) => onStarted(started.goal_id)}
+          />
         )}
       </Group>
     </Paper>
@@ -143,7 +145,7 @@ export function NextSteps({ goalId, ended, planning = false, autonomy = "standar
         {steps.map((step) => <Step key={step.id} step={step} goalId={goalId} onStarted={(id) => navigate(`/goals/${id}`)} />)}
         {steps.length > 0 && (
           <Text size="sm" c="dimmed" data-testid="next-steps-says">
-            A goal you start here uses this goal's repos and settings, with a budget of ${Number(read?.budget_usd ?? 0).toFixed(2)}. Muxxy plans it first, which costs money. {approvesItself(autonomy) ? `At ${AUTONOMY[autonomy].label} it approves the plan itself and starts the tasks.` : "No task runs until you approve the plan."}
+            A goal you start here uses this goal's repos and settings, with a budget of {usd(read?.budget_usd)}. Muxxy plans it first, which costs money. {approvesItself(autonomy) ? `At ${AUTONOMY[autonomy].label} it approves the plan itself and starts the tasks.` : "No task runs until you approve the plan."}
           </Text>
         )}
         {!steps.length && !writing && written && !error && (

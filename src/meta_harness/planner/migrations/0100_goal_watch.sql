@@ -2,7 +2,7 @@
 
 -- Created by the meta-harness in run t-ea11e28a2d3d:run-1.
 
--- The label watch (docs/specs/watch-a-label.md). All three columns are nullable, so old code runs beside them.
+-- The label watch (docs/technical-design.md, "Watch columns"). All three columns are nullable, so old code runs beside them.
 -- watch: {"repos": [], "since": "<time>", "stopped_at": null}. intake_at: when the goal's open intake started.
 -- repo_reason: why the planner chose the issue's repo.
 ALTER TABLE planner.goal ADD COLUMN IF NOT EXISTS watch jsonb;

@@ -645,6 +645,25 @@ def test_a_hold_for_a_tasks_own_limit_ends_where_nobody_is_asked_and_one_for_its
     assert decide(_with(held, autonomy="standard")).owner == "operator"
 
 
+def _names(decision: rules.Decision) -> str:
+    """Everything a person reads of a decision: its reason, its ask and its said.py kind's sentence."""
+    kind = said.KINDS[decision.kind]
+    return " ".join((decision.reason, decision.ask, kind.what, kind.next)).lower()
+
+
+@pytest.mark.parametrize("autonomy", ["ask", "standard"])
+def test_a_budget_hold_names_only_the_one_budget_that_lifts_it(autonomy):
+    task_hold = decide(
+        Facts("running", "running", goal="active", waiting_on="budget", own_limit=True, autonomy=autonomy)
+    )
+    goal_hold = decide(Facts("running", "running", goal="active", waiting_on="budget", autonomy=autonomy))
+    assert (task_hold.owner, task_hold.situation, task_hold.kind) == ("operator", "budget_hold", "budget_hold")
+    assert (goal_hold.owner, goal_hold.situation, goal_hold.kind) == ("operator", "budget_hold", "budget_hold_goal")
+    # A person told to raise the task's limit on a goal's hold, a parallel one above all, makes it worse.
+    assert "spend limit" in _names(task_hold) and "budget" not in _names(task_hold).replace("spend limit", "")
+    assert "goal's budget" in _names(goal_hold) and "limit" not in _names(goal_hold)
+
+
 def _missing(**facts) -> Facts:
     return _ready("checks_missing", number=903, missing_checks=("console", "e2e"), **facts)
 

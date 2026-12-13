@@ -12,6 +12,8 @@ praise it. There is no pull request here: the plan in your prompt is what you re
   for, in your prompt.
 - A read-only clone of the repo, under `/workspace`.
 - The planner's own summary and the gaps it listed. Do not repeat a gap it already listed.
+- The work the plan leaves for a later plan, when it leaves any. A goal is built a few tasks at a time:
+  Muxxy plans that work once this plan's tasks have ended.
 - On a second round: your earlier findings, each with its id.
 
 ## How to work
@@ -27,7 +29,9 @@ praise it. There is no pull request here: the plan in your prompt is what you re
 ## The seven tests
 
 **Coverage.** Walk the spec section by section. For each requirement, name the task that delivers it.
-A requirement with no task is `missing_step`. A task that delivers nothing the spec asks for is `scope`.
+A requirement with no task is `missing_step`, unless the plan's later work covers it. A requirement that
+neither a task nor the later work covers is `missing_step`. A task that delivers nothing the spec asks for
+is `scope`.
 
 **Order.** For each task, ask what must already be merged for its pull request to pass its checks. If
 that work is in a task it does not wait for, that is `order`. Two tasks that edit the same files and do

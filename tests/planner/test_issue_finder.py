@@ -114,7 +114,9 @@ def test_a_link_names_its_issue_by_key_in_what_find_returns(world, monkeypatch):
     [row] = _get(client, "find", keys="https://github.com/o/secret/issues/3", repos=REPO, tracker="github").json()[
         "found"
     ]
-    assert row["key"] == "o/secret#3" and "not one of these repos" in row["why"]
+    assert (
+        row["key"] == "o/secret#3" and row["why"] == "o/secret#3 is in o/secret, which is not one of the goal's repos"
+    )
 
 
 def test_the_list_reads_no_description_says_its_age_and_who_holds_each(world, monkeypatch):  # noqa: F811
@@ -247,8 +249,45 @@ def test_a_github_issue_of_a_repo_not_asked_for_is_not_read(world, monkeypatch):
 
     monkeypatch.setattr(github, "read", one)
     [row] = _get(client, "find", keys="o/secret#1", repos=REPO, tracker="github").json()["found"]
-    assert row["issue"] is None and "not one of these repos" in row["why"]
+    assert row["issue"] is None and "not one of the goal's repos" in row["why"]
     assert _get(client, "list", repos="o/unknown", tracker="github").status_code == 404
+
+
+def test_find_names_a_github_key_typed_in_other_case_as_the_registry_spells_it(world):  # noqa: F811
+    client, github, _, _, _ = world
+    n = _number()
+    ref = github.add(REPO, n, labels=[])
+
+    [row] = _get(client, "find", keys=f"{REPO.upper()}#{n}", repos=REPO, tracker="github").json()["found"]
+
+    assert row["why"] == "" and row["issue"]["ref"] == ref and row["issue"]["repo"] == REPO
+
+
+@pytest.mark.parametrize(
+    "key, ref, asked",
+    [
+        ("o/secret#3", "github:o/secret#3", {"repos": REPO, "tracker": "github"}),
+        ("OPS-1", "jira:OPS-1", VL),
+    ],
+)
+def test_find_refuses_a_ref_in_the_words_goal_create_uses(world, monkeypatch, key, ref, asked):  # noqa: F811
+    client, github, jira, _, _ = world
+
+    async def unread(ref):
+        raise AssertionError(f"read {ref}")
+
+    monkeypatch.setattr(github, "read", unread)
+    monkeypatch.setattr(jira, "read", unread)
+    goal = {"statement": "Fix bugs", "repos": [REPO], "tracker": asked["tracker"], "refs": [ref], "start": False}
+    if asked["tracker"] == "jira":
+        goal["tracker_settings"] = {"project": "VL"}
+    created = client.post("/v1/goals", json=goal, headers=OPERATOR)
+
+    [row] = _get(client, "find", keys=key, **asked).json()["found"]
+
+    assert created.status_code == 422 and row["issue"] is None
+    # One rule, two names for the issue: create names the ref it was sent, Find the key typed.
+    assert row["why"].startswith(f"{key} ") and created.json()["detail"] == ref + row["why"].removeprefix(key)
 
 
 def test_too_many_keys_at_once_are_refused(world):  # noqa: F811

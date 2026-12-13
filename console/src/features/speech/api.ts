@@ -10,8 +10,21 @@ export interface Speech {
   max_seconds: number;
 }
 
+// Whether this person can talk with Muxxy, and what turns it on (GET /v1/me/talk).
+export interface Talk {
+  // Whether a press starts a conversation: a model is chosen, and the person has a key for its provider.
+  enabled: boolean;
+  // Whether a model is chosen for the job "Talk with Muxxy". With none, nobody can talk.
+  chosen: boolean;
+  // The provider the chosen model runs on, and whether the person has its key.
+  providers: { provider: string; name: string; set: boolean }[];
+}
+
 // The speech feature's reads and sends; src/api.ts spreads them into `api`.
 export const speechApi = {
+  // A key set or removed changes the person's account, and the model chosen for the job is the deployment's
+  // configuration.
+  talk: () => read<Talk>("/v1/me/talk", { on: ["account", "config"] }),
   // A key set or removed changes the person's account, in this tab or another. The providers with speech to text
   // and the longest recording are the deployment's configuration.
   speech: () => read<Speech>("/v1/me/speech", { on: ["account", "config"] }),

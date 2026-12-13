@@ -1,6 +1,6 @@
 # Created by the meta-harness in run t-69e7104d7361:run-2 on harness:pi-careful/claude:claude-opus-5-5.
 
-"""A goal that watches a label (docs/specs/watch-a-label.md, part 1): its setting, the look for another goal
+"""A goal that watches a label (docs/technical-design.md, "Watching a label"): its setting, the look for another goal
 that watches the same label, and turning the watch off and on.
 
     POST /v1/goals/{goal_id}/watch    {"on": false} stops watching; {"on": true} watches again

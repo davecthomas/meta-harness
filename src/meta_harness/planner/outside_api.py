@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db, outside
+from meta_harness import db, outside, shown
 from meta_harness.planner import needs, store
 from meta_harness.run_service import base_repair
 from meta_harness.supervisor import failures
@@ -27,8 +27,9 @@ log = logging.getLogger("meta_harness.planner")
 
 # The goals whose work an outage can hold: every one that is not over.
 OPEN = ("planning", "active", "stalled", "budget_exhausted")
-# The tasks an outage can hold: every one that has not ended.
-WAITING = ["queued", "blocked", "running", "taken_over", "ready", "review_unresolved", "failed"]
+# The tasks an outage can hold: every one that is not over, and a failed one, which waits for the system that
+# failed it to come back (shown.of_task).
+WAITING = [*shown.NOT_OVER, "failed"]
 
 
 def held(tasks: Any) -> dict[str, int]:

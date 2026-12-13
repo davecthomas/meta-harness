@@ -220,6 +220,8 @@ export interface BudgetRequest {
   goal_id?: string;
   share_usd?: string;
   running?: number;
+  // A hold before a task's parallel first runs: what the whole goal has left, in place of a share.
+  goal_left_usd?: string;
 }
 
 // Where a task's change stands, as the server decides it (src/meta_harness/shown.py STAGES).
@@ -368,6 +370,13 @@ export interface Diagnosis {
   detail: string;
 }
 
+// Where a connection that stays open is opened, and the ticket that opens it. base: the edge's own address, or ""
+// for the page's own. ticket: null locally, where the edge asks for none.
+export interface Ticket {
+  base: string;
+  ticket: string | null;
+}
+
 export interface MhEvent {
   position: number;
   event_id: string;
@@ -435,10 +444,11 @@ export const api = {
   signIn: (credential: string) =>
     send<{ identity: string }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }, { changes: [{ kinds: ["account"] }] }),
   signOut: () => send<{ signed_out: boolean }>("/auth/logout", { method: "POST" }, {}),
-  // Where to open the live event stream, and the ticket that opens it (null locally). No press asks for it and it
-  // changes nothing a page shows, so it is no described send: only the code that opens a stream calls it
-  // (changes.ts, hooks.ts).
-  streamTicket: () => call<{ base: string; ticket: string | null }>("/auth/stream-ticket", { method: "POST" }),
+  // Where to open a connection that stays open, and the ticket that opens it: the stream of events, or a spoken
+  // conversation with Muxxy. It changes nothing a page shows, and whoever opens the connection asks again at
+  // each try, so it is no described send: only the code that opens one calls it (changes.ts, hooks.ts,
+  // features/speech/talk.ts).
+  ticket: (to: "stream" | "talk") => call<Ticket>(`/auth/${to}-ticket`, { method: "POST" }),
   repos: () => read<{ name: string }[]>("/v1/repos", { on: ["repo", "config"] }, (r: unknown) => listed(r, "repos")),
   // The repos a goal may name: the registry's, and every one the operator can push to with their GitHub connection.
   goalRepos: () => read<{ name: string }[]>("/v1/repos?pushable=1", { on: ["repo", "account"] }, (r: unknown) => listed(r, "repos")),

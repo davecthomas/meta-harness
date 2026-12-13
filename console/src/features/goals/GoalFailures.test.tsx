@@ -6,7 +6,7 @@ import type { Diagnosis, IssueProgress, Task } from "../../api";
 import { proseOnce } from "./proseOnce";
 import { theme } from "../../theme";
 import { GoalFailures, groups } from "./GoalFailures";
-import { needOf } from "./GoalBoard";
+import { servedNeed } from "./GoalBoard";
 import type { ServerNeed } from "../overview/needsYou";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -29,7 +29,7 @@ function show(issues: IssueProgress[], onChanged?: () => void, needs: ServerNeed
   const shown = render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <GoalFailures issues={issues} need={needOf(needs)} tasks={{ "t-1": { id: "t-1", title: "Record prompts", max_usd: "12" } as Task }} onChanged={onChanged} />
+        <GoalFailures issues={issues} need={servedNeed(needs)} tasks={{ "t-1": { id: "t-1", title: "Record prompts", max_usd: "12" } as Task }} onChanged={onChanged} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -49,16 +49,18 @@ const GRANT_SAID: Diagnosis = {
 const ROUNDS_SAID: Diagnosis = { kind: "fix_rounds", summary: "The review still asked for changes after 3 fix rounds", cause: "The pull request is open.", fix: "Read the last review.", remedies: ["task", "retry"], detail: "the review loop used its 3 fix rounds" };
 const REFUSED_SAID: Diagnosis = { kind: "refused_no_checks", summary: "Not started: the issue names no acceptance checks", cause: "A task needs commands that prove its work.", fix: 'Add an "## Acceptance checks" section to the issue with one command per line.', remedies: ["issue", "config"], detail: "no ## Acceptance checks" };
 
+// Each names the key of the need its card would offer, as the planner serves it (planner/board.py need_key). The
+// list decides whether that need is there.
 const ISSUES = [
-  issue("github:o/r#1", { task_id: "t-1", task_status: "failed", task_status_reason: GRANT, diagnosis: GRANT_SAID }),
-  issue("github:o/r#5", { task_id: "t-5", task_status: "failed", task_status_reason: GRANT.replace("pi-careful", "pi-lean"), diagnosis: GRANT_SAID }),
-  issue("github:o/r#2", { task_id: "t-2", task_status: "review_unresolved", task_status_reason: "the review loop used its 3 fix rounds", diagnosis: ROUNDS_SAID }),
-  issue("github:o/r#3", { refused_reason: "the issue has no ## Acceptance checks and the repo registry names no default checks", diagnosis: REFUSED_SAID }),
-  issue("github:o/r#4", { task_id: "t-4", task_status: "running" }),
+  issue("github:o/r#1", { task_id: "t-1", need_key: "retry-t-1", task_status: "failed", task_status_reason: GRANT, diagnosis: GRANT_SAID }),
+  issue("github:o/r#5", { task_id: "t-5", need_key: "retry-t-5", task_status: "failed", task_status_reason: GRANT.replace("pi-careful", "pi-lean"), diagnosis: GRANT_SAID }),
+  issue("github:o/r#2", { task_id: "t-2", need_key: "settle_review-t-2", task_status: "review_unresolved", task_status_reason: "the review loop used its 3 fix rounds", diagnosis: ROUNDS_SAID }),
+  issue("github:o/r#3", { need_key: "open_issue-github:o/r#3", refused_reason: "the issue has no ## Acceptance checks and the repo registry names no default checks", diagnosis: REFUSED_SAID }),
+  issue("github:o/r#4", { task_id: "t-4", need_key: "merge-t-4", task_status: "running" }),
 ];
 
 test("issues that failed the same way are one message: what happened, why, and what to do", () => {
-  expect(groups(ISSUES, {}, needOf(NEEDS)).map((g) => [g.diagnosis.kind, g.items.length])).toEqual([
+  expect(groups(ISSUES, {}, servedNeed(NEEDS)).map((g) => [g.diagnosis.kind, g.items.length])).toEqual([
     ["grant_spend_limit", 2],
     ["fix_rounds", 1],
     ["refused_no_checks", 1],

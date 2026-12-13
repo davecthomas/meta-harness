@@ -6,6 +6,7 @@ from decimal import Decimal
 
 import pytest
 
+from meta_harness import shown
 from meta_harness.planner import goal_moves, plan_pass, sweep
 from meta_harness.planner.store import AUTONOMY
 from meta_harness.tasks.store import TRANSITIONS
@@ -114,13 +115,15 @@ def test_a_cancel_cancels_what_has_not_started_stops_what_runs_and_leaves_open_p
         {"id": "c", "status": "closed", "pr_url": "https://github.com/o/r/pull/3"},
         # Sent back to the queue for a review round: its pull request stays open, as the cancel leaves it.
         {"id": "f", "status": "queued", "pr_url": "https://github.com/o/r/pull/4"},
+        # A person took it over, and its workflow still runs: the cancel stops it as it stops a running one.
+        {"id": "t", "status": "taken_over"},
     ]
-    assert goal_moves.cancel_effect(tasks) == {"canceled": ["q", "b"], "stopped": ["r"], "left": ["p", "f"]}
+    assert goal_moves.cancel_effect(tasks) == {"canceled": ["q", "b"], "stopped": ["r", "t"], "left": ["p", "f"]}
 
 
 class _Tasks:
-    """A task service that lists the goal's tasks and cancels as the real one does: a running task is only asked
-    to stop."""
+    """A task service that lists the goal's tasks and cancels as the real one does: a task whose workflow runs is
+    only asked to stop."""
 
     def __init__(self, tasks: list[dict]):
         self.tasks = {task["id"]: dict(task) for task in tasks}
@@ -130,7 +133,7 @@ class _Tasks:
 
     def cancel(self, task_id: str, reason: str = "", actor: str | None = None) -> dict:
         task = self.tasks[task_id]
-        if task["status"] == "running":
+        if task["status"] in shown.LIVE:
             task["cancel_requested"] = True
         else:
             task["status"] = "canceled"

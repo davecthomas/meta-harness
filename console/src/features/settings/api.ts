@@ -25,6 +25,8 @@ export interface SettingDefaults {
   max_task_usd: string;
   // How many tasks one issue may become when the planner splits it.
   max_split_parts?: number;
+  // The most new tasks one plan holds: Muxxy plans the rest of a goal when those have ended.
+  max_new_tasks?: number;
   // Each kind of task with the models that run it by default, and every model a user may pick for one.
   // The levels of autonomy the sysadmin offers, least to most.
   autonomy_modes?: ("ask" | "standard" | "full" | "yolo")[];

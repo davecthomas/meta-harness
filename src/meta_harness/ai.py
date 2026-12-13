@@ -10,12 +10,22 @@ a spend limit, and one named no payer, which refused every Muxxy Health summary 
 
     answer = await ai.ask(work.current(), "report", model, system, prompt, SCHEMA, max_tokens=400)
     answer.data, answer.model, answer.usd
+
+A spoken conversation is one call that stays open (`converse`). The same holds for it: who pays, the limits, the
+payer's keys, its cost.
+
+    async with ai.converse(work.current(), model, system=instructions, tools=tools) as talk:
+        async for frame in talk:
+            ...
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -26,6 +36,13 @@ from meta_harness.work import Work
 STRUCTURED = "/v1/structured"
 # The longest one model call may take. A call that plans or splits a large issue says so with `timeout`.
 SECONDS = 60.0
+# The gateway's socket for a spoken conversation, and the job a conversation is made and counted as.
+SPOKEN, TALK = "/v1/speech-to-speech", "talk"
+# How long a conversation that is being ended waits for the gateway's last report of what it cost.
+LAST_REPORT_SECONDS = 5.0
+# What a close of the gateway's socket means as the status its HTTP routes answer with, which is how a failure
+# is told apart everywhere else (outside.classify). Any other close is the gateway or the provider failing.
+CLOSES = {4400: 400, 4401: 401, 4403: 403, 4408: 408, 4429: 429}
 
 
 class AiError(errors.OutsideError):
@@ -185,16 +202,25 @@ def _code(body: str) -> str:
     return code if isinstance(code, str) and code.isidentifier() else ""
 
 
-def _refused(err: remote.Refused, told: bool = True) -> AiError:
-    """The error for an answer the gateway gave with a failure. Its text names the gateway's code after its status,
-    so outside.classify tells a provider's failure from the gateway's own, then its reason unless `told` is False
-    for a caller that words the reason itself. `status` and `detail` are the answer's."""
-    code = _code(err.body)
+def _failed(status: int, code: str, detail: str, told: bool = True) -> AiError:
+    """The error for a failure the gateway told. Its text names the gateway's code after its status, so
+    outside.classify tells a provider's failure from the gateway's own, then its reason unless `told` is False
+    for a caller that words the reason itself. `status` and `detail` are the gateway's."""
     named = f" ({code})" if code else ""
-    reason = f": {err.detail.rstrip('. ')}" if told and err.detail and err.detail != code else ""
-    failed = AiError(f"The HTTP Gateway answered {err.status}{named}{reason}.", status=err.status)
-    failed.detail = err.detail
+    reason = f": {detail.rstrip('. ')}" if told and detail and detail != code else ""
+    failed = AiError(f"The HTTP Gateway answered {status}{named}{reason}.", status=status)
+    failed.detail = detail
     return failed
+
+
+def _refused(err: remote.Refused, told: bool = True) -> AiError:
+    """The error for an answer the gateway gave with a failure."""
+    return _failed(err.status, _code(err.body), err.detail, told)
+
+
+def _lost() -> AiError:
+    """The error for a conversation whose socket was lost."""
+    return AiError("The HTTP Gateway stopped answering, so the conversation ended.", "Start it again.")
 
 
 # The gateway's route for speech to text.
@@ -271,3 +297,185 @@ async def hear(work: Work, audio: bytes, mime_type: str, *, transport: httpx.Asy
     result = result if isinstance(result, dict) else {}
     spend.record(work, "speech", str(result.get("usd_cost") or "0"), str(result.get("engine") or ""))
     return str(result.get("text") or "").strip()
+
+
+class Conversation:
+    """One spoken conversation with a model, open on the gateway (`converse`). Sound goes in and comes out as
+    bytes, and everything else as the gateway's frames, which its docs/speech-to-speech.md lists. `send` takes
+    either, and iterating gives either until the conversation is over.
+
+    What it costs is recorded as it grows, at each of the gateway's reports, so the spend limits count a
+    conversation while it runs, and one that is cut off loses only what it cost since its last report. A limit
+    reached at a report ends the conversation, and `stopped` then holds the limit's own error.
+    """
+
+    def __init__(
+        self,
+        work: Work,
+        model: str,
+        system: prompts.Prompt,
+        start: dict[str, Any],
+        transport: httpx.AsyncBaseTransport | None,
+    ) -> None:
+        self.work, self.model, self.system = work, model, system
+        # The gateway's id for it, once it has started, and what it has cost so far.
+        self.id, self.usd = "", Decimal(0)
+        # Why Muxxy ended it, when it did: a spend limit that was reached, or totals it could not read.
+        self.stopped: errors.MuxxyError | None = None
+        self._start, self._transport = start, transport
+        self._open = contextlib.AsyncExitStack()
+        self._socket: remote.Socket | None = None
+        # The gateway's own word on why it failed, which comes just before it closes the socket.
+        self._error: dict[str, Any] = {}
+        self._over = False
+
+    async def __aenter__(self) -> Conversation:
+        """Opens it. Raises as `converse` says."""
+        engine, _, name = self.model.partition(":")
+        if not name or engine == "none":
+            raise NoModel(
+                "No model is chosen for talking with Muxxy.", "A sysadmin picks one under Configuration, AI models."
+            )
+        _checked(self.work, TALK)
+        url, key = _gateway()
+        try:
+            with self.work.run():
+                gateway = await self._open.enter_async_context(
+                    remote.connect("gateway", url, remote.bearer(key), transport=self._transport)
+                )
+                self._socket = await self._open.enter_async_context(
+                    gateway.socket(SPOKEN, headers={user_keys.JOB_HEADER: TALK})
+                )
+            await self.send(
+                {
+                    "type": "session.start",
+                    "engine": engine,
+                    "model": name,
+                    "system_prompt": self.system.text,
+                    **self._start,
+                }
+            )
+        except BaseException as err:
+            await self._open.aclose()
+            if isinstance(err, remote.Unreachable):
+                raise AiError("The HTTP Gateway did not answer, so the conversation did not start.") from err
+            if isinstance(err, remote.Refused):
+                raise _refused(err) from err
+            raise
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        """Ends it when it is still open, however the caller left, so the last of what it cost is counted,
+        and closes the socket."""
+        try:
+            if not self._over:
+                await self.end()
+        finally:
+            await self._open.aclose()
+
+    async def send(self, frame: bytes | dict[str, Any]) -> None:
+        """Sends sound, or one of the gateway's frames: typed text, a tool's result, the end.
+
+        Raises:
+            AiError: The gateway stopped answering, or ended the conversation with a failure.
+        """
+        assert self._socket is not None, "open the conversation in an `async with` first"
+        try:
+            await self._socket.send(frame if isinstance(frame, bytes) else json.dumps(frame))
+        except remote.Unreachable as err:
+            raise _lost() from err
+        except remote.Refused as err:
+            raise self._closed(err) from err
+
+    async def end(self) -> None:
+        """Ends it the ordinary way and reads on, for a few seconds at most, to the gateway's last report."""
+        with contextlib.suppress(AiError, TimeoutError):
+            await self.send({"type": "session.end"})
+            async with asyncio.timeout(LAST_REPORT_SECONDS):
+                async for _ in self:
+                    pass
+
+    def __aiter__(self) -> Conversation:
+        return self
+
+    async def __anext__(self) -> bytes | dict[str, Any]:
+        """The next of the model's sound or the gateway's frames. Raises as `send`."""
+        assert self._socket is not None, "open the conversation in an `async with` first"
+        try:
+            raw = await self._socket.receive()
+        except remote.Unreachable as err:
+            self._over = True
+            raise _lost() from err
+        except remote.Refused as err:
+            self._over = True
+            raise self._closed(err) from err
+        if raw is None:
+            self._over = True
+            raise StopAsyncIteration
+        if isinstance(raw, bytes):
+            return raw
+        try:
+            frame = json.loads(raw)
+        except ValueError:
+            frame = None
+        if not isinstance(frame, dict):
+            raise AiError("The HTTP Gateway sent a frame that is not one of its own, so the conversation ended.")
+        kind = frame.get("type")
+        if kind == "session.started":
+            self.id = str(frame.get("session_id") or "")
+        elif kind == "usage":
+            await self._count(frame, check=True)
+        elif kind == "session.ended":
+            await self._count(frame.get("usage") or {}, check=False)
+        elif kind == "error":
+            self._error = frame
+        return frame
+
+    async def _count(self, usage: dict[str, Any], check: bool) -> None:
+        """Records what the conversation has cost since the last report. `check`: ends it when that reaches a
+        spend limit, or when the totals cannot be read, since a call whose limit cannot be checked is not made."""
+        total = spend.amount(usage.get("usd_cost"))
+        if total > self.usd:
+            spend.record(self.work, TALK, total - self.usd, self.model, list(self.system.uses))
+            self.usd = total
+        if not check or self.stopped is not None:
+            return
+        try:
+            spend.allow(self.work, TALK)
+        except (spend.OverLimit, errors.Fault) as err:
+            self.stopped = err
+            await self.send({"type": "session.end"})
+
+    def _closed(self, err: remote.Refused) -> AiError:
+        """The error for a close the gateway gave with a failure, worded from its own `error` frame."""
+        status = CLOSES.get(err.status, err.status if 400 <= err.status < 600 else 502)
+        code = str(self._error.get("code") or "")
+        return _failed(status, code, str(self._error.get("message") or err.detail or ""))
+
+
+def converse(
+    work: Work,
+    model: str,
+    *,
+    system: prompts.Prompt,
+    tools: list[dict[str, Any]] | None = None,
+    history: list[dict[str, str]] | None = None,
+    extra: dict[str, Any] | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> Conversation:
+    """A spoken conversation with a model, for an `async with`, which opens it and ends it.
+
+    work: who it is for and whose keys pay. model: engine:model, a model that takes and gives speech. system:
+    its instructions, a prompt from config/prompts (prompts.render), whose name and digest each record of the
+    conversation's cost keeps. tools: what it may call, each `{name, description, input_schema}`; the caller runs a
+    call and answers it with a `tool_result` frame. history: what was said before, to go on from, each
+    `{role, text}`. extra: more fields of the gateway's `session.start`, such as the voice and the sound's rate.
+
+    Opening it raises:
+        NoPayer: The work named nobody to pay.
+        spend.OverLimit: A spend limit is reached.
+        NoModel: No model is chosen, or the gateway is not set.
+        AiError: The gateway could not be reached, or refused.
+    """
+    start = {"tools": tools or [], "history": history or [], **(extra or {})}
+    return Conversation(work, model, system, start, transport)

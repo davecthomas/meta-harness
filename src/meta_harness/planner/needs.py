@@ -86,7 +86,10 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
 
     with db.session(autocommit=True) as conn:
         links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
-        awaited = start_after.standing(conn, goal) if goal.get("start_after") else []
+        waits = bool(goal.get("start_after"))
+        awaited = start_after.standing(conn, goal) if waits else []
+        # Whether its Start would find something to plan, which decides whether Start now is its need.
+        startable = start_after.startable(conn, goal) if waits else True
     goal, _ = planning.as_read(goal, plan, None)
     suggestion = suggestions.current(goal["id"]) if plan_pass.planning(goal) else None
     if plan_pass.planning(goal):
@@ -102,7 +105,16 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
         without_steps_muxxy_takes(
             goal,
             actions.for_goal(
-                goal, links, tasks, plan, suggestion, most, base_fix.needs_asking(goal), missing_scopes(goal), awaited
+                goal,
+                links,
+                tasks,
+                plan,
+                suggestion,
+                most,
+                base_fix.needs_asking(goal),
+                missing_scopes(goal),
+                awaited,
+                startable,
             ),
         ),
     )
@@ -344,24 +356,28 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     found = one_each(found)
     seen: set[str] = set()
     apart = [item for item in held if not (item["key"] in seen or seen.add(item["key"]))]
-    return [{**need, "key": _key(need), "said": actions.said_of(need)} for need in found], apart
+    return [{**need, "key": key_of(need), "said": actions.said_of(need)} for need in found], apart
 
 
 def one_each(found: list[dict]) -> list[dict]:
     """The needs with each missing GitHub permission once, however many goals act as that connection: its first
-    need stays, naming and counting the issues of every goal held for it."""
+    need stays, naming and counting the issues of every goal held for it. It lists every such goal (`goal_ids`),
+    so each goal's page shows it: a page picks a goal's needs by goal, and `goal_id` names only the first."""
     first: dict[str, dict] = {}
     out = []
     for need in found:
         if need["action"] != "grant_github":
             out.append(need)
         elif need["signature"] not in first:
-            first[need["signature"]] = need = {**need, "issues": list(need.get("issues") or [])}
+            goal_ids = [need["goal_id"]] if need.get("goal_id") else []
+            first[need["signature"]] = need = {**need, "issues": list(need.get("issues") or []), "goal_ids": goal_ids}
             out.append(need)
         else:
             merged = first[need["signature"]]
             merged["issues"] += need.get("issues") or []
             merged["what"] = actions.scope_said(merged["scope"], len(merged["issues"]))
+            if need.get("goal_id") and need["goal_id"] not in merged["goal_ids"]:
+                merged["goal_ids"].append(need["goal_id"])
     return out
 
 
@@ -387,8 +403,9 @@ def _unreadable(what: str, err: Exception) -> list[dict]:
     ]
 
 
-def _key(need: dict) -> str:
-    """A need's name for a page to keep its row by: the task, else the issue, else the goal and what is asked."""
+def key_of(need: dict) -> str:
+    """A need's name for a page to keep its row by: the task, else the issue, else the goal and what is asked. A
+    Board card names the need it offers by it (board.place, `need_key`), so no page matches one by its fields."""
     if need["action"] == "grant_github":
         return f"grant_github:{need['signature']}"
     about = (
@@ -425,7 +442,9 @@ def watch(tasks: Any, events: Any) -> list[str]:
     found, held = gather_both(tasks, events)
     by_goal: dict[str, list[dict]] = {}
     for item in [*found, *health_part(), *held]:
-        by_goal.setdefault(str(item.get("goal_id") or ""), []).append(item)
+        # A need that several goals share (one_each) is told to each of them.
+        for goal_id in item.get("goal_ids") or [str(item.get("goal_id") or "")]:
+            by_goal.setdefault(goal_id, []).append(item)
     now = {
         goal_id: json.dumps(sorted(items, key=lambda i: str(i.get("key") or "")), sort_keys=True, default=str)
         for goal_id, items in by_goal.items()

@@ -16,10 +16,22 @@ import threading
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
-from meta_harness import fallback, github_user, outside
+from meta_harness import fallback, github_user, outside, shown
 from meta_harness import said as plain_words
 from meta_harness.health import destination
-from meta_harness.planner import aside, goal_moves, intake, person_steps, plan_pass, plans, ready, splits, watch, yolo
+from meta_harness.planner import (
+    aside,
+    goal_moves,
+    intake,
+    issue_repo,
+    person_steps,
+    plan_pass,
+    plans,
+    ready,
+    splits,
+    watch,
+    yolo,
+)
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.tasks import spend
@@ -47,6 +59,7 @@ STATE_ACTIONS = (
     "remove_or_run",
     "plan_or_run",
     "do_step",
+    "choose_repo",
 )
 # What lifts each kind of hold (failures.HOLDS): the action a need about an issue it holds offers. Empty for a hold
 # no person's answer lifts, which asks nothing: one that waits on a system outside Muxxy, and one whose parts do
@@ -62,7 +75,8 @@ LIFTS = {
     # Read the issue, then Run as written.
     "reread": "read_then_run",
     "outsider": "read_then_run",
-    # Edit the issue to name its repo.
+    # Edit the issue to name its repo. One a plan found in another repo asks for the goal's repos instead
+    # (lifted_by), since only that hold is lifted by a change of them.
     "no_repo": "edit_issue",
     "copy": "remove_or_run",
     # Add to plan, or plan again.
@@ -88,6 +102,8 @@ LIFT_BUTTONS = {
     "plan_or_run": ("replan",),
     # The place the step is done in first, when the plan named one: one click does it (person_steps.py).
     "do_step": ("open_fix", "step_done", "open_issue"),
+    # The goal's Repos field first: a change there places the issue and plans the goal again (issue_repo.py).
+    "choose_repo": ("goal_repos", "remove_issue", "open_issue"),
     "grant_github": (),
     "open_issue": ("open_issue",),
     "": (),
@@ -102,11 +118,14 @@ LIFTED_WHEN_ASKING_NOBODY = ("gaps",)
 
 
 def lifted_by(link: dict) -> str:
-    """What lifts the issue's hold (LIFTS): empty when nothing holds it, or when no person's answer lifts it."""
+    """What lifts the issue's hold (LIFTS): empty when nothing holds it, or when no person's answer lifts it. An
+    issue a plan found in another repo is lifted by a change of the goal's repos (issue_repo.ruled_out)."""
     if not link.get("held_reason"):
         return ""
     if splits.was_split(link):
         return ""
+    if issue_repo.ruled_out(link):
+        return "choose_repo"
     kind = failures.hold_of(link)
     return LIFTS[kind] if kind in LIFTS else UNKNOWN_LIFT
 
@@ -677,6 +696,7 @@ def for_goal(
     bases: list[dict] | None = None,
     missing: list[str] | None = None,
     awaited: list[dict] | None = None,
+    startable: bool = True,
     *,
     now: datetime | None = None,
 ) -> list[dict]:
@@ -687,7 +707,10 @@ def for_goal(
     missing: the scopes in `github_user.SCOPE` that the connection the goal acts as lacks. Each is one need,
     asked at every autonomy level, and the goal's issues held for access it would give point to it.
 
-    awaited: the goals this one waits for, each with its `title` and `status` (start_after.standing).
+    awaited: the goals this one waits for, each with its `title`, `status` and `holds` (start_after.standing).
+
+    startable: whether Start on this waiting goal would find something to plan (start_after.startable). Start now
+    is offered only then: a start that finds nothing is refused.
 
     now: the time of the read, which decides how long the goal has stood still (stuck_issues).
 
@@ -744,9 +767,13 @@ def for_goal(
     # plan. A YOLO goal waits for it too, since building is what its owner chose not to do yet.
     if goal_moves.planned_only(goal):
         found.insert(0, {"what": "", "ref": "", "action": "build_plan", "task_id": "", "pr_url": ""})
-    # A waiting goal whose awaited goal stopped: it would wait on a goal that is not moving, so it may start now.
+    # A waiting goal whose awaited goal stopped: it would wait on a goal that is not moving. It may start now when
+    # its start finds something to plan. Otherwise the step is the stopped goal's, and the need opens that goal.
     if stuck := stuck_awaited(goal, awaited or []):
-        found.insert(0, {"what": waits_said(goal, stuck), "ref": "", "action": "resume", "task_id": "", "pr_url": ""})
+        start = {"what": waits_said(goal, stuck, startable), "ref": "", "task_id": "", "pr_url": ""}
+        found.insert(
+            0, {**start, "action": "resume"} if startable else {**start, "action": AWAITED, "awaited_id": stuck["id"]}
+        )
     # Muxxy asked a model for the goal's repos and none of the owner's listed repos fit (repo_pick.py).
     if (
         not goal.get("repos")
@@ -790,19 +817,37 @@ def for_goal(
 
 # The states of an awaited goal that hold a waiting goal up with no end in sight, and how each is said.
 STUCK_AWAITED = {"stalled": "stalled", "paused": "paused", "budget_exhausted": "out of budget"}
+# The need of a waiting goal whose awaited goal stopped, when its Start would find nothing to plan: its button opens
+# the goal that stopped (`awaited_id`), whose page offers that goal's own step.
+AWAITED = "awaited_stopped"
 
 
 def stuck_awaited(goal: dict, awaited: list[dict]) -> dict | None:
-    """The first goal a waiting goal waits for that is stalled, paused or out of budget, or None."""
+    """The goal a waiting goal waits for that is stalled, paused or out of budget, or None. One that holds an issue
+    the waiting goal waits to take comes first: its step is the one that lets that issue go."""
     if goal.get("status") != "paused" or not goal.get("start_after"):
         return None
-    return next((other for other in awaited if other.get("status") in STUCK_AWAITED), None)
+    stuck = [other for other in awaited if other.get("status") in STUCK_AWAITED]
+    return next((other for other in stuck if other.get("holds")), next(iter(stuck), None))
 
 
-def waits_said(goal: dict, other: dict) -> str:
-    """The sentence of the need to start a waiting goal now."""
+def waits_said(goal: dict, other: dict, startable: bool = True) -> str:
+    """The sentence of a waiting goal's need when a goal it waits for stopped. startable: its Start would find
+    something to plan, so the need is to start it now. Otherwise the sentence says why it has nothing to plan."""
     name = goal.get("title") or (goal.get("statement") or "")[:120] or goal["id"]
-    return f"{name} waits for {other.get('title') or other['id']}, which is {STUCK_AWAITED[other['status']]}."
+    their = other.get("title") or other["id"]
+    state = STUCK_AWAITED[other["status"]]
+    if startable:
+        return f"{name} waits for {their}, which is {state}."
+    if other.get("holds"):
+        return (
+            f"{name} waits to take issues that {their} holds, and {their} is {state}. "
+            "Starting this goal now would find nothing to plan."
+        )
+    return (
+        f"{name} waits for {their}, which is {state}. Other goals hold the issues this goal waits to take, so "
+        "starting it now would find nothing to plan."
+    )
 
 
 # The need of an active goal that stands still: it has open issues, and none of its tasks runs or waits its turn,
@@ -823,7 +868,7 @@ def _moving(task: dict) -> bool:
     status = task.get("status")
     if status in FINISHED:
         return False
-    if status in ("queued", "running", "taken_over"):
+    if status in ("queued", *shown.LIVE):
         return True
     read = failures.of(task) if status == "failed" else None
     if read is not None and read.lift == failures.WAIT and not read.unmerged:
@@ -1480,6 +1525,7 @@ ASKS = {
     "remove_or_run": "Remove the copy or run it",
     "plan_or_run": "Plan the goal again to take it in",
     "do_step": "Do a step only a person can do",
+    "choose_repo": "Choose the issue's repo",
     "raise_budget": "Raise the budget",
     WATCH_BUDGET: "Raise the budget or stop watching",
     "review": "Review the changes",
@@ -1507,6 +1553,8 @@ ASKS = {
     "no_repo_found": "Choose the goal's repos",
     # A goal waits for a goal that is stalled, paused or out of budget (for_goal): its Start ends the wait.
     "resume": "Start now",
+    # The same, when its Start would find nothing to plan: the step is the stopped goal's, and its button opens it.
+    AWAITED: "Decide on the goal it waits for",
     # Open issues in a goal where nothing moves (stuck_issues): its button shows the goal's issues.
     STUCK: "Decide on stuck issues",
 }
@@ -1576,6 +1624,9 @@ _HELD = (
     ("the goal is strict", "it's missing parts this goal asks every issue to have"),
     ("opened by", "someone without write access opened it, so read it before it runs"),
     ("it names none of the goal's repos", "it doesn't say which of the goal's repos it's for"),
+    (issue_repo.FOUND, "its code isn't in any of the goal's repos"),
+    ("it names the repo", "it names a repo Muxxy can't use for it"),
+    ("it names no repo", "Muxxy found no repo for it"),
     ("it is the same work as", "it's a copy of work this goal already has"),
     ("it joined the goal after", "it joined after the plan was approved, so the plan doesn't cover it"),
     ("the issue has no ## acceptance checks", "it doesn't say how to check it's done"),
@@ -1622,6 +1673,10 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return need.get("what") or scope_said(need.get("scope") or github_user.WORKFLOW_SCOPE)
     if action == "resume":
         return need.get("what") or "This goal waits for a goal that has stopped. Start now ends the wait."
+    if action == AWAITED:
+        return need.get("what") or (
+            "This goal waits for a goal that has stopped. Starting this goal now would find nothing to plan."
+        )
     if action == STUCK:
         return need.get("what") or stuck_said([])
     if action == "no_repo_found":
@@ -1682,11 +1737,17 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         step = str((link or {}).get("held_reason") or "").removeprefix(person_steps.PREFIX).strip()
         return f"{name} needs a step only a person can take{': ' + step if step else '.'}"
     held_open = action == UNKNOWN_LIFT and not (link or {}).get("refused_reason") and (link or {}).get("held_reason")
-    if action in ("split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run") or held_open:
+    if (
+        action in ("split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "choose_repo")
+        or held_open
+    ):
         why = _held_said((link or {}).get("held_reason"))
         return f"{name} has not started{': ' + why if why else ''}."
     waiting = (task or {}).get("waiting_on")
     if action == "open_task" and waiting == "budget":
+        # The one budget the hold names, from the same request its button reads (asks).
+        if ((task or {}).get("budget_request") or {}).get("for") == "goal":
+            return f"{name} is paused: its goal has too little budget left."
         return f"{name} reached its spend limit."
     if action == "open_task" and waiting == "operator_review":
         return f"{name} waits for the review {task.get('review_claimed_by') or 'an operator'} took over."
@@ -1733,6 +1794,7 @@ _ANSWERS = {
         "remove_or_run",
         "plan_or_run",
         "do_step",
+        "choose_repo",
         "open_issue",
     ),  # fmt: skip
 }

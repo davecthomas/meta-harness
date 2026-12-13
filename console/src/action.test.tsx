@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { CHECK_FIRST, NOTHING_CHANGED, PartlyDone, SHOWS_IF_MADE, useAction, type Run } from "./action";
+import { CHECK_FIRST, failureText, NOTHING_CHANGED, PartlyDone, SHOWS_IF_MADE, useAction, type Run } from "./action";
 import { call, read, retries, send, shows, type Read, type Rows, type Send } from "./client";
 import { forget, rowsAre, useData } from "./data";
 
@@ -238,4 +238,27 @@ test("a failure from no described send says the page shows the change if Muxxy m
   await waitFor(() => expect(screen.getByTestId("failed").textContent).toContain(SHOWS_IF_MADE));
   expect(screen.getByTestId("failed").textContent).not.toContain(CHECK_FIRST);
   expect(screen.getByTestId("failed").textContent).not.toMatch(/reload/i);
+});
+
+test("an outcome is why the press failed, as its control shows it, or null, and a press made meanwhile says it did nothing", async () => {
+  const first = held<unknown>();
+  answers.set("PUT /settings", () => first.promise);
+  const { result } = renderHook(() => useAction());
+  let one!: Promise<unknown>;
+  let two!: Promise<unknown>;
+  act(() => {
+    one = result.current.outcome((run) => run(save));
+    two = result.current.outcome((run) => run(save));
+  });
+  expect(await two).toMatchObject({ said: "Muxxy is still doing the last thing you asked.", next: "Wait for it to finish, then try again." });
+  first.give({});
+  await act(async () => expect(await one).toBeNull());
+  expect(times("PUT /settings")).toBe(1);
+
+  answers.set("PUT /settings", () => status(409, "Another change is being saved."));
+  await act(async () => {
+    const why = await result.current.outcome((run) => run(save));
+    expect(why && failureText(why)).toBe(`Another change is being saved. ${NOTHING_CHANGED}`);
+  });
+  expect(result.current.failed).toMatchObject({ said: "Another change is being saved." });
 });

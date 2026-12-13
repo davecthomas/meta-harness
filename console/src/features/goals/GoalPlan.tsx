@@ -8,7 +8,7 @@ import { Alert, Anchor, Badge, Button, Card, Code, Collapse, Group, List, Loader
 import { IconCheck, IconChevronDown, IconChevronRight, IconEdit, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, type Goal, type GoalPlan as Plan, type PlanDraft, type PlanItem } from "../../api";
-import { ApiError } from "../../client";
+import { ApiError, refusedAs } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
 import { IssueDecisions, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
@@ -18,6 +18,9 @@ import { AiTyping } from "../../components/AiWriting";
 import { Said } from "../../components/Said";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle, when } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
+import { CommandButton } from "../../components/CommandButton";
+import { buttonLabel, described } from "../../commands";
+import { PLAN } from "./planCommands";
 import { useAction, type Run } from "../../action";
 import { sayEach } from "./sayEach";
 
@@ -346,11 +349,11 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
     setStopped(null);
     setWatching(true);
     try {
-      await send(api.approvePlan(goal.id, tracked));
+      await send(described(tracked ? PLAN.approve : PLAN.approve_untracked, { goal: goal.id }));
     } catch (err) {
-      // No answer in time, or one saying an approval is already running: the approval goes on, and the count
-      // on this page is how it is followed.
-      const running = !(err instanceof ApiError) || err.status >= 500 || /being approved already/.test(err.detail);
+      // No answer in time, or a refusal whose code says another approval is running (ApprovalRunning in
+      // planner/plan_api.py): the approval goes on, and the count on this page is how it is followed.
+      const running = !(err instanceof ApiError) || err.status >= 500 || refusedAs(err, "ApprovalRunning");
       if (running) return void readNow(api.goalPlan(goal.id));
       setWatching(false);
       setAsking("approve");
@@ -528,18 +531,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Alert color="blue" variant="light" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
                 <div style={{ flex: "1 1 280px" }}><FixFacts need={shown.applied_fix} /></div>
-                <ActionButton
-                  size="xs"
-                  variant="default"
-                  action={changing}
-                  doing="Undoing…"
-                  run={async (send) => {
-                    await send(api.undoFix(goal.id));
-                    changed();
-                  }}
-                >
-                  Undo the fix
-                </ActionButton>
+                <CommandButton command={PLAN.undo_fix} given={{ goal: goal.id }} size="xs" variant="default" action={changing} doing="Undoing…" onDone={changed} />
               </Group>
             </Alert>
           )}
@@ -649,7 +641,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
         </Stack>
       </Modal>
       {/* Only for the main goal page's own Approve, or after a refusal: the decision bar approves at once. */}
-      <Modal opened={asking === "approve" && !approving && canApprove} onClose={() => setAsking(null)} title={stopped || approver.failed ? "The plan was not approved" : "Approve the plan"} size="lg">
+      <Modal opened={asking === "approve" && !approving && canApprove} onClose={() => setAsking(null)} title={stopped || approver.failed ? "The plan was not approved" : PLAN.approve.asks.title} size="lg">
         <Stack gap="md">
           <Text size="sm" data-testid="approve-says">
             {planSentence(base, items)} Then the goal starts, and each task produces a pull request, in the order shown.
@@ -673,7 +665,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {stopped && <Alert color="red" title="The plan was not approved" role="alert" data-testid="approve-error"><Text size="sm">{stopped}</Text></Alert>}
           <Group justify="flex-end" align="flex-start">
             <Button variant="default" onClick={() => setAsking(null)}>Not yet</Button>
-            <ActionButton color="teal" action={approver} doing="Approving…" run={approval(untracked ? false : track)}>Approve and start</ActionButton>
+            <ActionButton color="teal" action={approver} doing="Approving…" run={approval(untracked ? false : track)}>{PLAN.approve.asks.confirm}</ActionButton>
           </Group>
         </Stack>
       </Modal>
@@ -691,7 +683,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                 changed();
               }}
             >
-              Plan again
+              {buttonLabel(PLAN.replan)}
             </ActionButton>
           </Group>
         </Stack>
@@ -702,6 +694,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
 
 // An approved plan, kept readable on the goal's page: what the planner said of it, and, when asked for, what it
 // decided for each issue and the new tasks it added. It is read only: the goal is running it.
+// A plan nobody approved (the decision's not_approved: its goal was canceled or paused while it planned) shows
+// the same way, read only, with no word of what approving did: the decision's sentence above it says why.
 // Plan again is offered when the plan's decision offers it (planner/actions.py: an active or stalled goal's
 // approved plan), and a Plan again pressed elsewhere on the page (REPLAN) opens the same dialog.
 // onPlanAgain: called once the goal went back to planning; given where this section draws its own button.
@@ -724,7 +718,8 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
     return () => window.removeEventListener(REPLAN, open);
   }, [replan]);
   const plan = shown?.plan;
-  if (!plan || !shown?.approved_at) return null;
+  const approved = shown?.approved_at ?? null;
+  if (!plan || (!approved && shown?.decision?.state !== "not_approved")) return null;
   const drafts = inOrder(plan.drafts);
   const items = plan.items ?? [];
   const issues = plan.issues ?? [];
@@ -733,8 +728,8 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
     <Stack gap="sm" mb="md" data-testid="approved-plan">
       <Group gap="sm">
         <Text size="sm" c="dimmed">
-          Plan version {plan.version}, approved {when(shown.approved_at)}. {planSentence(drafts, items).replace("Approving this plan", "It")}
-          {drafts.length > 0 && (kept ? " The new tasks exist only in Muxxy." : ` The new tasks are issues in ${trackerTitle(goal.tracker ?? "github")}.`)}
+          {approved ? `Plan version ${plan.version}, approved ${when(approved)}. ${planSentence(drafts, items).replace("Approving this plan", "It")}` : `Plan version ${plan.version}.`}
+          {approved && drafts.length > 0 && (kept ? " The new tasks exist only in Muxxy." : ` The new tasks are issues in ${trackerTitle(goal.tracker ?? "github")}.`)}
         </Text>
         {(issues.length > 0 || drafts.length > 0) && (
           <Button size="compact-sm" variant="subtle" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Hide the plan" : "Show the plan"}</Button>
@@ -743,7 +738,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
         {/* The task that wrote this version: approval ends the goal's link to its planning task, and the plan keeps it. */}
         {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">Open the planner task</Anchor>}
       </Group>
-      <Modal opened={asking} onClose={() => setAsking(false)} title="Plan the goal again">
+      <Modal opened={asking} onClose={() => setAsking(false)} title={PLAN.replan.asks.title}>
         <Stack gap="md">
           <Text size="sm">
             Running tasks carry on. No new task starts until you approve the new plan.
@@ -751,7 +746,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
           <Textarea label="Note for the planner" placeholder="What changed, or what to do differently" autosize minRows={3} value={note} onChange={(e) => setNote(e.currentTarget.value)} {...speaking(note, setNote)} />
           <Group justify="flex-end" align="flex-start">
             <Button variant="default" onClick={() => setAsking(false)}>Cancel</Button>
-            <ActionButton doing="Asking…" run={planAgain}>Plan again</ActionButton>
+            <ActionButton doing="Asking…" run={planAgain}>{buttonLabel(PLAN.replan)}</ActionButton>
           </Group>
         </Stack>
       </Modal>
@@ -769,7 +764,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
 // Plan again with a note, saying why no planning run started when its start was refused: the note is saved as a
 // change all the same, so the dialog closes.
 export async function replanSaying(send: Run, goalId: string, note: string): Promise<Plan> {
-  const answer = await send(api.replan(goalId, note));
+  const answer = await send(described(PLAN.replan, { goal: goalId, words: note }));
   sayEach(answer.said);
   return answer;
 }

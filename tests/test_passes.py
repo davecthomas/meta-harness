@@ -98,6 +98,35 @@ async def test_awaited_work_keeps_its_work_gives_its_answer_and_raises_its_failu
     assert not caplog.records, "the awaiter reports the failure, so it is logged once, there"
 
 
+async def test_of_two_sides_the_first_to_end_ends_both_and_its_failure_is_the_awaiters():
+    """The two directions of a socket: either side ending ends the exchange, and nothing of the other runs on."""
+    stopped: list[str] = []
+
+    async def waits(name: str) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            stopped.append(name)
+            raise
+
+    async def ends() -> str:
+        return "closed"
+
+    async def fails() -> None:
+        raise RuntimeError("the socket was lost")
+
+    other = passes.awaited("socket: up", waits("up"))
+    ended = await passes.first(other, passes.awaited("socket: down", ends()))
+    assert ended.result() == "closed" and other.cancelled() and stopped == ["up"]
+
+    lost = await passes.first(passes.awaited("socket: up", waits("up")), passes.awaited("socket: down", fails()))
+    with pytest.raises(RuntimeError, match="the socket was lost"):
+        lost.result()
+    assert stopped == ["up", "up"]
+    # Stopping what has already stopped, or nothing at all, is harmless.
+    await passes.ended(other, None)
+
+
 async def test_run_raises_what_its_body_raised():
     async def fails() -> None:
         raise ValueError("bad")

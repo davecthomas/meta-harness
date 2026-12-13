@@ -11,7 +11,8 @@ only for descriptions, once the typing stops.
 
 A search is bounded: it has SEARCH_SECONDS, SEARCHES_AT_ONCE run together, and a person's newest one ends the one
 before it. Only issues the caller may pick are read: a GitHub issue of a repo they can read, and a Jira issue of
-the goal's project (the tracker's repo_of).
+the goal's project. A key's ref is checked by the rule goal create uses (planner/refs.py), so Find refuses what
+create would refuse, in the same words.
 """
 
 from meta_harness import goal_repos, passes
@@ -26,6 +27,7 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi import Depends, FastAPI, Query
 
 from meta_harness.planner import epics, store
+from meta_harness.planner import refs as ref_rule
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import Issue, Listed, Listing, TrackerError
 
@@ -146,11 +148,13 @@ def register(
     app: FastAPI,
     operator: Any,
     readable: Callable[[list[str], str], Awaitable[list[str]]],
-    bound_tracker: Callable[[str | None, list[str], dict | None], Any],
+    trackers: Any,
+    bound_tracker: ref_rule.Bind,
     goal_settings: Callable[[str | None], dict],
 ) -> None:
-    """Adds the routes. readable: the repos asked for that the caller can read, or 404. bound_tracker and
-    goal_settings: the tracker for a goal to be, and what it tells the tracker."""
+    """Adds the routes. readable: the repos asked for that the caller can read, or 404. trackers: the planner's,
+    which the ref rule asks. bound_tracker and goal_settings: the tracker for a goal to be, and what it tells the
+    tracker."""
     searching: dict[str, asyncio.Task] = {}
     room = asyncio.Semaphore(SEARCHES_AT_ONCE)
 
@@ -267,31 +271,39 @@ def register(
         scheme = str(getattr(source, "scheme", "") or tracker or "github")
         site = str((getattr(source, "issue_url_prefix", None) or (lambda: ""))() or "")
         project = str(told.get("project") or (tracker_registry.settings(scheme) or {}).get("default_project") or "")
-        allowed = {name.lower(): name for name in names}
-        reads = asyncio.Semaphore(READS_AT_ONCE)
-
-        async def one(entry: str) -> tuple[str, Issue | None, str]:
-            # An answer names the issue by its key, never by the link it was typed as.
+        # An answer names the issue by its key, never by the link it was typed as.
+        named: dict[str, str] = {}
+        unnamed: dict[str, str] = {}
+        for entry in typed:
             key = key_named(entry)
             try:
-                ref = ref_of(entry, scheme, names, project, site)
-                # The tracker says whose the ref is before it is read: none outside what the caller may pick.
-                repo = source.repo_of(ref) if hasattr(source, "repo_of") else _repo_of(ref)
-                if repo.lower() not in allowed:
-                    return key, None, f"{key} is in {repo}, which is not one of these repos"
-                if ref.startswith("github:"):
-                    ref = f"github:{allowed[repo.lower()]}#{ref.rsplit('#', 1)[1]}"
+                named[key] = ref_of(entry, scheme, names, project, site)
+            except ValueError as err:
+                unnamed[key] = str(err)
+        # Each ref is checked as goal create checks it, before it is read: none outside what the caller may pick.
+        answered = ref_rule.answers(named.values(), names, trackers, bound_tracker, scheme, told)
+        allowed = {name.lower() for name in names}
+        reads = asyncio.Semaphore(READS_AT_ONCE)
+
+        async def one(key: str) -> tuple[str, Issue | None, str]:
+            if key in unnamed:
+                return key, None, unnamed[key]
+            answer = answered[named[key]]
+            if answer.refused:
+                return key, None, answer.why(key)
+            try:
                 async with reads:
-                    issue = await source.read(ref)
+                    issue = await source.read(answer.ref)
             except (ValueError, TrackerError) as err:
                 return key, None, str(err)
             if issue.state != "open":
                 return key, issue, f"{key} is closed"
             if issue.repo and issue.repo.lower() not in allowed:
-                return key, issue, f"{key} is for {issue.repo}, which is not one of these repos"
+                return key, issue, f"{key} is for {issue.repo}, which is not one of the goal's repos"
             return key, issue, ""
 
-        read = await asyncio.gather(*(one(key) for key in typed))
+        # In the order typed.
+        read = await asyncio.gather(*(one(key_named(entry)) for entry in typed))
         shown = {row["ref"]: row for row in await rows([_of(issue) for _, issue, _ in read if issue])}
         found = []
         for key, issue, why in read:

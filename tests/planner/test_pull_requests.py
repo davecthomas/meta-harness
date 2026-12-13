@@ -292,7 +292,7 @@ async def test_a_canceled_task_of_no_goals_pull_request_merged_or_closed_later_i
     assert again.ended == [] and len(host.reads) == reads, "an ended pull request is not read again"
 
 
-async def test_settled_checks_on_a_new_head_are_recorded_once_per_head():
+async def test_settled_checks_on_a_new_head_are_recorded_once_per_outcome():
     tasks = Tasks(_task("t-3", 13))
     host = Host({13: _pull(13, "open", head="h2")}, {"h2": [_run("lint"), _run("tests", conclusion="failure")]})
     events = Events()
@@ -304,7 +304,12 @@ async def test_settled_checks_on_a_new_head_are_recorded_once_per_head():
     first, second = events.events
     assert first["payload"] == {"head_sha": "h2", "state": "failed", "failed": ["tests"]}
     # A repeated sweep sends the same event id, so the event service keeps one.
-    assert first["event_id"] == second["event_id"] == run_events.stable_id("t-3", "pull_request_checks", "h2")
+    assert first["event_id"] == second["event_id"] == run_events.checks_id("t-3", "h2", "failed", ["tests"])
+
+    # A person re-runs the failed job at the same head, and it passes: a new outcome, with an id of its own.
+    host.runs["h2"] = [_run("lint"), _run("tests")]
+    await _watch(tasks, host, events)
+    assert events.events[-1]["payload"]["state"] == "passed" and events.events[-1]["event_id"] != first["event_id"]
 
 
 async def test_a_failure_the_base_has_too_is_recorded_beside_the_pass_as_the_runs_wait_records_it():

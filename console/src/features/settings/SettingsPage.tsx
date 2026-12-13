@@ -13,6 +13,7 @@ import { Failed } from "../../components/Failed";
 import { Refreshing } from "../../components/Refreshing";
 import { fresh, useData } from "../../data";
 import { NotSent, useAction, type Run } from "../../action";
+import { usd } from "../../money";
 
 const APPEARANCES = [
   { value: "light", label: "Light" },
@@ -93,14 +94,14 @@ export function SettingsPage() {
       const now = s.overrides ?? NO_OVERRIDES;
       return { ...s, overrides: { ...now, [part]: { ...now[part], ...fields } } };
     }, run);
-  const usd = (value: string | undefined) => (value === undefined ? "the default" : `$${Number(value).toFixed(2)}, the default`);
+  const asDefault = (value: string | undefined) => (value === undefined ? "the default" : `${usd(value)}, the default`);
   // A choice with the sysadmin's default as its first option, which stores no value of the user's own.
   const choice = (values: string[], fallback: string | undefined) => [
     { value: "", label: fallback ? `${fallback[0].toUpperCase()}${fallback.slice(1)}, the default` : "The default" },
     ...values.map((v) => ({ value: v, label: `${v[0].toUpperCase()}${v.slice(1)}` })),
   ];
   const limit = (label: string, value: string | null, fallback: string | undefined, onSave: (v: string | null, run: Run) => Promise<void>) => (
-    <InlineField kind="number" label={label} value={value === null ? null : Number(value)} min={0} decimalScale={2} prefix="$" allowEmpty empty={usd(fallback)} showSaved onCommit={(v, run) => onSave(v === null ? null : String(v), run)} />
+    <InlineField kind="number" label={label} value={value === null ? null : Number(value)} min={0} decimalScale={2} prefix="$" allowEmpty empty={asDefault(fallback)} showSaved onCommit={(v, run) => onSave(v === null ? null : String(v), run)} />
   );
 
   return (
@@ -197,6 +198,7 @@ export function SettingsPage() {
             ["Spend limit, one planning run", limit("Spend limit of one planning run", mine.planning.max_usd, defaults?.planning?.max_usd, (v, run) => saveOverride("planning", { max_usd: v }, run)), "The most one planning run may spend."],
             ["Planner spending without asking", limit("Spend limit of planning the planner starts by itself", mine.planning.max_unasked_usd, defaults?.planning?.max_unasked_usd, (v, run) => saveOverride("planning", { max_unasked_usd: v }, run)), "The most the planner may spend on planning it starts by itself."],
             ["Most tasks from one issue", <Text size="sm">{defaults?.max_split_parts ?? ""}</Text>, "Muxxy splits an issue only when one run can't finish it or one review can't check it. The same edit across many files stays one task. When an issue says how to divide its work, Muxxy follows it."],
+            ["Most new tasks in one plan", <Text size="sm">{defaults?.max_new_tasks ?? ""}</Text>, "Muxxy plans the rest of a goal when those tasks have ended."],
           ]}
         />
       </Paper>

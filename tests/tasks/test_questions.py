@@ -4,11 +4,12 @@
 
 import json
 import uuid
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import ai, db, migrations
+from meta_harness import ai, db, migrations, spend
 from meta_harness.tasks import questions
 from meta_harness.tasks.service import create_app
 
@@ -143,6 +144,61 @@ def test_the_answer_event_keeps_the_question_the_model_and_the_cost(api, events,
     api.post(f"/v1/tasks/{task['id']}/questions", json={"question": "Why?"}, headers=_as(KEY))
     [(_, payload, _)] = [e for e in events.events if e[0] == "task_question_answered"]
     assert payload["question"] == "Why?" and payload["usd_cost"] == "0.01" and payload["model"]
+
+
+def _over_limit() -> spend.OverLimit:
+    limit = spend.Limit(
+        name="a test",
+        says="Model calls",
+        window_says="today",
+        raise_it="Raise it in Settings.",
+        purposes=(),
+        since=spend.day,
+        most=lambda: Decimal("1"),
+    )
+    return spend.OverLimit(limit, Decimal("1"), Decimal("1"))
+
+
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [(_over_limit(), 409), (ai.AiError("The model did not answer."), 502)],
+    ids=["spend limit", "model failed"],
+)
+def test_a_question_the_model_never_answers_leaves_no_trace_in_the_tasks_history(
+    api, events, monkeypatch, failure, status
+):
+    task = _task(api)
+
+    async def refused(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(questions.ai, "ask", refused)
+    reply = api.post(f"/v1/tasks/{task['id']}/questions", json={"question": "Why?"}, headers=_as(KEY))
+
+    assert reply.status_code == status, reply.text
+    assert str(failure).split(":")[0] in reply.text
+    assert [t for t, _, f in events.events if f.get("task_id") == task["id"] and t.startswith("task_question")] == []
+
+
+def test_a_question_is_recorded_only_once_its_answer_exists_and_just_before_it(api, events, monkeypatch):
+    task = _task(api)
+    seen: list[str] = []
+
+    async def fake(work, job, model, system, prompt, schema, **kwargs):
+        seen.extend(t for t, _, f in events.events if f.get("task_id") == task["id"])
+        return ai.Answer(data={"answer": "It waits.", "in_record": True}, model=model, usd="0.01", raw={})
+
+    monkeypatch.setattr(questions.ai, "ask", fake)
+    reply = api.post(f"/v1/tasks/{task['id']}/questions", json={"question": "Where is it?"}, headers=_as(KEY))
+
+    assert reply.status_code == 200, reply.text
+    # While the model answered, the history held no question.
+    assert "task_question_asked" not in seen
+    mine = [(t, p, f) for t, p, f in events.events if f.get("task_id") == task["id"]]
+    assert [t for t, _, _ in mine[-2:]] == ["task_question_asked", "task_question_answered"]
+    (_, asked_payload, asked_fields), (_, answered_payload, answered_fields) = mine[-2:]
+    assert asked_payload == {"question": "Where is it?"} and asked_fields["actor"] == "ops"
+    assert answered_payload["answer"] and answered_fields["actor"] == "muxxy"
 
 
 def test_an_empty_question_is_refused_and_another_callers_task_is_not_there(api, asked):

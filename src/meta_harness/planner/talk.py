@@ -1,0 +1,381 @@
+"""A spoken conversation between a person and Muxxy (docs/technical-design.md, "Talk with Muxxy").
+
+The console opens one socket, `WS /v1/me/talk`, and `hold` runs the conversation on it: it opens the model's
+side through `ai.converse`, under the person's own `Work`, and passes sound and frames both ways. The model
+answers only from what its tools return (talk_tools.py), and its instructions are the locked skill
+`talk-with-muxxy`.
+
+Between the console and the planner, sound is bytes both ways. The console sends `commands` first (what it
+can run for the person, talk_commands.py), then `text` (words typed, or a suggestion pressed), `page` (the goal
+or the task its open page shows), `ran` (what a command did) and `end`. The planner sends `started`, the
+gateway's own frames a person's screen draws (`PASSED`), `understood` for each thing Muxxy understood,
+`suggest` after each tool call (things the person can say next), `ask`, `answered` and `run` for a command (a
+question to show, the question over, the command to run), and last `ended`, with why the conversation ended and
+what it cost.
+
+No sound and none of the words are kept. For each tool call, and each reply with none, the planner keeps one
+line of what Muxxy understood, which holds no words either (talk_lines.py). One log line says who talked, for
+how long, what it cost and which tools the model called.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import json
+import logging
+import time
+import uuid
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+
+import httpx
+
+from meta_harness import ai, errors, inbound, owners, passes, prompts
+from meta_harness.talk_frames import FAILED, LIMIT, OFF, QUIET, TIME, YOU
+from meta_harness import talk_frames
+from meta_harness import work as works
+from meta_harness.config import skills as shipped_skills
+from meta_harness.planner import planning, talk_commands, talk_lines, talk_tools, talk_turns, voice
+
+log = logging.getLogger("meta_harness.planner.talk")
+
+# The locked skill that is the model's instructions. The prompt `talk` holds it.
+SKILL = "talk-with-muxxy"
+# What opens every conversation, sent as typed words, so Muxxy speaks first.
+OPENING = "What needs me?"
+# The gateway's frames a person's screen draws, passed to the console as they are.
+PASSED = frozenset({"transcript", "user_speech_started", "user_speech_ended", "interrupted", "turn_end"})
+# The most words one typed frame may hold, and the most sound one frame may (the gateway's own limit).
+MAX_TEXT, MAX_SOUND = 2000, 128 * 1024
+# The longest id of a goal or a task a `page` frame may name.
+ID_MOST = 64
+# How long a console has to send its first frame, which says the commands it can run. The model's tools are set
+# as its side opens, so they cannot be added later. A console sends it as the socket opens.
+COMMANDS_WITHIN = 2.0
+# How many times a conversation whose gateway socket was lost is opened again before the person is told. Each
+# opening already retries its handshake, so more than one would leave the person in silence.
+REOPENS = 1
+# How many of the last things said a reopened conversation goes on from.
+REMEMBERED = 40
+# What the person reads for each way a conversation ends that needs no more words (talk_frames.py names them).
+SAYS = {
+    YOU: "You ended the conversation.",
+    TIME: "The conversation reached its time limit. Press Talk with Muxxy to start another.",
+    QUIET: "The conversation ended after a long silence. Press Talk with Muxxy to start another.",
+}
+ENDED_BY_MODEL = "The model ended the conversation. Press Talk with Muxxy to start another."
+BROKE = "Muxxy could not go on with the conversation. Press Talk with Muxxy to start another."
+# The gateway's reasons for ending one (`session.ended`), as the names above.
+GATEWAY_REASONS = {"client": YOU, "max_duration": TIME, "idle": QUIET}
+
+
+def check_settings() -> None:
+    """Raises RuntimeError when the conversation's skill is missing or not locked."""
+    shipped_skills.check_locked([SKILL])
+
+
+def instructions() -> prompts.Prompt:
+    """What the model is told (config/prompts/talk.txt): the locked skill, then the planner's voice."""
+    return prompts.render(
+        "talk", skill=shipped_skills.shipped_text(SKILL), voice=voice.tone_and_detail(planning.settings())
+    )
+
+
+def needs_key(can: dict[str, Any]) -> str:
+    """What a person with no key for the conversation's model reads. can: `talk_api.standing`'s answer."""
+    names = " or ".join(provider["name"] for provider in can.get("providers") or []) or "model"
+    return (
+        f"Talking with Muxxy runs on your own {names} key, and you have not set one. "
+        "Add it in Settings, under Model keys."
+    )
+
+
+@dataclass
+class _Held:
+    """One conversation as `hold` keeps it while it runs."""
+
+    person: inbound.Socket
+    session: talk_tools.Session
+    started: float = field(default_factory=time.monotonic)
+    # The model's side now, for the person's frames: it changes when a lost conversation is opened again.
+    talk: ai.Conversation | None = None
+    # Its id at the gateway, what it has cost over every opening, and whether Muxxy has been asked to open it.
+    id: str = ""
+    usd: Decimal = Decimal(0)
+    opened: bool = False
+    # The last things said, for a conversation opened again to go on from. Kept only while it runs.
+    said: list[dict[str, str]] = field(default_factory=list)
+    # Why it ended and what the person reads, once it has.
+    reason: str = ""
+    says: str = ""
+    # The commands the console can run for the person, and each command under way.
+    console: talk_commands.Console = field(init=False)
+    runs: set[asyncio.Task[Any]] = field(default_factory=set)
+    # The conversation's own id, which its lines of what Muxxy understood are kept by, and the person's work they
+    # are kept under.
+    conversation: str = field(default_factory=lambda: str(uuid.uuid4()))
+    work: works.Work = field(default_factory=works.current)
+    # Whether the person has spoken in this conversation: what Muxxy does to open it is nothing they said, so it
+    # has no line. And whether they have spoken with no tool called since: a turn that ends so was a reply with no
+    # tool call, which has its line too.
+    talked: bool = False
+    heard: bool = False
+    # Which of the model's turns answers what the person last said, for the model's side open now.
+    turns: talk_turns.Turns = field(default_factory=talk_turns.Turns)
+
+    def __post_init__(self) -> None:
+        self.console = talk_commands.Console(functools.partial(_to, self.person))
+
+    def spoke(self) -> None:
+        """Notes that the person has said something: a command may run, and what Muxxy does next has its line."""
+        self.console.spoke = self.talked = self.heard = True
+        self.turns.spoke()
+
+
+async def _to(person: inbound.Socket, kind: str, **fields: Any) -> None:
+    await person.send(json.dumps({"type": kind, **fields}))
+
+
+async def _taken(held: _Held, frame: str | bytes) -> bool:
+    """Takes one frame the person sent. False when it ends the conversation."""
+    talk = held.talk
+    try:
+        if isinstance(frame, bytes):
+            if talk is not None and len(frame) <= MAX_SOUND:
+                await talk.send(frame)
+            return True
+        try:
+            sent = json.loads(frame)
+        except ValueError:
+            return True
+        kind = sent.get("type") if isinstance(sent, dict) else None
+        if kind == "end":
+            return False
+        if kind == "page":
+            # The page the person has open now: "this goal" means the one it shows.
+            held.session.on(goal=str(sent.get("goal") or "")[:ID_MOST], task=str(sent.get("task") or "")[:ID_MOST])
+        elif kind == "ran":
+            talk_commands.ran(held.console, sent)
+        elif kind == "text" and talk is not None and str(sent.get("text") or "").strip():
+            # Words typed or a suggestion pressed, such as Yes: the person has spoken.
+            held.spoke()
+            await talk.send({"type": "text", "text": str(sent["text"]).strip()[:MAX_TEXT]})
+    except ai.AiError:
+        # The model's side is gone. What is sent meanwhile is dropped, and the other side decides what next.
+        pass
+    return True
+
+
+async def _first(held: _Held) -> tuple[bool, str | bytes | None]:
+    """Takes what a console sends before the conversation opens: the commands it can run for the person.
+    Returns whether the person is still there, and their first frame when it is something else, for
+    `_from_person` to take: a console from before commands sends its open page first, and has none."""
+    try:
+        frame = await asyncio.wait_for(held.person.receive(), COMMANDS_WITHIN)
+    except TimeoutError:
+        return True, None
+    if frame is None:
+        return False, None
+    try:
+        sent = json.loads(frame) if isinstance(frame, str) else None
+    except ValueError:
+        sent = None
+    if not isinstance(sent, dict) or sent.get("type") != "commands":
+        return True, frame
+    held.console.commands = talk_commands.sent(sent)
+    held.session.runs = bool(held.console.commands)
+    return True, None
+
+
+async def _from_person(held: _Held, first: str | bytes | None = None) -> None:
+    """Passes what the person sends to the model until they end the conversation or leave. first: a frame
+    they sent before the model's side opened."""
+    frame = first if first is not None else await held.person.receive()
+    while frame is not None and await _taken(held, frame):
+        frame = await held.person.receive()
+
+
+async def _understood(held: _Held, line: talk_lines.Line, call: str = "") -> None:
+    """Shows the person what Muxxy understood (the `understood` frame). call: the tool call's id, when it was one."""
+    await held.person.send(json.dumps(line.frame(call)))
+
+
+async def _answered(
+    held: _Held,
+    talk: ai.Conversation,
+    call: dict[str, Any],
+    name: str,
+    result: dict[str, Any],
+    failed: bool,
+    took: talk_tools.Took,
+) -> None:
+    """Shows the person what Muxxy understood of a tool call, gives the model its result and the console what
+    the person can say next, then keeps the line, whatever became of the model's side. A call made before the
+    person has spoken, as Muxxy opens the conversation, has no line."""
+    line = talk_lines.called(held.conversation, name, result, failed, took) if held.talked else None
+    if line is not None:
+        await _understood(held, line, str(call.get("tool_call_id") or ""))
+    try:
+        await talk.send(
+            {"type": "tool_result", "tool_call_id": call.get("tool_call_id"), "result": result, "is_error": failed}
+        )
+        await _to(held.person, "suggest", say=talk_tools.said_next(held.session, name, result, failed))
+    finally:
+        if line is not None:
+            await talk_lines.keep(held.work, line)
+
+
+async def _does(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
+    """Answers one call to run a command. It runs beside the model's frames, since the console takes its time
+    to run a command and the person may speak meanwhile."""
+    took = talk_tools.Took()
+    result, failed = await talk_commands.run(
+        held.session, held.console, str(call.get("tool_call_id") or ""), call.get("input"), took
+    )
+    try:
+        await _answered(held, talk, call, talk_commands.TOOL, result, failed, took)
+    except ai.AiError:
+        # The model's side went while the command ran. The command stands, and the page shows it.
+        pass
+
+
+async def _from_model(held: _Held, talk: ai.Conversation) -> None:
+    """Passes the model's sound and frames to the person, and answers its tool calls, until its side ends."""
+    async for frame in talk:
+        if isinstance(frame, bytes):
+            await held.person.send(frame)
+            continue
+        kind = frame.get("type")
+        if kind == "session.started":
+            held.id = talk.id
+            held.turns = talk_turns.Turns()
+            if not held.opened:
+                held.opened = True
+                await _to(
+                    held.person,
+                    "started",
+                    input_rate=frame.get("input_sample_rate_hertz"),
+                    output_rate=frame.get("output_sample_rate_hertz"),
+                    max_seconds=frame.get("max_session_seconds"),
+                )
+                held.turns.asked()
+                await talk.send({"type": "text", "text": OPENING})
+        elif kind == "tool_call":
+            # What the person said led to a call, and the call's own line says what Muxxy understood.
+            held.heard = False
+            held.turns.call()
+            name = str(frame.get("name") or "")
+            if name == talk_commands.TOOL and held.console.commands:
+                run = passes.once("talk: a command", _does(held, talk, frame))
+                held.runs.add(run)
+                run.add_done_callback(held.runs.discard)
+                continue
+            took = talk_tools.Took()
+            result, failed = await talk_tools.answer(held.session, name, frame.get("input"), took)
+            await _answered(held, talk, frame, name, result, failed, took)
+        elif kind == "session.ended":
+            held.reason = GATEWAY_REASONS.get(str(frame.get("reason") or ""), FAILED)
+        elif kind in PASSED:
+            if kind == "user_speech_started":
+                held.turns.speaking()
+            elif kind == "user_speech_ended":
+                held.spoke()
+            elif kind == "turn_end" and held.turns.ended():
+                # A question the person answered without a yes is over.
+                await talk_commands.passed_by(held.console)
+                if held.heard:
+                    # The person spoke, and Muxxy answered with no tool call.
+                    held.heard = False
+                    line = talk_lines.replied(held.conversation)
+                    await _understood(held, line)
+                    await talk_lines.keep(held.work, line)
+            if kind == "transcript" and frame.get("final") and str(frame.get("text") or "").strip():
+                held.said.append({"role": str(frame.get("role") or "assistant"), "text": str(frame["text"])})
+                del held.said[:-REMEMBERED]
+            await held.person.send(json.dumps(frame))
+
+
+async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | None) -> None:
+    """Holds the conversation to its end, opening the model's side again when its socket is lost."""
+    here, first = await _first(held)
+    if not here:
+        held.reason = YOU
+        return
+    commands = held.console.commands
+    system, tools = instructions(), [*talk_tools.schemas(), *([talk_commands.schema(commands)] if commands else [])]
+    mine = works.current()
+    # What the person sends is read from the first opening to the end, across every opening after it.
+    up: asyncio.Task[None] | None = None
+    try:
+        for tries_left in range(REOPENS, -1, -1):
+            talk = ai.converse(mine, model, system=system, tools=tools, history=list(held.said), transport=transport)
+            try:
+                async with talk:
+                    held.talk = talk
+                    up = up or passes.awaited("talk: what the person sends", _from_person(held, first))
+                    down = passes.awaited("talk: what the model sends", _from_model(held, talk))
+                    try:
+                        await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
+                        if down.done():
+                            down.result()
+                        else:
+                            # The person ended it or left. Leaving the block ends the model's side.
+                            held.reason = YOU
+                    finally:
+                        # A command still under way has no model to answer: the console's word on it is dropped.
+                        await passes.ended(down, *held.runs)
+            except ai.AiError as err:
+                # Lost with no word from the gateway: open it again before the person is told.
+                if err.status is None and held.opened and tries_left and up is not None and not up.done():
+                    continue
+                raise
+            finally:
+                # After the block, which reads the gateway's last report of what it cost.
+                held.talk = None
+                held.usd += talk.usd
+            if talk.stopped is not None:
+                held.reason, held.says = LIMIT, errors.told(talk.stopped, "WS", held.person.path)[1]
+            return
+    finally:
+        await passes.ended(up)
+
+
+async def hold(
+    person: inbound.Socket,
+    session: talk_tools.Session,
+    model: str,
+    can: dict[str, Any],
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> None:
+    """Runs one conversation on a person's socket and closes it. model: the Talk with Muxxy job's, "" when it
+    has none. can: whether the person may talk (`talk_api.standing`). Every way it ends is told to the person in
+    one `ended` frame: why, in a sentence that says what to do, and what it cost."""
+    held = _Held(person, session)
+    try:
+        if model and not can.get("enabled"):
+            held.reason, held.says = OFF, needs_key(can)
+        else:
+            await _run(held, model, transport)
+    except errors.MuxxyError as err:
+        # No model, a spend limit reached before it opened, no key, or the gateway's failure: each says what to
+        # do. It is logged and worded as an API's answer is (errors.told).
+        held.reason, held.says = (FAILED if held.opened else OFF), errors.told(err, "WS", person.path)[1]
+    except Exception as err:  # noqa: BLE001 - the person is still told that it ended
+        log.error(
+            "talk: a conversation failed: %s: %s", type(err).__name__, err, exc_info=err, extra={"problem": "defect"}
+        )
+        held.reason, held.says = FAILED, BROKE
+    reason = held.reason or FAILED
+    await person.send(talk_frames.ended(reason, held.says or SAYS.get(reason, ENDED_BY_MODEL), str(held.usd)))
+    await person.close()
+    log.info(
+        "talk: %s talked with Muxxy for %d seconds (conversation %s): it ended by %s, cost $%s and called %s",
+        owners.asking() or "an operator",
+        time.monotonic() - held.started,
+        held.id or "never opened",
+        reason,
+        held.usd,
+        ", ".join(session.called) or "no tool",
+    )

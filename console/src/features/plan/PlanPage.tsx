@@ -11,10 +11,15 @@ import { EVENT_BY_DO } from "../goals/needActions";
 import { ChooseIssues } from "../goals/NotReady";
 import { OWN, trackerTitle } from "../trackers/refs";
 import { ActionButton } from "../../components/ActionButton";
+import { CommandButton } from "../../components/CommandButton";
+import { described } from "../../commands";
+import { PLAN } from "../goals/planCommands";
 import { Failed } from "../../components/Failed";
+import { Said } from "../../components/Said";
 import { PartlyDone, useAction, type Action, type Run } from "../../action";
 import type { Send } from "../../client";
 import { useData } from "../../data";
+import { usdShort } from "../../money";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
 // laid out for that decision: what is being asked, with its buttons; a few figures; what changed and why, as
@@ -76,11 +81,6 @@ async function each(run: Run, sends: Send<unknown>[], again: string): Promise<vo
     throw done ? new PartlyDone(err, `${done} of ${sends.length} went through. Press ${again} again for the rest.`) : err;
   }
 }
-
-const dollars = (amount: string | null | undefined): string => {
-  const n = Number(amount ?? 0);
-  return `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
-};
 
 // The one thing the plan asks now, in a sentence or two, beside the buttons that answer it: the first is the
 // recommended one. The service decides what it says and offers; this draws it. It stays in view as the page
@@ -146,10 +146,10 @@ export function Glance({ glance }: { glance: PlanGlance }) {
   const repos = glance.repos.length === 1 ? glance.repos[0].split("/").pop()! : `${glance.repos.length} repos`;
   const known = glance.may_spend_usd !== null;
   const over = known && !!glance.budget_usd && Number(glance.may_spend_usd) > Number(glance.budget_usd);
-  const budget = !glance.budget_usd ? "" : over ? `, more than your ${dollars(glance.budget_usd)} budget` : ` of your ${dollars(glance.budget_usd)} budget`;
+  const budget = !glance.budget_usd ? "" : over ? `, more than your ${usdShort(glance.budget_usd)} budget` : ` of your ${usdShort(glance.budget_usd)} budget`;
   const parts = [
     `${glance.tasks} task${glance.tasks === 1 ? "" : "s"}${glance.unsized ? ` (${glance.unsized} with no size yet)` : ""} in ${repos}`,
-    known ? `may spend up to ${dollars(glance.may_spend_usd)}${budget}` : `the spend limit shows once every task has a size${glance.budget_usd ? `; your budget is ${dollars(glance.budget_usd)}` : ""}`,
+    known ? `may spend up to ${usdShort(glance.may_spend_usd)}${budget}` : `the spend limit shows once every task has a size${glance.budget_usd ? `; your budget is ${usdShort(glance.budget_usd)}` : ""}`,
     ...(glance.can_start === null ? [] : [`${glance.can_start} can start right away`]),
   ];
   return (
@@ -174,6 +174,23 @@ export function changedByReview(plan: Plan): string {
   if (!parts.length) return "";
   const tasks = KINDS.reduce((n, [kind]) => n + (diff[kind] ?? []).length, 0);
   return ` The fix${(plan.review?.counts.fixed ?? 0) === 1 ? "" : "es"} ${parts.join(", ")} task${tasks === 1 ? "" : "s"}.`;
+}
+
+// The work the plan leaves for later, one line each. A goal is built a few tasks at a time, so a person who
+// reads a plan of five tasks for a large goal sees here that the rest is planned next. Nothing for a plan that
+// names none.
+export function LaterWork({ lines }: { lines: string[] }) {
+  if (!lines.length) return null;
+  return (
+    <div data-testid="plan-later-work">
+      <SectionTitle>Planned after these tasks</SectionTitle>
+      <Paper withBorder p="md" radius="md">
+        <Stack gap={4}>
+          {lines.map((line) => <Text key={line} size="sm"><Said raw={line} inline /></Text>)}
+        </Stack>
+      </Paper>
+    </div>
+  );
 }
 
 // What changed about the plan and why: the reasons first, then a count for each kind of change. A count opens
@@ -229,7 +246,7 @@ export function WhatChanged({ plan }: { plan: Plan }) {
 }
 
 function UndoFix({ goalId }: { goalId: string }) {
-  return <ActionButton size="xs" variant="default" doing="Undoing…" run={(run) => run(planApi.undoFix(goalId))}>Undo the fix</ActionButton>;
+  return <CommandButton command={PLAN.undo_fix} given={{ goal: goalId }} size="xs" variant="default" doing="Undoing…" />;
 }
 
 // The name the review switch's press goes by, so its failure shows under it and not beside a button.
@@ -268,8 +285,8 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
   const decision = plan.decision;
   const planning = !!decision?.planning;
   // Each send changes the goal or its plan, and the page showing this part is told (onChanged).
-  const change = async (run: Run, described: Send<unknown>) => {
-    await run(described);
+  const change = async (run: Run, sent: Send<unknown>) => {
+    await run(sent);
     onChanged();
   };
   // The switch is no button, so it shows its own press as busy, and its failure under it.
@@ -321,7 +338,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
                 {setting && action.failed && <Failed failure={action.failed} />}
               </Stack>
               {reviewButton && (
-                <ActionButton size="xs" variant="default" action={action} doing="Asking for the review…" run={(run) => change(run, planApi.reviewPlan(goal.id))}>{reviewButton.label}</ActionButton>
+                <CommandButton command={PLAN.review} given={{ goal: goal.id }} label={reviewButton.label} size="xs" variant="default" action={action} doing="Asking for the review…" onDone={onChanged} />
               )}
             </Group>
           )
@@ -413,7 +430,7 @@ function QuestionActions({ gap, action, onSend, onDismiss, planningUsd, options 
   const [answer, setAnswer] = useState("");
   const text = answer.trim();
   const offered = options && options.length >= 2 ? options : null;
-  const again = planningUsd ? ` (up to ${dollars(planningUsd)})` : "";
+  const again = planningUsd ? ` (up to ${usdShort(planningUsd)})` : "";
   if (!changing) {
     return (
       <Stack gap={2} mt={4}>
@@ -517,14 +534,8 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
     if (chosen === "approve_plan") return void window.dispatchEvent(new CustomEvent(APPROVE_PLAN, { detail: { track } }));
     if (chosen === "replan") return void window.dispatchEvent(new CustomEvent(REPLAN));
     if (chosen === "raise_budget") return void navigate(`/goals/${goalId}?do=budget`);
-    const described = chosen === "review_plan"
-      ? planApi.reviewPlan(goalId)
-      : chosen === "fix_findings"
-        ? planApi.fixFindings(goalId)
-        : chosen === "accept_fix"
-          ? planApi.acceptFix(goalId)
-          : planApi.dismissFix(goalId);
-    await run(described);
+    const command = chosen === "review_plan" ? PLAN.review : chosen === "fix_findings" ? PLAN.fix_findings : chosen === "accept_fix" ? PLAN.accept_fix : PLAN.dismiss_fix;
+    await run(described(command, { goal: goalId }));
   };
 
   const decision = plan?.decision;
@@ -562,9 +573,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       <Group justify="space-between" wrap="wrap" gap="sm">
         {/* Left out when the decision's own sentence already says it. */}
         {decision && covered(again.says, [decision.says]) ? <span /> : <Text size="sm">{again.says}</Text>}
-        <ActionButton size="xs" variant="default" action={action} doing="Asking for the review…" run={(run) => run(planApi.reviewPlan(goalId))}>
-          {again.label}
-        </ActionButton>
+        <CommandButton command={PLAN.review} given={{ goal: goalId }} label={again.label} size="xs" variant="default" action={action} doing="Asking for the review…" />
       </Group>
     </Alert>
   ) : null;
@@ -594,7 +603,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       {/* A yolo goal's plan that holds nothing for its owner draws no decision: Muxxy takes each step itself. */}
       {decision && !decision.quiet && <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={act} action={action} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={sendAnswer} onDismissGap={dismissGap} onDismissAllGaps={dismissAllGaps} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
       {/* The figures once: not under a decision whose sentence already says what the plan may spend. */}
-      {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(dollars(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
+      {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(usdShort(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
       {/* A review that still asks something (it is running, or left a problem open) comes before the tasks.
           One that is done and settled comes after them: the tasks are what the operator reads to decide. */}
       {reviewFirst && review}
@@ -609,6 +618,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       ) : (
         <ApprovedPlan goal={goal} />
       )}
+      <LaterWork lines={plan?.plan?.later ?? []} />
       {!reviewFirst && review}
       {/* When the changes are the review's own fixes, the review has said them. */}
       {plan && !reviewMadeTheChanges(plan) && <WhatChanged plan={plan} />}

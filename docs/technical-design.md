@@ -573,6 +573,8 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   that key. A change must come from the console's own address, and some actions need an admin.
 - **Live events.** The stream connects straight to Cloud Run, because Firebase Hosting ends a request after 60 seconds.
   It uses a ticket that works only for the stream and expires in five minutes.
+- **Conversations.** A conversation with Muxxy is a WebSocket, which connects straight to Cloud Run too, with a
+  ticket that works only for it ([Talk with Muxxy](#talk-with-muxxy)).
 - **Logs for admins.** `GET /v1/admin/logs` reads the services' and the edge's logs from Cloud Logging
   (`edge/logs.py`), 500 entries a page, newest first. Google allows 60 reads a minute for each project, so the Logs
   page reads an older page only when someone scrolls to it, and Follow reads only the newest page. An older page is
@@ -904,6 +906,13 @@ Each rule prevents a known way for work to stop or be wasted:
 - **Make each planned task one run's work.** New tasks are sized before the plan is shown. Large ones go back twice at
   most by default, then to an operator (`planner/draft_sizes.py`). A change and its tests are one task. After a limit,
   the next planning run keeps the full tasks and writes only what is missing (`plans.merge`).
+- **Plan a large goal a few tasks at a time.** A plan holds five new tasks by default and names the rest as later work.
+  Muxxy plans that work when those tasks have ended, from the repository as it then is (`planner/later_work.py`). A
+  plan of 20 to 53 tasks went through eight versions without becoming one a person could approve.
+- **Ask for a repo, never for a step, when the code is elsewhere.** A Jira issue whose code is in a repo its goal
+  lacks is held for its repo, with the goal's Repos field as its first button, and a change there plans it
+  (`planner/issue_repo.py`). A plan once left such an issue for a person, whose Done button closes the issue as
+  done with nothing built.
 - **Keep up with the base.** A mergeable pull request merges however many tries its task has used. One whose review or
   conflict stays unresolved can start over, once by default, before anyone is asked
   (`supervisor/remedies/start_over.py`). Checks that fail on the base get fixed, and runs and reviews are told which
@@ -1066,7 +1075,8 @@ Work no code change can do, such as granting a permission, is left out by the pl
 "Needs a person:", says the step and may end "Where: config:<kind>" or "Where: github_app"
 (`planner/person_steps.py`); an address is never taken from a plan. Approving the plan holds the issue with the
 kind `person` and the place (`held_fix_at`) and comments the step on it once. Nothing runs or splits it, and Plan
-again leaves it out of the next plan; removed and added back, it loses the hold.
+again leaves it out of the next plan; removed and added back, it loses the hold. An issue whose code is in a repo
+the goal lacks is not a person's step: it is held for its repo ("Picking repos").
 Needs you offers `do_step`: its first button opens the place (`health/destination.button`, the System health setup
 card's), its second, Done, closes the issue as done (`close_removed.py`), and the goal is met once nothing else is
 left. A plan whose every issue is left for a person is valid. The System health problem the goal was started on
@@ -1198,6 +1208,50 @@ title, statement and specification text, then saves the goal with the picked rep
 saves nothing, so a stored goal always has a repo. New goal leaves Repositories optional for these goals, and
 the goal page shows each picked repo's reason.
 
+**An issue whose code is in another repo** (`planner/issue_repo.py`). A goal's repos can be wrong for one of its
+issues: New goal fills in the last goal's repos, and a Jira issue that names no repo takes the goal's one repo
+unchecked (`trackers/jira.py`, `repo_for`). The planning run reads the goal's repos and is the first to see it. Its
+prompt has it leave the issue out with a reason that starts "In another repo:", which is the decision kind
+`other_repo` (`plans.OPENINGS`). What follows depends on the issue's tracker. Each tracker says whether an issue's
+repo comes from its goal (`Supported.repo_from_goal`, `trackers/base.py`): Jira's does, since its issues are in
+projects. A GitHub issue is in a repo and its work is done there, so one whose code is elsewhere is left out as
+any issue is, with the reason on the Plan page.
+
+For an issue whose repo comes from its goal (`plans.left_for_repo`), `issue_repo.hold` holds it as `no_repo` in
+the commit that saves the plan, before anyone approves it, and keeps the repos the run read (the planning task's
+`repo` and `reads`) as `planner.issue_link.not_in_repos` (migration 0108). A label's issue the goal has not swept
+in gets its link there, as an issue left for a person does. The recorded reason starts "a plan found its code is
+not in the goal's repos", then names them and gives the planner's words. A plan whose every issue is held so is
+valid, and approving it changes nothing for the issue. While every one of the goal's repos is ruled out for the
+issue (`issue_repo.elsewhere`), no planning run is given it (`issues_found`), and the sweep leaves its recorded
+reason in place.
+
+The hold clears the issue's `planned_at`, so an earlier plan that kept it no longer covers it (`plan_covers`): it
+runs only once a plan made after it has its repo keeps it.
+
+The hold's need is `choose_repo` (`actions.lifted_by`, `issue_repo.ruled_out`), and its buttons are Change the
+goal's repos, Remove from the goal and Open the issue (`actions.LIFT_BUTTONS`). An issue held for its repo because
+its own text names none keeps `edit_issue`: a change of the goal's repos does not place it.
+
+The `choose_repo` need has no Done: that closes an issue as done, and nobody did this work. Its first button
+opens the Repos field on the goal's Settings tab, where the `no_repo_found` need opens too. Naming the repo in
+the issue's own text lifts the hold as before (`sweep._take_in_one`).
+
+A change of a goal's repos (`PATCH /v1/goals/{id}`) lets go of each unstarted issue outside the new repos, except
+one held as `no_repo`: the repo on its link only stands in for one, so the link takes the goal's first repo
+(`store.update`). The route then calls `issue_repo.place`: an issue with exactly one of the goal's repos that no
+plan ruled out goes there (`store.place_link`), with the reason "A plan found its code is not in <repos>, which
+leaves this repo." With two left, or none, it stays held, since Muxxy never guesses where work runs. When an
+issue was placed, the route saves "The goal's repos changed: plan <issue> in <repo>." as a change to the goal
+(`goal_changes.add`) and starts the revising run a described change starts (`goal_changes_apply.applier`), so the
+new plan decides on the issue. A watching goal's next intake plans it instead. When the run does not start, the
+planner logs an error, the change stays saved, and the issue is held as `after_plan`, whose need offers Plan
+again.
+
+An issue whose tracker names no repo works in the repo Muxxy gave it, the one its link holds with `repo_reason`
+while the goal still names it (`issue_repo.given`): the sweep runs it there, whether its label or its key brought
+it in (`sweep._take_in_one`), and a planning run plans it there (`issues_found`).
+
 ### Planning
 
 A planning run is a `task_type: plan` task. It reads the goal, its specification and issues, and a checkout of every repo
@@ -1212,13 +1266,34 @@ sizing them, the writing pass), and the Plan tab's decision says it in place of 
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
+**Later work.** A plan holds at most `max_new_tasks` new tasks (planning configuration, 5 by default): the ones that
+come first. The planning run names the rest among its gaps, one line each, starting `Later:`. `planning.gather` moves
+those lines to the nullable column `planner.plan.later`, so they ask the operator nothing, and
+`GET /v1/goals/{id}/plan` returns them as `plan.later`. A run that writes more tasks than a plan holds keeps the first
+in dependency order, and the titles of the others become later lines (`later_work.cut`). A task that replaces a split
+issue always stays and isn't counted. The plan's reviewer reads the lines, so a requirement they cover is no missing
+step. An edit, a suggested fix, a resize and Plan again keep the lines unless they name new ones.
+
+When the goal's tasks have ended and its newest plan names later work, the sweep leaves the goal `active` and
+`later_work.start` starts a planning run with the external ref `plan:<goal>:<version>:later`, at every autonomy level.
+The goal goes back to `planning`. That run is told the lines and how each of the goal's issues ended, and reads the
+repository as it then is. Its plan is sized, reviewed and approved like any plan. A later run that writes no task ends
+the chain: the planner sends the goal back to work without asking, and the next sweep ends it. Lines such a run still
+named become gaps that start `Not planned:`. A goal that only plans and a watching goal are planned whole
+(`planner/later_work.py`). The Plan page compares a plan with no version from before the last one whose tasks became
+issues (`plan_view.baseline`), so a later plan never shows the built plan's tasks as removed.
+
+Each later run counts against the goal's budget and the 20 runs an hour one goal may start. For a goal with a budget,
+a later run also starts the count of what planning spends unasked again (`planning_spend.refusal`). A goal with no
+budget keeps one count.
+
 **Goal changes.** A person describes a change to a goal with `POST /v1/goals/{id}/changes` (`{"text"}`, up to 4000
 characters), or with a note on Plan again. Both go through `goal_changes.add` (`planner/goal_changes.py`), which appends
 `{"text", "by", "at", "plan_version"}` to the nullable column `planner.goal.changes` and emits `goal_change_asked`.
 `plan_version` stays null until a plan takes the change in. A met or canceled goal refuses a change with "reopen it
 first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
 
-**Watch columns.** Three nullable columns hold the label watch (`docs/specs/watch-a-label.md`). `planner.goal.watch`
+**Watch columns.** Three nullable columns hold the label watch. `planner.goal.watch`
 is JSON, `{"repos", "since", "stopped_at"}`. `planner.goal.intake_at` is when the goal's open intake started.
 `planner.issue_link.repo_reason` is why the planner chose the issue's repo. `store.set_watch`, `store.set_intake`
 and `store.set_link_repo_reason` save them, and `store.place_link` gives an issue held for its repo the repo and
@@ -1242,7 +1317,7 @@ refuses an empty plan for any other goal. `POST /v1/goals/{id}/watch` with `{"on
 planner's latest `issue_added` events, those within five minutes of the newest, or null when it took none in. The
 sweep never meets a goal that watches, and reads no label for a goal with `watch`: it takes in the issues added to
 it, as it does for issues added by key. An issue whose tracker cannot tell its repo works in the repo the planner
-picked for it, the one its link holds with `repo_reason` (`sweep._take_in_added`). The sweep holds an issue as
+picked for it, the one its link holds with `repo_reason` (`issue_repo.given`). The sweep holds an issue as
 `no_repo` only when it has neither. It once read each issue again and held every picked issue of a goal with two
 repos, which asked the owner what the watch had decided. Once the goal stops watching, it is met when its work ends, and one that
 stopped before any issue came is met once none of its tasks has work left.
@@ -1583,7 +1658,8 @@ A sweep with no errors makes an `active` goal `met` when all of these are true:
 - No task is queued, blocked, running, taken over, ready or unresolved.
 
 Set-aside issues and their stopped tasks don't count, nor do issues left out for their status. But a goal that got
-nothing done isn't met automatically.
+nothing done isn't met automatically. A goal whose newest plan names later work is planned again in place of being met
+(Planning, Later work).
 
 Canceling takes the goal's sweep lock, so no later sweep makes a task. It asks running tasks to stop, and cancels
 `queued` and `blocked` tasks with no pull request. Pull requests stay open, and other tasks with one are left for the
@@ -1794,6 +1870,248 @@ or a goal it started. `planner/informs.py` decides each item from the event that
 and no action, is not counted, and leaves that sysadmin's Inbox once they open it or mark all read
 (`POST /v1/sysadmin/informs/read`, kept in `planner.inbox_read` for a week). The planner reads the last week's
 events by time (`GET /v1/events?since=`) at most once in 30 seconds for every sysadmin's poll.
+
+### Talk with Muxxy
+
+A spoken conversation is one model call that stays open. `ai.converse` (`src/meta_harness/ai.py`) opens the HTTP
+Gateway's `WS /v1/speech-to-speech` for a `Work`, beside `ai.ask` and `ai.hear`. Sound goes in and comes out as
+bytes, and everything else as the gateway's frames.
+
+- **Who pays.** Work that named nobody to pay opens no conversation. The socket's handshake names the payer's
+  model profile (`user_keys.stamp`), so the person's own key pays.
+- **Spend.** The spend limits are checked before the conversation opens. The gateway reports the running cost in
+  each `usage` frame. At each one `converse` records the increase under the job `talk` and checks the limits
+  again. At a limit it ends the conversation, and `Conversation.stopped` holds the limit's error. The gateway's
+  last report comes with its `session.ended` frame, and leaving a conversation asks for it and waits up to five
+  seconds. A conversation whose socket is lost keeps what was recorded and loses the cost since its last report.
+- **The model** is the AI models job "Talk with Muxxy" (`config/ai_models.py`). It takes one model, since a
+  conversation cannot move to another model halfway. It picks from the models that take and give speech
+  (`speech_catalog` in `config/models.py`): the library's own list, for the providers a user can hold a key for.
+  No coding tier and no other job is offered one. `config/planner.json` ships the job with
+  `openai-realtime:gpt-realtime-2.1`. A models document with no entry for the job uses that one, and one that
+  lists no model for it turns talking off.
+- **`GET /v1/me/talk`** (`planner/talk_api.py`) says whether the caller can talk: `chosen` when the job has a
+  model, and the provider whose key that model runs on, with whether the caller's work has a key for it.
+- **Failures.** The gateway says why in an `error` frame, then closes the socket with a code. `converse` raises
+  an `AiError` worded as every model call's is, such as "The HTTP Gateway answered 429 (provider_rate_limited)",
+  so System health counts a provider's failure against the provider.
+
+The planner holds the conversation (`planner/talk.py`). A person's console opens `WS /v1/me/talk`, and the route
+runs under that person's own `Work`, so their key pays and each tool reads only what they may see.
+
+- **Frames.** Sound is bytes both ways. The console sends `commands` first (what it can run for the person),
+  then `text` (words typed, or a suggestion pressed), `page` (the goal or the task its open page shows), `ran`
+  (what a command did) and `end`. The planner sends `started` with the sample rates and the time limit, then the
+  gateway's own `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as
+  they are, an `understood` frame for each thing Muxxy understood, a `suggest` frame after each tool call,
+  `ask`, `answered` and `run` for a command, and last one `ended` frame before it closes the socket.
+- **Muxxy speaks first.** Once the conversation is open the planner sends the words "What needs me?" as the
+  gateway's `text` frame, so the person hears what needs them without thinking of an opening line.
+- **Instructions.** The model's instructions are the prompt `talk` (`config/prompts/talk.txt`): the locked skill
+  `talk-with-muxxy`, then the planner's voice. They are passed to `ai.converse` as a rendered prompt, so each
+  record of the conversation's cost names the prompt and its text, as a single call's does. The planner stops at
+  startup when the skill is missing or not locked.
+- **Tools** (`planner/talk_tools.py`). The model says only what a tool returned. A tool is its schema, the
+  coroutine that answers it and what it offers to say next, and a new one is an entry in `TOOLS`. Each answers
+  from the planner's own reads as its pages are served them (`Reads`, which `planner/service.py` fills), so a
+  tool builds nothing of its own, and no answer holds an id, a link or a path.
+
+  | Tool | Returns | From |
+  |---|---|---|
+  | `needs` | How many things need the person, and one of them: the first, or the one after the need the model names by its key. Its sentence as a page draws it and what it asks | `needs.gather` |
+  | `goals` | The person's open goals, newest first: how many, and the first eight by title with where each stands | The goal list's rows |
+  | `goal` | One goal: where it stands, its tasks by stage, what it has cost, its budget and what it needs | The goal's row, its tasks, the needs list |
+  | `plan` | One goal's plan: its tasks by title, what it may spend, its open questions, what it asks now with its buttons' labels, and its review's open findings | The plan as its page shows it |
+  | `task` | One task: its stage, whether it has a pull request and what it needs | The Task API, the needs list |
+
+  What a goal or a task needs comes from the needs list, never from its own fields. When the person has dealt
+  with a need and it has left the list, "next" goes on from where that need stood. Every call is answered once:
+  a tool that failed, or one the model made up, answers with an error in plain words and the conversation goes
+  on.
+- **Which goal or task.** A tool takes a name: the title, or the words the person used. One whose title is the
+  name is it; else the only one the palette's search finds for the name. When several fit, the answer holds
+  their titles (`which`) and Muxxy asks which. With no name a tool answers about the one the conversation is
+  on: the goal or task a tool last spoke of, or the one on the person's open page since (the `page` frame). So
+  "this goal", "it" and "tell me more" need no name.
+- **What to say next.** After each tool call the planner sends the console `suggest`: up to four short things
+  the person can say, from what the tool returned. After a need: "Tell me more" and "Next". After the goals:
+  one to ask about by title. After a goal: "What is in its plan?". After an answer that asks which: the titles.
+  The person can say anything else. Where the console runs commands, what the answer says the person can do
+  comes first, such as "Approve the plan", since saying it does it. After a command's question: "Yes" and "No".
+- **What the person tells Muxxy to do** (`planner/talk_commands.py`). The console has one list of commands
+  (`console/src/commands.ts`), and its first frame, `commands`, holds the ones a spoken caller can run: each
+  one's id, label, sentence, what it takes (`takes`) and may also be given (`may`), whether its button asks
+  first and whether it changes anything. A command that takes more than a goal, a task, an amount or words is
+  left out. The model gets one tool, `run`, whose description lists them and whose `command` is one of their
+  ids. One tool keeps what the model carries on every turn small, however many commands the console has. The
+  model's tools are set as its side opens, so the planner waits up to two seconds for that first frame; a
+  console that sends another frame first has no commands, and that frame is taken as any other.
+
+  The planner checks each call before the console sees it:
+
+  | Check | A call that fails it |
+  |---|---|
+  | The command is one the console sent | Is answered as an error |
+  | The person has spoken since the last command was asked or run: the gateway's `user_speech_ended`, or a `text` frame | Is answered as an error, so words a tool returned set off no second command |
+  | The goal or the task it is about is found as every tool finds one, and one the open page named by its id is read as the person | Is answered with `which`, `tell` or an error, and nothing runs |
+  | An amount is a number above zero, and words are not empty | Is answered with `tell`, and Muxxy asks for it |
+
+  A command whose button asks first, and any command given an amount or words, comes back to the model as a
+  question (`ask`), and the console shows the same question (the `ask` frame: the command, what it is given by
+  id, and the title of what it is about). It runs on a second call that is the same, once the person has
+  spoken. A press of Yes or No on the console is a `text` frame, so one path runs a command. A question ends
+  with an `answered` frame: when the command runs, when another command follows, or when the person spoke and
+  the model's answer to that ended with nothing run.
+
+  The gateway ends a turn (`turn_end`) for every reply of the model's, so the next turn to end after the person
+  speaks may not be the answer. They may say yes while Muxxy is still asking, and a reply that calls a tool ends
+  its turn before the call's result is in. `planner/talk_turns.py` follows the frames and says which turn was the
+  answer.
+
+  To run a command the planner sends `run` (the call's id, the command's id and what it is given), and the
+  console runs it as its palette does, then answers `ran` with whether it ran and, when it did not, why. The
+  call runs beside the model's frames, since the console takes its time and the person may speak meanwhile. A
+  console that says nothing for 30 seconds is told to the model as that. The model is then told what ran, where
+  the goal or the task stands now (the `goal` or the `task` tool's own answer) and the first thing that still
+  needs the person, so Muxxy says the result and goes on.
+- **How it ends.** The `ended` frame holds `reason`, `says` (one sentence that says what to do) and `usd`, what
+  the conversation cost.
+
+  | `reason` | When |
+  |---|---|
+  | `you` | The person ended it or left the page |
+  | `time` | The gateway's time limit was reached |
+  | `quiet` | The gateway ended it after a long silence |
+  | `limit` | A spend limit was reached while talking; `says` is the limit's own text |
+  | `off` | It never opened: no model is chosen, the person has no key for it, a limit is already reached, or the edge did not pass the socket on |
+  | `failed` | The gateway or the model failed, and `says` is the failure's own text; or the planner went away, and `says` tells the person to start another |
+
+  An error's text reaches the person as an API's answer does, with the internals taken out (`said.scrub_detail`),
+  and the log line keeps it whole. When the person leaves, the planner still ends the gateway's side and waits
+  for its last report of the cost.
+- **A lost gateway socket** is opened again once, with the last 40 things said as the gateway's `history`, before
+  the person is told. Muxxy does not open with its first words again. What a conversation cost is the sum over
+  its openings.
+- **What Muxxy understood** (`planner/talk_lines.py`). The planner writes one line for each tool call, and one
+  for each time the person spoke (`user_speech_ended`, or a `text` frame) and the model's answer called no tool.
+  What Muxxy does to open a conversation has no line, since the person has said nothing yet. A line holds:
+
+  - the conversation's own id, a UUID the planner makes as the conversation starts, and the time;
+  - the tool, and for `run` the command's id and label;
+  - the goal or the task it was about: its kind, its id and the title on its own row;
+  - how it ended, and the reason when it did not run;
+  - whether the command had an amount, and whether it had words.
+
+  | `ended` | When |
+  |---|---|
+  | `ran` | A command ran, or a page opened |
+  | `asked` | A command came back as a question |
+  | `refused` | The planner or the console refused it: a command the console did not send, one the person had not spoken for, or one the console said no to |
+  | `failed` | A tool failed, or the console said nothing in time |
+  | `answered` | A tool answered, or Muxxy replied with no tool call |
+  | `unclear` | The answer asked the person for more (`which` or `tell`) |
+
+  The planner works `ended` out from what the call returned to the model and from what it noted as it checked
+  the call (a `Took`), never from a sentence. A reason is a sentence for the person, from the console, an error
+  or the planner. The console's is left out when it repeats the words or the amount the command had. Each line
+  also holds one sentence for the person, `says`, such as "Understood: Approve the plan, 'Speed up the build'.
+  Done." The planner makes it once and keeps it.
+
+  The planner sends the console each line in an `understood` frame, with the conversation's id, the tool call's
+  id (as in the call's `ask` and `run` frames) and the line's fields, before it gives the model the call's result. It then keeps the line under the person, in
+  `planner.talk_line`. The table's row rule (`row_rules.BY_OWNER`) lets each person read and write only their
+  own lines. A write runs in a thread, and one that fails is logged under its own name while the conversation
+  goes on. `GET /v1/me/talk/log` (`planner/talk_api.py`) serves the caller's newest 50 conversations, newest
+  first, each with its lines in order: `{"conversations": [{"conversation", "lines"}]}`.
+
+  A line holds no words. It has no sound, nothing the person or Muxxy said, and no amount or words given to a
+  command. Nor does it hold the name the model called a goal or a task by.
+- **No words are kept.** The planner stores no sound and none of the words, only the lines above. What was said is
+  held in memory while the conversation runs, for the reopening above. One log line says who talked, for how long,
+  the conversation's id at the gateway, why it ended, what it cost and each tool the model called, a command by
+  its id.
+
+The edge passes the conversation on (`edge/talk.py`). Firebase Hosting passes no WebSocket, so the console opens
+`WS /v1/me/talk` on the edge's own Cloud Run address (`MH_STREAM_ORIGIN`), where no session cookie reaches.
+
+- **The ticket.** `POST /auth/talk-ticket` gives a signed-in console that address and a ticket: for a
+  conversation only, good for five minutes. It is the event stream's ticket with another scope
+  (`new_ticket`), so a stream ticket opens no conversation, a talk ticket opens no stream, and neither is a
+  session. The console sends it as the socket's first frame, `{"type": "ticket", "ticket": "..."}`, within ten
+  seconds, so no log holds it. With no sign-in (locally) there is no ticket, and the frame holds none.
+- **Who may open it.** The edge refuses the handshake with 403 unless the page that opened the socket is at one
+  of the console's addresses (`MH_CONSOLE_ORIGIN`). It then checks the person the ticket names against the access
+  list, as on every request. The page's content policy names the address as a WebSocket's too.
+- **Passing it on.** The edge opens the planner's `WS /v1/me/talk` through `remote`, with the service key, the
+  person and their role, as it forwards a request. A sysadmin who is viewing the console as a regular user talks
+  as one: the ticket carries that view. The planner never sees the ticket. Every frame then passes both ways
+  until either side closes, and the edge closes the other (`passes.first`).
+- **A socket it does not pass on** ends as a conversation does, with one `ended` frame
+  (`talk_frames.ended`, which the planner sends too) and then the close: `off` with what to do when the ticket
+  opens nothing, the person is off the access list or the planner refused the socket. When the planner goes
+  away during a conversation, as it does for a few seconds in a deploy, the person reads that it was cut off
+  and to start another. The planner still ends the gateway's side and records the cost as it stops.
+
+#### The console's Talk button
+
+The button is in the console's header beside Needs you, for every signed-in person
+(`console/src/features/speech`). One press turns a conversation on and it stays on: nothing is held down.
+
+- **One conversation.** `conversation.ts` holds it and draws nothing: its state (`off`, `opening`, `listening`,
+  `speaking`, `ended`), the words so far with what was done between them, the question Muxxy waits on, what the
+  person can say next, and why it ended. `talk.ts` makes the console's one conversation on a real socket and the
+  browser's sound. A test makes one on fakes (`fakeTalk.ts`). `TalkButton.tsx` and `TalkPanel.tsx` draw what it
+  shows, and `TalkButton.tsx` hands it what the console can do for this person (`can`).
+- **A press** starts a conversation, and a second press ends it. The button, ⌘. or Ctrl+., and "Talk with Muxxy"
+  in the command palette are one command (`speech.talk`) and press the same conversation. `GET /v1/me/talk` says
+  whether the person can talk. When they cannot, the button is dimmed and its tooltip names what turns it on: the
+  key to add or, for an admin, the model to choose. A press then says the same under the button, with a link to
+  the page that fixes it, and opens nothing. With no model chosen, only an admin sees the button, since nobody
+  else can choose one. The shortcut and the palette tell anyone else to ask an admin.
+- **Opening.** The console asks the browser for the microphone, then asks the edge for a ticket
+  (`POST /auth/talk-ticket`, through `api.ticket`, as the event stream asks for its own) and opens
+  `WS /v1/me/talk` on the address the ticket came with. The first frame it sends is `ticket`, which is null
+  locally, and the second is `commands`. A socket that closes before the planner's `started` frame is opened
+  again with a new ticket, four tries in all with the console's backoff, before the person is told. A browser
+  does not say why a socket did not open, so a refused handshake is tried again like a lost connection.
+- **Sound** (`sound.ts`). The microphone's sound goes up the whole time, silence included, in pieces of 32 ms of
+  16-bit PCM at the rate `started` names. `microphone.worklet.js` cuts the pieces where the browser makes sound,
+  apart from the page. The build ships it as a file of its own (`vite.config.ts`), since the page's content
+  policy takes a script only from the console's own address. Muxxy's voice plays as its pieces arrive, each
+  starting where the one before it ends. On `interrupted` the console stops the voice at once and drops what
+  waited to play.
+- **Whose turn.** The state is `speaking` while Muxxy's voice plays and `listening` the rest of the time. The
+  button's picture is a person and a robot face to face. The robot dims while the person speaks, from
+  `user_speech_started` to `user_speech_ended`, and the person dims while Muxxy speaks.
+- **The commands sent** (`spoken.ts`) are the ones from the console's one list that this person may run and that
+  take nothing but a goal, a task, an amount or words. One the console does itself is left out: Talk is one, and
+  would end the conversation. Every one of a goal's moves goes, and the service refuses one the goal does not
+  offer now. Each goes as its id, label, sentence, what it takes and may be given, whether its button asks first
+  and whether it changes anything. The planner opens the conversation once it has them.
+- **Running a command.** On a `run` frame the console runs the command with what the frame gives it, through the
+  hook the palette uses (`useCommandRunner`, `console/src/runCommand.ts`), and asks nothing: the planner has the
+  person's yes. Commands run one at a time, in the order they came. Each `run` is answered with one `ran` frame,
+  once the page shows the result. For one that did not happen the frame holds the sentence a page shows for that
+  failure: why, then what to do next. A command the console did not send, one lacking something it takes, one that
+  would open a page outside the console (the browser blocks a new tab that no press opened), and one still waiting
+  when the person ends the conversation are answered the same way and do not run.
+- **A question.** On an `ask` frame the panel shows what will happen: the command's label, the goal or the task it
+  is for, the amount (`money.ts`) or the words, and what the command's own question says. Its two buttons are the
+  words the command's button asks with, or the button's own label, and "No". They send "Yes" and "No" as `text`
+  frames, and wait after one press until the question goes. It goes on `answered` and when the conversation ends.
+  While it shows, the planner's Yes and No are not offered among what to say.
+- **What was done** shows as a line among the words, where the command ran: "Done", the command's label and the title
+  of what it was for, from the row every page shows. A command that opened a page says "Opened", and one that did
+  not run says "Failed" and why. A command under way when the conversation ends still gets its line.
+- **The panel** under the button says "Listening" or "Muxxy is speaking". It shows the words of both sides,
+  newest last, in no live region, since Muxxy says its words aloud. Under "You can say" it offers up to four
+  buttons from the planner's `suggest` frame, and a press on one sends its words as a `text` frame.
+- **The open page.** The console sends a `page` frame with the page's title and the goal or task it shows,
+  right after the commands and whenever either changes.
+- **Ending.** A second press gives the microphone back at once, sends `end` and waits up to eight seconds for
+  the planner's `ended` frame. The panel then shows that frame's sentence and what the conversation cost, written
+  as every amount is (`money.ts`). Signing out and closing the page end the conversation too. A connection lost
+  while talking ends it and says so. Every failure shows under the button with what to do next.
 
 ## Routing
 
@@ -2391,7 +2709,8 @@ A **skill** is a `SKILL.md` file and its supporting text files (`config/skills.p
 - A run loads only its profile's skills, and their scripts run in the sandbox.
 - Deploys never add back a skill someone removed.
 
-**Locked skills** give the control plane scripts or prompt text, or decide what a review blocks on. A change could
+**Locked skills** give the control plane scripts or prompt text, or decide what a review blocks on. One reader,
+`skills.shipped_text` (`config/skills.py`), gives a locked skill's text to the features that put it in a prompt. A change could
 run code with its credentials or weaken a review, so only a pull request can make one. `config/skills/locked.json`
 lists them.
 
@@ -2536,7 +2855,8 @@ isn't counted.
   that ends between the two is missed.
 
 **Calls outside every run, task and goal limit:** task classification, single calls by the planner and supervisor,
-writing-pass rewrites, and embeddings. Muxxy records no cost for embeddings.
+writing-pass rewrites, embeddings, and a spoken conversation ([Talk with Muxxy](#talk-with-muxxy)). Muxxy records
+no cost for embeddings.
 
 `tasks/performance.py` defines the cost measures.
 
@@ -2926,10 +3246,12 @@ Each says who is asking in two session settings, `muxxy.for_user` and `muxxy.adm
 `muxxy_app`. The tables' owner is a superuser in production, and Postgres applies no row rule to one. `mh migrate`
 works as the owner (`db.as_owner`). After each run it makes the role, grants it every schema's tables and sets the
 row rules (`row_rules.py`). The rules mirror `owners.py`: a user reads their own goals, and an admin also reads the
-sysadmin goals. A table that names a goal or a task shows the rows of the goals and tasks its reader may see. Work
-that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
+sysadmin goals. A table that names a goal or a task shows the rows of the goals and tasks its reader may see. A
+table whose rows belong to one person (`BY_OWNER`), such as what Muxxy understood in their conversations, shows
+each person only their own, an admin included. Work that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
 System health or an admin's costs, reads as `Work.for_deployment`. The rules hold reads only, because a rule on
-writes would refuse an insert that reads back a row its writer may not read. Events have no rule: their store holds
+writes would refuse an insert that reads back a row its writer may not read. A write that returns its row is
+held to the read rule, so a line of what Muxxy understood is written only under its own person. Events have no rule: their store holds
 them to `owners.event_clause`. `tests/test_db_session.py` fails code that opens a connection another way, and checks
 the rules.
 
@@ -2950,6 +3272,10 @@ Build every HTTP client with `retrying.transport()` or `retrying.async_transport
 - **Logs:** a retry logs a warning, and a final failure logs an error. Never log a query string.
 - **Outages:** each final failure, and each answer after one, is counted for the outside system its host belongs to
   (`outside.observe_url`). [Who acts on a task](#who-acts-on-a-task) says when that makes the system down.
+- **WebSockets:** `Remote.socket` (`src/meta_harness/remote.py`) opens one to another system, and no other module
+  imports a WebSocket client. Its handshake is a GET through the same retry transport, so it is signed, retried,
+  logged and counted as any call. An open socket is never retried. A lost one raises `Unreachable`, and one the
+  system closes with any code but 1000 raises `Refused` with that code.
 
 ### Events
 
@@ -3332,6 +3658,53 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
 
 - **Needs:** use only `GET /v1/needs`, through `needsYou.ts` and `NeedButton`. Define needs in `planner/actions.py`.
   A send that can change needs names `needs` among the kinds it changes, and the store reads the list again.
+- **Commands:** what the console can do is one list (`console/src/commands.ts`, `features/index.ts` `COMMANDS`). A
+  feature declares its commands in a `commands.ts` beside its routes, and every navigation entry is a command that
+  opens its page. A command has an id, a label, one sentence that says what it does, what it takes (a
+  goal, a task, an amount, words, a need, an issue or several, canceled goals, a next step, a count, an attempt, a
+  review's round or a System health problem), whether it changes anything, the question its button asks first, and
+  what it runs: a page to open, a described send, or something the console does itself (`does`), such as turning a
+  spoken conversation on. What a command may also be given (`may`) it reads when given and runs without, and the
+  service keeps what it holds: the spend limit a retry sends, a note for Plan again. A shortcut is keys pressed one
+  after another (`g o`), or one key held with ⌘ or Ctrl (`mod+.`), which also runs while the person types in a
+  field. Its label stands alone, since the palette lists it with no page around it: "Pause the goal", "Cancel the
+  task". A command may also have short words for its button, whose place says what it is about: "Pause", "Cancel task"
+  (`buttonLabel`). The command
+  palette (`components/CommandPalette.tsx`, ⌘K or Ctrl+K) and the keyboard shortcuts hold no list of their own.
+  They offer the commands whose arguments the open page gives, an admin's to an admin only, and each item of the
+  needs list as the command of its first button (`features/goals/needCommands.ts`), labeled by that button and what
+  the item is about. A command that is one of a goal's moves names the move (`planner/goal_moves.py` `MOVES`), and
+  is offered only for a goal whose row lists that move (`offered`), so the palette offers Resume on a paused goal's
+  page and never Pause. A goal's other commands are offered on every page of the goal, and the service refuses one
+  that does not apply now. A caller with no button of the command's own runs it through one hook
+  (`useCommandRunner`, `console/src/runCommand.ts`): the palette, after the command's question when its button asks
+  first (`ConfirmDialog`), and a spoken conversation, after the planner has asked
+  ([The console's Talk button](#the-consoles-talk-button)). The hook opens a page, runs a send through `useAction`
+  (its `outcome` gives the caller the failure) and does what the console does itself.
+  Every send a goal's, a plan's, an issue's, a task's or a System health problem's button runs is a command
+  (`features/goals/goalCommands.ts`, `planCommands.ts`, `issueCommands.ts`, `features/tasks/taskCommands.ts`,
+  `features/admin/healthCommands.ts`), so the palette offers them on the goal's and the task's pages. A task's
+  commands are offered on its page whatever its state, and the service refuses one that does not apply. A send a
+  command runs is sent only through its command. A page draws the command with `CommandButton`
+  (`components/CommandButton.tsx`), which shows the command's button words and asks the command's question first. A
+  dialog, a form or a menu keeps its own control and runs `described(command, given)` (`commands.ts`) in place of
+  a member of the api: the Task Manager's moves do, since each says what it does in the task's state. A need's
+  first button that runs a goal's, a task's or a problem's command is that command, for what the need is about.
+  Where one send does two things, each is a command: a cancel that closes the plan's issues or leaves them, an
+  approval that adds the new tasks to the tracker or keeps them in Muxxy, a retry on the task's models or a
+  stronger one, an answer to a budget hold that raises the limit, checks the goal's budget again or ends the task,
+  and a message to a task's agent, by when it reads it or the attempt it picks. A command asks with the part of
+  its dialog that is always true, and the dialog on the page says the rest, such as how many tasks a cancel stops.
+  A form is a command that opens the page holding it and names the sends the form runs (`names`): the form runs
+  them itself, since a person fills it in. A navigation entry names its page's forms' sends, and a page with no
+  entry declares its own command: New goal, the plan, the goal's settings and its issues, a task's changes to
+  review and its workflow change to approve, Settings. A control in the header has no page of its own: the
+  Overview names the kill switch's and the inbox's sends, and Settings names the account menu's.
+  `commands.test.ts` fails a navigation entry with no command, a command with no sentence, two commands with one
+  label, a command that asks with part of its question missing, a described send that no command runs or names, a
+  command that names a form's sends and opens no page, and a page that calls a send a command runs.
+  `needCommands.test.tsx` draws `NeedButton` for every action and fails when its first button and the need's
+  command differ in label, page or send.
 - **Headings and titles:** every page draws one `h1`, with `PageHeader`, and its sections use `h2` and their parts
   `h3`, with no level skipped. A page without `PageHeader` still draws its own `h1`. Each page sets its tab title with
   `usePageTitle` (`components/ui.tsx`): "Tasks · Muxxy" for a list, "<name> · Goal · Muxxy" or "<name> · Task · Muxxy"
@@ -3724,6 +4097,7 @@ name used more than once in the code has its module beside it.
 |---|---|---|
 | `AppConfig` | none (dataclass) | Identifies one owner's GitHub App and its key file. |
 | `AsyncRetryTransport` | `httpx.AsyncBaseTransport` | Retries transient failures of async HTTP clients. |
+| `Conversation` | none | Holds one spoken conversation with a model open: passes sound and frames, records its cost as it grows and ends it at a spend limit. |
 | `GitHubApps` | none | Gets installation tokens and makes GitHub REST calls. |
 | `Migration` | none (dataclass) | Identifies a component's database migration file. |
 | `Down` | none (dataclass) | Names an outside system that is down, since when, and how that is known. |
@@ -3735,6 +4109,8 @@ name used more than once in the code has its module beside it.
 | `Reporter` | `logging.Handler` | Sends reportable log records as `service_problem` events. A library line that Muxxy's code logs again with its cause (`problems.SAID_AGAIN`) is not sent. |
 | `RetryTransport` | `httpx.BaseTransport` | Retries transient failures of synchronous HTTP clients. |
 | `Settings` | none (dataclass) | Holds the GitHub user connection's client credentials and token key. |
+| `Socket` (`inbound.py`) | none | Reads and writes a WebSocket a caller opened on a service. A caller who has gone is a value it returns. |
+| `Socket` (`remote.py`) | none | Holds an open WebSocket to another system, with the two errors every call to one has. |
 
 #### `code_hosts`
 
@@ -3807,12 +4183,21 @@ name used more than once in the code has its module beside it.
 | `Overviews` | none | Keeps each owner's `Overview` separate, plus one over every goal. |
 | `Proposal` | none (dataclass) | Returns a proposed goal statement, its additions, questions and cost. |
 | `Repo` | none (dataclass) | Describes a registered repo, its tracker and its checks. |
+| `Reads` | none (dataclass) | Names the planner's own reads a conversation's tools answer from: the goal list, a goal's row, its plan and the search. |
+| `Session` | none (dataclass) | Holds what one conversation's tools share: what they read through, the needs Muxxy described, the tools called, the goal or task the conversation is on and whether its console runs commands. |
+| `Command` | none (dataclass) | One thing the console can do, as the console told a conversation: its id, label and sentence, what it takes and may be given, whether it asks first and whether it changes anything. |
+| `Console` | none (dataclass) | Holds the console's side of one conversation's commands: the commands it sent, whether the person has spoken since the last one, the question not yet answered (`Asked`) and each run the console has yet to answer. |
+| `Found` | none (dataclass) | Names the goal or the task a conversation's call was about, by its kind, its id and the title on its own row. |
+| `Turns` | none (dataclass) | Follows the model's replies in a conversation and says whether a turn that ended was its whole answer to what the person last said. |
+| `Took` | none (dataclass) | Holds what the planner made of one call in a conversation, and nothing the call was given. It names what the call was about (`Found`), the command, which of an amount and words it carried, and why it did not run. |
+| `Line` | none (dataclass) | One thing Muxxy understood in a conversation, with none of the words. It is both the `understood` frame and a row of `planner.talk_line`, and holds its sentence for the person (`says`). |
 | `Sized` | none (dataclass) | Reports an issue's size, missing parts and suggested split. |
 | `Sound` | none (dataclass) | Separates a plan's sound part from what is left out. |
 | `SpecDraft` | none (dataclass) | Returns a goal title and statement drafted from a specification. |
 | `SweepResult` | none (dataclass) | Reports what a sweep did with a goal's issues and tasks. |
 | `Title` | none (dataclass) | Returns a model-written goal title and its cost. |
 | `Told` | none (dataclass) | Describes the status and comment to send to an issue. |
+| `Tool` | none (dataclass) | Names one thing Muxxy can find out in a conversation: its schema and what answers a call. |
 | `Who` | none (dataclass) | Identifies an issue's assignee and where the name came from. |
 | `Written` (`planner/overview.py`) | none (dataclass) | Returns an Overview report and its cost. |
 | `Written` (`planner/updates.py`) | none (dataclass) | Returns a goal update and its cost. |

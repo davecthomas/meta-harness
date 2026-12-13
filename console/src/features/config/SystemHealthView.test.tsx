@@ -174,6 +174,16 @@ test("no field sets the repo or a goal's budget, and the repo shown is the one M
   expect(await screen.findByText("Not registered yet")).toBeTruthy();
 });
 
+test("the monthly budget reads in dollars and cents, and says when it is not set", async () => {
+  show({ ...DOC, monthly_budget: "200" });
+  expect(await screen.findByText("Each month: $200.00")).toBeTruthy();
+  cleanup();
+  vi.unstubAllGlobals();
+  const { monthly_budget: _, ...unset } = DOC;
+  show(unset);
+  expect(await screen.findByText("Each month: not set")).toBeTruthy();
+});
+
 test("a GitHub assignee is picked from Muxxy's own repo's people", async () => {
   const asked = show({ ...DOC, tracker: "github", project: "", issue_type: "" });
   await waitFor(() => expect(asked).toContain("/v1/trackers/github/choices/assignee?repo=o%2Fr"));

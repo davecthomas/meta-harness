@@ -159,12 +159,14 @@ async def test_a_sweep_makes_no_task_for_a_picked_issue_outside_the_goals_repos(
     assert read == taken == [f"github:{REPO}#6"]
 
 
-async def test_a_sweep_works_in_the_repo_the_planner_picked_for_an_issue_whose_tracker_names_none(monkeypatch):
+async def test_a_sweep_reads_each_added_issue_as_its_tracker_gives_it(monkeypatch):
+    """The repo Muxxy gave an issue whose tracker names none is put in where every issue is taken in
+    (sweep._take_in_one, through issue_repo.given), so a label's issue and one added by key work the same way.
+    tests/planner/test_issue_repo.py and test_label_watch.py show the task made in that repo."""
     other = "davecthomas/ai-api-unified"
     open_link = {"task_id": None, "refused_reason": None, "state": "open"}
     links = [
         {**open_link, "ref": "jira:PICK-1", "repo": other, "repo_reason": "It changes the client."},
-        # No pick: its repo only stands in for one, as the goal's first does for an issue added by key.
         {**open_link, "ref": "jira:PICK-2", "repo": REPO, "repo_reason": None},
     ]
     taken: list[tuple[str, str]] = []
@@ -184,7 +186,7 @@ async def test_a_sweep_works_in_the_repo_the_planner_picked_for_an_issue_whose_t
         {"id": "g-1", "repos": [REPO, other]}, set(), Tracker(), None, None, sweep.SweepResult("g-1")
     )
 
-    assert taken == [("jira:PICK-1", other), ("jira:PICK-2", "")], "only a picked repo is the issue's"
+    assert taken == [("jira:PICK-1", ""), ("jira:PICK-2", "")]
 
 
 @pytest.mark.parametrize(

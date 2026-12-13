@@ -11,6 +11,7 @@ import { AUTONOMY, AutonomyPicker, type Autonomy } from "../goals/autonomy";
 import { changed, type Staging } from "./ConfigViews";
 import { setIn } from "./staging";
 import { useData } from "../../data";
+import { usd } from "../../money";
 
 // The label each System health issue gets unless the sysadmin picks another (config/system_health.json).
 export const SHIPPED_LABEL = "muxxy-sysadmin-system-health";
@@ -332,7 +333,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             min={0.01}
             decimalScale={2}
             prefix="$"
-            display={<Text size="sm">Each month: ${doc.monthly_budget ?? "not set"}</Text>}
+            display={<Text size="sm">Each month: {doc.monthly_budget ? usd(doc.monthly_budget) : "not set"}</Text>}
             changed={changed(s, ["monthly_budget"])}
             reasons={s.reasons("monthly_budget")}
             readOnly={s.readOnly}

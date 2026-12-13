@@ -74,6 +74,7 @@ from meta_harness.run_service.provenance import COMMENT, Provenance, payload
 from meta_harness import environment
 from meta_harness.planner import (
     label_watch,
+    later_work,
     person_steps,
     aside,
     goals,
@@ -102,6 +103,7 @@ from meta_harness.planner import (
     fix_issue,
     goal_costs,
     intake,
+    issue_repo,
     goal_moves,
     board,
     merge_checks,
@@ -146,6 +148,9 @@ from meta_harness.planner import (
     issue_finder,
     public_pages,
     speech_api,
+    talk,
+    talk_api,
+    talk_tools,
     user_keys_api,
     yolo,
     planning_spend,
@@ -154,6 +159,7 @@ from meta_harness.planner import (
     shipped,
     filings,
 )
+from meta_harness.planner import refs as ref_rule
 from meta_harness.planner.watch import WatchIn
 from meta_harness.planner.sweep import (
     FOLLOW_UP_SECONDS,
@@ -182,7 +188,7 @@ from meta_harness.health import filing as health_filing
 from meta_harness.health import goals as health_goals
 from meta_harness.health import rules as health_rules
 from meta_harness.health import summary as health_summary
-from meta_harness import work
+from meta_harness import shown, work
 from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
 from meta_harness.tasks.client import TaskApiError, TaskClient
@@ -509,6 +515,19 @@ def create_app(
                     await app.state.press_plan(goal["id"], "replan", plan_review.PLANNER)
                 except (errors.NotNow, planning.PlanError, TrackerError, TaskApiError) as err:
                     result.errors.append(f"the goal could not be planned again for its new issues: {err}")
+            # The goal's tasks have ended and its plan names later work: the planner plans that now, at every
+            # autonomy level, in place of ending the goal (later_work.py).
+            if result.later_due:
+                try:
+                    await later_work.start(
+                        await asyncio.to_thread(load, goal["id"]),
+                        plan_again=plan_again,
+                        tasks=tasks,
+                        events=events,
+                        issues_of=issues_to_plan,
+                    )
+                except (errors.NotNow, planning.PlanError, TrackerError, TaskApiError, store.GoalError) as err:
+                    result.errors.append(f"the goal's later work could not be planned: {err}")
             return result
 
     name = titler or drafting.title_goal
@@ -592,6 +611,10 @@ def create_app(
                 found[link["ref"]] = dataclasses.replace(issue, repo=link["repo"] or issue.repo)
             elif taken is None and link["ref"] not in found and link["state"] == "open":
                 found[link["ref"]] = await source.read(link["ref"])
+            # An issue Muxxy gave a repo is planned in it when its tracker names none, as the sweep runs it there.
+            issue = found.get(link["ref"]) if taken is None else None
+            if issue is not None and not issue.repo and (repo := issue_repo.given(link, goal["repos"])):
+                found[link["ref"]] = dataclasses.replace(issue, repo=repo)
         # One whose task is already under way is not the plan's to decide: a goal planned again plans the rest.
         # Nor is one removed from the goal, by an operator or by a plan before this one.
         # A goal from before every goal was planned has tasks no plan decided on: its first plan decides on all
@@ -600,6 +623,8 @@ def create_app(
         under_way = removed | tasked | {link["ref"] for link in links if link.get("split_into") is not None}
         # Nor one an earlier plan left for a person: its step stands until a person does it or removes the issue.
         under_way |= {link["ref"] for link in links if link.get("held_kind") == person_steps.HOLD}
+        # Nor one a plan found in none of the goal's repos: a plan over the same repos would find the same.
+        under_way |= {link["ref"] for link in links if issue_repo.elsewhere(link, goal["repos"])}
         # An outsider's issue an operator has read: picked by ref, or run anyway.
         approved = {link["ref"]: link for link in links if link.get("picked") or link.get("run_anyway")}
         # And it still says what it said then: one its author changed since waits to be read again.
@@ -847,6 +872,8 @@ def create_app(
         await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete)
         if await cancel_empty(goal):
             return
+        if await back_to_work(goal):
+            return
         await suggest(goal)
         await review(goal)
         if goal.get("autonomy") == yolo.YOLO:
@@ -860,6 +887,26 @@ def create_app(
                 events,
                 lambda plan: app.state.plan_has_sound(fresh["id"], plan),
             )
+
+    async def back_to_work(goal: dict) -> bool:
+        """Sends a goal back to work when the run that planned its later work found nothing left to build
+        (later_work.nothing_left). Nobody is asked to approve a plan with no task: the goal's sweep then ends
+        it, as it ends any goal whose work is done. Returns whether the goal went back."""
+
+        def read() -> tuple[dict, dict | None]:
+            with app.state.pool.connection() as conn:
+                return store.get(conn, goal["id"]), plans.latest(conn, goal["id"])
+
+        fresh, latest = await asyncio.to_thread(read)
+        if not later_work.nothing_left(fresh, latest):
+            return False
+        try:
+            await activate(goal["id"], plan_review.PLANNER)
+        except errors.NotNow:
+            # Its status changed since the read: a person moved it, and the move is theirs.
+            return False
+        log.info("goal %s: its later work is built, so it goes back to work to end", goal["id"])
+        return True
 
     async def cancel_empty(goal: dict) -> bool:
         """Cancels a System health goal whose plan would do nothing, so no need asks for Plan again. Its problem
@@ -1127,6 +1174,8 @@ def create_app(
         app.state.pool = db.pool(database_url)
         if config_store.from_database():
             await asyncio.to_thread(add_shipped_configuration, app.state.pool, events)
+        # When this planner started, by the database's clock: an intake opened before then may be stranded.
+        await asyncio.to_thread(intake.begin)
         await asyncio.to_thread(end_orphaned_approvals)
         await resume_approvals()
         # The planner's own passes, off wherever the sweeps are (tests). Each is named, and a turn that fails is
@@ -1324,6 +1373,7 @@ def create_app(
     plan_review.check_settings()
     spend.check_settings()
     health_summary.check_settings()
+    talk.check_settings()
     lessons.check_settings()
     github_user.check_settings()
     overview.check_settings()
@@ -1436,38 +1486,12 @@ def create_app(
     def checked_refs(
         refs: list[str], goal_repos: list[str], scheme: str | None = None, settings: dict | None = None
     ) -> list[tuple[str, str]]:
-        """Each ref with its repo's registry name. 422 for a malformed ref, one outside the goal's repos, or one
-        of another tracker than the goal's (scheme): a goal's issues are all in one tracker. settings: what
-        the goal told its tracker, which says whether an issue is one of its (a Jira issue of its project)."""
-        allowed = {name.lower(): name for name in goal_repos}
-        source = bound_tracker(scheme, goal_repos, settings) if hasattr(tracker, "named") else tracker
-        pairs, wrong = [], []
-        for ref in dict.fromkeys(refs):
-            # A task kept in the meta-harness may join any goal, whatever its tracker.
-            kept = hasattr(tracker, "adapter") and ref.startswith(f"{tracker_registry.OWN.scheme}:")
-            if scheme and hasattr(tracker, "named") and not kept and not ref.startswith(f"{scheme}:"):
-                wrong.append(f"{ref} is not a {scheme} issue, and the goal's tracker is {scheme}")
-                continue
-            try:
-                # The tracker the ref names says which repo the issue's work is done in.
-                reader = tracker.named(tracker_registry.OWN.scheme) if kept else source
-                repo = reader.repo_of(ref) if hasattr(reader, "repo_of") else parse_ref(ref)[0]
-            except (ValueError, TrackerError) as err:
-                wrong.append(
-                    f"{ref} cannot be one of the goal's issues: {err}. A ref is github:<owner>/<repo>#<number>, "
-                    "or jira:<PROJECT>-<number>"
-                )
-                continue
-            if repo.lower() not in allowed:
-                wrong.append(f"{ref} is in {repo}, which is not one of the goal's repos")
-                continue
-            # The repo's name as the registry spells it, so one issue has one ref whatever case was typed.
-            if ref.startswith("github:"):
-                ref = f"github:{allowed[repo.lower()]}#{parse_ref(ref)[1]}"
-            pairs.append((ref, allowed[repo.lower()]))
-        if wrong:
+        """Each ref with its repo's registry name, by the rule Find issues also asks (planner/refs.py). 422 with
+        every reason when one is refused. scheme: the goal's tracker. settings: what the goal told its tracker."""
+        answered = ref_rule.answers(refs, goal_repos, tracker, bound_tracker, scheme, settings).values()
+        if wrong := [answer.why() for answer in answered if answer.refused]:
             raise errors.YoursToFix("; ".join(wrong))
-        return pairs
+        return [(answer.ref, answer.repo) for answer in answered]
 
     def add(goal: dict, who: str, refs: list[str], said: list[str]) -> list[str]:
         """Hold refs for the goal, and record each one held as issue_added. One an open goal holds is left out,
@@ -1608,7 +1632,7 @@ def create_app(
         task = await asyncio.to_thread(tasks.get, task_id)
         with inbound.reading("the task's attempts", "Reload the page to try again"):
             page = await asyncio.to_thread(events.read, 0, 500, task_id=task_id, event_type="attempt_finished")
-        shown = []
+        found = []
         for event in page["events"]:
             p = event["payload"]
             entry = {
@@ -1628,19 +1652,19 @@ def create_app(
                     entry |= await code_hosts.workspace_diff(task_id, event["run_id"])
                 except Exception as err:  # noqa: BLE001 - one unreadable workspace says why and shows the rest
                     entry["patch"] = f"could not read the workspace: {err}"
-            shown.append(entry)
+            found.append(entry)
         waiting = (
             task["status"] == "running" and not task.get("pr_url") and task.get("reason_kind") == "attempts_to_pick"
         )
         # The attempts the task waits on, when it names them: a sent-back task also lists its earlier ones.
         named = (task.get("reason_facts") or {}).get("attempts")
-        for entry in shown:
+        for entry in found:
             entry["pickable"] = (
                 waiting
                 and entry["decision"] == "finished"
                 and (not isinstance(named, list) or not named or entry["attempt"] in named)
             )
-        return {"task_id": task_id, "waiting": waiting, "attempts": shown}
+        return {"task_id": task_id, "waiting": waiting, "attempts": found}
 
     @app.get("/v1/pulls/{task_id}/diff")
     async def pull_diff(task_id: str, who: str = Depends(operator)) -> dict:
@@ -1909,6 +1933,7 @@ def create_app(
             },
             # How many tasks one issue may become (split_rule.py), shown with the rule beside it.
             "max_split_parts": split_rule.max_parts(planning_document),
+            "max_new_tasks": later_work.most(planning_document),
             "max_task_usd": f"{ceiling:.2f}",
             # The levels of autonomy the sysadmin offers, least to most: the only ones a goal may take.
             "autonomy_modes": kinds.autonomy_modes(policy),
@@ -2209,7 +2234,7 @@ def create_app(
         # The issue is one of the goal's own: of its Jira project, or of a repo it names. Any other was read
         # with the deployment's account and saved as the goal's specification, whoever could see it.
         checked_refs([str(spec.ref)], names, scheme, body.tracker_settings)
-        reader = bound_tracker(scheme, names, body.tracker_settings) if hasattr(tracker, "named") else tracker
+        reader = ref_rule.reader(tracker, bound_tracker, scheme, names, body.tracker_settings)
         try:
             issue = await reader.read(spec.ref)
         except (TrackerError, ValueError) as err:
@@ -2811,7 +2836,7 @@ def create_app(
         if link["task_id"]:
             with inbound.reading("the issue's task", "Try again"):
                 task = tasks.get(link["task_id"])
-            live = task["status"] in ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
+            live = task["status"] in shown.NOT_OVER
             if live and task.get("pr_url") and not force:
                 raise errors.NotNow(
                     f"its task {task['id']} has pull request {task['pr_url']} open and waiting to merge. Removing the "
@@ -2858,6 +2883,8 @@ def create_app(
         if "repos" in fields:
             fields["repos"] = await goal_repos(fields["repos"], who)
         goal = await asyncio.to_thread(lambda: change(goal_id, who, **fields))
+        if "repos" in fields:
+            await repos_changed(goal, who)
         if {"max_usd", "budget_mode", "budget_overage_percent"} & set(fields):
             try:
                 await budget_api.changed(goal, tasks, events, who)
@@ -3130,9 +3157,40 @@ def create_app(
         sizer=size,
         complete_of=must_be_complete,
     )
-    goal_changes.register(
-        app, operator, served, events, goal_changes_apply.applier(load, plan_again, issues_to_plan, tasks, events)
-    )
+    apply_change = goal_changes_apply.applier(load, plan_again, issues_to_plan, tasks, events)
+
+    async def repos_changed(goal: dict, who: str) -> None:
+        """A person changed the goal's repos. Each issue held for its repo that has one of the goal's repos left
+        to be in goes there (issue_repo.place), and the goal is planned again to take those issues in, the way
+        a described change plans it again (goal_changes_apply). A watching goal's next intake plans them
+        (intake.refs). When the planning run does not start, the change stays saved and the issues wait for
+        Plan again, which their need offers (actions.LIFTS, after_plan)."""
+        if goal["status"] in goal_changes.CLOSED:
+            return
+
+        def place() -> list[tuple[str, str]]:
+            with app.state.pool.connection() as conn:
+                return issue_repo.place(conn, goal)
+
+        placed = await asyncio.to_thread(place)
+        if not placed or intake.takes_in(goal):
+            return
+        try:
+            asked = await asyncio.to_thread(goal_changes.add, goal["id"], issue_repo.note(placed), who, events)
+            refused = await apply_change(goal["id"], who, asked["text"])
+        except Exception as err:  # noqa: BLE001 - the repos are saved and the issues placed
+            refused = [str(err)]
+        if refused:
+            log.error(
+                "goal %s: its repos changed and %d of its issues have a repo now, but the planner could not plan "
+                "it again: %s. The change stays saved; Plan again on the goal's page takes the issues in",
+                goal["id"],
+                len(placed),
+                " ".join(refused),
+                extra={"problem": "work"},
+            )
+
+    goal_changes.register(app, operator, served, events, apply_change)
     budget_api.register(app, operator, load, change_with, events, tasks)
     base_fix.register(app, operator, load, tracker, events)
     repo_health.register(app, operator, tasks, events, usual_seconds, last_deploy, check_names)
@@ -3143,6 +3201,28 @@ def create_app(
     watch.register(app, operator, load, events, look_at_once, served)
     similar_goals.register(app, operator, events, gateway_transport)
     speech_api.register(app, operator, gateway_transport)
+
+    def open_goals() -> list[dict]:
+        """The asking person's open goals, newest first, each as every list shows it."""
+        with app.state.pool.connection() as conn:
+            found, _ = store.page_goals(conn, list(store.OPEN_GOAL_STATUSES), 100, 0)
+        return rows(found)
+
+    # A conversation's tools answer from what the pages are served: the goal list's rows, the plan as its page
+    # shows it, and the palette's search.
+    talk_api.register(
+        app,
+        operator,
+        tasks,
+        events,
+        gateway_transport,
+        talk_tools.Reads(
+            goals=open_goals,
+            goal=lambda goal_id: rows([load(goal_id)])[0],
+            plan=lambda goal_id: app.state.plan_shown(load(goal_id)),
+            search=lambda text: search(q=text, who=""),
+        ),
+    )
     # An operator waits on this sizing (Fix with AI sizes the changed issue), so it keeps the default deadline.
     size_now = sizer or functools.partial(sizing.size_issue, policy=retrying.DEFAULT)
     sizing_api.register(app, operator, load, events, tracker, sweep_one, tasks=tasks, sizer=size_now)
@@ -3154,7 +3234,7 @@ def create_app(
     close_removed.register(app, operator, load, tracker)
     goal_cleanup.register(app, operator)
     spec_files.register(app, operator, readable)
-    issue_finder.register(app, operator, readable, bound_tracker, goal_settings)
+    issue_finder.register(app, operator, readable, tracker, bound_tracker, goal_settings)
 
     async def spec_issue(
         ref: str, scheme: str | None, names: list[str], settings: dict[str, str], who: str = ""
@@ -3173,7 +3253,7 @@ def create_app(
                 await goal_repos([parse_ref(ref)[0]], owners.asking() or "")
             except ValueError as err:
                 raise errors.YoursToFix(f"{ref} is not an issue's ref: {err}") from err
-        reader = bound_tracker(scheme, spelled, settings) if hasattr(tracker, "named") else tracker
+        reader = ref_rule.reader(tracker, bound_tracker, scheme, spelled, settings)
         try:
             return await reader.read(ref)
         except (TrackerError, ValueError) as err:

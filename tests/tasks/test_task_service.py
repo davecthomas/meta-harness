@@ -210,15 +210,38 @@ def test_cancel_ends_a_queued_task_and_flags_a_running_one(api, events):
     assert again["cancel_requested"] is True
 
 
+def test_cancel_flags_a_taken_over_task_for_the_scheduler_to_stop(api):
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    for status in ("running", "taken_over"):
+        api.post(f"/v1/tasks/{task['id']}/status", json={"status": status}, headers=_as(SERVICE_KEY))
+    flagged = api.post(f"/v1/tasks/{task['id']}/cancel", headers=_as(CALLER_KEY)).json()
+    assert (flagged["status"], flagged["cancel_requested"]) == ("taken_over", True)
+
+
 def test_cancel_decides_on_the_status_read_under_the_lock(api):
+    """The task starts while the cancel is under way: a second connection holds the row as it moves the task to
+    running. A cancel that read the status without the lock saw queued and marked the task canceled, while its
+    workflow went on running. Under the lock it waits for the start and flags the running task."""
+    import threading
+
     from meta_harness.tasks import store
 
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
-    with db.connect() as conn:
-        # The task starts after any earlier read: the status under the lock is running.
-        conn.execute("UPDATE tasks.task SET status = 'running' WHERE id = %s", (task["id"],))
-        conn.commit()
-        flagged, previous = store.request_cancel(conn, task["id"], "stop")
+    done: list = []
+    with db.connect() as starting, db.connect() as canceling, db.connect(autocommit=True) as watching:
+        starting.execute("UPDATE tasks.task SET status = 'running' WHERE id = %s", (task["id"],))
+        pid = canceling.info.backend_pid
+        cancel = threading.Thread(target=lambda: done.append(store.request_cancel(canceling, task["id"], "stop")))
+        cancel.start()
+        for _ in range(500):
+            if watching.execute("SELECT cardinality(pg_blocking_pids(%s))", (pid,)).fetchone()[0]:
+                break
+            cancel.join(0.01)
+        else:
+            pytest.fail("the cancel never waited for the row the start holds")
+        starting.commit()
+        cancel.join(10)
+    [(flagged, previous)] = done
     assert (flagged["status"], flagged["cancel_requested"], previous) == ("running", True, "running")
 
 
@@ -993,6 +1016,48 @@ def test_a_retry_after_a_restart_is_counted_apart_from_drives_and_an_operators_r
     fail()
     reset = api.post(f"/v1/tasks/{task['id']}/retry", headers=_as(CALLER_KEY)).json()
     assert reset["restart_retries"] == 0
+
+
+def test_only_a_retry_after_the_workers_own_restart_counts_as_a_restart_retry(api, events):
+    """The Task Manager also sends a retry after an outside system came back as none of the task's tries. It says
+    which retry it sends, and only one after the worker's own restart adds to restart_retries. A supervisor from
+    before that says nothing, as during a deploy, and its uncounted retry counts there as it did."""
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+
+    def fail():
+        api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
+        api.post(f"/v1/tasks/{task['id']}/status", json={"status": "failed"}, headers=_as(SERVICE_KEY))
+
+    def retry(**said):
+        body = {"action": "retry", "why": "the system it waited on is back", "counted": False, **said}
+        answer = api.post(f"/v1/tasks/{task['id']}/drive", json=body, headers=_as(SERVICE_KEY))
+        assert answer.status_code == 202, answer.text
+        return answer.json()
+
+    fail()
+    after_outage = retry(after_restart=False)
+    assert (after_outage["drives"], after_outage["restart_retries"]) == (0, 0)
+    assert after_outage["status_reason"].endswith("(not one of its tries)")
+    fail()
+    assert retry(after_restart=True)["restart_retries"] == 1
+    fail()
+    left_out = retry()
+    assert (left_out["drives"], left_out["restart_retries"]) == (0, 2)
+
+
+def test_the_client_says_whether_a_drive_follows_the_workers_restart_only_when_told(monkeypatch):
+    from meta_harness.tasks.client import TaskClient
+
+    sent = []
+    client = TaskClient("http://tasks.test", "key")
+    monkeypatch.setattr(client, "_call", lambda method, path, actor=None, **kw: sent.append(kw["json"]) or {})
+
+    client.drive("t-1", "retry", "why", "0", False, None, True)
+    client.drive("t-1", "retry", "why", "0", False, None, False)
+    client.drive("t-1", "merge", "why")
+
+    assert [body.get("after_restart") for body in sent] == [True, False, None]
+    assert "after_restart" not in sent[2], "a drive that does not say sends the body it sent before"
 
 
 def test_the_supervisor_starts_a_parked_task_over_with_its_tries_and_spend_counted_from_nothing(api, events):

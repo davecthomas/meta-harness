@@ -18,10 +18,13 @@ export function usePhone(): boolean {
 }
 
 // Sets the browser tab's title for a page: "Tasks · Muxxy" for a list, "<name> · Goal · Muxxy" or
-// "<name> · Task · Muxxy" for one goal or task (kind). A page with no name yet leaves the tab as it was.
+// "<name> · Task · Muxxy" for one goal or task (kind). A goal or task page with no name yet, still loading or
+// after a failed read, is "Goal · Muxxy" or "Task · Muxxy", so the tab never keeps the page before's title.
+// With neither a name nor a kind, the tab stays as it was: a page that draws a "no such" page passes neither,
+// so that page's own title stands.
 export function usePageTitle(name: string | null | undefined, kind?: "Goal" | "Task"): void {
   useEffect(() => {
-    if (!name) return;
+    if (!name && !kind) return;
     document.title = [name, kind, "Muxxy"].filter(Boolean).join(" \u00b7 ");
   }, [name, kind]);
 }
@@ -199,13 +202,28 @@ export function when(iso: string): string {
   });
 }
 
-// A table in a bordered, scrolling container, with the header row given as labels.
-export function DataTable(props: { head: ReactNode[]; children: ReactNode; minWidth?: number }) {
+// A column's header: what the cell shows, or a column's name and what the column holds.
+export type Head = ReactNode | readonly [label: string, info: string];
+
+function isTip(head: Head): head is readonly [string, string] {
+  return Array.isArray(head) && head.length === 2 && typeof head[0] === "string" && typeof head[1] === "string";
+}
+
+// One header cell. A [name, info] pair draws the name with an "i" that says what the column holds, as Facts
+// does for a row; a pair with no info draws the name alone, and one with no name draws an empty header.
+function HeadCell({ head }: { head: Head }) {
+  if (!isTip(head)) return <>{head}</>;
+  const [label, info] = head;
+  return info ? <LabelTip label={label} info={info} /> : <>{label}</>;
+}
+
+// A table in a bordered, scrolling container, with the header row given as labels or [name, info] pairs.
+export function DataTable(props: { head: Head[]; children: ReactNode; minWidth?: number }) {
   return (
     <Table.ScrollContainer minWidth={props.minWidth ?? 720} type="native">
       <Table withTableBorder>
         <Table.Thead>
-          <Table.Tr>{props.head.map((h, i) => <Table.Th key={i}>{h}</Table.Th>)}</Table.Tr>
+          <Table.Tr>{props.head.map((h, i) => <Table.Th key={i}><HeadCell head={h} /></Table.Th>)}</Table.Tr>
         </Table.Thead>
         <Table.Tbody>{props.children}</Table.Tbody>
       </Table>
@@ -220,8 +238,9 @@ export function NameCell({ children, ...rest }: { children: ReactNode; "data-tes
   return <Table.Td miw={240} maw={420} style={{ overflowWrap: "break-word", wordBreak: "normal" }} {...rest}>{children}</Table.Td>;
 }
 
-// A setting's name with an "i" beside it that shows what the setting decides on hover or focus. named: the "i"'s
-// name for a screen reader, when "What <label> is" does not fit.
+// A setting's name with an "i" beside it that shows what the setting decides on hover or focus. Facts draws it
+// for a row and DataTable for a column, so no page copies its markup. named: the "i"'s name for a screen reader,
+// when "What <label> is" does not fit.
 export function LabelTip({ label, info, named }: { label: ReactNode; info: string; named?: string }) {
   const name = typeof label === "string" ? label : "this setting";
   return (

@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Alert, Button, Group, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconTrash } from "@tabler/icons-react";
-import { api } from "../../api";
+import { described } from "../../commands";
+import { GOAL } from "./goalCommands";
 import { ActionButton } from "../../components/ActionButton";
 import { changed } from "../../data";
 import { useAction, type Run } from "../../action";
@@ -26,14 +27,14 @@ export function DeleteCanceled({ ids, titles, onChanged }: { ids: string[]; titl
 
   const restore = (goals: string[]) => async (run: Run) => {
     notifications.hide(NOTICE);
-    await run(api.restoreGoals(goals));
+    await run(described(GOAL.restore, { goals }));
     setDeleted([]);
     reread();
   };
 
   const remove = async (run: Run) => {
     setKept(null);
-    const answer = await run(api.deleteCanceledGoals(ids));
+    const answer = await run(described(GOAL.delete_canceled, { goals: ids }));
     reread();
     const left = Object.entries(answer.left ?? {});
     if (left.length) setKept(`${left.length} ${left.length === 1 ? "goal was" : "goals were"} not deleted: ${left.map(([id, why]) => `${titles[id] ?? id}, ${why}`).join("; ")}.`);

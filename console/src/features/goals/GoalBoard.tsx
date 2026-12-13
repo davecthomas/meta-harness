@@ -21,6 +21,7 @@ import { heldBy, systemName, useOutside, waitsWords, WaitsOnOutside } from "../.
 import { Said } from "../../components/Said";
 import { SetAsideWhy } from "./SetAside";
 import { SetAsideButton } from "./SetAsideButton";
+import { usd } from "../../money";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -34,18 +35,14 @@ export const COLUMNS = [
 ] as const;
 export type Column = (typeof COLUMNS)[number]["key"];
 
-// What the goal's needs (GET /v1/needs, through needsYou.ts) ask about an issue: by its ref, or its task's id, or
-// the one need for the GitHub permission that names it among the issues it holds (planner/board.py need_of).
+// The need each issue's card offers, from the goal's needs (GET /v1/needs, through needsYou.ts). The planner names
+// it on the issue by its key (need_key, planner/board.py), split issues and the shared GitHub permission included.
 // The Board decides nothing about who is needed; it draws what the list says.
 export type NeedOf = (issue: IssueProgress) => ServerNeed | undefined;
 export const NO_NEEDS: NeedOf = () => undefined;
-export function needOf(needs: readonly ServerNeed[]): NeedOf {
-  // A split issue offers its part's need (need_ref, from the planner): it has no work of its own to ask about.
-  return (issue) =>
-    needs.find((n) =>
-      n.ref === (issue.need_ref ?? issue.ref)
-      || (!issue.need_ref && !!issue.task_id && n.task_id === issue.task_id)
-      || (n.action === "grant_github" && (n.issues ?? []).includes(issue.need_ref ?? issue.ref)));
+export function servedNeed(needs: readonly ServerNeed[]): NeedOf {
+  const byKey = new Map(needs.map((n) => [n.key, n]));
+  return (issue) => (issue.need_key ? byKey.get(issue.need_key) : undefined);
 }
 
 // The outside system an issue waits on, when the planner or its task's standing names one (components/Outside.tsx).
@@ -132,6 +129,8 @@ function IssueCard(props: {
       // click anywhere but a control opens the task, and so do Cmd-click and middle-click, in a new tab.
       className={opens ? "mh-card-link" : undefined}
       data-testid="issue-card"
+      // The key of the need the card shows, so a link to that need opens at this card (tabs/needMarks.tsx).
+      data-need-key={props.system ? undefined : props.need?.key}
       // The border the timeline and the graph use. A card that opens its task has the strong one while the pointer
       // is on its title link's area, where a click opens the task, and not on a control above it.
       style={{
@@ -162,7 +161,7 @@ function IssueCard(props: {
               show the same. */}
           {(props.system || issue.shown || issue.task_status) && <StatusBadge status={props.system ? "waits_outside" : (issue.shown ?? issue.task_status)!} />}
           <SizeBadge issue={issue} />
-          {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">${props.usd.toFixed(2)}</Text>}
+          {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">{usd(props.usd)}</Text>}
         </Group>
         {/* Why a task that has not started waits: which tasks are changing the same files, or what else. The card
             says it here once, as every list of tasks does. */}
@@ -187,7 +186,7 @@ function IssueCard(props: {
         ) : props.need ? (
           <Stack gap={4} data-testid="card-need">
             <Text size="xs" c="red" fw={600}>{props.said}</Text>
-            {needButton && <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} heldShown={heldShown} />}
+            {needButton && <NeedButton need={props.need} planning={false} goalId={props.need.goal_id} label={props.need.label} onDone={props.onNeedDone ?? (() => undefined)} heldShown={heldShown} onIssue />}
           </Stack>
         ) : props.said && /^(Checks failed|Waits on .* needs you)/.test(props.said) ? (
           <Text size="xs" data-testid="card-standing">{props.said}</Text>
@@ -256,8 +255,8 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
       </Stack>
       <Stack gap={2} w={220}>
         <Text size="sm" c="dimmed">
-          ${spent.toFixed(2)} spent{props.goal && perMonth(props.goal) ? " this month" : ""}{budget ? ` of $${budget.toFixed(2)}${props.goal ? budgetUnit(props.goal) : ""}` : ""}{words && `: ${words}`}
-          {projected !== null && done < props.issues.length && !props.goal?.ended && ` · about $${projected.toFixed(2)} to finish`}
+          {usd(spent)} spent{props.goal && perMonth(props.goal) ? " this month" : ""}{budget ? ` of ${usd(budget)}${props.goal ? budgetUnit(props.goal) : ""}` : ""}{words && `: ${words}`}
+          {projected !== null && done < props.issues.length && !props.goal?.ended && ` · about ${usd(projected)} to finish`}
           {props.onSpend && spent > 0 && (
             <>
               {" · "}
@@ -296,7 +295,7 @@ export function GoalBoard(props: {
   // The goal whose set-aside issues offer their button on a card in Stopped; left out, the cards offer none.
   setAsideGoalId?: string;
 }) {
-  const need = needOf(props.needs ?? []);
+  const need = servedNeed(props.needs ?? []);
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
   const { column } = layout(props.issues);
   const from = originals(props.all ?? props.issues);
@@ -386,7 +385,7 @@ export function standing(issue: IssueProgress, waits = ""): string {
 // of every issue it waits on, with a solid arrow from each, and of every issue it was split from, with a dashed
 // one. An issue with several originals is drawn once. A goal with neither has nothing to draw, and says so.
 export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean; needs?: readonly ServerNeed[]; onNeedDone?: () => void }) {
-  const need = needOf(props.needs ?? []);
+  const need = servedNeed(props.needs ?? []);
   const down = useOutside();
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
   const waitsOn = (issue: IssueProgress) => (held(issue) ? waitsWords(systemName(held(issue)!, down)) : "");
@@ -516,7 +515,7 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
 }
 
 // Each issue that needs attention, with what it asks and the need's own button: the graph draws no buttons in
-// its boxes.
+// its boxes. Each line carries its need's key, as a Board card does, so a link to the need opens at it.
 function NeedButtons({ issues, need, onDone }: { issues: IssueProgress[]; need: NeedOf; onDone?: () => void }) {
   if (!issues.length) return null;
   return (
@@ -526,9 +525,9 @@ function NeedButtons({ issues, need, onDone }: { issues: IssueProgress[]; need: 
         const asked = need(i);
         if (!asked) return null;
         return (
-          <Group key={i.ref} gap="sm" wrap="nowrap">
+          <Group key={i.ref} gap="sm" wrap="nowrap" data-need-key={asked.key}>
             <Text size="sm" style={{ flex: 1 }}>{i.title || <IssueLink issueRef={i.ref} />}: {asked.asks || asked.what}</Text>
-            <NeedButton need={asked} planning={false} goalId={asked.goal_id} label={asked.label} onDone={onDone ?? (() => undefined)} />
+            <NeedButton need={asked} planning={false} goalId={asked.goal_id} label={asked.label} onDone={onDone ?? (() => undefined)} onIssue />
           </Group>
         );
       })}

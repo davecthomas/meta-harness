@@ -1,0 +1,9 @@
+This goal is built a few tasks at a time. The plan holds at most $most new tasks: the ones that come
+first, each buildable on the repository as it is or on another task of this plan. A task that replaces
+an issue the plan splits is not counted. For work the goal still needs after those tasks, write no task.
+Name each piece among the plan's gaps instead: one line each, which starts '$opening' and says what the
+piece is in words a person can read alone, in the order the pieces get built. When this plan's tasks have
+ended, Muxxy plans that work from the repository as it is then, so no task is written against code that
+does not exist yet. A goal that needs $most new tasks or fewer is planned whole, with no such line. This
+rule comes before any instruction above to break all of the goal or its specification down into tasks. A
+line that starts '$opening' is not an open question: offer no choices for it.

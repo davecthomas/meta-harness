@@ -186,7 +186,7 @@ def document(name: str, body: str, saved_at: str | None = None) -> str:
         f"<title>Muxxy: {html.escape(page['title'])}</title>"
         '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
         f"<style>{STYLE}</style></head><body><main>"
-        '<header><img src="/icon-192.png" alt=""><b>Muxxy</b></header>'
+        '<header><img src="/logo-44.png" alt=""><b>Muxxy</b></header>'
         f'<p class="tagline">{html.escape(TAGLINE)}</p>'
         f"{render(body)}{dated}"
         f'<p class="soft"><a href="{other["path"]}">{html.escape(other["title"])}</a> · '

@@ -344,7 +344,7 @@ def review_policy_lines() -> list[str]:
         policy = task_policy()
     except (OSError, ValueError, KeyError, TypeError, ConfigError) as err:
         raise CandidateError(f"task_policy: no review rules ({err})") from err
-    problems = check_task_policy(policy)
+    problems = check_task_policy(policy, stored=True)
     if problems:
         raise CandidateError(f"task_policy: {'; '.join(problems)}")
     reviewers, max_rounds = policy["review"]["reviewers"], policy["review"]["max_rounds"]

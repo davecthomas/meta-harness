@@ -4,7 +4,8 @@ import { Alert, Anchor, Group, NumberInput, Stack, Text } from "@mantine/core";
 import { IconCoin } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, type Task } from "../../api";
-import { ConfirmButton } from "../../components/ConfirmButton";
+import { CommandButton } from "../../components/CommandButton";
+import { buttonLabel, described } from "../../commands";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
 import { PartlyDone, useAction, type Run } from "../../action";
@@ -13,8 +14,8 @@ import { RaiseGoalBudget } from "../goals/budget";
 import type { BudgetResume } from "../goals/api";
 import { useBudgetAnswer } from "./budgetAnswer";
 import { offers } from "./TaskManagerPanel";
-
-const usd = (value: string | number) => `$${Number(value).toFixed(2)}`;
+import { usd } from "../../money";
+import { TASK } from "./taskCommands";
 
 // A running task held for budget says so at the top of its page and asks: raise the limit and carry on, or
 // end the task. A hold for the goal's budget has a field for the goal's new budget, which raises it and tells
@@ -67,18 +68,21 @@ export function BudgetHold({ task }: { task: Task }) {
     );
   }
 
-  // An answer to the hold: its send, then the line that says what was sent until the workflow takes it.
-  const answer = (action: "raise" | "end", max_usd?: number) => async (run: Run) => {
-    const answered = await run(api.decideBudget(task.id, action, max_usd));
+  // An answer to the hold, by the task's command (taskCommands.ts): raise the limit to an amount, or check the
+  // goal's budget again. Its send, then the line that says what was sent until the workflow takes it.
+  const answer = (max_usd?: number) => async (run: Run) => {
+    const answered = await run(max_usd ? described(TASK.raise_limit, { task: task.id, amount: max_usd }) : described(TASK.check_budget, { task: task.id }));
     send(
-      action === "end"
-        ? "You ended the task. It stops at its next step."
-        : max_usd
-          ? `You raised the limit to ${usd(max_usd)}. The task continues at its next step.`
-          : "The task is checking the goal's budget again. It continues at its next step if the budget allows it.",
+      max_usd
+        ? `You raised the limit to ${usd(max_usd)}. The task continues at its next step.`
+        : "The task is checking the goal's budget again. It continues at its next step if the budget allows it.",
       answered.updated_at,
     );
   };
+  // End the task: its command asks first, then the line says it ended.
+  const end = (size?: "xs") => (
+    <CommandButton command={TASK.end} given={{ task: task.id }} size={size} variant="light" color="red" disabled={busy} onDone={(answered) => send("You ended the task. It stops at its next step.", answered.updated_at)} />
+  );
 
   // The goal's budget is raised. The goal tells its held tasks to look again, but one it could not tell
   // (not in tasks_told) would wait for its own recheck, with no answer to write the hold again: this task is
@@ -91,7 +95,7 @@ export function BudgetHold({ task }: { task: Task }) {
       return;
     }
     try {
-      const answered = await run(api.decideBudget(task.id, "raise"));
+      const answered = await run(described(TASK.check_budget, { task: task.id }));
       send(says, answered.updated_at);
     } catch (err) {
       // The goal's raise went through, so the failure says so and never that nothing changed (action.ts).
@@ -102,7 +106,7 @@ export function BudgetHold({ task }: { task: Task }) {
   return (
     <Alert
       color="orange"
-      title={asked ? `Waiting on you: this task needs $${Number(asked.add_usd).toFixed(2)} more` : "Waiting on you: this task is out of budget"}
+      title={asked ? `Waiting on you: this task needs ${usd(asked.add_usd)} more` : "Waiting on you: this task is out of budget"}
       icon={<IconCoin size={18} />}
       mb="md"
       role="alert"
@@ -118,19 +122,8 @@ export function BudgetHold({ task }: { task: Task }) {
             />
             <Group gap="sm" align="center">
               <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm">Open the goal</Anchor>
-              <ActionButton size="xs" variant="light" action={checking} disabled={busy} doing="Checking…" run={answer("raise")}>Check the budget again</ActionButton>
-              <ConfirmButton
-                size="xs"
-                variant="light"
-                color="red"
-                disabled={busy}
-                label="End the task"
-                title="End this task?"
-                says="The task ends without starting another run. A pull request it opened stays open. You can start it again with Retry on the task's page."
-                confirm="End the task"
-                cancel="Keep it waiting"
-                onConfirm={answer("end")}
-              />
+              <ActionButton size="xs" variant="light" action={checking} disabled={busy} doing="Checking…" run={answer()}>{buttonLabel(TASK.check_budget)}</ActionButton>
+              {end("xs")}
             </Group>
           </Stack>
         ) : manager?.raising ? (
@@ -138,38 +131,18 @@ export function BudgetHold({ task }: { task: Task }) {
           <Stack gap="sm" data-testid="manager-raising">
             <Text size="sm">{manager.says}</Text>
             <Group gap="sm" align="center">
-              <ConfirmButton
-                variant="light"
-                color="red"
-                disabled={busy}
-                label="End the task"
-                title="End this task?"
-                says="The task ends without starting another run. A pull request it opened stays open. You can start it again with Retry on the task's page."
-                confirm="End the task"
-                cancel="Keep it waiting"
-                onConfirm={answer("end")}
-              />
+              {end()}
             </Group>
           </Stack>
         ) : !raises ? (
           // The run needs more than one task may spend, so a raise would be refused: say so, with what can be done.
           <Stack gap="sm" data-testid="over-ceiling">
             <Text size="sm">
-              The task needs {asked ? `a limit of $${Number(asked.to_usd).toFixed(2)}` : "a higher limit"}. That is more than {asked?.ceiling_usd ? `the $${Number(asked.ceiling_usd).toFixed(2)}` : "what"} a single task may spend, so you cannot raise it here.
+              The task needs {asked ? `a limit of ${usd(asked.to_usd)}` : "a higher limit"}. That is more than {asked?.ceiling_usd ? `the ${usd(asked.ceiling_usd)}` : "what"} a single task may spend, so you cannot raise it here.
               If you end the task, a pull request it opened stays open, and you can retry it later.
             </Text>
             <Group gap="sm" align="center">
-              <ConfirmButton
-                variant="light"
-                color="red"
-                disabled={busy}
-                label="End the task"
-                title="End this task?"
-                says="The task ends without starting another run. A pull request it opened stays open. You can start it again with Retry on the task's page."
-                confirm="End the task"
-                cancel="Keep it waiting"
-                onConfirm={answer("end")}
-              />
+              {end()}
               <Anchor component={Link} to="/config?kind=task_policy" size="sm">Change what one task may spend</Anchor>
             </Group>
           </Stack>
@@ -177,13 +150,13 @@ export function BudgetHold({ task }: { task: Task }) {
           <Group gap="sm" align="flex-end">
             {asked && (
               // The request itself, granted in one click: enough for the run that cannot start, in whole dollars.
-              <ActionButton action={granting} disabled={busy} data-testid="grant-request" doing="Adding…" run={answer("raise", Number(asked.to_usd))}>
-                Add ${Number(asked.add_usd).toFixed(2)} (new limit ${Number(asked.to_usd).toFixed(2)})
+              <ActionButton action={granting} disabled={busy} data-testid="grant-request" doing="Adding…" run={answer(Number(asked.to_usd))}>
+                Add {usd(asked.add_usd)} (new limit {usd(asked.to_usd)})
               </ActionButton>
             )}
             <NumberInput
               label={asked ? "Or set another limit" : "New spend limit"}
-              description={`The limit is $${current.toFixed(2)} now. It covers all of the task's runs.`}
+              description={`The limit is ${usd(current)} now. It covers all of the task's runs.`}
               prefix="$"
               min={0}
               decimalScale={2}
@@ -191,20 +164,10 @@ export function BudgetHold({ task }: { task: Task }) {
               onChange={setLimit}
               w={220}
             />
-            <ActionButton variant={asked ? "default" : "filled"} action={raising_} disabled={busy || !(Number(limit) > current)} doing="Raising…" run={answer("raise", Number(limit))}>
-              Raise the limit and carry on
+            <ActionButton variant={asked ? "default" : "filled"} action={raising_} disabled={busy || !(Number(limit) > current)} doing="Raising…" run={answer(Number(limit))}>
+              {buttonLabel(TASK.raise_limit)}
             </ActionButton>
-            <ConfirmButton
-                variant="light"
-                color="red"
-                disabled={busy}
-                label="End the task"
-                title="End this task?"
-                says="The task ends without starting another run. A pull request it opened stays open. You can start it again with Retry on the task's page."
-                confirm="End the task"
-                cancel="Keep it waiting"
-                onConfirm={answer("end")}
-              />
+            {end()}
           </Group>
         )}
         {telling.failed && <Failed failure={telling.failed} />}

@@ -95,6 +95,22 @@ test("the Costs page opens on AI, and compares Muxxy's AI alone with the other h
   await waitFor(() => expect(screen.queryByTestId("harness-compare")).toBeNull());
 });
 
+test("a comparison that cannot be read for a new pick says why in its place", async () => {
+  const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/outside") return json({ down: [], checked_at: "" });
+    if (url === "/v1/admin/users") return json({ users: USERS });
+    if (url.startsWith("/v1/costs/harnesses")) return url.includes("source=model") ? json(HARNESSES) : json({ detail: "The comparison could not be read." }, 400);
+    return json(ALL);
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter initialEntries={["/sysadmin/costs"]}><CostsPage /></MemoryRouter></MantineProvider>);
+  await screen.findByTestId("harness-stats");
+  fireEvent.click(screen.getByRole("radio", { name: "All" }));
+  expect(await screen.findByText("The comparison could not be read.")).toBeTruthy();
+  // The AI-only answer kept from the last pick is not drawn as All's.
+  expect(screen.queryByTestId("harness-compare")).toBeNull();
+});
+
 test("All shows every cost, AI and the cloud bill, split by cost category", async () => {
   const asked = show(() => ALL, "/sysadmin/costs?category=all");
   const breakdown = await screen.findByTestId("cost-breakdown");

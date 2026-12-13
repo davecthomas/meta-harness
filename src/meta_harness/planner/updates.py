@@ -470,6 +470,12 @@ def latest(goal_id: str, limit: int = 20) -> list[dict]:
         return [_row(row) for row in cur.fetchall()]
 
 
+def _age(created_at: str) -> float:
+    """Seconds since an update was saved, by the database's clock, which dated it (db.now)."""
+    with db.session(autocommit=True) as conn:
+        return (db.now(conn) - datetime.fromisoformat(created_at)).total_seconds()
+
+
 def _save(goal_id: str, state: str, written: Written, plan_version: int | None = None) -> dict:
     """Saves the update as the goal's next. plan_version: the plan version it was written about, so the page
     can tell an update about a plan that has since been replaced."""
@@ -625,7 +631,7 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
     if before and not asked:
         if before["digest"] == state:
             return None
-        age = (datetime.now(UTC) - datetime.fromisoformat(before["created_at"])).total_seconds()
+        age = await asyncio.to_thread(_age, before["created_at"])
         # An update that asks something of the operator is replaced as soon as the goal moves: what it asks
         # may be done, and a page that still asks for it is wrong.
         if age < float(config["min_seconds"]) and not before["needs_you"]:

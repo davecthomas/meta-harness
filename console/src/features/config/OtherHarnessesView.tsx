@@ -6,6 +6,7 @@ import { InlineField } from "../../components/InlineField";
 import { errorText } from "../../components/ReadFailed";
 import { Facts, SubTitle } from "../../components/ui";
 import { changed, type Staging } from "./ConfigViews";
+import { usdAsSet } from "../../money";
 
 // Other harnesses: the coding harnesses the Costs page compares Muxxy with (config/other_harnesses.json,
 // costs/compare.py). Each one names the model it runs, picked from the models Muxxy has prices for, and what its
@@ -121,7 +122,7 @@ export function OtherHarnessesView({ staging: s }: { staging: Staging }) {
                     min={0}
                     decimalScale={2}
                     prefix="$"
-                    display={<Text size="sm">{h.seat_month_usd ? `$${h.seat_month_usd} per month` : "Not set"}</Text>}
+                    display={<Text size="sm">{h.seat_month_usd ? `${usdAsSet(h.seat_month_usd)} per month` : "Not set"}</Text>}
                     changed={changed(s, ["harnesses", at, "seat_month_usd"])}
                     reasons={s.reasons(`${place}.seat_month_usd`)}
                     readOnly={s.readOnly}

@@ -9,14 +9,20 @@ import type { GoalPlan } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
+// The planner serves each decision's kind apart from its words (planner/plans.py OPENINGS), so the writing pass can
+// reword them: the panel reads the kind, never the words.
 const PLAN = {
   version: 1,
   drafts: [],
   items: [
-    { ref: "github:o/a#4", decision: "leave_out", reason: "Already done: src/export.py has the endpoint, from commit 1a2b3c.", depends_on: [], replaced_by: [] },
-    { ref: "github:o/a#5", decision: "leave_out", reason: "Same work as github:o/a#4, which is kept.", depends_on: [], replaced_by: [] },
-    { ref: "github:o/a#6", decision: "leave_out", reason: "Not this goal's work.", depends_on: [], replaced_by: [] },
-    { ref: "github:o/a#7", decision: "keep", reason: "Runs as written.", depends_on: [], replaced_by: [] },
+    { ref: "github:o/a#4", decision: "leave_out", kind: "already_done", reason: "src/export.py has the endpoint, from commit 1a2b3c.", depends_on: [], replaced_by: [] },
+    { ref: "github:o/a#5", decision: "leave_out", kind: "same_work", reason: "github:o/a#4, which is kept.", depends_on: [], replaced_by: [] },
+    { ref: "github:o/a#6", decision: "leave_out", kind: "", reason: "Not this goal's work.", depends_on: [], replaced_by: [] },
+    { ref: "github:o/a#7", decision: "keep", kind: "", reason: "Runs as written.", depends_on: [], replaced_by: [] },
+    // Words that read like a kind are only words: what the pass wrote is never taken for one.
+    { ref: "github:o/a#8", decision: "leave_out", kind: "", reason: "Already done, in a way.", depends_on: [], replaced_by: [] },
+    // A kind on an issue the plan runs says nothing of where its work is.
+    { ref: "github:o/a#9", decision: "keep", kind: "already_done", reason: "Ran before.", depends_on: [], replaced_by: [] },
   ],
   issues: [{ ref: "github:o/a#4", repo: "o/a", title: "Add the export endpoint" }],
   gaps: ["Already done: the CSV writer is in src/csv.py.", "Nothing covers the audit log."],

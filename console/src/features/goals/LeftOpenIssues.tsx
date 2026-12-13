@@ -4,6 +4,8 @@ import { Alert, Group, List, Stack, Text } from "@mantine/core";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ReadFailed } from "../../components/ReadFailed";
 import { api } from "../../api";
+import { described } from "../../commands";
+import { GOAL } from "./goalCommands";
 import { Said } from "../../components/Said";
 import { useData } from "../../data";
 
@@ -50,7 +52,7 @@ export function LeftOpenIssues({ goalId, tracker, onClosed }: { goalId: string; 
             confirm={`Close ${many ? "them" : "it"}`}
             cancel="Leave them open"
             onConfirm={async (run) => {
-              const done = await run(api.closeLeftOpen(goalId));
+              const done = await run(described(GOAL.close_left_open, { goal: goalId }));
               setKept(done.errors);
               onClosed();
             }}

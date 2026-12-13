@@ -5,6 +5,7 @@ and for resume_state, which reads the pull request and the earlier runs. No mode
 """
 
 import os
+from dataclasses import replace
 
 import pytest
 from temporalio import activity
@@ -19,6 +20,7 @@ from meta_harness.run_service.shared import (
     WAITS_FOR_BASE,
     Attempt,
     PublishResult,
+    RouteRecord,
     RunTaskInput,
     TaskSpec,
     TaskStatusRequest,
@@ -83,7 +85,9 @@ async def _resume(
         return request.status
 
     base = [*script.activities(), *_task_activities(True, goal_id)]
-    kept = [a for a in base if _Definition.from_callable(a).name not in ("load_task", "set_task_status")]
+    # An activity in extra takes the place of the one of its name.
+    replaced = {"load_task", "set_task_status", *(_Definition.from_callable(a).name for a in extra)}
+    kept = [a for a in base if _Definition.from_callable(a).name not in replaced]
     activities = [*kept, load_task, resume_state, set_task_status, *extra]
     async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=activities):
         handle = await env.client.start_workflow(
@@ -143,6 +147,46 @@ async def test_a_task_retried_with_no_pull_request_numbers_its_runs_after_the_ea
     assert result.outcome == "clean"
     assert [r.run_id.rsplit(":", 1)[-1] for r in script.runs] == ["run-4", "run-5"], "a first run, then its review"
     assert script.runs[0].prompt != "review" and script.runs[1].prompt == "review"
+
+
+def _routes() -> tuple[list[RouteRecord], object]:
+    """The routes a workflow records, and the activity that records them."""
+    routes: list[RouteRecord] = []
+
+    @activity.defn(name="record_route")
+    async def record_route(record: RouteRecord) -> None:
+        routes.append(record)
+
+    return routes, record_route
+
+
+@pytest.mark.parametrize(
+    "resume,state",
+    [("", ResumeState(attempts=list(EARLIER), route_no=2)), ("review", replace(_open("closed"), route_no=2))],
+    ids=["retried with no pull request", "its pull request closed"],
+)
+async def test_a_sent_back_task_numbers_its_routes_after_the_earlier_ones(env, resume, state):  # noqa: F811
+    """Numbered from 1 again, a retried task's first route took the first workflow's number: the store kept the
+    old row, the event service dropped the new event, and what reads the task's tier read the old one."""
+    routes, record_route = _routes()
+
+    await _resume(env, Script(verdicts=[CLEAN]), resume, state, extra=[record_route])
+
+    assert [r.route_no for r in routes] == [3]
+
+
+@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
+async def test_record_the_retried_routes_number_on_history(env):  # noqa: F811
+    # After the retried-routes-number-on patch: a task retried with no pull request numbers its routes on.
+    if (HISTORIES / "patched-retried-routes-number-on.json").exists():
+        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
+    await _resume(
+        env,
+        Script(verdicts=[CLEAN]),
+        "",
+        ResumeState(attempts=list(EARLIER), route_no=2),
+        record="patched-retried-routes-number-on",
+    )
 
 
 @pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")

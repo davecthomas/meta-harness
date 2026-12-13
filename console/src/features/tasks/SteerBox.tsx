@@ -3,12 +3,14 @@ import { useState } from "react";
 import { Group, Paper, Stack, Text, Textarea } from "@mantine/core";
 import { IconPlayerStop, IconSend } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
-import { api, type MhEvent } from "../../api";
+import type { MhEvent } from "../../api";
+import { buttonLabel, described } from "../../commands";
 import { AiTyping } from "../../components/AiWriting";
 import { SubTitle } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
 import type { Run } from "../../action";
 import { runsGoing } from "./runsGoing";
+import { TASK } from "./taskCommands";
 
 // The kinds of run a message steers: the coding run and a fix run, whose agent does the task's work. A review's
 // agent does not, so a message sent to it would not change the work.
@@ -47,7 +49,7 @@ function AskMuxxy({ taskId }: { taskId: string }) {
     setAsked({ question, answer: null });
     setText("");
     try {
-      const reply = await run(api.askTask(taskId, question));
+      const reply = await run(described(TASK.ask, { task: taskId, words: question }));
       setAsked({ question, answer: reply.answer });
     } catch (err) {
       setAsked(null);
@@ -68,12 +70,15 @@ function AskMuxxy({ taskId }: { taskId: string }) {
         )}
         <Textarea aria-label="Question about the task" placeholder="Ask what the task is doing or waiting for" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} {...speaking(text, setText)} />
         <Group>
-          <ActionButton size="xs" leftSection={<IconSend size={14} />} disabled={!text.trim() || asked?.answer === null} doing="Asking…" run={ask}>Ask</ActionButton>
+          <ActionButton size="xs" leftSection={<IconSend size={14} />} disabled={!text.trim() || asked?.answer === null} doing="Asking…" run={ask}>{buttonLabel(TASK.ask)}</ActionButton>
         </Group>
       </Stack>
     </Paper>
   );
 }
+
+// The task's command for each way to steer (taskCommands.ts).
+const STEERS = { next_turn: TASK.tell, after_stop: TASK.tell_at_stop, stop: TASK.stop_after_turn };
 
 // Each button is busy from the press until the message is recorded, with a failure beside it (action.ts).
 function Steering({ taskId, events }: { taskId: string; events: MhEvent[] }) {
@@ -81,7 +86,7 @@ function Steering({ taskId, events }: { taskId: string; events: MhEvent[] }) {
   const [sent, setSent] = useState<{ text: string; after: number } | null>(null);
 
   const send = (when: "next_turn" | "after_stop" | "stop") => async (run: Run) => {
-    await run(api.messageTask(taskId, when === "stop" ? "" : text.trim(), when));
+    await run(described(STEERS[when], { task: taskId, words: text.trim() }));
     notifications.show({
       color: "teal",
       title: when === "stop" ? "Stopping after this turn" : "Message sent",
@@ -106,11 +111,11 @@ function Steering({ taskId, events }: { taskId: string; events: MhEvent[] }) {
         <Textarea aria-label="Message to the agent" placeholder="A message for the agent" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} {...speaking(text, setText)} />
         <Group justify="space-between">
           <Group gap="xs">
-            <ActionButton size="xs" leftSection={<IconSend size={14} />} disabled={!text.trim()} doing="Sending…" run={send("next_turn")}>Send</ActionButton>
-            <ActionButton size="xs" variant="default" disabled={!text.trim()} doing="Sending…" run={send("after_stop")}>Send when the agent stops</ActionButton>
+            <ActionButton size="xs" leftSection={<IconSend size={14} />} disabled={!text.trim()} doing="Sending…" run={send("next_turn")}>{buttonLabel(TASK.tell)}</ActionButton>
+            <ActionButton size="xs" variant="default" disabled={!text.trim()} doing="Sending…" run={send("after_stop")}>{buttonLabel(TASK.tell_at_stop)}</ActionButton>
           </Group>
           <ActionButton size="xs" color="orange" variant="light" leftSection={<IconPlayerStop size={14} />} doing="Stopping…" run={send("stop")}>
-            Stop after this turn
+            {buttonLabel(TASK.stop_after_turn)}
           </ActionButton>
         </Group>
       </Stack>

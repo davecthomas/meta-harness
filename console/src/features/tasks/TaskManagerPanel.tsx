@@ -2,13 +2,15 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Button, Group, Stack, Text } from "@mantine/core";
 import { IconArrowBackUp, IconExternalLink, IconGitMerge, IconRefresh, IconX } from "@tabler/icons-react";
-import { api, type Task } from "../../api";
+import type { Task } from "../../api";
+import { buttonLabel, described, type Sends } from "../../commands";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ActionButton } from "../../components/ActionButton";
 import { VoicePanel } from "../../components/Voice";
 import { when } from "../../components/ui";
 import { usd } from "../../money";
 import { retryLimit } from "./Remedies";
+import { TASK } from "./taskCommands";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { Said } from "../../components/Said";
@@ -23,12 +25,14 @@ import type { Run } from "../../action";
 interface Move {
   label: string;
   icon?: ReactNode;
-  // Asked before the move runs: the dialog's title and what will happen.
+  // Asked before the move runs: the dialog's title and what will happen. A move's dialog says what the move does
+  // in this task's state, so it is the move's own and may say more than its command's question.
   asks?: { title: string; says: string };
   // What a move that asks nothing says while its send is out.
   doing?: string;
-  // The move's send, through `run` (action.ts).
-  run?: (run: Run, task: Task) => Promise<unknown>;
+  // The task's command the move runs (taskCommands.ts), given the task and the spend limit a retry or a restart
+  // sends.
+  command?: Sends;
   // A move that opens a page instead of doing something here.
   to?: (task: Task) => { href: string; outside?: boolean } | null;
 }
@@ -57,10 +61,10 @@ function movesFor(task: Task): Record<string, Move> {
   const limit = usd(retryLimit(task, false));
   return {
     merge: {
-      label: "Merge",
+      label: buttonLabel(TASK.merge),
       icon: <IconGitMerge size={14} />,
       asks: { title: "Merge the pull request?", says: "The review passed. The pull request merges once its checks pass on the latest code of the branch it merges into." },
-      run: (run, t) => run(api.mergeTask(t.id)),
+      command: TASK.merge,
     },
     resolve_and_merge: {
       label: "Resolve the conflict and merge",
@@ -69,30 +73,27 @@ function movesFor(task: Task): Record<string, Move> {
         title: "Resolve the conflict and merge?",
         says: `Muxxy first runs a fix to resolve the conflict with the branch the pull request merges into. Then it runs the checks and a new review, and the pull request merges once that review is clean. The task can spend up to ${limit}.`,
       },
-      run: (run, t) => run(api.mergeTask(t.id)),
+      command: TASK.merge,
     },
-    retry_stronger: { label: "Retry with a stronger model", doing: "Retrying…", icon: <IconArrowBackUp size={14} />, run: (run, t) => run(api.retryTask(t.id, retryLimit(t, false), true)) },
-    retry: { label: "Retry", doing: "Retrying…", icon: <IconArrowBackUp size={14} />, run: (run, t) => run(api.retryTask(t.id, retryLimit(t, false))) },
+    retry_stronger: { label: buttonLabel(TASK.retry_stronger), doing: "Retrying…", icon: <IconArrowBackUp size={14} />, command: TASK.retry_stronger },
+    retry: { label: buttonLabel(TASK.retry), doing: "Retrying…", icon: <IconArrowBackUp size={14} />, command: TASK.retry },
     merge_as_is: {
       label: "Merge as it is",
       icon: <IconGitMerge size={14} />,
       asks: { title: "Merge as it is?", says: "The last review's findings stay unfixed, and the pull request merges once its checks pass." },
-      run: (run, t) => run(api.mergeTask(t.id)),
+      command: TASK.merge,
     },
     start_over: {
-      label: "Start over on main",
+      label: buttonLabel(TASK.restart),
       icon: <IconArrowBackUp size={14} />,
-      asks: {
-        title: "Start over on main?",
-        says: `This closes the pull request and deletes its branch. The task then starts again from the latest code and opens a new pull request. It can spend up to ${limit}.`,
-      },
-      run: (run, t) => run(api.restartTask(t.id, retryLimit(t, false))),
+      asks: { title: TASK.restart.asks.title, says: `${TASK.restart.asks.says} It can spend up to ${limit}.` },
+      command: TASK.restart,
     },
     cancel: {
-      label: "Cancel the task",
+      label: TASK.cancel.label,
       icon: <IconX size={14} />,
-      asks: { title: "Cancel the task?", says: "The task ends and no more runs start for it. Its pull request stays open on GitHub." },
-      run: (run, t) => run(api.cancelTask(t.id)),
+      asks: TASK.cancel.asks,
+      command: TASK.cancel,
     },
     open_pull_request: {
       label: "Open the pull request",
@@ -101,10 +102,10 @@ function movesFor(task: Task): Record<string, Move> {
     },
     open_goal: { label: "Open the goal", to: (t) => (t.goal_id ? { href: `/goals/${t.goal_id}` } : null) },
     restart_checks: {
-      label: "Restart the checks",
+      label: buttonLabel(TASK.restart_checks),
       icon: <IconRefresh size={14} />,
-      asks: { title: "Restart the checks?", says: "Muxxy closes the pull request and opens it again, so GitHub runs its checks again from the start. The pull request merges once they pass." },
-      run: (run, t) => run(api.restartChecks(t.id)),
+      asks: TASK.restart_checks.asks,
+      command: TASK.restart_checks,
     },
     // What only the person's own account settles: each opens Settings at its section.
     reconnect_github: { label: "Reconnect GitHub", to: () => ({ href: "/settings#github" }) },
@@ -125,7 +126,7 @@ export function TaskMoves({ task, moves, onChanged }: { task: Task; moves: strin
 
   const go = (id: string) => async (run: Run) => {
     try {
-      await known[id].run!(run, task);
+      await run(described(known[id].command!, { task: task.id, amount: retryLimit(task, false) }));
       setDone(id);
     } finally {
       onChanged?.();

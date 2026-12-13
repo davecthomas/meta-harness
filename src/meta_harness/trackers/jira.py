@@ -1511,6 +1511,7 @@ SPEC = Supported(
     check=check_settings,
     build=JiraTracker,
     writes_progress=True,
+    repo_from_goal=True,
     goal_settings=[
         Setting(
             "project",

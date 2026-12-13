@@ -222,6 +222,11 @@ def test_fix_accept_on_an_issue_with_a_running_task_answers_409_and_writes_nothi
     assert accepted.status_code == 409, accepted.text
     assert "once the task ends, Fix with AI offers it again and you can accept it" in accepted.json()["detail"]
     assert drafted.status_code == 409 and gateway["seen"] == [], "no model is paid for a change it cannot take"
+    # The console tells this refusal from the route's other 409s by its code, never by its words.
+    running = f"{ref}'s task {task['id']} is running, and its run has the issue's text already"
+    for refused in (accepted, drafted):
+        assert refused.json()["error"] == "IssueInRun"
+        assert refused.json()["detail"].startswith(running), "the text is as it was"
     assert tracker.sections == [] and tracker.marked == [] and tracker.issues[ref].body == body_before
     assert _payloads(events, "issue_fix_drafted") == []
 
@@ -271,6 +276,7 @@ def test_a_part_with_nothing_in_it_or_an_issue_with_nothing_marked_is_refused(wo
     _sweep(client, goal)
     nothing = client.post(f"{url}/fix-draft", json={"ref": complete}, headers=OPERATOR)
     assert nothing.status_code == 409 and "found nothing missing or unclear" in nothing.json()["detail"]
+    assert nothing.json()["error"] == "NotNow", "only a running task's refusal is IssueInRun"
 
     # A section the description has already is refused before anything is written.
     vague = tracker.add(REPO, _number(), body="Fix it.\n\nPaths: docs\n\n## Outcome\n\nBetter.", labels=[goal["label"]])

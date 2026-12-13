@@ -38,6 +38,10 @@
     "max_response_tokens": 1200,
     "body_chars": 8000
   },
+  "talk": {
+    "engine": "openai-realtime",
+    "model": "gpt-realtime-2.1"
+  },
   "lessons": {
     "engine": "claude",
     "model": "claude-haiku-4-5",
@@ -63,6 +67,7 @@
     "max_usd": "4.00",
     "max_unasked_usd": "12.00",
     "max_split_parts": 8,
+    "max_new_tasks": 5,
     "goals": "all",
     "max_issues": 60,
     "issue_chars": 4000,

@@ -1695,7 +1695,8 @@ async def _record_rerun(
         "remedy_applied",
         {**payload, "of": most},
         task_id=task_id,
-        event_id=events.stable_id(task_id, "rerun_checks", sha),
+        # A person's retry gives the checks a re-run again (_rerun_before), and one at the same commit is its own event.
+        event_id=events.stable_id(task_id, "rerun_checks", sha, since=retries),
     )
 
 
@@ -1810,16 +1811,12 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
     if request.task_id:
         # The base's own failures ride beside the change's, as a merge commit's do (merge_checks).
         inherited = {"inherited": result.inherited} if result.inherited else {}
+        failed = [f.name for f in result.failed]
         events.emit(
             "pull_request_checks",
-            {
-                "head_sha": request.head_sha,
-                "state": result.state,
-                "failed": [f.name for f in result.failed],
-                **inherited,
-            },
+            {"head_sha": request.head_sha, "state": result.state, "failed": failed, **inherited},
             task_id=request.task_id,
-            event_id=events.stable_id(request.task_id, "pull_request_checks", request.head_sha),
+            event_id=events.checks_id(request.task_id, request.head_sha, result.state, failed),
         )
     activity.logger.info(
         "wait_checks: %s at %s: %s%s%s",

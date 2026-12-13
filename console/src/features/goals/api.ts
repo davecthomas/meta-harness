@@ -4,6 +4,7 @@ import { rowsAre } from "../../data";
 import { pageWith } from "../tasks/api";
 import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
 import { sourceQuery, type IssueSource } from "../trackers/api";
+import { refInPath } from "../trackers/refs";
 import { WRITING } from "../narratives/api";
 import type { Diagnosis, Goal, IssueLink, MhEvent, Page } from "../../api";
 import type { Served } from "../../said";
@@ -76,11 +77,16 @@ export interface PlanDraft {
 
 // A plan's decision on an issue the goal already had: run it as it is, replace it with new tasks, or leave it
 // out, with the planner's reason. depends_on names what a kept issue waits on: other issues' refs, or new
-// tasks' draft_id. replaced_by names the new tasks a split issue is replaced by.
+// tasks' draft_id. replaced_by names the new tasks a split issue is replaced by. kind: what Muxxy does with an
+// issue left out, apart from the reason's words: a step only a person can take, work already done, the same
+// work as another issue, or work whose code is in a repo the goal lacks; empty for none (planner/plans.py
+// OPENINGS). The planner serves it on every plan.
 export type PlanDecision = "keep" | "split" | "leave_out";
+export type PlanReasonKind = "person" | "already_done" | "same_work" | "other_repo" | "";
 export interface PlanItem {
   ref: string;
   decision: PlanDecision;
+  kind?: PlanReasonKind;
   reason: string;
   depends_on: string[];
   replaced_by: string[];
@@ -198,6 +204,8 @@ export interface GoalPlan {
     // How the plan reaches the goal, and what it does not cover.
     summary?: string;
     gaps?: string[];
+    // The work the plan leaves for later, one line each: Muxxy plans it when this plan's tasks have ended.
+    later?: string[];
     // The answers the planner offers for a gap that is a choice, by the gap's text: the first is what the plan does now.
     gap_choices?: Record<string, string[]>;
     // Where an approval put the new tasks: the goal's tracker (true) or the meta-harness alone.
@@ -267,8 +275,8 @@ export interface IssueProgress {
   // Details, through held_said.
   held_reason?: string | null;
   // Decided by the planner (actions.held_view): what holds it, what lifts that, the buttons that does (split,
-  // run_anyway, open_issue, remove_issue, replan; none for a hold no person's answer lifts), and the hold in one
-  // served sentence with the recorded reason as its raw.
+  // run_anyway, open_issue, remove_issue, replan, goal_repos; none for a hold no person's answer lifts), and the
+  // hold in one served sentence with the recorded reason as its raw.
   held_kind?: string | null;
   lifted_by?: string | null;
   held_buttons?: HeldButton[];
@@ -307,6 +315,9 @@ export interface IssueProgress {
   split_in_place?: boolean;
   // For a split issue whose part needs a person: that part's ref, whose need its card offers.
   need_ref?: string | null;
+  // The key of the need its card offers, as GET /v1/needs serves it (planner/board.py): a page finds the need by
+  // it and keeps no rule of its own for which need asks about which issue. Null when no need asks about it.
+  need_key?: string | null;
   held_by_system?: string | null;
   fixable?: boolean;
   fix_note?: string | null;
@@ -322,7 +333,8 @@ export interface IssueProgress {
 
 // A button a held issue's card may draw: the planner lists the ones its hold allows (actions.LIFT_BUTTONS).
 // open_fix: the place a step only a person can take is done in (held_fix). step_done: closes that issue as done.
-export type HeldButton = "split" | "run_anyway" | "open_issue" | "remove_issue" | "replan" | "open_fix" | "step_done";
+// goal_repos: the goal's Repos field, for an issue held for its repo: a change there places the issue.
+export type HeldButton = "split" | "run_anyway" | "open_issue" | "remove_issue" | "replan" | "open_fix" | "step_done" | "goal_repos";
 
 export type BoardColumn = "queued" | "running" | "review" | "done" | "attention" | "stopped";
 
@@ -496,10 +508,10 @@ export const goalsApi = {
     read<{ repos: string[]; labels: LabelCount[] }>("/v1/labels" + query({ repo, ...sourceQuery(source) }), { on: ["issue", "repo"] }),
   // Remove an issue from its goal. force: also when its task has a pull request open, which is left open.
   removeIssue: (goalId: string, ref: string, force = false) =>
-    send<{ dropped: string; task_canceled: string | null }>(`/v1/goals/${goalId}/issues/${ref.replace("#", "%23")}${force ? "?force=true" : ""}`, { method: "DELETE" }, { changes: [{ kinds: ["issue", "task", "goal", "plan", "needs"], goal: goalId }] }),
+    send<{ dropped: string; task_canceled: string | null }>(`/v1/goals/${goalId}/issues/${refInPath(ref)}${force ? "?force=true" : ""}`, { method: "DELETE" }, { changes: [{ kinds: ["issue", "task", "goal", "plan", "needs"], goal: goalId }] }),
   // Close an issue the goal removed, as won't do, the way its tracker closes one (planner/close_removed.py).
   closeRemovedIssue: (goalId: string, ref: string) =>
-    send<{ ref: string; closed: boolean }>(`/v1/goals/${goalId}/issues/${ref.replace("#", "%23")}/close`, { method: "POST" }, { changes: [{ kinds: ["issue"], goal: goalId }] }),
+    send<{ ref: string; closed: boolean }>(`/v1/goals/${goalId}/issues/${refInPath(ref)}/close`, { method: "POST" }, { changes: [{ kinds: ["issue"], goal: goalId }] }),
   // Deletes the canceled goals picked, and brings them back for Undo (planner/goal_cleanup.py). left: the reason for each id kept.
   deleteCanceledGoals: (goalIds: string[]) =>
     send<{ deleted: string[]; left: Record<string, string> }>("/v1/goals", { method: "DELETE", body: JSON.stringify({ goal_ids: goalIds }) }, { changes: [{ kinds: ["goal"] }] }),
@@ -565,8 +577,9 @@ export const goalsApi = {
   // These answer the goal's row, as its own read serves it: every list that holds the goal shows it at once.
   acceptEnrichment: (id: string, statement: string) =>
     send<Goal>(`/v1/goals/${id}/enrich/accept`, { method: "POST", body: JSON.stringify({ statement }) }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "plan", "needs"], goal: id }] }),
+  // A change of its repos also places the issues held for their repo and plans the goal again (issue_repo.py).
   patchGoal: (id: string, fields: Record<string, unknown>) =>
-    send<Goal>(`/v1/goals/${id}`, { method: "PATCH", body: JSON.stringify(fields) }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "needs"], goal: id }] }),
+    send<Goal>(`/v1/goals/${id}`, { method: "PATCH", body: JSON.stringify(fields) }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "issue", "plan", "needs"], goal: id }] }),
   // Raise the budget of a goal over it or stopped by it: by addUsd, or by an amount the planner works out.
   resumeBudget: (id: string, toUsd?: number) =>
     send<BudgetResume>(`/v1/goals/${id}/resume-budget`, {

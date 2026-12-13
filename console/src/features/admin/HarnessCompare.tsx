@@ -7,7 +7,8 @@ import { useData } from "../../data";
 import { ChartTable } from "../../components/ChartTable";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { Empty, ErrorAlert, FoldSection } from "../../components/ui";
-import { axisTicks, bucketLabel, usd } from "../performance/CostChart";
+import { axisTicks, bucketLabel } from "../performance/CostChart";
+import { usd, usdAsSet, usdTick } from "../../money";
 import { SizeMarks, markPlace } from "../performance/SizeMarks";
 import type { SizeMark } from "../performance/api";
 
@@ -41,16 +42,18 @@ function formula(h: HarnessCost): string {
   return (
     `${h.name}'s total divided by Muxxy's, less one. ${h.name}'s total is Muxxy's tokens at ${h.model}'s prices ` +
     `and the planner's other AI calls at what they cost. It adds ${seats(h.seats)} of ${h.plan || h.name} at ` +
-    `$${h.seat_month_usd} per seat per month.`
+    `${usdAsSet(h.seat_month_usd)} per seat per month.`
   );
 }
 
 export function HarnessCompare({ from, to, withCloud }: { from: string; to: string; withCloud: boolean }) {
-  const { data: found, error } = useData(api.costsHarnesses({ from, to, ...(withCloud ? {} : { source: "model" as const }) }));
+  const { data: found, error } = useData(api.costsHarnesses({ from, to, ...(withCloud ? {} : { source: "model" as const }) }), { keep: true });
   const [params, setParams] = useSearchParams();
   const title = "Muxxy against other coding harnesses";
   const right = <Anchor component={Link} to="/config?kind=other_harnesses" size="sm">Change the harnesses</Anchor>;
-  if (!found) return error ? <ErrorAlert error={error} /> : null;
+  // A read that fails says why in place of the comparison. The answer kept from the last pick would be drawn as
+  // this pick's, since the Muxxy figure's note follows withCloud.
+  if (!found || error) return <ErrorAlert error={error} />;
   const picked = params.get("harnesses");
   const shown = picked === null ? found.harnesses.map((h) => h.name) : picked.split(",").filter(Boolean);
   const pick = (name: string, on: boolean) => {
@@ -178,7 +181,7 @@ function RunningChart({ days, lines, marks }: { days: string[]; lines: Line[]; m
             <g key={t}>
               <line x1={PAD.left} x2={PAD.left + plotW} y1={y(t)} y2={y(t)} stroke="var(--mantine-color-default-border)" strokeWidth={1} opacity={t === 0 ? 1 : 0.5} />
               <text x={PAD.left - 8} y={y(t) + 4} textAnchor="end" fontSize={11} fill="var(--mantine-color-dimmed)">
-                ${top >= 10 ? t.toFixed(0) : t.toFixed(2)}
+                {usdTick(t, top)}
               </text>
             </g>
           ))}

@@ -1,7 +1,9 @@
+import type { ReactNode } from "react";
 import { Alert, Stack, Text } from "@mantine/core";
 import { AUTONOMY, type Autonomy } from "../goals/autonomy";
 import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
+import { MOST_TRIES, REMEDIES, remedySays, remedyTries } from "./remedies";
 import { isChanged, type Path } from "./staging";
 
 // A kind's view edits in place against a staged copy of its document. Every commit stages; nothing saves
@@ -52,19 +54,49 @@ function ceilingLine(maxSandboxes: number | null, system: number): string {
     : "This deployment sets no maximum (MH_MAX_SANDBOXES). A goal can set a lower number for itself.";
 }
 
-// The slots kept for system health's tasks. A policy that names none gets 2, or what the VM has room for beside
-// its parallel tasks (config/kinds.py, system_parallel).
-export function systemSlots(doc: Record<string, any>, maxSandboxes: number | null): number {
-  if (Number.isInteger(doc.system_parallel) && doc.system_parallel >= 0) return doc.system_parallel;
-  if (!maxSandboxes || !Number.isInteger(doc.max_parallel)) return 2;
-  return Math.max(0, Math.min(2, maxSandboxes - doc.max_parallel));
+// The slots kept for system health's tasks: the policy's system_parallel when it names one, else systemDefault,
+// what the server keeps for a policy that names none (GET /v1/config, default_system_parallel). The console keeps
+// no default of its own, so it shows what the scheduler keeps (config/kinds.py, system_parallel). null: the
+// server did not say, as an older one during a deploy.
+export function systemSlots(doc: Record<string, any>, systemDefault: number | null): number | null {
+  return Number.isInteger(doc.system_parallel) && doc.system_parallel >= 0 ? doc.system_parallel : systemDefault;
+}
+
+// A row for each remedy the task policy sets (remedies.ts), staged at ["remedies", <name>]: a switch that stages 1
+// or 0 for one that is on or off, else a count of tries from 0 to MOST_TRIES. 0 turns a remedy off.
+function remedyRows(s: Staging): [string, ReactNode, string][] {
+  return REMEDIES.map((remedy) => {
+    const tries = remedyTries(s.document, remedy.name);
+    const path = ["remedies", remedy.name];
+    const shared = { label: remedy.label, changed: changed(s, path), reasons: s.reasons(remedy.name), readOnly: s.readOnly };
+    const field = remedy.onOrOff ? (
+      <Stack gap={2}>
+        <InlineField {...shared} kind="switch" nameByLabel value={tries > 0} switchLabel={tries > 0 ? "On" : "Off"} onCommit={(on) => s.stage(path, on ? 1 : 0)} />
+        <Text size="sm" c="dimmed">{remedySays(remedy, tries)}</Text>
+      </Stack>
+    ) : (
+      <InlineField
+        {...shared}
+        kind="number"
+        value={tries}
+        min={0}
+        max={MOST_TRIES}
+        decimalScale={0}
+        display={<Text size="sm">{remedySays(remedy, tries)}</Text>}
+        onCommit={(v) => s.stage(path, v)}
+      />
+    );
+    return [remedy.label, field, remedy.tip];
+  });
 }
 
 // The reviewers are under AI models.
-export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging }) {
+export function TaskPolicyView({ policy, maxSandboxes, systemDefault = null, staging }: { policy: Record<string, any>; maxSandboxes: number | null; systemDefault?: number | null; staging?: Staging }) {
   const s = staging ?? viewOnly(policy);
   const doc = s.document;
-  const system = systemSlots(doc, maxSandboxes);
+  const kept = systemSlots(doc, systemDefault);
+  // The limits below count unknown slots as none: a save above the VM is still refused by the server.
+  const system = kept ?? 0;
   return (
     <Facts
       items={[
@@ -93,11 +125,11 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
           <InlineField
             kind="number"
             label="System health tasks"
-            value={system}
+            value={kept}
             min={0}
             max={maxSandboxes ? Math.max(maxSandboxes - (doc.max_parallel ?? 0), 0) : undefined}
             decimalScale={0}
-            display={<Text size="sm" fw={600}>{system ? `${system} at a time` : "None: system health starts no tasks"}</Text>}
+            display={<Text size="sm" fw={600}>{kept === null ? "Not known. Reload the page." : kept ? `${kept} at a time` : "None: system health starts no tasks"}</Text>}
             changed={changed(s, ["system_parallel"])}
             reasons={s.reasons("system_parallel")}
             readOnly={s.readOnly}
@@ -202,121 +234,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
           />,
           "How many rounds of fixes a pull request gets after a review.",
         ],
-        [
-          "Retry on a stronger model",
-          <InlineField
-            kind="number"
-            label="Retry on a stronger model"
-            value={doc.remedies?.retry_stronger ?? 1}
-            min={0}
-            max={3}
-            decimalScale={0}
-            display={
-              <Text size="sm">
-                {(doc.remedies?.retry_stronger ?? 1) === 0
-                  ? "Off: a task that could not finish its work waits for you"
-                  : `Muxxy runs a task that could not finish its work again on the complex tier, up to ${doc.remedies?.retry_stronger ?? 1} time${(doc.remedies?.retry_stronger ?? 1) === 1 ? "" : "s"}. Then the task waits for you.`}
-              </Text>
-            }
-            changed={changed(s, ["remedies", "retry_stronger"])}
-            reasons={s.reasons("retry_stronger")}
-            readOnly={s.readOnly}
-            onCommit={(v) => s.stage(["remedies", "retry_stronger"], v)}
-          />,
-          "How many times a task that could not finish runs again on a stronger model.",
-        ],
-        [
-          "Another set of fix rounds",
-          <InlineField
-            kind="number"
-            label="Another set of fix rounds"
-            value={doc.remedies?.fix_again ?? 1}
-            min={0}
-            max={3}
-            decimalScale={0}
-            display={
-              <Text size="sm">
-                {(doc.remedies?.fix_again ?? 1) === 0
-                  ? "Off: a pull request that still has review findings after its fix rounds waits for you"
-                  : `When review findings remain after a pull request's fix rounds, Muxxy runs another set on the complex tier, at most ${doc.remedies?.fix_again ?? 1} time${(doc.remedies?.fix_again ?? 1) === 1 ? "" : "s"}. Then the pull request waits for you.`}
-              </Text>
-            }
-            changed={changed(s, ["remedies", "fix_again"])}
-            reasons={s.reasons("fix_again")}
-            readOnly={s.readOnly}
-            onCommit={(v) => s.stage(["remedies", "fix_again"], v)}
-          />,
-          "How many more sets of fix rounds a pull request gets when review findings remain.",
-        ],
-        [
-          "Raise a task's spend limit",
-          <InlineField
-            kind="number"
-            label="Raise a task's spend limit"
-            value={doc.remedies?.raise_limit ?? 1}
-            min={0}
-            max={3}
-            decimalScale={0}
-            display={
-              <Text size="sm">
-                {(doc.remedies?.raise_limit ?? 1) === 0
-                  ? "Off: a task at its spend limit waits for you"
-                  : `When a task reaches its spend limit, Muxxy raises the limit to what the task's next run needs, ${doc.remedies?.raise_limit ?? 1} time${(doc.remedies?.raise_limit ?? 1) === 1 ? "" : "s"}. Then the task waits for you. A raise is at most twice the limit and stays within the goal's budget. Muxxy never raises a goal's budget.`}
-              </Text>
-            }
-            changed={changed(s, ["remedies", "raise_limit"])}
-            reasons={s.reasons("raise_limit")}
-            readOnly={s.readOnly}
-            onCommit={(v) => s.stage(["remedies", "raise_limit"], v)}
-          />,
-          "How many times Muxxy raises the limit of a task that reaches it.",
-        ],
-        [
-          "Split large issues",
-          <InlineField
-            kind="number"
-            label="Split large issues"
-            value={doc.remedies?.auto_split ?? 1}
-            min={0}
-            max={3}
-            decimalScale={0}
-            display={
-              <Text size="sm">
-                {(doc.remedies?.auto_split ?? 1) === 0
-                  ? "Off: an issue too large for one pull request waits for you to split it or run it as one"
-                  : `The planner splits an issue too large for one pull request into smaller issues, up to ${doc.remedies?.auto_split ?? 1} tr${(doc.remedies?.auto_split ?? 1) === 1 ? "y" : "ies"}. Then the issue waits for you.`}
-              </Text>
-            }
-            changed={changed(s, ["remedies", "auto_split"])}
-            reasons={s.reasons("auto_split")}
-            readOnly={s.readOnly}
-            onCommit={(v) => s.stage(["remedies", "auto_split"], v)}
-          />,
-          "How many times the planner splits an issue too large for one pull request.",
-        ],
-        [
-          "Re-run failed checks",
-          <InlineField
-            kind="number"
-            label="Re-run failed checks"
-            value={doc.remedies?.rerun_checks ?? 1}
-            min={0}
-            max={3}
-            decimalScale={0}
-            display={
-              <Text size="sm">
-                {(doc.remedies?.rerun_checks ?? 1) === 0
-                  ? "Off: a fix run starts as soon as a check fails"
-                  : `Muxxy re-runs a pull request's failed GitHub Actions jobs ${doc.remedies?.rerun_checks ?? 1} time${(doc.remedies?.rerun_checks ?? 1) === 1 ? "" : "s"} before it starts a fix run. A job that failed by chance then costs no fix run.`}
-              </Text>
-            }
-            changed={changed(s, ["remedies", "rerun_checks"])}
-            reasons={s.reasons("rerun_checks")}
-            readOnly={s.readOnly}
-            onCommit={(v) => s.stage(["remedies", "rerun_checks"], v)}
-          />,
-          "How many times Muxxy re-runs failed checks before it starts a fix run.",
-        ],
+        ...remedyRows(s),
         [
           "Wait before a fix run",
           <InlineField

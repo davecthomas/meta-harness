@@ -7,11 +7,15 @@ user the edge names is held to their own goals, and a service's own call reads e
 
 A route raises an error of the family (meta_harness/errors.py) and the one translator answers it; `refuse` is
 for the few refusals that are about the request itself, such as an unknown key.
+
+A WebSocket a caller opens is read through `accept`, which gives a `Socket`: the caller is identified by the
+same dependency, on the handshake.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Awaitable, Callable, Coroutine, MutableMapping
 from collections.abc import Iterator
@@ -19,7 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
 
 from meta_harness import auth, errors, owners, retrying
 from meta_harness.work import Work
@@ -97,6 +101,54 @@ def identify(
         raise UnknownKey(unknown)
 
     return caller
+
+
+class Socket:
+    """A WebSocket a caller opened on this service: text and bytes both ways, until either side closes it."""
+
+    def __init__(self, websocket: WebSocket) -> None:
+        self._websocket = websocket
+        # The route it was opened on, for a log line.
+        self.path = websocket.url.path
+        # Whether the caller has gone, or this service has closed it.
+        self.gone = False
+
+    async def receive(self) -> str | bytes | None:
+        """The caller's next frame, or None once they have gone."""
+        if self.gone:
+            return None
+        message = await self._websocket.receive()
+        if message["type"] == "websocket.disconnect":
+            self.gone = True
+            return None
+        sound = message.get("bytes")
+        return sound if sound is not None else message.get("text") or ""
+
+    async def send(self, frame: str | bytes) -> None:
+        """Sends one frame. A frame for a caller who has gone goes nowhere: `receive` is what says they went."""
+        if self.gone:
+            return
+        try:
+            if isinstance(frame, bytes):
+                await self._websocket.send_bytes(frame)
+            else:
+                await self._websocket.send_text(frame)
+        except (WebSocketDisconnect, RuntimeError):
+            self.gone = True
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        """Closes it. Closing it twice, or after the caller went, is harmless."""
+        if self.gone:
+            return
+        self.gone = True
+        with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+            await self._websocket.close(code, reason)
+
+
+async def accept(websocket: WebSocket) -> Socket:
+    """Accepts a caller's WebSocket and gives it as a `Socket`."""
+    await websocket.accept()
+    return Socket(websocket)
 
 
 class Refused(errors.YoursToFix):

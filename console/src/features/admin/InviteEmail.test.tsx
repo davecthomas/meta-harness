@@ -47,7 +47,7 @@ test("nothing typed is read as markup, and a link that would run something stays
 
 test("the email is the sysadmin's words between a fixed header and a fixed sign-in button", () => {
   const html = inviteHtml(WORDS, INVITE);
-  expect(html).toContain('src="https://console.example/icon-192.png"');
+  expect(html).toContain('src="https://console.example/logo-44.png"');
   expect(html).toContain(">Muxxy</td>");
   expect(html).toContain("dave@example.com invited you to Muxxy");
   expect(html).toContain('<a href="https://console.example"');

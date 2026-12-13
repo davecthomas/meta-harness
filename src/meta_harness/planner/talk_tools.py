@@ -1,0 +1,455 @@
+"""What Muxxy can find out in a spoken conversation (docs/technical-design.md, "Talk with Muxxy").
+
+The model answers a person only from what these tools return. Each runs as the person in the conversation, under
+the request's `Work`, so it returns only what that person may see. A tool is its schema, which the model is
+told, and the coroutine that answers a call. A new tool is a new entry in `TOOLS`.
+
+What needs the person comes from the one list that decides it (planner/needs.py), never from a goal's or a
+task's own fields.
+
+What the planner makes of each call, for the line that records what Muxxy understood (talk_lines.py), is a
+`Took`: the goal or the task the call was about, as the planner found it, and why it was refused or failed. A
+tool notes the goal or the task it found with `note`, and the call it answers is the only one that sees it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import logging
+from collections import Counter
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any
+
+from meta_harness import errors, passes, shown
+from meta_harness import said as plain_words
+from meta_harness.planner import goal_moves
+from meta_harness.planner import needs as needs_list
+
+log = logging.getLogger("meta_harness.planner.talk")
+
+# The most goals, tasks of a plan, findings and names to choose from that one answer holds: a person hears them.
+MOST = 8
+# The most things to say that one `suggest` frame offers, and the longest title one of them names.
+SUGGESTED, NAMED = 4, 40
+# The longest name a tool searches for, as the search itself takes.
+NAME_MOST = 200
+# Things a person can say, offered as buttons (the console's `suggest` frame).
+MORE, NEXT, NEEDS, GOALS, ITS_PLAN, YES, NO = (
+    "Tell me more",
+    "Next",
+    "What needs me?",
+    "How are my goals doing?",
+    "What is in its plan?",
+    "Yes",
+    "No",
+)
+
+
+@dataclass(frozen=True)
+class Reads:
+    """The planner's own reads, as its pages are served them (service.py): a tool answers from these and builds
+    nothing of its own. Each runs as the person in the conversation."""
+
+    # The person's open goals, each as every list shows it.
+    goals: Callable[[], list[dict]]
+    # One goal as every list shows it.
+    goal: Callable[[str], dict]
+    # One goal's plan as its page shows it.
+    plan: Callable[[str], dict]
+    # The goals and tasks a text names, as the command palette's search finds them.
+    search: Callable[[str], dict]
+
+
+@dataclass
+class Session:
+    """What one conversation's tools share: what they read through, and what Muxxy has said so far."""
+
+    # The Task API client and the event client, as the needs list reads them.
+    tasks: Any
+    events: Any = None
+    # The planner's reads of goals and plans. None where only the needs list is read.
+    reads: Reads | None = None
+    # Where each need Muxxy described stood in the list, by its key: where "next" goes on from once the person
+    # has dealt with that need and it has left the list.
+    told: dict[str, int] = field(default_factory=dict)
+    # Each tool the model called, in order, for the conversation's one log line.
+    called: list[str] = field(default_factory=list)
+    # The goal and the task the conversation is on: the ones a tool last spoke of, or the ones on the person's
+    # open page since. A tool called with no name answers about these, so "this goal" needs no name.
+    goal: str = ""
+    task: str = ""
+    # Whether the console of this conversation runs commands (talk_commands.py). Then what a need or a plan
+    # says the person can do leads the things to say, since saying it does it.
+    runs: bool = False
+
+    def on(self, goal: str = "", task: str = "") -> None:
+        """The conversation is on this goal, this task, or the task and its goal."""
+        self.goal, self.task = goal, task
+
+
+@dataclass(frozen=True)
+class Found:
+    """A goal or a task a call was about, as the planner found it: its kind, its id and the title on its own row."""
+
+    kind: str
+    id: str
+    title: str
+
+
+@dataclass
+class Took:
+    """What the planner made of one call, for the line that records what Muxxy understood (talk_lines.py). It
+    holds nothing the call was given: the goal or the task it was about as the planner found it, for `run` the
+    command and which of an amount and words it carried, and why it was refused or failed, for the person."""
+
+    found: Found | None = None
+    command: str = ""
+    label: str = ""
+    carried: tuple[str, ...] = ()
+    refused: str = ""
+    failed: str = ""
+
+
+# The record of the call being answered. A command's call is answered in a task of its own and every other call
+# in turn, so what one call notes is never another's.
+_taking: contextvars.ContextVar[Took | None] = contextvars.ContextVar("talk_took", default=None)
+
+
+@contextmanager
+def taking(took: Took) -> Iterator[Took]:
+    """Inside the block, what the planner makes of the call it answers is noted in `took`."""
+    token = _taking.set(took)
+    try:
+        yield took
+    finally:
+        _taking.reset(token)
+
+
+def note(found: Found) -> Found:
+    """Notes the goal or the task the call being answered is about, and returns it."""
+    took = _taking.get()
+    if took is not None and found.id:
+        took.found = found
+    return found
+
+
+async def titled(session: Session, kind: str, one: dict[str, Any]) -> Found:
+    """The goal or the task a call is about, with the title on its own row: the one the search found, or read as
+    the person when the call named it by its id alone, so one they cannot see is not found."""
+    if not one.get("title"):
+        read = reads(session).goal if kind == "goal" else session.tasks.get
+        one = await asyncio.to_thread(read, one["id"])
+    title = one.get("title") or plain_words.capped(str(one.get("statement") or ""))
+    return Found(kind, str(one["id"]), str(title))
+
+
+@dataclass(frozen=True)
+class Tool:
+    # What the model is told of it: its name, when to call it and what it takes (the gateway's `tools`).
+    schema: dict[str, Any]
+    # Answers one call with data for the model.
+    run: Callable[[Session, dict[str, Any]], Awaitable[dict[str, Any]]]
+    # Things the person can say next, from what the call returned.
+    say: Callable[[dict[str, Any]], list[str]] = lambda result: [NEEDS]
+
+    @property
+    def name(self) -> str:
+        return str(self.schema["name"])
+
+
+def _schema(tool: str, description: str, /, **takes: str) -> dict[str, Any]:
+    """A tool as the model is told of it. takes: each input's name and what it is; every input is text."""
+    return {
+        "name": tool,
+        "description": description,
+        "input_schema": {
+            "type": "object",
+            "properties": {key: {"type": "string", "description": what} for key, what in takes.items()},
+            "additionalProperties": False,
+        },
+    }
+
+
+SCHEMA_NO_NAME = "Call it with no name for the one the conversation is on: the one last spoken of, or the one on the person's open page."
+NEEDS_SCHEMA = _schema(
+    "needs",
+    "What needs the person now: how many things, and one of them. Call it with no input for the first. Call it "
+    "with `after`, the key of the need you described last, for the one after it. `need` is null when there is "
+    "no other.",
+    after="The key of the need you described last.",
+)
+GOALS_SCHEMA = _schema("goals", "The person's open goals: each one's title and where it stands.")
+GOAL_SCHEMA = _schema(
+    "goal",
+    f"One goal: where it stands, its tasks by stage, what it has cost and what it needs from the person. {SCHEMA_NO_NAME}",
+    name="The goal's title, or the words the person called it by.",
+)
+PLAN_SCHEMA = _schema(
+    "plan",
+    f"One goal's plan: its tasks by title, its figures, what it asks now and its review's open findings. {SCHEMA_NO_NAME}",
+    name="The goal's title, or the words the person called it by.",
+)
+TASK_SCHEMA = _schema(
+    "task",
+    f"One task: where it stands, whether it has a pull request and what it needs from the person. {SCHEMA_NO_NAME}",
+    name="The task's title, or the words the person called it by.",
+)
+
+
+def _heard(need: dict[str, Any]) -> dict[str, Any]:
+    """One need as the model is given it: its key to ask for the next by, the goal it is about, its sentence
+    as a page draws it (without an outside system's own error text) and what the person can do about it."""
+    return {
+        "key": need["key"],
+        "goal": need.get("goal") or "",
+        "about": need.get("title") or "",
+        "says": (need.get("said") or {}).get("text") or need.get("what") or "",
+        "can": need.get("asks") or "",
+    }
+
+
+async def _listed(session: Session) -> list[dict]:
+    """The needs list now: the one place that says what needs the person (planner/needs.py)."""
+    return await asyncio.to_thread(needs_list.gather, session.tasks, session.events)
+
+
+async def _needs_of(session: Session, goal: str = "", task: str = "") -> list[dict[str, Any]]:
+    """What a goal or a task needs from the person, from the needs list and never from its own fields."""
+    found = await _listed(session)
+    return [_heard(n) for n in found if (task and n.get("task_id") == task) or (goal and n.get("goal_id") == goal)]
+
+
+async def first_need(session: Session) -> dict[str, Any]:
+    """How many things need the person and the first of them, for an answer that ends with what is next. The
+    conversation stays on what it was on: only a need Muxxy was asked for moves it (needs)."""
+    found = await _listed(session)
+    return {"count": len(found), "need": _heard(found[0]) if found else None}
+
+
+async def needs(session: Session, given: dict[str, Any]) -> dict[str, Any]:
+    """How many things need the person, and one of them: the first, or the one after the need `after` names."""
+    found = await _listed(session)
+    keys = [need["key"] for need in found]
+    after = str(given.get("after") or "")
+    at = 0
+    if after in keys:
+        at = keys.index(after) + 1
+    elif after in session.told:
+        # That need was dealt with and left the list, so the one after it now stands where it stood.
+        at = session.told[after]
+    if at >= len(found):
+        return {"count": len(found), "need": None}
+    session.told[keys[at]] = at
+    goal_id, task_id = str(found[at].get("goal_id") or ""), str(found[at].get("task_id") or "")
+    session.on(goal=goal_id, task=task_id)
+    # The need's goal, by the title on the goal's row; a task of no goal by its own.
+    if goal_id:
+        note(Found("goal", goal_id, str(found[at].get("goal") or "")))
+    elif task_id:
+        note(Found("task", task_id, str(found[at].get("title") or "")))
+    return {"count": len(found), "position": at + 1, "need": _heard(found[at])}
+
+
+def reads(session: Session) -> Reads:
+    """The planner's reads this conversation was given."""
+    if session.reads is None:
+        raise errors.Fault("This conversation was given no way to read goals.", "Send this message to a sysadmin.")
+    return session.reads
+
+
+async def meant(session: Session, given: dict[str, Any], kind: str) -> tuple[dict | None, dict[str, Any] | None]:
+    """The goal or the task a call is about, as the search found it, or what to tell the model in its place.
+    With a name: the one whose title is the name, else the only one the name fits, an open one before one that
+    has ended; several are offered by title to ask the person which. With no name: the one the conversation is
+    on."""
+    name = str(given.get("name") or "").strip()[:NAME_MOST]
+    if not name:
+        on = session.goal if kind == "goal" else session.task
+        if on:
+            return {"id": on}, None
+        return None, {"found": 0, "tell": f"No {kind} is open or was spoken of. Ask the person which {kind} they mean."}
+    fits = (await asyncio.to_thread(reads(session).search, name)).get(f"{kind}s") or []
+    same = [one for one in fits if str(one.get("title") or "").casefold() == name.casefold()]
+    fits = same or fits
+    # A canceled goal that shares a title with an open one is not what the person means.
+    fits = [one for one in fits if not _ended(kind, one)] or fits
+    if len(fits) == 1:
+        return fits[0], None
+    if not fits:
+        return None, {"found": 0, "tell": f"No {kind} fits that name. Ask the person to say it another way."}
+    return None, {"found": len(fits), "which": [str(one.get("title") or "") for one in fits[:SUGGESTED]]}
+
+
+def _ended(kind: str, one: dict) -> bool:
+    """Whether a goal or a task the search found has ended, from its status."""
+    if kind == "goal":
+        return one.get("status") in goal_moves.ENDED
+    return shown.stage(one) in (shown.DONE, shown.STOPPED)
+
+
+def _standing(goal: dict) -> dict[str, Any]:
+    """Where a goal stands, in the words its pages use: its status, and whether it moves or what holds it."""
+    stands = goal.get("standing") or {}
+    return {
+        # A goal with no title goes by its statement, shortened at a sentence's end.
+        "title": goal.get("title") or plain_words.capped(str(goal.get("statement") or "")),
+        "status": goal.get("status") or "",
+        "standing": stands.get("state") or "",
+        "why": stands.get("reason") or "",
+    }
+
+
+async def goals(session: Session, given: dict[str, Any]) -> dict[str, Any]:
+    """The person's open goals, newest first: how many, and the first few by title with where each stands."""
+    found = await asyncio.to_thread(reads(session).goals)
+    return {"count": len(found), "goals": [_standing(goal) for goal in found[:MOST]], "more": max(0, len(found) - MOST)}
+
+
+async def goal(session: Session, given: dict[str, Any]) -> dict[str, Any]:
+    """One goal: where it stands, its tasks by stage, what it has cost and what it needs from the person."""
+    one, instead = await meant(session, given, "goal")
+    if one is None:
+        return instead or {}
+    row = await asyncio.to_thread(reads(session).goal, one["id"])
+    its_tasks = await asyncio.to_thread(session.tasks.list, None, row["id"], None)
+    asked = await _needs_of(session, goal=row["id"])
+    session.on(goal=row["id"])
+    stands = _standing(row)
+    note(Found("goal", str(row["id"]), stands["title"]))
+    return {
+        **stands,
+        "tasks": dict(Counter(shown.stage(task) for task in its_tasks)),
+        "cost_usd": row.get("cost_usd"),
+        "budget_usd": None if row.get("max_usd") is None else str(row["max_usd"]),
+        "needs_count": len(asked),
+        "needs": asked[:1],
+    }
+
+
+async def plan(session: Session, given: dict[str, Any]) -> dict[str, Any]:
+    """One goal's plan: its tasks by title, its figures, what it asks now and its review's open findings."""
+    one, instead = await meant(session, given, "goal")
+    if one is None:
+        return instead or {}
+    note(await titled(session, "goal", one))
+    served = await asyncio.to_thread(reads(session).plan, one["id"])
+    session.on(goal=one["id"])
+    drafts = (served.get("plan") or {}).get("drafts") or []
+    if not served.get("plan"):
+        return {"plan": None, "says": (served.get("decision") or {}).get("says") or "This goal has no plan."}
+    glance, decision = served.get("glance") or {}, served.get("decision") or {}
+    findings = [f for f in (served.get("review") or {}).get("findings") or [] if f.get("status") == "open"]
+    return {
+        "task_count": len(drafts),
+        "tasks": [str(draft.get("title") or "") for draft in drafts[:MOST]],
+        "may_spend_usd": glance.get("may_spend_usd"),
+        "budget_usd": glance.get("budget_usd"),
+        "open_questions": glance.get("open_questions") or 0,
+        "says": decision.get("says") or "",
+        "can": [str(button.get("label") or "") for button in decision.get("buttons") or []],
+        "open_findings": len(findings),
+        "findings": [str(f.get("says") or f.get("title") or "") for f in findings[:MOST]],
+    }
+
+
+async def task(session: Session, given: dict[str, Any]) -> dict[str, Any]:
+    """One task: where it stands, whether it has a pull request and what it needs from the person."""
+    one, instead = await meant(session, given, "task")
+    if one is None:
+        return instead or {}
+    row = await asyncio.to_thread(session.tasks.get, one["id"])
+    asked = await _needs_of(session, task=row["id"])
+    session.on(goal=str(row.get("goal_id") or ""), task=row["id"])
+    note(Found("task", str(row["id"]), str(row.get("title") or "")))
+    return {
+        "title": row.get("title") or "",
+        "stage": shown.stage(row),
+        "status": row.get("status") or "",
+        "has_pull_request": bool(row.get("pr_url")),
+        "needs_count": len(asked),
+        "needs": asked[:1],
+    }
+
+
+def _after_needs(result: dict[str, Any]) -> list[str]:
+    return [MORE, NEXT] if result.get("need") else [GOALS]
+
+
+def _after_goals(result: dict[str, Any]) -> list[str]:
+    """One goal to ask about by name, for each of the first few whose title is short enough to say."""
+    titles = [str(g.get("title") or "") for g in result.get("goals") or []]
+    return [f"Tell me about {title}" for title in titles if 0 < len(title) <= NAMED][: SUGGESTED - 1] + [NEEDS]
+
+
+TOOLS: tuple[Tool, ...] = (
+    Tool(NEEDS_SCHEMA, needs, _after_needs),
+    Tool(GOALS_SCHEMA, goals, _after_goals),
+    Tool(GOAL_SCHEMA, goal, lambda result: [ITS_PLAN, NEEDS]),
+    Tool(PLAN_SCHEMA, plan, lambda result: [NEEDS, GOALS]),
+    Tool(TASK_SCHEMA, task),
+)
+BY_NAME = {tool.name: tool for tool in TOOLS}
+# Said to the model when a tool failed in a way that has no words of its own.
+NOT_NOW = "That could not be read. Tell the person so, and that they can ask again."
+# Why a call was refused or failed, as the person reads it in what Muxxy understood (talk_lines.py).
+WHY_NO_TOOL = "Muxxy asked for a tool it does not have. Ask your question again."
+WHY_NOT_READ = "Muxxy could not read it. Ask again."
+
+
+def schemas() -> list[dict[str, Any]]:
+    """Every tool as the model is told of it."""
+    return [tool.schema for tool in TOOLS]
+
+
+def _can(result: dict[str, Any]) -> list[str]:
+    """What an answer says the person can do, as its buttons are labeled: a plan's, or the one need's."""
+    need = result.get("need") or next(iter(result.get("needs") or []), None) or {}
+    can = result.get("can")
+    return [str(label) for label in (can if isinstance(can, list) else [need.get("can")]) if label]
+
+
+def said_next(session: Session, name: str, result: dict[str, Any], failed: bool) -> list[str]:
+    """Up to four things the person can say after a tool's answer, for the console to offer. After an answer
+    that asks which goal or task was meant: their titles. After a command's question: yes and no. After one
+    that failed: what always works. Where the console runs commands, what the answer says the person can do
+    comes first. An answer of no tool here that ends with the next need, as a command's does, is followed as
+    the needs are."""
+    if failed:
+        return [NEEDS]
+    if result.get("which"):
+        return [str(title) for title in result["which"]][:SUGGESTED]
+    if result.get("ask"):
+        return [YES, NO]
+    if name in BY_NAME:
+        said = BY_NAME[name].say(result)
+    else:
+        said = _after_needs(result) if "need" in result else [NEEDS]
+    offered: list[str] = [*(_can(result) if session.runs else []), *said]
+    # Each thing to say once, in order.
+    return [words for at, words in enumerate(offered) if words not in offered[:at]][:SUGGESTED]
+
+
+async def answer(session: Session, name: str, given: Any, took: Took | None = None) -> tuple[dict[str, Any], bool]:
+    """A tool call's result and whether it is an error, as the gateway's `tool_result` takes them. A tool that
+    does not exist and one that failed are answered as errors and never raised: the gateway ends a conversation
+    whose call goes unanswered. took: where to note what the planner made of the call."""
+    session.called.append(name)
+    took = Took() if took is None else took
+    tool = BY_NAME.get(name)
+    if tool is None:
+        took.refused = WHY_NO_TOOL
+        return {"error": f"There is no tool named {name}."}, True
+    taken = given if isinstance(given, dict) else {}
+    with taking(took):
+        try:
+            return await passes.run(f"talk: the {name} tool", lambda: tool.run(session, taken)), False
+        except errors.MuxxyError as err:
+            # passes.run logged it. The model is told as an API's caller is, with the internals taken out.
+            took.failed = plain_words.scrub_detail(str(err))
+            return {"error": took.failed}, True
+        except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
+            took.failed = WHY_NOT_READ
+            return {"error": NOT_NOW}, True

@@ -12,7 +12,8 @@ from meta_harness.tasks.store import MAX_DRIVES
 
 
 # Situations whose send-back is none of the task's tries: nothing the task did failed.
-# A try after the outside system the task waited on came back is one of them (rules, retry_after_outside).
+# A try after the outside system the task waited on came back is one of them (rules, retry_after_outside). Nor
+# is any a restart retry: only a retry after the worker's own restart is (Drive.after_restart).
 UNCOUNTED_SITUATIONS = ("merge_due", "retry_after_outside")
 
 
@@ -33,6 +34,11 @@ class Drive(Remedy):
     def counted(self, task: dict) -> bool:
         return True
 
+    def after_restart(self, task: dict) -> bool:
+        """Whether this send-back is a retry after the worker's own restart: the only one the Task API counts
+        against the task's restart retries, whatever else leaves it uncounted."""
+        return False
+
     async def apply(self, ctx: Context) -> Outcome | None:
         from meta_harness.supervisor.loop import spent_so_far
 
@@ -48,6 +54,7 @@ class Drive(Remedy):
                 str(spent),
                 self.counted(task) and ctx.decision.situation not in UNCOUNTED_SITUATIONS,
                 self.complexity,
+                self.after_restart(task),
             )
         except TaskApiError as err:
             # Someone sent the task back first, such as an operator's retry sent as this pass ran: the Task API
@@ -87,7 +94,10 @@ class Retry(Drive):
 
     def counted(self, task: dict) -> bool:
         # A retry after the worker's own restart is not one of the task's tries.
-        return not rules.after_restart(task)
+        return not self.after_restart(task)
+
+    def after_restart(self, task: dict) -> bool:
+        return rules.after_restart(task)
 
     def enabled(self, policy: dict) -> bool:
         """Whether the task policy leaves the retry remedy on: `remedies.retry` set to 0 turns it off. rules.decide

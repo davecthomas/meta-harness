@@ -5,9 +5,10 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness import errors
 from meta_harness.config import kinds
 from meta_harness.config import store as config_store
-from meta_harness.planner import actions, store, yolo
+from meta_harness.planner import actions, plan_api, store, yolo
 from meta_harness.planner.service import create_app
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label, _no_title, migrated, registry  # noqa: F401
@@ -236,31 +237,44 @@ async def test_a_yolo_goal_stops_taking_steps_once_the_sysadmin_no_longer_offers
 
 
 class Refused:
-    """A press refused because an approval of the plan is already running."""
+    """A press refused as the approve route refuses one while an approval of the plan is already running: by its
+    class. The words are another's, since YOLO reads only the class."""
 
-    def __init__(self) -> None:
+    def __init__(self, refusal: Exception | None = None) -> None:
         self.calls = 0
         self.refuse = True
+        self.refusal = refusal or plan_api.ApprovalRunning("another approval holds this plan")
 
     async def __call__(self, goal_id: str, action: str, who: str) -> None:
-        from fastapi import HTTPException
-
         self.calls += 1
         if self.refuse:
-            raise HTTPException(
-                status_code=409, detail="this plan is being approved already: its tasks are being created now"
-            )
+            raise self.refusal
 
 
 @db_test
 async def test_a_step_refused_for_an_approval_already_running_is_taken_again_next_pass():
     """On 2026-11-29 a restart left an approval holding its plan, YOLO's press was refused, and YOLO never tried
-    again: the goal sat waiting on its owner while its page said YOLO would press."""
+    again: the goal sat waiting on its owner while its page said YOLO would press. YOLO then matched an HTTP
+    status and the refusal's words, which the route's own error carries neither of."""
     goal, press, events = _goal(), Refused(), Events()
     plan = {"version": 1}
 
     assert await yolo.step(goal, plan, _decision("approve_plan"), press, events) == ""
     assert not [e for e in events.events if e[0] == "plan_step_taken"]
+    assert yolo.failed(goal["id"], "approve_plan", 1) is None, "the step is not handed to the owner"
     press.refuse = False
     assert await yolo.step(goal, plan, _decision("approve_plan"), press, events) == "approve_plan"
     assert press.calls == 2
+
+
+@db_test
+async def test_another_refusal_with_the_same_words_is_the_owners():
+    """Only the class says an approval is running: another refusal is the owner's, whatever its words."""
+    goal, events = _goal(), Events()
+    press = Refused(errors.NotNow("this plan is being approved already: its tasks are being created now"))
+    plan = {"version": 1}
+
+    assert await yolo.step(goal, plan, _decision("approve_plan"), press, events) == ""
+    press.refuse = False
+    assert await yolo.step(goal, plan, _decision("approve_plan"), press, events) == "", "the step was used up"
+    assert press.calls == 1

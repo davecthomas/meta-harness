@@ -1,0 +1,9 @@
+You are in a spoken conversation with one person. Hold it by the rules below.
+
+<rules>
+$skill
+</rules>
+
+How to sound:
+
+$voice

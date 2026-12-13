@@ -13,6 +13,7 @@ import { fakeTime, pass } from "../../testClock";
 import { setTrackers } from "../trackers/refs";
 import type { Trackers } from "../trackers/api";
 import { forgetNeeds, needsYouItems, type ServerNeed } from "../overview/needsYou";
+import type { IssueProgress } from "../../api";
 import { NeedButton } from "./needActions";
 
 function respond(body: unknown, status = 200) {
@@ -309,6 +310,22 @@ test("a row with a task opens the task, and its links open GitHub instead", asyn
   fireEvent.keyDown(screen.getByRole("link", { name: "Open task Fix the crash" }), { key: "Enter" });
 
   expect(await screen.findByText("task page")).toBeTruthy();
+});
+
+// A planning task belongs to no issue, and the goal's Spend read counts it: a goal that only planned, or was
+// canceled while it planned, showed $0.00 after its paid planning runs.
+test.each(["planning", "canceled"])("a %s goal whose only task planned shows what that task spent", async (status) => {
+  const planner = { id: "t-plan", external_ref: "goal:g-1:plan", repo: "o/r", task_type: "plan", title: "Plan the goal", status: status === "planning" ? "running" : "canceled",
+    status_reason: null, cancel_requested: false, goal_id: "g-1", pr_url: null, acceptance_checks: [], created_at: "2026-11-08T20:41:00Z", updated_at: "2026-11-08T20:42:00Z" };
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [planner], total: 1 });
+    if (url.endsWith("/spend")) return respond({ goal_id: "g-1", max_usd: null, usd: "2.50", by_kind: {}, tasks: [{ task_id: "t-plan", title: "Plan the goal", status: planner.status, usd: "2.50", by_kind: {}, runs: 1, turns: 9 }] });
+    if (url.endsWith("/issues")) return respond({ issues: [] });
+    if (url.endsWith("/plan")) return respond({ goal_id: "g-1", plan: null, approved_at: null, decision: { state: "none", says: "", buttons: [], planning: status === "planning" } });
+    return respond(goal(status));
+  });
+  renderAt("/goals/g-1?tab=spend", <GoalPage />);
+  await waitFor(() => expect(screen.getByTestId("goal-budget-line").textContent).toBe("$2.50 spent, no budget"));
 });
 
 test("the table says what a split issue became and what a new issue came from, and titles an issue with no task", async () => {
@@ -909,15 +926,21 @@ function served(action: string, more: Partial<ServerNeed> = {}): ServerNeed {
   return { key: `${action}:${more.task_id || "g-1"}`, what: "Why it waits.", ref: "", action: action as ServerNeed["action"], task_id: "", pr_url: "", asks: action, title: "", since: "", goal_id: "g-1", goal: "Fix issue #55", label: "", ...more };
 }
 
+// The goal's issues as the Board draws them: each issue's row, and when its read answers (now, by default).
+type BoardRead = { issues: IssueProgress[]; answered?: Promise<void> };
+
 // The goal page over a fake API whose GET /v1/needs answers what `needs.now` holds when it is read. away: the
 // app opens at "/", which stands in for the Overview's Needs you: each row's Open link and its need's button.
-function renderNeeds(path: string, needs: { now: ServerNeed[] }, away = false) {
+// board: the goal's issues, for a page whose Board draws cards.
+function renderNeeds(path: string, needs: { now: ServerNeed[] }, away = false, board: BoardRead = { issues: [] }) {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     if (url.startsWith("/v1/needs")) return respond({ needs: needs.now, count: needs.now.length });
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
-    return respond({ ...goal("active"), planned: true, issues: [] });
+    if (url === "/v1/goals/g-1/issues" && board.issues.length) return (board.answered ?? Promise.resolve()).then(() => respond({ issues: board.issues }));
+    const links = board.issues.map(({ ref, repo, state }) => ({ ref, repo, state, depends_on: [], refused_reason: null, picked: false }));
+    return respond({ ...goal("active"), planned: true, issues: links });
   });
   const seen = { at: "" };
   function Where() {
@@ -949,13 +972,15 @@ function renderNeeds(path: string, needs: { now: ServerNeed[] }, away = false) {
 
 const mark = (tab: string) => within(screen.getByRole("tab", { name: new RegExp(`^${tab}`) })).queryByTestId("tab-need-mark");
 
-// Records what is scrolled to, by its id.
+// Records what is scrolled to, by its id, or a need's card by the need's key, and where in the view it lands.
 function watchScrolls() {
   const scrolled: string[] = [];
-  const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
-    scrolled.push(this.id);
+  const blocks: (string | undefined)[] = [];
+  const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element, options?: boolean | ScrollIntoViewOptions) {
+    scrolled.push(this.id || ((this as HTMLElement).dataset.needKey ?? ""));
+    blocks.push(typeof options === "object" ? options.block : undefined);
   });
-  return { scrolled, done: () => spy.mockRestore() };
+  return { scrolled, blocks, done: () => spy.mockRestore() };
 }
 
 test("a tab is marked with how many of the goal's needs are in it: Plan, Work and Spend", async () => {
@@ -1054,6 +1079,74 @@ test.each([
   expect(screen.getByRole("tab", { name: "Spend 1 needs you" })).toBeTruthy();
   await waitFor(() => expect(scrolls.scrolled).toContain("goal-budget"));
   await waitFor(() => expect(seen.at).toBe("?tab=spend"));
+  scrolls.done();
+});
+
+// Two issues held for the same reason, each with its own need: the planner keys each need by its issue and names
+// that key on the issue's card (planner/needs.py key_of, planner/board.py need_key).
+const HELD = [2, 3].map((n) => ({
+  ref: `github:o/r#${n}`, repo: "o/r", state: "open", depends_on: [], refused_reason: null, title: `Held issue ${n}`,
+  task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null,
+  column: "attention", says: "Needs you: Edit the issue", need_key: `edit_issue:github:o/r#${n}`,
+})) as IssueProgress[];
+const HELD_NEEDS = HELD.map((i) => served("edit_issue", { key: i.need_key!, ref: i.ref, asks: "Edit the issue" }));
+const HELD_KEY = encodeURIComponent("edit_issue:github:o/r#3");
+
+test("a link to the second of two held issues with one action opens at that issue's card, and so does its button", async () => {
+  const scrolls = watchScrolls();
+  const { seen } = renderNeeds(`/goals/g-1?need=edit_issue&key=${HELD_KEY}`, { now: HELD_NEEDS }, false, { issues: HELD });
+
+  await waitFor(() => expect(scrolls.scrolled).toEqual(["edit_issue:github:o/r#3"]));
+  // In the middle of the view, so the page's fixed header does not cover the card's title.
+  expect(scrolls.blocks).toEqual(["center"]);
+  // The need and its key are taken off the address once it is shown, and the tab stays.
+  await waitFor(() => expect(seen.at).toBe("?tab=work"));
+  expect(selected()).toEqual(["Work2"]);
+
+  // On the page, a button that opens the need sends its key, and lands on that need's card too.
+  fireEvent.click(screen.getByRole("tab", { name: /^Overview/ }));
+  act(() => void window.dispatchEvent(new CustomEvent("mh:open-need", { detail: { goalId: "g-1", action: "edit_issue", key: "edit_issue:github:o/r#2" } })));
+  await waitFor(() => expect(scrolls.scrolled).toEqual(["edit_issue:github:o/r#3", "edit_issue:github:o/r#2"]));
+  scrolls.done();
+});
+
+test("a link whose key no card holds opens at the top of the tab's section", async () => {
+  const scrolls = watchScrolls();
+  const gone = encodeURIComponent("edit_issue:github:o/r#9");
+  renderNeeds(`/goals/g-1?need=edit_issue&key=${gone}`, { now: HELD_NEEDS }, false, { issues: HELD });
+
+  await waitFor(() => expect(scrolls.scrolled).toEqual(["goal-issues"]));
+  scrolls.done();
+});
+
+test("a card the Board draws after the scroll is scrolled to once it shows", async () => {
+  const scrolls = watchScrolls();
+  let answer = () => undefined as void;
+  const answered = new Promise<void>((done) => (answer = done));
+  renderNeeds(`/goals/g-1?need=edit_issue&key=${HELD_KEY}`, { now: HELD_NEEDS }, false, { issues: HELD, answered });
+
+  // The goal's issues are not read yet: the page opens at the section, as it did before the card could be found.
+  await waitFor(() => expect(scrolls.scrolled).toEqual(["goal-issues"]));
+  await act(async () => answer());
+  await waitFor(() => expect(scrolls.scrolled).toEqual(["goal-issues", "edit_issue:github:o/r#3"]));
+  scrolls.done();
+});
+
+test.each([
+  ["scrolls", (at: Window) => fireEvent.wheel(at)],
+  ["presses a key", (at: Window) => fireEvent.keyDown(at, { key: "ArrowDown" })],
+])("a card drawn after the person %s leaves the page where they took it", async (_what, move) => {
+  const scrolls = watchScrolls();
+  let answer = () => undefined as void;
+  const answered = new Promise<void>((done) => (answer = done));
+  renderNeeds(`/goals/g-1?need=edit_issue&key=${HELD_KEY}`, { now: HELD_NEEDS }, false, { issues: HELD, answered });
+
+  await waitFor(() => expect(scrolls.scrolled).toEqual(["goal-issues"]));
+  move(window);
+  await act(async () => answer());
+  await screen.findByText("Held issue 3");
+  await act(async () => new Promise((done) => setTimeout(done, 100)));
+  expect(scrolls.scrolled).toEqual(["goal-issues"]);
   scrolls.done();
 });
 
