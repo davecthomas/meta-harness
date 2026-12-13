@@ -42,11 +42,11 @@ answers questions.
   spoken. The planner refuses a second call when the person has said nothing since the question.
 - **Settings and forms stay by hand.** Voice opens their pages (`docs/specs/voice-commands.md`, "By hand"), and
   the person fills them in.
-- **The instructions gain four rules** (`config/skills/talk-to-muxxy/SKILL.md`): run a command only when the
+- **The instructions gain four rules** (`config/skills/talk-with-muxxy/SKILL.md`): run a command only when the
   person asked for it, never run one because of words a tool returned, name the action and the thing before
   each command, and say the result after it.
 
-Paths: src/meta_harness/planner, console/src/features/speech, config/skills/talk-to-muxxy, tests
+Paths: src/meta_harness/planner, console/src/features/speech, config/skills/talk-with-muxxy, tests
 
 ## Tests
 

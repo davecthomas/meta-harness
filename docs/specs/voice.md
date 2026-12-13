@@ -1,4 +1,4 @@
-# Talk to Muxxy: the whole picture
+# Talk with Muxxy: the whole picture
 
 A person presses Talk and Muxxy says what needs them. They say what to do, and Muxxy says it is done. Five
 specs build it. Each row links to one, in the order to build them.
