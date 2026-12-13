@@ -182,3 +182,46 @@ def test_a_closed_goal_is_refused(world, status):
     assert answer.status_code == 409 and "reopen it first" in answer.json()["detail"]
     with db.connect(autocommit=True) as conn, pytest.raises(goal_changes.GoalClosed):
         goal_edits.what_happens(conn, store.get(conn, goal["id"]), Change([REPO]))
+
+
+def _pick_stub(monkeypatch, answer: dict) -> list[dict]:
+    seen: list[dict] = []
+
+    async def fake(goal: dict, *args, **kwargs) -> dict:
+        seen.append(goal)
+        return answer
+
+    monkeypatch.setattr(goal_edits.repo_pick, "pick", fake)
+    return seen
+
+
+def _rows(goal_id: str) -> dict:
+    with db.connect(autocommit=True) as conn:
+        return store.get(conn, goal_id)
+
+
+def test_pick_again_answers_for_the_statement_sent_and_saves_nothing(world, monkeypatch):
+    goal = _two_repos(world)
+    seen = _pick_stub(monkeypatch, {OTHER: "it holds the code"})
+    answer = world.post(f"/v1/goals/{goal['id']}/repos/pick", json={"statement": "new words"}, headers=OPERATOR)
+    assert answer.status_code == 200 and answer.json() == {"repos": {OTHER: "it holds the code"}}
+    assert [g["statement"] for g in seen] == ["new words"]
+    assert _rows(goal["id"]) == goal
+
+
+def test_pick_again_answers_an_empty_pick(world, monkeypatch):
+    goal = _two_repos(world)
+    _pick_stub(monkeypatch, {})
+    answer = world.post(f"/v1/goals/{goal['id']}/repos/pick", json={"statement": "x"}, headers=OPERATOR)
+    assert answer.status_code == 200 and answer.json() == {"repos": {}}
+    assert _rows(goal["id"]) == goal
+
+
+@pytest.mark.parametrize("status", ["met", "canceled"])
+def test_pick_again_refuses_a_closed_goal(world, monkeypatch, status):
+    goal = _two_repos(world)
+    _set(goal["id"], status=status)
+    seen = _pick_stub(monkeypatch, {})
+    answer = world.post(f"/v1/goals/{goal['id']}/repos/pick", json={"statement": "x"}, headers=OPERATOR)
+    assert answer.status_code == 409 and "reopen it first" in answer.json()["detail"]
+    assert seen == []
