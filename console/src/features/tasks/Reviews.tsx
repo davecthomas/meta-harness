@@ -7,6 +7,8 @@ import { api, type ReviewRound, type Task } from "../../api";
 import { Empty, when } from "../../components/ui";
 import { CandidateName, OutcomeBadge, VerdictBadge } from "./words";
 import { ActionButton } from "../../components/ActionButton";
+import { CommandButton } from "../../components/CommandButton";
+import { TASK } from "./taskCommands";
 import type { Run } from "../../action";
 
 function repoOf(prUrl: string | null): string | null {
@@ -68,7 +70,7 @@ export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] })
             <Text size="sm"><Said served={task.said} raw={task.status_reason} inline /></Text>
             <Text size="sm">Dismiss any wrong finding and say why. The fix run handles the rest; if none are left, the round counts as clean.</Text>
             <Group gap="sm">
-              <ActionButton size="xs" doing="Sending…" run={(run) => run(api.proceedReview(task.id, held))}>Send to fix now</ActionButton>
+              <CommandButton command={TASK.proceed_review} given={{ task: task.id, round: held }} size="xs" doing="Sending…" />
             </Group>
           </Stack>
         </Alert>

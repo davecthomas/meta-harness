@@ -3597,12 +3597,14 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
 - **Commands:** what the console can do is one list (`console/src/commands.ts`, `features/index.ts` `COMMANDS`). A
   feature declares its commands in a `commands.ts` beside its routes, and every navigation entry is a command that
   opens its page. A command has an id, a label, one sentence that says what it does, what it takes (a
-  goal, a task, an amount, words, a need, an issue or several, canceled goals or a next step), whether it changes
-  anything, the question its button asks first, and what it runs: a page to open, a described send, or something
-  the console does itself (`does`), such as turning a spoken conversation on. A shortcut is keys pressed one after
-  another (`g o`), or one key held with ⌘ or Ctrl (`mod+.`), which also runs while the person types in a field.
-  Its label stands alone, since the palette lists it with no page around it: "Pause the goal", "Fix the default branch". A
-  command may also have short words for its button, whose place says what it is about: "Pause", "Fix it"
+  goal, a task, an amount, words, a need, an issue or several, canceled goals, a next step, a count, an attempt, a
+  review's round or a System health problem), whether it changes anything, the question its button asks first, and
+  what it runs: a page to open, a described send, or something the console does itself (`does`), such as turning a
+  spoken conversation on. What a command may also be given (`may`) it reads when given and runs without, and the
+  service keeps what it holds: the spend limit a retry sends, a note for Plan again. A shortcut is keys pressed one
+  after another (`g o`), or one key held with ⌘ or Ctrl (`mod+.`), which also runs while the person types in a
+  field. Its label stands alone, since the palette lists it with no page around it: "Pause the goal", "Cancel the
+  task". A command may also have short words for its button, whose place says what it is about: "Pause", "Cancel task"
   (`buttonLabel`). The command
   palette (`components/CommandPalette.tsx`, ⌘K or Ctrl+K) and the keyboard shortcuts hold no list of their own.
   They offer the commands whose arguments the open page gives, an admin's to an admin only, and each item of the
@@ -3612,19 +3614,28 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   page and never Pause. A goal's other commands are offered on every page of the goal, and the service refuses one
   that does not apply now. A command that sends runs through `useAction`, after its question when its button asks
   first (`ConfirmDialog`).
-  Every send a goal's, a plan's or an issue's button runs is a command (`features/goals/goalCommands.ts`,
-  `planCommands.ts`, `issueCommands.ts`), so the palette offers them on the goal's pages. A send a command names
-  runs only through its command. A page draws the command with `CommandButton`
+  Every send a goal's, a plan's, an issue's, a task's or a System health problem's button runs is a command
+  (`features/goals/goalCommands.ts`, `planCommands.ts`, `issueCommands.ts`, `features/tasks/taskCommands.ts`,
+  `features/admin/healthCommands.ts`), so the palette offers them on the goal's and the task's pages. A task's
+  commands are offered on its page whatever its state, and the service refuses one that does not apply. A send a
+  command runs is sent only through its command. A page draws the command with `CommandButton`
   (`components/CommandButton.tsx`), which shows the command's button words and asks the command's question first. A
   dialog, a form or a menu keeps its own control and runs `described(command, given)` (`commands.ts`) in place of
-  a member of the api. A need's first button that runs a goal's command is that command, for the need's goal.
+  a member of the api: the Task Manager's moves do, since each says what it does in the task's state. A need's
+  first button that runs a goal's, a task's or a problem's command is that command, for what the need is about.
   Where one send does two things, each is a command: a cancel that closes the plan's issues or leaves them, an
-  approval that adds the new tasks to the tracker or keeps them in Muxxy. A command asks with the part of its
-  dialog that is always true, and the dialog on the page says the rest, such as how many tasks a cancel stops.
+  approval that adds the new tasks to the tracker or keeps them in Muxxy, a retry on the task's models or a
+  stronger one, an answer to a budget hold that raises the limit, checks the goal's budget again or ends the task,
+  and a message to a task's agent, by when it reads it or the attempt it picks. A command asks with the part of
+  its dialog that is always true, and the dialog on the page says the rest, such as how many tasks a cancel stops.
+  A form is a command that opens the page holding it and names the sends the form runs (`names`): the form runs
+  them itself, since a person fills it in. A navigation entry names its page's forms' sends, and a page with no
+  entry declares its own command: New goal, the plan, the goal's settings and its issues, a task's changes to
+  review and its workflow change to approve, Settings. A control in the header has no page of its own: the
+  Overview names the kill switch's and the inbox's sends, and Settings names the account menu's.
   `commands.test.ts` fails a navigation entry with no command, a command with no sentence, two commands with one
-  label, a command that asks with part of its question missing, a described send that no command names and that
-  is not on its list of sends still to name, and a page that calls a send a command names. Both of its lists only
-  shrink: the sends still to name, and the task and health sends that pages still call themselves.
+  label, a command that asks with part of its question missing, a described send that no command runs or names, a
+  command that names a form's sends and opens no page, and a page that calls a send a command runs.
   `needCommands.test.tsx` draws `NeedButton` for every action and fails when its first button and the need's
   command differ in label, page or send.
 - **Headings and titles:** every page draws one `h1`, with `PageHeader`, and its sections use `h2` and their parts

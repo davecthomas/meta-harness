@@ -1,5 +1,5 @@
 import type { ComponentType, ReactElement } from "react";
-import type { Command } from "../commands";
+import type { Command, SendName } from "../commands";
 
 // What a feature adds to the console: its routes, its entries in the navigation, and its commands.
 export interface Feature {
@@ -21,6 +21,8 @@ export interface Feature {
     badge?: ComponentType;
     // The keyboard shortcut that opens the page, each key apart: "g o". The page's command carries it.
     keys?: string;
+    // The sends the page's forms run, which the page's command names (commands.ts Command.names).
+    names?: readonly SendName[];
   }[];
   // What the feature lets a person do besides opening a navigation entry, which is a command already
   // (commands.ts): declared in the feature's commands.ts, beside its routes.
