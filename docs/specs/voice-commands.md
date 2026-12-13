@@ -71,31 +71,39 @@ same list.
 | What the command does | Runs |
 |---|---|
 | Merge | `mergeTask` |
-| Retry the task, Restart it | `retryTask`, `restartTask` |
+| Retry the task, Retry it with a stronger model, Start it over | `retryTask`, `restartTask` |
 | Rerun its checks | `restartChecks` |
-| Tell the task, with words | `messageTask` |
-| Ask the task, with words | `askTask` |
-| Raise the task's budget, to an amount, or end it | `decideBudget` |
-| Set how many attempts it gets | `setAttempts` |
+| Tell the task's agent, now or when it stops, with words | `messageTask` |
+| Stop its run after this turn, Pick one of its attempts | `messageTask` |
+| Ask Muxxy about the task, with words | `askTask` |
+| Raise the task's spend limit, to an amount, Check its budget again, End it | `decideBudget` |
+| Run it as several attempts | `setAttempts` |
 | Send its review's findings to be fixed now | `proceedReview` |
 | Clear the task | `clearTask` |
 | Cancel the task | `cancelTask` |
 
-**By hand.** Each of these is a command that opens the page. A person fills the form in.
+**A System health problem** (`features/admin/api.ts`), for an admin
+
+| What the command does | Runs |
+|---|---|
+| File an issue for it | `fileProblem` |
+| Start a goal that fixes it | `fixProblem` |
+
+**By hand.** Each of these is a command that opens the page. A person fills the form in. A send is named by the
+command that opens the page its form is on.
 
 | Page or form | The sends it runs |
 |---|---|
-| New goal | `createGoal`, `similarGoals`, `answerSimilar`, `goalTitle`, `newGoalNeeds`, `draftGoal`, `draftFromSpec`, `enrichGoal`, `acceptEnrichment` |
-| A goal's settings | `patchGoal`, `setPlanReview` |
-| Editing a plan | `savePlan`, `dismissPlanGap`, `dismissPlanFinding` |
+| New goal | `createGoal`, `similarGoals`, `answerSimilar`, `goalTitle`, `newGoalNeeds`, `draftGoal`, `draftFromSpec`, `enrichGoal`, `speechHeard` |
+| A goal's settings | `patchGoal`, `acceptEnrichment` |
+| Editing a plan | `savePlan`, `dismissPlanGap`, `dismissPlanFinding`, `setPlanReview` |
 | Splitting an issue, fixing its text, choosing issues that are not ready | `splitDrafts`, `splitIssue`, `fixDraft`, `fixAccept`, `chooseStatuses` |
 | Reviewing a task's changes | `claimReview`, `releaseReview`, `reviewVerdict`, `dismissFinding`, `commentOnLines` |
 | Approving a workflow change, which a person reads first | `approveWorkflowChange` |
-| Settings, model keys, the GitHub connection | `saveSettings`, `setModelKey`, `removeModelKey`, `githubConnect`, `githubFinish`, `githubChooseOwners`, `githubDisconnect` |
+| Settings, model keys, the GitHub connection, the account menu | `saveSettings`, `setModelKey`, `removeModelKey`, `githubConnect`, `githubFinish`, `githubChooseOwners`, `githubDisconnect`, `viewAs`, `signIn`, `signOut` |
 | Configuration | `saveConfig`, `rollbackConfig`, `readSkill` |
-| The sysadmin pages | Every send in `features/admin/api.ts`, and `markInformsRead`, `setKillSwitch`, `setKillSwitchMode`, `viewAs` |
-| The Overview's question box, a field's microphone | `overviewAsk`, `speechHeard` |
-| Signing in and out | `signIn`, `signOut` |
+| The sysadmin pages | Every other send in `features/admin/api.ts` |
+| The Overview: its question box, the kill switch, what Muxxy told you | `overviewAsk`, `setKillSwitch`, `setKillSwitchMode`, `markInformsRead` |
 
 **Needs you.** Each item in the needs list is a command, labeled by its button and its goal ("Approve the plan:
 Speed up the build"). It runs the item's first button, as `NeedButton` does. The palette reads the items
