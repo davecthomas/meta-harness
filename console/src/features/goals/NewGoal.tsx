@@ -1,4 +1,6 @@
 import { StepPanel } from "./steps/StepPanel";
+import { useGoalForm, type LabeledIssue } from "./steps/useGoalForm";
+import { offers, SOURCES, type Source } from "./steps/sources";
 import { speaking } from "../speech/SpeakButton";
 import { IssueLink, usePageTitle } from "../../components/ui";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -29,17 +31,14 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconDeviceFloppy,
-  IconEye,
-  IconFileDescription,
   IconListCheck,
   IconPencil,
   IconPlayerPlay,
-  IconWriting,
 } from "@tabler/icons-react";
 import { errorText } from "../../components/ReadFailed";
 import { IssuesPicker } from "./IssuesPicker";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
-import { api, type IssueSource, type LabelIssue, type Tracker, type UserSettings } from "../../api";
+import { api, type IssueSource, type Tracker, type UserSettings } from "../../api";
 import { GoalTrackerFields } from "../trackers/GoalTrackerFields";
 import { LabelField } from "./LabelField";
 import { NeedButton, type Need } from "./needActions";
@@ -50,11 +49,11 @@ import { FailingBases } from "../repos/RepoMarker";
 import { aiWriting } from "../../components/AiWriting";
 import { useSimilarGoals } from "./SimilarGoals";
 import { ImproveGoal } from "./ImproveGoal";
-import { SpecField, type GoalSpec } from "./SpecField";
-import { specName, useSpecDraft } from "./SpecDraft";
+import { SpecField } from "./SpecField";
+import { useSpecDraft } from "./SpecDraft";
 import { PARALLEL_HELP } from "./parallel";
 import { ConnectButton } from "../github/GitHubConnect";
-import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself, type Autonomy } from "./autonomy";
+import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself } from "./autonomy";
 import { sayEach } from "./sayEach";
 import { DescriptionIssues, useDescriptionKeys, type TakenKeys } from "./DescriptionKeys";
 import { keysInText, withoutKeys } from "./findIssues";
@@ -70,34 +69,10 @@ import { usdShort } from "../../money";
 // its answer with a pencil to change it. The title is never asked for: it is written from what the goal is, and
 // shown as the page's title, with a pencil.
 
-type LabeledIssue = LabelIssue & { repo: string };
 const SHOWN = 8;
 const SAVE_CANNOT_WAIT = "Save does not start the goal, so it cannot wait. Press Save and start to wait, or clear Start after.";
 // How long the chosen issues stand before the description is written from them.
 const DRAFT_PAUSE_MS = 400;
-
-// Where the goal's work comes from: issues that exist, a spec or an epic, or what the operator describes.
-export type Source = "issues" | "spec" | "describe" | "watch";
-const SOURCES: { value: Source; label: string; says: string; icon: typeof IconListCheck }[] = [
-  { value: "issues", label: "Issues that already exist", says: "Muxxy works on open issues as they are. Choose them by label, pick them by hand, or use the ones assigned to Muxxy.", icon: IconListCheck },
-  { value: "spec", label: "A spec or an epic", says: "A planner splits a document or an epic into tasks. Planning costs money. You approve the plan before any task runs.", icon: IconFileDescription },
-  { value: "describe", label: "I'll describe it", says: "A planner splits your description into tasks. Planning costs money. You approve the plan before any task runs.", icon: IconWriting },
-  { value: "watch", label: "Watch a label", says: "Muxxy takes in each open issue with a label, now and later, and plans and fixes it. You set a budget for each month.", icon: IconEye },
-];
-
-// The choices a start shows besides what the goal is made of. The form shows each one only where its start offers
-// it, and the goal sends it only then: what the person cannot see is never sent. The person's choice stays in the
-// form, so going back to a start that offers it shows it as they left it.
-// more: what More holds (plan review, priority, parallel tasks, allowed overage). A watching goal asks only for a
-// budget per month, and the server decides the rest.
-type Offered = "plan_only" | "start_after" | "more" | "epic";
-const OFFERS: Record<Source, readonly Offered[]> = {
-  issues: ["plan_only", "start_after", "more"],
-  spec: ["plan_only", "start_after", "more", "epic"],
-  describe: ["plan_only", "start_after", "more", "epic"],
-  watch: [],
-};
-const offers = (source: Source | null, choice: Offered): boolean => !!source && OFFERS[source].includes(choice);
 
 // What the goal's label brings in: its open issues in the goal's repos, by title. Issues another goal holds
 // are listed apart, since this goal will not get them.
@@ -149,31 +124,22 @@ export function NewGoal() {
   const registered = useData(api.goalRepos());
   const repos = useMemo(() => (registered.data ?? []).map((x) => x.name), [registered.data]);
   const reposRead = registered.data !== null;
-  const [chosen, setChosen] = useState<string[]>([]);
-  const [title, setTitle] = useState("");
-  // Whether the operator wrote the title: one they wrote is never written over.
-  const [titleOwn, setTitleOwn] = useState(false);
+  const listed = useData(api.trackers());
+  const trackers = useMemo<Tracker[]>(() => (listed.data?.trackers ?? []).filter((t) => t.configured), [listed.data]);
+  // Every value the form holds, and each step's answer line.
+  const form = useGoalForm(undefined, { source, trackers });
+  const { chosen, setChosen, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn, refs, setRefs, label, setLabel, tracker, setTracker, trackerSettings, setTrackerSettings, spec, setSpec, createEpic, setCreateEpic, planOnly, setPlanOnly, autonomy, setAutonomy, budget, setBudget, overage, setOverage, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter, startNames, setStartNames, labeled, setLabeled } = form;
+  const { asked, untracked, trackerTitle, plansOnly, viaLabel, takesAssigned, sourceAnswer, whereAnswer, madeAnswer, runsAnswer } = form;
   const [editingTitle, setEditingTitle] = useState(false);
-  const [statement, setStatement] = useState("");
-  // Whether the operator wrote or changed the description: a drafted one is written again as its issues change.
-  const [statementOwn, setStatementOwn] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   // Counts up to write the description again for the same issues.
   const [again, setAgain] = useState(0);
   // Improve with AI, whose busy the description field shows inside it while the model rewrites the description.
   const improver = useAction();
-  // Issues picked by ref: the goal holds these besides its label's, and needs no label when there are some.
-  const [refs, setRefs] = useState<string[]>([]);
   const [picking, setPicking] = useState(false);
-  const [label, setLabel] = useState("");
-  // The issue tracker the goal uses, one for all its issues: the default one until another is chosen.
-  const [tracker, setTracker] = useState("");
-  const listed = useData(api.trackers());
-  const trackers = useMemo<Tracker[]>(() => (listed.data?.trackers ?? []).filter((t) => t.configured), [listed.data]);
   // Until the trackers are read, what the goal's tracker asks of it is not known, so no issues are read for it.
   const trackersRead = listed.data !== null || listed.error !== null;
   // What the tracker asks of a goal besides its repos, such as the Jira project its issues are in.
-  const [trackerSettings, setTrackerSettings] = useState<Record<string, string>>({});
   useFirst(listed.data, (found) => {
     setTracker((now) => now || found.default);
     // A goal starts with what its tracker's setup says a new one does: Jira's default project.
@@ -188,7 +154,6 @@ export function NewGoal() {
     // An issue of the tracker left behind is no longer the specification.
     setSpec((now) => (now && "ref" in now ? null : now));
   }
-  const asked = trackers.find((t) => t.scheme === tracker)?.goal_settings ?? [];
   // The settings that say where the issues are.
   const places = asked.filter((s) => s.kind !== "switch" && s.name !== "assignee" && s.name !== "parent");
   // The assignee is picked from the project's or the repos' people: another place's list starts it again.
@@ -205,30 +170,17 @@ export function NewGoal() {
     if (moved) setRefs([]);
   }
   // No tracker: the goal has no issues to take in, so its tasks are planned and kept in Muxxy.
-  const builtIn = (scheme: string) => !!trackers.find((t) => t.scheme === scheme)?.built_in;
-  const untracked = builtIn(tracker);
   const realTrackers = trackers.filter((t) => !t.built_in);
   const missing = asked.filter((s) => s.required && !(trackerSettings[s.name] ?? "").trim());
-  const takesAssigned = asked.some((s) => s.name === "assigned" && s.kind === "switch") && trackerSettings.assigned === "yes";
   const issueSource = useMemo<IssueSource | undefined>(() => (tracker ? { tracker, settings: trackerSettings } : undefined), [tracker, trackerSettings]);
   const readable = trackersRead && missing.length === 0;
-  const trackerTitle = trackers.find((t) => t.scheme === tracker)?.title ?? "the tracker";
 
-  const [budget, setBudget] = useState<string | number>("");
-  const [overage, setOverage] = useState<string | number>(10);
-  const [parallel, setParallel] = useState<string | number>("");
   const systemParallel = useData(api.limits()).data?.max_parallel ?? null;
-  const [priority, setPriority] = useState<string | number>(0);
-  const [autonomy, setAutonomy] = useState<Autonomy>("standard");
   // Whether a second model reviews the goal's plan before it is approved. Starts from the last choice saved.
-  const [reviews, setReviews] = useState(false);
   const reviewTouched = useRef(false);
   // The operator's settings as read, to keep the autonomy chosen here as the next goal's start.
   const saved = useRef<UserSettings | null>(null);
-  const [spec, setSpec] = useState<GoalSpec | null>(null);
   // The goals this one waits for (Start after), by id and by name for what the page says of them.
-  const [startAfter, setStartAfter] = useState<string[]>([]);
-  const [startNames, setStartNames] = useState<Record<string, string>>({});
   // Only a start that shows Start after waits.
   const waits = offers(source, "start_after") && startAfter.length > 0;
   // The settings most goals leave as they are, folded away until asked for.
@@ -253,18 +205,8 @@ export function NewGoal() {
   useFirst(
     earlierAnswer,
     ({ earlier, issues }) => {
-      const name = earlier.title || earlier.statement.slice(0, 80);
       const merged = [...new Set(issues.filter((i) => i.pr_state === "merged" && i.pr_url).map((i) => i.pr_url as string))];
-      setChosen(earlier.repos);
-      if (earlier.tracker) setTracker(earlier.tracker);
-      if (earlier.tracker_settings) setTrackerSettings({ ...earlier.tracker_settings });
-      if (earlier.max_usd) setBudget(Number(earlier.max_usd));
-      if (earlier.budget_overage_percent !== undefined) setOverage(earlier.budget_overage_percent);
-      if (earlier.max_parallel != null) setParallel(earlier.max_parallel);
-      setPriority(earlier.priority ?? 0);
-      if (earlier.autonomy) setAutonomy(earlier.autonomy);
-      setStatement(`Follow on from ${name}${merged.length ? ` (${merged.join(", ")})` : ""}: `);
-      setStatementOwn(true);
+      form.followOn(earlier, merged);
     },
     follow,
   );
@@ -291,7 +233,6 @@ export function NewGoal() {
   });
 
   // The open issues the goal's label takes, in its repos, so the form shows what the goal will run.
-  const [labeled, setLabeled] = useState<LabeledIssue[] | null>(null);
   // Which issues are chosen: what the description is written from. Who they are assigned to is no part of it.
   const selection = JSON.stringify([label.trim(), label.trim() ? [] : refs, chosen, tracker, places.map((s) => trackerSettings[s.name] ?? "")]);
   // The choice that labeled was read for: while a label is typed or changed, labeled can be another label's.
@@ -321,18 +262,13 @@ export function NewGoal() {
     setLabeled(answered.found);
     setLabeledFor(answered.selection);
   }, [answered]);
-  const viaLabel = useMemo(() => (labeled ?? []).filter((i) => !i.held_by).map((i) => i.ref), [labeled]);
 
   // The issue the goal names as its parent, where its tracker has parents: its description can be the spec.
   const parentAsked = asked.some((s) => s.name === "parent");
   const parent = parentAsked ? (trackerSettings.parent ?? "").trim() : "";
   // A goal planned into new issues gets an epic for them, where its tracker has parents and it names none.
-  const [createEpic, setCreateEpic] = useState(true);
   // A goal that only plans: approving its plan creates the issues, and nothing is built until Build this plan.
-  const [planOnly, setPlanOnly] = useState(false);
   // What the goal is sent and the page says: only what this start shows.
-  const plansOnly = offers(source, "plan_only") && planOnly;
-  const reviewing = offers(source, "more") && reviews;
   const asksEpic = parentAsked && !parent && offers(source, "epic");
   useEffect(() => {
     if (parentAsked) setSpec((now) => (now && "ref" in now && now.ref !== parent ? null : now));
@@ -351,13 +287,11 @@ export function NewGoal() {
   });
 
   // Each panel's answer, and whether it is answered enough to go on.
-  const sourceAnswer = SOURCES.find((s) => s.value === source)?.label ?? "";
   // A goal planned from its description or from a specification file may leave the repos to Muxxy, which picks
   // them as it saves the goal. A goal over issues or a picked specification issue names them, and so does one
   // given a label: the label takes issues in the goal's repos (the planner's repos_may_be_left_out).
   const picksRepos = (source === "describe" || (source === "spec" && !(spec && "ref" in spec))) && !label.trim();
   const whereReady = (chosen.length > 0 || picksRepos || watching) && missing.length === 0 && ((source !== "issues" && !watching) || !untracked) && (source !== "spec" || !spec || !("ref" in spec) || !untracked);
-  const whereAnswer = `${chosen.length ? chosen.join(", ") : "Muxxy picks the repos"}${untracked ? " · no issue tracker" : ` · ${trackerTitle}`}${asked.filter((s) => s.required).map((s) => trackerSettings[s.name] ? ` ${trackerSettings[s.name]}` : "").join("")}`;
   const madeReady =
     watching
       ? Boolean(label.trim())
@@ -366,19 +300,10 @@ export function NewGoal() {
       : source === "spec"
         ? Boolean(spec)
         : Boolean(statement.trim());
-  const madeAnswer =
-    watching
-      ? `label ${label.trim()}`
-      : source === "issues"
-      ? [label.trim() && `label ${label.trim()}${labeled ? ` (${viaLabel.length} open)` : ""}`, refs.length && `${refs.length} picked`, takesAssigned && "assigned to Muxxy"].filter(Boolean).join(" · ")
-      : source === "spec"
-        ? spec ? specName(spec) : ""
-        : statement.trim().slice(0, 90);
   // Every goal is planned before its work starts. The main button names what pressing it sets going: at a level
   // that approves its own plan, the build too.
   const builds = approvesItself(autonomy) && !plansOnly;
   const startLabel = watching ? "Start watching" : builds ? "Save, plan, and build" : "Save and plan";
-  const runsAnswer = `${plansOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${usdShort(budget)}${watching ? " per month" : ""}`}`;
 
   // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
   // again when the choice changes. What the operator wrote is kept, even when they write it while a draft runs.

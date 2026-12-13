@@ -1,0 +1,103 @@
+// Created by the meta-harness in run t-0390fb18f7ff:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+import { act, renderHook } from "@testing-library/react";
+import { expect, test } from "vitest";
+import type { Goal } from "../../../api";
+import { useGoalForm } from "./useGoalForm";
+
+const GOAL = {
+  id: "g-1",
+  title: "Hourly billing export",
+  statement: "Export billing every hour.",
+  repos: ["o/a", "o/b"],
+  label: "billing",
+  tracker: "jira",
+  tracker_settings: { project: "BILL" },
+  modality: "feature",
+  status: "active",
+  auto_merge: false,
+  autonomy: "full",
+  adversarial_review: true,
+  create_epic: false,
+  plan_only: true,
+  source: ["billing"],
+  max_usd: "25.50",
+  budget_overage_percent: 15,
+  start_after: ["g-0"],
+  waits_for: [{ id: "g-0", title: "Earlier goal", status: "active" }],
+  max_parallel: 3,
+  priority: 2,
+  created_by: "me",
+  created_at: "2026-01-01T00:00:00Z",
+  started_at: null,
+  closed_at: null,
+} as Goal;
+
+test("fromGoal fills each value from a goal row", () => {
+  const { result } = renderHook(() => useGoalForm());
+  act(() => result.current.fromGoal(GOAL));
+  const f = result.current;
+  expect(f.source).toBe("issues");
+  expect(f.chosen).toEqual(["o/a", "o/b"]);
+  expect(f.tracker).toBe("jira");
+  expect(f.trackerSettings).toEqual({ project: "BILL" });
+  expect(f.label).toBe("billing");
+  expect(f.refs).toEqual([]);
+  expect(f.title).toBe("Hourly billing export");
+  expect(f.statement).toBe("Export billing every hour.");
+  expect(f.spec).toBeNull();
+  expect(f.createEpic).toBe(false);
+  expect(f.planOnly).toBe(true);
+  expect(f.autonomy).toBe("full");
+  expect(f.budget).toBe(25.5);
+  expect(f.overage).toBe(15);
+  expect(f.priority).toBe(2);
+  expect(f.parallel).toBe(3);
+  expect(f.reviews).toBe(true);
+  expect(f.startAfter).toEqual(["g-0"]);
+  expect(f.startNames).toEqual({ "g-0": "Earlier goal" });
+  expect(f.sourceAnswer).toBe("Issues that already exist");
+  expect(f.whereAnswer).toContain("o/a, o/b");
+  expect(f.madeAnswer).toBe("label billing");
+  expect(f.runsAnswer).toContain("Plan only");
+});
+
+test("fromGoal reads a spec goal and a watch", () => {
+  const { result } = renderHook(() => useGoalForm());
+  act(() => result.current.fromGoal({ ...GOAL, spec: { name: "plan.md", chars: 10 } }));
+  expect(result.current.source).toBe("spec");
+  expect(result.current.spec).toEqual({ name: "plan.md", text: "" });
+  expect(result.current.madeAnswer).toBe("plan.md");
+  act(() => result.current.fromGoal({ ...GOAL, watch: { repos: [], stopped_at: null, since: "", last: null } }));
+  expect(result.current.source).toBe("watch");
+});
+
+test("a form that starts from a goal holds its values", () => {
+  const { result } = renderHook(() => useGoalForm(GOAL));
+  expect(result.current.priority).toBe(2);
+  expect(result.current.chosen).toEqual(["o/a", "o/b"]);
+});
+
+test("a follow-on fills only the listed values, and the description starts with Follow on from", () => {
+  const { result } = renderHook(() => useGoalForm());
+  act(() => result.current.followOn(GOAL, ["https://github.com/o/a/pull/7"]));
+  const f = result.current;
+  expect(f.chosen).toEqual(["o/a", "o/b"]);
+  expect(f.tracker).toBe("jira");
+  expect(f.trackerSettings).toEqual({ project: "BILL" });
+  expect(f.budget).toBe(25.5);
+  expect(f.overage).toBe(15);
+  expect(f.parallel).toBe(3);
+  expect(f.priority).toBe(2);
+  expect(f.autonomy).toBe("full");
+  expect(f.statement).toBe("Follow on from Hourly billing export (https://github.com/o/a/pull/7): ");
+  // What it does not fill stays as it was.
+  expect(f.label).toBe("");
+  expect(f.title).toBe("");
+  expect(f.createEpic).toBe(true);
+  expect(f.planOnly).toBe(false);
+  expect(f.reviews).toBe(false);
+  expect(f.startAfter).toEqual([]);
+  expect(f.spec).toBeNull();
+  expect(f.source).toBeNull();
+});

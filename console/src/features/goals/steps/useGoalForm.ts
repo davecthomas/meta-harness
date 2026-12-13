@@ -1,0 +1,209 @@
+// Created by the meta-harness in run t-0390fb18f7ff:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+import { useMemo, useState } from "react";
+import { type Goal, type LabelIssue, type Tracker } from "../../../api";
+import { type Autonomy, AUTONOMY } from "../autonomy";
+import { type GoalSpec } from "../SpecField";
+import { specName } from "../SpecDraft";
+import { usdShort } from "../../../money";
+import { offers, SOURCES, type Source } from "./sources";
+
+export type LabeledIssue = LabelIssue & { repo: string };
+type Amount = string | number;
+
+// Every value the New goal form holds, as it starts.
+interface Values {
+  source: Source | null;
+  chosen: string[];
+  tracker: string;
+  trackerSettings: Record<string, string>;
+  label: string;
+  refs: string[];
+  title: string;
+  titleOwn: boolean;
+  statement: string;
+  statementOwn: boolean;
+  spec: GoalSpec | null;
+  createEpic: boolean;
+  planOnly: boolean;
+  autonomy: Autonomy;
+  budget: Amount;
+  overage: Amount;
+  priority: Amount;
+  parallel: Amount;
+  reviews: boolean;
+  startAfter: string[];
+  startNames: Record<string, string>;
+}
+
+const EMPTY: Values = {
+  source: null,
+  chosen: [],
+  tracker: "",
+  trackerSettings: {},
+  label: "",
+  refs: [],
+  title: "",
+  titleOwn: false,
+  statement: "",
+  statementOwn: false,
+  spec: null,
+  createEpic: true,
+  planOnly: false,
+  autonomy: "standard",
+  budget: "",
+  overage: 10,
+  priority: 0,
+  parallel: "",
+  reviews: false,
+  startAfter: [],
+  startNames: {},
+};
+
+// What a goal was created from, as the form's source. The goal row does not say outright: a watch, a spec and a
+// prompt each leave their mark, and anything else was made of issues.
+function sourceOf(goal: Goal): Source {
+  if (goal.watch) return "watch";
+  if (goal.spec) return "spec";
+  if (goal.source?.includes("prompt") || (!goal.source?.length && !goal.label)) return "describe";
+  return "issues";
+}
+
+// The form's values for a goal row. The row holds no picked issue refs, and a spec's name but not its text, so
+// refs start empty and the spec keeps its name.
+function valuesOf(goal: Goal): Values {
+  return {
+    source: sourceOf(goal),
+    chosen: [...goal.repos],
+    tracker: goal.tracker ?? "",
+    trackerSettings: { ...(goal.tracker_settings ?? {}) },
+    label: goal.label ?? "",
+    refs: [],
+    title: goal.title ?? "",
+    titleOwn: Boolean(goal.title),
+    statement: goal.statement,
+    statementOwn: Boolean(goal.statement.trim()),
+    spec: goal.spec ? { name: goal.spec.name, text: "" } : null,
+    createEpic: goal.create_epic ?? true,
+    planOnly: Boolean(goal.plan_only),
+    autonomy: goal.autonomy ?? "standard",
+    budget: goal.max_usd ? Number(goal.max_usd) : "",
+    overage: goal.budget_overage_percent ?? 10,
+    priority: goal.priority ?? 0,
+    parallel: goal.max_parallel ?? "",
+    reviews: Boolean(goal.adversarial_review),
+    startAfter: [...(goal.start_after ?? [])],
+    startNames: Object.fromEntries((goal.waits_for ?? []).map((w) => [w.id, w.title])),
+  };
+}
+
+// Every value the New goal form holds, with each step's answer line. `initial` is a goal the form starts from.
+// `options.source` makes the page own the source (New goal keeps it in the address); `options.trackers` are the
+// configured trackers, which the answer lines name.
+export function useGoalForm(initial?: Goal, options: { source?: Source | null; trackers?: Tracker[] } = {}) {
+  const start = useMemo(() => (initial ? valuesOf(initial) : EMPTY), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [heldSource, setSource] = useState<Source | null>(start.source);
+  const source = options.source !== undefined ? options.source : heldSource;
+  const [chosen, setChosen] = useState<string[]>(start.chosen);
+  const [tracker, setTracker] = useState(start.tracker);
+  const [trackerSettings, setTrackerSettings] = useState<Record<string, string>>(start.trackerSettings);
+  const [label, setLabel] = useState(start.label);
+  const [refs, setRefs] = useState<string[]>(start.refs);
+  const [title, setTitle] = useState(start.title);
+  // Whether the operator wrote the title: one they wrote is never written over.
+  const [titleOwn, setTitleOwn] = useState(start.titleOwn);
+  const [statement, setStatement] = useState(start.statement);
+  // Whether the operator wrote or changed the description: a drafted one is written again as its issues change.
+  const [statementOwn, setStatementOwn] = useState(start.statementOwn);
+  const [spec, setSpec] = useState<GoalSpec | null>(start.spec);
+  const [createEpic, setCreateEpic] = useState(start.createEpic);
+  const [planOnly, setPlanOnly] = useState(start.planOnly);
+  const [autonomy, setAutonomy] = useState<Autonomy>(start.autonomy);
+  const [budget, setBudget] = useState<Amount>(start.budget);
+  const [overage, setOverage] = useState<Amount>(start.overage);
+  const [priority, setPriority] = useState<Amount>(start.priority);
+  const [parallel, setParallel] = useState<Amount>(start.parallel);
+  const [reviews, setReviews] = useState(start.reviews);
+  const [startAfter, setStartAfter] = useState<string[]>(start.startAfter);
+  const [startNames, setStartNames] = useState<Record<string, string>>(start.startNames);
+  // The open issues the goal's label takes, in its repos.
+  const [labeled, setLabeled] = useState<LabeledIssue[] | null>(null);
+
+  const trackers = options.trackers ?? [];
+  const watching = source === "watch";
+  const current = trackers.find((t) => t.scheme === tracker);
+  // What the tracker asks of a goal besides its repos, such as the Jira project its issues are in.
+  const asked = current?.goal_settings ?? [];
+  // No tracker: the goal has no issues to take in, so its tasks are planned and kept in Muxxy.
+  const untracked = !!current?.built_in;
+  const trackerTitle = current?.title ?? "the tracker";
+  // What the goal is sent and the page says: only what this start shows.
+  const plansOnly = offers(source, "plan_only") && planOnly;
+  const reviewing = offers(source, "more") && reviews;
+  const viaLabel = useMemo(() => (labeled ?? []).filter((i) => !i.held_by).map((i) => i.ref), [labeled]);
+  const takesAssigned = asked.some((s) => s.name === "assigned" && s.kind === "switch") && trackerSettings.assigned === "yes";
+
+  const sourceAnswer = SOURCES.find((s) => s.value === source)?.label ?? "";
+  const whereAnswer = `${chosen.length ? chosen.join(", ") : "Muxxy picks the repos"}${untracked ? " · no issue tracker" : ` · ${trackerTitle}`}${asked.filter((s) => s.required).map((s) => (trackerSettings[s.name] ? ` ${trackerSettings[s.name]}` : "")).join("")}`;
+  const madeAnswer = watching
+    ? `label ${label.trim()}`
+    : source === "issues"
+      ? [label.trim() && `label ${label.trim()}${labeled ? ` (${viaLabel.length} open)` : ""}`, refs.length && `${refs.length} picked`, takesAssigned && "assigned to Muxxy"].filter(Boolean).join(" · ")
+      : source === "spec"
+        ? spec ? specName(spec) : ""
+        : statement.trim().slice(0, 90);
+  const runsAnswer = `${plansOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${usdShort(budget)}${watching ? " per month" : ""}`}`;
+
+  // Fills every value from a goal row.
+  function fromGoal(goal: Goal): void {
+    const v = valuesOf(goal);
+    setSource(v.source);
+    setChosen(v.chosen);
+    setTracker(v.tracker);
+    setTrackerSettings(v.trackerSettings);
+    setLabel(v.label);
+    setRefs(v.refs);
+    setTitle(v.title);
+    setTitleOwn(v.titleOwn);
+    setStatement(v.statement);
+    setStatementOwn(v.statementOwn);
+    setSpec(v.spec);
+    setCreateEpic(v.createEpic);
+    setPlanOnly(v.planOnly);
+    setAutonomy(v.autonomy);
+    setBudget(v.budget);
+    setOverage(v.overage);
+    setPriority(v.priority);
+    setParallel(v.parallel);
+    setReviews(v.reviews);
+    setStartAfter(v.startAfter);
+    setStartNames(v.startNames);
+  }
+
+  // The follow-on goal's fill-in from the goal it follows: its repos, tracker and settings, budget, allowed overage,
+  // parallel tasks, priority and autonomy. The description starts with its name and merged pull requests; the
+  // person writes the rest.
+  function followOn(earlier: Goal, merged: string[]): void {
+    const name = earlier.title || earlier.statement.slice(0, 80);
+    setChosen(earlier.repos);
+    if (earlier.tracker) setTracker(earlier.tracker);
+    if (earlier.tracker_settings) setTrackerSettings({ ...earlier.tracker_settings });
+    if (earlier.max_usd) setBudget(Number(earlier.max_usd));
+    if (earlier.budget_overage_percent !== undefined) setOverage(earlier.budget_overage_percent);
+    if (earlier.max_parallel != null) setParallel(earlier.max_parallel);
+    setPriority(earlier.priority ?? 0);
+    if (earlier.autonomy) setAutonomy(earlier.autonomy);
+    setStatement(`Follow on from ${name}${merged.length ? ` (${merged.join(", ")})` : ""}: `);
+    setStatementOwn(true);
+  }
+
+  return {
+    source, setSource, chosen, setChosen, tracker, setTracker, trackerSettings, setTrackerSettings, label, setLabel,
+    refs, setRefs, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn,
+    spec, setSpec, createEpic, setCreateEpic, planOnly, setPlanOnly, autonomy, setAutonomy, budget, setBudget,
+    overage, setOverage, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
+    startNames, setStartNames, labeled, setLabeled,
+    watching, asked, untracked, trackerTitle, plansOnly, reviewing, viaLabel, takesAssigned,
+    sourceAnswer, whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,
+  };
+}
