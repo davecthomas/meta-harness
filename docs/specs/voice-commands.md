@@ -19,7 +19,11 @@ same list.
   "Approve the plan" on a goal's page.
 - **A command for each page**, made from the navigation's entries (`Feature.nav`), under the entry's label. An
   admin's pages are offered to admins only.
-- **The commands below**, each running what its button runs today.
+- **Every action in the console is in the list.** A button that takes no form is a command that runs its send,
+  under its button's label. A form is a command that opens its page and names the sends the form runs.
+  `console/src/commands.test.ts` fails a described send (`api.ts`) that no command names.
+- **A command asks first when its button does** (`ConfirmButton`): Cancel the goal, Merge and Cancel the task
+  among them.
 
 **Open**
 
@@ -31,25 +35,67 @@ same list.
 | New goal | `/goals/new` |
 | Go back | The page before |
 
-**A goal and its plan**
+**A goal and its plan** (`features/goals/api.ts`)
 
-| Command | Asks first | Calls |
-|---|---|---|
-| Approve the plan | No | `POST /v1/goals/{id}/approve` |
-| Plan again | No | `POST /v1/goals/{id}/replan` |
-| Pause the goal, Resume the goal | No | `POST /v1/goals/{id}/pause`, `/resume` |
-| Raise the budget, by an amount | No | `POST /v1/goals/{id}/resume-budget` with `add_usd` |
-| Cancel the goal | Yes, saying what canceling does | `GET /v1/goals/{id}/cancel-effects`, `POST /v1/goals/{id}/cancel` |
+| What the command does | Runs |
+|---|---|
+| Approve the plan | `approvePlan` |
+| Plan again, with words or without | `replan` |
+| Review the plan, Fix its findings | `reviewPlan`, `fixFindings` |
+| Take Muxxy's fix to the plan, Dismiss it, Undo it | `acceptFix`, `dismissFix`, `undoFix` |
+| Pause the goal, Resume it, Mark it done, Reopen it, Read its issues now | `goalAction` |
+| Raise the budget, to an amount | `resumeBudget` |
+| Change the goal, with words | `changeGoal` |
+| Ask for an update | `askForGoalUpdate` |
+| Watch the goal's label, Stop watching | `setWatch` |
+| Get a stuck goal moving | `unstick` |
+| Fix the default branch, Rerun its checks | `fixBase`, `rerunBase` |
+| Start a goal from a next step | `startNextStep` |
+| Act as me on the goal | `goalActAsMe` (`features/github/api.ts`) |
+| Close the issues the goal left open | `closeLeftOpen` |
+| Cancel the goal, saying what canceling does | `GET /v1/goals/{id}/cancel-effects`, `cancelGoal` |
+| Restore canceled goals, Delete them | `restoreGoals`, `deleteCanceledGoals` |
 
-**A task**
+**An issue in a goal** (`features/goals/api.ts`)
 
-| Command | Asks first | Calls |
-|---|---|---|
-| Merge | Yes | `POST /v1/tasks/{id}/merge` |
-| Retry the task | No | `POST /v1/tasks/{id}/restart` |
-| Cancel the task | Yes | `POST /v1/tasks/{id}/cancel` |
-| Tell the task, with words | No | `POST /v1/tasks/{id}/messages` |
-| Approve the workflow change | No | `POST /v1/tasks/{id}/workflow-change/approve` |
+| What the command does | Runs |
+|---|---|
+| Run it anyway | `runAnyway` |
+| Run a set-aside issue again | `retrySetAside` |
+| Undo its split | `undoSplit` |
+| Remove it from the goal, Close it once removed | `removeIssue`, `closeRemovedIssue` |
+| Add issues to the goal, by key | `addIssues` |
+
+**A task** (`features/tasks/api.ts`)
+
+| What the command does | Runs |
+|---|---|
+| Merge | `mergeTask` |
+| Retry the task, Restart it | `retryTask`, `restartTask` |
+| Rerun its checks | `restartChecks` |
+| Tell the task, with words | `messageTask` |
+| Ask the task, with words | `askTask` |
+| Raise the task's budget, to an amount, or end it | `decideBudget` |
+| Set how many attempts it gets | `setAttempts` |
+| Send its review's findings to be fixed now | `proceedReview` |
+| Clear the task | `clearTask` |
+| Cancel the task | `cancelTask` |
+
+**By hand.** Each of these is a command that opens the page. A person fills the form in.
+
+| Page or form | The sends it runs |
+|---|---|
+| New goal | `createGoal`, `similarGoals`, `answerSimilar`, `goalTitle`, `newGoalNeeds`, `draftGoal`, `draftFromSpec`, `enrichGoal`, `acceptEnrichment` |
+| A goal's settings | `patchGoal`, `setPlanReview` |
+| Editing a plan | `savePlan`, `dismissPlanGap`, `dismissPlanFinding` |
+| Splitting an issue, fixing its text, choosing issues that are not ready | `splitDrafts`, `splitIssue`, `fixDraft`, `fixAccept`, `chooseStatuses` |
+| Reviewing a task's changes | `claimReview`, `releaseReview`, `reviewVerdict`, `dismissFinding`, `commentOnLines` |
+| Approving a workflow change, which a person reads first | `approveWorkflowChange` |
+| Settings, model keys, the GitHub connection | `saveSettings`, `setModelKey`, `removeModelKey`, `githubConnect`, `githubFinish`, `githubChooseOwners`, `githubDisconnect` |
+| Configuration | `saveConfig`, `rollbackConfig`, `readSkill` |
+| The sysadmin pages | Every send in `features/admin/api.ts`, and `markInformsRead`, `setKillSwitch`, `setKillSwitchMode`, `viewAs` |
+| The Overview's question box, a field's microphone | `overviewAsk`, `speechHeard` |
+| Signing in and out | `signIn`, `signOut` |
 
 **Needs you.** Each item in the needs list is a command, labeled by its button and its goal ("Approve the plan:
 Speed up the build"). It runs the item's first button, as `NeedButton` does. The palette reads the items
@@ -59,8 +105,8 @@ Paths: console/src/features, console/src/components/CommandPalette.tsx
 
 ## Tests
 
-- The registry test fails a navigation entry with no command, a command with no sentence, and two commands
-  with one label.
+- The registry test fails a navigation entry with no command, a command with no sentence, two commands with
+  one label, and a described send that no command names.
 - The palette lists a goal's commands on that goal's page and runs one through `useAction`.
 - An admin's commands are offered to an admin and to nobody else.
 - Each item in the needs list shows in the palette under its button's label.
