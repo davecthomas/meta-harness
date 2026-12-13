@@ -11,6 +11,7 @@ import { IconPlayerPlay, IconPlus, IconScissors, IconTrash } from "@tabler/icons
 import { Link } from "react-router-dom";
 import { api, issueUrl, refLabel, type Goal, type HeldButton, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
 import { RemoveIssue } from "./RemoveIssue";
+import { needLink } from "./needLink";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
 import { errorText } from "../../components/ReadFailed";
@@ -218,6 +219,9 @@ export function SplitWindows(props: { issues: IssueProgress[]; children: ReactNo
   );
 }
 
+// The need whose tab holds the goal's Repos field (tabs/index.ts): a link to it opens the Settings tab there.
+const GOAL_REPOS_NEED = "no_repo_found";
+
 // The buttons the planner serves for an issue's card (held_buttons, from actions.held_view): the ones that lift its
 // hold, or Split for a failed task too large for one run. Every page that draws or counts them reads them here, with
 // or without a task or a hold. None for an issue already split: its parts run in its place, and a task of its own
@@ -227,7 +231,7 @@ export function heldButtons(issue: IssueProgress, readOnly = false): HeldButton[
 }
 
 // What an issue's card offers: only the buttons the planner serves for it (heldButtons). For a hold, they lift it:
-// split it or run it as one for its size, open it to edit or read, remove a copy, plan again. A hold no person's
+// split it or run it as one for its size, open it to edit or read, remove a copy, plan again, change the goal's repos. A hold no person's
 // answer lifts, such as one for the GitHub permission, offers none. A failed task too large for one run offers Split.
 // While Muxxy splits the issue itself, it offers neither Split nor Run anyway and says so; if that split is late, the
 // buttons come back with why. The planner decides both (muxxy_split): the card only draws them. A Split window
@@ -291,6 +295,12 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
           {allowed.has("step_done") && (
             <Button size="compact-xs" variant="default" loading={running} onClick={() => void stepDone()}>
               Done
+            </Button>
+          )}
+          {allowed.has("goal_repos") && (
+            // The goal's Repos field, on its Settings tab: a change there places the issue and plans the goal again.
+            <Button size="compact-xs" variant="filled" color="teal" component={Link} to={needLink(props.goalId, GOAL_REPOS_NEED)}>
+              Change the goal's repos
             </Button>
           )}
           {allowed.has("open_issue") && url && (

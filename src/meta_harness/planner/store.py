@@ -10,7 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import owners
+from meta_harness import goal_repos, owners
 from meta_harness.config import store as config_store
 from meta_harness.planner import budget
 from meta_harness import errors
@@ -92,7 +92,9 @@ LINK_COLUMNS = (
     # Why the planner chose the issue's repo (the label watch, label_watch.py).
     "repo_reason, "
     # The closing comment the issue's tracker took before it refused the close (closing.py).
-    "closing_said"
+    "closing_said, "
+    # The repos a plan found the issue's code is not in (issue_repo.py).
+    "not_in_repos"
 )
 
 
@@ -370,7 +372,9 @@ def update(
     in: a label goes to None, or a labelless goal's repos change, only when it holds one in its repos.
     Issues it made tasks for stay with it when its label or repos change; the next sweep lists by the new
     ones. An issue it holds with no task yet in a repo it no longer names is let go, so it never becomes a
-    task there: its ref is added to dropped, when given.
+    task there: its ref is added to dropped, when given. An issue held for its repo (NO_REPO) stays: the repo
+    on its link is a stand-in, never where its work is, so it moves to the goal's first repo now, where the
+    sweep finds it, and stays held (issue_repo.py places it).
 
     A goal's first move to active sets started_at, and the changes then hold started_at too, so the caller
     can tell a goal's first start, which sweeps at once, from a resume.
@@ -440,19 +444,25 @@ def update(
         if ("label" in changed or "repos" in changed) and fields.get("label", row["label"]) is None:
             cur.execute(
                 "SELECT 1 FROM planner.issue_link WHERE goal_id = %s AND picked "
-                "AND (task_id IS NOT NULL OR lower(repo) = ANY(%s)) LIMIT 1",
-                (goal_id, repos_now),
+                "AND (task_id IS NOT NULL OR lower(repo) = ANY(%s) OR held_kind = %s) LIMIT 1",
+                (goal_id, repos_now, NO_REPO),
             )
             if cur.fetchone() is None:
                 raise GoalError("a goal with no picked issues needs a label: pick its issues first")
         if "repos" in changed:
             cur.execute(
                 "DELETE FROM planner.issue_link WHERE goal_id = %s AND task_id IS NULL "
-                "AND NOT lower(repo) = ANY(%s) RETURNING ref",
-                (goal_id, repos_now),
+                "AND NOT lower(repo) = ANY(%s) AND held_kind IS DISTINCT FROM %s RETURNING ref",
+                (goal_id, repos_now, NO_REPO),
             )
             if dropped is not None:
                 dropped.extend(r["ref"] for r in cur.fetchall())
+            if fields["repos"]:
+                cur.execute(
+                    "UPDATE planner.issue_link SET repo = %s WHERE goal_id = %s AND task_id IS NULL "
+                    "AND NOT lower(repo) = ANY(%s) AND held_kind = %s",
+                    (goal_repos.item_repo(fields["repos"]), goal_id, repos_now, NO_REPO),
+                )
         sets = [f"{k} = %s" for k in changed] + ["updated_at = now()"]
         values = [_stored(k, fields[k]) for k in changed]
         if "status" in changed and fields["status"] == "active" and row["started_at"] is None:
@@ -825,6 +835,32 @@ def place_link(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, reas
             (repo, reason, ref, goal_id, NO_REPO),
         )
         return done.rowcount > 0
+
+
+def hold_for_repo(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, reason: str, not_in: list[str]) -> bool:
+    """Hold an issue for its repo (NO_REPO) because a plan found its code is in none of the goal's repos
+    (issue_repo.py). It is the goal's from now on, as an issue a plan leaves for a person is (plan_for_person):
+    one a label has not swept in yet gets its link here, with `repo` as a stand-in. not_in: the repos the plan
+    read, added to the ones an earlier plan ruled out, so the issue is placed in none of them again. No plan
+    covers it from here on, an earlier one that kept it included (planned_at is cleared, plan_covers), so it
+    runs only once a plan made after it has a repo keeps it. Returns False,
+    changing nothing, for an issue whose task is under way, one that closed and one that was split.
+
+    Raises:
+        GoalError: Another open goal holds the issue.
+    """
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        if _plan_row(cur, goal_id, ref, repo) is None:
+            return False
+        cur.execute(
+            "UPDATE planner.issue_link SET held_reason = %s, held_kind = %s, held_system = NULL, held_fix_at = NULL, "
+            "planned_at = NULL, run_anyway = false, dropped = false, last_seen_at = now(), "
+            "not_in_repos = ARRAY(SELECT DISTINCT "
+            "lower(name) FROM unnest(coalesce(not_in_repos, '{}') || %s::text[]) AS name ORDER BY 1) "
+            "WHERE ref = %s AND goal_id = %s AND state = 'open' AND split_into IS NULL",
+            (reason, NO_REPO, list(not_in), ref, goal_id),
+        )
+        return cur.rowcount > 0
 
 
 def repos_of_earlier(conn: psycopg.Connection, prefix: str, titles: int = 3) -> list[dict]:

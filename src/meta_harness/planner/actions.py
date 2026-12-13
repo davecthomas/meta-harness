@@ -19,7 +19,19 @@ from datetime import UTC, datetime, timedelta
 from meta_harness import fallback, github_user, outside, shown
 from meta_harness import said as plain_words
 from meta_harness.health import destination
-from meta_harness.planner import aside, goal_moves, intake, person_steps, plan_pass, plans, ready, splits, watch, yolo
+from meta_harness.planner import (
+    aside,
+    goal_moves,
+    intake,
+    issue_repo,
+    person_steps,
+    plan_pass,
+    plans,
+    ready,
+    splits,
+    watch,
+    yolo,
+)
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.tasks import spend
@@ -47,6 +59,7 @@ STATE_ACTIONS = (
     "remove_or_run",
     "plan_or_run",
     "do_step",
+    "choose_repo",
 )
 # What lifts each kind of hold (failures.HOLDS): the action a need about an issue it holds offers. Empty for a hold
 # no person's answer lifts, which asks nothing: one that waits on a system outside Muxxy, and one whose parts do
@@ -62,7 +75,8 @@ LIFTS = {
     # Read the issue, then Run as written.
     "reread": "read_then_run",
     "outsider": "read_then_run",
-    # Edit the issue to name its repo.
+    # Edit the issue to name its repo. One a plan found in another repo asks for the goal's repos instead
+    # (lifted_by), since only that hold is lifted by a change of them.
     "no_repo": "edit_issue",
     "copy": "remove_or_run",
     # Add to plan, or plan again.
@@ -88,6 +102,8 @@ LIFT_BUTTONS = {
     "plan_or_run": ("replan",),
     # The place the step is done in first, when the plan named one: one click does it (person_steps.py).
     "do_step": ("open_fix", "step_done", "open_issue"),
+    # The goal's Repos field first: a change there places the issue and plans the goal again (issue_repo.py).
+    "choose_repo": ("goal_repos", "remove_issue", "open_issue"),
     "grant_github": (),
     "open_issue": ("open_issue",),
     "": (),
@@ -102,11 +118,14 @@ LIFTED_WHEN_ASKING_NOBODY = ("gaps",)
 
 
 def lifted_by(link: dict) -> str:
-    """What lifts the issue's hold (LIFTS): empty when nothing holds it, or when no person's answer lifts it."""
+    """What lifts the issue's hold (LIFTS): empty when nothing holds it, or when no person's answer lifts it. An
+    issue a plan found in another repo is lifted by a change of the goal's repos (issue_repo.ruled_out)."""
     if not link.get("held_reason"):
         return ""
     if splits.was_split(link):
         return ""
+    if issue_repo.ruled_out(link):
+        return "choose_repo"
     kind = failures.hold_of(link)
     return LIFTS[kind] if kind in LIFTS else UNKNOWN_LIFT
 
@@ -1506,6 +1525,7 @@ ASKS = {
     "remove_or_run": "Remove the copy or run it",
     "plan_or_run": "Plan the goal again to take it in",
     "do_step": "Do a step only a person can do",
+    "choose_repo": "Choose the issue's repo",
     "raise_budget": "Raise the budget",
     WATCH_BUDGET: "Raise the budget or stop watching",
     "review": "Review the changes",
@@ -1604,6 +1624,9 @@ _HELD = (
     ("the goal is strict", "it's missing parts this goal asks every issue to have"),
     ("opened by", "someone without write access opened it, so read it before it runs"),
     ("it names none of the goal's repos", "it doesn't say which of the goal's repos it's for"),
+    (issue_repo.FOUND, "its code isn't in any of the goal's repos"),
+    ("it names the repo", "it names a repo Muxxy can't use for it"),
+    ("it names no repo", "Muxxy found no repo for it"),
     ("it is the same work as", "it's a copy of work this goal already has"),
     ("it joined the goal after", "it joined after the plan was approved, so the plan doesn't cover it"),
     ("the issue has no ## acceptance checks", "it doesn't say how to check it's done"),
@@ -1714,7 +1737,10 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         step = str((link or {}).get("held_reason") or "").removeprefix(person_steps.PREFIX).strip()
         return f"{name} needs a step only a person can take{': ' + step if step else '.'}"
     held_open = action == UNKNOWN_LIFT and not (link or {}).get("refused_reason") and (link or {}).get("held_reason")
-    if action in ("split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run") or held_open:
+    if (
+        action in ("split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "choose_repo")
+        or held_open
+    ):
         why = _held_said((link or {}).get("held_reason"))
         return f"{name} has not started{': ' + why if why else ''}."
     waiting = (task or {}).get("waiting_on")
@@ -1768,6 +1794,7 @@ _ANSWERS = {
         "remove_or_run",
         "plan_or_run",
         "do_step",
+        "choose_repo",
         "open_issue",
     ),  # fmt: skip
 }

@@ -111,6 +111,7 @@ from meta_harness.planner import (
     epics,
     goal_moves,
     intake,
+    issue_repo,
     later_work,
     repos,
     sizing,
@@ -468,9 +469,7 @@ async def _take_in_added(
 ):
     """Take in the issues an operator added to the goal by ref, or its label watch did, which its label did not
     list. One in a repo the goal no longer names makes no task there. One whose tracker cannot tell its repo
-    works in the repo the planner picked for it (label_watch.py), which its link holds with the reason: the
-    watch placed it, and holding it again for its repo would ask the goal's owner what Muxxy already decided.
-    One that has closed is left to `_record_closed`, which records the close, so a reopen later finds it closed
+    works in the repo Muxxy gave it, as any issue does (_take_in_one). One that has closed is left to `_record_closed`, which records the close, so a reopen later finds it closed
     (store.reopen_link)."""
     names = {name.lower() for name in goal["repos"]}
     for link in await asyncio.to_thread(_links, goal["id"]):
@@ -484,8 +483,6 @@ async def _take_in_added(
         except (TrackerError, ValueError) as err:
             result.errors.append(f"{link['ref']}: {err}")
             continue
-        if not issue.repo and link.get("repo_reason"):
-            issue = replace(issue, repo=link["repo"])
         if issue.state == "open":
             seen.add(issue.ref)
             await _take_in(goal, issue, tracker, tasks, events, result, sizer)
@@ -557,6 +554,11 @@ async def _take_in_one(
         # The plan left it for a person: it stays held with their step until they close it.
         result.held.append(issue.ref)
         return
+    # An issue whose tracker cannot tell its repo works in the repo Muxxy gave it, which its link holds with the
+    # reason: the label watch placed it (label_watch.py), or a change of the goal's repos did (issue_repo.py).
+    # Holding it again for its repo would ask the goal's owner what Muxxy already decided.
+    if not issue.repo and (given := issue_repo.given(existing, goal["repos"])):
+        issue = replace(issue, repo=given)
     # An outsider's issue an operator let run is run as they read it. Its author can edit it afterwards: then
     # it waits to be read again, and no task is made, made over or split from the new text.
     if existing and not await still_as_read(issue, existing):
@@ -594,6 +596,9 @@ async def _take_in_one(
         # owner can push to (label_watch._place). That reason stays: the sweep's, written over it each turn,
         # would change what the goal's page and the tracker say back and forth.
         kept = watch.watching(goal) and (existing or {}).get("held_kind") == store.NO_REPO
+        # So does a plan's finding that its code is in none of the goal's repos (issue_repo.hold): naming one of
+        # them in the issue, which the sweep's reason asks for, would not be true.
+        kept = kept or issue_repo.elsewhere(existing, goal["repos"])
         if not existing:
             await asyncio.to_thread(
                 _save,

@@ -19,7 +19,7 @@ from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.trackers import github, jira, own
 import re
 
-from meta_harness.trackers.base import MARK_LABEL, Supported
+from meta_harness.trackers.base import MARK_LABEL, Supported, scheme_of
 
 # Every tracker the meta-harness supports. To add one: write its adapter module, with a SPEC, and list it here.
 SUPPORTED: dict[str, Supported] = {module.SPEC.scheme: module.SPEC for module in (github, jira)}
@@ -31,6 +31,13 @@ OWN = own.SPEC
 def spec(scheme: str) -> Supported | None:
     """A tracker's description by its scheme: a supported one's, or the meta-harness's own."""
     return OWN if scheme == OWN.scheme else SUPPORTED.get(scheme)
+
+
+def repo_from_goal(ref: str) -> bool:
+    """Whether the issue's repo comes from its goal: its tracker keeps issues in projects, not repos
+    (Supported.repo_from_goal). False for a ref no supported tracker names."""
+    found = spec(scheme_of(ref))
+    return bool(found and found.repo_from_goal)
 
 
 def seed() -> dict[str, Any]:

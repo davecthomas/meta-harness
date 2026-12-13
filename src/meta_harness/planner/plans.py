@@ -5,8 +5,9 @@ A planning task reads the goal and the issues it already has, and records a plan
 - drafts: the new tasks the planner wrote (create_issue). They exist only in the plan until it is approved.
 - items: the planner's decision on each issue the goal already had (plan_issue): keep it, split it into
   drafts that replace it, or leave it out, with the reason, and what it waits on. An issue left out for a
-  reason code acts on also has that reason's kind (a person's step, work already done, or the same work as
-  another issue). The kind is read once from the reason's fixed opening, so the writing pass may reword the rest.
+  reason code acts on also has that reason's kind (a person's step, work already done, the same work as
+  another issue, or work in a repo the goal lacks). The kind is read once from the reason's fixed opening, so
+  the writing pass may reword the rest.
 - summary and gaps: how the plan reaches the goal, and what it does not cover (plan_summary).
 - later: the work it leaves for a plan made once its tasks have ended, one line each (later_work.py).
 - issues: the issues it was made over, as they were then, so the plan reads the same later.
@@ -25,6 +26,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness.planner import person_steps, split_rule
+from meta_harness.trackers import registry as tracker_registry
 from meta_harness.issue_text import checks_as_written, is_command, issue_paths
 
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -48,10 +50,16 @@ KEEP, SPLIT, LEAVE_OUT = "keep", "split", "leave_out"
 DECISIONS = (KEEP, SPLIT, LEAVE_OUT)
 # The kinds of reason code acts on, each with the opening the planning prompt tells the model to start it with
 # (config/prompts/plan-goal.txt): a step only a person can take (person_steps.py), work the repository already
-# has, and the same work as another of the goal's issues. An item keeps its kind in a field of its own and the
-# rest of the reason as its words, so the writing pass can reword them and nothing that reads the kind breaks.
-PERSON_STEP, ALREADY_DONE, SAME_WORK = "person", "already_done", "same_work"
-OPENINGS = {PERSON_STEP: person_steps.PREFIX, ALREADY_DONE: "Already done:", SAME_WORK: "Same work as"}
+# has, the same work as another of the goal's issues, and work whose code is in a repo the goal does not have
+# (issue_repo.py). An item keeps its kind in a field of its own and the rest of the reason as its words, so the
+# writing pass can reword them and nothing that reads the kind breaks.
+PERSON_STEP, ALREADY_DONE, SAME_WORK, OTHER_REPO = "person", "already_done", "same_work", "other_repo"
+OPENINGS = {
+    PERSON_STEP: person_steps.PREFIX,
+    ALREADY_DONE: "Already done:",
+    SAME_WORK: "Same work as",
+    OTHER_REPO: "In another repo:",
+}
 
 
 # The sizes a plan's task may have been given (sizing.py); any other value is dropped.
@@ -101,6 +109,15 @@ def kind_of(item: dict[str, Any]) -> str:
 def left_for_person(item: dict[str, Any]) -> bool:
     """Whether the plan leaves the issue out because only a person can take its step (person_steps.py)."""
     return item.get("decision") == LEAVE_OUT and kind_of(item) == PERSON_STEP
+
+
+def left_for_repo(item: dict[str, Any]) -> bool:
+    """Whether the plan leaves the issue out because its code is in a repo the goal does not have, and the issue
+    waits for that repo: it stays the goal's, held for its repo (issue_repo.py). Only an issue whose repo comes
+    from its goal can wait so (trackers/registry.py, repo_from_goal). A GitHub issue is in a repo, where its
+    work is done, so one whose code is elsewhere is left out as any other issue is, with the reason."""
+    elsewhere = item.get("decision") == LEAVE_OUT and kind_of(item) == OTHER_REPO
+    return elsewhere and tracker_registry.repo_from_goal(item["ref"])
 
 
 def clean_item(item: dict[str, Any]) -> dict[str, Any]:
@@ -409,7 +426,7 @@ def _draft_name(draft: dict[str, Any]) -> str:
     return f'"{draft["title"]}"' if draft.get("title") else "a new task with no title"
 
 
-def _listed(names: list[str]) -> str:
+def listed(names: list[str]) -> str:
     """Names as a person lists them: a, b and c."""
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
@@ -429,8 +446,9 @@ def problems(
     items, issues = items or [], issues or []
     refs = {issue["ref"] for issue in issues}
     kept = [item for item in items if item["decision"] == KEEP and item["ref"] in refs]
-    for_person = [i for i in items if i["ref"] in refs and left_for_person(i)]
-    if not drafts and not kept and not for_person and not (intake and issues) and not may_be_empty:
+    # An issue left for a person, or for its repo, stays the goal's and asks its owner: the plan does that much.
+    stays = [i for i in items if i["ref"] in refs and (left_for_person(i) or left_for_repo(i))]
+    if not drafts and not kept and not stays and not (intake and issues) and not may_be_empty:
         if issues:
             return [
                 (
@@ -580,7 +598,7 @@ def problems(
         found.append(
             (
                 f"the plan's tasks depend on each other in a cycle: {' -> '.join(cycle)}",
-                f"{_listed(loop)} wait on each other in a loop, so none of them can start.",
+                f"{listed(loop)} wait on each other in a loop, so none of them can start.",
             )
         )
     return [(model, plain[:1].upper() + plain[1:]) for model, plain in found]
@@ -617,7 +635,7 @@ def _said_other(facts: dict[str, Any] | None, drafts: list[dict[str, Any]]) -> s
         name = _draft_name(draft) if draft else "A new task"
         parts = ["is too big for one pull request"] if facts.get("large") else []
         parts += [plain for what, plain in _LACKS_SAID.items() if what in (facts.get("missing") or [])]
-        return f"{name} {_listed(parts) if parts else 'needs another look'}."
+        return f"{name} {listed(parts) if parts else 'needs another look'}."
     return UNKNOWN
 
 

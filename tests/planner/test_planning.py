@@ -1262,6 +1262,36 @@ def test_a_persons_step_stands_through_plan_again_and_goes_when_the_issue_is_rem
     assert link is not None and (link["held_kind"], link["held_reason"], link["held_fix_at"]) == (None, None, None)
 
 
+def test_a_github_issue_whose_code_is_in_another_repo_is_left_out_with_the_reason_and_never_held(planned):
+    """A GitHub issue is in a repo, and its work is done there. One whose code is elsewhere is left out as any
+    other issue is: it is not left for a person, whose Done closes the issue as done, and it does not wait for a
+    repo it could never be moved to (planner/issue_repo.py holds only an issue whose repo comes from its goal)."""
+    client, events, github, tasks, _ = planned
+    goal, (alerts, footer) = _labeled(client, github, ["Send Slack alerts", "Fix the footer"])
+    reason = "In another repo: the alerts code is in davecthomas/ai-api-unified, in costs/alerts.py."
+
+    shown = _plan(
+        client,
+        events,
+        tasks,
+        goal,
+        [
+            ("issue_planned", {"ref": alerts, "decision": "leave_out", "reason": reason}),
+            ("issue_planned", {"ref": footer, "decision": "keep", "reason": "Ready."}),
+        ],
+    )
+
+    [item] = [i for i in shown["plan"]["items"] if i["ref"] == alerts]
+    assert (item["decision"], item["kind"]) == ("leave_out", "other_repo")
+    assert item["reason"] == "the alerts code is in davecthomas/ai-api-unified, in costs/alerts.py."
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    issues = client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]
+    assert [(i["ref"], i.get("held_kind")) for i in issues if i["ref"] == alerts] in ([], [(alerts, None)])
+    ran = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["task_type"] != "plan"]
+    assert [t["external_ref"] for t in ran] == [footer]
+
+
 def test_a_persons_step_is_read_from_the_plans_reason_with_where_it_is_done():
     from meta_harness.planner import person_steps
 

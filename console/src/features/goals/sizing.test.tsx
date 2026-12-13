@@ -492,6 +492,26 @@ test("each hold draws only the buttons the planner lists for it", () => {
   expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
 });
 
+// A goal took an issue whose code was in a repo it did not have. Its card offered Done, which closes the issue as
+// done with nothing built. It is held for its repo, and its first button is the goal's Repos field.
+test("an issue held for its repo offers the goal's Repos field first, and no Done", () => {
+  const elsewhere = issue(6, {
+    task_id: null,
+    task_status: null,
+    held_reason: "a plan found its code is not in the goal's repos (o/r). The code is in o/other.",
+    held_kind: "no_repo",
+    lifted_by: "choose_repo",
+    held_buttons: ["goal_repos", "remove_issue", "open_issue"],
+  });
+  renderIn(<HeldActions goalId="g-1" label={LABEL} issue={elsewhere} onChanged={() => {}} />);
+
+  // It opens the goal's Settings tab at its Repos field, where the need for a goal with no repos opens too.
+  expect(screen.getByRole("link", { name: "Change the goal's repos" }).getAttribute("href")).toBe("/goals/g-1?need=no_repo_found");
+  expect(screen.getByRole("button", { name: /Remove .* from the goal/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
+});
+
 test("the run button says the label the planner names for the hold", () => {
   answering({ goal_id: "g-1", ref: LARGE.ref, run_anyway: true });
   renderIn(<HeldActions goalId="g-1" label={LABEL} issue={{ ...LARGE, run_label: "Run as one task" }} onChanged={() => {}} />);

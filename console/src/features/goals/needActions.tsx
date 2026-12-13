@@ -15,6 +15,7 @@ import { issueUrl } from "../trackers/refs";
 import { reviewLink } from "../tasks/reviewing";
 import { ChooseIssues } from "./NotReady";
 import { HeldActions, heldButtons } from "./sizing";
+import { NEED_KEY_PARAM, NEED_PARAM, needLink } from "./needLink";
 import { ActionButton } from "../../components/ActionButton";
 import { type Send } from "../../client";
 import type { Run } from "../../action";
@@ -249,7 +250,7 @@ export type NeedAction =
   // button opens that goal.
   | "awaited_stopped"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
-  | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step";
+  | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step" | "choose_repo";
 // The needs that ask to raise a goal's budget: a goal its budget stopped, and a watching goal its month's budget
 // stopped, which may stop watching instead. They belong to the goal's Spend tab, a row about one is keyed by its
 // goal, and the Overview offers the raise on the row itself.
@@ -281,14 +282,8 @@ export const EVENT_BY_DO: Record<string, string> = Object.fromEntries(Object.ent
 // Opens the tab a need belongs to on the goal's page, at the need (tabs/needMarks.tsx). Its detail names the
 // goal, the need's action and the need's key when it has one.
 export const OPEN_NEED = "mh:open-need";
-// A link to a goal's page that opens it at a need, `?need=<action>&key=<key>`: the tab the action belongs to, at
-// the card of the need with that key when the tab draws one. Without a key, at the top of the tab's section.
-export const NEED_PARAM = "need";
-export const NEED_KEY_PARAM = "key";
-export function needLink(goalId: string, action: string, key?: string | null): string {
-  const named = key ? `&${NEED_KEY_PARAM}=${encodeURIComponent(key)}` : "";
-  return `/goals/${goalId}?${NEED_PARAM}=${encodeURIComponent(action)}${named}`;
-}
+// A link to a goal's page that opens it at a need (needLink.ts).
+export { NEED_KEY_PARAM, NEED_PARAM, needLink };
 
 // The button for a need shown away from its goal's page: the Overview's Needs you list and the Inbox. Every need
 // with an action gets the button that does it, from the one switch below, so no list keeps its own idea of which
@@ -392,7 +387,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "read_then_run":
     case "remove_or_run":
     case "plan_or_run":
-    case "do_step": {
+    case "do_step":
+    case "choose_repo": {
       const issues = <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
       return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={issues} shown={heldShown} onDone={onDone} /> : issues;
     }

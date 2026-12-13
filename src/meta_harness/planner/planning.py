@@ -35,6 +35,7 @@ from meta_harness.planner import (
     filings,
     goal_changes,
     follow_on,
+    issue_repo,
     later_work,
     planning_spend,
     plans,
@@ -775,6 +776,9 @@ async def _collect(
             )
             goal_changes.mark(conn, goal["id"], taken, plan["version"])
             plans.set_plan_task(conn, goal["id"], None)
+            # An issue whose code is in a repo the goal lacks is held for its repo at once: its need asks for the
+            # repo before anyone is asked to approve a plan without it.
+            issue_repo.hold(conn, goal, items, issues, issue_repo.read_by(task))
             return plan
 
     plan = await asyncio.to_thread(save)
@@ -1245,6 +1249,10 @@ async def approve(
                     if store.plan_for_person(conn, goal["id"], ref, repo, held, fix_at):
                         # The goal's own System health problem is setup from now on: no fix starts on it.
                         health_store.left_for_person(conn, ref, goal["id"], fix_at)
+                elif plans.left_for_repo(item):
+                    # It stays the goal's, held for its repo since the plan was saved (issue_repo.hold), or
+                    # placed in a repo since then. Approving the plan changes neither.
+                    continue
                 elif item["decision"] == plans.LEAVE_OUT:
                     store.plan_leave_out(conn, goal["id"], ref, repo)
                 elif item["decision"] == plans.SPLIT:
