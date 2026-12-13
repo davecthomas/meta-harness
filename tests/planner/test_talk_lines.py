@@ -188,8 +188,9 @@ def test_a_line_that_cannot_be_kept_leaves_the_conversation_running(served, monk
         frames += _until_turn_end(ws)
         assert _end(ws)["reason"] == "you"
     # The person still saw what Muxxy understood, and each failure is logged under the line's own name.
-    assert [frame["tool"] for frame in _understood(frames)] == ["needs", "needs"]
-    assert caplog.text.count(f"the {talk_lines.KEEPING} pass failed") == 2
+    # Muxxy read the needs list to open the conversation too, and that call has no line.
+    assert [frame["tool"] for frame in _understood(frames)] == ["needs"]
+    assert caplog.text.count(f"the {talk_lines.KEEPING} pass failed") == 1
 
 
 async def test_each_way_a_call_ends_is_one_sentence_for_the_person(session, monkeypatch):  # noqa: F811

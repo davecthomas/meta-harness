@@ -159,9 +159,8 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
     with caplog.at_level(logging.INFO), served(gateway).websocket_connect("/v1/me/talk", headers=ANA) as ws:
         assert ws.receive_json() == {"type": "started", "input_rate": 16000, "output_rate": 24000, "max_seconds": 480}
         # Nobody has spoken: the planner asked for the person, and Muxxy answers aloud from the needs list.
-        understood, *rest = _until_turn_end(ws)
-        assert understood["type"] == "understood" and understood["tool"] == "needs"
-        assert rest == [
+        # So nothing is said to be understood.
+        assert _until_turn_end(ws) == [
             # What the person can say next comes with the tool's answer, before Muxxy has finished speaking.
             {"type": "suggest", "say": ["Tell me more", "Next"]},
             {"type": "transcript", "role": "assistant", "text": HEARD, "final": True},

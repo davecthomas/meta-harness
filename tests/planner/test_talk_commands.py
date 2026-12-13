@@ -272,12 +272,12 @@ def test_a_console_that_sends_its_commands_first_has_them_run_in_the_conversatio
     with caplog.at_level("INFO"), served(gateway).websocket_connect("/v1/me/talk", headers=ANA) as ws:
         ws.send_json(SENT)
         assert ws.receive_json()["type"] == "started"
-        # What the first need's button says leads the things to say, since saying it does it. What Muxxy
-        # understood of each call comes before them.
-        assert _until_turn_end(ws)[1] == {"type": "suggest", "say": ["Approve the plan", "Tell me more", "Next"]}
+        # What the first need's button says leads the things to say, since saying it does it.
+        assert _until_turn_end(ws)[0] == {"type": "suggest", "say": ["Approve the plan", "Tell me more", "Next"]}
         ws.send_json({"type": "text", "text": "Open the tasks page."})
         assert ws.receive_json() == {"type": "run", "id": "r-2", "command": "pages.tasks", "given": {}}
         ws.send_json({"type": "ran", "id": "r-2", "ok": True})
+        # What Muxxy understood comes before the things to say.
         understood, suggested, *_ = _until_turn_end(ws)
         assert (understood["type"], understood["command"], understood["ended"]) == ("understood", "pages.tasks", "ran")
         assert suggested == {"type": "suggest", "say": ["Approve the plan", "Tell me more", "Next"]}
@@ -302,6 +302,6 @@ def test_a_console_from_before_commands_has_no_tool_to_run_one(served):  # noqa:
         # Its first frame is its open page, which is taken as it always was.
         ws.send_json({"type": "page", "goal": "g-1"})
         assert ws.receive_json()["type"] == "started"
-        assert _until_turn_end(ws)[1] == {"type": "suggest", "say": ["Tell me more", "Next"]}
+        assert _until_turn_end(ws)[0] == {"type": "suggest", "say": ["Tell me more", "Next"]}
         ws.send_json({"type": "end"})
     assert [tool["name"] for tool in gateway.started[0]["tools"]] == ["needs", "goals", "goal", "plan", "task"]

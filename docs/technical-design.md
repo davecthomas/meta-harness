@@ -1989,7 +1989,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   its openings.
 - **What Muxxy understood** (`planner/talk_lines.py`). The planner writes one line for each tool call, and one
   for each time the person spoke (`user_speech_ended`, or a `text` frame) and the model's turn ended with no tool
-  call. Muxxy's opening words are not the person speaking. A line holds:
+  call. What Muxxy does to open a conversation has no line, since the person has said nothing yet. A line holds:
 
   - the conversation's own id, a UUID the planner makes as the conversation starts, and the time;
   - the tool, and for `run` the command's id and label;
@@ -2008,8 +2008,9 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
 
   The planner works `ended` out from what the call returned to the model and from what it noted as it checked
   the call (a `Took`), never from a sentence. A reason is a sentence for the person, from the console, an error
-  or the planner. The console's is left out when it repeats the words or the amount the command had. Each line also holds one sentence for the person, `says`, such as "Understood: Approve the
-  plan, 'Speed up the build'. Done." The planner makes it once and keeps it.
+  or the planner. The console's is left out when it repeats the words or the amount the command had. Each line
+  also holds one sentence for the person, `says`, such as "Understood: Approve the plan, 'Speed up the build'.
+  Done." The planner makes it once and keeps it.
 
   The planner sends the console each line in an `understood` frame, with the conversation's id and the line's
   fields, before it gives the model the call's result. It then keeps the line under the person, in

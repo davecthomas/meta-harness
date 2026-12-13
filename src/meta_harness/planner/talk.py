@@ -117,12 +117,18 @@ class _Held:
     # are kept under.
     conversation: str = field(default_factory=lambda: str(uuid.uuid4()))
     work: works.Work = field(default_factory=works.current)
-    # Whether the person has spoken and the model has called no tool since: a turn that ends so was a reply with
-    # no tool call, which has its line too. Muxxy's opening words are not the person speaking.
+    # Whether the person has spoken in this conversation: what Muxxy does to open it is nothing they said, so it
+    # has no line. And whether they have spoken with no tool called since: a turn that ends so was a reply with no
+    # tool call, which has its line too.
+    talked: bool = False
     heard: bool = False
 
     def __post_init__(self) -> None:
         self.console = talk_commands.Console(functools.partial(_to, self.person))
+
+    def spoke(self) -> None:
+        """Notes that the person has said something: a command may run, and what Muxxy does next has its line."""
+        self.console.spoke = self.talked = self.heard = True
 
 
 async def _to(person: inbound.Socket, kind: str, **fields: Any) -> None:
@@ -151,7 +157,7 @@ async def _taken(held: _Held, frame: str | bytes) -> bool:
             talk_commands.ran(held.console, sent)
         elif kind == "text" and talk is not None and str(sent.get("text") or "").strip():
             # Words typed or a suggestion pressed, such as Yes: the person has spoken.
-            held.console.spoke = held.heard = True
+            held.spoke()
             await talk.send({"type": "text", "text": str(sent["text"]).strip()[:MAX_TEXT]})
     except ai.AiError:
         # The model's side is gone. What is sent meanwhile is dropped, and the other side decides what next.
@@ -203,16 +209,19 @@ async def _answered(
     took: talk_tools.Took,
 ) -> None:
     """Shows the person what Muxxy understood of a tool call, gives the model its result and the console what
-    the person can say next, then keeps the line, whatever became of the model's side."""
-    line = talk_lines.called(held.conversation, name, result, failed, took)
-    await _understood(held, line)
+    the person can say next, then keeps the line, whatever became of the model's side. A call made before the
+    person has spoken, as Muxxy opens the conversation, has no line."""
+    line = talk_lines.called(held.conversation, name, result, failed, took) if held.talked else None
+    if line is not None:
+        await _understood(held, line)
     try:
         await talk.send(
             {"type": "tool_result", "tool_call_id": call.get("tool_call_id"), "result": result, "is_error": failed}
         )
         await _to(held.person, "suggest", say=talk_tools.said_next(held.session, name, result, failed))
     finally:
-        await talk_lines.keep(held.work, line)
+        if line is not None:
+            await talk_lines.keep(held.work, line)
 
 
 async def _does(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
@@ -264,7 +273,7 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
             held.reason = GATEWAY_REASONS.get(str(frame.get("reason") or ""), FAILED)
         elif kind in PASSED:
             if kind == "user_speech_ended":
-                held.console.spoke = held.heard = True
+                held.spoke()
             elif kind == "turn_end":
                 # A question the person answered without a yes is over.
                 await talk_commands.passed_by(held.console)
