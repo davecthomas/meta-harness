@@ -14,8 +14,8 @@ WebSocket.
 
 - **One socket for the console**, `WS /v1/me/talk` on the planner. The planner opens the gateway's socket under
   the person's model profile and passes sound and frames both ways. When either socket ends, it ends the other.
-- **Through the edge.** Firebase Hosting passes no WebSocket, so the console opens the socket on the edge's own
-  address (`MH_STREAM_ORIGIN`), as it opens the event stream. `POST /auth/talk-ticket` gives a signed-in console
+- **Through the edge.** Firebase Hosting ends a request at 60 seconds, so the console opens the socket on the
+  edge's own address (`MH_STREAM_ORIGIN`), as it opens the event stream. `POST /auth/talk-ticket` gives a signed-in console
   a ticket for this socket only, good for five minutes. The console sends it in the socket's first frame, so no
   log holds it. The edge refuses every origin but the console's.
 - **Through `remote`.** `remote.connect` gains a way to open a WebSocket to another system, with the same
