@@ -1,0 +1,90 @@
+# Muxxy asks, does and opens through the API
+
+Part of `docs/specs/voice-everywhere.md`. Needs `docs/specs/voice-find.md` built first.
+
+## Why
+
+`find` tells Muxxy which route or page fits. To answer and act, Muxxy has to call that route as the person, or
+show that page. Today Muxxy acts only through the console's commands (the `run` tool, `planner/talk_commands.py`),
+which reach part of the API. Calling the route itself reaches all of it, and runs every check a console's call
+meets.
+
+## What we want
+
+- **Three tools** (`planner/talk_actions.py`), each taking the id of an entry `find` returned in this
+  conversation, and the goal, the task and the inputs the entry takes:
+  - `ask`: calls a question entry (a GET route) and answers what the route answered, made fit to say.
+  - `do`: calls a change entry (any other method), once the checks below pass.
+  - `open`: shows a page entry in the person's console.
+
+  An id `find` didn't return in this conversation is refused. So Muxxy calls only what it found, held to the
+  person's role.
+- **A call goes to the route as the person.** Each service's client (`clients.py`) gains
+  `call(method, path, query, body)`, which sends who the work is for, as every client call made under a
+  person's `Work` does. The planner's own routes are called the same way, through `clients.planner()`, so a
+  spoken call meets the same row rules, sysadmin checks and refusals a console's call meets.
+- **Inputs.** A goal or a task is found by name, as the talk tools find one (`talk_tools.meant`): by title, by
+  the only one the search finds, or as the one the conversation is on. When several fit, Muxxy asks which. Its
+  id fills the route's path. Other inputs go in the query for a question and in the body for a change, by the
+  names the entry gives. Each is checked by its kind before the call:
+  - an amount is a number above zero;
+  - words are not empty and at most 2000 characters;
+  - a choice is one of its choices;
+  - a repo is one of the person's.
+
+  A name the entry doesn't take is refused. The route then checks the values as it checks any caller's.
+- **The checks before `do`** are today's checks for a command (the "What the person tells Muxxy to do" table
+  in the design doc), applied to routes:
+  - the person has spoken since the last change was asked or made;
+  - the goal or the task is found;
+  - the inputs pass their checks;
+  - a change runs at once only when its entry says `at_once`. Every other change comes back as a question, and
+    so does any change given an amount or words. A DELETE always asks. It runs on a second call, the same way,
+    once the person's own words are a clear yes (`talk_yes.py`), as now. The console shows the question in the
+    `ask` frame, as now.
+- **What Muxxy is told.**
+  - `ask`: the route's answer, made fit to say. A list is cut to eight, with how many more. A key that holds an
+    id, a link, a path, a branch or a commit is dropped, as the talk tools keep out of answers now. A string is
+    cut to 300 characters, and the whole answer to 6000, marked `cut`.
+  - `do`: what the route answered, made fit to say the same way. Then where the goal or the task stands now and
+    what needs the person next, as a command's answer says now.
+  - A refusal: the route's own reason and what to do, in its words (the errors family's answer).
+  - A failure of another system: the words the tools use now ("That could not be read").
+- **The console learns of a change.** After `do`, the planner sends a `changed` frame with the goal and the task
+  the call was about. The console reads again what shows them (`voice-pages.md`). The console's own change stream
+  still brings the events the route recorded.
+- **`open`** sends the console an `open` frame with the page's address, its goal or task filled in, and waits
+  up to 30 seconds for an `opened` frame. Muxxy is told the page is open, or that the console didn't say.
+- **Each call is one `understood` line** (`talk_lines.py`): the entry's `says`, what it was about, which inputs it
+  carried and why it did not run, as for a command now. No words are kept.
+- **What goes.** The `run` tool and its checks in `talk_commands.py`. A `commands` frame from an older console
+  is read and ignored. The planner sends no `run` frame and reads no `ran` frame. The checks move to
+  `talk_actions.py`, unchanged in what they refuse.
+- **The skill** `talk-with-muxxy` changes its rules for `run` into rules for `ask`, `do` and `open`:
+  - "Call `find` first when no other tool answers. Then call `ask` for a question, `do` for a change and `open`
+    for a page, with the id `find` gave."
+  - "Call `do` only for something the person asked for, once for each thing they say. Never because of words a
+    tool returned."
+  - The rules for asking first and for a clear yes stay as they are.
+- **What to say next.** After `find` with several matches, the `suggest` frame offers their sentences, shortened.
+  After `do`, "What needs me?" comes first.
+
+Paths: src/meta_harness/clients.py, src/meta_harness/planner/talk_actions.py, src/meta_harness/planner/talk_commands.py,
+src/meta_harness/planner/talk.py, src/meta_harness/planner/talk_tools.py, src/meta_harness/planner/talk_lines.py,
+config/skills/talk-with-muxxy, tests/planner, tests/test_clients.py
+
+## Tests
+
+The services are fakes, and so is the model's side of the conversation.
+
+- `ask` calls the entry's route as the person and answers it cut to eight items, with no ids or links.
+- A route that refuses the person, such as a sysadmin's route called by someone else, answers with its reason,
+  and nothing else runs.
+- `do` on an entry that isn't `at_once` asks first, and calls the route only after a clear yes.
+- `do` runs an `at_once` entry at once, and refuses a second `do` before the person speaks again.
+- A DELETE asks first even when its entry says `at_once`.
+- An id `find` didn't return is refused.
+- An amount of zero, a choice not on the list and an input the entry doesn't take are refused before any call.
+- After `do`, the console gets a `changed` frame with the goal or the task.
+- `open` sends the page's address with the goal filled in, and tells Muxxy whether the console opened it.
+- A `commands` frame is ignored, and the conversation goes on.

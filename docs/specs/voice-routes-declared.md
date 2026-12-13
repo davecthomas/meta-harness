@@ -1,0 +1,85 @@
+# Every route says what it does
+
+Part of `docs/specs/voice-everywhere.md`. Needs nothing first.
+
+## Why
+
+Talk with Muxxy can reach only what the console's command list holds. To reach everything the API can do,
+each route a person can call has to say what it does, in words Muxxy can match a person's request against. The
+words belong beside the route, so a change to the route changes them, and CI has to catch a route with none.
+
+## What we want
+
+- **`src/meta_harness/spoken.py`** holds how a route says what it does:
+  - `Spoken(says, phrases, takes={}, at_once=False, admin=False)`.
+    - `says`: one sentence, what the route does or answers, such as "Pauses the goal, so it starts no new task
+      until you resume it."
+    - `phrases`: three to six things a person would say for it, such as "pause {goal}", "hold off on {goal}",
+      "stop starting tasks on {goal}".
+    - `takes`: what a person can give it by voice, by the name the route reads it by. Each is an `Input` of a
+      kind:
+      - `goal`, `task`: found by name, as the talk tools find one now (`talk_tools.meant`).
+      - `amount`: dollars above zero.
+      - `number`.
+      - `words`.
+      - `choice`: with its choices, such as the stages of a task.
+      - `repo`: one of the person's repos.
+
+      A route's path parameters for a goal or a task are inputs of those kinds. Any other input the route
+      needs, which a person can't say, means the route can't be spoken. It is `Unspoken` and says why.
+    - `at_once`: a change that runs as soon as it is said, with no question first. Only a change that loses
+      nothing and that another change puts back, such as pausing a goal, may set it. It takes over the list
+      the console keeps now (`AT_ONCE` in `console/src/features/speech/spoken.ts`).
+    - `admin`: only a sysadmin may call it, when the route checks that inside its own code. A route that has
+      the `admin` dependency, or a path under `/v1/sysadmin`, is a sysadmin's anyway, and needs no flag.
+  - `Unspoken(why)`: a route a person can call but shouldn't use by voice, such as signing in, the talk
+    socket itself, or a file upload. `why` is one sentence for a reader of the code.
+  - `route(entry)`: what a route passes as `openapi_extra`, so the entry is part of the route's declaration:
+    `@app.post("/v1/goals/{goal_id}/pause", openapi_extra=spoken.route(PAUSE))`. The entry may be a constant
+    beside the route, so a long one doesn't crowd the decorator.
+  - `entries(app)`: the spoken entries of an app's routes, each with its id, method, path, `says`, phrases,
+    inputs, whether it changes anything (any method but GET) and whether only a sysadmin may call it. The id is
+    the service and the route's function name, such as `planner.pause`.
+- **A route a person can call** is any route that doesn't have the `service_only` or `service` dependency. This
+  rule is deliberately wide: a route that only services call is marked as one already.
+- **`GET /v1/spoken`** on the planner, the task service, the scheduler and the event service answers
+  `{hash, entries}`. `entries` holds that service's spoken entries; an `Unspoken` route and a route with no
+  words yet are left out. `hash` is a hash of the entries, so a reader can tell when they changed. Any caller
+  may read it: it says what routes exist and what they do, which the console already shows.
+- **The test.** `tests/test_spoken_routes.py` builds each service's app as its tests do, and fails:
+  - a route a person can call with neither `Spoken` nor `Unspoken`, unless it is on its service's list of
+    routes still to describe;
+  - an entry with fewer than three phrases or more than six, an empty `says`, or a phrase longer than 80
+    characters;
+  - a phrase that names an id, a path, a link or a branch, by the patterns `talk_tools.py` keeps out of answers;
+  - a phrase two entries share, across every service;
+  - an input named for a path parameter the route doesn't have, or a path parameter for a goal or a task that no
+    input names.
+- **The lists of routes still to describe.** This spec adds, for each group of route files, a list of the routes
+  that have no words yet, one line each as `METHOD path`. Each list sits in `tests/spoken_waiting/`:
+  - `planner_service.txt`: the routes in `planner/service.py`.
+  - `planner_parts.txt`: the routes in the planner's goal, plan and issue modules.
+  - `planner_admin.txt`: the routes in the planner's people, keys, costs and health modules.
+  - `tasks_and_others.txt`: the routes of the task service, the scheduler, the event service and the edge.
+
+  A list only shrinks. The test fails a route on a list that now has words, so the line comes off in the same
+  change. A list with no lines left is deleted, and a missing list counts as empty. Each of the four specs that
+  fill in routes empties one list, so they never edit the same file.
+- **The fixed-string scan** (`tests/outbound/test_fixed_strings.py`) reads each entry's `says` and leaves its
+  phrases out: they are a person's own words, not Muxxy's.
+- This spec writes the words for no route. It gives `Unspoken` reasons to `GET /v1/spoken` and to the talk
+  routes (`planner/talk_api.py`), since a conversation can't be held by voice from inside one.
+
+Paths: src/meta_harness/spoken.py, src/meta_harness/planner/service.py, src/meta_harness/planner/talk_api.py,
+src/meta_harness/tasks/service.py, src/meta_harness/scheduler/service.py, src/meta_harness/events/service.py,
+tests/test_spoken_routes.py, tests/spoken_waiting, tests/outbound/test_fixed_strings.py
+
+## Tests
+
+- A route with `Spoken` is in its service's `GET /v1/spoken`, with its id, method, path, phrases and inputs.
+- An `Unspoken` route and a route on a waiting list are not.
+- A route with the `admin` dependency, or under `/v1/sysadmin`, is marked as a sysadmin's in its entry.
+- The hash changes when an entry's words change, and stays the same when nothing changed.
+- The route test fails a new route with no words, a route on a list that now has words, a phrase two entries
+  share, and an entry with two phrases.
+- A route with `service_only` needs no words.
