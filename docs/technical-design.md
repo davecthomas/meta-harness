@@ -1963,7 +1963,8 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   model can take a "no" or a noise for a yes. Any word of a no makes the answer a no, and nothing runs. Words
   that are neither, such as a question or "yes, but", leave the question standing, and Muxxy asks again. The
   words of something said aloud come as a `transcript` a moment after the person stops speaking, so the planner
-  waits up to four seconds for them, and words that never come are no yes. A press of Yes or No on the console
+  waits up to four seconds for them, and words that never come are no yes. Words the person said before the
+  question never answer it, even when they come in after it. A press of Yes or No on the console
   is a `text` frame, so one path runs a command. A question ends with an `answered` frame: when the command
   runs, when the person says no, when another command follows, or when the person spoke and the model's answer
   to that ended with nothing run.

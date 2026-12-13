@@ -128,10 +128,11 @@ class _Held:
     def __post_init__(self) -> None:
         self.console = talk_commands.Console(functools.partial(_to, self.person))
 
-    def spoke(self) -> None:
-        """Notes that the person has said something: a command may run, and what Muxxy does next has its line."""
+    def spoke(self, words: str | None = None) -> None:
+        """Notes that the person has said something: a command may run, and what Muxxy does next has its line.
+        words: what they typed or pressed. Words said aloud come later, as a transcript."""
         self.talked = self.heard = True
-        self.console.speaks()
+        self.console.speaks(words)
         self.turns.spoke()
 
 
@@ -161,8 +162,7 @@ async def _taken(held: _Held, frame: str | bytes) -> bool:
             talk_commands.ran(held.console, sent)
         elif kind == "text" and talk is not None and str(sent.get("text") or "").strip():
             # Words typed or a suggestion pressed, such as Yes: the person has spoken.
-            held.spoke()
-            held.console.hears(str(sent["text"]))
+            held.spoke(str(sent["text"]))
             await talk.send({"type": "text", "text": str(sent["text"]).strip()[:MAX_TEXT]})
     except ai.AiError:
         # The model's side is gone. What is sent meanwhile is dropped, and the other side decides what next.

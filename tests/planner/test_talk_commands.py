@@ -214,6 +214,32 @@ async def test_a_yes_whose_words_come_after_the_call_still_runs_it(session, scre
     assert (await call)[0]["ran"] == "Merge the task's pull request"
 
 
+async def test_words_said_before_a_question_never_answer_it_however_late_they_come(session, screen, monkeypatch):  # noqa: F811
+    merge = {"command": "tasks.merge", "task": "Add the button"}
+    screen.console.speaks()
+    await talk_commands.run(session, screen.console, "c-1", merge)
+    # They have already said no when the words of the request come in.
+    screen.console.speaks()
+    screen.console.hears("Yes, merge it.")
+    screen.console.hears("No.")
+    assert (await talk_commands.run(session, screen.console, "c-2", merge))[0] == {"tell": talk_commands.SAID_NO}
+    # A noise whose words never came does not take the place of a later answer.
+    monkeypatch.setattr(talk_commands, "WORDS_WITHIN", 0.05)
+    screen.console.speaks()
+    await talk_commands.run(session, screen.console, "c-3", merge)
+    await asyncio.sleep(0.06)
+    _says(screen, "Yes.")
+    assert (await talk_commands.run(session, screen.console, "c-4", merge))[0]["ran"]
+
+
+async def test_a_press_of_yes_counts_at_once_though_a_request_still_waits_for_its_words(session, screen):  # noqa: F811
+    merge = {"command": "tasks.merge", "task": "Add the button"}
+    screen.console.speaks()
+    await talk_commands.run(session, screen.console, "c-1", merge)
+    screen.console.speaks("Yes")
+    assert (await talk_commands.run(session, screen.console, "c-2", merge))[0]["ran"]
+
+
 async def test_two_calls_made_at_once_run_one_command(session, screen):  # noqa: F811
     pause = {"command": "goals.pause", "goal": "Export button"}
     _says(screen, "Pause it.")

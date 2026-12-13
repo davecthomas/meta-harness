@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import math
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -118,24 +119,10 @@ class Asked:
     id: str
     command: Command
     given: dict[str, Any]
-    # What the person has said since it was asked, how many things they said whose words are still to come, and
-    # whether every one has.
+    # When it was asked, the words the person has said since, and whether all of them are in.
+    at: float = field(default_factory=time.monotonic)
     said: list[str] = field(default_factory=list)
-    due: int = 0
     heard: asyncio.Event = field(default_factory=asyncio.Event)
-
-    def speaks(self) -> None:
-        """The person said something, and its words are still to come."""
-        self.due += 1
-        self.heard.clear()
-
-    def hears(self, words: str) -> None:
-        """The words of something the person said. Those of what they said before the question are no answer."""
-        if self.due:
-            self.due -= 1
-            self.said.append(words)
-            if not self.due:
-                self.heard.set()
 
     async def answer(self) -> talk_yes.Answer:
         """What the person answered, once the words are in. Words that do not come are no clear answer."""
@@ -147,7 +134,7 @@ class Asked:
 
     def again(self) -> None:
         """The question is asked again: what was said so far answered nothing."""
-        self.said, self.due = [], 0
+        self.at, self.said = time.monotonic(), []
         self.heard.clear()
 
 
@@ -166,17 +153,37 @@ class Console:
     asked: Asked | None = None
     # Each run the console has yet to answer, by the call's id.
     waits: dict[str, asyncio.Future[dict[str, Any]]] = field(default_factory=dict)
+    # When the person said each thing whose words are still to come, oldest first.
+    unheard: list[float] = field(default_factory=list)
 
-    def speaks(self) -> None:
-        """The person said something: a command may run, and a question may have its answer."""
+    def speaks(self, words: str | None = None) -> None:
+        """The person said something: a command may run, and a question may have its answer. words: what they
+        typed or the button they pressed. Words said aloud come later (hears)."""
         self.spoke = True
-        if self.asked is not None:
-            self.asked.speaks()
+        if words is None:
+            self.unheard.append(time.monotonic())
+        elif self.asked is not None:
+            self.asked.said.append(words)
+        self._heard()
 
     def hears(self, words: str) -> None:
-        """The words of something the person said, "" for a noise."""
-        if self.asked is not None:
-            self.asked.hears(words)
+        """The words of the oldest thing the person said aloud whose words are still to come, "" for a noise.
+        They answer a question only when the person said them after it was asked."""
+        # A noise may never get its words, and then the next words are not its own.
+        self.unheard = [at for at in self.unheard if time.monotonic() - at < WORDS_WITHIN]
+        at = self.unheard.pop(0) if self.unheard else 0.0
+        if self.asked is not None and at > self.asked.at:
+            self.asked.said.append(words)
+        self._heard()
+
+    def _heard(self) -> None:
+        """Notes whether every word said since the question was asked is in."""
+        if self.asked is None:
+            return
+        if self.asked.said and not any(at > self.asked.at for at in self.unheard):
+            self.asked.heard.set()
+        else:
+            self.asked.heard.clear()
 
 
 def _kinds(value: Any) -> tuple[str, ...] | None:
