@@ -62,7 +62,9 @@ const READ_AGAIN = new Set([408, 425, 429, 500, 502, 503, 504]);
 // A change goes again only when the edge says it never sent it on: it marks that 503 with this header.
 const NOT_SENT = "X-MH-Not-Sent";
 
-function waitBefore(attempt: number, response?: Response): number {
+// How long to wait before the try after `attempt`: what the answer asks for, else longer each time, never the
+// same twice. A connection that is opened again waits the same way (features/speech/conversation.ts).
+export function waitBefore(attempt: number, response?: Response): number {
   const asked = Number(response?.headers.get("Retry-After"));
   if (retries.baseMs === 0) return 0;
   if (Number.isFinite(asked) && asked > 0) return Math.min(asked * 1000, retries.capMs);

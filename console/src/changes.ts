@@ -64,7 +64,7 @@ function follow(): () => void {
     if (live) retry = setTimeout(open, reopenAfter(++failures));
   };
   const open = () =>
-    api.streamTicket().then(
+    api.ticket("stream").then(
       ({ base, ticket }) => {
         if (!live) return;
         if (last !== null && Date.now() - downSince > RESUME_WITHIN_MS) last = null;

@@ -51,11 +51,13 @@ export interface SendRuns<K extends SendName> {
   described: (given: Given) => Sent<K>;
 }
 
-// What a command runs: a page to open, or a described send. A send is named by its member of `api`, so the
-// registry's test can say which sends no command names. An address outside the console opens in a new tab.
+// What a command runs: a page to open, a described send, or something the console does itself, which opens no
+// page and sends nothing, such as turning a spoken conversation on. A send is named by its member of `api`, so
+// the registry's test can say which sends no command names. An address outside the console opens in a new tab.
 export type Runs =
   | { page: (given: Given) => string }
-  | { send: SendName; described: (given: Given) => Send<unknown> };
+  | { send: SendName; described: (given: Given) => Send<unknown> }
+  | { does: () => void };
 
 // Runs a page: the address it opens, from what the caller gave.
 export function opens(page: (given: Given) => string): Runs {
@@ -66,6 +68,11 @@ export function opens(page: (given: Given) => string): Runs {
 // what it describes (action.ts).
 export function sends<K extends SendName>(send: K, args: (given: Given) => Parameters<Describes<K>>): SendRuns<K> {
   return { send, described: (given) => (api[send] as (...with_: unknown[]) => Sent<K>)(...args(given)) };
+}
+
+// Runs something the console does itself: the same function its button runs.
+export function does(what: () => void): Runs {
+  return { does: what };
 }
 
 // What a command's button asks before it runs (components/ConfirmButton.tsx): the question, what will happen,
@@ -95,7 +102,8 @@ export interface Command {
   asks?: Asks;
   // Offered to an admin only.
   admin?: boolean;
-  // Its keyboard shortcut, each key apart: "g o", "n".
+  // Its keyboard shortcut, each key apart: "g o", "n". A key held with ⌘ on a Mac, or Ctrl, is "mod+.": it
+  // works while the person types in a field too, where a plain key is text.
   keys?: string;
   // Set when it is one of a goal's moves (planner/goal_moves.py MOVES), under the move's name. The goal's row
   // lists the moves the goal offers now, and the command is offered only for a goal that lists this one.
@@ -131,8 +139,19 @@ export function buttonLabel(command: Command): string {
 export function described<K extends SendName>(command: Sends<K>, given: Given): Send<Answer<K>>;
 export function described(command: Command, given: Given): Send<unknown>;
 export function described(command: Command, given: Given): Send<unknown> {
-  if (!("send" in command.runs)) throw new Error(`The command ${command.id} opens a page and describes no send.`);
+  if (!("send" in command.runs)) throw new Error(`The command ${command.id} describes no send.`);
   return command.runs.described(given);
+}
+
+// A shortcut as a person reads it: "g o" as it is, and "mod+." as "⌘. or Ctrl+.".
+export function keysShown(keys: string, or = " or "): string {
+  const held = /^mod\+(.+)$/.exec(keys)?.[1].toUpperCase();
+  return held ? `⌘${held}${or}Ctrl+${held}` : keys;
+}
+
+// The command a press of this key runs while ⌘ or Ctrl is held, if one has that shortcut.
+export function heldKey(commands: readonly Command[], key: string): Command | undefined {
+  return commands.find((command) => command.keys === `mod+${key.toLowerCase()}`);
 }
 
 // The command that opens a page, under the page's name. Every navigation entry is one (commandsOf), and a page
@@ -177,6 +196,6 @@ export function offered(commands: readonly Command[], given: Given, admin: boole
 // own id and label, when it is one of several made from one command, such as one for each item of the needs list.
 export function bind(command: Command, given: Given, named: { id?: string; label?: string } = {}): Command {
   const runs = command.runs;
-  const bound: Runs = "page" in runs ? { page: () => runs.page(given) } : { send: runs.send, described: () => runs.described(given) };
+  const bound: Runs = "page" in runs ? { page: () => runs.page(given) } : "send" in runs ? { send: runs.send, described: () => runs.described(given) } : runs;
   return { ...command, id: named.id ?? command.id, label: named.label ?? command.label, takes: [], runs: bound };
 }

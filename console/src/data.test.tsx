@@ -781,11 +781,12 @@ test("no file calls the service itself", () => {
   expect(calls, "describe it with read or send (client.ts), then show it with useData (data.ts) or run it with useAction (action.ts)").toEqual([]);
 });
 
-// The calls api.ts makes itself, outside the store and useAction. streamTicket asks where to open the stream of
-// changes: no press asks for it, and it changes nothing a page shows (changes.ts, hooks.ts). taskEvents reads page
-// after page until it has every event, so it is no one read the store can hold. Every other read and send is
-// described (client.ts `read` and `send`).
-const CALLS_ITSELF = ["streamTicket", "taskEvents"];
+// The calls api.ts makes itself, outside the store and useAction. ticket asks where to open a connection that
+// stays open, the stream of changes or a spoken conversation: it changes nothing a page shows, and it is asked
+// again at each try to open one (changes.ts, hooks.ts, features/speech/talk.ts). taskEvents reads page after page
+// until it has every event, so it is no one read the store can hold. Every other read and send is described
+// (client.ts `read` and `send`).
+const CALLS_ITSELF = ["ticket", "taskEvents"];
 
 test("api.ts calls the service itself only where it says why", () => {
   const text = files["api.ts"];

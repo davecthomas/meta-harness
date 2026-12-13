@@ -324,6 +324,8 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/needs") return world === "outage" ? { needs: [], waiting: needs(world).map((n) => ({ ...n, key: `waiting:${n.key}`, asks: "", held_by: SYSTEM })) } : { needs: needs(world) };
   if (path === "/v1/me/settings") return { appearance: "light", notifications: false, planner: { repos: [], modality: "fix", latitude: null, max_usd: null, auto_merge: false }, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null } } };
   if (path === "/v1/me/defaults") return { voice: { tone: "casual", detail: "low" }, budgets: {}, planning: {}, max_task_usd: "100.00" };
+  // The header's Talk button reads this on every page: a model is chosen for talking, and this person has its key.
+  if (path === "/v1/me/talk") return { enabled: true, chosen: true, providers: [{ provider: "openai", name: "OpenAI", set: true }] };
   if (path === "/v1/me/keys") return { enabled: true, keys: [{ provider: "anthropic", name: "Anthropic", set: true, needed: true, hint: "", set_at: NOW }] };
   if (path === "/v1/github/connection") return { enabled: true, why_off: null, state: "connected", connected: true, login: "operator", scopes: "repo", workflows: true, connected_at: NOW, owners: [] };
   if (path === "/v1/repos/reachable") return { repos: [], owners: [], chosen: [], stale: false, why: null };
@@ -407,10 +409,10 @@ export function answer(world: World, url: URL): unknown {
   return undefined;
 }
 
-// The answer to a send a page makes by itself, which saves nothing: the ticket for its stream of events, which
-// this service has none of, and a public page's preview, drawn as the sysadmin types.
+// The answer to a send a page makes by itself, which saves nothing: the ticket for its stream of events or for a
+// spoken conversation, which this service has neither of, and a public page's preview, drawn as the sysadmin types.
 export function sent(url: URL): unknown {
-  if (url.pathname === "/auth/stream-ticket") return { base: "", ticket: null };
+  if (url.pathname === "/auth/stream-ticket" || url.pathname === "/auth/talk-ticket") return { base: "", ticket: null };
   if (/^\/v1\/admin\/pages\/\w+\/preview$/.test(url.pathname)) return { html: "<h1>Privacy policy</h1><p>Muxxy keeps your email address and the goals you write, and nothing else about you.</p>" };
   return undefined;
 }

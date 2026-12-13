@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { bind, buttonLabel, described, givenBy, offered, opens, sending, sends, taken, type Command } from "./commands";
+import { expect, test, vi } from "vitest";
+import { bind, buttonLabel, described, does, givenBy, heldKey, keysShown, offered, opens, sending, sends, taken, type Command } from "./commands";
 import { COMMANDS, FEATURES } from "./features";
 
 // The registry of commands (commands.ts, features/index.ts COMMANDS): every page and every described send is
@@ -172,4 +172,23 @@ test("a command given its arguments takes nothing more and runs the same send", 
   const bound = bind(approve, { goal: "g-1" }, { label: "Approve the plan: Speed up the build" });
   expect([bound.id, bound.label, bound.takes]).toEqual(["test.approve", "Approve the plan: Speed up the build", []]);
   expect("send" in bound.runs && [bound.runs.send, bound.runs.described({}).path]).toEqual(["approvePlan", "/v1/goals/g-1/approve"]);
+});
+
+test("a command the console does itself keeps its function when bound, and names no send", () => {
+  const done = vi.fn();
+  const toggle: Command = { id: "test.toggle", label: "Toggle", says: "Toggles it.", takes: [], changes: false, keys: "mod+.", runs: does(done) };
+  const bound = bind(toggle, { goal: "g-1" });
+  expect("does" in bound.runs && bound.runs.does).toBe(done);
+  expect("send" in bound.runs || "page" in bound.runs).toBe(false);
+});
+
+test("a shortcut held with ⌘ or Ctrl reads as both keys, and a press finds its command whatever the letter's case", () => {
+  expect(keysShown("mod+.")).toBe("⌘. or Ctrl+.");
+  expect(keysShown("mod+j", " / ")).toBe("⌘J / Ctrl+J");
+  expect(keysShown("g o")).toBe("g o");
+  const held: Command = { id: "test.held", label: "Held", says: "Does it.", takes: [], changes: false, keys: "mod+j", runs: does(() => undefined) };
+  expect(heldKey([approve, held], "J")).toBe(held);
+  expect(heldKey([approve, held], ".")).toBeUndefined();
+  // A plain shortcut is never run by a held key.
+  expect(heldKey([{ ...held, keys: "j" }], "j")).toBeUndefined();
 });

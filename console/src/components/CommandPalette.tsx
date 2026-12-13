@@ -4,7 +4,7 @@ import { Badge, Group, Kbd, Loader, Modal, Stack, Table, Text, TextInput, Unstyl
 import { IconSearch } from "@tabler/icons-react";
 import { api } from "../api";
 import { useAction } from "../action";
-import { bind, givenBy, offered, type Command } from "../commands";
+import { bind, givenBy, heldKey, keysShown, offered, type Command } from "../commands";
 import { COMMANDS, FEATURES } from "../features";
 import { needCommand } from "../features/goals/needCommands";
 import { useNeedsYou } from "../features/overview/needsYou";
@@ -38,7 +38,7 @@ const OWN_KEYS: [string, string][] = [
 
 // Keyboard shortcuts, shown by ?: the palette's own, then each command's with what the command does.
 export function shortcuts(commands: readonly Command[]): [string, string][] {
-  const keyed = commands.flatMap((command): [string, string][] => (command.keys ? [[command.keys, command.says.replace(/\.$/, "")]] : []));
+  const keyed = commands.flatMap((command): [string, string][] => (command.keys ? [[keysShown(command.keys, " / "), command.says.replace(/\.$/, "")]] : []));
   return [...OWN_KEYS.slice(0, 2), ...keyed, ...OWN_KEYS.slice(2)];
 }
 
@@ -46,7 +46,8 @@ export function shortcuts(commands: readonly Command[]): [string, string][] {
 // list of its own: it offers the registry's commands (features/index.ts COMMANDS) whose arguments the open page
 // gives, each item of the needs list as its first button's command (needCommands.ts), and the goals and tasks a
 // search finds. A command that opens a page opens it; one that sends runs through useAction, after its question
-// when its button asks first, so the answer shows on every page as it does after a press.
+// when its button asks first, so the answer shows on every page as it does after a press; and one the console
+// does itself runs the function its button runs.
 export function CommandPalette({ admin }: { admin: boolean }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -83,6 +84,7 @@ export function CommandPalette({ admin }: { admin: boolean }) {
   const run = (command: Command) => {
     const runs = command.runs;
     if ("page" in runs) return go(runs.page({}))();
+    if ("does" in runs) return shut(), runs.does();
     // Its question takes the palette's place, so one dialog is open at a time.
     if (command.asks) return shut(), setAsking(command);
     setRan(command.id);
@@ -97,6 +99,12 @@ export function CommandPalette({ admin }: { admin: boolean }) {
         e.preventDefault();
         setOpen((o) => !o);
         return;
+      }
+      // A shortcut held with ⌘ or Ctrl is no text, so it runs wherever the cursor is.
+      const held = (e.metaKey || e.ctrlKey) && !e.altKey ? heldKey(latest.current.mine, e.key) : undefined;
+      if (held) {
+        e.preventDefault();
+        return latest.current.run(held);
       }
       if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
       // A shortcut may be two keys, such as g then o: the first waits for the second, and any other key ends it.

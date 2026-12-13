@@ -2011,6 +2011,45 @@ The edge passes the conversation on (`edge/talk.py`). Firebase Hosting passes no
   away during a conversation, as it does for a few seconds in a deploy, the person reads that it was cut off
   and to start another. The planner still ends the gateway's side and records the cost as it stops.
 
+#### The console's Talk button
+
+The button is in the console's header beside Needs you, for every signed-in person
+(`console/src/features/speech`). One press turns a conversation on and it stays on: nothing is held down.
+
+- **One conversation.** `conversation.ts` holds it and draws nothing: its state (`off`, `opening`, `listening`,
+  `speaking`, `ended`), the words so far, what the person can say next, and why it ended. `talk.ts` makes the
+  console's one conversation on a real socket and the browser's sound. A test makes one on fakes (`fakeTalk.ts`).
+  `TalkButton.tsx` and `TalkPanel.tsx` draw what it shows.
+- **A press** starts a conversation, and a second press ends it. The button, ⌘. or Ctrl+., and "Talk with Muxxy"
+  in the command palette are one command (`speech.talk`) and press the same conversation. `GET /v1/me/talk` says
+  whether the person can talk. When they cannot, the button is dimmed and its tooltip names what turns it on: the
+  key to add, or the model an admin has to choose. A press then says the same under the button, with a link to
+  the page that fixes it, and opens nothing.
+- **Opening.** The console asks the browser for the microphone, then asks the edge for a ticket
+  (`POST /auth/talk-ticket`, through `api.ticket`, as the event stream asks for its own) and opens
+  `WS /v1/me/talk` on the address the ticket came with. The first frame it sends is `ticket`, which is null
+  locally. A socket that closes before the planner's `started` frame is opened again with a new ticket, four
+  tries in all with the console's backoff, before the person is told. A browser does not say why a socket did
+  not open, so a refused handshake is tried again like a lost connection.
+- **Sound** (`sound.ts`). The microphone's sound goes up the whole time, silence included, in pieces of 32 ms of
+  16-bit PCM at the rate `started` names. `microphone.worklet.js` cuts the pieces where the browser makes sound,
+  apart from the page. The build ships it as a file of its own (`vite.config.ts`), since the page's content
+  policy takes a script only from the console's own address. Muxxy's voice plays as its pieces arrive, each
+  starting where the one before it ends. On `interrupted` the console stops the voice at once and drops what
+  waited to play.
+- **Whose turn.** The state is `speaking` while Muxxy's voice plays and `listening` the rest of the time. The
+  button's picture is a person and a robot face to face. The robot dims while the person speaks, from
+  `user_speech_started` to `user_speech_ended`, and the person dims while Muxxy speaks.
+- **The panel** under the button says "Listening" or "Muxxy is speaking". It shows the words of both sides,
+  newest last, in no live region, since Muxxy says its words aloud. Under "You can say" it offers up to four
+  buttons from the planner's `suggest` frame, and a press on one sends its words as a `text` frame.
+- **The open page.** The console sends a `page` frame with the page's title and the goal or task it shows, at
+  the start and whenever either changes.
+- **Ending.** A second press gives the microphone back at once, sends `end` and waits up to eight seconds for
+  the planner's `ended` frame. The panel then shows that frame's sentence and what the conversation cost, written
+  as every amount is (`money.ts`). Signing out and closing the page end the conversation too. A connection lost
+  while talking ends it and says so. Every failure shows under the button with what to do next.
+
 ## Routing
 
 Routing chooses a **tier** for each task. A tier has an ordered list of **candidates** and a thinking level. A
@@ -3558,8 +3597,10 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   feature declares its commands in a `commands.ts` beside its routes, and every navigation entry is a command that
   opens its page. A command has an id, a label, one sentence that says what it does, what it takes (a
   goal, a task, an amount, words, a need, an issue or several, canceled goals or a next step), whether it changes
-  anything, the question its button asks first, and what it runs: a page to open, or a described send. Its label
-  stands alone, since the palette lists it with no page around it: "Pause the goal", "Fix the default branch". A
+  anything, the question its button asks first, and what it runs: a page to open, a described send, or something
+  the console does itself (`does`), such as turning a spoken conversation on. A shortcut is keys pressed one after
+  another (`g o`), or one key held with ⌘ or Ctrl (`mod+.`), which also runs while the person types in a field.
+  Its label stands alone, since the palette lists it with no page around it: "Pause the goal", "Fix the default branch". A
   command may also have short words for its button, whose place says what it is about: "Pause", "Fix it"
   (`buttonLabel`). The command
   palette (`components/CommandPalette.tsx`, ⌘K or Ctrl+K) and the keyboard shortcuts hold no list of their own.

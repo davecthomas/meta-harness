@@ -116,6 +116,7 @@ test.each(all)("the command for $name is NeedButton's first button", async ({ ne
     fireEvent.click(button);
     return waitFor(() => expect(screen.getByTestId("where").textContent).toBe(page));
   }
+  if (!("send" in command.runs)) throw new Error(`${command.id} neither opens a page nor runs a send`);
   const described = command.runs.described(given);
   fireEvent.click(button);
   if (command.asks) {
