@@ -11,11 +11,11 @@ from __future__ import annotations
 import enum
 import re
 
-# The words and phrases of a yes, those of a no, and those that hold back from either.
+# The words and phrases of a yes, those of a no, and those that hold back, put it off or ask something.
 YES = frozenset("yes yeah yep yup yea sure ok okay correct confirm confirmed absolutely definitely".split())
 GO = ("go ahead", "go for it", "do it", "please do", "sounds good", "that's right", "of course")
 NO = frozenset("no nope nah not don't dont never stop".split())
-HOLDS = frozenset("but wait instead unless".split())
+HOLDS = frozenset("but wait instead unless forget leave later what why how which".split())
 
 
 class Answer(enum.Enum):

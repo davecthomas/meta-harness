@@ -7,10 +7,11 @@ however many commands the console has.
 
 The planner checks every call here before the console sees it. The command is one the console sent. The
 person has said something since the last command, so nothing a tool returned can set off a second one. Each
-goal or task it is about is one the person can see. A command whose button asks first, and any command given
-an amount or words, comes back to the model as a question: it runs on a second call, the same way, once the
-person's own words are a clear yes (talk_yes.py). The console then runs the command as its palette does and says what happened, and the
-model is told where the goal or the task stands now and what needs the person next.
+goal or task it is about is one the person can see. A command the console marks as one that asks first, and any
+command given an amount or words, comes back to the model as a question: it runs on a second call, the same way,
+once the person's own words are a clear yes (talk_yes.py). The console then runs the command as its palette does
+and says what happened, and the model is told where the goal or the task stands now and what needs the person
+next.
 
 What the planner made of each call is noted in a `talk_tools.Took`, for the line that records what Muxxy
 understood (talk_lines.py): the command, what it was about, which of an amount and words it carried, and why
