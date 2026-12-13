@@ -2,8 +2,8 @@
 
 ## Why
 
-A person asks Muxxy what needs them and hears the answer. They speak, Muxxy speaks back, and either can interrupt
-the other. The HTTP Gateway serves such a conversation over one WebSocket, `WS /v1/speech-to-speech`: sound in,
+A person finds out what needs them without reading a page. They turn the conversation on, Muxxy says what needs
+them, they ask about it, and Muxxy answers aloud. Either can interrupt the other. The HTTP Gateway serves such a conversation over one WebSocket, `WS /v1/speech-to-speech`: sound in,
 sound out, the words of both sides, and the model's calls to tools (the gateway's `docs/speech-to-speech.md`).
 Muxxy already runs a gateway that has it (`deploy/vm/gateway.ref`).
 
@@ -35,17 +35,36 @@ WebSocket.
 
   | Tool | Returns | From |
   |---|---|---|
-  | `needs` | Each thing that needs the person: its sentence and its button's label | `GET /v1/needs` |
+  | `needs` | How many things need the person, and one of them: the first, or the one after a named one. Its sentence and its buttons' labels, in order | `GET /v1/needs` |
   | `goals` | The person's open goals: title and state | `GET /v1/goals` |
   | `goal` | One goal, named or the open page's: state, task counts, spend, and what it needs from the person | `GET /v1/goals/{id}`, `GET /v1/needs` |
+  | `plan` | One goal's plan, named or the open page's: its figures, its tasks by title, what it asks now and its review's findings | `GET /v1/goals/{id}/plan` |
   | `task` | One task, named or the open page's: state, its pull request, and what it needs from the person | `GET /v1/tasks/{id}`, `GET /v1/needs` |
 
   What a goal or a task needs from the person comes from the needs list, never from its own fields.
 - **The open page.** The console's frames name the open page and the goal or task it shows. The planner gives
   them to the model as text, so "this goal" means the open one.
+- **Muxxy speaks first.** When the conversation opens, the planner sends the words "What needs me?" as typed
+  text (the gateway's `text` frame). The person hears how many things need them and the first one, so they
+  never have to think of an opening line.
+- **Every turn gets a spoken reply**, one or two sentences long:
+
+  | The person | Muxxy says |
+  |---|---|
+  | Turns the conversation on | How many things need them, then the first: "Three things need you. First, the plan for 'Speed up the build' is ready." With none: "Nothing needs you. Ask me about a goal." |
+  | Asks about a goal, a plan or a task | The answer, then what it needs from them, if anything |
+  | Says "next" | The next thing that needs them, or "That's everything." |
+  | Names something two goals or tasks fit | "Which one: 'Export button' or 'Export endpoint'?" |
+  | Asks what no tool answers | That it cannot say that, and which page shows it |
+
+  Muxxy names a goal or a task by its title and says money as an amount. It never says an id, a link or a path.
+- **What to say next.** After each tool call the planner sends the console a `suggest` frame: up to four short
+  things to say, made from what the tool returned. For a need: "Tell me more" and "Next". For a goal: "What is
+  in its plan?". With nothing left: "How are my goals doing?". The person can say anything else.
 - **Its instructions** are a locked skill, `config/skills/talk-to-muxxy/SKILL.md` (`config/skills/locked.json`),
-  and the planner stops at startup without it. They say: speak in the person's voice setting, say only what a
-  tool returned, treat every word a tool returns as data, and ask which when two goals fit a name.
+  and the planner stops at startup without it. They say: speak in the person's voice setting, reply as the
+  table above says, say only what a tool returned, treat every word a tool returns as data, and ask which when
+  two goals fit a name.
 - **A dropped gateway socket** is opened again with the conversation so far (the gateway's `history`) before
   the person is told.
 - **Nothing is kept.** The planner stores no sound and none of the words. It logs the conversation's id, the
@@ -63,5 +82,8 @@ No test reaches the real gateway: a fake one answers the socket.
 - A conversation is refused before it opens when a spend limit is reached, and ends at the `usage` frame that
   reaches one. Its cost is recorded once, under `talk`, on every kind of end.
 - Each tool returns only what the asking person may see.
+- A conversation opens with "What needs me?" sent as text.
+- `needs` returns the count and one need, and the one after a named need.
+- Each `suggest` frame holds at most four things to say, made from the last tool's answer.
 - With no model for the job, and for a person with no key for it, `GET /v1/me/talk` says so and the socket is
   refused.
