@@ -10,7 +10,7 @@ import { useNeedsYou } from "../features/overview/needsYou";
 import { ConfirmDialog } from "./ConfirmButton";
 import { Failed } from "./Failed";
 import { ReadFailed } from "./ReadFailed";
-import { typing } from "./rowKeys";
+import { alone, plainKey } from "./rowKeys";
 import { Said } from "./Said";
 import { statusLabel } from "./status";
 import { useData } from "../data";
@@ -85,13 +85,18 @@ export function CommandPalette({ admin }: { admin: boolean }) {
     setRan(command.id);
     void runCommand(command).then((why) => why ?? shut());
   };
-  const latest = useRef({ mine, run });
-  latest.current = { mine, run };
+  const latest = useRef({ mine, run, open });
+  latest.current = { mine, run, open };
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        // It opens on every command, whatever was last searched for.
+        if (!latest.current.open) {
+          setQ("");
+          setAt(0);
+        }
         setOpen((o) => !o);
         return;
       }
@@ -101,7 +106,13 @@ export function CommandPalette({ admin }: { admin: boolean }) {
         e.preventDefault();
         return latest.current.run(held);
       }
-      if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      // The palette takes a moment to open and give its field the focus. What is typed meanwhile is its search.
+      if (latest.current.open) {
+        if (!alone(e) || e.key.length !== 1 || e.key === " ") return;
+        e.preventDefault();
+        return setQ((was) => was + e.key);
+      }
+      if (!plainKey(e)) return;
       // A shortcut may be two keys, such as g then o: the first waits for the second, and any other key ends it.
       const begun = pending.current;
       const keys = begun ? `${begun} ${e.key}` : e.key;

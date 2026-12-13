@@ -3682,7 +3682,8 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   spoken conversation on. What a command may also be given (`may`) it reads when given and runs without, and the
   service keeps what it holds: the spend limit a retry sends, a note for Plan again. A shortcut is keys pressed one
   after another (`g o`), or one key held with ⌘ or Ctrl (`mod+.`), which also runs while the person types in a
-  field. Its label stands alone, since the palette lists it with no page around it: "Pause the goal", "Cancel the
+  field. A key pressed alone is text in a field, and the dialog's own while a dialog is open (`plainKey`,
+  `components/rowKeys.ts`). Its label stands alone, since the palette lists it with no page around it: "Pause the goal", "Cancel the
   task". A command may also have short words for its button, whose place says what it is about: "Pause", "Cancel task"
   (`buttonLabel`). The command
   palette (`components/CommandPalette.tsx`, ⌘K or Ctrl+K) and the keyboard shortcuts hold no list of their own.

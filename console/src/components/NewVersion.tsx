@@ -4,6 +4,7 @@ import { useNow } from "../clock";
 import { Text } from "@mantine/core";
 import { useLocation } from "react-router-dom";
 import { api } from "../api";
+import { dialogOpen } from "./rowKeys";
 import { anyUnsaved } from "./UnsavedChanges";
 
 // A page open across a deploy keeps running the console it loaded, so new buttons and fixes stay out of it: an
@@ -53,7 +54,7 @@ export function busy(): boolean {
   if (anyUnsaved()) return true;
   const at = document.activeElement as HTMLElement | null;
   const typing = !!at && (at.tagName === "TEXTAREA" || at.isContentEditable || (at.tagName === "INPUT" && !["checkbox", "radio", "button", "submit"].includes((at as HTMLInputElement).type)));
-  return typing || document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+  return typing || dialogOpen();
 }
 
 export function NewVersion() {
