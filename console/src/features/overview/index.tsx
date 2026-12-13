@@ -4,5 +4,5 @@ import type { Feature } from "../types";
 
 export const feature: Feature = {
   routes: [{ path: "/", element: <Overview /> }],
-  nav: [{ section: "Operate", label: "Overview", to: "/", icon: IconLayoutDashboard }],
+  nav: [{ section: "Operate", label: "Overview", to: "/", icon: IconLayoutDashboard, keys: "g o" }],
 };

@@ -8,5 +8,5 @@ export const feature: Feature = {
     { path: "/tasks", element: <TasksPage /> },
     { path: "/tasks/:taskId", element: <TaskPage /> },
   ],
-  nav: [{ section: "Operate", label: "Tasks", to: "/tasks", icon: IconListCheck }],
+  nav: [{ section: "Operate", label: "Tasks", to: "/tasks", icon: IconListCheck, keys: "g t" }],
 };
