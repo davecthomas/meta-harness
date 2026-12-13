@@ -1,6 +1,7 @@
 import type { ComponentType, ReactElement } from "react";
+import type { Command } from "../commands";
 
-// What a feature adds to the console: its routes, and its entries in the navigation.
+// What a feature adds to the console: its routes, its entries in the navigation, and its commands.
 export interface Feature {
   // admin: a page only an admin may open. Anyone else who opens its address is told so, and not shown the page.
   routes: { path: string; element: ReactElement; admin?: boolean }[];
@@ -18,5 +19,10 @@ export interface Feature {
     // last: placed after the entries that open in the pane. badge: a count shown at the entry's right.
     last?: boolean;
     badge?: ComponentType;
+    // The keyboard shortcut that opens the page, each key apart: "g o". The page's command carries it.
+    keys?: string;
   }[];
+  // What the feature lets a person do besides opening a navigation entry, which is a command already
+  // (commands.ts): declared in the feature's commands.ts, beside its routes.
+  commands?: Command[];
 }

@@ -1,11 +1,15 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { forgetNeeds } from "../features/overview/needsYou";
 import { theme } from "../theme";
 import { CommandPalette } from "./CommandPalette";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  forgetNeeds();
+});
 
 function renderShell() {
   vi.stubGlobal("fetch", () =>
@@ -69,4 +73,99 @@ test("g then g goes to Goals, and ? lists the shortcuts", async () => {
   expect(await screen.findByText("goals page")).toBeTruthy();
   fireEvent.keyDown(window, { key: "?" });
   expect(await screen.findByText("Open the command palette")).toBeTruthy();
+});
+
+// The palette reads the registry of commands and the needs list. needs: what GET /v1/needs serves. refuse: the
+// status a send is answered with. Returns every send the palette made.
+function Where() {
+  const { pathname, search } = useLocation();
+  return <p data-testid="where">{pathname + search}</p>;
+}
+
+function renderPalette({ admin = false, needs = [] as object[], refuse = 0 } = {}) {
+  const sent: { url: string; method: string }[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const respond = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+    if (init?.method && init.method !== "GET") {
+      sent.push({ url, method: init.method });
+      return refuse ? respond({ detail: "The goal has no approved plan." }, refuse) : respond({ id: "t-1", title: "CSV export", status: "running" });
+    }
+    if (url === "/v1/needs") return respond({ needs, waiting: [], informs: [] });
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({});
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/"]}>
+        <CommandPalette admin={admin} />
+        <Where />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  return sent;
+}
+
+const labels = async () => within(await screen.findByTestId("palette-results")).getAllByRole("button").map((row) => row.textContent ?? "");
+const need = (action: string, more: object = {}) => ({ key: `${action}:g-1`, what: "It waits for you.", ref: "", action, asks: "Over budget", title: "Speed up the build", since: "", goal_id: "g-1", goal: "Speed up the build", label: "", ...more });
+
+test("the palette lists a command for each page, and an admin's only for an admin", async () => {
+  renderPalette();
+  const mine = await labels();
+  for (const page of ["Overview", "Goals", "Tasks", "Repos", "Performance", "Help", "Settings"]) expect(mine).toContain(`${page}Pages`);
+  expect(mine).toContain("New goalActions");
+  for (const page of ["Configuration", "Users", "Logs", "Repositories", "System Health Goals"]) expect(mine).not.toContain(`${page}Pages`);
+});
+
+test("an admin is offered the admin's pages too, and one opens from the palette", async () => {
+  renderPalette({ admin: true });
+  const mine = await labels();
+  for (const page of ["Overview", "Configuration", "Users", "Logs", "Repositories", "Issue trackers", "System Health Goals", "Muxxy Health"]) expect(mine).toContain(`${page}Pages`);
+  fireEvent.click(screen.getByText("Users"));
+  await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/sysadmin/users"));
+});
+
+test("an item of the needs list is listed under its button's label and what it is about, and opens what the button opens", async () => {
+  renderPalette({ needs: [need("raise_budget")] });
+  // The button says Raise the budget; the list's own word for the need, Over budget, is not the label.
+  fireEvent.click(await screen.findByText("Raise the budget: Speed up the build"));
+  await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?need=raise_budget&key=raise_budget%3Ag-1"));
+  await waitFor(() => expect(screen.queryByLabelText("Search the console")).toBeNull());
+});
+
+test("a need whose button sends is run through useAction, and the palette closes once it is answered", async () => {
+  const sent = renderPalette({ needs: [need("build_plan")] });
+  fireEvent.click(await screen.findByText("Build this plan: Speed up the build"));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/goals/g-1/resume", method: "POST" }]));
+  await waitFor(() => expect(screen.queryByLabelText("Search the console")).toBeNull());
+});
+
+test("a send the service refuses says why in the palette, which stays open", async () => {
+  renderPalette({ needs: [need("build_plan")], refuse: 409 });
+  fireEvent.click(await screen.findByText("Build this plan: Speed up the build"));
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("The goal has no approved plan.");
+  expect(failed.textContent).toContain("Nothing changed.");
+  expect(screen.getByLabelText("Search the console")).toBeTruthy();
+});
+
+test("a need whose button asks first asks in the palette too, and sends only on the answer", async () => {
+  const sent = renderPalette({ needs: [need("merge", { key: "merge:t-1", task_id: "t-1", title: "CSV export" })] });
+  fireEvent.click(await screen.findByText("Merge: CSV export"));
+  expect(await screen.findByText("Merge this pull request?")).toBeTruthy();
+  expect(sent).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/tasks/t-1/merge", method: "POST" }]));
+  await waitFor(() => expect(screen.queryByText("Merge this pull request?")).toBeNull());
+});
+
+test("the shortcuts ? lists are the commands' own, and n opens a new goal", async () => {
+  renderPalette();
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  fireEvent.keyDown(window, { key: "?" });
+  expect(await screen.findByText("Opens the Overview page")).toBeTruthy();
+  expect(screen.getByText("Opens the form for a new goal")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "n" });
+  await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/goals/new"));
 });

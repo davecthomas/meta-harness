@@ -10,7 +10,7 @@ import { goalBadge } from "../../components/Outside";
 import { useReadPages } from "../../readPages";
 import { Refreshing } from "../../components/Refreshing";
 import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
-import { useRowKeys } from "../../components/CommandPalette";
+import { useRowKeys } from "../../components/rowKeys";
 import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
 import { budgetLine, costOf, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";

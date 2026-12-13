@@ -12,7 +12,7 @@ import { TileGrid, type TileSize } from "../../components/TileGrid";
 import { SideScroll } from "../../components/SideScroll";
 import { VerdictBadge } from "./words";
 import { WaitLine } from "./WaitLine";
-import { useRowKeys } from "../../components/CommandPalette";
+import { useRowKeys } from "../../components/rowKeys";
 import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { useNeededTasks } from "./shownStatus";
 import { TaskList, type TaskRow } from "./TaskList";

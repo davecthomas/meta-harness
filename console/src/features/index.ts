@@ -11,6 +11,10 @@ import { feature as setup } from "./setup";
 import { feature as settings } from "./settings";
 import { feature as github } from "./github";
 import { feature as help } from "./help";
+import { commandsOf, type Command } from "../commands";
 import type { Feature } from "./types";
 
 export const FEATURES: Feature[] = [overview, goals, plan, tasks, repos, performance, config, admin, setup, settings, github, help];
+
+// Every command the features declare, with one for each navigation entry (commands.ts).
+export const COMMANDS: Command[] = commandsOf(FEATURES);

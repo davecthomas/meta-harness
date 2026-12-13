@@ -3435,6 +3435,19 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
 
 - **Needs:** use only `GET /v1/needs`, through `needsYou.ts` and `NeedButton`. Define needs in `planner/actions.py`.
   A send that can change needs names `needs` among the kinds it changes, and the store reads the list again.
+- **Commands:** what the console can do is one list (`console/src/commands.ts`, `features/index.ts` `COMMANDS`). A
+  feature declares its commands in a `commands.ts` beside its routes, and every navigation entry is a command that
+  opens its page. A command has an id, its button's label, one sentence that says what it does, what it takes (a
+  goal, a task, an amount, words or a need), whether it changes anything, the question its button asks first, and
+  what it runs: a page to open, or a described send. The command palette (`components/CommandPalette.tsx`, ⌘K or
+  Ctrl+K) and the keyboard shortcuts hold no list of their own. They offer the commands whose arguments the open
+  page gives, an admin's to an admin only, and each item of the needs list as the command of its first button
+  (`features/goals/needCommands.ts`), labeled by that button and what the item is about. A command that sends runs
+  through `useAction`, after its question when its button asks first (`ConfirmDialog`). `commands.test.ts` fails a
+  navigation entry with no command, a command with no sentence, two commands with one label, and a described send
+  that no command names and that is not on its list of sends still to name, which only shrinks.
+  `needCommands.test.tsx` draws `NeedButton` for every action and fails when its first button and the need's
+  command differ in label, page or send.
 - **Headings and titles:** every page draws one `h1`, with `PageHeader`, and its sections use `h2` and their parts
   `h3`, with no level skipped. A page without `PageHeader` still draws its own `h1`. Each page sets its tab title with
   `usePageTitle` (`components/ui.tsx`): "Tasks · Muxxy" for a list, "<name> · Goal · Muxxy" or "<name> · Task · Muxxy"
