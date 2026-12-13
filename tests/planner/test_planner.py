@@ -1788,7 +1788,8 @@ def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually
         asked.append(ref)
         if ref == "HEAD":
             # The default branch also deploys, which no pull request does.
-            usual = [check("tests", "completed", "success", 100), check("sandbox", "completed", "success", 240)]
+            # It skipped the sandbox check, which its pull request had passed.
+            usual = [check("tests", "completed", "success", 100), check("sandbox", "completed", "skipped", 0)]
             return [*usual, check("deploy", "completed", "success", 460)]
         if ref == "m1":
             return [check("tests", "completed", "failure", 90)]
@@ -1798,10 +1799,15 @@ def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually
             check("scan", "completed", "skipped", 1),
         ]
 
+    async def ran_before_merging(repo, names):
+        assert names == {"sandbox"}
+        return [check("sandbox", "completed", "success", 240)]
+
     async def newest_containing(repo, base, sha):
         return newest["sha"] or sha
 
     newest = {"sha": ""}
+    monkeypatch.setattr(code_hosts.GitHub, "ran_before_merging", staticmethod(ran_before_merging))
     # The planner's pass that follows the event stream is off in a test: say it has just read it.
     monkeypatch.setattr(kept, "_heard", time.monotonic())
     monkeypatch.setattr(code_hosts.GitHub, "read_pull_request", staticmethod(read_pull_request))

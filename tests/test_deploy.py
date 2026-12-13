@@ -13,6 +13,7 @@ import sys
 import importlib.util
 import re
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -20,6 +21,15 @@ pytestmark = pytest.mark.console_source
 
 ROOT = Path(__file__).resolve().parents[1]
 UNITS = ROOT / "deploy" / "vm" / "units"
+
+
+def _checks_scripts() -> tuple[ModuleType, ModuleType]:
+    """deploy/checks_scope.py and deploy/main_checks.py, imported as the workflows run them: from their folder."""
+    sys.path.insert(0, str(ROOT / "deploy"))
+    try:
+        return importlib.import_module("checks_scope"), importlib.import_module("main_checks")
+    finally:
+        sys.path.remove(str(ROOT / "deploy"))
 
 
 def _env_lines(unit: str) -> list[str]:
@@ -144,21 +154,29 @@ def test_every_shell_script_a_workflow_or_the_vm_runs_parses():
     assert broken == {}
 
 
+def _check_jobs() -> dict[str, dict]:
+    """The jobs of the two check workflows by name, without the two that only say which jobs to skip."""
+    import yaml
+
+    found = {}
+    for workflow in ("control-plane.yml", "e2e.yml"):
+        for job in yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"].values():
+            found[job["name"]] = job
+    return {name: job for name, job in found.items() if "which" not in name}
+
+
 def test_the_deploy_workflow_waits_for_every_check_main_runs():
     """A renamed CI job would leave the deploy waiting for a check that never comes."""
-    jobs = set()
-    for workflow in ("control-plane.yml", "e2e.yml"):
-        jobs |= set(re.findall(r"^    name: (.+)$", (WORKFLOWS / workflow).read_text(), re.M))
-    # Not checks of the code: they only say which checks a pull request needs.
-    jobs -= {"which checks this change needs", "which control plane checks this change needs"}
-    # A pull request's own reports of what it adds unchecked: they never run on main, so no deploy waits for them.
-    jobs -= {"what this change adds unchecked", "type errors this change adds"}
-    # The sandbox check's parts: "sandbox runs this repo's checks" stands for them all, and is the one waited for.
-    jobs = {job for job in jobs if not job.startswith("sandbox check part ")}
-    deploy = (WORKFLOWS / "deploy.yml").read_text()
-    waited = set(re.search(r'CHECKS: "(.+)"', deploy).group(1).split("|"))
-    assert waited == jobs
-    assert f'"$passed" -eq {len(jobs)}' in deploy
+    scope, checks = _checks_scripts()
+    # A pull request's own reports of what it adds unchecked never run on main, so no deploy waits for them. The
+    # sandbox check's parts have one result, "sandbox runs this repo's checks", and that is the one waited for.
+    on_main = {
+        name
+        for name, job in _check_jobs().items()
+        if "github.event_name == 'pull_request'" not in job["if"] and not name.startswith("sandbox check part ")
+    }
+    assert set(checks.REQUIRED) == on_main
+    assert set().union(*scope.SKIPS.values()) == {n for n in _check_jobs() if not n.startswith("sandbox check part ")}
 
 
 def test_the_deploy_workflow_signs_in_with_what_the_platform_stack_creates():
@@ -458,11 +476,7 @@ def test_the_platform_stack_checks_the_project_number_it_is_given():
 
 
 def test_only_a_console_source_or_docs_change_skips_the_slow_checks():
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("checks_scope", ROOT / "deploy" / "checks_scope.py")
-    scope = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(scope)
+    scope, _ = _checks_scripts()
 
     assert not scope.needs_slow_checks(["console/src/features/tasks/TaskPage.tsx", "console/src/theme.ts"])
     assert not scope.needs_slow_checks(["docs/technical-design.md", "README.md", "console/src/api.ts", ""])
@@ -483,11 +497,7 @@ def test_only_a_console_source_or_docs_change_skips_the_slow_checks():
 
 def test_a_change_to_the_consoles_source_alone_runs_only_the_console_check():
     """A string's wording took a five-minute Python suite (2026-11-29): no Python file had changed."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("checks_scope", ROOT / "deploy" / "checks_scope.py")
-    scope = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(scope)
+    scope, _ = _checks_scripts()
 
     assert scope.scope(["console/src/features/config/SkillsView.tsx"]) == "console"
     assert scope.scope(["console/src/api.ts", "docs/technical-design.md", "README.md"]) == "console"
@@ -497,33 +507,30 @@ def test_a_change_to_the_consoles_source_alone_runs_only_the_console_check():
     assert scope.scope(["console/src/api.ts", "src/meta_harness/planner/service.py"]) == "run"
     assert scope.scope(["console/package.json"]) == "run"
     assert scope.scope([]) == "run"
+    assert "console web app" not in scope.SKIPS["console"] and "control plane tests" in scope.SKIPS["console"]
+    assert set(scope.SKIPS["skip"]) == {"zero-cost end-to-end check", "sandbox runs this repo's checks"}
     workflow = (ROOT / ".github" / "workflows" / "control-plane.yml").read_text()
-    test_job = workflow.split("  test:", 1)[1].split("\n    steps:", 1)[0]
-    assert "needs.scope.outputs.scope != 'console'" in test_job
     console_job = workflow.split("  console:", 1)[1]
     # Every test that reads the console's source runs there (tests/test_console_source_mark.py), and none skips.
     assert "uv run pytest -q -rs -n auto -m console_source tests | tee pytest.out" in console_job, "the scan moves"
     assert 'if grep "SKIPPED" pytest.out; then' in console_job and "set -o pipefail" in console_job
 
 
-def test_the_checks_skip_only_on_an_explicit_answer_and_never_on_main():
-    workflow = (ROOT / ".github" / "workflows" / "e2e.yml").read_text()
-    guard = "if: ${{ !cancelled() && (needs.scope.outputs.slow == 'run' || needs.scope.result != 'success') }}"
-    assert workflow.count(guard) == 3, "the end-to-end check, the sandbox check's parts and their one result"
-    for job in ("  e2e:", "  image-check-parts:", "  image-checks:"):
-        assert guard in workflow.split(job, 1)[1].split("\n    steps:", 1)[0], job
-    docs = "if: ${{ !cancelled() && needs.scope.outputs.slow != 'docs' && needs.scope.outputs.slow != 'console' }}"
-    assert docs in workflow.split("  harness-server:", 1)[1].split("\n    steps:", 1)[0]
-    # Anything but a pull request, a push to main among them, runs them: the deploy waits for all five checks.
-    assert 'slow=run\n          if [ "$EVENT" = pull_request ]; then' in workflow
-    control = (ROOT / ".github" / "workflows" / "control-plane.yml").read_text()
-    guard = "if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}"
-    assert guard in control.split("  console:", 1)[1].split("\n    steps:", 1)[0], "the console check"
-    tests = "if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}"
-    assert tests in control.split("  test:", 1)[1].split("\n    steps:", 1)[0], "the control plane tests"
-    assert 'scope=run\n          if [ "$EVENT" = pull_request ]; then' in control
-    deploy = (ROOT / ".github" / "workflows" / "deploy.yml").read_text()
-    assert "sandbox runs this repo's checks" in deploy and "zero-cost end-to-end check" in deploy
+def test_each_check_skips_only_when_the_scope_job_names_it():
+    """With no list, when the scope job fails or times out, `'[]'` stands in and the check runs."""
+    for name, job in _check_jobs().items():
+        listed = "sandbox runs this repo's checks" if name.startswith("sandbox check part ") else name
+        quoted = listed.replace("'", "''")
+        skips = f"!contains(fromJSON(needs.scope.outputs.skip || '[]'), '{quoted}') }}}}"
+        assert job["if"] in (
+            f"${{{{ !cancelled() && {skips}",
+            f"${{{{ github.event_name == 'pull_request' && {skips}",
+        ), name
+        assert "scope" in job["needs"], name
+    for workflow in ("control-plane.yml", "e2e.yml"):
+        text = (WORKFLOWS / workflow).read_text()
+        assert 'run: python3 deploy/checks_scope.py "$GITHUB_EVENT_NAME" "$GITHUB_SHA" >>"$GITHUB_OUTPUT"' in text
+        assert "skip: ${{ steps.scope.outputs.skip }}" in text and "fetch-depth: 2" in text
 
 
 def test_the_job_with_the_deploy_identity_runs_no_file_from_src():
@@ -646,52 +653,146 @@ def test_a_newer_merge_never_cancels_the_checks_the_deploy_of_an_earlier_one_wai
         assert "-${{ github.ref }}\n" not in workflow, name
 
 
-def _tested_already():
-    spec = importlib.util.spec_from_file_location("tested_already", ROOT / "deploy" / "tested_already.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+class _GitHub:
+    """GitHub's answers about one merged commit, `merge`, the commit before it, `before`, and the pull request's last
+    one, `head`. A check is named by its first word, and one left out did not run."""
+
+    def __init__(self, **checks: dict[str, str]) -> None:
+        self.checks = checks
+        self.trees = {"merge": "t1", "head": "t1"}
+        self.pulls = [{"merged_at": "2026-12-13T20:00:00Z", "head": {"sha": "head"}}]
+
+    def __call__(self, path: str) -> object:
+        where = path.removeprefix("repos/o/r/")
+        if where == "commits/merge/pulls":
+            return self.pulls
+        if where.startswith("git/commits/"):
+            return {"tree": {"sha": self.trees[where.removeprefix("git/commits/")]}}
+        commit = re.fullmatch(r"commits/(\w+)/check-runs\?per_page=100", where).group(1)
+        return {"check_runs": [_run(first, how) for first, how in self.checks.get(commit, {}).items()]}
 
 
-def test_a_deploy_skips_mains_checks_only_when_the_pull_request_passed_every_one_on_the_same_files():
-    """A deploy spent seven to eight of its eleven minutes waiting for checks that had just passed on the
-    pull request, on exactly the files it merged."""
-    module = _tested_already()
-
-    def runs(**ended: str) -> list[dict]:
-        names = {name: "success" for name in module.REQUIRED} | {k.replace("_", " "): v for k, v in ended.items()}
-        return [{"name": name, "status": "completed", "conclusion": how} for name, how in names.items() if how]
-
-    assert module.tested(runs())
-    # A pull request skips only what checks_scope.py lets it (every check, for documentation alone): that counts
-    # as passed.
-    assert module.tested([{"name": n, "status": "completed", "conclusion": "skipped"} for n in module.REQUIRED])
-    assert module.tested(runs(zero_cost_end_to_end_check="skipped"))
-    # A check failed, canceled, neutral, still running or never run: the deploy waits.
-    assert not module.tested(runs(control_plane_tests="neutral"))
-    assert not module.tested(runs(console_web_app="failure"))
-    assert not module.tested(runs(harness_server_tests="cancelled"))
-    assert not module.tested(runs(harness_server_tests=""))
-    running = [*runs(), {"name": "control plane tests", "status": "in_progress", "conclusion": None}]
-    assert not module.tested(running)
-    assert not module.tested([]) and not module.tested(
-        runs() + [{"name": "console web app", "status": "completed", "conclusion": "failure"}]
-    )
-    # The checks it asks about are the ones the deploy waits for.
-    deploy = (WORKFLOWS / "deploy.yml").read_text()
-    assert set(module.REQUIRED) == set(re.search(r'CHECKS: "(.+)"', deploy).group(1).split("|"))
+CHECKS = {
+    "control": "control plane tests",
+    "console": "console web app",
+    "e2e": "zero-cost end-to-end check",
+    "harness": "harness server tests",
+    "sandbox": "sandbox runs this repo's checks",
+}
 
 
-def test_the_deploy_trusts_the_pull_requests_checks_only_for_the_same_tree_and_else_waits_for_mains():
-    deploy = (WORKFLOWS / "deploy.yml").read_text()
-    step = deploy.split("- name: see whether these files already passed their checks on the pull request")[1].split(
-        "- name:"
-    )[0]
-    assert '"$tree" != "$pr_tree"' in step and "git/commits/$SHA" in step and "git/commits/$head" in step
-    assert "python3 deploy/tested_already.py || echo wait" in step, "an answer that cannot be read is a wait"
-    assert "select(.merged_at != null)" in step, "only a pull request that merged counts"
-    wait = deploy.split("- name: wait for main's checks to pass at this commit")[1].split("- name:")[0]
-    assert "if: steps.tested.outputs.already != 'true'" in wait
+def _run(first: str, how: str) -> dict:
+    """A check's run that ended this way, or that is still `running`."""
+    name, done = CHECKS.get(first, first), how != "running"
+    ended = {"status": "completed", "conclusion": how} if done else {"status": "in_progress", "conclusion": None}
+    return {"name": name, **ended, "html_url": f"https://x/{first}"}
+
+
+def _all(how: str, **but: str) -> dict[str, str]:
+    return {**dict.fromkeys(CHECKS, how), **but}
+
+
+def _settled(github: _GitHub, unaltered: str = "run") -> set[str]:
+    scope, checks = _checks_scripts()
+    found = checks.settled("o/r", "merge", "before", scope.SKIPS[unaltered], github)
+    return {first for first, name in CHECKS.items() if name in found}
+
+
+def test_main_skips_each_check_that_passed_on_the_pull_request_on_the_same_files():
+    """Main ran for thirteen minutes after each merge, on exactly the files that had just passed."""
+    assert _settled(_GitHub(head=_all("success"))) == set(CHECKS)
+    # One that did not pass there runs, however it ended, and whatever another run of it said.
+    for how in ("failure", "cancelled", "neutral", "skipped", "running"):
+        assert _settled(_GitHub(head=_all("success", e2e=how))) == set(CHECKS) - {"e2e"}, how
+    again = [_run("control", "success"), _run("control", "failure"), _run("console", "success")]
+    assert _checks_scripts()[1].ended(again, "success") == {"console web app"}
+    # Main moved under the pull request, or nobody merged one: the files were never tested together.
+    moved, by_hand = _GitHub(head=_all("success")), _GitHub(head=_all("success"))
+    moved.trees["head"] = "t2"
+    by_hand.pulls = [{"merged_at": None, "head": {"sha": "head"}}]
+    assert _settled(moved) == _settled(by_hand) == set()
+
+
+def test_main_skips_what_the_change_cannot_alter_only_when_the_commit_before_passed_it():
+    """A console change merged after one that broke the control plane must not make main look healthy."""
+    not_the_consoles = set(CHECKS) - {"console"}
+    console_only = {**_all("skipped"), "console": "success"}
+    assert _settled(_GitHub(head=console_only, before=_all("success")), "console") == set(CHECKS)
+    # A check skipped on main is one main passes, so a run of such merges skips them all.
+    assert _settled(_GitHub(head=console_only, before=_all("skipped")), "console") == set(CHECKS)
+    for how in ("failure", "running", "cancelled"):
+        github = _GitHub(head=console_only, before=_all("success", control=how))
+        assert _settled(github, "console") == set(CHECKS) - {"control"}, how
+    # With main moved under it, the console's own check runs and the rest still cannot have changed.
+    moved = _GitHub(head=console_only, before=_all("success"))
+    moved.trees["head"] = "t2"
+    assert _settled(moved, "console") == not_the_consoles
+    assert _settled(_GitHub(head=_all("skipped"), before=_all("success")), "docs") == set(CHECKS)
+    # A change to code is never excused by the commit before it.
+    assert _settled(_GitHub(head=_all("failure"), before=_all("success"))) == set()
+
+
+def test_every_check_runs_when_github_cannot_be_read(monkeypatch):
+    _, checks = _checks_scripts()
+    waits: list[float] = []
+    monkeypatch.setattr(checks.time, "sleep", waits.append)
+
+    def down(*args: object, **kwargs: object) -> None:
+        raise subprocess.CalledProcessError(1, "gh", stderr="HTTP 503")
+
+    monkeypatch.setattr(checks.subprocess, "run", down)
+    assert checks.settled("o/r", "merge", "before", checks.REQUIRED) == []
+    assert waits == [2.0, 4.0, 8.0], "a read that fails is tried again before it counts"
+
+
+@pytest.mark.parametrize("event, skip", [("push", ["console web app"]), ("pull_request", [])])
+def test_the_scope_job_prints_the_scope_and_the_jobs_to_skip(monkeypatch, event, skip):
+    scope, checks = _checks_scripts()
+    asked = []
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(scope, "git", lambda *args: "before\n" if args[0] == "rev-parse" else "src/a.py\n")
+    monkeypatch.setattr(checks, "settled", lambda *args: asked.append(args) or ["console web app"])
+    printed = scope.outputs(event, "merge")
+    assert printed.splitlines() == ["scope=run", f"skip={json.dumps(skip)}"], "two outputs, one line each"
+    assert asked == ([("o/r", "merge", "before", ())] if event == "push" else []), "a pull request asks GitHub nothing"
+
+
+def test_the_deploy_waits_until_main_has_passed_or_skipped_every_check(monkeypatch, tmp_path):
+    _, checks = _checks_scripts()
+    monkeypatch.chdir(tmp_path)
+    github = _GitHub(merge={})
+    # What main says at each look: nothing yet, a check still running, then each one passed or skipped.
+    looks = iter([_all("skipped", e2e="running"), _all("skipped", e2e="success")])
+
+    def pause(seconds: float) -> None:
+        assert seconds == checks.LOOK_SECONDS
+        github.checks["merge"] = next(looks)
+
+    assert checks.wait("o/r", "merge", github, pause) == 0
+    assert next(looks, None) is None and not checks.FAILED_CHECKS.exists()
+
+    # A check that ended any other way stops the deploy, and the issue it opens names it and links its run.
+    for how in ("failure", "cancelled", "timed_out", "neutral"):
+        github.checks["merge"] = {**_all("success", control=how, e2e="running"), "deploy to Google Cloud": "failure"}
+        assert checks.wait("o/r", "merge", github, pause) == 1
+        assert checks.FAILED_CHECKS.read_text() == f"- control plane tests: {how}, https://x/control\n"
+
+
+def test_the_deploy_keeps_looking_while_github_does_not_answer_and_gives_up_in_time(monkeypatch, tmp_path):
+    _, checks = _checks_scripts()
+    monkeypatch.chdir(tmp_path)
+    answers = iter([checks.Unread("down"), {"check_runs": [_run(first, "success") for first in CHECKS]}])
+
+    def once_down(path: str) -> object:
+        if isinstance(answer := next(answers), Exception):
+            raise answer
+        return answer
+
+    assert checks.wait("o/r", "merge", once_down, lambda _: None) == 0
+    waited: list[float] = []
+    assert checks.wait("o/r", "merge", _GitHub(merge=_all("running")), waited.append) == 1
+    assert sum(waited) == (checks.LOOKS - 1) * checks.LOOK_SECONDS
+    assert checks.FAILED_CHECKS.read_text() == "The checks did not finish in 30 minutes.\n"
 
 
 def test_a_waiting_deploy_ships_its_own_commit_when_main_moves_on():
@@ -989,11 +1090,12 @@ def test_a_merge_skips_its_deploy_only_on_an_explicit_answer_and_a_deploy_by_han
     assert '/mh/edge"' in deploy and '"$settings"):${{ github.sha }}"' in deploy, "the edge image's tag is its commit"
 
 
-def test_code_a_documentation_merge_deploys_waits_for_mains_checks():
-    """Its pull request skipped every check, which says nothing about code whose own deploy it replaced."""
+def test_every_deploy_waits_for_mains_checks():
+    """The code a documentation merge deploys included, whose own deploy it replaced: main says whether it passes."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
-    step = deploy.split("- name: see whether these files already passed their checks on the pull request")[1]
-    assert "if: needs.production.outputs.docs != 'true'" in step.split("run: |")[0]
+    step = deploy.split("- name: wait for main's checks to pass at this commit")[1].split("      - ")[0]
+    assert 'run: python3 deploy/main_checks.py "$GITHUB_SHA"' in step and "if:" not in step
+    assert "id: checks" in step and "checks: read" in deploy
 
 
 def test_only_the_job_that_deploys_is_named_for_it():
@@ -1448,17 +1550,15 @@ def test_the_vm_moves_to_the_commit_before_the_edge_and_the_console():
     assert "cloud_run" not in vm and "firebase" not in vm, "the VM's own apply leaves the edge and the console"
 
 
-def test_both_workflows_list_a_moved_file_under_its_old_path_too():
-    for name in ("e2e.yml", "control-plane.yml"):
-        text = (Path(__file__).parent.parent / ".github/workflows" / name).read_text()
-        lines = [x for x in text.splitlines() if "git diff --name-only" in x]
-        assert lines and all("--no-renames" in x for x in lines), name
+def test_a_moved_file_is_listed_under_its_old_path_too(monkeypatch):
+    scope, _ = _checks_scripts()
+    asked = []
+    monkeypatch.setattr(scope, "git", lambda *args: asked.append(args) or "docs/a.md\n")
+    assert scope.outputs("pull_request", "merge").startswith("scope=docs\n")
+    assert asked == [("diff", "--name-only", "--no-renames", "HEAD^1", "HEAD")]
 
 
 def test_a_file_moved_into_docs_or_the_console_still_runs_the_checks():
-    path = Path(__file__).parent.parent / "deploy/checks_scope.py"
-    spec = importlib.util.spec_from_file_location("checks_scope", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module, _ = _checks_scripts()
     assert module.scope(["src/a.py", "docs/a.py"]) == "run"
     assert module.scope(["src/a.py", "console/src/a.ts"]) == "run"

@@ -3872,9 +3872,10 @@ A merge doesn't deploy if only `docs/`, `README.md` and `AGENTS.md` changed sinc
 (`deploy/production_needs.py`). The VM and edge must both run that commit. Its deploy must have passed, and no later
 one may have failed. If any of this is in doubt, the merge deploys. A deploy started by hand always runs.
 
-1. **Check main.** All five required checks must pass, unless the pull request has the same files, and each check
-   passed or was skipped there (`tested_already.py`). A documentation merge that deploys earlier code always waits
-   for main's checks.
+1. **Check main.** Each of the five required checks must pass or be skipped at the commit. Main skips a check that
+   passed on the pull request on the same files. It also skips one the change can't alter (`checks_scope.py`), if the
+   commit before passed or skipped it. A check that failed or still runs there runs again, so a skip never hides a
+   broken main (`main_checks.py`).
 2. **Update the platform** if its plan changed and `platform_guard.py` allows it. Nobody reviews this plan, and a
    failed apply isn't rolled back. Add any new Google Cloud role the deploy needs in an earlier pull request.
 3. **Build the edge image and move the VM.** The first apply changes only the VM (`-target`), and the update

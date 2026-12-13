@@ -525,6 +525,48 @@ async def test_check_details_lists_each_check_with_its_times_and_log(monkeypatch
     assert (found[1]["conclusion"], found[1]["url"]) == ("success", "https://x/s")
 
 
+async def test_a_check_the_default_branch_skipped_is_read_where_it_last_ran(monkeypatch):
+    from meta_harness import code_hosts
+
+    def pull(sha, merged_at):
+        return {"head": {"sha": sha}, "merged_at": merged_at}
+
+    def check(name, conclusion, seconds):
+        return {"name": name, "status": "completed", "conclusion": conclusion, "seconds": seconds}
+
+    on = {
+        "docs": [check("tests", "skipped", 0), check("sandbox", "skipped", 0)],
+        "newer": [check("tests", "success", 420), check("sandbox", "skipped", 0), check("lint", "success", 5)],
+        "older": [check("tests", "success", 999), check("sandbox", "success", 780)],
+    }
+    read = []
+
+    async def github(repo, permissions, method, path, **kwargs):
+        assert (path, kwargs["params"]["state"]) == ("/repos/o/r/pulls", "closed")
+        # GitHub lists them by their last change: one closed without merging, and an older one commented on since.
+        return [
+            pull("shut", None),
+            pull("older", "2026-12-12T01"),
+            pull("docs", "2026-12-14"),
+            pull("newer", "2026-12-13"),
+        ]
+
+    async def check_details(repo, ref):
+        read.append(ref)
+        return on[ref]
+
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+
+    found = await code_hosts.of().ran_before_merging("o/r", {"tests", "sandbox", "gone"})
+    assert {c["name"]: c["seconds"] for c in found} == {"tests": 420, "sandbox": 780}
+    assert read == ["docs", "newer", "older"]
+    read.clear()
+    assert len(await code_hosts.of().ran_before_merging("o/r", {"tests"})) == 1 and read == ["docs", "newer"]
+    read.clear()
+    assert await code_hosts.of().ran_before_merging("o/r", set()) == [] and read == []
+
+
 async def test_a_failed_tasks_pull_request_closed_by_hand_is_recorded_and_the_task_stays_failed(ends):
     tasks = Tasks(_task("t-f", 41, "failed"), _task("t-r", 42, "ready"))
     host = Host({41: _pull(41, "closed"), 42: _pull(42, "merged", merge="m42")})

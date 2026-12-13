@@ -7,7 +7,7 @@ caller names none of the adapter's own.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -279,6 +279,11 @@ class CodeHost(Protocol):
     # started and ended, how long it ran, and where its log is. Commit statuses are included as checks of their
     # own, with no times. The jobs of Dependabot updates are left out, as check_runs does. Read only.
     async def check_details(self, repo: str, ref: str) -> list[dict[str, Any]]: ...
+
+    # The newest run of each of these checks on a merged pull request, as check_details gives it. For a check the
+    # default branch skips because its pull request had passed it (deploy/main_checks.py). One that none of the
+    # last MERGED_READ ran is left out. Read only.
+    async def ran_before_merging(self, repo: str, names: Collection[str]) -> list[dict[str, Any]]: ...
 
     # The checks a branch requires before a pull request into it merges: its branch protection's required status
     # checks, and those of the repo's rulesets that apply to it. Reading either needs only the repo's contents or

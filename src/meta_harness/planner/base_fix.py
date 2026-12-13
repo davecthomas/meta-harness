@@ -38,7 +38,7 @@ from meta_harness.said import capped
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
 from meta_harness import code_hosts
-from meta_harness.code_hosts import CheckRun, CodeHostError
+from meta_harness.code_hosts import CodeHostError
 from meta_harness.trackers.base import TrackerError
 from meta_harness import work
 
@@ -431,11 +431,16 @@ def _same_checks(row: dict, base: dict) -> bool:
     return bool(before & {check["command"] for check in base["checks"] if check.get("host")})
 
 
-def confirmed(row: dict, commit: str, runs: list[CheckRun]) -> str:
+async def confirmed(row: dict, commit: str) -> str:
     """Whether each check a fix was for has passed on the commit, in words. A check that did not run there has
-    failed nowhere, which once passed for a fix that worked."""
+    failed nowhere, which once passed for a fix that worked. One the commit skipped passed when its last run on a
+    merged pull request did: the default branch skips what passed there."""
     wanted = sorted({check["command"] for check in row["checks"] if check.get("host")})
+    runs = await code_hosts.of().check_runs(row["repo"], commit)
     passed = {run.name for run in runs if run.status == "completed" and run.conclusion == "success"}
+    skipped = {run.name for run in runs if run.conclusion == "skipped"} & set(wanted)
+    before = await code_hosts.of().ran_before_merging(row["repo"], skipped)
+    passed |= {run["name"] for run in before if run["conclusion"] == "success"}
     unseen = [name for name in wanted if name not in passed]
     if unseen:
         return (
@@ -448,7 +453,7 @@ def confirmed(row: dict, commit: str, runs: list[CheckRun]) -> str:
 async def _say_confirmed(goal: dict, row: dict, commit: str, tracker: Any, errors: list[str]) -> None:
     """Comments on the fix's issue whether its checks have passed since."""
     try:
-        said = confirmed(row, commit, await code_hosts.of().check_runs(row["repo"], commit))
+        said = await confirmed(row, commit)
         signed = provenance.Provenance(provenance.COMMENT, goal=goal["id"])
         text = await outbound.for_tracker(said, row["ref"], outbound.COMMENT, outbound.FIXED, provenance=signed)
         await goal_tracker(tracker, goal).comment(row["ref"], text)
