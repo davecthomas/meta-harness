@@ -45,7 +45,8 @@ they used to make the goal.
   `GET /v1/goals/{id}/change` with `useData(read, { keep: true })`, the change in its path.
   - Started tasks in a removed repo: "2 tasks are running in {repos}." (or "1 task is running in {repos}."), and
     a choice between "Cancel them and close their pull requests" and "Let them finish in {repos}". Neither is
-    chosen at first, and Save waits for a choice.
+    chosen at first, and Save waits for a choice. When the save plans again and some of the tasks wait on a pull
+    request, "Let them finish" adds: "Muxxy looks at their pull requests again after you approve the new plan."
   - Issues not started in a removed repo: "3 issues in {repos} have not started. They leave the goal." When the
     goal created some of them, a checkbox follows, ticked at first: "Close them in {tracker} as not planned".
     When the goal created only some of them: "{m} of them existed before the goal, so they stay open."

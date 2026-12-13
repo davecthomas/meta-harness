@@ -19,15 +19,18 @@ this spec gives the page what to say.
   - `described`: `true` when the change edits the description or describes a change in words.
 - **The answer:**
   - `removed` and `added`: the repos the change takes away and adds.
-  - `running`: the goal's started tasks in a removed repo. A started task is running, waiting on review, or parked
-    with a pull request open. Each comes with `task_id`, `title`, `repo` and `pr_url`.
-  - `not_started`: the goal's issues in a removed repo whose work has not started: no task yet, or a queued one.
-    Each comes with `ref`, `title`, `repo` and `created`. `created` says whether the goal created the issue, by the
-    rule `cancel_issues.py` uses. Only those can be closed.
+  - `running`: the goal's started tasks in a removed repo, by status: `running`, `taken_over` (a person took the
+    task over, and it still runs), and `ready` or `review_unresolved` (parked on an open pull request). Each comes
+    with `task_id`, `title`, `repo`, `status` and `pr_url`.
+  - `not_started`: the goal's issues in a removed repo whose work has not started: no task yet, or a task that is
+    `queued` or `blocked`. A blocked task has not started, just as a queued one has not. Each comes with `ref`,
+    `title`, `repo` and `created`. `created` says whether the goal created the issue, by the rule
+    `cancel_issues.py` uses. Only those can be closed.
   - `plan`: what the save does to the plan. `none` when the repos, the label and the issues stay as they are and
     `described` is false. Otherwise it follows the rules for a described change (`goal_changes_apply.py`): `now`
     when a planning run starts on save, `waits` while a run is drafting, and `kept` when the goal's state only
-    keeps the change. `kept` comes with `why`.
+    keeps the change. `kept` comes with `why`. For a goal its budget stopped, `why` says the save plans the goal
+    again if the new budget lets it go on.
   - `planning_usd`: the most the planning run may spend, the figure `GET /v1/goals/{id}/plan` serves now.
   - `refused`: each reason the save would be refused, in the words the save uses. These are the save's own checks:
     no repo left, no label and no picked issue left (`store.update`), a repo the person can't push to
@@ -47,8 +50,9 @@ Paths: src/meta_harness/planner, tests/planner
 
 ## Tests
 
-- A change that removes a repo lists the goal's started tasks there in `running`. It lists the issues with no
-  task, or a queued one, in `not_started`, and marks which ones the goal created.
+- A change that removes a repo lists the goal's `running`, `taken_over`, `ready` and `review_unresolved` tasks
+  there in `running`. It lists the issues with no task, or a `queued` or `blocked` one, in `not_started`, and marks
+  which ones the goal created.
 - A change with the same repos and label, no `refs` and `described` false has `plan` set to `none`.
 - `plan` is `now` for a planning goal with no run drafting, `waits` while one drafts, and `now` for an active goal.
   These match what `goal_changes_apply.revise` does.
