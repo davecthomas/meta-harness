@@ -88,7 +88,7 @@ async def test_goals_lists_the_open_goals_by_title_with_where_each_stands(sessio
         ],
         "more": 0,
     }
-    assert talk_tools.said_next("goals", answer, False) == [
+    assert talk_tools.said_next(talk_tools.Session(None), "goals", answer, False) == [
         "Tell me about Speed up the build",
         "Tell me about Export button",
         "Tell me about Export endpoint",
@@ -101,7 +101,7 @@ async def test_a_long_list_of_goals_is_cut_and_says_how_many_more(session):
     session.reads = talk_tools.Reads(lambda: many, session.reads.goal, session.reads.plan, session.reads.search)
     answer = await talk_tools.goals(session, {})
     assert (answer["count"], len(answer["goals"]), answer["more"]) == (11, talk_tools.MOST, 3)
-    assert len(talk_tools.said_next("goals", answer, False)) == talk_tools.SUGGESTED
+    assert len(talk_tools.said_next(talk_tools.Session(None), "goals", answer, False)) == talk_tools.SUGGESTED
 
 
 async def test_goal_says_where_it_stands_its_tasks_its_cost_and_what_it_needs(session):
@@ -119,7 +119,10 @@ async def test_goal_says_where_it_stands_its_tasks_its_cost_and_what_it_needs(se
         "needs": [{"key": "merge:t-1", "goal": "Export button", "about": "Add the button", "says": "It passed review.", "can": "Merge"}],
     }  # fmt: skip
     assert _no_id({k: v for k, v in answer.items() if k != "needs"})
-    assert talk_tools.said_next("goal", answer, False) == ["What is in its plan?", "What needs me?"]
+    assert talk_tools.said_next(talk_tools.Session(None), "goal", answer, False) == [
+        "What is in its plan?",
+        "What needs me?",
+    ]
     # The conversation is on that goal now: the plan asked for with no name is its plan.
     assert await talk_tools.plan(session, {}) == {"plan": None, "says": "This goal has no plan."}
 
@@ -128,7 +131,7 @@ async def test_a_name_that_fits_two_asks_which_and_one_that_fits_none_says_so(se
     answer = await talk_tools.goal(session, {"name": "export"})
     assert answer == {"found": 2, "which": ["Export button", "Export endpoint"]}
     # The person is offered the titles to say.
-    assert talk_tools.said_next("goal", answer, False) == ["Export button", "Export endpoint"]
+    assert talk_tools.said_next(talk_tools.Session(None), "goal", answer, False) == ["Export button", "Export endpoint"]
     # A whole title is that goal, though another title holds it too.
     GOALS.append({"id": "g-4", "title": "Export", "status": "active"})
     try:
@@ -186,8 +189,10 @@ async def test_a_need_puts_the_conversation_on_what_it_is_about(session):
     assert (await talk_tools.goal(session, {}))["title"] == "Speed up the build"
     await talk_tools.needs(session, {"after": "approve_plan:g-1"})
     assert (await talk_tools.task(session, {}))["title"] == "Add the button"
-    assert talk_tools.said_next("needs", first, False) == ["Tell me more", "Next"]
-    assert talk_tools.said_next("needs", {"count": 0, "need": None}, False) == ["How are my goals doing?"]
+    assert talk_tools.said_next(talk_tools.Session(None), "needs", first, False) == ["Tell me more", "Next"]
+    assert talk_tools.said_next(talk_tools.Session(None), "needs", {"count": 0, "need": None}, False) == [
+        "How are my goals doing?"
+    ]
 
 
 async def test_a_goal_the_person_may_not_see_is_answered_as_an_error_in_plain_words(session):
@@ -203,8 +208,8 @@ async def test_a_goal_the_person_may_not_see_is_answered_as_an_error_in_plain_wo
     # The model is told what an API's caller would read, never the error's class or a traceback.
     assert failed and answer == {"error": said.scrub_detail("There is no goal g-9 in planner.goal. Check its name.")}
     assert "NotFound" not in answer["error"] and "Check its name." in answer["error"]
-    assert talk_tools.said_next("goal", answer, True) == ["What needs me?"]
-    assert talk_tools.said_next("no such tool", {}, False) == ["What needs me?"]
+    assert talk_tools.said_next(talk_tools.Session(None), "goal", answer, True) == ["What needs me?"]
+    assert talk_tools.said_next(talk_tools.Session(None), "no such tool", {}, False) == ["What needs me?"]
 
 
 async def test_a_conversation_with_no_reads_says_so_as_a_fault(session):

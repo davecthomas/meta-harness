@@ -12,8 +12,10 @@ answers questions.
 
 ## What we want
 
-- **Every command is a tool.** When a conversation starts, the console sends the commands the person can run:
-  each one's id, sentence and arguments. The planner gives them to the model beside its own tools.
+- **Every command can be run by voice.** When a conversation starts, the console sends the commands the person
+  can run: each one's id, sentence and arguments. The planner gives the model one tool, `run`, beside its own.
+  The tool lists every command and takes one by its id, so what the model carries on every turn stays small
+  however many commands the console has.
 - **The planner checks each call** before the console sees it. The command is one the console sent, and each
   argument names a goal or a task that exists and the person may see. A call that fails goes back to the model
   as refused, with the reason, and Muxxy says so.
@@ -38,8 +40,9 @@ answers questions.
   asks which when two fit the name.
 - **A command that asks first is asked aloud**, and so is every command that carries an amount or words, with
   the value read back: "Raise the budget of 'Speed up the build' to $60?" The console shows the same question
-  with its Yes and No buttons. It runs on a press of Yes, or when the model calls it again after the person has
-  spoken. The planner refuses a second call when the person has said nothing since the question.
+  with its Yes and No buttons. A press of Yes counts as the person saying yes. It runs when the model calls it
+  again after the person has spoken. The planner refuses a second call when the person has said nothing since
+  the question, and refuses any command when the person has said nothing since the last one.
 - **Settings and forms stay by hand.** Voice opens their pages (`docs/specs/voice-commands.md`, "By hand"), and
   the person fills them in.
 - **The instructions gain four rules** (`config/skills/talk-with-muxxy/SKILL.md`): run a command only when the

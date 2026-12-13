@@ -98,6 +98,8 @@ def served(monkeypatch):
     """The planner's talk routes over scripted gateways, one for each time the conversation is opened."""
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw")
+    # A test's person sends nothing before Muxxy has spoken, where a console sends its first frame at once.
+    monkeypatch.setattr(talk, "COMMANDS_WITHIN", 0.05)
     opened: list[httpx.Request] = []
     # Who was asking each time the needs list was read.
     asked: list[str | None] = []
@@ -198,9 +200,9 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
 async def test_a_person_who_leaves_ends_the_models_side(monkeypatch, spend_in_memory):
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw")
-    gateway, person = Gateway(last="0.03"), Person()
+    gateway, person = Gateway(last="0.03"), Person(_frame("page", goal="g-1"))
     with talk.works.Work.as_user("ana@example.test").run():
-        # The page closed with no word, before Muxxy had said anything.
+        # The page closed once the conversation had opened, before Muxxy had said anything.
         await talk.hold(
             person, talk_tools.Session(None), "openai-realtime:gpt-talk", {"enabled": True}, gateway.wire.answers()
         )
@@ -209,6 +211,25 @@ async def test_a_person_who_leaves_ends_the_models_side(monkeypatch, spend_in_me
     assert gateway.wire.closed == (remote.DONE, "")
     assert sum(usd for *_, usd in spend_in_memory.rows) == Decimal("0.03")
     assert person.closed and json.loads(person.got[-1])["reason"] == "you"
+
+
+async def test_a_person_gone_before_their_first_frame_opens_no_conversation_with_the_model(
+    monkeypatch, spend_in_memory
+):
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "gw")
+    gateway, person = Gateway(), Person()
+    with talk.works.Work.as_user("ana@example.test").run():
+        await talk.hold(
+            person, talk_tools.Session(None), "openai-realtime:gpt-talk", {"enabled": True}, gateway.wire.answers()
+        )
+    assert gateway.wire.sent == [] and spend_in_memory.rows == []
+    assert person.closed and json.loads(person.got[-1]) == {
+        "type": "ended",
+        "reason": "you",
+        "says": "You ended the conversation.",
+        "usd": "0",
+    }
 
 
 @pytest.mark.parametrize(
