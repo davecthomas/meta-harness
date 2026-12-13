@@ -27,8 +27,7 @@ NOT_STARTED = ("queued", "blocked")
 NO_REPO = "a goal needs at least one repo: pick one"
 NO_LABEL = "a goal with no picked issues needs a label: pick its issues first"
 SYSADMIN_FIXED = (
-    "a sysadmin goal's `repos` come from the system. Its repo is the one Muxxy runs from. Change that "
-    "amount under Configuration, Task policy; a goal started after that takes it"
+    "a sysadmin goal's repos come from the system: its repo is the one Muxxy runs from, so it cannot change"
 )
 
 
