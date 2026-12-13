@@ -1898,11 +1898,12 @@ bytes, and everything else as the gateway's frames.
 The planner holds the conversation (`planner/talk.py`). A person's console opens `WS /v1/me/talk`, and the route
 runs under that person's own `Work`, so their key pays and each tool reads only what they may see.
 
-- **Frames.** Sound is bytes both ways. The console sends `text` (words typed, or a suggestion pressed), `page`
-  (the goal or the task its open page shows) and `end`. The planner sends `started` with the sample rates and
-  the time limit, then the gateway's own `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted`
-  and `turn_end` frames as they are, a `suggest` frame after each tool call, and last one `ended` frame before
-  it closes the socket.
+- **Frames.** Sound is bytes both ways. The console sends `commands` first (what it can run for the person),
+  then `text` (words typed, or a suggestion pressed), `page` (the goal or the task its open page shows), `ran`
+  (what a command did) and `end`. The planner sends `started` with the sample rates and the time limit, then the
+  gateway's own `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as
+  they are, a `suggest` frame after each tool call, `ask`, `answered` and `run` for a command, and last one
+  `ended` frame before it closes the socket.
 - **Muxxy speaks first.** Once the conversation is open the planner sends the words "What needs me?" as the
   gateway's `text` frame, so the person hears what needs them without thinking of an opening line.
 - **Instructions.** The model's instructions are the prompt `talk` (`config/prompts/talk.txt`): the locked skill
@@ -1934,7 +1935,39 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
 - **What to say next.** After each tool call the planner sends the console `suggest`: up to four short things
   the person can say, from what the tool returned. After a need: "Tell me more" and "Next". After the goals:
   one to ask about by title. After a goal: "What is in its plan?". After an answer that asks which: the titles.
-  The person can say anything else.
+  The person can say anything else. Where the console runs commands, what the answer says the person can do
+  comes first, such as "Approve the plan", since saying it does it. After a command's question: "Yes" and "No".
+- **What the person tells Muxxy to do** (`planner/talk_commands.py`). The console has one list of commands
+  (`console/src/commands.ts`), and its first frame, `commands`, holds the ones a spoken caller can run: each
+  one's id, label, sentence, what it takes (`takes`) and may also be given (`may`), whether its button asks
+  first and whether it changes anything. A command that takes more than a goal, a task, an amount or words is
+  left out. The model gets one tool, `run`, whose description lists them and whose `command` is one of their
+  ids. One tool keeps what the model carries on every turn small, however many commands the console has. The
+  model's tools are set as its side opens, so the planner waits up to two seconds for that first frame; a
+  console that sends another frame first has no commands, and that frame is taken as any other.
+
+  The planner checks each call before the console sees it:
+
+  | Check | A call that fails it |
+  |---|---|
+  | The command is one the console sent | Is answered as an error |
+  | The person has spoken since the last command was asked or run: the gateway's `user_speech_ended`, or a `text` frame | Is answered as an error, so words a tool returned set off no second command |
+  | The goal or the task it is about is found as every tool finds one, and one the open page named by its id is read as the person | Is answered with `which`, `tell` or an error, and nothing runs |
+  | An amount is a number above zero, and words are not empty | Is answered with `tell`, and Muxxy asks for it |
+
+  A command whose button asks first, and any command given an amount or words, comes back to the model as a
+  question (`ask`), and the console shows the same question (the `ask` frame: the command, what it is given by
+  id, and the title of what it is about). It runs on a second call that is the same, once the person has
+  spoken. A press of Yes or No on the console is a `text` frame, so one path runs a command. A question ends
+  with an `answered` frame: when the command runs, when another command follows, or when the person spoke and
+  the model's turn ended with nothing run.
+
+  To run a command the planner sends `run` (the call's id, the command's id and what it is given), and the
+  console runs it as its palette does, then answers `ran` with whether it ran and, when it did not, why. The
+  call runs beside the model's frames, since the console takes its time and the person may speak meanwhile. A
+  console that says nothing for 30 seconds is told to the model as that. The model is then told what ran, where
+  the goal or the task stands now (the `goal` or the `task` tool's own answer) and the first thing that still
+  needs the person, so Muxxy says the result and goes on.
 - **How it ends.** The `ended` frame holds `reason`, `says` (one sentence that says what to do) and `usd`, what
   the conversation cost.
 
@@ -1955,7 +1988,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   its openings.
 - **Nothing is kept.** The planner stores no sound and none of the words. What was said is held in memory while
   the conversation runs, for the reopening above. One log line says who talked, for how long, the conversation's
-  id at the gateway, why it ended, what it cost and each tool the model called.
+  id at the gateway, why it ended, what it cost and each tool the model called, a command by its id.
 
 The edge passes the conversation on (`edge/talk.py`). Firebase Hosting passes no WebSocket, so the console opens
 `WS /v1/me/talk` on the edge's own Cloud Run address (`MH_STREAM_ORIGIN`), where no session cookie reaches.
@@ -4031,7 +4064,9 @@ name used more than once in the code has its module beside it.
 | `Proposal` | none (dataclass) | Returns a proposed goal statement, its additions, questions and cost. |
 | `Repo` | none (dataclass) | Describes a registered repo, its tracker and its checks. |
 | `Reads` | none (dataclass) | Names the planner's own reads a conversation's tools answer from: the goal list, a goal's row, its plan and the search. |
-| `Session` | none (dataclass) | Holds what one conversation's tools share: what they read through, the needs Muxxy described, the tools called and the goal or task the conversation is on. |
+| `Session` | none (dataclass) | Holds what one conversation's tools share: what they read through, the needs Muxxy described, the tools called, the goal or task the conversation is on and whether its console runs commands. |
+| `Command` | none (dataclass) | One thing the console can do, as the console told a conversation: its id, label and sentence, what it takes and may be given, whether it asks first and whether it changes anything. |
+| `Console` | none (dataclass) | Holds the console's side of one conversation's commands: the commands it sent, whether the person has spoken since the last one, the question not yet answered (`Asked`) and each run the console has yet to answer. |
 | `Sized` | none (dataclass) | Reports an issue's size, missing parts and suggested split. |
 | `Sound` | none (dataclass) | Separates a plan's sound part from what is left out. |
 | `SpecDraft` | none (dataclass) | Returns a goal title and statement drafted from a specification. |
