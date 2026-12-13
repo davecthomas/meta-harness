@@ -20,10 +20,10 @@ import { TalkPanel } from "./TalkPanel";
 // How faint the side that is not speaking is drawn, and the whole picture for a person who cannot talk.
 const FAINT = 0.35;
 
-// The picture on the button: a person and a robot face to face, both speaking. The shapes are those of
-// docs/specs/voice/talk.svg, the drawing's source, written out here so that each head can dim by itself. Their
-// numbers are joined by commas, which a path reads as it reads spaces: the check of the console's wording
-// (tests/outbound/test_fixed_strings.py) takes a long run of spaced numbers for a long sentence.
+// The picture on the button: a person and a robot face to face, both speaking. Each head is a group of its own,
+// so that it can dim by itself. The paths' numbers are joined by commas, which a path reads as it reads spaces: the
+// check of the console's wording (tests/outbound/test_fixed_strings.py) takes a long run of spaced numbers for a
+// long sentence.
 export function TalkPicture({ faint, height = 20 }: { faint: "person" | "robot" | "both" | null; height?: number }) {
   const shown = (side: "person" | "robot") => (faint === side || faint === "both" ? FAINT : 1);
   return (

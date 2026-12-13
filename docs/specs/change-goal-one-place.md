@@ -63,7 +63,7 @@ and each of these settings is changed in one place: the Change goal page.
   - The comments in `needActions.tsx` and `sizing.tsx` that place the Repos field on the Settings tab name the
     Overview.
 - **`api.changeGoal` stays** (`POST /v1/goals/{id}/changes`). The voice command "Change the goal, with words"
-  (`docs/specs/voice-commands.md`) uses it.
+  (`goals.change` in `console/src/features/goals/goalCommands.ts`) uses it.
 - **A source test** fails a file under `console/src/features/goals` that edits the repos, label, autonomy, budget,
   priority or parallel tasks in place, outside the steps.
 
