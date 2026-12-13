@@ -1,4 +1,5 @@
 import { speaking } from "../speech/SpeakButton";
+import { LOCKED_SENTENCE } from "./steps/locked";
 import { useMemo } from "react";
 import { AUTONOMY, AutonomyPicker, autonomyOf } from "./autonomy";
 import { Badge, Group, NumberInput, Stack, Text, TextInput, Textarea } from "@mantine/core";
@@ -279,7 +280,7 @@ export function AssigneeField({ goal }: { goal: FieldProps["goal"] }) {
           {named} is not one of the people the tracker can assign now, so the goal's issues stay unassigned. Add them to the tracker, or start a new goal that names another assignee.
         </Text>
       )}
-      <Text size="sm" c="dimmed">Set when the goal was created. It can't be changed.</Text>
+      <Text size="sm" c="dimmed">{LOCKED_SENTENCE}</Text>
     </Stack>
   );
 }
@@ -307,7 +308,7 @@ export function ParentField({ goal }: { goal: FieldProps["goal"] }) {
           {named} is not one of the project's open epics now, so Jira may refuse it as a parent. Muxxy then creates the issue without a parent, and the goal says which. Reopen the epic, or set each issue's parent in Jira.
         </Text>
       )}
-      <Text size="sm" c="dimmed">The issues its plan creates go under it. Set when the goal was created. It can't be changed.</Text>
+      <Text size="sm" c="dimmed">The issues its plan creates go under it. {LOCKED_SENTENCE}</Text>
     </Stack>
   );
 }
