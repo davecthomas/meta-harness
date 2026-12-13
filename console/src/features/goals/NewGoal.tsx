@@ -1,37 +1,30 @@
-import { StepPanel } from "./steps/StepPanel";
 import { SourceStep } from "./steps/SourceStep";
 import { WhereStep } from "./steps/WhereStep";
-import { useGoalForm, type LabeledIssue } from "./steps/useGoalForm";
+import { MadeOfStep } from "./steps/MadeOfStep";
+import { RunsStep } from "./steps/RunsStep";
+import { LabelIssues } from "./steps/LabelIssues";
+import { useGoalForm } from "./steps/useGoalForm";
 import { offers, type Source } from "./steps/sources";
 import { speaking } from "../speech/SpeakButton";
-import { IssueLink, usePageTitle } from "../../components/ui";
+import { usePageTitle } from "../../components/ui";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  Checkbox,
   Anchor,
   ActionIcon,
   Alert,
   Button,
-  Collapse,
   Group,
   Loader,
-  NumberInput,
   Stack,
-  Switch,
   Text,
   Textarea,
   TextInput,
   Title,
   VisuallyHidden,
-  UnstyledButton,
 } from "@mantine/core";
 import {
-  IconArrowRight,
-  IconChevronDown,
-  IconChevronRight,
   IconDeviceFloppy,
-  IconListCheck,
   IconPencil,
   IconPlayerPlay,
 } from "@tabler/icons-react";
@@ -39,19 +32,14 @@ import { errorText } from "../../components/ReadFailed";
 import { IssuesPicker } from "./IssuesPicker";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { api, type IssueSource, type Tracker, type UserSettings } from "../../api";
-import { GoalTrackerFields } from "../trackers/GoalTrackerFields";
-import { LabelField } from "./LabelField";
 import { NeedButton, type Need } from "./needActions";
-import { StartAfter } from "./StartAfter";
 import { startsWhen } from "./goalsToWaitFor";
 import { aiWriting } from "../../components/AiWriting";
 import { useSimilarGoals } from "./SimilarGoals";
 import { ImproveGoal } from "./ImproveGoal";
-import { SpecField } from "./SpecField";
 import { useSpecDraft } from "./SpecDraft";
-import { PARALLEL_HELP } from "./parallel";
 import { ConnectButton } from "../github/GitHubConnect";
-import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself } from "./autonomy";
+import { AUTONOMY, approvesItself, mergesItself } from "./autonomy";
 import { sayEach } from "./sayEach";
 import { DescriptionIssues, useDescriptionKeys, type TakenKeys } from "./DescriptionKeys";
 import { keysInText, withoutKeys } from "./findIssues";
@@ -69,34 +57,11 @@ import { usdShort } from "../../money";
 
 // New goal locks no field.
 const NONE_LOCKED: ReadonlySet<string> = new Set();
-const SHOWN = 8;
 const SAVE_CANNOT_WAIT = "Save does not start the goal, so it cannot wait. Press Save and start to wait, or clear Start after.";
 // How long the chosen issues stand before the description is written from them.
 const DRAFT_PAUSE_MS = 400;
 
-// What the goal's label brings in: its open issues in the goal's repos, by title. Issues another goal holds
-// are listed apart, since this goal will not get them.
-export function LabelIssues({ label, issues }: { label: string; issues: LabeledIssue[] | null }) {
-  if (!label.trim() || issues === null) return null;
-  const free = issues.filter((i) => !i.held_by);
-  const held = issues.length - free.length;
-  // The label field already says no open issue has it; this says only what then happens.
-  if (!issues.length) return <Text size="sm" c="dimmed">Issues given this label later join the goal.</Text>;
-  return (
-    <Stack gap={4} data-testid="label-issues">
-      <Text size="sm" fw={600}>
-        {free.length} open {free.length === 1 ? "issue" : "issues"} with this label{held ? `, and ${held} more that another goal already has` : ""}
-      </Text>
-      {free.slice(0, SHOWN).map((i) => (
-        <Text key={i.ref} size="sm">
-          {i.title} <IssueLink issueRef={i.ref} mono />
-        </Text>
-      ))}
-      {free.length > SHOWN && <Text size="xs" c="dimmed">and {free.length - SHOWN} more</Text>}
-      <Text size="sm" c="dimmed">The goal works on every open issue with this label, including issues labeled later. Use Pick issues to add others.</Text>
-    </Stack>
-  );
-}
+export { LabelIssues };
 
 export function NewGoal() {
   usePageTitle("New goal");
@@ -128,8 +93,8 @@ export function NewGoal() {
   const trackers = useMemo<Tracker[]>(() => (listed.data?.trackers ?? []).filter((t) => t.configured), [listed.data]);
   // Every value the form holds, and each step's answer line.
   const form = useGoalForm(undefined, { source, trackers });
-  const { chosen, setChosen, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn, refs, setRefs, label, setLabel, tracker, setTracker, trackerSettings, setTrackerSettings, spec, setSpec, createEpic, setCreateEpic, planOnly, setPlanOnly, autonomy, setAutonomy, budget, setBudget, overage, setOverage, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter, startNames, setStartNames, labeled, setLabeled } = form;
-  const { asked, untracked, trackerTitle, plansOnly, viaLabel, takesAssigned, madeAnswer, runsAnswer } = form;
+  const { chosen, setChosen, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn, refs, setRefs, label, setLabel, tracker, setTracker, trackerSettings, setTrackerSettings, spec, setSpec, createEpic, planOnly, autonomy, setAutonomy, budget, setBudget, overage, priority, parallel, reviews, setReviews, startAfter, startNames, labeled, setLabeled } = form;
+  const { asked, untracked, trackerTitle, plansOnly, viaLabel, takesAssigned, madeAnswer } = form;
   const [editingTitle, setEditingTitle] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   // Counts up to write the description again for the same issues.
@@ -741,163 +706,45 @@ export function NewGoal() {
           )}
 
           {reached >= 3 && source && (
-            <StepPanel n={3} question={watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which spec?" : "What should it do?"} answer={madeAnswer} open={open(3)} done={done(3)} onEdit={() => go(3)}>
-              {watching && (
-                <Stack gap="md" data-testid="watch-label">
-                  <LabelField value={label} onChange={setLabel} repos={chosen} source={readable ? issueSource : null} />
-                  <LabelIssues label={label} issues={labeled} />
-                  <Text size="sm" c="dimmed">Muxxy takes in each open issue with this label, and each one labeled later. It plans and fixes each issue. The goal ends when you stop watching.</Text>
-                </Stack>
-              )}
-              {source === "issues" && (
-                <Stack gap="md" data-testid="existing-issues">
-                  <LabelField value={label} onChange={setLabel} repos={chosen} source={readable ? issueSource : null} required={false} />
-                  <LabelIssues label={label} issues={labeled} />
-                  <Group gap="sm">
-                    <Button variant="default" leftSection={<IconListCheck size={16} />} disabled={!readable} onClick={() => setPicking(true)}>Pick issues</Button>
-                    <Text size="sm" c="dimmed">{refs.length ? `${refs.length} picked by hand.` : "Optional."}</Text>
-                  </Group>
-                  {/* What the tracker asks besides where the issues are: who gets them, and which come in by themselves. */}
-                  <GoalTrackerFields trackers={trackers} tracker={tracker} onTracker={chooseTracker} settings={trackerSettings} onSettings={chooseSettings} repos={chosen} settingsOnly shows={(s) => !s.required && s.name !== "parent"} />
-                  <Text size="sm" c="dimmed">A planner reads the issues first. It proposes an order, which issues to split, and anything missing. Planning costs money. You approve the plan before any task runs.</Text>
-                </Stack>
-              )}
-              {source === "spec" && (
-                <SpecField
-                  value={spec}
-                  onChange={setSpec}
-                  repos={chosen}
-                  tracker={tracker}
-                  project={(trackerSettings.project ?? "").trim()}
-                  asksProject={asked.some((s) => s.name === "project")}
-                  untracked={untracked}
-                  parentAsked={parentAsked}
-                  parent={parent}
-                  starts={params.get("spec") === "issue" ? "issue" : "repo"}
-                  open
-                  onParent={(ref) => {
-                    const { parent: _gone, ...rest } = trackerSettings;
-                    setTrackerSettings(ref ? { ...rest, parent: ref } : rest);
-                  }}
-                />
-              )}
-              {source === "describe" && describing}
-              {asksEpic && (
-                <Checkbox
-                  label="Create an epic for this goal, and add child work items"
-                  checked={createEpic}
-                  onChange={(e) => setCreateEpic(e.currentTarget.checked)}
-                  data-testid="create-epic"
-                />
-              )}
-              {offers(source, "plan_only") && <Checkbox
-                label="Plan and decompose the work only. Don't build yet."
-                checked={planOnly}
-                onChange={(e) => setPlanOnly(e.currentTarget.checked)}
-                data-testid="plan-only"
-              />}
-              <Group justify="flex-end">
-                <Button rightSection={<IconArrowRight size={16} />} disabled={!madeReady} onClick={() => answer(3)}>Continue</Button>
-              </Group>
-            </StepPanel>
+            <MadeOfStep
+              form={form}
+              locked={NONE_LOCKED}
+              open={open(3)}
+              done={done(3)}
+              onEdit={() => go(3)}
+              onContinue={() => answer(3)}
+              ready={madeReady}
+              readable={readable}
+              issueSource={issueSource}
+              onPickIssues={() => setPicking(true)}
+              trackers={trackers}
+              onTracker={chooseTracker}
+              onSettings={chooseSettings}
+              parentAsked={parentAsked}
+              parent={parent}
+              asksEpic={asksEpic}
+              specStarts={params.get("spec") === "issue" ? "issue" : "repo"}
+              describing={describing}
+            />
           )}
 
           {reached >= 4 && source && (
-            <StepPanel n={4} question="How should it run?" answer={runsAnswer} open={open(4)} done={done(4) || reached >= 4} onEdit={() => go(4)}>
-              {/* Written by Muxxy from the issues or the spec: shown here, where the goal is looked over before it is saved. */}
-              {source !== "describe" && !watching && describing}
-              {asksEpic && createEpic && (
-                <Text size="sm" data-testid="creates-epic">Approving the plan creates an epic in {(trackerSettings.project ?? "").trim() || trackerTitle}, with the plan's tasks under it.</Text>
-              )}
-              {plansOnly && (
-                <Text size="sm" data-testid="plans-only">{approvesItself(autonomy) ? "Muxxy approves the plan and creates the issues, then the goal stops." : "Approving the plan creates the issues, then the goal stops."} Nothing is built until you press Build this plan on the goal's page.</Text>
-              )}
-              <div>
-                <Text size="sm" fw={500} mb={4}>How much Muxxy does without asking</Text>
-                <AutonomyPicker label="How much Muxxy does without asking" value={autonomy} onChange={setAutonomy} />
-              </div>
-              {watching && (
-                <NumberInput
-                  label="Budget per month"
-                  description="The most the goal spends in a month. It stops taking in issues when it reaches this."
-                  required
-                  prefix="$"
-                  min={0}
-                  decimalScale={2}
-                  maw={260}
-                  value={budget}
-                  onChange={setBudget}
-                  data-testid="watch-budget"
-                />
-              )}
-              {offers(source, "start_after") && <StartAfter repos={chosen} value={startAfter} onChange={setStartAfter} onNames={setStartNames} />}
-              {waits && <Text size="sm" data-testid="starts-when">{startsWhen(startAfter.map((id) => startNames[id] ?? id))}</Text>}
-              {offers(source, "more") && <div>
-                <UnstyledButton onClick={() => setMore((now) => !now)} aria-expanded={more} data-testid="more-settings">
-                  <Group gap={6}>
-                    {more ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
-                    <Text size="sm" fw={500}>More</Text>
-                    <Text size="sm" c="dimmed" data-testid="more-line">{moreLine}</Text>
-                  </Group>
-                </UnstyledButton>
-                <Collapse expanded={more}>
-                  {more && <Stack gap="md" mt="sm">
-                    <Switch
-                      label="Adversarial plan review"
-                      description="A second model looks for problems in the plan before you approve it, and the planner fixes the serious ones. This can add up to three more paid planning runs."
-                      checked={reviews}
-                      onChange={(event) => { reviewTouched.current = true; setReviews(event.currentTarget.checked); }}
-                      data-testid="new-goal-plan-review"
-                    />
-                    <NumberInput
-                      label="Budget"
-                      description="Leave empty for no budget: each task still stops at its own spend limit."
-                      prefix="$"
-                      min={0}
-                      decimalScale={2}
-                      maw={260}
-                      value={budget}
-                      onChange={setBudget}
-                    />
-                    {budget !== "" && (
-                      <NumberInput
-                        label="Allowed overage"
-                        description="How far over budget the goal may run before stopping. 0 stops exactly at the budget."
-                        suffix="%"
-                        min={0}
-                        allowDecimal={false}
-                        maw={260}
-                        value={overage}
-                        onChange={setOverage}
-                      />
-                    )}
-                    <Group grow align="flex-start">
-                      <NumberInput label="Priority" description="A goal with a higher number runs first." value={priority} onChange={setPriority} />
-                      <NumberInput
-                        label="Parallel tasks"
-                        description={PARALLEL_HELP}
-                        placeholder={systemParallel ? `System setting: ${systemParallel}` : "System setting"}
-                        min={1}
-                        max={systemParallel ?? undefined}
-                        allowDecimal={false}
-                        value={parallel}
-                        onChange={setParallel}
-                      />
-                    </Group>
-                    {source !== "issues" && !untracked && (
-                      <LabelField
-                        value={label}
-                        onChange={setLabel}
-                        repos={chosen}
-                        source={readable ? issueSource : null}
-                        required={false}
-                        fieldProps={{ description: "Optional. If you leave it empty, the goal gets its own label for the issues it creates." }}
-                      />
-                    )}
-                  </Stack>}
-                </Collapse>
-              </div>}
-            </StepPanel>
+            <RunsStep
+              form={form}
+              locked={NONE_LOCKED}
+              open={open(4)}
+              done={done(4) || reached >= 4}
+              onEdit={() => go(4)}
+              describing={describing}
+              asksEpic={asksEpic}
+              more={more}
+              onMore={() => setMore((now) => !now)}
+              moreLine={moreLine}
+              onReviewTouched={() => { reviewTouched.current = true; }}
+              systemParallel={systemParallel}
+              readable={readable}
+              issueSource={issueSource}
+            />
           )}
 
           <IssuesPicker opened={picking} onClose={() => setPicking(false)} repos={chosen} chosen={refs} viaLabel={viaLabel} action="Use these issues" onPick={setRefs} source={issueSource} />
