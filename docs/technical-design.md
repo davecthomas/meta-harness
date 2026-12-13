@@ -1887,8 +1887,9 @@ bytes, and everything else as the gateway's frames.
 - **The model** is the AI models job "Talk with Muxxy" (`config/ai_models.py`). It takes one model, since a
   conversation cannot move to another model halfway. It picks from the models that take and give speech
   (`speech_catalog` in `config/models.py`): the library's own list, for the providers a user can hold a key for.
-  No coding tier and no other job is offered one. With no model, talking is off. `config/planner.json` ships
-  the job with none.
+  No coding tier and no other job is offered one. `config/planner.json` ships the job with
+  `openai-realtime:gpt-realtime-2.1`. A models document with no entry for the job uses that one, and one that
+  lists no model for it turns talking off.
 - **`GET /v1/me/talk`** (`planner/talk_api.py`) says whether the caller can talk: `chosen` when the job has a
   model, and the provider whose key that model runs on, with whether the caller's work has a key for it.
 - **Failures.** The gateway says why in an `error` frame, then closes the socket with a code. `converse` raises

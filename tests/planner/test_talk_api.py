@@ -31,8 +31,11 @@ def _as(client: TestClient, user: str = "dave@example.test") -> dict:
         return client.get("/v1/me/talk").json()
 
 
+def test_the_shipped_file_names_the_model():
+    assert talk_api.model(), "config/planner.json names the model a conversation runs on"
+
+
 def test_with_no_model_chosen_nobody_can_talk(served):
-    assert talk_api.model() == "", "the shipped file names none until the feature ships"
     for filed in ({}, {"engine": "none", "model": ""}, {"engine": "openai-realtime", "model": ""}):
         assert served(filed).get("/v1/me/talk").json() == {"enabled": False, "chosen": False, "providers": []}
 

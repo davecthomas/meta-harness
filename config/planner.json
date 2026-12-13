@@ -39,8 +39,8 @@
     "body_chars": 8000
   },
   "talk": {
-    "engine": "none",
-    "model": ""
+    "engine": "openai-realtime",
+    "model": "gpt-realtime-2.1"
   },
   "lessons": {
     "engine": "claude",
