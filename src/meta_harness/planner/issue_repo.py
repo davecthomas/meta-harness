@@ -16,7 +16,8 @@ of that hold a plan finds, and what a person's change to the goal's repos does f
 - When a person changes the goal's repos, the issue stays the goal's (store.update), `place` gives it the one
   repo of the goal no plan ruled out for it, and the planner plans the goal again with `note` as the change asked
   for (service.py). With no such repo, or more than one, the issue stays held, and its need offers the goal's
-  Repos field (actions.py LIFTS).
+  Repos field (actions.lifted_by). An issue held because its own text names no repo keeps the need it had:
+  a change of repos does not place it (`ruled_out`).
 - The sweep runs an issue in the repo Muxxy gave it, and a planning run plans it there (`given`).
 
 Muxxy never guesses where work runs: `place` moves an issue only when one repo is left.
@@ -83,11 +84,17 @@ def left(link: dict[str, Any], repos: list[str]) -> list[str]:
     return [repo for repo in repos if repo.lower() not in ruled_out]
 
 
+def ruled_out(link: dict[str, Any] | None) -> bool:
+    """Whether the issue is held for its repo because a plan found its code in none of the repos it read. Only
+    this hold is one a change of the goal's repos lifts (`place`), so only its need offers the Repos field
+    (actions.lifted_by). One held because its own text names no repo waits for its text."""
+    return bool(link and link.get("held_kind") == store.NO_REPO and link.get("not_in_repos"))
+
+
 def elsewhere(link: dict[str, Any] | None, repos: list[str]) -> bool:
     """Whether the issue is held because a plan found its code in none of these repos, the goal's. No plan is
     given it again, since it would find the same, and its recorded reason stands (sweep._take_in_one)."""
-    found = bool(link and link.get("held_kind") == store.NO_REPO and link.get("not_in_repos"))
-    return found and not left(link or {}, repos)
+    return ruled_out(link) and not left(link or {}, repos)
 
 
 def given(link: dict[str, Any] | None, repos: list[str]) -> str:
@@ -105,7 +112,7 @@ def place(conn: psycopg.Connection, goal: dict[str, Any]) -> list[tuple[str, str
     the goal's repos its work is in, and only its own text settles that (sweep._take_in_one)."""
     placed: list[tuple[str, str]] = []
     for link in store.links(conn, goal["id"]):
-        if link.get("held_kind") != store.NO_REPO or not link.get("not_in_repos"):
+        if not ruled_out(link):
             continue
         fits = left(link, goal.get("repos") or [])
         if len(fits) == 1 and store.place_link(

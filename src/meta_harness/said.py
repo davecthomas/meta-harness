@@ -1390,7 +1390,7 @@ HELD: dict[str, Kind] = {
     "outsider": Kind("Someone without write access opened this issue.", "Read it, then press Run as written."),
     "no_repo": Kind(
         "Muxxy does not know which repo this issue's work is in.",
-        "Change the goal's repos, or name the repo in the issue.",
+        "Name the repo in the issue, or change the goal's repos when its code is in none of them.",
     ),
     "copy": Kind("This issue is the same work as another issue in its goal.", "Remove the copy, or press Run it too."),
     "after_plan": Kind(

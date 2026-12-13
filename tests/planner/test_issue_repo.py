@@ -64,10 +64,22 @@ def test_a_plan_that_only_leaves_an_issue_for_its_repo_is_a_plan():
 
 
 def test_the_held_issues_buttons_change_the_goals_repos_first_and_offer_no_done():
-    assert actions.LIFTS[store.NO_REPO] == "choose_repo"
+    found = {"held_reason": issue_repo.reason([A], WORDS), "held_kind": store.NO_REPO, "not_in_repos": [A]}
+
+    assert actions.lifted_by(found) == "choose_repo"
     assert actions.LIFT_BUTTONS["choose_repo"] == ("goal_repos", "remove_issue", "open_issue")
     assert "step_done" not in actions.LIFT_BUTTONS["choose_repo"], "Done closes the issue as done"
     assert actions.ASKS["choose_repo"] == "Choose the issue's repo"
+
+
+def test_an_issue_whose_own_text_names_no_repo_is_never_offered_the_goals_repos():
+    """A change of the goal's repos places only an issue a plan ruled repos out for. For one held by its own
+    text it lifts nothing and lets go of the goal's other issues, so its need stays Edit the issue."""
+    by_text = {"held_reason": "it names none of the goal's repos (o/a, o/b)", "held_kind": store.NO_REPO}
+
+    assert actions.lifted_by(by_text) == "edit_issue"
+    assert actions.held_view(by_text)["held_buttons"] == ["open_issue"]
+    assert not issue_repo.ruled_out(by_text) and not issue_repo.ruled_out({**by_text, "not_in_repos": []})
 
 
 @pytest.mark.db
@@ -87,6 +99,23 @@ def test_the_plans_save_holds_the_issue_for_its_repo_with_the_repos_it_is_not_in
     # A second plan that reads another repo adds to what is ruled out, once each.
     issue_repo.hold(conn, goal, [_left_out(ref)], [], [B, A.upper()])
     assert store.link(conn, ref)["not_in_repos"] == [A, B]
+
+
+@pytest.mark.db
+def test_no_earlier_plan_covers_an_issue_once_a_plan_holds_it_for_its_repo(conn, real_plans):
+    """An earlier plan kept it. Were that to stand, the issue would start as a task from the old plan the moment
+    a change of repos placed it, before any plan made with the repo it runs in."""
+    goal = _goal(conn, [A, B])
+    ref = _issue(conn, goal)
+    conn.execute("UPDATE planner.issue_link SET planned_at = now() WHERE ref = %s", (ref,))
+    assert store.plan_covers(conn, goal["id"], ref)
+
+    issue_repo.hold(conn, goal, [_left_out(ref)], [], [A])
+
+    assert not store.plan_covers(conn, goal["id"], ref)
+    changed, _ = store.update(conn, goal["id"], repos=[B])
+    assert issue_repo.place(conn, changed) == [(ref, B)]
+    assert not store.plan_covers(conn, goal["id"], ref), "it waits for a plan made after it had its repo"
 
 
 @pytest.mark.db

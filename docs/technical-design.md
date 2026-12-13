@@ -1224,10 +1224,16 @@ valid, and approving it changes nothing for the issue. While every one of the go
 issue (`issue_repo.elsewhere`), no planning run is given it (`issues_found`), and the sweep leaves its recorded
 reason in place.
 
-The hold's need is `choose_repo`, and its buttons are Change the goal's repos, Remove from the goal and Open the
-issue (`actions.LIFT_BUTTONS`). It has no Done: that closes an issue as done, and nobody did this work. The first
-button opens the Repos field on the goal's Settings tab, where the `no_repo_found` need opens too. Naming the repo
-in the issue's own text lifts the hold as before (`sweep._take_in_one`).
+The hold clears the issue's `planned_at`, so an earlier plan that kept it no longer covers it (`plan_covers`): it
+runs only once a plan made after it has its repo keeps it.
+
+The hold's need is `choose_repo` (`actions.lifted_by`, `issue_repo.ruled_out`), and its buttons are Change the
+goal's repos, Remove from the goal and Open the issue (`actions.LIFT_BUTTONS`). An issue held for its repo because
+its own text names none keeps `edit_issue`: a change of the goal's repos does not place it.
+
+The `choose_repo` need has no Done: that closes an issue as done, and nobody did this work. Its first button
+opens the Repos field on the goal's Settings tab, where the `no_repo_found` need opens too. Naming the repo in
+the issue's own text lifts the hold as before (`sweep._take_in_one`).
 
 A change of a goal's repos (`PATCH /v1/goals/{id}`) lets go of each unstarted issue outside the new repos, except
 one held as `no_repo`: the repo on its link only stands in for one, so the link takes the goal's first repo

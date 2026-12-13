@@ -842,7 +842,8 @@ def hold_for_repo(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, r
     (issue_repo.py). It is the goal's from now on, as an issue a plan leaves for a person is (plan_for_person):
     one a label has not swept in yet gets its link here, with `repo` as a stand-in. not_in: the repos the plan
     read, added to the ones an earlier plan ruled out, so the issue is placed in none of them again. No plan
-    covers it (planned_at), so it runs only once a plan made after it has a repo keeps it. Returns False,
+    covers it from here on, an earlier one that kept it included (planned_at is cleared, plan_covers), so it
+    runs only once a plan made after it has a repo keeps it. Returns False,
     changing nothing, for an issue whose task is under way, one that closed and one that was split.
 
     Raises:
@@ -853,7 +854,8 @@ def hold_for_repo(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, r
             return False
         cur.execute(
             "UPDATE planner.issue_link SET held_reason = %s, held_kind = %s, held_system = NULL, held_fix_at = NULL, "
-            "run_anyway = false, dropped = false, last_seen_at = now(), not_in_repos = ARRAY(SELECT DISTINCT "
+            "planned_at = NULL, run_anyway = false, dropped = false, last_seen_at = now(), "
+            "not_in_repos = ARRAY(SELECT DISTINCT "
             "lower(name) FROM unnest(coalesce(not_in_repos, '{}') || %s::text[]) AS name ORDER BY 1) "
             "WHERE ref = %s AND goal_id = %s AND state = 'open' AND split_into IS NULL",
             (reason, NO_REPO, list(not_in), ref, goal_id),

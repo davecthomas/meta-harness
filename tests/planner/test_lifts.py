@@ -34,7 +34,7 @@ ASKED = {
     "gaps": "edit_issue",
     "reread": "read_then_run",
     "outsider": "read_then_run",
-    "no_repo": "choose_repo",
+    "no_repo": "edit_issue",
     "copy": "remove_or_run",
     "after_plan": "plan_or_run",
     "person": "do_step",

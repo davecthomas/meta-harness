@@ -75,8 +75,9 @@ LIFTS = {
     # Read the issue, then Run as written.
     "reread": "read_then_run",
     "outsider": "read_then_run",
-    # The goal's repos are changed to hold the one its work is in, or the issue names its repo (issue_repo.py).
-    "no_repo": "choose_repo",
+    # Edit the issue to name its repo. One a plan found in another repo asks for the goal's repos instead
+    # (lifted_by), since only that hold is lifted by a change of them.
+    "no_repo": "edit_issue",
     "copy": "remove_or_run",
     # Add to plan, or plan again.
     "after_plan": "plan_or_run",
@@ -117,11 +118,14 @@ LIFTED_WHEN_ASKING_NOBODY = ("gaps",)
 
 
 def lifted_by(link: dict) -> str:
-    """What lifts the issue's hold (LIFTS): empty when nothing holds it, or when no person's answer lifts it."""
+    """What lifts the issue's hold (LIFTS): empty when nothing holds it, or when no person's answer lifts it. An
+    issue a plan found in another repo is lifted by a change of the goal's repos (issue_repo.ruled_out)."""
     if not link.get("held_reason"):
         return ""
     if splits.was_split(link):
         return ""
+    if issue_repo.ruled_out(link):
+        return "choose_repo"
     kind = failures.hold_of(link)
     return LIFTS[kind] if kind in LIFTS else UNKNOWN_LIFT
 
