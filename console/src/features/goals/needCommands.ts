@@ -1,14 +1,18 @@
-import { bind, opens, sends, type Asks, type Command, type Given, type Runs } from "../../commands";
+import { buttonLabel, bind, opens, sends, type Asks, type Command, type Given, type Runs, type Sends } from "../../commands";
 import type { NeedsYouItem } from "../overview/needsYou";
 import { retryLimit } from "../tasks/Remedies";
 import { issueUrl } from "../trackers/refs";
+import { GOAL } from "./goalCommands";
 import { needLink } from "./needLink";
+import { PLAN } from "./planCommands";
 
 // Each item of the needs list as a command: the first button NeedButton shows for it away from its goal's page
 // (needActions.tsx), under that button's label. The planner decides what needs a person and which action each
 // need carries (planner/needs.py); this says only what that action's first button opens or sends, so a caller
-// with no button to press, such as the palette, runs the same thing. needCommands.test.tsx draws NeedButton for
-// every action and fails when its first button and the command here differ in label, page or send.
+// with no button to press, such as the palette, runs the same thing. A first button that runs a goal's command
+// is that command, for the goal the need is about (forGoal), so its send and its question are said once.
+// needCommands.test.tsx draws NeedButton for every action and fails when its first button and the command here
+// differ in label, page or send.
 //
 // A button that opens a form or leaves for another site has no one send: Choose issues, and Give the
 // permission, which goes to GitHub. Its command opens the goal at the need, where the button is. The buttons
@@ -31,6 +35,13 @@ function forNeed(name: string, label: string, says: string, runs: Runs, asks?: A
   return { id: `needs.${name}`, label, says, takes: ["need"], changes: "send" in runs, asks, runs };
 }
 
+// A goal's command as a need's: the same send and question, for the goal the need is about. named: the words
+// the need's button has for it, when they are not the goal's own.
+function forGoal(name: string, command: Sends, named: { label?: string; says?: string } = {}): Command {
+  const runs: Runs = { send: command.runs.send, described: (given) => command.runs.described({ goal: goal(given) }) };
+  return forNeed(name, named.label ?? buttonLabel(command), named.says ?? command.says, runs, command.asks);
+}
+
 const MERGE_ASKS: Asks = {
   title: "Merge this pull request?",
   says: "The pull request merges once its checks pass. You cannot undo a merge to main from here.",
@@ -41,15 +52,11 @@ const MERGE_ASKS: Asks = {
 export const NEED = {
   approve_plan: forNeed("approve_plan", "Approve the plan", "Opens the plan, where you approve it.", opens((given) => `/goals/${goal(given)}/plan?do=approve`)),
   plan_again: forNeed("plan_again", "Plan again", "Opens the plan, where you ask for a new one.", opens((given) => `/goals/${goal(given)}/plan?do=replan`)),
-  build_plan: forNeed("build_plan", "Build this plan", "Starts the goal's tasks.", sends("goalAction", (given) => [goal(given), "resume"])),
-  start_now: forNeed("start_now", "Start now", "Starts the goal now, without the goal it waits for.", sends("goalAction", (given) => [goal(given), "resume"])),
+  build_plan: forGoal("build_plan", GOAL.build),
+  start_now: forGoal("start_now", GOAL.start, { label: "Start now", says: "Starts the goal now, without the goal it waits for." }),
   open_awaited: forNeed("open_awaited", "Open the goal it waits for", "Opens the goal this one waits for, which has stopped.", opens((given) => `/goals/${need(given).awaited_id || goal(given)}`)),
   answer_plan: forNeed("answer_plan", "Answer the plan's question", "Opens the plan, where its question and the answers are.", opens((given) => `/goals/${goal(given)}/plan`)),
-  accept_fix: forNeed("accept_fix", "Update the plan", "Makes the planner's fix the plan's next version.", sends("acceptFix", (given) => [goal(given)]), {
-    title: "Update the plan with the planner's fix?",
-    says: "The fix becomes the plan's next version. You still approve the plan before any task runs.",
-    confirm: "Accept",
-  }),
+  accept_fix: forGoal("accept_fix", PLAN.accept_fix),
   merge: forNeed("merge", "Merge", "Merges the task's pull request once its checks pass.", sends("mergeTask", (given) => [task(given)]), MERGE_ASKS),
   merge_as_is: forNeed("merge_as_is", "Merge as is", "Merges the task's pull request with its review's findings left open.", sends("mergeTask", (given) => [task(given)]), MERGE_ASKS),
   // amount: the spend limit the retry sends, from the task's row (retryLimit). None: the task keeps its own.
@@ -60,8 +67,8 @@ export const NEED = {
   grant_github: forNeed("grant_github", "Give the permission", "Opens the goal, where you give Muxxy the GitHub permission it asks for.", opens(atNeed("grant_github"))),
   choose_repos: forNeed("choose_repos", "Choose the repos", "Opens the goal's settings at its repos.", opens(atNeed("no_repo_found"))),
   raise_budget: forNeed("raise_budget", "Raise the budget", "Opens the goal's spend, where you raise its budget.", opens(atNeed("raise_budget"))),
-  rerun_base: forNeed("rerun_base", "Rerun checks", "Runs the default branch's failed checks again.", sends("rerunBase", (given) => [goal(given)])),
-  fix_base: forNeed("fix_base", "Fix it", "Starts a task that fixes the default branch.", sends("fixBase", (given) => [goal(given)])),
+  rerun_base: forGoal("rerun_base", GOAL.rerun_base),
+  fix_base: forGoal("fix_base", GOAL.fix_base),
   open_logs: forNeed(
     "open_logs",
     "Open the logs",
@@ -80,7 +87,7 @@ export const NEED_COMMANDS: Command[] = Object.values(NEED);
 // The command for a need's first button, and the label that button shows for this need. Null for a need with
 // no action, which its page settles.
 export function firstButton(asked: Needed): { command: Command; label: string } | null {
-  const named = (command: Command, label = command.label) => ({ command, label });
+  const named = (command: Command, label = buttonLabel(command)) => ({ command, label });
   // A need about a task gets its task's button; with no task, the goal's issues.
   const ofTask = (command: Command) => named(asked.task_id ? command : NEED.show_issues);
   switch (asked.action) {

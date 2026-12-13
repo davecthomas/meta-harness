@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { buttonLabel } from "../../commands";
 import { TaskName } from "../../components/TaskName";
 import { Checkbox, Group, Loader, Stack, Text } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
@@ -7,6 +8,7 @@ import { READS_AGAIN, useData } from "../../data";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { openText } from "../../components/ReadFailed";
 import type { Run } from "../../action";
+import { GOAL } from "./goalCommands";
 
 // Canceling a goal ends what it has not started, so the button asks first and says what will happen to each
 // of the goal's tasks: those not started are canceled, those running are stopped, and finished ones with a pull
@@ -32,8 +34,8 @@ export function CancelGoal({ goalId, createdIssues = false, tracker = "its track
       color="red"
       variant="light"
       leftSection={<IconX size={16} />}
-      label="Cancel goal"
-      title="Cancel the goal"
+      label={buttonLabel(GOAL.cancel)}
+      title={GOAL.cancel.asks.title}
       says={<CancelEffects goalId={goalId} createdIssues={createdIssues} tracker={tracker} closeIssues={closeIssues} onCloseIssues={setCloseIssues} />}
       onConfirm={(run) => onCancel(run, createdIssues && closeIssues)}
     />

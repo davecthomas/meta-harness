@@ -17,6 +17,10 @@ import { ChooseIssues } from "./NotReady";
 import { HeldActions, heldButtons } from "./sizing";
 import { NEED_KEY_PARAM, NEED_PARAM, needLink } from "./needLink";
 import { ActionButton } from "../../components/ActionButton";
+import { CommandButton } from "../../components/CommandButton";
+import { buttonLabel, described } from "../../commands";
+import { GOAL } from "./goalCommands";
+import { PLAN } from "./planCommands";
 import { type Send } from "../../client";
 import type { Run } from "../../action";
 import { useData } from "../../data";
@@ -27,6 +31,8 @@ import { useData } from "../../data";
 // planner serves for it (sizing.tsx heldButtons) beside its task's. No status is read here.
 
 const findings = (taskId: string) => `/tasks/${taskId}?tab=reviews`;
+// What Update the plan asks first (planCommands.ts).
+const ACCEPT_FIX = PLAN.accept_fix.asks;
 
 // More than five of anything is a count, with the list one click away (First principles 10).
 const SHOWN = 5;
@@ -113,41 +119,15 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
 
 // Starts the work of a goal that only planned: the same move as the goal page's Build this plan. A refusal says why
 // beside the button. The button stays busy until every page showing the goal and the needs has read them again.
-function BuildPlan({ goalId, onDone, label = "Build this plan" }: { goalId: string; onDone: () => void; label?: string }) {
-  return (
-    <ActionButton
-      size="xs"
-      color="teal"
-      doing="Starting…"
-      leftSection={<IconPlayerPlay size={14} />}
-      run={async (run) => {
-        await run(api.goalAction(goalId, "resume"));
-        onDone();
-      }}
-    >
-      {label}
-    </ActionButton>
-  );
+function BuildPlan({ goalId, onDone, command = GOAL.build, label }: { goalId: string; onDone: () => void; command?: typeof GOAL.build; label?: string }) {
+  return <CommandButton command={command} given={{ goal: goalId }} label={label} size="xs" color="teal" doing="Starting…" leftSection={<IconPlayerPlay size={14} />} onDone={onDone} />;
 }
 
 // Stops a watching goal's watch: it takes in no new issue, and ends once the issues it holds are done. A refusal
 // says why beside the button. The send names what it changes (the goal, the needs), so the button stays busy until
 // every page showing them has read them again.
 export function StopWatching({ goalId, onDone }: { goalId: string; onDone: () => void }) {
-  return (
-    <ActionButton
-      size="xs"
-      variant="default"
-      doing="Stopping…"
-      leftSection={<IconEyeOff size={14} />}
-      run={async (run) => {
-        await run(api.setWatch(goalId, false));
-        onDone();
-      }}
-    >
-      Stop watching
-    </ActionButton>
-  );
+  return <CommandButton command={GOAL.stop_watching} given={{ goal: goalId }} size="xs" variant="default" doing="Stopping…" leftSection={<IconEyeOff size={14} />} onDone={onDone} />;
 }
 
 // Files a System health problem as an issue. A refusal says why beside the button, and the Health page is a link
@@ -327,7 +307,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <BuildPlan goalId={goalId} onDone={onDone} />;
     // A goal that waits for a goal that stopped: its Start ends the wait.
     case "resume":
-      return <BuildPlan goalId={goalId} onDone={onDone} label="Start now" />;
+      return <BuildPlan goalId={goalId} onDone={onDone} command={GOAL.start} label="Start now" />;
     // The same goal, when its start would find nothing to plan: the step is the stopped goal's, on its own page.
     case "awaited_stopped":
       return <Button size="xs" variant="default" component={Link} to={`/goals/${need.awaited_id || goalId}`}>Open the goal it waits for</Button>;
@@ -337,36 +317,26 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "accept_fix":
       return (
         <Group gap="xs" wrap="nowrap">
+          {/* The command's own question, with what the fix changes listed under its sentence. */}
           <ConfirmButton
             size="xs"
             color="teal"
-            label="Update the plan"
-            title="Update the plan with the planner's fix?"
+            label={buttonLabel(PLAN.accept_fix)}
+            title={ACCEPT_FIX.title}
             says={
               <Stack gap={4}>
-                <Text size="sm">The fix becomes the plan's next version. You still approve the plan before any task runs.</Text>
+                <Text size="sm">{ACCEPT_FIX.says}</Text>
                 <List size="sm" spacing={2}>{(need.changes ?? []).map((line) => <List.Item key={line}>{line}</List.Item>)}</List>
               </Stack>
             }
-            confirm="Accept"
+            confirm={ACCEPT_FIX.confirm}
             leftSection={<IconCheck size={14} />}
             onConfirm={async (run) => {
-              await run(api.acceptFix(goalId));
+              await run(described(PLAN.accept_fix, { goal: goalId }));
               onDone();
             }}
           />
-          <ActionButton
-            size="xs"
-            variant="default"
-            color="gray"
-            doing="Dismissing…"
-            run={async (run) => {
-              await run(api.dismissFix(goalId));
-              onDone();
-            }}
-          >
-            Dismiss
-          </ActionButton>
+          <CommandButton command={PLAN.dismiss_fix} given={{ goal: goalId }} size="xs" variant="default" color="gray" doing="Dismissing…" onDone={onDone} />
         </Group>
       );
     // A need about a task gets the buttons its action names (TaskNeedAction): merge or try another fix on a review
@@ -416,33 +386,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "fix_base":
       return (
         <Group gap="xs">
-          {need.rerun && (
-            <ActionButton
-              size="xs"
-              color="teal"
-              leftSection={<IconRefresh size={14} />}
-              doing="Rerunning…"
-              run={async (run) => {
-                await run(api.rerunBase(goalId));
-                onDone();
-              }}
-            >
-              Rerun checks
-            </ActionButton>
-          )}
-          <ActionButton
-            size="xs"
-            color="teal"
-            variant={need.rerun ? "default" : "filled"}
-            leftSection={<IconCheck size={14} />}
-            doing="Starting the fix…"
-            run={async (run) => {
-              await run(api.fixBase(goalId));
-              onDone();
-            }}
-          >
-            Fix it
-          </ActionButton>
+          {need.rerun && <CommandButton command={GOAL.rerun_base} given={{ goal: goalId }} size="xs" color="teal" leftSection={<IconRefresh size={14} />} doing="Rerunning…" onDone={onDone} />}
+          <CommandButton command={GOAL.fix_base} given={{ goal: goalId }} size="xs" color="teal" variant={need.rerun ? "default" : "filled"} leftSection={<IconCheck size={14} />} doing="Starting the fix…" onDone={onDone} />
           {need.link && <Button size="xs" variant="default" component="a" href={need.link} target="_blank" rel="noreferrer">Open the check</Button>}
         </Group>
       );

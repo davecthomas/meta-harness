@@ -76,13 +76,14 @@ test("g then g goes to Goals, and ? lists the shortcuts", async () => {
 });
 
 // The palette reads the registry of commands and the needs list. needs: what GET /v1/needs serves. refuse: the
-// status a send is answered with. Returns every send the palette made.
+// status a send is answered with. at: the page that is open. moves: what the open goal's row says the goal
+// offers now. Returns every send the palette made.
 function Where() {
   const { pathname, search } = useLocation();
   return <p data-testid="where">{pathname + search}</p>;
 }
 
-function renderPalette({ admin = false, needs = [] as object[], refuse = 0 } = {}) {
+function renderPalette({ admin = false, needs = [] as object[], refuse = 0, at = "/", moves = ["sweep", "pause", "cancel"] } = {}) {
   const sent: { url: string; method: string }[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const respond = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -92,12 +93,13 @@ function renderPalette({ admin = false, needs = [] as object[], refuse = 0 } = {
     }
     if (url === "/v1/needs") return respond({ needs, waiting: [], informs: [] });
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url === "/v1/goals/g-1") return respond({ id: "g-1", title: "Fix saves", status: "active", moves, issues: [] });
     if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
     return respond({});
   });
   render(
     <MantineProvider theme={theme}>
-      <MemoryRouter initialEntries={["/"]}>
+      <MemoryRouter initialEntries={[at]}>
         <CommandPalette admin={admin} />
         <Where />
       </MemoryRouter>
@@ -158,6 +160,43 @@ test("a need whose button asks first asks in the palette too, and sends only on 
   fireEvent.click(screen.getByRole("button", { name: "Merge" }));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/tasks/t-1/merge", method: "POST" }]));
   await waitFor(() => expect(screen.queryByText("Merge this pull request?")).toBeNull());
+});
+
+test("a goal's page offers the goal's commands, and one runs through useAction for that goal", async () => {
+  const sent = renderPalette({ at: "/goals/g-1" });
+  await screen.findByText("Pause the goal");
+  const mine = await labels();
+  // Each under its own name, which says what it is about with no page around it.
+  for (const label of ["Open the plan", "Pause the goal", "Approve the plan", "Cancel the goal", "Stop watching the goal's label"]) expect(mine).toContain(`${label}Actions`);
+  // A command that takes more than the page gives is not offered: an issue, words, canceled goals.
+  for (const label of ["Remove the issue from the goal", "Change the goal", "Delete canceled goals"]) expect(mine).not.toContain(`${label}Actions`);
+  fireEvent.click(screen.getByText("Pause the goal"));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/goals/g-1/pause", method: "POST" }]));
+  await waitFor(() => expect(screen.queryByLabelText("Search the console")).toBeNull());
+});
+
+test("away from a goal's page no goal's command is offered", async () => {
+  renderPalette();
+  const mine = await labels();
+  for (const label of ["Open the plan", "Pause the goal", "Approve the plan", "Cancel the goal"]) expect(mine).not.toContain(`${label}Actions`);
+});
+
+test("a goal's move is offered only when the goal's row lists it", async () => {
+  renderPalette({ at: "/goals/g-1", moves: ["resume", "cancel"] });
+  await screen.findByText("Resume the goal");
+  const mine = await labels();
+  expect(mine).toContain("Cancel the goal and close its issuesActions");
+  for (const label of ["Pause the goal", "Start the goal", "Build this plan", "Reopen the goal", "Raise the goal's budget", "Check for new issues now"]) expect(mine).not.toContain(`${label}Actions`);
+});
+
+test("a goal's command whose button asks first asks in the palette, and sends only on the answer", async () => {
+  const sent = renderPalette({ at: "/goals/g-1" });
+  fireEvent.click(await screen.findByText("Cancel the goal"));
+  const dialog = await screen.findByRole("dialog", { name: "Cancel the goal" });
+  expect(within(dialog).getByText(/The goal stops picking up new issues\./)).toBeTruthy();
+  expect(sent).toEqual([]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel goal" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/goals/g-1/cancel", method: "POST" }]));
 });
 
 test("the shortcuts ? lists are the commands' own, and n opens a new goal", async () => {

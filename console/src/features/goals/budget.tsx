@@ -3,6 +3,8 @@ import { Alert, Anchor, Badge, Button, Group, Modal, NumberInput, Stack, Text } 
 import { Link } from "react-router-dom";
 import { IconCoin, IconPlayerPlay } from "@tabler/icons-react";
 import { api, type BudgetAlertServed, type Goal } from "../../api";
+import { buttonLabel, described } from "../../commands";
+import { GOAL } from "./goalCommands";
 import type { BudgetResume } from "./api";
 import { BudgetEdit, type FieldProps } from "./GoalFields";
 import { InlineEdit } from "./InlineEdit";
@@ -136,7 +138,7 @@ export function ResumeBudget(props: {
       if (!goal) return;
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
       const own = goal.budget_resume_to === null || goal.budget_resume_to === undefined || Number(to) !== Number(goal.budget_resume_to);
-      const answer = await run(api.resumeBudget(props.goalId, own ? Number(to) : undefined));
+      const answer = await run(described(GOAL.raise_budget, { goal: props.goalId, amount: own ? Number(to) : undefined }));
       setOpened(false);
       props.onResumed?.(answer);
     });
@@ -144,9 +146,9 @@ export function ResumeBudget(props: {
   return (
     <>
       <Button size={props.size} variant={props.variant} leftSection={<IconPlayerPlay size={16} />} onClick={open}>
-        Raise budget
+        {buttonLabel(GOAL.raise_budget)}
       </Button>
-      <Modal opened={opened} onClose={() => setOpened(false)} title="Raise the budget and carry on">
+      <Modal opened={opened} onClose={() => setOpened(false)} title={GOAL.raise_budget.asks.title}>
         <Stack gap="md">
           {goal && (
             <>
@@ -196,7 +198,7 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
       // Unchanged: the planner works the amount out again, and records how. Changed: the operator's amount.
       const own = goal.budget_resume_to == null || Number(to) !== Number(goal.budget_resume_to);
       // Sent first, on its own line: inside `onResumed?.(…)` it would not be sent at all when no onResumed is given.
-      const answer = await run(api.resumeBudget(props.goalId, own ? Number(to) : undefined));
+      const answer = await run(described(GOAL.raise_budget, { goal: props.goalId, amount: own ? Number(to) : undefined }));
       props.onResumed?.(answer);
     });
 
@@ -214,7 +216,7 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
           w={300}
         />
         <Button loading={busy} disabled={!(Number(to) > from)} onClick={() => void raise()}>
-          Raise the goal's budget and carry on
+          {GOAL.raise_budget.asks.confirm}
         </Button>
       </Group>
       {failed && <Failed failure={failed} />}

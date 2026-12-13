@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Button, Group, Modal, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { IconListCheck } from "@tabler/icons-react";
 import { api, type Goal, type IssueLink } from "../../api";
+import { buttonLabel, described } from "../../commands";
+import { GOAL } from "./goalCommands";
 import { Failed } from "../../components/Failed";
 import { speaking } from "../speech/SpeakButton";
 import { useData } from "../../data";
@@ -36,7 +38,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
 
   const send = () =>
     act(async (run) => {
-      const saved = await run(api.changeGoal(goalId, text.trim()));
+      const saved = await run(described(GOAL.change, { goal: goalId, words: text.trim() }));
       setOpened(false);
       setText("");
       // The change is saved. When no planning run started, this says why.
@@ -46,7 +48,7 @@ export function ChangeGoal({ goalId, onAddIssues, onSaved }: { goalId: string; o
 
   return (
     <>
-      <Button variant="default" leftSection={<IconListCheck size={16} />} onClick={open}>Change goal</Button>
+      <Button variant="default" leftSection={<IconListCheck size={16} />} onClick={open}>{buttonLabel(GOAL.change)}</Button>
       <Modal opened={opened} onClose={() => setOpened(false)} title="Change goal" data-testid="change-goal">
         <Stack gap="md">
           <SegmentedControl fullWidth value={mode} onChange={setMode} data={[ADD, DESCRIBE]} aria-label="How to change the goal" />
