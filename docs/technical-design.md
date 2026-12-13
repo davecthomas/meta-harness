@@ -1869,6 +1869,30 @@ and no action, is not counted, and leaves that sysadmin's Inbox once they open i
 (`POST /v1/sysadmin/informs/read`, kept in `planner.inbox_read` for a week). The planner reads the last week's
 events by time (`GET /v1/events?since=`) at most once in 30 seconds for every sysadmin's poll.
 
+### Talk with Muxxy
+
+A spoken conversation is one model call that stays open. `ai.converse` (`src/meta_harness/ai.py`) opens the HTTP
+Gateway's `WS /v1/speech-to-speech` for a `Work`, beside `ai.ask` and `ai.hear`. Sound goes in and comes out as
+bytes, and everything else as the gateway's frames.
+
+- **Who pays.** Work that named nobody to pay opens no conversation. The socket's handshake names the payer's
+  model profile (`user_keys.stamp`), so the person's own key pays.
+- **Spend.** The spend limits are checked before the conversation opens. The gateway reports the running cost in
+  each `usage` frame. At each one `converse` records the increase under the job `talk` and checks the limits
+  again. At a limit it ends the conversation, and `Conversation.stopped` holds the limit's error. The gateway's
+  last report comes with its `session.ended` frame, and leaving a conversation asks for it and waits up to five
+  seconds. A conversation whose socket is lost keeps what was recorded and loses the cost since its last report.
+- **The model** is the AI models job "Talk with Muxxy" (`config/ai_models.py`). It takes one model, since a
+  conversation cannot move to another model halfway. It picks from the models that take and give speech
+  (`speech_catalog` in `config/models.py`): the library's own list, for the providers a user can hold a key for.
+  No coding tier and no other job is offered one. With no model, talking is off. `config/planner.json` ships
+  the job with none.
+- **`GET /v1/me/talk`** (`planner/talk_api.py`) says whether the caller can talk: `chosen` when the job has a
+  model, and the provider whose key that model runs on, with whether the caller's work has a key for it.
+- **Failures.** The gateway says why in an `error` frame, then closes the socket with a code. `converse` raises
+  an `AiError` worded as every model call's is, such as "The HTTP Gateway answered 429 (provider_rate_limited)",
+  so System health counts a provider's failure against the provider.
+
 ## Routing
 
 Routing chooses a **tier** for each task. A tier has an ordered list of **candidates** and a thinking level. A
@@ -2610,7 +2634,8 @@ isn't counted.
   that ends between the two is missed.
 
 **Calls outside every run, task and goal limit:** task classification, single calls by the planner and supervisor,
-writing-pass rewrites, and embeddings. Muxxy records no cost for embeddings.
+writing-pass rewrites, embeddings, and a spoken conversation ([Talk with Muxxy](#talk-with-muxxy)). Muxxy records
+no cost for embeddings.
 
 `tasks/performance.py` defines the cost measures.
 
@@ -3024,6 +3049,10 @@ Build every HTTP client with `retrying.transport()` or `retrying.async_transport
 - **Logs:** a retry logs a warning, and a final failure logs an error. Never log a query string.
 - **Outages:** each final failure, and each answer after one, is counted for the outside system its host belongs to
   (`outside.observe_url`). [Who acts on a task](#who-acts-on-a-task) says when that makes the system down.
+- **WebSockets:** `Remote.socket` (`src/meta_harness/remote.py`) opens one to another system, and no other module
+  imports a WebSocket client. Its handshake is a GET through the same retry transport, so it is signed, retried,
+  logged and counted as any call. An open socket is never retried. A lost one raises `Unreachable`, and one the
+  system closes with any code but 1000 raises `Refused` with that code.
 
 ### Events
 

@@ -148,6 +148,7 @@ from meta_harness.planner import (
     issue_finder,
     public_pages,
     speech_api,
+    talk_api,
     user_keys_api,
     yolo,
     planning_spend,
@@ -3197,6 +3198,7 @@ def create_app(
     watch.register(app, operator, load, events, look_at_once, served)
     similar_goals.register(app, operator, events, gateway_transport)
     speech_api.register(app, operator, gateway_transport)
+    talk_api.register(app, operator)
     # An operator waits on this sizing (Fix with AI sizes the changed issue), so it keeps the default deadline.
     size_now = sizer or functools.partial(sizing.size_issue, policy=retrying.DEFAULT)
     sizing_api.register(app, operator, load, events, tracker, sweep_one, tasks=tasks, sizer=size_now)

@@ -62,7 +62,7 @@ is. Its Classes section lists the main classes.
   the call is for, refuses work that named nobody to pay, checks the spend limits (`src/meta_harness/spend.py`),
   makes the call under the payer's keys and records its cost. A feature builds no gateway request and holds no
   spend limit of its own: a limit is a rule registered with `spend.limit`. `tests/test_ai.py` lists the files
-  still to move, and the list only shrinks.
+  still to move, and the list only shrinks. A spoken conversation is `ai.converse`, under the same rules.
 - A transient failure is retried before anything reports it. Every HTTP client
   is built with `retrying.transport()` or `retrying.async_transport()`
   (`src/meta_harness/retrying.py`): exponential backoff with jitter, a bounded
@@ -74,7 +74,8 @@ is. Its Classes section lists the main classes.
   answer's data or raises `remote.Unreachable` or `remote.Refused`, which name the system. A status that is part
   of the answer comes from `answered`, and a streamed answer from `lines`. Code builds no `httpx` client and
   reads no status code: `tests/test_remote.py` fails one that does, and names the two clients that keep a loop
-  of their own (the edge's streaming proxy and the sandbox's readiness check).
+  of their own (the edge's streaming proxy and the sandbox's readiness check). A WebSocket to another system
+  is `Remote.socket`, with the same two errors, and no other module imports a WebSocket client.
 - One Muxxy service calls another through the client `src/meta_harness/clients.py` gives it: `clients.tasks()`,
   `clients.planner()`, `clients.events(source)`, and `clients.operator_tasks()` or `clients.operator_planner()`
   for the person at the command line. No other code builds a client, reads the service key or names a sibling

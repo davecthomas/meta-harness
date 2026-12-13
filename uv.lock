@@ -643,6 +643,7 @@ dependencies = [
     { name = "starlette" },
     { name = "temporalio" },
     { name = "uvicorn" },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -670,6 +671,7 @@ requires-dist = [
     { name = "starlette", specifier = "==1.10.0" },
     { name = "temporalio", specifier = "==1.37.0" },
     { name = "uvicorn", specifier = "==0.55.0" },
+    { name = "websockets", specifier = "==17.4" },
 ]
 
 [package.metadata.requires-dev]

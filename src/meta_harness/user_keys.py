@@ -81,6 +81,8 @@ PROFILE_PATHS = (
     "/v1/conversations/turn",
     "/v1/transcriptions",
     "/v1/transcriptions/engines",
+    "/v1/speech-to-speech",
+    "/v1/speech-to-speech/capabilities",
 )
 PROFILE_HEADER = "X-Model-Profile"
 # A model call names its job here (config/ai_models.py's JOBS), so the payer's profile for that job is used:
@@ -148,6 +150,20 @@ def payer_providers() -> list[str] | None:
         return _providers(who)
     except NoKeys:
         return None
+
+
+def can_pay(provider: str | None) -> bool:
+    """Whether a call made now to one provider's model has a key to run on: the payer's own, or the
+    deployment's where it pays for their work. False for a payer who has set no key for that provider. A
+    provider of None is a model that needs no user's key."""
+    who = payer()
+    if provider is None or not who or _providers is None:
+        return True
+    try:
+        mine = _providers(who)
+    except NoKeys:
+        return False
+    return mine is None or provider in mine
 
 
 def stamp(request: httpx.Request) -> None:

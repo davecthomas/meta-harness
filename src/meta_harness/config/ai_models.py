@@ -45,9 +45,9 @@ class Job:
     # for a job of single calls, from the payer's profile for the job (planner/user_keys_api.job_profile). A
     # job with no second try takes one model, so the page never shows a model that would not be tried.
     many: bool = False
-    # Where the job's allowed models come from: the completion models a harness run can use, or the embedding
-    # models.
-    embedding: bool = False
+    # Where the job's allowed models come from (config/models.py's CATALOGS): the completions models a harness
+    # run can use, the embedding models, or the models that take and give speech.
+    catalog: str = "completions"
 
 
 # The jobs, in the order the page lists them. The coding tiers and the classifiers are the router's.
@@ -110,13 +110,22 @@ JOBS: tuple[Job, ...] = (
         "Turns a goal's text into numbers to compare",
         fallback=False,
         optional=True,
-        embedding=True,
+        catalog="embedding",
+    ),
+    # One model and no second: a conversation cannot move to another model halfway. optional: with none,
+    # nobody can talk.
+    Job(
+        "talk",
+        "Talk with Muxxy",
+        "Hears a person and answers them aloud. With no model, talking with Muxxy is off",
+        optional=True,
+        catalog="speech",
     ),
 )
 BY_KEY = {job.key: job for job in JOBS}
 # The jobs added after documents were saved: a saved document may lack them, and their services keep the file's
 # model until it names one. Every other job must be in a document.
-ADDED_LATER = ("health_issue",)
+ADDED_LATER = ("health_issue", "talk")
 JOB_KEYS = tuple(BY_KEY)
 
 
@@ -232,6 +241,7 @@ def derive(
             "report": _calls(updates, planned("overview"), planned("narratives")),
             "clean_up": _calls(filed("writing_pass")),
             "health_issue": _calls(filed("health_issue")),
+            "talk": _calls(filed("talk")),
             # A planning configuration saved before this setting names none, and uses the deployment's file's.
             "similar_goals": _calls(
                 planned("similar_goals"), ((planner.get("planning") or {}).get("similar_goals") or {}).get("model")
@@ -277,9 +287,9 @@ def known_classifiers() -> set[str]:
 
 def known_for(job: Job) -> set[str]:
     """The models a job's allowed list may hold."""
-    from meta_harness.config.models import catalog, embedding_catalog
+    from meta_harness.config.models import CATALOGS
 
-    return {m["name"] for m in (embedding_catalog() if job.embedding else catalog())}
+    return {m["name"] for m in CATALOGS[job.catalog]()}
 
 
 def known_for_tiers() -> set[str]:
@@ -291,9 +301,9 @@ def known_for_tiers() -> set[str]:
 
 def known() -> set[str]:
     """Every model the library can run, price or classify with."""
-    from meta_harness.config.models import embedding_catalog
+    from meta_harness.config.models import CATALOGS
 
-    return known_for_tiers() | {m["name"] for m in embedding_catalog()} | known_classifiers()
+    return {m["name"] for listed in CATALOGS.values() for m in listed()} | known_classifiers()
 
 
 def _check_allowed(label: str, allowed: Any, used: list[str], real: set[str], reasons: list[str]) -> None:
