@@ -96,8 +96,7 @@ def test_the_shipped_files_make_a_document_the_check_accepts(monkeypatch):
 
     document = ai_models.seed()
 
-    # Talk with Muxxy ships with no model, which is how the file turns it off.
-    assert [key for key in ai_models.JOB_KEYS if not document["jobs"][key]["models"]] == ["talk"]
+    assert [key for key in ai_models.JOB_KEYS if not document["jobs"][key]["models"]] == []
     assert ai_models.check(document, {"profiles": KINDS["profiles"].seed()}) == []
 
 
@@ -182,9 +181,12 @@ def test_talking_with_muxxy_is_a_job_of_one_speech_model_from_its_own_section():
         "models": ["openai-realtime:gpt-realtime-2.1"],
         "allowed": ["openai-realtime:gpt-realtime-2.1"],
     }
-    # The file's own section turns it off, and a file from before the job has none.
-    assert ai_models.derive(TIERS, PLANNING, POLICY, PLANNER)["jobs"]["talk"] == {"models": [], "allowed": []}
-    assert ai_models.planner_file()["talk"]["engine"] == "none"
+    # A file from before the job has none, and the engine `none` turns it off.
+    off = {**PLANNER, "talk": {"engine": "none", "model": ""}}
+    for file in (PLANNER, off):
+        assert ai_models.derive(TIERS, PLANNING, POLICY, file)["jobs"]["talk"] == {"models": [], "allowed": []}
+    # The one that ships is a speech model the library lists and prices.
+    assert ai_models.seed()["jobs"]["talk"]["models"][0] in ai_models.known_for(job)
 
 
 def test_a_model_that_takes_and_gives_speech_is_offered_to_talking_and_to_no_run():
