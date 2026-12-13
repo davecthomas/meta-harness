@@ -297,7 +297,7 @@ test("Muxxy is told the commands the console can run as the first frame after th
   const first = await open();
   expect(texts(first.sent).map((frame) => frame.type)).toEqual(["ticket", "commands", "page"]);
   expect(texts(first.sent)[1].commands).toEqual([
-    { id: "test.raise", label: "Raise the task's spend limit", says: "Raises it.", takes: ["task", "amount"], may: [], asks: false, changes: true },
+    { id: "test.raise", label: "Raise the task's spend limit", says: "Raises it.", takes: ["task", "amount"], may: [], asks: true, changes: true },
     { id: "test.tasks", label: "Tasks", says: "Opens the Tasks page.", takes: [], may: [], asks: false, changes: false },
   ]);
   first.hears.closed();

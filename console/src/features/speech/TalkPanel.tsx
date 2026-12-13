@@ -122,7 +122,7 @@ function Question({ asked, say }: { asked: Asked; say: (words: string) => void }
           ))}
         </Stack>
       )}
-      {command.asks && <Text size="sm">{command.asks.says}</Text>}
+      <Text size="sm">{command.asks?.says ?? command.says}</Text>
       <Group gap="xs">
         <Button size="compact-sm" loading={pressed === YES} disabled={pressed === NO} onClick={() => press(YES)}>{command.asks?.confirm ?? buttonLabel(command)}</Button>
         <Button size="compact-sm" variant="default" loading={pressed === NO} disabled={pressed === YES} onClick={() => press(NO)}>{NO}</Button>

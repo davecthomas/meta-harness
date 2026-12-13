@@ -130,7 +130,8 @@ class _Held:
 
     def spoke(self) -> None:
         """Notes that the person has said something: a command may run, and what Muxxy does next has its line."""
-        self.console.spoke = self.talked = self.heard = True
+        self.talked = self.heard = True
+        self.console.speaks()
         self.turns.spoke()
 
 
@@ -161,6 +162,7 @@ async def _taken(held: _Held, frame: str | bytes) -> bool:
         elif kind == "text" and talk is not None and str(sent.get("text") or "").strip():
             # Words typed or a suggestion pressed, such as Yes: the person has spoken.
             held.spoke()
+            held.console.hears(str(sent["text"]))
             await talk.send({"type": "text", "text": str(sent["text"]).strip()[:MAX_TEXT]})
     except ai.AiError:
         # The model's side is gone. What is sent meanwhile is dropped, and the other side decides what next.
@@ -291,6 +293,9 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                     line = talk_lines.replied(held.conversation)
                     await _understood(held, line)
                     await talk_lines.keep(held.work, line)
+            if kind == "transcript" and frame.get("final") and frame.get("role") == "user":
+                # An answer's words, which the planner reads for itself before a question's command runs.
+                held.console.hears(str(frame.get("text") or ""))
             if kind == "transcript" and frame.get("final") and str(frame.get("text") or "").strip():
                 held.said.append({"role": str(frame.get("role") or "assistant"), "text": str(frame["text"])})
                 del held.said[:-REMEMBERED]

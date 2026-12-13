@@ -9,7 +9,7 @@ The planner checks every call here before the console sees it. The command is on
 person has said something since the last command, so nothing a tool returned can set off a second one. Each
 goal or task it is about is one the person can see. A command whose button asks first, and any command given
 an amount or words, comes back to the model as a question: it runs on a second call, the same way, once the
-person has answered. The console then runs the command as its palette does and says what happened, and the
+person's own words are a clear yes (talk_yes.py). The console then runs the command as its palette does and says what happened, and the
 model is told where the goal or the task stands now and what needs the person next.
 
 What the planner made of each call is noted in a `talk_tools.Took`, for the line that records what Muxxy
@@ -28,7 +28,7 @@ from typing import Any
 
 from meta_harness import errors, passes
 from meta_harness import said as plain_words
-from meta_harness.planner import talk_tools
+from meta_harness.planner import talk_tools, talk_yes
 
 # The tool's name, as the model calls it.
 TOOL = "run"
@@ -41,6 +41,8 @@ MOST, ID_MOST, LABEL_MOST, SAYS_MOST = 300, 64, 80, 300
 WORDS_MOST = 2000
 # How long the console has to say what a command did before the model is told it has not.
 RAN_WITHIN = 30.0
+# How long the planner waits for the words of an answer, which come a moment after the person stops speaking.
+WORDS_WITHIN = 4.0
 
 DESCRIPTION = (
     "Does one thing in Muxxy for the person, as pressing its button does. Call it only when the person asked "
@@ -58,6 +60,11 @@ ASK = (
     "Not run yet. Ask the person this in one short question, with the amount or the words read back. Call "
     "`run` again the same way only once they say yes."
 )
+NOT_CLEAR = (
+    "Not run. The person's answer was no clear yes. Ask them again in one short question, and tell them to say "
+    "yes or no."
+)
+SAID_NO = "Not run, because the person said no. Say that you left it as it is."
 NO_AMOUNT = "This command takes an amount in dollars. Ask the person how much."
 NO_WORDS = "This command takes the person's own words. Ask the person what to say."
 NO_WORD = (
@@ -71,6 +78,7 @@ REFUSED = "The console could not run it and gave no reason. Tell the person to t
 # was given, which no line may hold.
 WHY_NO_COMMAND = "Muxxy chose a command it does not have. Say it another way, or use the page."
 WHY_NOT_ASKED = "Muxxy tried a second command before you spoke again. Ask for it if you want it."
+WHY_NO = "You said no."
 WHY_WAIT = "Muxxy tried to run it before you answered its question. Answer the question first."
 WHY_REFUSED = "The console could not run it. Try it on the page."
 WHY_NO_WORD = "The console did not say whether it ran. Check the page to see where it stands."
@@ -88,7 +96,7 @@ class Command:
     # What it takes before it can run, and what it may also be given (GIVES).
     takes: tuple[str, ...] = ()
     may: tuple[str, ...] = ()
-    # Whether its button asks first, and whether it changes anything. One that opens a page changes nothing.
+    # Whether Muxxy asks first, and whether it changes anything. One that opens a page changes nothing.
     asks: bool = False
     changes: bool = True
 
@@ -110,6 +118,37 @@ class Asked:
     id: str
     command: Command
     given: dict[str, Any]
+    # What the person has said since it was asked, how many things they said whose words are still to come, and
+    # whether every one has.
+    said: list[str] = field(default_factory=list)
+    due: int = 0
+    heard: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def speaks(self) -> None:
+        """The person said something, and its words are still to come."""
+        self.due += 1
+        self.heard.clear()
+
+    def hears(self, words: str) -> None:
+        """The words of something the person said. Those of what they said before the question are no answer."""
+        if self.due:
+            self.due -= 1
+            self.said.append(words)
+            if not self.due:
+                self.heard.set()
+
+    async def answer(self) -> talk_yes.Answer:
+        """What the person answered, once the words are in. Words that do not come are no clear answer."""
+        try:
+            await asyncio.wait_for(self.heard.wait(), WORDS_WITHIN)
+        except TimeoutError:
+            return talk_yes.Answer.UNCLEAR
+        return talk_yes.answer(" ".join(self.said))
+
+    def again(self) -> None:
+        """The question is asked again: what was said so far answered nothing."""
+        self.said, self.due = [], 0
+        self.heard.clear()
 
 
 @dataclass
@@ -127,6 +166,17 @@ class Console:
     asked: Asked | None = None
     # Each run the console has yet to answer, by the call's id.
     waits: dict[str, asyncio.Future[dict[str, Any]]] = field(default_factory=dict)
+
+    def speaks(self) -> None:
+        """The person said something: a command may run, and a question may have its answer."""
+        self.spoke = True
+        if self.asked is not None:
+            self.asked.speaks()
+
+    def hears(self, words: str) -> None:
+        """The words of something the person said, "" for a noise."""
+        if self.asked is not None:
+            self.asked.hears(words)
 
 
 def _kinds(value: Any) -> tuple[str, ...] | None:
@@ -274,6 +324,19 @@ async def passed_by(console: Console) -> None:
         await console.send("answered", id=asked.id)
 
 
+def _unspoken(console: Console, took: talk_tools.Took) -> tuple[dict[str, Any], bool]:
+    """The answer to a call the person has said nothing for."""
+    waiting = console.asked is not None
+    took.refused = WHY_WAIT if waiting else WHY_NOT_ASKED
+    return {"error": WAIT if waiting else NOT_ASKED}, True
+
+
+def _question(command: Command, given: dict[str, Any], title: str, tell: str) -> dict[str, Any]:
+    """What the model is told to ask the person before a command runs."""
+    values = {kind: given[kind] for kind in (AMOUNT, WORDS) if kind in given}
+    return {"ask": {"does": command.label, "about": title, **values}, "tell": tell}
+
+
 async def _decide(
     session: talk_tools.Session, console: Console, call: str, given: dict[str, Any], took: talk_tools.Took
 ) -> tuple[dict[str, Any], bool]:
@@ -285,24 +348,34 @@ async def _decide(
         }, True
     took.command, took.label = command.id, command.label
     if not console.spoke:
-        took.refused = WHY_WAIT if console.asked is not None else WHY_NOT_ASKED
-        return {"error": WAIT if console.asked is not None else NOT_ASKED}, True
+        return _unspoken(console, took)
     out, title, instead = await _given(session, command, given)
     # Which of an amount and words the command was given: the fact, never the value.
     took.carried = tuple(kind for kind in (AMOUNT, WORDS) if kind in out)
     if instead is not None:
         return instead, False
-    asked, console.asked = console.asked, None
+    asked = console.asked
+    answered = asked is not None and (asked.command.id, asked.given) == (command.id, out)
+    answer = await asked.answer() if asked is not None and answered else None
+    if not console.spoke or console.asked is not asked:
+        # Another call took what the person said while this one was read.
+        return _unspoken(console, took)
     # What the person said is spent on this command, whether it is asked or run.
     console.spoke = False
+    if asked is not None and answer is talk_yes.Answer.UNCLEAR:
+        # The question stands, and stays on the screen.
+        asked.again()
+        return _question(command, out, title, NOT_CLEAR), False
+    console.asked = None
     if asked is not None:
         await console.send("answered", id=asked.id)
-    confirmed = asked is not None and (asked.command.id, asked.given) == (command.id, out)
-    if (command.asks or AMOUNT in out or WORDS in out) and not confirmed:
+    if answer is talk_yes.Answer.NO:
+        took.refused = WHY_NO
+        return {"tell": SAID_NO}, False
+    if (command.asks or AMOUNT in out or WORDS in out) and not answered:
         console.asked = Asked(call, command, out)
         await console.send("ask", id=call, command=command.id, given=out, about=title)
-        question = {"does": command.label, "about": title, **{k: out[k] for k in (AMOUNT, WORDS) if k in out}}
-        return {"ask": question, "tell": ASK}, False
+        return _question(command, out, title, ASK), False
     said = await _ran(console, call, command, out)
     if said is None:
         took.failed = WHY_NO_WORD

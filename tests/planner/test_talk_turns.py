@@ -7,7 +7,7 @@ from planner.test_talk_commands import SENT
 from planner.test_talk_lines import Tasks, _reads
 
 from meta_harness import remote
-from meta_harness.planner import talk
+from meta_harness.planner import talk, talk_commands
 from meta_harness.planner.talk_turns import Turns
 
 
@@ -54,10 +54,12 @@ def test_a_reply_cut_off_as_the_person_goes_on_speaking_is_not_the_answer():
 class Real:
     """The gateway's side of a conversation as the speech service sends it: each reply ends its turn, one that
     calls a tool as soon as the call is made, and words sent during a reply wait for that reply's end. Its model
-    asks to cancel a goal, is still asking as the person answers, and calls the command again on a yes."""
+    asks to cancel a goal, is still asking as the person answers, and calls the command again on a yes. deaf: it
+    takes a no for a yes, as a model may."""
 
-    def __init__(self) -> None:
+    def __init__(self, deaf: bool = False) -> None:
         self.wire = remote.Staged(self.react)
+        self.no = "" if deaf else "No"
         self.results: list[dict] = []
         self.asking = False
 
@@ -66,6 +68,11 @@ class Real:
         return [_frame("tool_call", tool_call_id=f"c-{len(self.results)}", name="run", input=given), _frame("turn_end")]
 
     def react(self, frame: str | bytes) -> list[str] | None:
+        if isinstance(frame, bytes):
+            # Words said aloud, here as their own letters: the model calls the command before they are written down.
+            over, self.asking = [_frame("turn_end")] if self.asking else [], False
+            words = _frame("transcript", role="user", text=frame.decode(), final=True)
+            return [_frame("user_speech_ended"), *over, *self._call("goals.cancel"), words]
         sent = json.loads(frame)
         if sent["type"] == "session.start":
             return [_frame("session.started", session_id="s-1", input_sample_rate_hertz=16000,
@@ -73,7 +80,7 @@ class Real:
         if sent["type"] == "text":
             # The question's own turn ends only now, after the person has answered it.
             over, self.asking = [_frame("turn_end")] if self.asking else [], False
-            if sent["text"] in (talk.OPENING, "No"):
+            if sent["text"] in (talk.OPENING, self.no):
                 return [
                     *over,
                     _frame("transcript", role="assistant", text="All right.", final=True),
@@ -97,6 +104,12 @@ def _until(ws, *kinds: str) -> list[dict]:
         if frame["type"] not in ("transcript", "turn_end", "understood", "suggest"):
             got.append(frame)
     return got
+
+
+def _told(ws) -> None:
+    """Reads on until the model has its call's answer, which the things to say next follow."""
+    while ws.receive_json()["type"] != "suggest":
+        pass
 
 
 def test_a_yes_said_while_muxxy_is_still_asking_runs_the_command(served):  # noqa: F811
@@ -126,3 +139,40 @@ def test_a_no_said_while_muxxy_is_still_asking_takes_the_question_away_once_muxx
         assert _until(ws, "answered") == [{"type": "answered", "id": ask["id"]}]
         ws.send_json({"type": "end"})
         assert [frame["type"] for frame in _until(ws, "ended")] == ["ended"]
+
+
+def test_a_no_the_model_takes_for_a_yes_runs_nothing(served):  # noqa: F811
+    gateway = Real(deaf=True)
+    with served(gateway, tasks=Tasks(), reads=_reads()).websocket_connect("/v1/me/talk", headers=ANA) as ws:
+        ws.send_json(SENT)
+        ws.send_json({"type": "text", "text": "Cancel the export button goal."})
+        [_, ask] = _until(ws, "ask")
+        ws.send_json({"type": "text", "text": "No"})
+        assert _until(ws, "answered", "run") == [{"type": "answered", "id": ask["id"]}]
+        ws.send_json({"type": "end"})
+        assert [frame["type"] for frame in _until(ws, "ended")] == ["ended"]
+    assert gateway.results[-1] == {"tell": talk_commands.SAID_NO}
+
+
+def test_an_answer_said_aloud_is_read_from_its_own_words_though_they_come_after_the_call(served):  # noqa: F811
+    gateway = Real(deaf=True)
+    with served(gateway, tasks=Tasks(), reads=_reads()).websocket_connect("/v1/me/talk", headers=ANA) as ws:
+        ws.send_json(SENT)
+        ws.send_bytes(b"Cancel the export button goal.")
+        [*_, ask] = _until(ws, "ask")
+        _told(ws)
+        ws.send_bytes(b"Hmm.")
+        _told(ws)
+        ws.send_bytes(b"No, leave it.")
+        assert _until(ws, "answered", "run")[-1] == {"type": "answered", "id": ask["id"]}
+        _told(ws)
+        ws.send_bytes(b"Cancel it, please.")
+        _until(ws, "ask")
+        _told(ws)
+        ws.send_bytes(b"Yes.")
+        run = _until(ws, "run")[-1]
+        ws.send_json({"type": "ran", "id": run["id"], "ok": True})
+        _told(ws)
+        ws.send_json({"type": "end"})
+        _until(ws, "ended")
+    assert [next(iter(result)) for result in gateway.results] == ["ask", "ask", "tell", "ask", "ran"]
