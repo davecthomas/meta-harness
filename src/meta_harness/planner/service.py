@@ -1713,7 +1713,11 @@ def create_app(
             except Exception as err:  # noqa: BLE001 - the deploy is shown by its log, with no title
                 log.warning("could not read %s's newest commit: %s", repo, err, extra={"problem": "outside"})
                 commit = {}
-            usual = {check["name"]: check["seconds"] for check in found if check["seconds"] is not None}
+            # A check skipped there took no time: how long it takes is what its last run before a merge says.
+            skipped = {check["name"] for check in found if check.get("conclusion") == "skipped"}
+            ran = [check for check in found if check["name"] not in skipped]
+            ran += await code_hosts.of().ran_before_merging(repo, skipped)
+            usual = {check["name"]: check["seconds"] for check in ran if check["seconds"] is not None}
             return (usual, found, commit), True
 
         try:
@@ -1760,7 +1764,7 @@ def create_app(
     async def pull_checks(task_id: str, who: str = Depends(operator)) -> dict:
         """The code host's checks on the commit the task waits on, for an operator to watch: its pull request's
         head, or its merge commit once merged (`of`). Each check has its state, times and log, and `usual_seconds`,
-        how long it took on the default branch's newest commit. `state` is how they stand together, and
+        how long it took where it last ran on the default branch or before a merge. `state` is how they stand together, and
         `usual_seconds` how long the wait usually is: the slowest of these checks'. On a pull request's head, a
         failed check the base fails too is the base's (first principle 2): it is listed in `inherited`, apart from
         `failed`, and a head whose every failure is the base's has passed, as the task's own wait judges it. A
@@ -1776,7 +1780,8 @@ def create_app(
             checks = await merge_checks.judged(repo, pull.merge_sha, checks)
         usual = await usual_seconds(repo)
         for check in checks:
-            check["usual_seconds"] = usual.get(check["name"])
+            # One this commit skipped is waited on by nobody.
+            check["usual_seconds"] = None if check["conclusion"] == "skipped" else usual.get(check["name"])
         done = [c for c in checks if c["status"] == "completed"]
         failed = [c["name"] for c in done if c["conclusion"] not in code_hosts.PASSING_CONCLUSIONS]
         inherited: list[str] = []

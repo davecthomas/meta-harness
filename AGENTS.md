@@ -39,10 +39,12 @@ is. Its Classes section lists the main classes.
   console's source and the docs runs only the console check. That check also
   runs every Python test that reads the console's source. Each such file has
   the `console_source` mark (`tests/test_console_source_mark.py`) and needs no
-  database, and a skip fails the check. Every other pull request runs them,
-  and so does every push to main. The deploy waits for main's checks unless the
-  merged files are exactly the ones the pull request's checks passed on
-  (`deploy/tested_already.py`).
+  database, and a skip fails the check. Every other pull request runs them.
+- A push to main skips each check that passed on the pull request, when the
+  merged files are the ones it passed on. It also skips what a pull request
+  would for the same change, once the commit before has passed it. So a check
+  skipped on main is one main passes, and the deploy waits only for the rest
+  (`deploy/main_checks.py`).
 
 ## Rules
 
