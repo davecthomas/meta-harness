@@ -103,6 +103,7 @@ from meta_harness.planner import (
     fix_issue,
     goal_costs,
     intake,
+    issue_repo,
     goal_moves,
     board,
     merge_checks,
@@ -607,6 +608,10 @@ def create_app(
                 found[link["ref"]] = dataclasses.replace(issue, repo=link["repo"] or issue.repo)
             elif taken is None and link["ref"] not in found and link["state"] == "open":
                 found[link["ref"]] = await source.read(link["ref"])
+            # An issue Muxxy gave a repo is planned in it when its tracker names none, as the sweep runs it there.
+            issue = found.get(link["ref"]) if taken is None else None
+            if issue is not None and not issue.repo and (repo := issue_repo.given(link, goal["repos"])):
+                found[link["ref"]] = dataclasses.replace(issue, repo=repo)
         # One whose task is already under way is not the plan's to decide: a goal planned again plans the rest.
         # Nor is one removed from the goal, by an operator or by a plan before this one.
         # A goal from before every goal was planned has tasks no plan decided on: its first plan decides on all
@@ -615,6 +620,8 @@ def create_app(
         under_way = removed | tasked | {link["ref"] for link in links if link.get("split_into") is not None}
         # Nor one an earlier plan left for a person: its step stands until a person does it or removes the issue.
         under_way |= {link["ref"] for link in links if link.get("held_kind") == person_steps.HOLD}
+        # Nor one a plan found in none of the goal's repos: a plan over the same repos would find the same.
+        under_way |= {link["ref"] for link in links if issue_repo.elsewhere(link, goal["repos"])}
         # An outsider's issue an operator has read: picked by ref, or run anyway.
         approved = {link["ref"]: link for link in links if link.get("picked") or link.get("run_anyway")}
         # And it still says what it said then: one its author changed since waits to be read again.
@@ -2872,6 +2879,8 @@ def create_app(
         if "repos" in fields:
             fields["repos"] = await goal_repos(fields["repos"], who)
         goal = await asyncio.to_thread(lambda: change(goal_id, who, **fields))
+        if "repos" in fields:
+            await repos_changed(goal, who)
         if {"max_usd", "budget_mode", "budget_overage_percent"} & set(fields):
             try:
                 await budget_api.changed(goal, tasks, events, who)
@@ -3144,9 +3153,40 @@ def create_app(
         sizer=size,
         complete_of=must_be_complete,
     )
-    goal_changes.register(
-        app, operator, served, events, goal_changes_apply.applier(load, plan_again, issues_to_plan, tasks, events)
-    )
+    apply_change = goal_changes_apply.applier(load, plan_again, issues_to_plan, tasks, events)
+
+    async def repos_changed(goal: dict, who: str) -> None:
+        """A person changed the goal's repos. Each issue held for its repo that has one of the goal's repos left
+        to be in goes there (issue_repo.place), and the goal is planned again to take those issues in, the way
+        a described change plans it again (goal_changes_apply). A watching goal's next intake plans them
+        (intake.refs). When the planning run does not start, the change stays saved and the issues wait for
+        Plan again, which their need offers (actions.LIFTS, after_plan)."""
+        if goal["status"] in goal_changes.CLOSED:
+            return
+
+        def place() -> list[tuple[str, str]]:
+            with app.state.pool.connection() as conn:
+                return issue_repo.place(conn, goal)
+
+        placed = await asyncio.to_thread(place)
+        if not placed or intake.takes_in(goal):
+            return
+        try:
+            asked = await asyncio.to_thread(goal_changes.add, goal["id"], issue_repo.note(placed), who, events)
+            refused = await apply_change(goal["id"], who, asked["text"])
+        except Exception as err:  # noqa: BLE001 - the repos are saved and the issues placed
+            refused = [str(err)]
+        if refused:
+            log.error(
+                "goal %s: its repos changed and %d of its issues have a repo now, but the planner could not plan "
+                "it again: %s. The change stays saved; Plan again on the goal's page takes the issues in",
+                goal["id"],
+                len(placed),
+                " ".join(refused),
+                extra={"problem": "work"},
+            )
+
+    goal_changes.register(app, operator, served, events, apply_change)
     budget_api.register(app, operator, load, change_with, events, tasks)
     base_fix.register(app, operator, load, tracker, events)
     repo_health.register(app, operator, tasks, events, usual_seconds, last_deploy, check_names)

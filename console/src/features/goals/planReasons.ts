@@ -7,6 +7,7 @@ const OPENINGS: Record<Exclude<PlanReasonKind, "">, string> = {
   person: "Needs a person:",
   already_done: "Already done:",
   same_work: "Same work as",
+  other_repo: "In another repo:",
 };
 
 // The words a reason is shown with before its own: its kind's opening, for an issue the plan leaves out. Empty for

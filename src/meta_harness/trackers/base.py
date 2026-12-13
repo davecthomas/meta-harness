@@ -470,3 +470,7 @@ class Supported:
     # Whether the planner tells the tracker how an issue's task is going (comments, status, the pull request's
     # link). False for a tracker that shows all that by itself, as GitHub does for an issue its pull request names.
     writes_progress: bool = False
+    # Whether an issue's repo comes from its goal and not from the issue: the tracker keeps issues in projects, so
+    # the goal's repos, the issue's own text or Muxxy settle where its work is done (planner/issue_repo.py). False
+    # for a tracker whose issues are each in a repo, as GitHub's are: such an issue's work is done in that repo.
+    repo_from_goal: bool = False
