@@ -2065,8 +2065,9 @@ The button is in the console's header beside Needs you, for every signed-in pers
 - **A press** starts a conversation, and a second press ends it. The button, ⌘. or Ctrl+., and "Talk with Muxxy"
   in the command palette are one command (`speech.talk`) and press the same conversation. `GET /v1/me/talk` says
   whether the person can talk. When they cannot, the button is dimmed and its tooltip names what turns it on: the
-  key to add, or the model an admin has to choose. A press then says the same under the button, with a link to
-  the page that fixes it, and opens nothing.
+  key to add or, for an admin, the model to choose. A press then says the same under the button, with a link to
+  the page that fixes it, and opens nothing. With no model chosen, only an admin sees the button, since nobody
+  else can choose one. The shortcut and the palette tell anyone else to ask an admin.
 - **Opening.** The console asks the browser for the microphone, then asks the edge for a ticket
   (`POST /auth/talk-ticket`, through `api.ticket`, as the event stream asks for its own) and opens
   `WS /v1/me/talk` on the address the ticket came with. The first frame it sends is `ticket`, which is null

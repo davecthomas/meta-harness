@@ -95,6 +95,10 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
   // The robot dims while the person speaks, and the person while Muxxy does.
   const faint = barred ? "both" : now.state === "speaking" && !now.you ? "person" : now.state === "listening" && now.you ? "robot" : null;
 
+  // What keeps them from talking is nothing they can put right, as when no model is chosen and they are no admin:
+  // they have no button. The shortcut and the palette still say why, under it.
+  if (barred && !barred.fix && !open) return null;
+
   return (
     <Popover
       opened={open}

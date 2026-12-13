@@ -192,7 +192,7 @@ test("a person with no key gets a dimmed button whose tooltip names the key to s
   await waitFor(() => expect(screen.queryByTestId("talk-panel")).toBeNull());
 });
 
-test("with no model chosen, an admin is sent to choose one and anyone else is told to ask an admin", async () => {
+test("with no model chosen, an admin is sent to choose one and anyone else has no button until they ask for it", async () => {
   show(NO_MODEL, ["operator", "admin"]);
   await waitFor(() => expect(button().dataset.state).toBe("barred"));
   expect(button().getAttribute("aria-label")).toBe("Talk with Muxxy: choose a model for it");
@@ -201,10 +201,11 @@ test("with no model chosen, an admin is sent to choose one and anyone else is to
   expect(screen.getByTestId("talk-fix").getAttribute("href")).toBe("/config?kind=ai_models");
   cleanup();
 
-  show(NO_MODEL);
-  await waitFor(() => expect(button().dataset.state).toBe("barred"));
+  const fake = show(NO_MODEL);
+  await waitFor(() => expect(screen.queryByTestId("talk")).toBeNull());
+  // The shortcut and the palette press the conversation all the same, and then it says why.
+  act(() => fake.conversation.press());
   expect(button().getAttribute("aria-label")).toBe("Talk with Muxxy: an admin has to choose a model for it");
-  fireEvent.click(button());
   expect((await screen.findByTestId("talk-barred")).textContent).toBe("Talking with Muxxy needs a model. Ask an admin to choose one for the job Talk with Muxxy.");
   expect(screen.queryByTestId("talk-fix")).toBeNull();
 });
