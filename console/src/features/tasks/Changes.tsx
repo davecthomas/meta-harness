@@ -5,6 +5,7 @@ import { api, type PullDiff } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
 import { pressKeys } from "../../components/press";
+import { plainKey } from "../../components/rowKeys";
 import type { Run } from "../../action";
 import { useData } from "../../data";
 
@@ -59,7 +60,7 @@ export function Changes({ taskId }: { taskId: string }) {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (!plainKey(e)) return;
       if (e.key === "[") setAt((i) => Math.max(0, i - 1));
       if (e.key === "]") setAt((i) => Math.min(files.length - 1, i + 1));
     };

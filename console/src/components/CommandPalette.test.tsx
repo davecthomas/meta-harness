@@ -44,6 +44,38 @@ test("Ctrl+K opens the palette, which finds a task and opens it", async () => {
   expect(await screen.findByText("task page")).toBeTruthy();
 });
 
+test("the palette opens with an empty search, and what is typed before its field has the focus is its search", async () => {
+  renderShell();
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  // "n" is New goal's shortcut on the page, and the palette is already on its way.
+  fireEvent.keyDown(document.body, { key: "n" });
+  fireEvent.keyDown(document.body, { key: "e" });
+  const search = await screen.findByLabelText<HTMLInputElement>("Search the console");
+  expect(search.value).toBe("ne");
+  expect(screen.getByText("home")).toBeTruthy();
+  // A key typed into the field is the field's own.
+  fireEvent.keyDown(search, { key: "w" });
+  expect(search.value).toBe("ne");
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  await waitFor(() => expect(screen.queryByLabelText("Search the console")).toBeNull());
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  expect((await screen.findByLabelText<HTMLInputElement>("Search the console")).value).toBe("");
+});
+
+test("while a dialog is open, no key runs a shortcut of the page behind it", async () => {
+  renderShell();
+  fireEvent.keyDown(window, { key: "?" });
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.keyDown(dialog, { key: "g" });
+  fireEvent.keyDown(dialog, { key: "g" });
+  expect(screen.getByText("home")).toBeTruthy();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.keyDown(window, { key: "g" });
+  fireEvent.keyDown(window, { key: "g" });
+  expect(await screen.findByText("goals page")).toBeTruthy();
+});
+
 test("what was last found stays while the next text is searched, until its own results land", async () => {
   let release!: () => void;
   const out = new Promise<void>((done) => (release = done));

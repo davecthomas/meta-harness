@@ -12,7 +12,7 @@ import { TileGrid, type TileSize } from "../../components/TileGrid";
 import { SideScroll } from "../../components/SideScroll";
 import { VerdictBadge } from "./words";
 import { WaitLine } from "./WaitLine";
-import { useRowKeys } from "../../components/rowKeys";
+import { plainKey, useRowKeys } from "../../components/rowKeys";
 import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { useNeededTasks } from "./shownStatus";
 import { TaskList, type TaskRow } from "./TaskList";
@@ -84,7 +84,7 @@ export function TasksPage() {
   useEffect(() => {
     if (!tiles || size !== 1) return;
     const key = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (!plainKey(e)) return;
       if (e.key === "[") setOne((i) => Math.max(0, i - 1));
       if (e.key === "]") setOne((i) => Math.min(newestFirst.length - 1, i + 1));
     };
