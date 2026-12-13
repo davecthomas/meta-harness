@@ -1956,12 +1956,18 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | The goal or the task it is about is found as every tool finds one, and one the open page named by its id is read as the person | Is answered with `which`, `tell` or an error, and nothing runs |
   | An amount is a number above zero, and words are not empty | Is answered with `tell`, and Muxxy asks for it |
 
-  A command whose button asks first, and any command given an amount or words, comes back to the model as a
-  question (`ask`), and the console shows the same question (the `ask` frame: the command, what it is given by
-  id, and the title of what it is about). It runs on a second call that is the same, once the person has
-  spoken. A press of Yes or No on the console is a `text` frame, so one path runs a command. A question ends
-  with an `answered` frame: when the command runs, when another command follows, or when the person spoke and
-  the model's answer to that ended with nothing run.
+  A command the console marks as one that asks first, and any command given an amount or words, comes back to
+  the model as a question (`ask`), and the console shows the same question (the `ask` frame: the command, what
+  it is given by id, and the title of what it is about). It runs on a second call that is the same, once the
+  person's own words are a clear yes. The planner reads those words itself (`planner/talk_yes.py`), since the
+  model can take a "no" or a noise for a yes. Any word of a no makes the answer a no, and nothing runs. Words
+  that are neither, such as a question or "yes, but", leave the question standing, and Muxxy asks again. The
+  words of something said aloud come as a `transcript` a moment after the person stops speaking, so the planner
+  waits up to four seconds for them, and words that never come are no yes. Words the person said before the
+  question never answer it, even when they come in after it. A press of Yes or No on the console
+  is a `text` frame, so one path runs a command. A question ends with an `answered` frame: when the command
+  runs, when the person says no, when another command follows, or when the person spoke and the model's answer
+  to that ended with nothing run.
 
   The gateway ends a turn (`turn_end`) for every reply of the model's, so the next turn to end after the person
   speaks may not be the answer. They may say yes while Muxxy is still asking, and a reply that calls a tool ends
@@ -2086,8 +2092,12 @@ The button is in the console's header beside Needs you, for every signed-in pers
 - **The commands sent** (`spoken.ts`) are the ones from the console's one list that this person may run and that
   take nothing but a goal, a task, an amount or words. One the console does itself is left out: Talk is one, and
   would end the conversation. Every one of a goal's moves goes, and the service refuses one the goal does not
-  offer now. Each goes as its id, label, sentence, what it takes and may be given, whether its button asks first
+  offer now. Each goes as its id, label, sentence, what it takes and may be given, whether Muxxy asks first
   and whether it changes anything. The planner opens the conversation once it has them.
+  Muxxy asks before every command that changes something, even one whose button does not ask, since a press is
+  never misheard. The exceptions run at once (`AT_ONCE`): another command puts each back, as Resume does Pause,
+  or it loses nothing and starts no new work of its own, as an update does. `spoken.test.ts` fails a command
+  that runs at once and is not on that list.
 - **Running a command.** On a `run` frame the console runs the command with what the frame gives it, through the
   hook the palette uses (`useCommandRunner`, `console/src/runCommand.ts`), and asks nothing: the planner has the
   person's yes. Commands run one at a time, in the order they came. Each `run` is answered with one `ran` frame,
@@ -2106,6 +2116,11 @@ The button is in the console's header beside Needs you, for every signed-in pers
 - **The panel** under the button says "Listening" or "Muxxy is speaking". It shows the words of both sides,
   newest last, in no live region, since Muxxy says its words aloud. Under "You can say" it offers up to four
   buttons from the planner's `suggest` frame, and a press on one sends its words as a `text` frame.
+- **What Muxxy understood** shows among the words as it happens, in the sentence of the planner's `understood`
+  frame. A command the console ran already has its line, so the frame for the same call adds none. The person's
+  Settings page lists the lines of their newest 50 conversations (`UnderstoodSection.tsx`, from
+  `GET /v1/me/talk/log`), with a mark by each thing that did not happen. Someone who has never talked with Muxxy
+  has no such section.
 - **The open page.** The console sends a `page` frame with the page's title and the goal or task it shows,
   right after the commands and whenever either changes.
 - **Ending.** A second press gives the microphone back at once, sends `end` and waits up to eight seconds for

@@ -67,7 +67,7 @@ function DidLine({ did }: { did: Did }) {
   );
 }
 
-// What both sides said and what Muxxy did, oldest first, kept scrolled to the newest. It is in no live region:
+// What both sides said, what Muxxy understood and what it did, oldest first, kept scrolled to the newest. It is in no live region:
 // Muxxy says its words aloud, and a screen reader reading them too would talk over it.
 function Words({ words }: { words: Shown["words"] }) {
   const box = useRef<HTMLDivElement>(null);
@@ -75,10 +75,13 @@ function Words({ words }: { words: Shown["words"] }) {
     if (box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [words]);
   return (
-    <Stack ref={box} gap={6} mah={230} p="xs" style={{ overflowY: "auto", border: "1px solid var(--mantine-color-default-border)", borderRadius: "var(--mantine-radius-sm)" }} data-testid="talk-words">
+    // The keyboard reaches the box, so it can be scrolled with no mouse.
+    <Stack ref={box} tabIndex={0} role="group" aria-label="What was said" gap={6} mah={230} p="xs" style={{ overflowY: "auto", border: "1px solid var(--mantine-color-default-border)", borderRadius: "var(--mantine-radius-sm)" }} data-testid="talk-words">
       {words.map((line, at) =>
         line.role === "did" ? (
           <DidLine key={at} did={line} />
+        ) : line.role === "understood" ? (
+          <Text key={at} size="xs" c="dimmed" pl={56} data-role="understood" style={{ overflowWrap: "anywhere" }}>{line.says}</Text>
         ) : (
           <Group key={at} gap={8} wrap="nowrap" align="flex-start" data-role={line.role}>
             <Begins>{WHO[line.role]}</Begins>
@@ -119,7 +122,7 @@ function Question({ asked, say }: { asked: Asked; say: (words: string) => void }
           ))}
         </Stack>
       )}
-      {command.asks && <Text size="sm">{command.asks.says}</Text>}
+      <Text size="sm">{command.asks?.says ?? command.says}</Text>
       <Group gap="xs">
         <Button size="compact-sm" loading={pressed === YES} disabled={pressed === NO} onClick={() => press(YES)}>{command.asks?.confirm ?? buttonLabel(command)}</Button>
         <Button size="compact-sm" variant="default" loading={pressed === NO} disabled={pressed === YES} onClick={() => press(NO)}>{NO}</Button>
@@ -180,7 +183,7 @@ export function TalkPanel({ talk, say, close }: { talk: Shown; say: (words: stri
                 size="compact-sm"
                 radius="xl"
                 onClick={() => say(words)}
-                styles={{ root: { height: "auto", paddingBlock: 4 }, label: { whiteSpace: "normal", textAlign: "left" } }}
+                styles={{ root: { height: "auto", paddingBlock: 4 }, label: { whiteSpace: "normal", textAlign: "left", lineHeight: 1.35 } }}
               >
                 {words}
               </Button>

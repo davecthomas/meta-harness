@@ -297,7 +297,7 @@ test("Muxxy is told the commands the console can run as the first frame after th
   const first = await open();
   expect(texts(first.sent).map((frame) => frame.type)).toEqual(["ticket", "commands", "page"]);
   expect(texts(first.sent)[1].commands).toEqual([
-    { id: "test.raise", label: "Raise the task's spend limit", says: "Raises it.", takes: ["task", "amount"], may: [], asks: false, changes: true },
+    { id: "test.raise", label: "Raise the task's spend limit", says: "Raises it.", takes: ["task", "amount"], may: [], asks: true, changes: true },
     { id: "test.tasks", label: "Tasks", says: "Opens the Tasks page.", takes: [], may: [], asks: false, changes: false },
   ]);
   first.hears.closed();
@@ -320,6 +320,25 @@ test("a command Muxxy names runs at once with what it was given, and its line st
   expect(answers()).toEqual([{ type: "ran", id: "c-1", ok: true, says: "" }]);
   expect(conversation.shown().words.map((line) => line.role)).toEqual(["user", "did", "assistant"]);
   expect(conversation.shown().words[1]).toMatchObject({ doing: false, failure: null });
+});
+
+test("what Muxxy understood stands among the words, and a command the console ran keeps its one line", async () => {
+  const { conversation, hear, done } = await runner();
+  hear({ type: "transcript", role: "user", text: "Open the tasks, then tell me about the export.", final: true });
+  hear({ type: "run", id: "c-1", command: "test.tasks", given: {} });
+  await done(1);
+  hear({ type: "understood", call: "c-1", ended: "ran", says: "Understood: Tasks. Done." });
+  hear({ type: "understood", call: "c-2", ended: "answered", says: "Understood a question about the goal 'Export', and answered it." });
+  // One the console was never asked to run, such as a command Muxxy had to ask about first, has the planner's line.
+  hear({ type: "understood", call: "c-3", ended: "asked", says: "Understood: Merge the task's pull request, 'Export'. Asked you first." });
+  // A frame with no sentence shows nothing.
+  hear({ type: "understood", call: "c-4", ended: "ran" });
+  expect(conversation.shown().words.map((line) => (line.role === "did" ? line.command.id : line.role === "understood" ? line.says : line.role))).toEqual([
+    "user",
+    "test.tasks",
+    "Understood a question about the goal 'Export', and answered it.",
+    "Understood: Merge the task's pull request, 'Export'. Asked you first.",
+  ]);
 });
 
 test("commands run one at a time, in the order they came", async () => {

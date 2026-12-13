@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { does, opens, sending, sends, type Command } from "../../commands";
 import { COMMANDS } from "../index";
-import { commandFrame, givenIn, missing, spoken } from "./spoken";
+import { AT_ONCE, commandFrame, givenIn, missing, spoken } from "./spoken";
 
 const ids = (commands: readonly Command[]) => commands.map((command) => command.id);
 
@@ -28,6 +28,19 @@ test("a command is told by its id, label, sentence and what it takes, with only 
   expect(JSON.parse(JSON.stringify(commandFrame(raise)))).toEqual({ id: "t.raise", label: "Raise it", says: "Raises it.", takes: ["goal"], may: ["amount"], asks: true, changes: true });
   const page: Command = { id: "t.page", label: "Page", says: "Opens it.", takes: [], changes: false, runs: opens(() => "/") };
   expect(commandFrame(page)).toMatchObject({ may: [], asks: false, changes: false });
+});
+
+test("Muxxy asks before every command that changes something, but for the few a word puts back or that lose nothing", () => {
+  const told = spoken(COMMANDS, true).map(commandFrame);
+  // Each one that runs at once is a command a person can say whose button does not ask either.
+  expect(told.filter((command) => command.changes && !command.asks).map((command) => command.id).sort()).toEqual([...AT_ONCE].sort());
+  // Their buttons run at once, and a word misheard could do them.
+  for (const id of ["goals.act_as_me", "goals.start", "goals.undo_fix", "goals.dismiss_fix", "tasks.retry", "tasks.stop_after_turn"]) {
+    expect(COMMANDS.find((command) => command.id === id)?.asks).toBeUndefined();
+    expect(told.find((command) => command.id === id)?.asks).toBe(true);
+  }
+  // One that opens a page changes nothing, and opens at once.
+  expect(told.find((command) => command.id === "pages.tasks")?.asks).toBe(false);
 });
 
 // The planner leaves out a command past these and cuts a label or a sentence at them (talk_commands.py MOST,

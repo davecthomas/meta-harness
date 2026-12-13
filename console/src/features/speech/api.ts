@@ -20,11 +20,26 @@ export interface Talk {
   providers: { provider: string; name: string; set: boolean }[];
 }
 
+// One thing Muxxy understood in a conversation: the sentence that says it, and how it ended. It holds none of the
+// person's words.
+export interface TalkLine {
+  at: string;
+  ended: "ran" | "asked" | "refused" | "failed" | "answered" | "unclear";
+  says: string;
+}
+
+// What Muxxy understood in the person's own conversations, newest first, each with its lines in order
+// (GET /v1/me/talk/log).
+export interface TalkLog {
+  conversations: { conversation: string; lines: TalkLine[] }[];
+}
+
 // The speech feature's reads and sends; src/api.ts spreads them into `api`.
 export const speechApi = {
   // A key set or removed changes the person's account, and the model chosen for the job is the deployment's
   // configuration.
   talk: () => read<Talk>("/v1/me/talk", { on: ["account", "config"] }),
+  talkLog: () => read<TalkLog>("/v1/me/talk/log", { on: [], every: { ms: 15_000, why: "a conversation adds a line as the person speaks, and no event says so" } }),
   // A key set or removed changes the person's account, in this tab or another. The providers with speech to text
   // and the longest recording are the deployment's configuration.
   speech: () => read<Speech>("/v1/me/speech", { on: ["account", "config"] }),

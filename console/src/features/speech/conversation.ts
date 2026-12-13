@@ -14,7 +14,8 @@ import { commandFrame, givenIn, missing } from "./spoken";
 // ticket first and the commands it can run second, then sound as bytes the whole time, `text` for a suggestion or
 // an answer pressed, `page` when the open page changes, `ran` for each command it was told to run and `end`. The
 // planner sends `started`, the words of both sides, whose turn it is, what to say next, Muxxy's voice as bytes,
-// `ask` and `answered` around a question about a command, `run` for a command to run now, and last `ended`.
+// `understood` for what it took each thing said to mean, `ask` and `answered` around a question about a command,
+// `run` for a command to run now, and last `ended`.
 
 // off: no conversation, and nothing to show. opening: the press was made and Muxxy has not answered yet.
 // listening, speaking: the conversation is on, and Muxxy's voice is silent or playing. ended: it is over, or the
@@ -32,10 +33,19 @@ export interface Line {
 // did not happen, once it has not.
 export interface Did {
   role: "did";
+  // The id of Muxxy's call to run it.
+  call: string;
   command: Command;
   given: Given;
   doing: boolean;
   failure: Failure | null;
+}
+
+// What Muxxy took something the person said to mean, in the planner's one sentence, in its place among what was
+// said. A command the console ran has its own line (Did) in place of this one.
+export interface Understood {
+  role: "understood";
+  says: string;
 }
 
 // A question of Muxxy's: whether to run this command with what it was given. about: the title of the goal or the
@@ -87,8 +97,8 @@ export interface Shown {
   state: State;
   // Whether the person is speaking now, as the planner hears it.
   you: boolean;
-  // What both sides said and what Muxxy had done, oldest first.
-  words: readonly (Line | Did)[];
+  // What both sides said, what Muxxy understood and what it had done, oldest first.
+  words: readonly (Line | Did | Understood)[];
   // The question Muxxy waits on an answer to.
   asked: Asked | null;
   // Up to four things the person can say next.
@@ -261,6 +271,14 @@ export function converse(parts: Parts): Conversation {
     show({ words });
   }
 
+  // What Muxxy understood of one thing the person said. The line of a command the console ran says the same, and
+  // what came of it.
+  function understood(call: unknown, says: unknown): void {
+    if (typeof says !== "string" || !says.trim()) return;
+    if (shown.words.some((line) => line.role === "did" && line.call === call)) return;
+    show({ words: [...shown.words, { role: "understood", says }] });
+  }
+
   // What the person can say next. While a question shows, its own buttons say yes and no.
   function suggest(say: unknown[]): void {
     const asking = shown.asked !== null;
@@ -285,7 +303,7 @@ export function converse(parts: Parts): Conversation {
     const command = offered.find((one) => one.id === frame.command);
     if (!command) return answer(CANNOT);
     const given = givenIn(frame.given);
-    const did: Did = { role: "did", command, given, doing: true, failure: null };
+    const did: Did = { role: "did", call: String(frame.id), command, given, doing: true, failure: null };
     show({ words: [...shown.words, did] });
     let failure = missing(command, given);
     try {
@@ -333,6 +351,7 @@ export function converse(parts: Parts): Conversation {
     // The person talked over Muxxy: its voice stops now, with what waited to play.
     else if (frame.type === "interrupted") sound?.stop();
     else if (frame.type === "suggest" && Array.isArray(frame.say)) suggest(frame.say);
+    else if (frame.type === "understood") understood(frame.call, frame.says);
     else if (frame.type === "ask") ask(frame);
     else if (frame.type === "answered" && shown.asked?.id === String(frame.id)) show({ asked: null });
   }

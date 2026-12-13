@@ -1,6 +1,7 @@
 import { setVoice } from "../../said";
 import { GitHubSection } from "../github/GitHubConnect";
 import { ModelKeysSection } from "../keys/ModelKeys";
+import { UnderstoodSection } from "../speech/UnderstoodSection";
 import { AccountChoice, TrackerChoice, useTrackerDefaults } from "./TrackerDefaults";
 import { RepoSettings } from "./RepoSettings";
 import { useEffect, useRef, type ReactNode } from "react";
@@ -241,6 +242,7 @@ export function SettingsPage() {
           ]}
         />
       </Paper>
+      <UnderstoodSection />
     </>
   );
 }

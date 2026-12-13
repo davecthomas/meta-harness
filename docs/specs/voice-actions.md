@@ -27,7 +27,7 @@ answers questions.
 
   | The person says | Muxxy says |
   |---|---|
-  | A command that runs at once: "Approve it." | "Sure. Approving the plan for 'Speed up the build'." Then: "Approved. Four tasks are starting. Next, the Export button task is ready to merge." |
+  | A command that runs at once: "Pause it." | "Sure. Pausing 'Speed up the build'." Then: "Paused. Next, the Export button task is ready to merge." |
   | A command that asks first: "Merge it." | "Merge the Export button task?" After a yes: "Merging." Then: "Merged." |
   | A command that starts long work: "Plan it again." | "Planning 'Speed up the build' again. The new plan will show under Needs you." |
   | A command the console or the planner refuses | Why, and what would work: "I can't merge it yet. Two checks are still running. Want me to open it?" |
@@ -41,8 +41,10 @@ answers questions.
 - **A command that asks first is asked aloud**, and so is every command that carries an amount or words, with
   the value read back: "Raise the budget of 'Speed up the build' to $60?" The console shows the same question
   with its Yes and No buttons. A press of Yes counts as the person saying yes. It runs when the model calls it
-  again after the person has spoken. The planner refuses a second call when the person has said nothing since
-  the question, and refuses any command when the person has said nothing since the last one.
+  again and the person's own words, which the planner reads, are a clear yes. The planner refuses a second call
+  when the person has said nothing since the question, and refuses any command when the person has said nothing
+  since the last one. By voice, a command that changes something asks first even when its button does not,
+  unless another command puts it back or it loses nothing.
 - **Settings and forms stay by hand.** Voice opens their pages (`docs/specs/voice-commands.md`, "By hand"), and
   the person fills them in.
 - **The instructions gain four rules** (`config/skills/talk-with-muxxy/SKILL.md`): run a command only when the

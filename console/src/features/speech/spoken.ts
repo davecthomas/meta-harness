@@ -22,9 +22,24 @@ export function spoken(commands: readonly Command[], admin: boolean): Command[] 
   return commands.filter((command) => (admin || !command.admin) && !("does" in command.runs) && command.takes.every(sayable));
 }
 
-// A command as the planner is told of it.
+// The commands that run as soon as they are said: another command puts each back, or it loses nothing and starts no
+// new work of its own. Muxxy asks about every other one that changes something, even where its button does not: a
+// press is never misheard.
+export const AT_ONCE: ReadonlySet<string> = new Set([
+  "goals.pause",
+  "goals.resume",
+  "goals.watch",
+  "goals.stop_watching",
+  "goals.sweep",
+  "goals.ask_update",
+  "goals.review_plan",
+  "goals.rerun_base",
+  "tasks.check_budget",
+]);
+
+// A command as the planner is told of it. asks: whether Muxxy asks the person first.
 export function commandFrame({ id, label, says, takes, may = [], asks, changes }: Command) {
-  return { id, label, says, takes, may: may.filter(sayable), asks: asks !== undefined, changes };
+  return { id, label, says, takes, may: may.filter(sayable), asks: asks !== undefined || (changes && !AT_ONCE.has(id)), changes };
 }
 
 // What the planner gives a command: the goal and the task by id, an amount in dollars, words.

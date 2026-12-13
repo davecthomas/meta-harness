@@ -293,9 +293,9 @@ test("a question shows what will happen, to what, for how much, and its buttons 
   hear(fake, { type: "answered", id: "c-1" });
   expect(question()).toBeNull();
 
-  // A command whose button asks nothing is asked about when it carries words, under its button's own label.
+  // A command whose button asks nothing is asked about too, with its own sentence under its button's own label.
   hear(fake, { type: "ask", id: "c-2", command: "tasks.tell", given: { task: "t-1", words: "Keep the old API." }, about: "Export button" });
-  expect(question()?.textContent).toBe("Tell the task's agentTaskExport buttonWordsKeep the old API.SendNo");
+  expect(question()?.textContent).toBe("Tell the task's agentTaskExport buttonWordsKeep the old API.Sends the task's agent a message it reads at its next turn.SendNo");
   pressIn("No");
   expect(sent(socket.sent).at(-1)).toEqual({ type: "text", text: "No" });
   // A question still open goes with the conversation.

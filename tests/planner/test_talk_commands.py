@@ -1,6 +1,7 @@
 """What a person tells Muxxy to do in a conversation: the planner checks each call to run a command before the
 console sees it, asks first where the command's button does, and tells the model what happened."""
 
+import asyncio
 import json
 
 import pytest
@@ -48,6 +49,12 @@ class Screen:
         self.got.append({"type": kind, **fields})
         if kind == "run" and not self.silent:
             talk_commands.ran(self.console, {"type": "ran", "id": fields["id"], "ok": self.ok, "says": self.says})
+
+
+def _says(screen: Screen, words: str) -> None:
+    """The person says something, and its words come in a moment later."""
+    screen.console.speaks()
+    screen.console.hears(words)
 
 
 @pytest.fixture
@@ -155,7 +162,7 @@ async def test_a_command_that_asks_first_runs_on_a_second_call_once_the_person_h
     result, failed = await talk_commands.run(session, screen.console, "c-2", asked)
     assert failed and result == {"error": talk_commands.WAIT} and screen.got == [question]
     # The person says yes, or presses Yes, which the console sends as their words.
-    screen.console.spoke = True
+    _says(screen, "Yes")
     result, failed = await talk_commands.run(session, screen.console, "c-3", asked)
     assert screen.got[1:] == [
         {"type": "answered", "id": "c-1"},
@@ -165,6 +172,80 @@ async def test_a_command_that_asks_first_runs_on_a_second_call_once_the_person_h
         not failed and result["ran"] == "Merge the task's pull request" and result["now"]["title"] == "Add the button"
     )
     assert screen.console.asked is None and (session.goal, session.task) == ("g-2", "t-1")
+
+
+async def test_a_question_runs_on_nothing_but_a_clear_yes_whatever_the_model_calls(session, screen, monkeypatch):  # noqa: F811
+    merge = {"command": "tasks.merge", "task": "Add the button"}
+    _says(screen, "Merge it.")
+    await talk_commands.run(session, screen.console, "c-1", merge)
+    # A noise, words that answer nothing and a yes that holds back: it is asked again, and the question stands.
+    for at, words in enumerate(("", "What does it change?", "Yes, but wait for the checks.")):
+        _says(screen, words)
+        result, failed = await talk_commands.run(session, screen.console, f"n-{at}", merge)
+        assert not failed and result["tell"] == talk_commands.NOT_CLEAR and result["ask"]["about"] == "Add the button"
+        assert talk_tools.said_next(session, "run", result, failed) == ["Yes", "No"]
+    # Words that never come are no yes either.
+    monkeypatch.setattr(talk_commands, "WORDS_WITHIN", 0.01)
+    screen.console.speaks()
+    result, _ = await talk_commands.run(session, screen.console, "c-2", merge)
+    assert result["tell"] == talk_commands.NOT_CLEAR
+    assert [frame["type"] for frame in screen.got] == ["ask"]
+    # A no ends the question, and the same call after it is asked afresh.
+    _says(screen, "No")
+    result, failed = await talk_commands.run(session, screen.console, "c-3", merge)
+    assert (result, failed) == ({"tell": talk_commands.SAID_NO}, False)
+    assert screen.got[1:] == [{"type": "answered", "id": "c-1"}] and screen.console.asked is None
+    _says(screen, "Yes")
+    assert "ask" in (await talk_commands.run(session, screen.console, "c-4", merge))[0]
+    assert "run" not in [frame["type"] for frame in screen.got]
+
+
+async def test_a_yes_whose_words_come_after_the_call_still_runs_it(session, screen):  # noqa: F811
+    merge = {"command": "tasks.merge", "task": "Add the button"}
+    screen.console.speaks()
+    await talk_commands.run(session, screen.console, "c-1", merge)
+    # The words of what they said first come late, and are no answer to the question.
+    screen.console.hears("Yes, merge it.")
+    screen.console.speaks()
+    call = asyncio.ensure_future(talk_commands.run(session, screen.console, "c-2", merge))
+    await asyncio.sleep(0.01)
+    assert [frame["type"] for frame in screen.got] == ["ask"]
+    screen.console.hears("Yeah, go ahead.")
+    assert (await call)[0]["ran"] == "Merge the task's pull request"
+
+
+async def test_words_said_before_a_question_never_answer_it_however_late_they_come(session, screen, monkeypatch):  # noqa: F811
+    merge = {"command": "tasks.merge", "task": "Add the button"}
+    screen.console.speaks()
+    await talk_commands.run(session, screen.console, "c-1", merge)
+    # They have already said no when the words of the request come in.
+    screen.console.speaks()
+    screen.console.hears("Yes, merge it.")
+    screen.console.hears("No.")
+    assert (await talk_commands.run(session, screen.console, "c-2", merge))[0] == {"tell": talk_commands.SAID_NO}
+    # A noise whose words never came does not take the place of a later answer.
+    monkeypatch.setattr(talk_commands, "WORDS_WITHIN", 0.05)
+    screen.console.speaks()
+    await talk_commands.run(session, screen.console, "c-3", merge)
+    await asyncio.sleep(0.06)
+    _says(screen, "Yes.")
+    assert (await talk_commands.run(session, screen.console, "c-4", merge))[0]["ran"]
+
+
+async def test_a_press_of_yes_counts_at_once_though_a_request_still_waits_for_its_words(session, screen):  # noqa: F811
+    merge = {"command": "tasks.merge", "task": "Add the button"}
+    screen.console.speaks()
+    await talk_commands.run(session, screen.console, "c-1", merge)
+    screen.console.speaks("Yes")
+    assert (await talk_commands.run(session, screen.console, "c-2", merge))[0]["ran"]
+
+
+async def test_two_calls_made_at_once_run_one_command(session, screen):  # noqa: F811
+    pause = {"command": "goals.pause", "goal": "Export button"}
+    _says(screen, "Pause it.")
+    ran = await asyncio.gather(*(talk_commands.run(session, screen.console, f"c-{n}", pause) for n in range(2)))
+    assert [frame["type"] for frame in screen.got] == ["run"]
+    assert sorted(failed for _, failed in ran) == [False, True]
 
 
 async def test_a_command_given_an_amount_or_words_is_asked_first_with_the_value(session, screen):  # noqa: F811

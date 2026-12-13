@@ -198,9 +198,10 @@ def test_a_line_that_cannot_be_kept_leaves_the_conversation_running(served, monk
 async def test_each_way_a_call_ends_is_one_sentence_for_the_person(session, monkeypatch):  # noqa: F811
     conversation = str(uuid.uuid4())
 
-    async def commanded(screen: Screen, given: dict) -> talk_lines.Line:
+    async def commanded(screen: Screen, given: dict, words: str = "Yes") -> talk_lines.Line:
         took = talk_tools.Took()
-        screen.console.spoke = True
+        screen.console.speaks()
+        screen.console.hears(words)
         result, failed = await talk_commands.run(session, screen.console, "c-1", given, took)
         return talk_lines.called(conversation, "run", result, failed, took)
 
@@ -229,6 +230,12 @@ async def test_each_way_a_call_ends_is_one_sentence_for_the_person(session, monk
         assert (line.ended, line.reason) == ("refused", reason)
     line = await commanded(Screen(), {"command": "goals.cancel", "goal": "Export button"})
     assert (line.ended, line.says) == ("asked", "Understood: Cancel the goal, 'Export button'. Asked you first.")
+    # A no that the model took for a yes: nothing ran, and the line says why.
+    asking = Screen()
+    cancel = {"command": "goals.cancel", "goal": "Export button"}
+    assert (await commanded(asking, cancel)).ended == "asked"
+    line = await commanded(asking, cancel, "No, leave it.")
+    assert line.says == "Understood: Cancel the goal, 'Export button'. Not run: You said no."
     line = await commanded(Screen(), {"command": "goals.pause", "goal": "Export"})
     assert (line.ended, line.about_id, line.says) == ("unclear", "", "Understood: Pause the goal. Asked you for more.")
     line = await commanded(Screen(), {"command": "goals.delete_everything"})
