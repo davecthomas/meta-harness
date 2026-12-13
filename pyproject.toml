@@ -20,6 +20,8 @@ dependencies = [
     "starlette==1.10.0",
     "temporalio==1.37.0",
     "uvicorn==0.55.0",
+    # The WebSocket client under remote.py's `Remote.socket`, which no other module imports.
+    "websockets==17.4",
 ]
 
 [project.scripts]

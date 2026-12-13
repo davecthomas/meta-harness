@@ -23,7 +23,7 @@ WebSocket.
 - **Who pays.** `ai.converse(work)` opens the gateway's socket, beside `ai.ask` and `ai.hear`. The work is
   `Work.from_request`, so the person's key pays. It checks the spend limits before it opens and at each `usage`
   frame, and ends the conversation when one is reached. It records the conversation's cost under the job `talk`
-  when the conversation ends, however it ends.
+  as it grows, at each `usage` frame and at the end, however it ends.
 - **The model** is a job on the AI models page, "Talk with Muxxy" (`src/meta_harness/config/ai_models.py`). It
   takes one model, since a conversation cannot move to another model halfway. With no model, nobody can talk.
   Its allowed models are the speech-to-speech models ai-api-unified prices, listed as `config/models.py` lists
@@ -80,7 +80,7 @@ No test reaches the real gateway: a fake one answers the socket.
 - Sound and frames pass both ways, and the end of either socket ends the other.
 - A ticket for the event stream opens no conversation, and an expired ticket opens none.
 - A conversation is refused before it opens when a spend limit is reached, and ends at the `usage` frame that
-  reaches one. Its cost is recorded once, under `talk`, on every kind of end.
+  reaches one. Its cost is recorded under `talk` as it grows, never twice, on every kind of end.
 - Each tool returns only what the asking person may see.
 - A conversation opens with "What needs me?" sent as text.
 - `needs` returns the count and one need, and the one after a named need.

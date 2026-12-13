@@ -110,6 +110,7 @@ const JOBS: [string, string][] = [
   ["clean_up", "Clean up text"],
   ["health_issue", "Write a System health issue"],
   ["similar_goals", "Find similar goals"],
+  ["talk", "Talk with Muxxy"],
 ];
 
 // The targets of every job's reasons: its row and its allowed list. AiModelsView shows them together when the

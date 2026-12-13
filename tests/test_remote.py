@@ -5,11 +5,14 @@ from pathlib import Path
 
 import httpx
 import pytest
+from websockets.asyncio.server import ServerConnection, serve
 
 from meta_harness import errors, remote, retrying
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 BUILDS = re.compile(r"\bhttpx\.(Async)?Client\(")
+# A WebSocket client's import. Only remote.py has one: every other module opens a socket with `Remote.socket`.
+DIALS = re.compile(r"^\s*(import|from)\s+(websockets|wsproto|httpx_ws)\b", re.MULTILINE)
 # The two clients with loops of their own (AGENTS.md): the edge passes a
 # browser's request through to a service and streams the answer back as it comes, and the sandbox asks a harness
 # server that is still starting until it answers. Every other caller is on remote.connect.
@@ -127,3 +130,131 @@ async def test_a_streamed_answer_comes_line_by_line_and_a_refused_or_lost_one_ra
     async with remote.connect("harness", "http://box.test", transport=httpx.MockTransport(lost)) as box:
         with pytest.raises(remote.Unreachable):
             [line async for line in box.lines("/events")]
+
+
+async def test_a_socket_carries_text_and_bytes_both_ways_until_the_system_closes_it():
+    wire, seen = remote.Staged().say("hello", b"\x01\x02").end(), []
+    async with remote.connect("gateway", "https://gw.test", remote.bearer("k"), transport=wire.answers(seen)) as api:
+        async with api.socket("/v1/talk", headers={"X-Asked": "1"}) as socket:
+            await socket.send("hi")
+            frames = [frame async for frame in socket]
+            # The system has closed it: one more frame goes nowhere, and the socket still says it is over.
+            await socket.send("late")
+            assert await socket.receive() is None
+    assert frames == ["hello", b"\x01\x02"]
+    assert wire.sent == ["hi"] and wire.closed == (remote.DONE, "")
+    asked = seen[0]
+    assert asked.method == "GET" and asked.url.path == "/v1/talk"
+    assert (asked.headers["upgrade"], asked.headers["authorization"], asked.headers["x-asked"]) == (
+        "websocket",
+        "Bearer k",
+        "1",
+    )
+
+
+async def test_a_socket_the_system_fails_raises_refused_with_its_code_and_a_lost_one_unreachable():
+    failed = remote.Staged().say("one").end(4429, "too many sessions")
+    async with remote.connect("gateway", "https://gw.test", transport=failed.answers()) as api:
+        async with api.socket("/v1/talk") as socket:
+            assert await socket.receive() == "one"
+            with pytest.raises(remote.Refused) as refused:
+                await socket.receive()
+            with pytest.raises(remote.Refused):
+                await socket.send("more")
+    err = refused.value
+    assert (err.system, err.where, err.status, err.detail) == ("gateway", "WS /v1/talk", 4429, "too many sessions")
+
+    async with remote.connect("gateway", "https://gw.test", transport=remote.Staged().lose().answers()) as api:
+        async with api.socket("/v1/talk") as socket:
+            with pytest.raises(remote.Unreachable) as lost:
+                await socket.receive()
+    assert lost.value.where == "WS /v1/talk"
+
+
+async def test_a_handshake_is_a_call_like_any_other_refused_with_its_status_and_retried_when_never_made():
+    async with remote.connect("gateway", "https://gw.test", transport=_answers(403, json={"detail": "no"})) as api:
+        with pytest.raises(remote.Refused) as refused:
+            async with api.socket("/v1/talk"):
+                pass
+    assert (refused.value.status, refused.value.detail, refused.value.where) == (403, "no", "WS /v1/talk")
+
+    tries = []
+
+    def never_made(request: httpx.Request) -> httpx.Response:
+        tries.append(request)
+        raise httpx.ConnectError("no", request=request)
+
+    async with remote.connect("gateway", "https://gw.test", transport=httpx.MockTransport(never_made)) as api:
+        with pytest.raises(remote.Unreachable):
+            async with api.socket("/v1/talk"):
+                pass
+    assert len(tries) == remote.SYSTEMS["gateway"].policy.attempts
+
+    turned_away = iter([httpx.Response(503), httpx.Response(101, extensions={remote.WIRE: remote.Staged().end()})])
+    async with remote.connect(
+        "gateway", "https://gw.test", transport=httpx.MockTransport(lambda request: next(turned_away))
+    ) as api:
+        async with api.socket("/v1/talk") as socket:
+            assert await socket.receive() is None
+
+
+async def test_a_socket_over_the_network_is_signed_and_carries_frames_and_the_systems_close():
+    """The real dial, against a server on this machine."""
+    asked = []
+
+    async def system(connection: ServerConnection) -> None:
+        asked.append(connection.request)
+        async for frame in connection:
+            if frame == "fail":
+                await connection.close(4403, "not allowed")
+                return
+            await connection.send(frame.upper() if isinstance(frame, str) else frame[::-1])
+
+    async with serve(system, "127.0.0.1", 0) as server:
+        base = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        async with remote.connect("gateway", base, remote.bearer("k")) as api:
+            async with api.socket("/v1/talk", headers={"X-Asked": "1"}) as socket:
+                await socket.send("hi")
+                assert await socket.receive() == "HI"
+                await socket.send(b"\x01\x02")
+                assert await socket.receive() == b"\x02\x01"
+                await socket.send("fail")
+                with pytest.raises(remote.Refused) as refused:
+                    await socket.receive()
+            async with api.socket("/v1/talk") as socket:
+                await socket.send("still open")
+                assert await socket.receive() == "STILL OPEN"
+    assert (refused.value.status, refused.value.detail) == (4403, "not allowed")
+    assert asked[0].path == "/v1/talk"
+    assert (asked[0].headers["Authorization"], asked[0].headers["X-Asked"]) == ("Bearer k", "1")
+
+
+async def test_a_handshake_the_network_refuses_keeps_the_systems_status_and_no_system_is_unreachable():
+    def refuse(connection: ServerConnection, request: object) -> object:
+        return connection.respond(403, "not you\n")
+
+    async def never(connection: ServerConnection) -> None:
+        raise AssertionError("the handshake was refused")
+
+    async with serve(never, "127.0.0.1", 0, process_request=refuse) as server:
+        port = server.sockets[0].getsockname()[1]
+        async with remote.connect("gateway", f"http://127.0.0.1:{port}") as api:
+            with pytest.raises(remote.Refused) as refused:
+                async with api.socket("/v1/talk"):
+                    pass
+    assert (refused.value.status, refused.value.detail) == (403, "not you")
+
+    # The server is gone now: nothing listens on its port.
+    async with remote.connect("gateway", f"http://127.0.0.1:{port}") as api:
+        with pytest.raises(remote.Unreachable):
+            async with api.socket("/v1/talk"):
+                pass
+
+
+def test_no_module_but_remote_imports_a_websocket_client():
+    found = sorted(
+        str(path.relative_to(SRC))
+        for path in SRC.rglob("*.py")
+        if path.name != "remote.py" and DIALS.search(path.read_text(encoding="utf-8"))
+    )
+    assert found == [], "open a socket to another system with Remote.socket (meta_harness.remote)"

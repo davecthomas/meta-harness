@@ -11,16 +11,29 @@ are the retry transport's (retrying.py), which every `Remote` is built on.
 
     async with remote.connect("gateway", url, auth=remote.bearer(key)) as gateway:
         answer = await gateway.post("/v1/structured", json=body)
+
+A WebSocket to a system is opened the same way, and raises the same two errors. Its handshake is a call like
+any other, so it is signed, retried and logged as one. No other module imports a WebSocket client.
+
+        async with gateway.socket("/v1/speech-to-speech") as socket:
+            await socket.send(text)
+            async for frame in socket:
+                ...
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import math
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
+from websockets.asyncio.client import ClientConnection
+from websockets.asyncio.client import connect as _dial
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
 from meta_harness import errors, retrying, said
 
@@ -79,7 +92,8 @@ class Unreachable(errors.OutsideError):
 class Refused(errors.OutsideError):
     """The system answered with a failure. `status` and `detail` are its answer, for a caller that reads them.
     `body` is the whole answer as text and `headers` its headers, for a system that says why in a form of its
-    own, such as a rate limit told in a header."""
+    own, such as a rate limit told in a header. For a socket the system closed, `status` is the close's code
+    and `detail` its reason."""
 
     retried = False
 
@@ -125,6 +139,231 @@ def _data(system: str, response: httpx.Response) -> Any:
         return response.json()
     except ValueError:
         return response.text
+
+
+# The close that ends a socket the ordinary way. Any other code is the system saying it failed.
+DONE = 1000
+# Where an answer to a socket's handshake carries the open wire (httpx's `extensions`).
+WIRE = "mh_wire"
+# The headers of a call that a handshake writes itself.
+_OWN = frozenset({"host", "connection", "upgrade", "accept", "accept-encoding", "user-agent", "content-length"})
+
+
+@dataclass(frozen=True)
+class Closed:
+    """The other side of a wire closed it. `code` is None when it was lost with no close."""
+
+    code: int | None
+    reason: str = ""
+
+
+class Wire(Protocol):
+    """What a `Socket` sends and receives on: the network's connection, or a test's stand-in (`Staged`). Once
+    the other side has closed, `recv` gives the close and `send` returns it."""
+
+    async def send(self, frame: str | bytes) -> Closed | None: ...
+
+    async def recv(self) -> str | bytes | Closed: ...
+
+    async def close(self, code: int, reason: str) -> None: ...
+
+
+class _Net:
+    """A wire over the network."""
+
+    def __init__(self, connection: ClientConnection) -> None:
+        self.connection = connection
+
+    @staticmethod
+    def _closed(err: ConnectionClosed) -> Closed:
+        return Closed(err.rcvd.code, err.rcvd.reason) if err.rcvd else Closed(None)
+
+    async def send(self, frame: str | bytes) -> Closed | None:
+        try:
+            await self.connection.send(frame)
+        except ConnectionClosed as err:
+            return self._closed(err)
+        return None
+
+    async def recv(self) -> str | bytes | Closed:
+        try:
+            return await self.connection.recv()
+        except ConnectionClosed as err:
+            return self._closed(err)
+
+    async def close(self, code: int, reason: str) -> None:
+        await self.connection.close(code, reason)
+
+
+class Staged:
+    """A test's stand-in for a wire, as `spend.Memory` is for the ledger. The test says what the system sends
+    (`say`), when it closes (`end`) or is lost (`lose`), and reads what was sent to it in `sent`. `react` answers
+    a frame as it arrives, for a system that speaks only when spoken to."""
+
+    def __init__(self, react: Callable[[str | bytes], Iterable[str | bytes] | None] | None = None) -> None:
+        self.sent: list[str | bytes] = []
+        # The code and reason the caller closed it with, once it has.
+        self.closed: tuple[int, str] | None = None
+        self._react = react
+        self._coming: asyncio.Queue[str | bytes | Closed] = asyncio.Queue()
+        self._over: Closed | None = None
+
+    def say(self, *frames: str | bytes) -> Staged:
+        for frame in frames:
+            self._coming.put_nowait(frame)
+        return self
+
+    def end(self, code: int = DONE, reason: str = "") -> Staged:
+        self._coming.put_nowait(Closed(code, reason))
+        return self
+
+    def lose(self) -> Staged:
+        self._coming.put_nowait(Closed(None))
+        return self
+
+    def answers(self, seen: list[httpx.Request] | None = None) -> httpx.MockTransport:
+        """A network whose answer to a handshake is this wire, open. `seen` collects the handshakes."""
+
+        def handshake(request: httpx.Request) -> httpx.Response:
+            if seen is not None:
+                seen.append(request)
+            return httpx.Response(101, extensions={WIRE: self})
+
+        return httpx.MockTransport(handshake)
+
+    async def send(self, frame: str | bytes) -> Closed | None:
+        if self._over is not None:
+            return self._over
+        self.sent.append(frame)
+        for reply in (self._react(frame) if self._react else None) or ():
+            self._coming.put_nowait(reply)
+        return None
+
+    async def recv(self) -> str | bytes | Closed:
+        if self._over is not None:
+            return self._over
+        frame = await self._coming.get()
+        if isinstance(frame, Closed):
+            self._over = frame
+        return frame
+
+    async def close(self, code: int, reason: str) -> None:
+        self.closed = (code, reason)
+        self.end()
+
+
+class _Upgrades(httpx.AsyncBaseTransport):
+    """The network under a `Remote`. An ordinary request goes on to `inner`. One that asks to become a
+    WebSocket is dialed here, and its answer is what any call's is: a 101 that carries the open wire, the
+    system's own refusal, or httpx's error for a connection that was never made. The retry transport above this
+    one therefore treats a handshake as it treats every call."""
+
+    def __init__(self, proxy: str | None = None) -> None:
+        # As httpx does under a transport of the caller's own, neither reads a proxy from the environment.
+        self.inner, self.proxy = httpx.AsyncHTTPTransport(proxy=proxy), proxy
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if request.headers.get("upgrade", "").lower() != "websocket":
+            return await self.inner.handle_async_request(request)
+        url = request.url.copy_with(scheme="wss" if request.url.scheme == "https" else "ws")
+        headers = [(name, value) for name, value in request.headers.items() if name.lower() not in _OWN]
+        timeout = (request.extensions.get("timeout") or {}).get("connect")
+        try:
+            connection = await _dial(
+                str(url), additional_headers=headers, open_timeout=timeout, proxy=self.proxy or None
+            )
+        except InvalidStatus as err:
+            answer = err.response
+            return httpx.Response(
+                answer.status_code,
+                headers=list(answer.headers.raw_items()),
+                content=bytes(answer.body or b""),
+                request=request,
+            )
+        except (OSError, TimeoutError, InvalidHandshake) as err:
+            raise httpx.ConnectError(str(err) or "the handshake did not finish", request=request) from err
+        return httpx.Response(101, request=request, extensions={WIRE: _Net(connection)})
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+class Socket:
+    """One WebSocket to a system: text and bytes both ways, until either side closes it. Use it in an
+    `async with`, which opens it and closes it."""
+
+    def __init__(self, system: str, http: httpx.AsyncClient, path: str, kwargs: dict[str, Any]) -> None:
+        self.system = system
+        self.where = f"WS {httpx.URL(path).path}"
+        self._http, self._path, self._kwargs = http, path, kwargs
+        self._wire: Wire | None = None
+        self._closed = False
+
+    async def __aenter__(self) -> Socket:
+        """Opens it.
+
+        Raises:
+            Unreachable: It could not connect, after its retries.
+            Refused: The system refused the handshake.
+        """
+        headers = {**(self._kwargs.pop("headers", None) or {}), "Upgrade": "websocket"}
+        try:
+            answer = await self._http.request("GET", self._path, headers=headers, **self._kwargs)
+        except httpx.HTTPError as err:
+            raise Unreachable(self.system, self.where) from err
+        self._wire = answer.extensions.get(WIRE)
+        if self._wire is None:
+            raise Refused(self.system, self.where, answer.status_code, _detail(answer), answer.text, answer.headers)
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.close()
+
+    def _over(self, end: Closed) -> None:
+        """Raises what a close means to the caller: nothing for the ordinary one, else the error that names the
+        system."""
+        if end.code is None:
+            raise Unreachable(self.system, self.where)
+        if end.code != DONE:
+            raise Refused(self.system, self.where, end.code, end.reason)
+
+    async def send(self, frame: str | bytes) -> None:
+        """Sends one frame. A frame sent after the system closed the socket the ordinary way goes nowhere:
+        `receive` is what says it closed.
+
+        Raises:
+            Unreachable: The socket was lost.
+            Refused: The system closed it with a failure.
+        """
+        assert self._wire is not None, "open the socket in an `async with` first"
+        if (end := await self._wire.send(frame)) is not None:
+            self._over(end)
+
+    async def receive(self) -> str | bytes | None:
+        """The next frame, or None once the system has closed the socket the ordinary way. Raises as `send`."""
+        assert self._wire is not None, "open the socket in an `async with` first"
+        frame = await self._wire.recv()
+        if isinstance(frame, Closed):
+            self._over(frame)
+            return None
+        return frame
+
+    def __aiter__(self) -> Socket:
+        return self
+
+    async def __anext__(self) -> str | bytes:
+        frame = await self.receive()
+        if frame is None:
+            raise StopAsyncIteration
+        return frame
+
+    async def close(self, code: int = DONE, reason: str = "") -> None:
+        """Closes it, with a code and a reason when it is not the ordinary close. Closing it twice is harmless."""
+        if self._wire is None or self._closed:
+            return
+        self._closed = True
+        with contextlib.suppress(OSError):
+            await self._wire.close(code, reason)
 
 
 class Remote:
@@ -178,6 +417,10 @@ class Remote:
                     yield line
         except httpx.HTTPError as err:
             raise Unreachable(self.system, where) from err
+
+    def socket(self, path: str, **kwargs: Any) -> Socket:
+        """A WebSocket to the system at this path, for an `async with`, which opens it."""
+        return Socket(self.system, self.http, path, kwargs)
 
     async def get(self, path: str, **kwargs: Any) -> Any:
         return await self.call("GET", path, **kwargs)
@@ -282,10 +525,10 @@ def connect(
     timeout, policy: for the one call that differs from its system's row, such as a long model call.
     """
     row = SYSTEMS[system]
-    if proxy and transport is None:
-        transport = httpx.AsyncHTTPTransport(proxy=proxy)
+    # A test's network answers a handshake itself (`Staged.answers`). The real one dials it.
+    network = transport or _Upgrades(proxy)
     http = httpx.AsyncClient(
-        transport=retrying.async_transport(transport, policy or row.policy, repeat or retrying.never),
+        transport=retrying.async_transport(network, policy or row.policy, repeat or retrying.never),
         base_url=base_url.rstrip("/"),
         headers=auth or {},
         follow_redirects=follow_redirects,
