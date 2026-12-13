@@ -2043,8 +2043,8 @@ The button is in the console's header beside Needs you, for every signed-in pers
 - **The panel** under the button says "Listening" or "Muxxy is speaking". It shows the words of both sides,
   newest last, in no live region, since Muxxy says its words aloud. Under "You can say" it offers up to four
   buttons from the planner's `suggest` frame, and a press on one sends its words as a `text` frame.
-- **The open page.** The console sends a `page` frame with the page's title and the goal or task it shows, at
-  the start and whenever either changes.
+- **The open page.** The console sends a `page` frame with the page's title and the goal or task it shows,
+  right after the ticket and whenever either changes. The planner opens the conversation on that first frame.
 - **Ending.** A second press gives the microphone back at once, sends `end` and waits up to eight seconds for
   the planner's `ended` frame. The panel then shows that frame's sentence and what the conversation cost, written
   as every amount is (`money.ts`). Signing out and closing the page end the conversation too. A connection lost

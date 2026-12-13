@@ -162,7 +162,9 @@ export function converse(parts: Parts): Conversation {
   let sound: Sound | null = null;
   // Samples a second, each way, from the planner's `started` frame: null until the conversation has started.
   let rates: { up: number; down: number } | null = null;
-  // The open page, and the `page` frame last sent on this socket.
+  // Whether the socket is open and has sent its ticket, the open page, and the `page` frame last sent on this
+  // socket.
+  let ready = false;
   let page: Page | null = null;
   let told = "";
   let wait: ReturnType<typeof setTimeout> | undefined;
@@ -178,6 +180,7 @@ export function converse(parts: Parts): Conversation {
     socket?.close();
     socket = null;
     rates = null;
+    ready = false;
     told = "";
   }
 
@@ -187,8 +190,10 @@ export function converse(parts: Parts): Conversation {
     show({ state: "ended", you: false, say: [], ...why });
   }
 
+  // Tells Muxxy the open page: right after the ticket, so the planner has a frame to open the conversation on
+  // without waiting, and whenever the page changes.
   function tellPage(): void {
-    if (!socket || !rates || !page || !on()) return;
+    if (!socket || !ready || !page || !(shown.state === "opening" || on())) return;
     const frame = JSON.stringify({ type: "page", title: page.title, goal: page.goal ?? "", task: page.task ?? "" });
     if (frame === told) return;
     told = frame;
@@ -260,11 +265,18 @@ export function converse(parts: Parts): Conversation {
     parts.ticket().then(({ base, ticket }) => {
       if (mine !== which) return;
       const hears: Hears = {
-        open: () => mine === which && socket === opened && opened.send(JSON.stringify({ type: "ticket", ticket })),
+        open: () => {
+          if (mine !== which || socket !== opened) return;
+          opened.send(JSON.stringify({ type: "ticket", ticket }));
+          ready = true;
+          tellPage();
+        },
         frame: (data) => mine === which && socket === opened && hear(mine, data),
         closed: () => {
           if (mine !== which || socket !== opened) return;
           socket = null;
+          ready = false;
+          told = "";
           // The person ended it, and the socket closed before the planner's last frame.
           if (shown.state === "ended") return over({ ended: YOU_ENDED });
           if (rates) return over({ failed: LOST });

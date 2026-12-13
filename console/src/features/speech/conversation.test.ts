@@ -111,6 +111,9 @@ test("Muxxy is told the open page at the start and at each change, once each", a
   const socket = await started();
   const pages = () => texts(socket.sent).filter((frame) => frame.type === "page");
   expect(pages()).toEqual([{ type: "page", title: "Overview", goal: "", task: "" }]);
+  // It goes right after the ticket, before Muxxy has answered, so the planner opens the conversation on it
+  // without waiting for a frame.
+  expect(texts(socket.sent).slice(0, 2).map((frame) => frame.type)).toEqual(["ticket", "page"]);
   conversation.page({ title: "Overview" });
   expect(pages()).toHaveLength(1);
   conversation.page({ title: "Speed up the build · Goal", goal: "g-1" });

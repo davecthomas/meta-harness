@@ -165,7 +165,7 @@ test("a command describes its send for what the caller gave, and one that opens 
   const sent = described(cancel, { goal: "g-1" });
   expect([sent.path, sent.init.method, sent.init.body]).toEqual(["/v1/goals/g-1/cancel", "POST", JSON.stringify({ close_issues: false })]);
   expect(() => described(cancel, {})).toThrow("A command ran without its goal.");
-  expect(() => described(users, {})).toThrow("The command test.users opens a page and describes no send.");
+  expect(() => described(users, {})).toThrow("The command test.users describes no send.");
 });
 
 test("a command given its arguments takes nothing more and runs the same send", () => {
