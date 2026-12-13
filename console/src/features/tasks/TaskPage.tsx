@@ -5,6 +5,8 @@ import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Anchor, Badge, Button, Center, Code, Group, Loader, Paper, SegmentedControl, Stack, Text } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
 import { api, goalTitle, type MhEvent, type PullChecks, type Task } from "../../api";
+import { buttonLabel, described } from "../../commands";
+import { TASK } from "./taskCommands";
 import { Checks, useChecks } from "./Checks";
 import { Reviews } from "./Reviews";
 import { SpendReport } from "./SpendReport";
@@ -297,16 +299,17 @@ export function TaskPage() {
         title={planner ? planner : taskName(task)}
         actions={
           <>
+            {/* The task's Cancel (taskCommands.ts), with what stopping it does where it is now. */}
             {cancellable && (
               <ConfirmButton
-                label="Cancel task"
+                label={buttonLabel(TASK.cancel)}
                 title="Cancel this task?"
                 says={cancelSays}
                 cancel="Keep the task"
                 color="red"
                 variant="light"
                 leftSection={<IconX size={16} />}
-                onConfirm={(run) => run(api.cancelTask(task.id))}
+                onConfirm={(run) => run(described(TASK.cancel, { task: task.id }))}
               />
             )}
             <TaskActions

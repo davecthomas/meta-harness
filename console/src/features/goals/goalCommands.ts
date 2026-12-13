@@ -1,4 +1,4 @@
-import { sending, sends, taken, type Asks, type Command, type Given } from "../../commands";
+import { opens, sending, sends, taken, type Asks, type Command, type Given } from "../../commands";
 
 // What a person does with a goal, each as a command: the send its button runs, under the button's label. The
 // goal's pages draw these (components/CommandButton.tsx) or run `described(command, given)` from a dialog of
@@ -30,7 +30,7 @@ export const GOAL = {
   reopen: asMove("reopen", sending("goals.reopen", { label: "Reopen the goal", short: "Reopen goal" }, "Reopens the goal, which makes new tasks for its open issues.", ["goal"], move("reopen"))),
   sweep: asMove("sweep", sending("goals.sweep", "Check for new issues now", "Reads the goal's issues from its tracker now, without waiting for its next regular read.", ["goal"], move("sweep"))),
   // amount: the new budget. Left out, the planner works the budget out again and records how.
-  raise_budget: asMove("raise_budget", sending("goals.raise_budget", { label: "Raise the goal's budget", short: "Raise budget" }, "Raises the goal's budget, so its tasks start and carry on.", ["goal"], sends("resumeBudget", (given) => [goal(given), given.amount]), {
+  raise_budget: asMove("raise_budget", sending("goals.raise_budget", { label: "Raise the goal's budget", short: "Raise budget" }, "Raises the goal's budget, so its tasks start and carry on.", { takes: ["goal"], may: ["amount"] }, sends("resumeBudget", (given) => [goal(given), given.amount]), {
     title: "Raise the budget and carry on",
     says: "Raising the budget lets the goal's tasks start and continue. With no amount named, the new budget is what the goal has spent plus the likely cost of its unfinished issues.",
     confirm: "Raise the goal's budget and carry on",
@@ -67,3 +67,26 @@ export const GOAL = {
   delete_canceled: sending("goals.delete_canceled", "Delete canceled goals", "Deletes the canceled goals picked.", ["goals"], sends("deleteCanceledGoals", (given) => [taken(given, "goals")])),
   restore: sending("goals.restore", { label: "Bring back the deleted goals", short: "Undo the delete" }, "Brings back the canceled goals a delete took away.", ["goals"], sends("restoreGoals", (given) => [taken(given, "goals")])),
 };
+
+// The goal's forms, each a command that opens the part of the goal's page that holds it and names the sends it
+// runs. A person fills the form in: the goal's own fields, edited in place, and what a held issue offers.
+export const GOAL_FORMS: Command[] = [
+  {
+    id: "goals.settings",
+    label: "Open the goal's settings",
+    says: "Opens the goal's settings, where you change what the goal says and how it runs.",
+    takes: ["goal"],
+    changes: false,
+    names: ["patchGoal", "acceptEnrichment"],
+    runs: opens((given) => `/goals/${goal(given)}?tab=settings`),
+  },
+  {
+    id: "goals.issues",
+    label: "Show the goal's issues",
+    says: "Opens the goal at its issues, where you split an issue, fix its text or choose issues that are not ready.",
+    takes: ["goal"],
+    changes: false,
+    names: ["splitDrafts", "splitIssue", "fixDraft", "fixAccept", "chooseStatuses"],
+    runs: opens((given) => `/goals/${goal(given)}?do=issues`),
+  },
+];

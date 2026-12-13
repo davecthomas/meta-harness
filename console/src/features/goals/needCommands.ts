@@ -1,6 +1,8 @@
-import { buttonLabel, bind, opens, sends, type Asks, type Command, type Given, type Runs, type Sends } from "../../commands";
+import { buttonLabel, bind, opens, type Asks, type Command, type Given, type Runs, type Sends } from "../../commands";
+import { HEALTH } from "../admin/healthCommands";
 import type { NeedsYouItem } from "../overview/needsYou";
 import { retryLimit } from "../tasks/Remedies";
+import { TASK } from "../tasks/taskCommands";
 import { issueUrl } from "../trackers/refs";
 import { GOAL } from "./goalCommands";
 import { needLink } from "./needLink";
@@ -9,8 +11,9 @@ import { PLAN } from "./planCommands";
 // Each item of the needs list as a command: the first button NeedButton shows for it away from its goal's page
 // (needActions.tsx), under that button's label. The planner decides what needs a person and which action each
 // need carries (planner/needs.py); this says only what that action's first button opens or sends, so a caller
-// with no button to press, such as the palette, runs the same thing. A first button that runs a goal's command
-// is that command, for the goal the need is about (forGoal), so its send and its question are said once.
+// with no button to press, such as the palette, runs the same thing. A first button that runs a goal's, a task's
+// or a System health problem's command is that command, for what the need is about (forGoal, forTask,
+// forProblem), so its send and its question are said once.
 // needCommands.test.tsx draws NeedButton for every action and fails when its first button and the command here
 // differ in label, page or send.
 //
@@ -35,18 +38,22 @@ function forNeed(name: string, label: string, says: string, runs: Runs, asks?: A
   return { id: `needs.${name}`, label, says, takes: ["need"], changes: "send" in runs, asks, runs };
 }
 
-// A goal's command as a need's: the same send and question, for the goal the need is about. named: the words
-// the need's button has for it, when they are not the goal's own.
-function forGoal(name: string, command: Sends, named: { label?: string; says?: string } = {}): Command {
-  const runs: Runs = { send: command.runs.send, described: (given) => command.runs.described({ goal: goal(given) }) };
-  return forNeed(name, named.label ?? buttonLabel(command), named.says ?? command.says, runs, command.asks);
+// The words the need's button has for a command, when they are not the command's own.
+type Worded = { label?: string; says?: string };
+
+// A command as a need's: the same send, question and optional arguments, for what the need is about (about).
+function asNeed(name: string, command: Sends, about: (given: Given) => Given, named: Worded): Command {
+  const runs: Runs = { send: command.runs.send, described: (given) => command.runs.described(about(given)) };
+  return { ...forNeed(name, named.label ?? buttonLabel(command), named.says ?? command.says, runs, command.asks), may: command.may };
 }
 
-const MERGE_ASKS: Asks = {
-  title: "Merge this pull request?",
-  says: "The pull request merges once its checks pass. You cannot undo a merge to main from here.",
-  confirm: "Merge",
-};
+// A goal's command, for the goal the need is about.
+const forGoal = (name: string, command: Sends, named: Worded = {}) => asNeed(name, command, (given) => ({ goal: goal(given) }), named);
+// A task's command, for the need's task, with the spend limit a retry sends from the task's row (retryLimit).
+// None: the task keeps its own.
+const forTask = (name: string, command: Sends, named: Worded = {}) => asNeed(name, command, (given) => ({ task: task(given), amount: given.amount }), named);
+// A System health problem's command, for the problem the need names.
+const forProblem = (name: string, command: Sends, named: Worded = {}) => asNeed(name, command, (given) => ({ problem: need(given).signature ?? "" }), named);
 
 // One command for each first button. Two needs may share one, such as Raise the budget.
 export const NEED = {
@@ -57,10 +64,9 @@ export const NEED = {
   open_awaited: forNeed("open_awaited", "Open the goal it waits for", "Opens the goal this one waits for, which has stopped.", opens((given) => `/goals/${need(given).awaited_id || goal(given)}`)),
   answer_plan: forNeed("answer_plan", "Answer the plan's question", "Opens the plan, where its question and the answers are.", opens((given) => `/goals/${goal(given)}/plan`)),
   accept_fix: forGoal("accept_fix", PLAN.accept_fix),
-  merge: forNeed("merge", "Merge", "Merges the task's pull request once its checks pass.", sends("mergeTask", (given) => [task(given)]), MERGE_ASKS),
-  merge_as_is: forNeed("merge_as_is", "Merge as is", "Merges the task's pull request with its review's findings left open.", sends("mergeTask", (given) => [task(given)]), MERGE_ASKS),
-  // amount: the spend limit the retry sends, from the task's row (retryLimit). None: the task keeps its own.
-  retry: forNeed("retry", "Retry", "Runs the failed task again.", sends("retryTask", (given) => [task(given), given.amount])),
+  merge: forTask("merge", TASK.merge),
+  merge_as_is: forTask("merge_as_is", TASK.merge, { label: "Merge as is", says: "Merges the task's pull request with its review's findings left open." }),
+  retry: forTask("retry", TASK.retry, { says: "Runs the failed task again." }),
   open_task: forNeed("open_task", "Open the task", "Opens the task's page.", opens((given) => `/tasks/${task(given)}`)),
   show_issues: forNeed("show_issues", "Show the goal's issues", "Opens the goal at its issues.", opens((given) => `/goals/${goal(given)}?do=issues`)),
   choose_issues: forNeed("choose_issues", "Choose issues", "Opens the goal, where you choose which issues that are not ready to include.", opens(atNeed("choose_issues"))),
@@ -76,8 +82,8 @@ export const NEED = {
     opens((given) => (need(given).action === "fix_setting" ? "/sysadmin/logs" : `/sysadmin/logs?minutes=1440${need(given).search ? `&q=${encodeURIComponent(need(given).search ?? "")}` : ""}`)),
   ),
   open_health: forNeed("open_health", "Open Muxxy Health", "Opens the Muxxy Health page.", opens(() => "/sysadmin/health")),
-  file_health_issue: forNeed("file_health_issue", "File an issue", "Files the System health problem as an issue.", sends("fileProblem", (given) => [need(given).signature ?? ""])),
-  start_health_goal: forNeed("start_health_goal", "Fix it", "Starts a goal that fixes the System health problem.", sends("fixProblem", (given) => [need(given).signature ?? ""])),
+  file_health_issue: forProblem("file_health_issue", HEALTH.file_issue, { label: "File an issue", says: "Files the System health problem as an issue." }),
+  start_health_goal: forProblem("start_health_goal", HEALTH.fix, { says: "Starts a goal that fixes the System health problem." }),
   open_task_policy: forNeed("open_task_policy", "Open the task policy", "Opens the task policy in Configuration.", opens(() => "/config?kind=task_policy")),
   open_issue: forNeed("open_issue", "Open the issue", "Opens the issue in its tracker.", opens((given) => issueUrl(need(given).ref) ?? `/goals/${goal(given)}?do=issues`)),
 } satisfies Record<string, Command>;

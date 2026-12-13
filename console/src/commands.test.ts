@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { bind, buttonLabel, described, does, givenBy, heldKey, keysShown, offered, opens, sending, sends, taken, type Command } from "./commands";
+import { bind, buttonLabel, described, does, givenBy, heldKey, keysShown, offered, opens, sending, sends, taken, type Command, type Given } from "./commands";
 import { COMMANDS, FEATURES } from "./features";
 
 // The registry of commands (commands.ts, features/index.ts COMMANDS): every page and every described send is
@@ -21,22 +21,10 @@ function describedSends(): string[] {
   return [...found].sort();
 }
 
-// The sends still to name: no command runs them yet, since the tasks' and forms' commands are not built. This
-// list only shrinks. A command that names one takes it off, and a new send comes with its command:
-// a button that takes no form is a command that runs its send, and a form is a command that opens its page.
-const NOT_NAMED = [
-  "acceptEnrichment", "answerSimilar", "approveWorkflowChange", "askTask", "cancelTask", "chooseStatuses", "claimReview",
-  "clearTask", "commentOnLines", "costsRestart", "createGoal", "decideBudget", "deprovisionUser", "dismissFinding",
-  "dismissPlanFinding", "dismissPlanGap", "dismissProblem", "draftFromSpec", "draftGoal", "enrichGoal", "fixAccept",
-  "fixDraft", "githubChooseOwners", "githubConnect", "githubDisconnect", "githubFinish", "goalTitle", "inviteUser",
-  "markInformsRead", "messageTask", "newGoalNeeds", "overviewAsk", "patchGoal", "previewPublicPage", "proceedReview",
-  "readSkill", "releaseReview", "removeModelKey", "resetInviteEmail", "resetPublicPage", "restartChecks", "restartTask",
-  "reviewVerdict", "rollbackConfig", "saveConfig", "saveInviteEmail", "savePlan", "savePublicPage", "saveSettings",
-  "setAttempts", "setInviteDomains", "setKillSwitch", "setKillSwitchMode", "setModelKey", "setPlanReview", "setProblemKind",
-  "setUserRole", "signIn", "signOut", "similarGoals", "speechHeard", "splitDrafts", "splitIssue", "undismissProblem", "viewAs",
-];
-
-const named = [...new Set(COMMANDS.flatMap((command) => ("send" in command.runs ? [command.runs.send as string] : [])))].sort();
+// The sends a command runs, and every send a command names: the ones it runs, and the ones the form of the page
+// it opens runs (Command.names).
+const run = [...new Set(COMMANDS.flatMap((command) => ("send" in command.runs ? [command.runs.send as string] : [])))].sort();
+const named = [...new Set([...run, ...COMMANDS.flatMap((command) => command.names ?? [])])].sort();
 
 test("every navigation entry has a command under its label", () => {
   const missing = FEATURES.flatMap((feature) => feature.nav)
@@ -61,41 +49,40 @@ test("no two commands share a label", () => {
   expect(labels.filter((label, at) => labels.indexOf(label) !== at)).toEqual([]);
 });
 
-test("every described send is named by a command, or is on the list of those still to name", () => {
+// Every action in the console is in the list. A button that takes no form is a command that runs its send, and
+// a form is a command that opens its page and names the sends the form runs (Command.names).
+test("every described send is named by a command", () => {
   const described = describedSends();
   expect(named.filter((name) => !described.includes(name)), "a command names a send no api.ts describes").toEqual([]);
-  const unnamed = described.filter((name) => !named.includes(name) && !NOT_NAMED.includes(name));
-  expect(unnamed, "add the command that runs the send to its feature's commands.ts, or the command that opens its form").toEqual([]);
-  expect(NOT_NAMED.filter((name) => named.includes(name)), "a command names it now: take it off NOT_NAMED").toEqual([]);
-  expect(NOT_NAMED.filter((name) => !described.includes(name)), "no api.ts describes it now: take it off NOT_NAMED").toEqual([]);
-  expect(NOT_NAMED.length, "NOT_NAMED only shrinks").toBeLessThanOrEqual(65);
+  const unnamed = described.filter((name) => !named.includes(name));
+  expect(unnamed, "add the command that runs the send to its feature's commands.ts, or name it in the command that opens its form").toEqual([]);
+});
+
+// A form's sends are named by the command that opens the form's page: the form runs them, since a person fills
+// it in. A command that sends runs its one send and names no other.
+test("a command names a form's sends only when it opens the page that holds the form", () => {
+  const naming = COMMANDS.filter((command) => command.names?.length);
+  expect(naming.length).toBeGreaterThan(5);
+  expect(naming.filter((command) => !("page" in command.runs)).map((command) => command.id)).toEqual([]);
+  // A send is named once: by the command that runs it, or by one form's page.
+  const names = COMMANDS.flatMap((command) => command.names ?? []);
+  expect(names.filter((name, at) => names.indexOf(name) !== at || run.includes(name)), "a send named twice").toEqual([]);
 });
 
 const sources = import.meta.glob(["/src/**/*.ts", "/src/**/*.tsx", "!/src/**/*.test.ts", "!/src/**/*.test.tsx"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
-// The sends a command names that pages still call on the api themselves, each with the files that do: the
-// tasks' and the Health page's buttons, whose commands are not built. This list only shrinks, and no file joins
-// one of its entries. A page draws the command (components/CommandButton.tsx) or runs `described(command, given)`.
-const CALLED_BY_PAGES: Record<string, string[]> = {
-  fileProblem: ["features/admin/HealthCard.tsx", "features/goals/needActions.tsx"],
-  fixProblem: ["features/admin/HealthCard.tsx", "features/goals/needActions.tsx"],
-  mergeTask: ["features/goals/needActions.tsx", "features/tasks/TaskActions.tsx", "features/tasks/TaskManagerPanel.tsx"],
-  retryTask: ["features/goals/needActions.tsx", "features/tasks/Remedies.tsx", "features/tasks/TaskManagerPanel.tsx"],
-};
-
-// A send is named once, in its command: a page that called the api's member beside it could send something the
-// palette, and any other caller of the list, does not. Only a feature's commands (commands.ts, *Commands.ts)
-// call a member a command names.
-test("a send a command names is called only by its command", () => {
+// A send a command runs is named once, in its command: a page that called the api's member beside it could send
+// something the palette, and any other caller of the list, does not. Only a feature's commands (commands.ts,
+// *Commands.ts) call a member a command runs. A form's sends (Command.names) are the form's to run.
+test("a send a command runs is called only by its command", () => {
   const callers: Record<string, string[]> = {};
   for (const [path, text] of Object.entries(sources)) {
     const file = path.replace(/^\/src\//, "");
     if (/(^|\/)(commands|\w+Commands)\.ts$/.test(file)) continue;
-    for (const hit of text.matchAll(/\b\w*[aA]pi\.(\w+)\(/g)) if (named.includes(hit[1]) && !callers[hit[1]]?.includes(file)) (callers[hit[1]] ??= []).push(file);
+    for (const hit of text.matchAll(/\b\w*[aA]pi\.(\w+)\(/g)) if (run.includes(hit[1]) && !callers[hit[1]]?.includes(file)) (callers[hit[1]] ??= []).push(file);
   }
   for (const files of Object.values(callers)) files.sort();
-  expect(callers, "draw the command with CommandButton, or run described(command, given) from the page's own control").toEqual(CALLED_BY_PAGES);
-  expect(Object.keys(CALLED_BY_PAGES).length, "CALLED_BY_PAGES only shrinks").toBeLessThanOrEqual(4);
+  expect(callers, "draw the command with CommandButton, or run described(command, given) from the page's own control").toEqual({});
 });
 
 // A command's question is shown whole (components/ConfirmButton.tsx): its title, what will happen, and the
@@ -112,11 +99,69 @@ test("every command that asks first has its question, what will happen and its b
 // The commands for canceled goals take the goals picked, and New goal takes nothing.
 test("every command of a goal takes the goal", () => {
   const ofGoals = COMMANDS.filter((command) => command.id.startsWith("goals."));
+  expect(ofGoals.map((command) => command.id)).toEqual(expect.arrayContaining(["goals.settings", "goals.issues", "goals.plan"]));
   expect(ofGoals.length).toBeGreaterThan(30);
   const without = ofGoals.filter((command) => !command.takes.includes("goal")).map((command) => command.id);
   expect(without.sort()).toEqual(["goals.delete_canceled", "goals.new", "goals.restore"]);
   expect(COMMANDS.filter((command) => command.takes.includes("goals")).map((command) => command.id).sort()).toEqual(["goals.delete_canceled", "goals.restore"]);
   expect(ofGoals.filter((command) => "send" in command.runs && !command.changes).map((command) => command.id), "a command that sends changes something").toEqual([]);
+});
+
+// The open page gives a task's command its task, so the palette offers the command on the task's page. Each of
+// the task's buttons is one, a form's page among them.
+test("every command of a task takes the task", () => {
+  const ofTasks = COMMANDS.filter((command) => command.id.startsWith("tasks."));
+  expect(ofTasks.length).toBeGreaterThan(15);
+  expect(ofTasks.filter((command) => !command.takes.includes("task")).map((command) => command.id)).toEqual([]);
+  expect(ofTasks.filter((command) => "send" in command.runs && !command.changes).map((command) => command.id), "a command that sends changes something").toEqual([]);
+  // Every send the task's api describes is a task's command or a task's form.
+  const sent = new Set(ofTasks.flatMap((command) => ("send" in command.runs ? [command.runs.send] : (command.names ?? []))));
+  for (const name of ["mergeTask", "retryTask", "restartTask", "restartChecks", "messageTask", "askTask", "decideBudget", "setAttempts", "proceedReview", "clearTask", "cancelTask", "approveWorkflowChange"]) expect([...sent], name).toContain(name);
+});
+
+const find = (id: string) => {
+  const found = COMMANDS.find((command) => command.id === id);
+  if (!found) throw new Error(`no command ${id}`);
+  return found;
+};
+const bodyOf = (command: Command, given: Given) => JSON.parse(String(described(command, given).init.body ?? "{}"));
+
+// What a command may also be given it reads when given, and it runs without: the service keeps what it holds.
+test("a command reads what it may also be given, and runs without it", () => {
+  const may = COMMANDS.filter((command) => command.may?.length);
+  expect(may.map((command) => `${command.id}:${command.may?.join(",")}`).sort()).toEqual([
+    "goals.raise_budget:amount",
+    "goals.replan:words",
+    "needs.retry:amount",
+    "tasks.restart:amount",
+    "tasks.retry:amount",
+    "tasks.retry_stronger:amount",
+  ]);
+  expect(may.filter((command) => command.may?.some((argument) => command.takes.includes(argument))).map((command) => command.id), "an argument is taken or may be given, not both").toEqual([]);
+  // A caller that gives none is offered the command all the same.
+  expect(offered(may, { task: "t-1" }, false).map((command) => command.id).sort()).toEqual(["tasks.restart", "tasks.retry", "tasks.retry_stronger"]);
+  expect(bodyOf(find("tasks.retry"), { task: "t-1" })).toEqual({});
+  expect(bodyOf(find("tasks.retry"), { task: "t-1", amount: 20 })).toEqual({ max_usd: 20 });
+  expect(bodyOf(find("tasks.retry_stronger"), { task: "t-1", amount: 20 })).toEqual({ max_usd: 20, complexity: "high" });
+  expect(bodyOf(find("tasks.restart"), { task: "t-1" })).toEqual({});
+  expect(bodyOf(find("goals.replan"), { goal: "g-1", words: "Smaller tasks." })).toEqual({ note: "Smaller tasks." });
+});
+
+// A send that does two things by a flag is two commands, each under its own name.
+test("each answer to a task held for budget, and each way to steer it, is a command of its own", () => {
+  expect([find("tasks.raise_limit"), find("tasks.check_budget"), find("tasks.end")].map((command) => bodyOf(command, { task: "t-1", amount: 30 }))).toEqual([
+    { action: "raise", max_usd: 30 },
+    { action: "raise" },
+    { action: "end" },
+  ]);
+  const steer = (id: string) => bodyOf(find(id), { task: "t-1", words: "Keep the old API.", attempt: 2 });
+  expect(["tasks.tell", "tasks.tell_at_stop", "tasks.stop_after_turn", "tasks.pick_attempt"].map(steer)).toEqual([
+    { text: "Keep the old API.", when: "next_turn" },
+    { text: "Keep the old API.", when: "after_stop" },
+    { text: "", when: "stop" },
+    { text: "2", when: "choose" },
+  ]);
+  expect(find("tasks.end").asks?.cancel).toBe("Keep it waiting");
 });
 
 const approve: Command = { id: "test.approve", label: "Approve the plan", says: "Approves the plan.", takes: ["goal"], changes: true, runs: sends("approvePlan", (given) => [given.goal ?? ""]) };

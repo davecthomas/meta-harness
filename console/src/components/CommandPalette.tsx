@@ -204,6 +204,7 @@ export function CommandPalette({ admin }: { admin: boolean }) {
           title={asking.asks.title}
           says={asking.asks.says}
           confirm={asking.asks.confirm}
+          cancel={asking.asks.cancel}
           onConfirm={(send) => send(confirmed.described({}))}
         />
       )}

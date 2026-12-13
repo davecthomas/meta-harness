@@ -2,11 +2,13 @@ import { useState } from "react";
 import { Alert, Button, Code, Group, ScrollArea, Stack, Text } from "@mantine/core";
 import { IconShieldCheck } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
+import { buttonLabel, described } from "../../commands";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ActionButton } from "../../components/ActionButton";
 import type { Run } from "../../action";
 import { readNow, useData } from "../../data";
 import { offers } from "./TaskManagerPanel";
+import { TASK } from "./taskCommands";
 
 // At the top of the page of a task whose push changes a workflow file: the whole change, with the buttons that
 // push it or end the task. Nothing is approved that is not on the page: the approval names the change by its
@@ -53,15 +55,16 @@ export function WorkflowApproval({ task }: { task: Task }) {
             </ActionButton>
           )}
           {!change && error && <Button size="xs" variant="default" loading={read.refreshing} onClick={() => void readNow(api.workflowChange(task.id))}>Read it again</Button>}
+          {/* The task's Cancel (taskCommands.ts), with what canceling means here: the change is not pushed. */}
           <ConfirmButton
             size="xs"
             variant="default"
             color="red"
-            label="Cancel task"
+            label={buttonLabel(TASK.cancel)}
             title="Cancel this task?"
             says="The task ends, and Muxxy does not push its work."
-            confirm="Cancel task"
-            onConfirm={(run) => run(api.cancelTask(task.id))}
+            confirm={buttonLabel(TASK.cancel)}
+            onConfirm={(run) => run(described(TASK.cancel, { task: task.id }))}
           />
         </Group>
       </Stack>
