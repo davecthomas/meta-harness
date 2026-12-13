@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { Badge, Group, Kbd, Loader, Modal, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
 import { api } from "../api";
-import { useAction } from "../action";
 import { bind, givenBy, heldKey, keysShown, offered, type Command } from "../commands";
 import { COMMANDS, FEATURES } from "../features";
 import { needCommand } from "../features/goals/needCommands";
@@ -16,6 +15,7 @@ import { Said } from "./Said";
 import { statusLabel } from "./status";
 import { useData } from "../data";
 import { useSettled } from "../hooks";
+import { useCommandRunner } from "../runCommand";
 
 // One line of the palette: a command to run, or a goal or task a search found, to open.
 interface Row {
@@ -49,7 +49,6 @@ export function shortcuts(commands: readonly Command[]): [string, string][] {
 // when its button asks first, so the answer shows on every page as it does after a press; and one the console
 // does itself runs the function its button runs.
 export function CommandPalette({ admin }: { admin: boolean }) {
-  const navigate = useNavigate();
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   const [help, setHelp] = useState(false);
@@ -59,7 +58,7 @@ export function CommandPalette({ admin }: { admin: boolean }) {
   const [asking, setAsking] = useState<Command | null>(null);
   const [ran, setRan] = useState<string | null>(null);
   const pending = useRef<string | null>(null);
-  const { busy, failed, act, clear } = useAction();
+  const { busy, failed, clear, open: visit, runCommand } = useCommandRunner();
   const needs = useNeedsYou().items;
 
   // What this person may run on this page, each with its arguments given. On a goal's page the goal's row says
@@ -75,20 +74,16 @@ export function CommandPalette({ admin }: { admin: boolean }) {
   };
   const go = (to: string) => () => {
     shut();
-    // An address outside the console, such as an issue in its tracker, opens in a new tab.
-    if (/^https?:/.test(to)) window.open(to, "_blank", "noopener");
-    else navigate(to);
+    visit(to);
   };
-  // Runs a command that takes nothing more (bind). The palette shuts once a send is answered; a refusal stays
-  // under the list with what to do next.
+  // Runs a command that takes nothing more (bind), as any caller does (runCommand.ts). The palette shuts at once
+  // for anything but a send, and for a send once it is answered; a refusal stays under the list with what to do next.
   const run = (command: Command) => {
-    const runs = command.runs;
-    if ("page" in runs) return go(runs.page({}))();
-    if ("does" in runs) return shut(), runs.does();
     // Its question takes the palette's place, so one dialog is open at a time.
     if (command.asks) return shut(), setAsking(command);
+    if (!("send" in command.runs)) return shut(), void runCommand(command);
     setRan(command.id);
-    void act((send) => send(runs.described({}))).then((done) => done && shut());
+    void runCommand(command).then((why) => why ?? shut());
   };
   const latest = useRef({ mine, run });
   latest.current = { mine, run };

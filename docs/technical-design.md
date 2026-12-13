@@ -2058,9 +2058,10 @@ The button is in the console's header beside Needs you, for every signed-in pers
 (`console/src/features/speech`). One press turns a conversation on and it stays on: nothing is held down.
 
 - **One conversation.** `conversation.ts` holds it and draws nothing: its state (`off`, `opening`, `listening`,
-  `speaking`, `ended`), the words so far, what the person can say next, and why it ended. `talk.ts` makes the
-  console's one conversation on a real socket and the browser's sound. A test makes one on fakes (`fakeTalk.ts`).
-  `TalkButton.tsx` and `TalkPanel.tsx` draw what it shows.
+  `speaking`, `ended`), the words so far with what was done between them, the question Muxxy waits on, what the
+  person can say next, and why it ended. `talk.ts` makes the console's one conversation on a real socket and the
+  browser's sound. A test makes one on fakes (`fakeTalk.ts`). `TalkButton.tsx` and `TalkPanel.tsx` draw what it
+  shows, and `TalkButton.tsx` hands it what the console can do for this person (`can`).
 - **A press** starts a conversation, and a second press ends it. The button, ⌘. or Ctrl+., and "Talk with Muxxy"
   in the command palette are one command (`speech.talk`) and press the same conversation. `GET /v1/me/talk` says
   whether the person can talk. When they cannot, the button is dimmed and its tooltip names what turns it on: the
@@ -2069,9 +2070,9 @@ The button is in the console's header beside Needs you, for every signed-in pers
 - **Opening.** The console asks the browser for the microphone, then asks the edge for a ticket
   (`POST /auth/talk-ticket`, through `api.ticket`, as the event stream asks for its own) and opens
   `WS /v1/me/talk` on the address the ticket came with. The first frame it sends is `ticket`, which is null
-  locally. A socket that closes before the planner's `started` frame is opened again with a new ticket, four
-  tries in all with the console's backoff, before the person is told. A browser does not say why a socket did
-  not open, so a refused handshake is tried again like a lost connection.
+  locally, and the second is `commands`. A socket that closes before the planner's `started` frame is opened
+  again with a new ticket, four tries in all with the console's backoff, before the person is told. A browser
+  does not say why a socket did not open, so a refused handshake is tried again like a lost connection.
 - **Sound** (`sound.ts`). The microphone's sound goes up the whole time, silence included, in pieces of 32 ms of
   16-bit PCM at the rate `started` names. `microphone.worklet.js` cuts the pieces where the browser makes sound,
   apart from the page. The build ships it as a file of its own (`vite.config.ts`), since the page's content
@@ -2081,11 +2082,31 @@ The button is in the console's header beside Needs you, for every signed-in pers
 - **Whose turn.** The state is `speaking` while Muxxy's voice plays and `listening` the rest of the time. The
   button's picture is a person and a robot face to face. The robot dims while the person speaks, from
   `user_speech_started` to `user_speech_ended`, and the person dims while Muxxy speaks.
+- **The commands sent** (`spoken.ts`) are the ones from the console's one list that this person may run and that
+  take nothing but a goal, a task, an amount or words. One the console does itself is left out: Talk is one, and
+  would end the conversation. Every one of a goal's moves goes, and the service refuses one the goal does not
+  offer now. Each goes as its id, label, sentence, what it takes and may be given, whether its button asks first
+  and whether it changes anything. The planner opens the conversation once it has them.
+- **Running a command.** On a `run` frame the console runs the command with what the frame gives it, through the
+  hook the palette uses (`useCommandRunner`, `console/src/runCommand.ts`), and asks nothing: the planner has the
+  person's yes. Commands run one at a time, in the order they came. Each `run` is answered with one `ran` frame,
+  once the page shows the result. For one that did not happen the frame holds the sentence a page shows for that
+  failure: why, then what to do next. A command the console did not send, one lacking something it takes, one that
+  would open a page outside the console (the browser blocks a new tab that no press opened), and one still waiting
+  when the person ends the conversation are answered the same way and do not run.
+- **A question.** On an `ask` frame the panel shows what will happen: the command's label, the goal or the task it
+  is for, the amount (`money.ts`) or the words, and what the command's own question says. Its two buttons are the
+  words the command's button asks with, or the button's own label, and "No". They send "Yes" and "No" as `text`
+  frames, and wait after one press until the question goes. It goes on `answered` and when the conversation ends.
+  While it shows, the planner's Yes and No are not offered among what to say.
+- **What was done** shows as a line among the words, where the command ran: "Done", the command's label and the title
+  of what it was for, from the row every page shows. A command that opened a page says "Opened", and one that did
+  not run says "Failed" and why. A command under way when the conversation ends still gets its line.
 - **The panel** under the button says "Listening" or "Muxxy is speaking". It shows the words of both sides,
   newest last, in no live region, since Muxxy says its words aloud. Under "You can say" it offers up to four
   buttons from the planner's `suggest` frame, and a press on one sends its words as a `text` frame.
 - **The open page.** The console sends a `page` frame with the page's title and the goal or task it shows,
-  right after the ticket and whenever either changes. The planner opens the conversation on that first frame.
+  right after the commands and whenever either changes.
 - **Ending.** A second press gives the microphone back at once, sends `end` and waits up to eight seconds for
   the planner's `ended` frame. The panel then shows that frame's sentence and what the conversation cost, written
   as every amount is (`money.ts`). Signing out and closing the page end the conversation too. A connection lost
@@ -3654,8 +3675,11 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   the item is about. A command that is one of a goal's moves names the move (`planner/goal_moves.py` `MOVES`), and
   is offered only for a goal whose row lists that move (`offered`), so the palette offers Resume on a paused goal's
   page and never Pause. A goal's other commands are offered on every page of the goal, and the service refuses one
-  that does not apply now. A command that sends runs through `useAction`, after its question when its button asks
-  first (`ConfirmDialog`).
+  that does not apply now. A caller with no button of the command's own runs it through one hook
+  (`useCommandRunner`, `console/src/runCommand.ts`): the palette, after the command's question when its button asks
+  first (`ConfirmDialog`), and a spoken conversation, after the planner has asked
+  ([The console's Talk button](#the-consoles-talk-button)). The hook opens a page, runs a send through `useAction`
+  (its `outcome` gives the caller the failure) and does what the console does itself.
   Every send a goal's, a plan's, an issue's, a task's or a System health problem's button runs is a command
   (`features/goals/goalCommands.ts`, `planCommands.ts`, `issueCommands.ts`, `features/tasks/taskCommands.ts`,
   `features/admin/healthCommands.ts`), so the palette offers them on the goal's and the task's pages. A task's
