@@ -37,11 +37,24 @@ export interface Action {
   // A second press while one is carried out does nothing. Resolves true when every send was answered. `by` names
   // the control pressed.
   act: (handler: (run: Run) => Promise<unknown> | unknown, by?: string) => Promise<boolean>;
+  // Carries out a press as `act` does, and resolves why it did not do what it asked, or null once it has: for a
+  // caller that tells the failure to someone else too, as a spoken conversation tells Muxxy (runCommand.ts).
+  outcome: (handler: (run: Run) => Promise<unknown> | unknown, by?: string) => Promise<Failure | null>;
   clear: () => void;
 }
 
-// Thrown by a handler that stopped before it sent anything: `said` is why, and `next` what to do. Nothing was
-// sent, so the failure says nothing of a change that may have been made.
+// The failure of what stopped before it sent anything: why, and what to do next. Nothing was sent, so it says
+// nothing of a change that may have been made.
+export function unsent(said: string, next: string, more = ""): Failure {
+  return { said, more, next, answered: true, partly: false };
+}
+
+// A failure as one text, as it reads beside a control (components/Failed.tsx): why, then what to do next.
+export function failureText(failure: Failure): string {
+  return `${failure.said} ${failure.next}`;
+}
+
+// Thrown by a handler that stopped before it sent anything: `said` is why, and `next` what to do (unsent).
 export class NotSent extends Error {
   constructor(public said: string, public next: string) {
     super(said);
@@ -70,7 +83,7 @@ export const SHOWS_IF_MADE = "No answer came back, so Muxxy may have made the ch
 const readAgain = new WeakSet<object>();
 
 function failure(err: unknown): Failure {
-  if (err instanceof NotSent) return { said: err.said, more: "", next: err.next, answered: true, partly: false };
+  if (err instanceof NotSent) return unsent(err.said, err.next);
   if (err instanceof PartlyDone) {
     const stopped = failure(err.stopped);
     return { ...stopped, next: stopped.answered ? err.next : `${err.next} ${stopped.next}`, answered: false, partly: true };
@@ -101,6 +114,9 @@ async function carry<T>(described: Send<T>): Promise<T> {
 
 const run: Run = carry;
 
+// What a press made while another is carried out did: nothing.
+const STILL_BUSY = unsent("Muxxy is still doing the last thing you asked.", "Wait for it to finish, then try again.");
+
 export function useAction(): Action {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Failure | null>(null);
@@ -111,23 +127,25 @@ export function useAction(): Action {
     mounted.current = true;
     return () => void (mounted.current = false);
   }, []);
-  const act = useCallback(async (handler: (run: Run) => Promise<unknown> | unknown, control?: string) => {
-    if (going.current) return false;
+  const outcome = useCallback(async (handler: (run: Run) => Promise<unknown> | unknown, control?: string) => {
+    if (going.current) return STILL_BUSY;
     going.current = true;
     setBy(control ?? null);
     setBusy(true);
     setFailed(null);
     try {
       await handler(run);
-      return true;
+      return null;
     } catch (err) {
-      if (mounted.current) setFailed(failure(err));
-      return false;
+      const why = failure(err);
+      if (mounted.current) setFailed(why);
+      return why;
     } finally {
       going.current = false;
       if (mounted.current) setBusy(false);
     }
   }, []);
+  const act = useCallback((handler: (run: Run) => Promise<unknown> | unknown, control?: string) => outcome(handler, control).then((why) => why === null), [outcome]);
   const clear = useCallback(() => setFailed(null), []);
-  return { busy, failed, by, act, clear };
+  return { busy, failed, by, act, outcome, clear };
 }

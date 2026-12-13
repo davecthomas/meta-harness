@@ -1,18 +1,21 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
 import { ActionIcon, Popover, Tooltip } from "@mantine/core";
 import { api } from "../../api";
 import { givenBy, keysShown } from "../../commands";
 import { useData } from "../../data";
-import { FEATURES } from "../index";
+import { useCommandRunner } from "../../runCommand";
+import { COMMANDS, FEATURES } from "../index";
 import { speechApi } from "./api";
 import { talkCommand } from "./commands";
 import type { Conversation } from "./conversation";
+import { spoken } from "./spoken";
 import { talk, whyNot } from "./talk";
 import { TalkPanel } from "./TalkPanel";
 
 // The header's Talk button. One press turns a spoken conversation with Muxxy on, and it stays on until a second
-// press: nothing is held down. The conversation itself is conversation.ts; this draws it and tells it the page.
+// press: nothing is held down. The conversation itself is conversation.ts; this draws it, and tells it the open page
+// and what the console can do for this person.
 
 // How faint the side that is not speaking is drawn, and the whole picture for a person who cannot talk.
 const FAINT = 0.35;
@@ -53,6 +56,13 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
   const me = useData(api.me()).data;
   const may = useData(speechApi.talk()).data;
   const { pathname } = useLocation();
+  const admin = (me?.roles ?? []).includes("admin");
+
+  // Muxxy is told the commands this person can run, and has the console run them as the palette does. A send under
+  // way shows as its line in the panel. No press makes these runs.
+  const { runCommand } = useCommandRunner({ pressed: false });
+  const commands = useMemo(() => spoken(COMMANDS, admin), [admin]);
+  useEffect(() => conversation.can({ commands, run: runCommand }), [conversation, commands, runCommand]);
 
   // Muxxy is told the open page, and told again when the page or its title changes: a goal's page takes its
   // title once the goal is read.
@@ -79,11 +89,15 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
   const on = now.state === "opening" || now.state === "listening" || now.state === "speaking";
   const open = now.state !== "off";
   // What keeps this person from talking. A conversation that is on is ended by a press whatever it says.
-  const barred = on ? null : whyNot(may, (me?.roles ?? []).includes("admin"));
+  const barred = on ? null : whyNot(may, admin);
   const label = barred ? barred.tip : on ? "End the conversation" : talkCommand.label;
   const tip = barred || !talkCommand.keys ? label : `${label} (${keysShown(talkCommand.keys)})`;
   // The robot dims while the person speaks, and the person while Muxxy does.
   const faint = barred ? "both" : now.state === "speaking" && !now.you ? "person" : now.state === "listening" && now.you ? "robot" : null;
+
+  // What keeps them from talking is nothing they can put right, as when no model is chosen and they are no admin:
+  // they have no button. The shortcut and the palette still say why, under it.
+  if (barred && !barred.fix && !open) return null;
 
   return (
     <Popover

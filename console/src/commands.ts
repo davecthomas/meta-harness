@@ -6,8 +6,8 @@ import type { Feature } from "./features/types";
 
 // The one list of what the console can do. A feature declares its commands in a commands.ts beside its routes
 // (features/types.ts `commands`), and features/index.ts registers them. The command palette and the keyboard
-// shortcuts read the list (components/CommandPalette.tsx), and so can anything else that drives Muxxy, so a new
-// caller runs what a button runs and nothing of its own. commands.test.ts fails a navigation entry or a
+// shortcuts read the list (components/CommandPalette.tsx), and so does a spoken conversation (features/speech): each
+// runs what a button runs and nothing of its own, through one hook (runCommand.ts). commands.test.ts fails a navigation entry or a
 // described send that no command names, and a page that calls a send a command runs: the page draws the
 // command (components/CommandButton.tsx) or runs `described(command, given)` from its own control. A form's
 // sends are named by the command that opens its page (`names`), and the form runs them itself.

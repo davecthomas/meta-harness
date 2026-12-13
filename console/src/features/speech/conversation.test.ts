@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { NotSent } from "../../action";
+import { NotSent, unsent, type Failure } from "../../action";
 import { ApiError, retries } from "../../client";
+import { opens, sending, sends, type Command, type Given } from "../../commands";
 import { fakeTime, pass } from "../../testClock";
 import { LAST_FRAME_MS, talkAddress, type Barred } from "./conversation";
 import { fakeTalk, PCM, STARTED } from "./fakeTalk";
@@ -15,7 +16,7 @@ test("a press opens the socket on the edge's address with the ticket as its firs
   expect(conversation.shown().state).toBe("opening");
   const socket = await open();
   expect(socket.address).toBe("wss://edge.test/v1/me/talk");
-  expect(socket.sent).toEqual([JSON.stringify({ type: "ticket", ticket: "ticket-1" })]);
+  expect(texts(socket.sent)).toEqual([{ type: "ticket", ticket: "ticket-1" }, { type: "commands", commands: [] }]);
   socket.hears.frame(STARTED);
   expect(conversation.shown().state).toBe("listening");
   expect(sounds[0].listening?.rate).toBe(16000);
@@ -36,7 +37,7 @@ test("locally the socket opens on the page's own address, and the first frame is
   conversation.press();
   const socket = await open();
   expect(socket.address).toBe(`${window.location.origin.replace(/^http/, "ws")}/v1/me/talk`);
-  expect(socket.sent).toEqual([JSON.stringify({ type: "ticket", ticket: null })]);
+  expect(texts(socket.sent)[0]).toEqual({ type: "ticket", ticket: null });
   expect(talkAddress("", "https://muxxy.example")).toBe("wss://muxxy.example/v1/me/talk");
 });
 
@@ -111,9 +112,8 @@ test("Muxxy is told the open page at the start and at each change, once each", a
   const socket = await started();
   const pages = () => texts(socket.sent).filter((frame) => frame.type === "page");
   expect(pages()).toEqual([{ type: "page", title: "Overview", goal: "", task: "" }]);
-  // It goes right after the ticket, before Muxxy has answered, so the planner opens the conversation on it
-  // without waiting for a frame.
-  expect(texts(socket.sent).slice(0, 2).map((frame) => frame.type)).toEqual(["ticket", "page"]);
+  // It goes before Muxxy has answered, right after the ticket and the commands, which the planner waits for.
+  expect(texts(socket.sent).map((frame) => frame.type)).toEqual(["ticket", "commands", "page"]);
   conversation.page({ title: "Overview" });
   expect(pages()).toHaveLength(1);
   conversation.page({ title: "Speed up the build · Goal", goal: "g-1" });
@@ -262,4 +262,160 @@ test("closing the panel while talking tells the planner, lets go of everything a
   expect(sounds[0].closed).toBe(true);
   expect(conversation.shown().state).toBe("off");
   expect(told).toHaveBeenCalled();
+});
+
+const MERGE = sending("test.merge", "Merge the task's pull request", "Merges it.", ["task"], sends("mergeTask", (given) => [given.task ?? ""]), { title: "Merge?", says: "Merges it.", confirm: "Merge" });
+const RAISE = sending("test.raise", "Raise the task's spend limit", "Raises it.", ["task", "amount"], sends("decideBudget", (given) => [given.task ?? "", "raise", given.amount]));
+const TASKS: Command = { id: "test.tasks", label: "Tasks", says: "Opens the Tasks page.", takes: [], changes: false, runs: opens(() => "/tasks") };
+
+// A conversation that has started on a console that can run the three commands above. run: what comes of each run,
+// in place of one that is done at once. ran: each command run, with what it was given. answers: the `ran` frames sent.
+async function runner(run: (command: Command, given: Given) => Promise<Failure | null> = () => Promise.resolve(null)) {
+  const fake = fakeTalk();
+  const ran: [string, Given][] = [];
+  fake.conversation.can({
+    commands: [MERGE, RAISE, TASKS],
+    run: (command, given) => {
+      ran.push([command.id, given]);
+      return run(command, given);
+    },
+  });
+  fake.conversation.press();
+  const socket = await fake.started();
+  const hear = (frame: object) => socket.hears.frame(JSON.stringify(frame));
+  const answers = () => texts(socket.sent).filter((frame) => frame.type === "ran");
+  const done = (count: number) => vi.waitFor(() => expect(answers()).toHaveLength(count));
+  return { ...fake, socket, hear, ran, answers, done };
+}
+
+test("Muxxy is told the commands the console can run as the first frame after the ticket, on every socket opened", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { conversation, sockets, open } = fakeTalk();
+  conversation.page({ title: "Overview" });
+  conversation.can({ commands: [RAISE, TASKS], run: () => Promise.resolve(null) });
+  conversation.press();
+  const first = await open();
+  expect(texts(first.sent).map((frame) => frame.type)).toEqual(["ticket", "commands", "page"]);
+  expect(texts(first.sent)[1].commands).toEqual([
+    { id: "test.raise", label: "Raise the task's spend limit", says: "Raises it.", takes: ["task", "amount"], may: [], asks: false, changes: true },
+    { id: "test.tasks", label: "Tasks", says: "Opens the Tasks page.", takes: [], may: [], asks: false, changes: false },
+  ]);
+  first.hears.closed();
+  await vi.waitFor(() => expect(sockets).toHaveLength(2));
+  sockets[1].hears.open();
+  expect(texts(sockets[1].sent).map((frame) => frame.type)).toEqual(["ticket", "commands", "page"]);
+});
+
+test("a command Muxxy names runs at once with what it was given, and its line stands where it ran among the words", async () => {
+  let finish: (why: null) => void = () => undefined;
+  const { conversation, hear, ran, answers, done } = await runner(() => new Promise((resolve) => (finish = resolve)));
+  hear({ type: "transcript", role: "user", text: "Raise it to $40.", final: true });
+  hear({ type: "run", id: "c-1", command: "test.raise", given: { task: "t-1", amount: 40 } });
+  await vi.waitFor(() => expect(ran).toEqual([["test.raise", { task: "t-1", amount: 40 }]]));
+  hear({ type: "transcript", role: "assistant", text: "Raising it.", final: true });
+  expect(conversation.shown().words[1]).toMatchObject({ role: "did", command: RAISE, doing: true, failure: null });
+  expect(answers()).toEqual([]);
+  finish(null);
+  await done(1);
+  expect(answers()).toEqual([{ type: "ran", id: "c-1", ok: true, says: "" }]);
+  expect(conversation.shown().words.map((line) => line.role)).toEqual(["user", "did", "assistant"]);
+  expect(conversation.shown().words[1]).toMatchObject({ doing: false, failure: null });
+});
+
+test("commands run one at a time, in the order they came", async () => {
+  const finish: (() => void)[] = [];
+  const { hear, ran, answers, done } = await runner(() => new Promise((resolve) => finish.push(() => resolve(null))));
+  hear({ type: "run", id: "c-1", command: "test.merge", given: { task: "t-1" } });
+  hear({ type: "run", id: "c-2", command: "test.tasks", given: {} });
+  await vi.waitFor(() => expect(finish).toHaveLength(1));
+  await Promise.resolve();
+  expect(ran.map(([id]) => id)).toEqual(["test.merge"]);
+  finish[0]();
+  await vi.waitFor(() => expect(finish).toHaveLength(2));
+  finish[1]();
+  await done(2);
+  expect(answers().map((frame) => frame.id)).toEqual(["c-1", "c-2"]);
+});
+
+test("every command that did not run is answered with why and what to do, and the next one still runs", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  let turn = 0;
+  const { conversation, hear, ran, answers, done } = await runner(() => {
+    turn++;
+    if (turn === 1) return Promise.resolve(unsent("Two checks are still running.", "Nothing changed."));
+    if (turn === 2) return Promise.reject(new Error("A command ran without its round."));
+    return Promise.resolve(null);
+  });
+  hear({ type: "run", id: "refused", command: "test.merge", given: { task: "t-1" } });
+  hear({ type: "run", id: "broke", command: "test.merge", given: { task: "t-1" } });
+  hear({ type: "run", id: "unknown", command: "goals.delete_everything", given: {} });
+  hear({ type: "run", id: "lacks", command: "test.raise", given: { task: "t-1", amount: "forty" } });
+  hear({ type: "run", id: "bare", command: "test.raise" });
+  hear({ type: "run", id: "well", command: "test.tasks" });
+  await done(6);
+  expect(answers()).toEqual([
+    { type: "ran", id: "refused", ok: false, says: "Two checks are still running. Nothing changed." },
+    { type: "ran", id: "broke", ok: false, says: "Muxxy cannot do that from a conversation. Do it on the page." },
+    { type: "ran", id: "unknown", ok: false, says: "Muxxy cannot do that from a conversation. Do it on the page." },
+    { type: "ran", id: "lacks", ok: false, says: '"Raise the task\'s spend limit" was not told all it needs. Say how much, in dollars.' },
+    { type: "ran", id: "bare", ok: false, says: '"Raise the task\'s spend limit" was not told all it needs. Say which task it is for. Say how much, in dollars.' },
+    { type: "ran", id: "well", ok: true, says: "" },
+  ]);
+  // One that lacked something was never run, and one the console does not have leaves no line.
+  expect(ran.map(([id]) => id)).toEqual(["test.merge", "test.merge", "test.tasks"]);
+  expect(conversation.shown().words).toHaveLength(5);
+});
+
+test("a command that was under way when the conversation ended still says what came of it, and one that waited does not run", async () => {
+  const finish: (() => void)[] = [];
+  const { conversation, socket, hear, ran, answers, done } = await runner(() => new Promise((resolve) => finish.push(() => resolve(null))));
+  hear({ type: "run", id: "c-1", command: "test.merge", given: { task: "t-1" } });
+  hear({ type: "run", id: "c-2", command: "test.merge", given: { task: "t-2" } });
+  await vi.waitFor(() => expect(finish).toHaveLength(1));
+  conversation.end();
+  finish[0]();
+  await done(2);
+  expect(ran).toHaveLength(1);
+  expect(answers()).toEqual([
+    { type: "ran", id: "c-1", ok: true, says: "" },
+    { type: "ran", id: "c-2", ok: false, says: "The conversation ended before this was done. Do it on the page." },
+  ]);
+  expect(conversation.shown().words).toMatchObject([{ role: "did", doing: false, failure: null }]);
+  // A conversation started since holds nothing of it.
+  socket.hears.frame(JSON.stringify({ type: "ended", reason: "you", says: "You ended the conversation.", usd: "0" }));
+  expect(conversation.shown().words).toHaveLength(1);
+  conversation.press();
+  expect(conversation.shown().words).toEqual([]);
+});
+
+test("a question shows from `ask` to `answered`, and its Yes and No are not offered again among what to say", async () => {
+  const { conversation, hear } = await runner();
+  hear({ type: "suggest", say: ["Yes", "Next"] });
+  expect(conversation.shown().say).toEqual(["Yes", "Next"]);
+  hear({ type: "ask", id: "c-1", command: "test.merge", given: { task: "t-1" }, about: "Export button" });
+  hear({ type: "suggest", say: ["Yes", "No"] });
+  expect(conversation.shown()).toMatchObject({ asked: { id: "c-1", command: MERGE, given: { task: "t-1" }, about: "Export button" }, say: [] });
+  // Another question's answer leaves this one.
+  hear({ type: "answered", id: "c-0" });
+  expect(conversation.shown().asked?.id).toBe("c-1");
+  hear({ type: "answered", id: "c-1" });
+  expect(conversation.shown()).toMatchObject({ asked: null, say: [] });
+  // One about nothing has no title, and one Muxxy was never told of leaves the planner's Yes and No to press.
+  hear({ type: "ask", id: "c-2", command: "test.tasks", given: {}, about: null });
+  expect(conversation.shown().asked).toMatchObject({ id: "c-2", about: "" });
+  hear({ type: "ask", id: "c-3", command: "goals.delete_everything", given: {}, about: null });
+  hear({ type: "suggest", say: ["Yes", "No"] });
+  expect(conversation.shown()).toMatchObject({ asked: null, say: ["Yes", "No"] });
+});
+
+test("a question goes when the conversation ends, however it ends", async () => {
+  const asks = { type: "ask", id: "c-1", command: "test.merge", given: { task: "t-1" }, about: "Export button" };
+  const byPerson = await runner();
+  byPerson.hear(asks);
+  byPerson.conversation.end();
+  expect(byPerson.conversation.shown()).toMatchObject({ state: "ended", asked: null });
+  const byPlanner = await runner();
+  byPlanner.hear(asks);
+  byPlanner.hear({ type: "ended", reason: "time", says: "The conversation reached its time limit.", usd: "0.1" });
+  expect(byPlanner.conversation.shown()).toMatchObject({ state: "ended", asked: null });
 });
