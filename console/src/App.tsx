@@ -32,6 +32,7 @@ import { SignIn, signOut } from "./features/auth/SignIn";
 import { Inbox } from "./components/Inbox";
 import { FEATURES } from "./features";
 import { CommandPalette } from "./components/CommandPalette";
+import { TalkButton } from "./features/speech/TalkButton";
 import { AdminMenu } from "./components/AdminMenu";
 import { AdminProvider } from "./components/Role";
 import { loadTrackers } from "./features/trackers/refs";
@@ -218,6 +219,7 @@ export function App() {
             {who && <Box visibleFrom="sm"><NewVersion /></Box>}
             {who && admin && <KillSwitchButton />}
             {who && <CommandPalette admin={admin} />}
+            {who && <TalkButton />}
             {who && <Inbox />}
             <ColorSchemeToggle />
             {who && <UserMenu who={who} view={view} />}

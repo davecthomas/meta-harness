@@ -3,11 +3,13 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { forgetNeeds } from "../features/overview/needsYou";
+import { talk } from "../features/speech/talk";
 import { theme } from "../theme";
 import { CommandPalette } from "./CommandPalette";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   forgetNeeds();
 });
 
@@ -207,4 +209,28 @@ test("the shortcuts ? lists are the commands' own, and n opens a new goal", asyn
   expect(screen.getByText("Opens the form for a new goal")).toBeTruthy();
   fireEvent.keyDown(window, { key: "n" });
   await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/goals/new"));
+});
+
+test("⌘. or Ctrl+. presses Talk with Muxxy wherever the cursor is, the palette lists it, and ? shows its shortcut", async () => {
+  const press = vi.spyOn(talk, "press").mockImplementation(() => undefined);
+  renderPalette();
+  // The palette is open and the cursor is in its search field: a key held with Ctrl is no text.
+  fireEvent.keyDown(await screen.findByLabelText("Search the console"), { key: ".", ctrlKey: true });
+  expect(press).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(screen.queryByLabelText("Search the console")).toBeNull());
+  fireEvent.keyDown(window, { key: ".", metaKey: true });
+  expect(press).toHaveBeenCalledTimes(2);
+  // The key alone is no shortcut.
+  fireEvent.keyDown(window, { key: "." });
+  expect(press).toHaveBeenCalledTimes(2);
+
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  expect(await labels()).toContain("Talk with MuxxyActions");
+  fireEvent.click(screen.getByText("Talk with Muxxy"));
+  expect(press).toHaveBeenCalledTimes(3);
+  await waitFor(() => expect(screen.queryByLabelText("Search the console")).toBeNull());
+
+  fireEvent.keyDown(window, { key: "?" });
+  const row = (await screen.findByText("⌘. / Ctrl+.")).closest("tr");
+  expect(row?.textContent).toContain("Starts a spoken conversation with Muxxy, or ends the one that is on");
 });
