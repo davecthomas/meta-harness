@@ -1,6 +1,8 @@
 import { StepPanel } from "./steps/StepPanel";
+import { SourceStep } from "./steps/SourceStep";
+import { WhereStep } from "./steps/WhereStep";
 import { useGoalForm, type LabeledIssue } from "./steps/useGoalForm";
-import { offers, SOURCES, type Source } from "./steps/sources";
+import { offers, type Source } from "./steps/sources";
 import { speaking } from "../speech/SpeakButton";
 import { IssueLink, usePageTitle } from "../../components/ui";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -15,8 +17,6 @@ import {
   Group,
   Loader,
   NumberInput,
-  Paper,
-  SimpleGrid,
   Stack,
   Switch,
   Text,
@@ -44,8 +44,6 @@ import { LabelField } from "./LabelField";
 import { NeedButton, type Need } from "./needActions";
 import { StartAfter } from "./StartAfter";
 import { startsWhen } from "./goalsToWaitFor";
-import { RepoPick } from "./RepoPick";
-import { FailingBases } from "../repos/RepoMarker";
 import { aiWriting } from "../../components/AiWriting";
 import { useSimilarGoals } from "./SimilarGoals";
 import { ImproveGoal } from "./ImproveGoal";
@@ -69,6 +67,8 @@ import { usdShort } from "../../money";
 // its answer with a pencil to change it. The title is never asked for: it is written from what the goal is, and
 // shown as the page's title, with a pencil.
 
+// New goal locks no field.
+const NONE_LOCKED: ReadonlySet<string> = new Set();
 const SHOWN = 8;
 const SAVE_CANNOT_WAIT = "Save does not start the goal, so it cannot wait. Press Save and start to wait, or clear Start after.";
 // How long the chosen issues stand before the description is written from them.
@@ -129,7 +129,7 @@ export function NewGoal() {
   // Every value the form holds, and each step's answer line.
   const form = useGoalForm(undefined, { source, trackers });
   const { chosen, setChosen, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn, refs, setRefs, label, setLabel, tracker, setTracker, trackerSettings, setTrackerSettings, spec, setSpec, createEpic, setCreateEpic, planOnly, setPlanOnly, autonomy, setAutonomy, budget, setBudget, overage, setOverage, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter, startNames, setStartNames, labeled, setLabeled } = form;
-  const { asked, untracked, trackerTitle, plansOnly, viaLabel, takesAssigned, sourceAnswer, whereAnswer, madeAnswer, runsAnswer } = form;
+  const { asked, untracked, trackerTitle, plansOnly, viaLabel, takesAssigned, madeAnswer, runsAnswer } = form;
   const [editingTitle, setEditingTitle] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   // Counts up to write the description again for the same issues.
@@ -721,54 +721,23 @@ export function NewGoal() {
       {unsaved.element}
       <form onSubmit={submit}>
         <Stack gap="sm">
-          <StepPanel n={1} question="What does the goal start from?" answer={sourceAnswer} open={open(1)} done={!!source} onEdit={() => go(1)}>
-            <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="md">
-              {SOURCES.map((s) => {
-                const blocked = s.value === "issues" && trackersRead && !realTrackers.length;
-                return (
-                  <UnstyledButton key={s.value} disabled={blocked} onClick={() => chooseSource(s.value)} data-testid={`source-${s.value}`} aria-pressed={source === s.value}>
-                    <Paper withBorder p="md" radius="md" h="100%" className="mh-choice" data-chosen={source === s.value || undefined} style={{ opacity: blocked ? 0.5 : 1 }}>
-                      <Stack gap={6}>
-                        <s.icon size={22} />
-                        <Text fw={600}>{s.label}</Text>
-                        <Text size="sm" c="dimmed">{blocked ? "No issue tracker is set up yet. An admin adds one under Configuration, Trackers." : s.says}</Text>
-                      </Stack>
-                    </Paper>
-                  </UnstyledButton>
-                );
-              })}
-            </SimpleGrid>
-          </StepPanel>
+          <SourceStep form={form} locked={NONE_LOCKED} open={open(1)} onEdit={() => go(1)} onChoose={chooseSource} trackersRead={trackersRead} hasTracker={realTrackers.length > 0} />
 
           {reached >= 2 && source && (
-            <StepPanel n={2} question="Which repositories and issue tracker?" answer={whereAnswer} open={open(2)} done={done(2)} onEdit={() => go(2)}>
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
-                <RepoPick offered={reposRead ? repos : null} value={chosen} onChange={setChosen} label="Repositories" required={!picksRepos && !watching} description={picksRepos && !chosen.length ? "Muxxy picks the repos when you save the goal." : watching ? "Optional. Pick repos to limit the goal." : undefined} placeholder={watching ? "Every repo you can push to" : undefined} />
-                <FailingBases repos={chosen} />
-                <Stack gap="xs">
-                  <GoalTrackerFields
-                    trackers={source === "issues" || watching ? realTrackers : trackers}
-                    tracker={tracker}
-                    onTracker={chooseTracker}
-                    settings={trackerSettings}
-                    onSettings={chooseSettings}
-                    repos={chosen}
-                    shows={(s) => s.required}
-                  />
-                  <Text size="sm" c="dimmed">
-                    {source === "issues" || watching
-                      ? "The goal takes its issues from this tracker."
-                      : untracked
-                        ? "With no tracker, the planned tasks exist only in Muxxy. Outside Muxxy, the pull requests are the only record."
-                        : `Muxxy creates the planned tasks as issues in ${trackerTitle}.`}
-                  </Text>
-                  {(source === "issues" || watching) && untracked && <Text size="sm" c="orange">Choose the tracker the issues are in.</Text>}
-                </Stack>
-              </SimpleGrid>
-              <Group justify="flex-end">
-                <Button rightSection={<IconArrowRight size={16} />} disabled={!whereReady} onClick={() => answer(2)}>Continue</Button>
-              </Group>
-            </StepPanel>
+            <WhereStep
+              form={form}
+              locked={NONE_LOCKED}
+              open={open(2)}
+              done={done(2)}
+              onEdit={() => go(2)}
+              onContinue={() => answer(2)}
+              ready={whereReady}
+              offered={reposRead ? repos : null}
+              picksRepos={picksRepos}
+              trackers={source === "issues" || watching ? realTrackers : trackers}
+              onTracker={chooseTracker}
+              onSettings={chooseSettings}
+            />
           )}
 
           {reached >= 3 && source && (
