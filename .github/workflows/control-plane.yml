@@ -1,4 +1,5 @@
-# The control plane's lint and tests, on every pull request, against a real Postgres.
+# The control plane's lint and tests, against a real Postgres: on every pull request, and on main for what is not
+# settled already (deploy/main_checks.py).
 
 name: control plane
 
@@ -19,14 +20,20 @@ permissions:
   contents: read
 
 jobs:
-  # A pull request that touches only documentation runs neither job (deploy/checks_scope.py). Every push to main
-  # runs both.
+  # Which of the jobs below this commit skips, and why, is deploy/checks_scope.py's to say. Each job looks for its own
+  # name in the list. With no list, when this job fails or times out, every job runs.
   scope:
     name: which control plane checks this change needs
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # Which pull request merged a commit, and how its checks ended.
+      checks: read
+      pull-requests: read
     outputs:
       scope: ${{ steps.scope.outputs.scope }}
+      skip: ${{ steps.scope.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,22 +41,15 @@ jobs:
           fetch-depth: 2
       - id: scope
         env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          scope=run
-          if [ "$EVENT" = pull_request ]; then
-            scope=$(git diff --name-only --no-renames HEAD^1 HEAD | python3 deploy/checks_scope.py)
-          fi
-          echo "scope=$scope" >> "$GITHUB_OUTPUT"
-          echo "the checks: $scope"
+          GH_TOKEN: ${{ github.token }}
+        run: python3 deploy/checks_scope.py "$GITHUB_EVENT_NAME" "$GITHUB_SHA" >>"$GITHUB_OUTPUT"
 
   test:
     name: control plane tests
     needs: scope
-    # Only an explicit docs or console answer skips: if the scope job fails or times out, the check still runs. A
-    # canceled run stops it: with always() it ran on, and the checks of the next version waited for it.
-    # A console-only change runs the one test that reads the console, in the console's own job.
-    if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}
+    # A canceled run stops it: with always() it ran on, and the checks of the next version waited for it.
+    # A console-only change runs the tests that read the console in the console's own job.
+    if: ${{ !cancelled() && !contains(fromJSON(needs.scope.outputs.skip || '[]'), 'control plane tests') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -99,7 +99,7 @@ jobs:
   types:
     name: type errors this change adds
     needs: scope
-    if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}
+    if: ${{ github.event_name == 'pull_request' && !contains(fromJSON(needs.scope.outputs.skip || '[]'), 'type errors this change adds') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -130,7 +130,7 @@ jobs:
   quality:
     name: what this change adds unchecked
     needs: scope
-    if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'console' }}
+    if: ${{ github.event_name == 'pull_request' && !contains(fromJSON(needs.scope.outputs.skip || '[]'), 'what this change adds unchecked') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -192,7 +192,7 @@ jobs:
   console:
     name: console web app
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}
+    if: ${{ !cancelled() && !contains(fromJSON(needs.scope.outputs.skip || '[]'), 'console web app') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:

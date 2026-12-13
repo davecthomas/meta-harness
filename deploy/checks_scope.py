@@ -1,27 +1,43 @@
-"""Says whether a pull request needs the two slow checks: the zero-cost end-to-end check and the sandbox's run
-of this repo's checks.
+"""Says which checks a commit can skip: the one place both check workflows ask (control-plane.yml and e2e.yml).
 
-Both prove the run path: the RunTask workflow, the sandbox image, the egress proxy, the services under them.
-A change to the console's own source or to the docs cannot alter any of that, and the console's tests already
-run in their own check, so for such a change the two slow checks say nothing new and cost four to six minutes
-that a task's review then waits on.
+A pull request skips a check its change cannot alter:
 
-A change that touches only documentation needs no check at all: no test, build or image reads those files.
-A change to the console's source and documentation alone, such as a string's wording, needs only the console's
-own check: no Python file, service or image changed. The console check then also runs every Python test that reads
-the console's source, the files marked console_source, such as the slop scan of its strings
-(tests/outbound/test_fixed_strings.py) and the rule that no page decides from a record's raw fields
-(tests/planner/test_needs.py).
+- `docs`: every changed file is documentation that no test, build or image reads. It skips every check.
+- `console`: every one is the console's source or such documentation. Only the console's own check runs. It then also
+  runs every Python test that reads the console's source, the files marked console_source, such as the slop scan of
+  its strings (tests/outbound/test_fixed_strings.py) and the rule that no page decides from a record's raw fields
+  (tests/planner/test_needs.py).
+- `skip`: every one is the console's source or prose a check reads, such as AGENTS.md. It skips the two slow checks,
+  the zero-cost end-to-end check and the sandbox's run of this repo's checks. Both prove the run path: the RunTask
+  workflow, the sandbox image, the egress proxy and the services under them, which such a change cannot alter. They
+  cost four to six minutes that a task's review then waits on.
+- `run`: anything else, and a change with no files listed. Every check runs.
 
-So the answer has four values. Reads the changed files' paths on stdin, one a line, and prints `docs` when
-every one is documentation (every check is skipped), `console` when every one is the console's source or
-documentation (only the console's check runs), `skip` when every one is the console's source or prose any
-check reads, such as AGENTS.md (the two slow checks are skipped), and `run` otherwise, an empty list included:
-when in doubt, the checks run. A push to main never asks: every check runs there. The deploy waits for them unless
-the merged files are exactly those the pull request's checks passed on (tested_already.py).
+A push to main skips the same ones, and each check that passed on the pull request on the same files. main_checks.py
+says when: never one that main itself may not pass.
+
+`python3 deploy/checks_scope.py <event> <commit>` prints the scope, and the names of the jobs to skip as a JSON list,
+as the two outputs of a workflow's scope job. Each job's condition looks for its own name in that list. When this
+fails there is no list, and every job runs: when in doubt, the checks run.
 """
 
+import json
+import os
+import subprocess
 import sys
+
+import main_checks
+
+# The jobs each scope skips, by name.
+SLOW = ("zero-cost end-to-end check", "sandbox runs this repo's checks")
+NOT_THE_CONSOLES = (
+    *SLOW,
+    "harness server tests",
+    "control plane tests",
+    "type errors this change adds",
+    "what this change adds unchecked",
+)
+SKIPS = {"docs": (*NOT_THE_CONSOLES, "console web app"), "console": NOT_THE_CONSOLES, "skip": SLOW, "run": ()}
 
 # The console's source, and prose. Not the console's package files or build settings: a dependency or a build
 # change is one the sandbox can meet differently.
@@ -62,5 +78,23 @@ def scope(paths: list[str]) -> str:
     return "run" if needs_slow_checks(paths) else "skip"
 
 
+def git(*args: str) -> str:
+    """What a git command prints in the checkout."""
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+def outputs(event: str, commit: str) -> str:
+    """The scope job's outputs for a run of a workflow: the scope, and the jobs to skip. Its checkout is a pull
+    request's merge with its base, or main's newest commit: either way the change is what the first parent lacks."""
+    its = scope(git("diff", "--name-only", "--no-renames", "HEAD^1", "HEAD").splitlines())
+    skip = SKIPS[its]
+    if event == "push":
+        before = git("rev-parse", "HEAD^1").strip()
+        skip = main_checks.settled(os.environ["GITHUB_REPOSITORY"], commit, before, skip)
+    return f"scope={its}\nskip={json.dumps(skip)}"
+
+
 if __name__ == "__main__":
-    print(scope(sys.stdin.read().splitlines()))
+    answer = outputs(*sys.argv[1:])
+    main_checks.say(answer)
+    print(answer)

@@ -132,6 +132,8 @@ ADVISORY_ID = re.compile(r"^(CVE-\d{4}-\d+|GHSA(-[0-9a-z]{4}){3})$", re.I)
 WRITE_ACTIONS = {"actions": "write"}
 # A check run's GitHub Actions workflow run, from its details link.
 ACTIONS_RUN = re.compile(r"/actions/runs/(\d+)")
+# How many of the pull requests merged last are read for the newest run of a check the default branch skipped.
+MERGED_READ = 8
 # A check run that ends with one of these did not fail.
 PASSING_CONCLUSIONS = {"success", "neutral", "skipped"}
 PR_URL_PATTERN = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)$")
@@ -1346,6 +1348,24 @@ class GitHub:
                 }
             )
         return sorted(found, key=lambda check: check["name"].lower())
+
+    async def ran_before_merging(self, repo: str, names: Collection[str]) -> list[dict[str, Any]]:
+        """The newest run of each of these checks on a merged pull request, as check_details gives it. For a check
+        the default branch skips because its pull request had passed it (deploy/main_checks.py). One that none of
+        the last MERGED_READ ran is left out. Read only."""
+        if not names:
+            return []
+        newest = {"state": "closed", "sort": "updated", "direction": "desc", "per_page": 30}
+        closed = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls", params=newest) or []
+        merged = sorted((p for p in closed if p.get("merged_at")), key=lambda p: p["merged_at"], reverse=True)
+        found: dict[str, dict[str, Any]] = {}
+        for pull in merged[:MERGED_READ]:
+            for check in await self.check_details(repo, pull["head"]["sha"]):
+                if check["name"] in names and check["status"] == "completed" and check["conclusion"] != "skipped":
+                    found.setdefault(check["name"], check)
+            if len(found) == len(set(names)):
+                break
+        return list(found.values())
 
     async def required_checks(self, repo: str, branch: str) -> list[str]:
         """The checks a branch requires before a pull request into it merges: its branch protection's required
