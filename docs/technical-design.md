@@ -1893,6 +1893,47 @@ bytes, and everything else as the gateway's frames.
   an `AiError` worded as every model call's is, such as "The HTTP Gateway answered 429 (provider_rate_limited)",
   so System health counts a provider's failure against the provider.
 
+The planner holds the conversation (`planner/talk.py`). A person's console opens `WS /v1/me/talk`, and the route
+runs under that person's own `Work`, so their key pays and each tool reads only what they may see.
+
+- **Frames.** Sound is bytes both ways. The console sends `text` (words typed, or a suggestion pressed) and `end`.
+  The planner sends `started` with the sample rates and the time limit, then the gateway's own `transcript`,
+  `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as they are, and last one
+  `ended` frame before it closes the socket.
+- **Muxxy speaks first.** Once the conversation is open the planner sends the words "What needs me?" as the
+  gateway's `text` frame, so the person hears what needs them without thinking of an opening line.
+- **Instructions.** The model's instructions are the prompt `talk` (`config/prompts/talk.txt`): the locked skill
+  `talk-with-muxxy`, then the planner's voice. They are passed to `ai.converse` as a rendered prompt, so each
+  record of the conversation's cost names the prompt and its text, as a single call's does. The planner stops at
+  startup when the skill is missing or not locked.
+- **Tools** (`planner/talk_tools.py`). The model says only what a tool returned. `needs` returns how many things
+  need the person and one of them: the first, or the one after the need the model names by its key. It reads the
+  one needs list (`planner/needs.py` `gather`) and gives each need's sentence as a page draws it. When the person
+  has dealt with a need and it has left the list, "next" goes on from where that need stood. A tool is its schema
+  and the coroutine that answers it, and a new one is an entry in `TOOLS`. Every call is answered once: a tool
+  that failed, or one the model made up, answers with an error in Muxxy's words and the conversation goes on.
+- **How it ends.** The `ended` frame holds `reason`, `says` (one sentence that says what to do) and `usd`, what
+  the conversation cost.
+
+  | `reason` | When |
+  |---|---|
+  | `you` | The person ended it or left the page |
+  | `time` | The gateway's time limit was reached |
+  | `quiet` | The gateway ended it after a long silence |
+  | `limit` | A spend limit was reached while talking; `says` is the limit's own text |
+  | `off` | It never opened: no model is chosen, the person has no key for it, or a limit is already reached |
+  | `failed` | The gateway or the model failed; `says` is the failure's own text |
+
+  An error's text reaches the person as an API's answer does, with the internals taken out (`said.scrub_detail`),
+  and the log line keeps it whole. When the person leaves, the planner still ends the gateway's side and waits
+  for its last report of the cost.
+- **A lost gateway socket** is opened again once, with the last 40 things said as the gateway's `history`, before
+  the person is told. Muxxy does not open with its first words again. What a conversation cost is the sum over
+  its openings.
+- **Nothing is kept.** The planner stores no sound and none of the words. What was said is held in memory while
+  the conversation runs, for the reopening above. One log line says who talked, for how long, the conversation's
+  id at the gateway, why it ended, what it cost and each tool the model called.
+
 ## Routing
 
 Routing chooses a **tier** for each task. A tier has an ordered list of **candidates** and a thinking level. A
@@ -2489,7 +2530,8 @@ A **skill** is a `SKILL.md` file and its supporting text files (`config/skills.p
 - A run loads only its profile's skills, and their scripts run in the sandbox.
 - Deploys never add back a skill someone removed.
 
-**Locked skills** give the control plane scripts or prompt text, or decide what a review blocks on. A change could
+**Locked skills** give the control plane scripts or prompt text, or decide what a review blocks on. One reader,
+`skills.shipped_text` (`config/skills.py`), gives a locked skill's text to the features that put it in a prompt. A change could
 run code with its credentials or weaken a review, so only a pull request can make one. `config/skills/locked.json`
 lists them.
 
@@ -3840,6 +3882,7 @@ name used more than once in the code has its module beside it.
 |---|---|---|
 | `AppConfig` | none (dataclass) | Identifies one owner's GitHub App and its key file. |
 | `AsyncRetryTransport` | `httpx.AsyncBaseTransport` | Retries transient failures of async HTTP clients. |
+| `Conversation` | none | Holds one spoken conversation with a model open: passes sound and frames, records its cost as it grows and ends it at a spend limit. |
 | `GitHubApps` | none | Gets installation tokens and makes GitHub REST calls. |
 | `Migration` | none (dataclass) | Identifies a component's database migration file. |
 | `Down` | none (dataclass) | Names an outside system that is down, since when, and how that is known. |
@@ -3851,6 +3894,8 @@ name used more than once in the code has its module beside it.
 | `Reporter` | `logging.Handler` | Sends reportable log records as `service_problem` events. A library line that Muxxy's code logs again with its cause (`problems.SAID_AGAIN`) is not sent. |
 | `RetryTransport` | `httpx.BaseTransport` | Retries transient failures of synchronous HTTP clients. |
 | `Settings` | none (dataclass) | Holds the GitHub user connection's client credentials and token key. |
+| `Socket` (`inbound.py`) | none | Reads and writes a WebSocket a caller opened on a service. A caller who has gone is a value it returns. |
+| `Socket` (`remote.py`) | none | Holds an open WebSocket to another system, with the two errors every call to one has. |
 
 #### `code_hosts`
 
@@ -3923,12 +3968,14 @@ name used more than once in the code has its module beside it.
 | `Overviews` | none | Keeps each owner's `Overview` separate, plus one over every goal. |
 | `Proposal` | none (dataclass) | Returns a proposed goal statement, its additions, questions and cost. |
 | `Repo` | none (dataclass) | Describes a registered repo, its tracker and its checks. |
+| `Session` | none (dataclass) | Holds what one conversation's tools share: their clients, the needs Muxxy described and the tools called. |
 | `Sized` | none (dataclass) | Reports an issue's size, missing parts and suggested split. |
 | `Sound` | none (dataclass) | Separates a plan's sound part from what is left out. |
 | `SpecDraft` | none (dataclass) | Returns a goal title and statement drafted from a specification. |
 | `SweepResult` | none (dataclass) | Reports what a sweep did with a goal's issues and tasks. |
 | `Title` | none (dataclass) | Returns a model-written goal title and its cost. |
 | `Told` | none (dataclass) | Describes the status and comment to send to an issue. |
+| `Tool` | none (dataclass) | Names one thing Muxxy can find out in a conversation: its schema and what answers a call. |
 | `Who` | none (dataclass) | Identifies an issue's assignee and where the name came from. |
 | `Written` (`planner/overview.py`) | none (dataclass) | Returns an Overview report and its cost. |
 | `Written` (`planner/updates.py`) | none (dataclass) | Returns a goal update and its cost. |

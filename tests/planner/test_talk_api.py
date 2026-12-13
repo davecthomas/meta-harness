@@ -19,7 +19,7 @@ def served(monkeypatch):
         monkeypatch.setattr(talk_api, "_filed", lambda: filed)
         app = FastAPI()
         said.install_scrubber(app)
-        talk_api.register(app, lambda: "dave@example.test")
+        talk_api.register(app, lambda: "dave@example.test", tasks=None)
         return TestClient(app)
 
     yield make

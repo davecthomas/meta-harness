@@ -7,11 +7,13 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from meta_harness import ai, errors, outside, remote, spend
+from meta_harness import ai, errors, outside, prompts, remote, spend
 from meta_harness.work import Work
 
 MINE = Work.for_deployment("a test")
 MODEL = "openai-realtime:gpt-talk"
+# The conversation's instructions, as prompts.render gives a prompt from config/prompts.
+SYSTEM = prompts.Prompt("talk", "Be brief.", "d1")
 TOOLS = [{"name": "needs", "description": "What needs the person.", "input_schema": {"type": "object"}}]
 
 
@@ -54,7 +56,7 @@ def _sent(wire: remote.Staged) -> list[str]:
 
 def _talk(wire: remote.Staged, seen: list[httpx.Request] | None = None, **kwargs: object) -> ai.Conversation:
     return ai.converse(
-        kwargs.pop("work", MINE), kwargs.pop("model", MODEL), system="Be brief.", transport=wire.answers(seen), **kwargs
+        kwargs.pop("work", MINE), kwargs.pop("model", MODEL), system=SYSTEM, transport=wire.answers(seen), **kwargs
     )
 
 
@@ -101,6 +103,8 @@ async def test_what_a_conversation_costs_is_recorded_as_it_grows_and_never_twice
         ("talk", MODEL, Decimal("0.020")),
         ("talk", MODEL, Decimal("0.005")),
     ]
+    # Each record names the instructions the conversation ran on, as a single call's does.
+    assert spend_in_memory.prompts == [("talk@d1",)] * 3
     assert talk.usd == Decimal("0.035")
 
 
@@ -197,7 +201,7 @@ async def test_a_failure_is_told_with_the_gateways_own_code_so_it_counts_against
 async def test_a_conversation_the_gateway_will_not_open_says_why(monkeypatch):
     refused = httpx.MockTransport(lambda request: httpx.Response(403, json={"error": "model_denied"}))
     with pytest.raises(ai.AiError) as denied:
-        async with ai.converse(MINE, MODEL, system="", transport=refused):
+        async with ai.converse(MINE, MODEL, system=SYSTEM, transport=refused):
             pass
     assert denied.value.what == "The HTTP Gateway answered 403 (model_denied)." and denied.value.status == 403
 
@@ -211,11 +215,11 @@ async def test_a_conversation_the_gateway_will_not_open_says_why(monkeypatch):
 
     monkeypatch.setattr(retrying, "_async_sleep", at_once)
     with pytest.raises(ai.AiError, match="did not start") as unreachable:
-        async with ai.converse(MINE, MODEL, system="", transport=httpx.MockTransport(down)):
+        async with ai.converse(MINE, MODEL, system=SYSTEM, transport=httpx.MockTransport(down)):
             pass
     assert unreachable.value.status is None
 
     monkeypatch.setenv("GATEWAY_URL", "")
     with pytest.raises(ai.NoModel, match="GATEWAY_URL"):
-        async with ai.converse(MINE, MODEL, system=""):
+        async with ai.converse(MINE, MODEL, system=SYSTEM):
             pass

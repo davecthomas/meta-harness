@@ -35,7 +35,7 @@ WebSocket.
 
   | Tool | Returns | From |
   |---|---|---|
-  | `needs` | How many things need the person, and one of them: the first, or the one after a named one. Its sentence and its buttons' labels, in order | `GET /v1/needs` |
+  | `needs` | How many things need the person, and one of them: the first, or the one after a named one. Its sentence and what it asks of the person | `GET /v1/needs` |
   | `goals` | The person's open goals: title and state | `GET /v1/goals` |
   | `goal` | One goal, named or the open page's: state, task counts, spend, and what it needs from the person | `GET /v1/goals/{id}`, `GET /v1/needs` |
   | `plan` | One goal's plan, named or the open page's: its figures, its tasks by title, what it asks now and its review's findings | `GET /v1/goals/{id}/plan` |

@@ -5,9 +5,10 @@ so a route that builds an `HTTPException` decides again what the error's class a
 it raises the error itself, with `inbound.found` for a row that is not there.
 """
 
+import re
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket
 from fastapi.testclient import TestClient
 
 from meta_harness import errors, inbound, said
@@ -24,6 +25,51 @@ def test_no_file_builds_an_http_error() -> None:
         if str(p.relative_to(SRC)) not in EDGE and "HTTPException(" in p.read_text()
     )
     assert not found, f"raise an error of the family and let its kind set the status: {found}"
+
+
+def test_a_callers_websocket_is_read_only_through_inbound() -> None:
+    """A route takes the caller's WebSocket with `inbound.accept` and reads the `Socket` it gives, where a
+    caller who has gone is a value and never an exception to catch in each route."""
+    own = re.compile(
+        r"WebSocketDisconnect|\.send_(?:bytes|text|json)\(|\.receive_(?:bytes|text|json)\(|websocket\.accept\("
+    )
+    found = sorted(
+        str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if p.name != "inbound.py" and own.search(p.read_text())
+    )
+    assert not found, f"take the socket with inbound.accept and use the Socket it gives: {found}"
+
+
+def test_a_callers_socket_passes_text_and_bytes_and_says_when_the_caller_has_gone() -> None:
+    app = FastAPI()
+    heard: list[str | bytes | None] = []
+
+    @app.websocket("/echo")
+    async def echo(websocket: WebSocket) -> None:
+        caller = await inbound.accept(websocket)
+        while (frame := await caller.receive()) is not None:
+            heard.append(frame)
+            await caller.send(frame)
+        heard.append(None)
+        # A frame for a caller who has gone, and a second close, are harmless.
+        await caller.send("late")
+        await caller.close()
+
+    with TestClient(app).websocket_connect("/echo") as ws:
+        ws.send_text("words")
+        assert ws.receive_text() == "words"
+        ws.send_bytes(b"\x01")
+        assert ws.receive_bytes() == b"\x01"
+        ws.close()
+    assert heard == ["words", b"\x01", None]
+
+    @app.websocket("/shut")
+    async def shut(websocket: WebSocket) -> None:
+        caller = await inbound.accept(websocket)
+        await caller.close(4403, "not allowed")
+        assert caller.gone and await caller.receive() is None
+
+    with TestClient(app).websocket_connect("/shut") as ws:
+        assert ws.receive() == {"type": "websocket.close", "code": 4403, "reason": "not allowed"}
 
 
 def test_only_the_shared_dependency_and_the_edge_read_who_is_calling() -> None:
