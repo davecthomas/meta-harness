@@ -37,7 +37,7 @@ from meta_harness.talk_frames import FAILED, LIMIT, OFF, QUIET, TIME, YOU
 from meta_harness import talk_frames
 from meta_harness import work as works
 from meta_harness.config import skills as shipped_skills
-from meta_harness.planner import planning, talk_commands, talk_lines, talk_tools, voice
+from meta_harness.planner import planning, talk_commands, talk_lines, talk_tools, talk_turns, voice
 
 log = logging.getLogger("meta_harness.planner.talk")
 
@@ -122,6 +122,8 @@ class _Held:
     # tool call, which has its line too.
     talked: bool = False
     heard: bool = False
+    # Which of the model's turns answers what the person last said, for the model's side open now.
+    turns: talk_turns.Turns = field(default_factory=talk_turns.Turns)
 
     def __post_init__(self) -> None:
         self.console = talk_commands.Console(functools.partial(_to, self.person))
@@ -129,6 +131,7 @@ class _Held:
     def spoke(self) -> None:
         """Notes that the person has said something: a command may run, and what Muxxy does next has its line."""
         self.console.spoke = self.talked = self.heard = True
+        self.turns.spoke()
 
 
 async def _to(person: inbound.Socket, kind: str, **fields: Any) -> None:
@@ -247,6 +250,7 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
         kind = frame.get("type")
         if kind == "session.started":
             held.id = talk.id
+            held.turns = talk_turns.Turns()
             if not held.opened:
                 held.opened = True
                 await _to(
@@ -256,10 +260,12 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                     output_rate=frame.get("output_sample_rate_hertz"),
                     max_seconds=frame.get("max_session_seconds"),
                 )
+                held.turns.asked()
                 await talk.send({"type": "text", "text": OPENING})
         elif kind == "tool_call":
             # What the person said led to a call, and the call's own line says what Muxxy understood.
             held.heard = False
+            held.turns.call()
             name = str(frame.get("name") or "")
             if name == talk_commands.TOOL and held.console.commands:
                 run = passes.once("talk: a command", _does(held, talk, frame))
@@ -272,9 +278,11 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
         elif kind == "session.ended":
             held.reason = GATEWAY_REASONS.get(str(frame.get("reason") or ""), FAILED)
         elif kind in PASSED:
-            if kind == "user_speech_ended":
+            if kind == "user_speech_started":
+                held.turns.speaking()
+            elif kind == "user_speech_ended":
                 held.spoke()
-            elif kind == "turn_end":
+            elif kind == "turn_end" and held.turns.ended():
                 # A question the person answered without a yes is over.
                 await talk_commands.passed_by(held.console)
                 if held.heard:

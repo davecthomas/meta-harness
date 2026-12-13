@@ -1961,7 +1961,12 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   id, and the title of what it is about). It runs on a second call that is the same, once the person has
   spoken. A press of Yes or No on the console is a `text` frame, so one path runs a command. A question ends
   with an `answered` frame: when the command runs, when another command follows, or when the person spoke and
-  the model's turn ended with nothing run.
+  the model's answer to that ended with nothing run.
+
+  The gateway ends a turn (`turn_end`) for every reply of the model's, so the next turn to end after the person
+  speaks may not be the answer. They may say yes while Muxxy is still asking, and a reply that calls a tool ends
+  its turn before the call's result is in. `planner/talk_turns.py` follows the frames and says which turn was the
+  answer.
 
   To run a command the planner sends `run` (the call's id, the command's id and what it is given), and the
   console runs it as its palette does, then answers `ran` with whether it ran and, when it did not, why. The
@@ -1988,8 +1993,8 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   the person is told. Muxxy does not open with its first words again. What a conversation cost is the sum over
   its openings.
 - **What Muxxy understood** (`planner/talk_lines.py`). The planner writes one line for each tool call, and one
-  for each time the person spoke (`user_speech_ended`, or a `text` frame) and the model's turn ended with no tool
-  call. What Muxxy does to open a conversation has no line, since the person has said nothing yet. A line holds:
+  for each time the person spoke (`user_speech_ended`, or a `text` frame) and the model's answer called no tool.
+  What Muxxy does to open a conversation has no line, since the person has said nothing yet. A line holds:
 
   - the conversation's own id, a UUID the planner makes as the conversation starts, and the time;
   - the tool, and for `run` the command's id and label;
@@ -4158,6 +4163,7 @@ name used more than once in the code has its module beside it.
 | `Command` | none (dataclass) | One thing the console can do, as the console told a conversation: its id, label and sentence, what it takes and may be given, whether it asks first and whether it changes anything. |
 | `Console` | none (dataclass) | Holds the console's side of one conversation's commands: the commands it sent, whether the person has spoken since the last one, the question not yet answered (`Asked`) and each run the console has yet to answer. |
 | `Found` | none (dataclass) | Names the goal or the task a conversation's call was about, by its kind, its id and the title on its own row. |
+| `Turns` | none (dataclass) | Follows the model's replies in a conversation and says whether a turn that ended was its whole answer to what the person last said. |
 | `Took` | none (dataclass) | Holds what the planner made of one call in a conversation, and nothing the call was given. It names what the call was about (`Found`), the command, which of an amount and words it carried, and why it did not run. |
 | `Line` | none (dataclass) | One thing Muxxy understood in a conversation, with none of the words. It is both the `understood` frame and a row of `planner.talk_line`, and holds its sentence for the person (`says`). |
 | `Sized` | none (dataclass) | Reports an issue's size, missing parts and suggested split. |

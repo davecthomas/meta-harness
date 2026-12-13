@@ -265,8 +265,9 @@ def ran(console: Console, frame: dict[str, Any]) -> None:
 
 
 async def passed_by(console: Console) -> None:
-    """Ends a question the person answered without a yes: they spoke, and the model's turn ended with the
-    command not run. The console takes the question off the screen."""
+    """Ends a question the person answered without a yes: they spoke, and the model's answer to that ended with
+    the command not run (talk_turns.py says which turn is the answer). The console takes the question off the
+    screen."""
     asked = console.asked
     if asked is not None and console.spoke:
         console.asked = None
