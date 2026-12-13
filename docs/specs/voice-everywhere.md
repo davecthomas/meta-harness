@@ -19,15 +19,18 @@ Eight specs build it. Each row links to one, in the order to build them.
 | [Muxxy asks, does and opens through the API](voice-ask-do-open.md) | The `ask`, `do` and `open` tools, which call a route or open a page as the person | Muxxy finds what the person means |
 | [Every page says what it shows](voice-pages.md) | Words and phrases for each page and tab, and the console's side of `open` and `changed` | Muxxy asks, does and opens through the API |
 
-The four specs that fill in routes touch different files, so they can be built at the same time, and each one
-leaves Muxxy working. A route that has no words yet is left out of the catalog, so it can't be found, and
-nothing else changes. Muxxy can find a route by voice once both the route's spec and `voice-find.md` are built.
+The four specs that fill in routes touch different files, so they can be built at the same time, and each one leaves
+Muxxy working. One overlap: the planner's goal routes and its goal parts both touch `spec_files.py` and
+`spec_draft.py`, so those two run one after the other. A route that has no words yet is left out of the catalog, so
+it can't be found, and nothing else changes. Muxxy can find a route by voice once both the route's spec and
+`voice-find.md` are built.
 
 ## Why
 
 Talk with Muxxy answers five kinds of question through tools of its own (`planner/talk_tools.py`): what needs the
-person, their goals, one goal, a plan and a task. It runs the commands the console sends it (`planner/talk_commands.py`)
-that take nothing but a goal, a task, an amount or words. That covers part of what a person can do in the console:
+person, their goals, one goal, a plan and a task. It runs the commands the console sends it
+(`planner/talk_commands.py`) that take nothing but a goal, a task, an amount or words. That covers part of what a
+person can do in the console:
 
 - **Many questions get no answer.** A sysadmin who asks how the System health goals are doing hears that Muxxy
   can't say. No tool reads them: `goals` gives the person's newest open goals, the first eight, and doesn't mark
@@ -64,6 +67,69 @@ described too, so one description serves both.
 6. **Muxxy knows the role.** Its instructions say whether the person is a sysadmin. The role is the one in
    effect: a sysadmin viewing the console as a user is a user here too, as the edge already decides
    (`edge/app.py`, `admit`).
+
+## Key cases
+
+What a person says, the route or page Muxxy reaches, and what it fills in. Each row is a test in the spec named
+under the table. A change asks first unless its row says it runs at once, and the question reads back what
+Muxxy understood.
+
+**Creating goals.** All of these call `POST /v1/goals`, with the inputs in the third column. Each asks first.
+
+| The person says | Muxxy fills in | Muxxy asks, then does |
+|---|---|---|
+| "Create a new goal based on the spec called voice everywhere in the meta-harness repo, running in YOLO mode" | `repos`: `davecthomas/meta-harness`. `spec`: `docs/specs/voice-everywhere.md`, found by name among `GET /v1/repos/davecthomas/meta-harness/spec-files`. `autonomy`: `yolo` | "Create a goal from voice-everywhere.md in meta-harness, at YOLO?" The planner reads the file and drafts the title and statement from it. When YOLO isn't one of the person's levels, the route refuses, and Muxxy says why. |
+| "Start a goal for the Jira label muxxy-bug in the web app repo" | `tracker`: `jira`. `label`: `muxxy-bug`. `repos`: the web app's full name | "Create a goal for the issues labeled muxxy-bug in acme/web-app?" |
+| "Watch the Jira label muxxy-ux and work on each issue as it comes in" | `tracker`: `jira`. `label`: `muxxy-ux`. `watch`: on, with no repos, so the issues' own repos are used | "Create a goal that watches the label muxxy-ux?" |
+| "Make a goal to fix VL-1523 and VL-1530" | `tracker`: `jira`. `refs`: `jira:VL-1523`, `jira:VL-1530`. No repos, so Muxxy picks them | "Create a goal for VL-1523 and VL-1530? Muxxy picks the repos." |
+| "Create a goal from the Jira epic VL-1400 in the web app repo" | `tracker`: `jira`. `spec.ref`: `jira:VL-1400`. `repos`: the web app | "Create a goal from the epic VL-1400 in acme/web-app?" |
+| "New goal: add dark mode to the settings page, in the web app repo, chill mode" | `statement`: the words. `repos`: the web app. `autonomy`: `ask` (Chill) | "Create a goal to add dark mode to the settings page in acme/web-app, at Chill?" |
+
+**Finding a goal or a task without its name.**
+
+| The person says | Muxxy reaches | With |
+|---|---|---|
+| "Open up the task list for the most recent goal I started" | The goal page's Work tab: `open`, `/goals/{id}?tab=work` | The goal: the person's open goal that started last |
+| "Cancel the most recent goal" | `do`, `POST /v1/goals/{goal_id}/cancel` | The goal that started last. Asks first: "Cancel 'Export button'? Its running tasks stop." |
+| "Cancel it and close its issues" | The same route with `close_issues: true` | The goal the conversation is on. Asks first |
+| "How is the goal I just made doing?" | The `goal` tool | The goal created last |
+
+**Everyday questions and changes.**
+
+| The person says | Muxxy reaches | Notes |
+|---|---|---|
+| "What needs me?" | The `needs` tool | As now |
+| "Pause the export goal" | `do`, `POST /v1/goals/{goal_id}/pause` | Runs at once |
+| "What has the export goal cost so far?" | `ask`, `GET /v1/goals/{goal_id}/spend` | |
+| "Raise the export goal's budget to 50 dollars" | `do`, `PATCH /v1/goals/{goal_id}` with `max_usd: 50` | Asks first, reading back $50 |
+| "Add VL-1531 to the export goal" | `do`, `POST /v1/goals/{goal_id}/issues` with `refs: ["jira:VL-1531"]` | Asks first |
+| "Retry the export button task" | `do`, `POST /v1/tasks/{task_id}/retry` | Asks first |
+| "Merge the export button task" | `do`, `POST /v1/tasks/{task_id}/merge` | Asks first. The route refuses while checks run, and Muxxy says why |
+| "Show me the goals" | `open`, the Goals page | |
+
+**A sysadmin, and someone who isn't one.**
+
+| The person says | A sysadmin gets | Anyone else hears |
+|---|---|---|
+| "How are the System health goals doing?" | `ask`, `GET /v1/goals?system_health=true&status=open` | "Only a sysadmin can see System health goals." |
+| "Take me to Muxxy Health" | `open`, `/sysadmin/health` | "Only a sysadmin can open Muxxy Health." |
+| "File an issue for the stuck task problem" | `do`, `POST /v1/sysadmin/health/{signature}/file`, the problem found by its title. Asks first | "Only a sysadmin can do that." |
+| "Turn on the kill switch" | `do`, `POST /v1/kill-switch`. Always asks first | "Only a sysadmin can do that." |
+
+**What the cases need.** These cases add to the specs below:
+- `POST /v1/goals` takes a spec by its repo and path, and drafts the title and statement from it when the
+  person gives none (`voice-routes-planner.md`).
+- An input can name a field inside the body, such as `spec.path`. New input kinds cover what the cases need:
+  - `spec`: a file in a named repo, found by name;
+  - `issues`: keys such as VL-1523, given the tracker's prefix;
+  - `repos`: several repos;
+  - a `choice` labeled with the words people use, such as Chill, Standard, Assertive and YOLO
+    (`voice-routes-declared.md`).
+- A goal or a task can be named by when it started or was created: "the most recent goal", "the goal I just
+  made" (`voice-ask-do-open.md`).
+
+The tests for each row sit in the spec that builds its route, and in `voice-ask-do-open.md` for finding a goal
+without its name.
 
 ## Keeping the catalog current
 

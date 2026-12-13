@@ -16,14 +16,21 @@ words belong beside the route, so a change to the route changes them, and CI has
       until you resume it."
     - `phrases`: three to six things a person would say for it, such as "pause {goal}", "hold off on {goal}",
       "stop starting tasks on {goal}".
-    - `takes`: what a person can give it by voice, by the name the route reads it by. Each is an `Input` of a
-      kind:
-      - `goal`, `task`: found by name, as the talk tools find one now (`talk_tools.meant`).
+    - `takes`: what a person can give it by voice, by the name the route reads it by. A name may point inside
+      the body, such as `spec.path` or `watch`. Each is an `Input` of a kind:
+      - `goal`, `task`: found by name, or by when it started or was created (`voice-ask-do-open.md`).
       - `amount`: dollars above zero.
       - `number`.
       - `words`.
-      - `choice`: with its choices, such as the stages of a task.
-      - `repo`: one of the person's repos.
+      - `choice`: its choices, each with the words people use for it and the value the route takes, such as
+        Chill for `ask`, Standard for `standard`, Assertive for `full` and YOLO for `yolo`. The words are the
+        console's labels.
+      - `switch`: on or off, such as watching a label.
+      - `repo` and `repos`: one or several of the person's repos, said by name or by the part after the owner.
+      - `spec`: a file in the repo the same call names, found by name among the repo's likely specifications
+        (`GET /v1/repos/{owner}/{name}/spec-files`).
+      - `issues`: one or more issue keys or numbers, as the person says them, such as VL-1523 or "issue 12 in
+        the web app". The planner adds the tracker's prefix, such as `jira:VL-1523`.
 
       A route's path parameters for a goal or a task are inputs of those kinds. Any other input the route
       needs, which a person can't say, means the route can't be spoken. It is `Unspoken` and says why.

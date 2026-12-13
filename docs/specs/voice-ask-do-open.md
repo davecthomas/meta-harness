@@ -26,13 +26,30 @@ meets.
 - **Inputs.** A goal or a task is found by name, as the talk tools find one (`talk_tools.meant`): by title, by
   the only one the search finds, or as the one the conversation is on. When several fit, Muxxy asks which. Its
   id fills the route's path. Other inputs go in the query for a question and in the body for a change, by the
-  names the entry gives. Each is checked by its kind before the call:
+  names the entry gives, a dotted name such as `spec.path` inside the body. Each is checked by its kind before
+  the call:
   - an amount is a number above zero;
   - words are not empty and at most 2000 characters;
-  - a choice is one of its choices;
-  - a repo is one of the person's.
+  - a choice is one of its choices, said by its words or its value;
+  - a repo is one of the person's, said by its full name or the part after the owner. A name that fits several
+    is asked about;
+  - a spec is one of the named repo's likely specifications, found by file name the way a goal is found by
+    title: the name as said, else the only file whose name holds it. "voice everywhere" finds
+    `docs/specs/voice-everywhere.md`;
+  - issues are keys such as VL-1523 or a number with its repo, given the prefix of the goal's tracker, or of the
+    tracker the call names.
 
   A name the entry doesn't take is refused. The route then checks the values as it checks any caller's.
+- **A goal or a task by when it started.** A person often means "the most recent goal" or "the goal I just made".
+  The `goal` and `task` inputs of every tool, `goal`, `plan` and `task` too, take these in place of a name, and
+  the tool schema lists them:
+  - `most recent started`: the person's open goal, or task, that started last;
+  - `most recent created`: the one created last, started or not;
+  - `most recent`: the one that started last, else the one created last.
+
+  `talk_tools.meant` reads them from the person's own goals or tasks, as the goal list and the task list serve
+  them. The skill tells Muxxy to use them for "latest", "last", "newest", "just made" and the like. The
+  question before a change reads back the title it found, so a person hears which goal Muxxy means.
 - **The checks before `do`** are today's checks for a command (the "What the person tells Muxxy to do" table
   in the design doc), applied to routes:
   - the person has spoken since the last change was asked or made;
@@ -88,3 +105,11 @@ The services are fakes, and so is the model's side of the conversation.
 - After `do`, the console gets a `changed` frame with the goal or the task.
 - `open` sends the page's address with the goal filled in, and tells Muxxy whether the console opened it.
 - A `commands` frame is ignored, and the conversation goes on.
+- `most recent started` finds the person's open goal that started last. `most recent created` finds the one
+  created last. Another person's newer goal is never found.
+- "Cancel the most recent goal" asks first with that goal's title, then calls its cancel route on a yes.
+- "Open up the task list for the most recent goal I started" opens that goal's Work tab.
+- A spec named "voice everywhere" in a repo finds `docs/specs/voice-everywhere.md`, and a name that fits two
+  files asks which.
+- "VL-1523" for a Jira goal becomes `jira:VL-1523`. YOLO becomes `yolo`.
+- Each key case in `voice-everywhere.md` reaches the route or page in its row, with the inputs in its row.
