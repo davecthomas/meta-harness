@@ -42,8 +42,9 @@ WebSocket.
   | `task` | One task, named or the open page's: state, its pull request, and what it needs from the person | `GET /v1/tasks/{id}`, `GET /v1/needs` |
 
   What a goal or a task needs from the person comes from the needs list, never from its own fields.
-- **The open page.** The console's frames name the open page and the goal or task it shows. The planner gives
-  them to the model as text, so "this goal" means the open one.
+- **The open page.** The console's `page` frame names the goal or task its open page shows. A tool called with
+  no name answers about the one the conversation is on: the one a tool last spoke of, or the open page's since.
+  So "this goal" means the open one until Muxxy speaks of another.
 - **Muxxy speaks first.** When the conversation opens, the planner sends the words "What needs me?" as typed
   text (the gateway's `text` frame). The person hears how many things need them and the first one, so they
   never have to think of an opening line.

@@ -150,6 +150,7 @@ from meta_harness.planner import (
     speech_api,
     talk,
     talk_api,
+    talk_tools,
     user_keys_api,
     yolo,
     planning_spend,
@@ -3200,7 +3201,28 @@ def create_app(
     watch.register(app, operator, load, events, look_at_once, served)
     similar_goals.register(app, operator, events, gateway_transport)
     speech_api.register(app, operator, gateway_transport)
-    talk_api.register(app, operator, tasks, events, gateway_transport)
+
+    def open_goals() -> list[dict]:
+        """The asking person's open goals, newest first, each as every list shows it."""
+        with app.state.pool.connection() as conn:
+            found, _ = store.page_goals(conn, list(store.OPEN_GOAL_STATUSES), 100, 0)
+        return rows(found)
+
+    # A conversation's tools answer from what the pages are served: the goal list's rows, the plan as its page
+    # shows it, and the palette's search.
+    talk_api.register(
+        app,
+        operator,
+        tasks,
+        events,
+        gateway_transport,
+        talk_tools.Reads(
+            goals=open_goals,
+            goal=lambda goal_id: rows([load(goal_id)])[0],
+            plan=lambda goal_id: app.state.plan_shown(load(goal_id)),
+            search=lambda text: search(q=text, who=""),
+        ),
+    )
     # An operator waits on this sizing (Fix with AI sizes the changed issue), so it keeps the default deadline.
     size_now = sizer or functools.partial(sizing.size_issue, policy=retrying.DEFAULT)
     sizing_api.register(app, operator, load, events, tracker, sweep_one, tasks=tasks, sizer=size_now)
