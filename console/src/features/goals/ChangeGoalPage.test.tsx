@@ -1,0 +1,132 @@
+// Created by the meta-harness in run t-c6a75019b11a:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MantineProvider } from "@mantine/core";
+import { afterEach, expect, test, vi } from "vitest";
+import { ChangeGoalPage } from "./ChangeGoalPage";
+import { theme } from "../../theme";
+
+function respond(body: unknown, status = 200) {
+  return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const BASE = { description: "", settings: [], credentials: [], missing_credentials: [], signed_in: true, configured: true, writes_progress: true, issue_url_prefix: null, goal_settings: [], goal_defaults: {} };
+const TRACKERS = { default: "github", trackers: [{ ...BASE, scheme: "github", title: "GitHub Issues" }] };
+const GOAL = {
+  id: "g-1",
+  title: "Speed up the export",
+  statement: "Make the export faster.",
+  repos: ["o/a"],
+  label: "export",
+  tracker: "github",
+  tracker_settings: {},
+  status: "active",
+  ended: false,
+  autonomy: "standard",
+  max_usd: "20.00",
+  priority: 0,
+  budget_overage_percent: 10,
+  source: ["label"],
+  issues: [],
+};
+
+function stub(goal: Record<string, unknown> = GOAL) {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/goals/g-1") return respond(goal);
+    if (url === "/v1/repos" || url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/a" }, { name: "o/b" }] });
+    if (url === "/v1/trackers") return respond(TRACKERS);
+    if (url === "/v1/limits") return respond({ max_parallel: 4, max_sandboxes: 8 });
+    if (url.startsWith("/v1/labels")) return respond({ repos: ["o/a"], labels: [] });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+}
+
+function show(at = "/goals/g-1/change") {
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[at]}>
+        <Routes>
+          <Route path="/goals/:goalId/change" element={<ChangeGoalPage />} />
+          <Route path="/goals/:goalId" element={<p>Goal page</p>} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+test("the top of the page and every step folded, with step 1 locked", async () => {
+  stub();
+  show();
+  expect(await screen.findByRole("heading", { name: "Speed up the export" })).toBeTruthy();
+  expect(screen.getByTestId("change-trail").textContent).toContain("Goals");
+  expect(screen.getByTestId("change-trail").textContent).toContain("Change");
+  expect(screen.getByText("Changing this goal")).toBeTruthy();
+  expect(screen.getByText("Open a step to change it. Nothing changes until you save.")).toBeTruthy();
+  expect(screen.getByLabelText("Change the goal's title")).toBeTruthy();
+
+  expect(screen.getByTestId("lock-1")).toBeTruthy();
+  expect(screen.getByTestId("answer-1").textContent).toContain("Issues");
+  expect(screen.getByTestId("answer-2").textContent).toContain("o/a");
+  expect(screen.getByTestId("answer-3").textContent).toContain("label export");
+  expect(screen.getByTestId("answer-4").textContent).toContain("budget $20");
+  for (const q of ["Which repositories and issue tracker?", "Which issues?", "How should it run?"]) expect(screen.getByLabelText(`Change: ${q}`)).toBeTruthy();
+  expect(screen.queryByLabelText("Change: What does the goal start from?")).toBeNull();
+  expect(screen.queryByText("Changed")).toBeNull();
+});
+
+test("step 2 keeps the repo picker open to change and locks the tracker", async () => {
+  stub();
+  show("/goals/g-1/change?step=2");
+  const step = await screen.findByTestId("step-2");
+  await waitFor(() => expect(within(step).getByText(/Repositories/)).toBeTruthy());
+  expect(within(step).getByText(/Issue tracker\./)).toBeTruthy();
+  expect(within(step).getByText(/GitHub Issues/)).toBeTruthy();
+});
+
+test("a step whose values differ from the goal says Changed", async () => {
+  stub();
+  show("/goals/g-1/change?step=4");
+  const step = await screen.findByTestId("step-4");
+  fireEvent.click(within(step).getByTestId("more-settings"));
+  expect(screen.queryByTestId("changed-4")).toBeNull();
+  const priority = within(step).getByLabelText("Priority");
+  fireEvent.change(priority, { target: { value: "3" } });
+  await waitFor(() => expect(screen.getByTestId("changed-4")).toBeTruthy());
+  expect(screen.queryByTestId("changed-2")).toBeNull();
+  expect(screen.queryByTestId("changed-3")).toBeNull();
+});
+
+test("a goal that has ended shows the reopen line and no steps", async () => {
+  stub({ ...GOAL, status: "met", ended: true });
+  show();
+  expect(await screen.findByText("This goal has ended. Reopen it on its page to change it.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open the goal's page" }).getAttribute("href")).toBe("/goals/g-1");
+  expect(screen.queryByTestId("step-1")).toBeNull();
+  expect(screen.queryByTestId("step-4")).toBeNull();
+});
+
+test("Cancel goes back to the goal's page when nothing changed", async () => {
+  stub();
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+});
+
+test("Cancel with changes asks before leaving", async () => {
+  stub();
+  show("/goals/g-1/change?step=4");
+  const step = await screen.findByTestId("step-4");
+  fireEvent.click(within(step).getByTestId("more-settings"));
+  fireEvent.change(within(step).getByLabelText("Priority"), { target: { value: "3" } });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(await screen.findByText(/You have unsaved changes to the goal/)).toBeTruthy();
+  expect(screen.queryByText("Goal page")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+});

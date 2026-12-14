@@ -36,6 +36,8 @@ export function RunsStep(props: {
   open: boolean;
   done: boolean;
   onEdit: () => void;
+  // Whether the step's values differ from the goal's: the step says so beside its question.
+  changed?: boolean;
   // The description Muxxy writes from the issues or the spec, drawn by the page.
   describing: ReactNode;
   asksEpic: boolean;
@@ -55,7 +57,7 @@ export function RunsStep(props: {
   const waits = offers(source, "start_after") && startAfter.length > 0;
   const budgetText = budget === "" ? "No budget" : usdShort(budget);
   return (
-    <StepPanel n={4} question="How should it run?" answer={form.runsAnswer} open={props.open && !all} done={props.done} locked={all} onEdit={props.onEdit}>
+    <StepPanel n={4} question="How should it run?" answer={form.runsAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} onEdit={props.onEdit}>
       {/* Written by Muxxy from the issues or the spec: shown here, where the goal is looked over before it is saved. */}
       {source !== "describe" && !watching && props.describing}
       {props.asksEpic && createEpic && (
@@ -89,7 +91,7 @@ export function RunsStep(props: {
             data-testid="watch-budget"
           />
         ))}
-      {offers(source, "start_after") &&
+      {offers(source, "start_after") && (startAfter.length > 0 || !locked.has("startAfter")) &&
         (locked.has("startAfter") ? (
           <LockedValue lead="Start after.">{startAfter.length ? startAfter.map((id) => startNames[id] ?? id).join(", ") : "Starts at once"}</LockedValue>
         ) : (

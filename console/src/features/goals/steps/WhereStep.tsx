@@ -20,6 +20,8 @@ export function WhereStep(props: {
   done: boolean;
   onEdit: () => void;
   onContinue: () => void;
+  // Whether the step's values differ from the goal's: the step says so beside its question.
+  changed?: boolean;
   ready: boolean;
   // The registered repo names, or null until they are read.
   offered: string[] | null;
@@ -35,7 +37,7 @@ export function WhereStep(props: {
   const trackerLocked = props.locked.has("tracker");
   const settings = Object.entries(trackerSettings).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(", ");
   return (
-    <StepPanel n={2} question="Which repositories and issue tracker?" answer={form.whereAnswer} open={props.open && !(reposLocked && trackerLocked)} done={props.done} locked={reposLocked && trackerLocked} onEdit={props.onEdit}>
+    <StepPanel n={2} question="Which repositories and issue tracker?" answer={form.whereAnswer} open={props.open && !(reposLocked && trackerLocked)} done={props.done} locked={reposLocked && trackerLocked} changed={props.changed} onEdit={props.onEdit}>
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
         {reposLocked ? (
           <LockedValue lead="Repositories.">{chosen.length ? chosen.join(", ") : "Picked by Muxxy"}</LockedValue>
