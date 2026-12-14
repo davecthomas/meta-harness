@@ -369,7 +369,7 @@ gateway_changed() {
 # prune_gateway_releases: removes every gateway release neither slot names: directories from before images, and
 # images.
 prune_gateway_releases() {
-  local keep dir ref id
+  local keep dir ref id kept=" "
   keep=" $(gateway_slot_release 1) $(gateway_slot_release 2) "
   for dir in "$GATEWAY_RELEASES"/*; do
     [ -d "$dir" ] || continue
@@ -377,13 +377,23 @@ prune_gateway_releases() {
     log "removing the gateway release $dir"
     remove_gateway_release "$dir"
   done
-  # A slot names its image by version and digest; the image list gives each by its digest.
-  while read -r ref id; do
-    [[ "$ref" == "$GATEWAY_IMAGE_REPO"@sha256:* ]] || continue
-    case "$keep" in *"@${ref#*@} "*) continue ;; esac
-    log "removing the gateway image $ref"
-    docker image rm "$id" >/dev/null || return 1
-  done < <(docker image ls --digests --format '{{.Repository}}@{{.Digest}} {{.ID}}' "$GATEWAY_IMAGE_REPO")
+  # Images by ID: a slot names its image by the release's index digest, and Docker may list the image by its
+  # platform digest, a different hash. An image a slot names that cannot be read leaves every image in place.
+  for ref in $keep; do
+    gateway_image "$ref" || continue
+    id=$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null) || {
+      log "could not read the gateway image $ref, so no gateway image is removed: the next update tries again"
+      return 0
+    }
+    kept+="$id "
+  done
+  while read -r id; do
+    [ -n "$id" ] || continue
+    case "$kept" in *" $id "*) continue ;; esac
+    log "removing the gateway image $id"
+    # A refusal, such as for an image a container still runs, leaves it for the next update and removes the rest.
+    docker image rm "$id" >/dev/null || log "could not remove the gateway image $id: the next update tries again"
+  done < <(docker image ls --no-trunc --format '{{.ID}}' "$GATEWAY_IMAGE_REPO" | sort -u)
 }
 
 # install_units [DIR]: the systemd units of the release at DIR (default REL).

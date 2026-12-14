@@ -817,9 +817,10 @@ id() { echo 990; }
 docker() {
   case "$1 $2" in
     "top mh-gateway-"*) [ "$(state "mh-gateway@${2#mh-gateway-}")" = active ] && printf 'PID\n9%s\n' "${2#mh-gateway-}" ;;
-    "image inspect") [ -z "${IMAGE_GONE:-}" ] ;;
+    "image inspect") [ -z "${IMAGE_GONE:-}" ] || return 1
+      case "${@: -1}" in *aaaa*) echo sha256:serving ;; *bbbb*) echo sha256:replaced ;; esac ;;
     "image ls") printf '%s\n' "${IMAGES:-}" ;;
-    "image rm") echo "docker image rm $3" >>"$CALLS" ;;
+    "image rm") echo "docker image rm $3" >>"$CALLS"; [ "$3" != "${REFUSED:-}" ] ;;
     *) return 0 ;;
   esac
 }
@@ -910,18 +911,28 @@ def test_the_first_swap_to_an_image_can_roll_back_to_the_release_built_from_a_cl
 
 
 def test_pruning_removes_only_the_gateway_images_neither_slot_names(tmp_path):
-    images = "\n".join(
-        [
-            f"{GATEWAY_REPO}@sha256:{'a' * 64} id-serving",
-            f"{GATEWAY_REPO}@sha256:{'b' * 64} id-replaced",
-            f"{GATEWAY_REPO}@sha256:{'c' * 64} id-old",
-            f"{GATEWAY_REPO}@<none> id-untagged",
-            f"ghcr.io/someone/else@sha256:{'c' * 64} id-other",
-        ]
-    )
+    """By image ID: a slot names the release's index digest, and Docker may list the image by its platform digest."""
+    images = "\n".join(["sha256:serving", "sha256:replaced", "sha256:old", "sha256:older"])
     run, calls, _states = _gateway(
-        tmp_path, f"{IMAGE_STUBS}\nIMAGES='{images}'\nprune_gateway_releases", {}, {1: IMAGE, 2: OLD_IMAGE}
+        tmp_path,
+        f"{IMAGE_STUBS}\nIMAGES='{images}' REFUSED=sha256:old\nprune_gateway_releases",
+        {},
+        {1: IMAGE, 2: OLD_IMAGE},
     )
 
     assert run.returncode == 0, run.stdout + run.stderr
-    assert [c for c in calls if c.startswith("docker image rm")] == ["docker image rm id-old"]
+    removed = [c for c in calls if c.startswith("docker image rm")]
+    assert removed == ["docker image rm sha256:old", "docker image rm sha256:older"], "a refusal stops nothing"
+    assert "could not remove the gateway image sha256:old" in run.stdout
+
+
+def test_pruning_removes_no_image_when_one_a_slot_names_cannot_be_read(tmp_path):
+    run, calls, _states = _gateway(
+        tmp_path,
+        f"{IMAGE_STUBS}\nIMAGES='sha256:serving' IMAGE_GONE=yes\nprune_gateway_releases",
+        {},
+        {1: IMAGE},
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert not [c for c in calls if c.startswith("docker image rm")]
