@@ -15,6 +15,8 @@ export function StepPanel(props: {
   done: boolean;
   onEdit: () => void;
   locked?: boolean;
+  // Whether this step's values differ from the saved ones: says "Changed" beside the question.
+  changed?: boolean;
   children?: ReactNode;
 }) {
   const closed = props.done && !props.open;
@@ -23,7 +25,7 @@ export function StepPanel(props: {
       <Group justify="space-between" wrap="nowrap" align="center">
         <Group gap="sm" wrap="nowrap">
           {props.locked ? (
-            <Badge size="lg" circle variant="light" color="gray" data-testid={`lock-${props.n}`} aria-label="Locked">
+            <Badge size="lg" circle variant="light" color="gray" data-testid={`lock-${props.n}`} role="img" aria-label="Locked">
               <IconLock size={14} />
             </Badge>
           ) : (
@@ -32,7 +34,10 @@ export function StepPanel(props: {
             </Badge>
           )}
           <Stack gap={0}>
-            <Text fw={600}>{props.question}</Text>
+            <Group gap="xs" wrap="wrap">
+              <Text fw={600}>{props.question}</Text>
+              {props.changed && <Badge size="sm" variant="light" color="orange" data-testid={`changed-${props.n}`}>Changed</Badge>}
+            </Group>
             {!props.open && props.done && <Text size="sm" c="dimmed" data-testid={`answer-${props.n}`}>{props.answer}</Text>}
           </Stack>
         </Group>

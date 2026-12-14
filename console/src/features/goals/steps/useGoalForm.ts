@@ -12,7 +12,7 @@ export type LabeledIssue = LabelIssue & { repo: string };
 type Amount = string | number;
 
 // Every value the New goal form holds, as it starts.
-interface Values {
+export interface Values {
   source: Source | null;
   chosen: string[];
   tracker: string;
@@ -71,7 +71,7 @@ function sourceOf(goal: Goal): Source {
 
 // The form's values for a goal row. The row holds no picked issue refs, and a spec's name but not its text, so
 // refs start empty and the spec keeps its name.
-function valuesOf(goal: Goal): Values {
+export function valuesOf(goal: Goal): Values {
   return {
     source: sourceOf(goal),
     chosen: [...goal.repos],

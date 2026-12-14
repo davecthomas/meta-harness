@@ -31,6 +31,8 @@ export function MadeOfStep(props: {
   done: boolean;
   onEdit: () => void;
   onContinue: () => void;
+  // Whether the step's values differ from the goal's: the step says so beside its question.
+  changed?: boolean;
   ready: boolean;
   // Whether the tracker can be read, and the source to read issues from.
   readable: boolean;
@@ -50,9 +52,11 @@ export function MadeOfStep(props: {
   const { form, locked } = props;
   const { source, watching, label, refs, spec, statement, title, chosen, tracker, trackerSettings, asked, untracked, labeled, createEpic, planOnly } = form;
   const all = madeOfFields(form, props.asksEpic).every((f) => locked.has(f));
+  // The tracker's switches, which a locked tracker shows as they were saved.
+  const switches = asked.filter((s) => !s.required && s.name !== "parent");
   const question = watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which spec?" : "What should it do?";
   return (
-    <StepPanel n={3} question={question} answer={form.madeAnswer} open={props.open && !all} done={props.done} locked={all} onEdit={props.onEdit}>
+    <StepPanel n={3} question={question} answer={form.madeAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} onEdit={props.onEdit}>
       {locked.has("title") && <LockedValue lead="Title.">{title}</LockedValue>}
       {watching && (
         <Stack gap="md" data-testid="watch-label">
@@ -86,7 +90,11 @@ export function MadeOfStep(props: {
                 <Text size="sm" c="dimmed">{refs.length ? `${refs.length} picked by hand.` : "Optional."}</Text>
               </Group>
               {/* What the tracker asks besides where the issues are: who gets them, and which come in by themselves. */}
-              <GoalTrackerFields trackers={props.trackers} tracker={tracker} onTracker={props.onTracker} settings={trackerSettings} onSettings={props.onSettings} repos={chosen} settingsOnly shows={(s) => !s.required && s.name !== "parent"} />
+              {locked.has("tracker") ? (
+                switches.length > 0 && <LockedValue lead="Tracker settings.">{switches.map((s) => `${s.label}: ${trackerSettings[s.name] || "no"}`).join(", ")}</LockedValue>
+              ) : (
+                <GoalTrackerFields trackers={props.trackers} tracker={tracker} onTracker={props.onTracker} settings={trackerSettings} onSettings={props.onSettings} repos={chosen} settingsOnly shows={(s) => !s.required && s.name !== "parent"} />
+              )}
               <Text size="sm" c="dimmed">A planner reads the issues first. It proposes an order, which issues to split, and anything missing. Planning costs money. You approve the plan before any task runs.</Text>
             </>
           )}
@@ -121,7 +129,7 @@ export function MadeOfStep(props: {
         ) : (
           <Checkbox label="Create an epic for this goal, and add child work items" checked={createEpic} onChange={(e) => form.setCreateEpic(e.currentTarget.checked)} data-testid="create-epic" />
         ))}
-      {offers(source, "plan_only") &&
+      {offers(source, "plan_only") && (planOnly || !locked.has("planOnly")) &&
         (locked.has("planOnly") ? (
           <LockedValue lead="Plan only.">{planOnly ? "Plans and decomposes the work only" : "Builds after planning"}</LockedValue>
         ) : (

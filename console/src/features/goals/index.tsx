@@ -1,6 +1,7 @@
 import { IconTarget } from "@tabler/icons-react";
 import { IconHeartbeat } from "@tabler/icons-react";
 import { GoalHistory, SYSTEM_GOALS, SystemHealthGoals } from "./GoalHistory";
+import { ChangeGoalPage } from "./ChangeGoalPage";
 import { GoalPage } from "./GoalPage";
 import { GoalsPage } from "./GoalsPage";
 import { NewGoal } from "./NewGoal";
@@ -11,6 +12,7 @@ export const feature: Feature = {
   routes: [
     { path: "/goals", element: <GoalsPage /> },
     { path: "/goals/new", element: <NewGoal /> },
+    { path: "/goals/:goalId/change", element: <ChangeGoalPage /> },
     { path: "/goals/:goalId", element: <GoalPage /> },
     { path: SYSTEM_GOALS, element: <GoalsPage system />, admin: true },
   ],
