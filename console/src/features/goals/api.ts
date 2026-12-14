@@ -524,6 +524,10 @@ export const goalsApi = {
   // planning run started, when its start was refused: the change stays saved.
   changeGoal: (goalId: string, text: string) =>
     send<Goal & { issues: IssueLink[]; said?: string[] }>(`/v1/goals/${goalId}/changes`, { method: "POST", body: JSON.stringify({ text }) }, { row: { kind: "goal", id: goalId }, changes: [{ kinds: ["goal", "issue", "plan", "needs"], goal: goalId }] }),
+  // The repos Muxxy would pick for a description, each with its reason. Saves nothing on the goal, so it names no
+  // goal row; the pick is a paid model call, so it changes the goal's spend.
+  pickRepos: (goalId: string, statement: string) =>
+    send<{ repos: Record<string, string> }>(`/v1/goals/${goalId}/repos/pick`, { method: "POST", body: JSON.stringify({ statement }), headers: SAVES_NOTHING }, { changes: [{ kinds: ["spend"], goal: goalId }] }),
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
     read<LabelIssue[]>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) }), { on: ["issue"] }, (r: unknown) => listed(r, "issues")),
   // The issue picker's reads: a tracker's open issues to pick from, the ones whose description has the typed words,

@@ -3,6 +3,8 @@
 import { Button, Group, SimpleGrid, Stack, Text } from "@mantine/core";
 import { IconArrowRight } from "@tabler/icons-react";
 import type { Tracker } from "../../../api";
+import type { Failure } from "../../../action";
+import { Failed } from "../../../components/Failed";
 import { GoalTrackerFields } from "../../trackers/GoalTrackerFields";
 import { FailingBases } from "../../repos/RepoMarker";
 import { RepoPick } from "../RepoPick";
@@ -30,6 +32,11 @@ export function WhereStep(props: {
   trackers: Tracker[];
   onTracker: (next: string) => void;
   onSettings: (next: Record<string, string>) => void;
+  // Change goal only: the saved repos now unticked, the ticked ones the goal lacks, Muxxy's reason for each repo,
+  // and "Let Muxxy pick again". none: the sentence to show when Muxxy found no repo.
+  marks?: { removed: string[]; added: string[] };
+  reasons?: Record<string, string>;
+  pickAgain?: { onPick: () => void; busy: boolean; failed: Failure | null; none: string | null };
 }) {
   const { form } = props;
   const { source, chosen, tracker, trackerSettings, untracked, trackerTitle, watching } = form;
@@ -42,7 +49,17 @@ export function WhereStep(props: {
         {reposLocked ? (
           <LockedValue lead="Repositories.">{chosen.length ? chosen.join(", ") : "Picked by Muxxy"}</LockedValue>
         ) : (
-          <RepoPick offered={props.offered} value={chosen} onChange={form.setChosen} label="Repositories" required={!props.picksRepos && !watching} description={props.picksRepos && !chosen.length ? "Muxxy picks the repos when you save the goal." : watching ? "Optional. Pick repos to limit the goal." : undefined} placeholder={watching ? "Every repo you can push to" : undefined} />
+          <Stack gap="xs">
+          <RepoPick removed={props.marks?.removed} added={props.marks?.added} reasons={props.reasons} offered={props.offered} value={chosen} onChange={form.setChosen} label="Repositories" required={!props.picksRepos && !watching} description={props.picksRepos && !chosen.length ? "Muxxy picks the repos when you save the goal." : watching ? "Optional. Pick repos to limit the goal." : undefined} placeholder={watching ? "Every repo you can push to" : undefined} />
+          {props.pickAgain && (
+            <Stack gap={4} align="flex-start" data-testid="pick-again">
+              <Button size="compact-sm" variant="light" loading={props.pickAgain.busy} onClick={props.pickAgain.onPick}>Let Muxxy pick again</Button>
+              <Text size="xs" c="dimmed">Muxxy reads the goal and picks its repos, with a reason for each.</Text>
+              {props.pickAgain.none && <Text size="sm" c="orange" data-testid="pick-none">{props.pickAgain.none}</Text>}
+              {props.pickAgain.failed && <Failed failure={props.pickAgain.failed} />}
+            </Stack>
+          )}
+          </Stack>
         )}
         {!reposLocked && <FailingBases repos={chosen} />}
         {trackerLocked ? (

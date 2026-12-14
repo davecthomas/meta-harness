@@ -1,4 +1,4 @@
-import { Anchor, Checkbox, Group, Loader, MultiSelect, Stack, Text } from "@mantine/core";
+import { Anchor, Badge, Checkbox, Group, Loader, MultiSelect, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { ConnectButton } from "../github/GitHubConnect";
 
@@ -18,6 +18,9 @@ export function RepoPick({
   required = false,
   placeholder,
   disabled = false,
+  removed,
+  added,
+  reasons,
 }: {
   offered: string[] | null;
   value: string[];
@@ -29,8 +32,16 @@ export function RepoPick({
   placeholder?: string;
   // While a pick is being saved: no second pick until the first shows.
   disabled?: boolean;
+  // Saved repos the person unticked, marked "removed"; ticked repos the goal lacks, marked "added"; and Muxxy's
+  // reason for a repo, shown under it. Left out, the picker draws as it always has.
+  removed?: string[];
+  added?: string[];
+  reasons?: Record<string, string>;
 }) {
-  const names = [...new Set([...(offered ?? []), ...value])];
+  const names = [...new Set([...(offered ?? []), ...value, ...(removed ?? [])])];
+  const mark = (name: string) =>
+    removed?.includes(name) ? <Badge size="xs" variant="light" color="red" ml={6}>removed</Badge> : added?.includes(name) && value.includes(name) ? <Badge size="xs" variant="light" color="teal" ml={6}>added</Badge> : null;
+  const why = (name: string) => (value.includes(name) ? reasons?.[name] : undefined);
   // Reading the repos can take a few seconds the first time: the field says so, where it will be.
   if (offered === null && names.length === 0) {
     return (
@@ -57,12 +68,14 @@ export function RepoPick({
     return (
       <Checkbox.Group label={label} aria-label={label ?? "Repos"} description={description} withAsterisk={required} value={value} onChange={onChange}>
         <Stack gap="xs" mt={label ? "xs" : 0}>
-          {names.map((name) => <Checkbox key={name} value={name} label={name} disabled={disabled} styles={{ label: mono }} />)}
+          {names.map((name) => <Checkbox key={name} value={name} label={<>{name}{mark(name)}</>} description={why(name)} disabled={disabled} styles={{ label: mono }} />)}
         </Stack>
       </Checkbox.Group>
     );
   }
+  const noted = names.filter((name) => mark(name) || why(name));
   return (
+    <Stack gap={6}>
     <MultiSelect
       label={label}
       aria-label={label ?? "Repos"}
@@ -81,5 +94,9 @@ export function RepoPick({
       limit={50}
       styles={{ pill: mono, option: mono }}
     />
+    {noted.map((name) => (
+      <Text key={name} size="xs" c="dimmed"><span style={mono}>{name}</span>{mark(name)}{why(name) ? ` ${why(name)}` : ""}</Text>
+    ))}
+    </Stack>
   );
 }
