@@ -155,8 +155,8 @@ REL=$(release_dir "$(git -C "$MH" rev-parse HEAD)")
 # the one image of it this checkout names (deploy/vm/gateway.ref, which only an operator's merge changes), by
 # version and digest: the image the gateway's CI built for that release, never a newer one.
 GW_REL=$(tr -d '[:space:]' <"$MH/deploy/vm/gateway.ref")
-if ! [[ "$GW_REL" =~ ^ghcr\.io/davecthomas/ai-api-unified-http:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]]; then
-  log "deploy/vm/gateway.ref must name the gateway's image by version and digest, as ghcr.io/davecthomas/ai-api-unified-http:2.3.0@sha256:<64 hex characters>, and holds '$GW_REL'. The gateway's publish run prints the line to use. Fix the file and deploy again."
+if ! gateway_image "$GW_REL" || ! [[ "$GW_REL" =~ :[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]]; then
+  log "deploy/vm/gateway.ref must name the gateway's image by version and digest, as $GATEWAY_IMAGE_REPO:2.3.0@sha256:<64 hex characters>, and holds '$GW_REL'. The gateway's publish run prints the line to use. Fix the file and deploy again."
   # A failing command, not exit: that is what rolls an update back.
   false
 fi

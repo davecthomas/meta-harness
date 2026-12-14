@@ -10,9 +10,12 @@
 #                                       lines for $GITHUB_OUTPUT.
 set -euo pipefail
 
-REPO=ghcr.io/davecthomas/ai-api-unified-http
-REGISTRY_NAME=davecthomas/ai-api-unified-http
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# The image's name comes from the pin itself, repo:version@digest, so it is written in one place.
+PIN=$(tr -d '[:space:]' <"$ROOT/deploy/vm/gateway.ref")
+REPO=${PIN%%:*}
+REGISTRY=${REPO%%/*}
+REGISTRY_NAME=${REPO#*/}
 # Redis, so run grants and cost rollups start as they do on the VM. Pinned by digest, on a port of its own.
 REDIS=redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
 REDIS_PORT=6390
@@ -85,9 +88,9 @@ EOF
 
 newest() {
   local token tags version digest pinned
-  token=$(curl -fsS --retry 3 --retry-all-errors "https://ghcr.io/token?scope=repository:$REGISTRY_NAME:pull" |
+  token=$(curl -fsS --retry 3 --retry-all-errors "https://$REGISTRY/token?scope=repository:$REGISTRY_NAME:pull" |
     python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])')
-  tags=$(curl -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $token" "https://ghcr.io/v2/$REGISTRY_NAME/tags/list")
+  tags=$(curl -fsS --retry 3 --retry-all-errors -H "Authorization: Bearer $token" "https://$REGISTRY/v2/$REGISTRY_NAME/tags/list")
   # Only release versions: a release image is published once and never replaced.
   version=$(python3 -c '
 import json, re, sys
@@ -96,9 +99,10 @@ print(max(versions, key=lambda v: tuple(map(int, v.split(".")))))
 ' "$tags")
   digest=$(curl -fsSI --retry 3 --retry-all-errors -H "Authorization: Bearer $token" \
     -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
-    "https://ghcr.io/v2/$REGISTRY_NAME/manifests/$version" | tr -d '\r' | sed -n 's/^docker-content-digest: //Ip')
+    "https://$REGISTRY/v2/$REGISTRY_NAME/manifests/$version" | tr -d '\r' | sed -n 's/^docker-content-digest: //Ip')
   [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "the registry gave no digest for $version" >&2; return 1; }
-  pinned=$(sed -n 's/^.*:\([0-9][0-9.]*\)@sha256:.*$/\1/p' "$ROOT/deploy/vm/gateway.ref")
+  pinned=${PIN#*:}
+  pinned=${pinned%%@*}
   echo "version=$version"
   echo "ref=$REPO:$version@$digest"
   echo "pinned=$pinned"

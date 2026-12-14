@@ -562,13 +562,16 @@ def test_the_boot_script_does_not_run_the_version_file_as_root():
 def test_the_vm_runs_the_gateway_image_this_repo_names_by_version_and_digest():
     """The gateway starts with the provider keys, and nothing here checks its code: it runs the image an
     operator-merged file names, by digest, so a release republished under its tag could not change what runs."""
-    pattern = r"ghcr\.io/davecthomas/ai-api-unified-http:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}"
+    services = (ROOT / "deploy" / "vm" / "services.sh").read_text()
+    repo = re.search(r"^GATEWAY_IMAGE_REPO=(\S+)$", services, re.M).group(1)
     ref = (ROOT / "deploy" / "vm" / "gateway.ref").read_text().strip()
-    assert re.fullmatch(pattern, ref)
+    assert re.fullmatch(re.escape(repo) + r":[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}", ref)
     boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
     assert "GW_REL=$(tr -d '[:space:]' <\"$MH/deploy/vm/gateway.ref\")" in boot
-    assert f'[[ "$GW_REL" =~ ^{pattern}$ ]]' in boot
-    assert "ai-api-unified-http.git" not in boot, "the VM builds nothing of the gateway"
+    assert 'if ! gateway_image "$GW_REL" || ! [[ "$GW_REL" =~ :[0-9]+\\.[0-9]+\\.[0-9]+@sha256:[0-9a-f]{64}$ ]]' in boot
+    assert repo not in boot, "the image's name is services.sh's"
+    smoke = (ROOT / "deploy" / "gateway_image.sh").read_text()
+    assert repo not in smoke, "the smoke check reads the image's name from gateway.ref"
 
 
 def test_the_gateway_runs_in_its_image_as_mh_svc_with_no_capabilities():
@@ -609,17 +612,25 @@ def test_the_smoke_check_starts_the_image_as_the_unit_does():
         assert f"      - {path}\n" in workflow, f"a change to {path} runs the smoke check"
 
 
-def test_the_smoke_check_covers_the_gateway_routes_muxxy_names():
-    """A route Muxxy calls that a new gateway image dropped fails the image's check, not production."""
+def test_the_smoke_check_covers_every_gateway_route_muxxy_names():
+    """A route Muxxy calls that a new gateway image dropped fails the image's check, not production. The routes are
+    read from every module that calls the gateway, so a new call there fails this test until the check covers it."""
     from meta_harness import ai
 
+    named: set[str] = set()
+    for path in (ROOT / "src" / "meta_harness").rglob("*.py"):
+        text = path.read_text()
+        if "GATEWAY_URL()" not in text:
+            continue
+        for line in text.splitlines():
+            if not re.search(r"@(app|router)\.", line):
+                named |= {re.sub(r"\{[^}]*\}", "{}", p) for p in re.findall(r'f?"(/v1/[^"\s]+)"', line)}
+    assert ai.STRUCTURED in named and "/v1/run-grants" in named, "the scan reads the modules that call the gateway"
     smoke = (ROOT / "deploy" / "gateway_image.sh").read_text()
-    routes = smoke[smoke.index("ROUTES=(") : smoke.index(")\nSMOKE=")]
-    model_client = (ROOT / "images" / "harness-pi" / "extension" / "model-client.ts").read_text()
-    named = {ai.STRUCTURED, ai.HEARD, "/v1/embeddings", f"{ai.SPOKEN}/capabilities"}
-    named |= set(re.findall(r"/v1/conversations/turn", model_client))
-    for route in named:
-        assert f"  {route}\n" in routes or f"  '{route}'\n" in routes, route
+    block = smoke[smoke.index("ROUTES=(") : smoke.index(")\nSMOKE=")]
+    checked = {re.sub(r"\{[^}]*\}", "{}", r.strip().strip("'")) for r in block.splitlines()[1:] if r.strip()}
+    # Talk's WebSocket is not in the gateway's OpenAPI document; its capabilities route stands for it.
+    assert named - {ai.SPOKEN} <= checked, named - {ai.SPOKEN} - checked
 
 
 def _secret_functions(tmp_path, gcloud: str) -> str:
