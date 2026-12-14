@@ -44,7 +44,7 @@ function Trail({ goal }: { goal: Goal }) {
   return (
     <Breadcrumbs mb="sm" style={{ flexWrap: "wrap", minWidth: 0 }} data-testid="change-trail">
       <Anchor component={Link} to="/goals" size="sm">Goals</Anchor>
-      <Anchor component={Link} to={`/goals/${goal.id}`} size="sm" style={{ overflowWrap: "anywhere", minWidth: 0 }}>{goalTitle(goal)}</Anchor>
+      <Anchor component={Link} to={`/goals/${goal.id}`} size="sm" style={{ overflowWrap: "anywhere", wordBreak: "break-word", minWidth: 0, maxWidth: "100%", whiteSpace: "normal" }}>{goalTitle(goal)}</Anchor>
       <Text size="sm">Change</Text>
     </Breadcrumbs>
   );
