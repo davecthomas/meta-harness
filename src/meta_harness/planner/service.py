@@ -10,6 +10,7 @@
     POST       /v1/goals/{id}/sweep           take in the goal's labeled issues now
     POST       /v1/goals/{id}/issues/run-anyway, /split   answer an issue the sweep held (sizing_api.py)
     GET        /v1/goals/{id}/change          what saving a change to the goal would do, from the page's values (goal_edits.py)
+    POST       /v1/goals/{id}/change          save a whole change and plan the goal once (goal_save.py)
     GET        /v1/goals/{id}/spec            the specification the goal was created with (specs.py)
     GET, POST  /v1/goals/{id}/unstick         take each stuck task's recommended step, or say what it would do (unstick_api.py)
     POST       /v1/goals/{id}/issues/fix-draft, /fix-accept  draft and write what an issue lacks (fix_issue.py)
@@ -92,6 +93,7 @@ from meta_harness.planner import (
     goal_changes,
     goal_changes_apply,
     goal_edits,
+    goal_save,
     goal_cleanup,
     base_fix,
     follow_ups,
@@ -3249,6 +3251,25 @@ def create_app(
     specs.register(app, operator, load)
     cancel_issues.register(app, operator, load, tracker, tasks)
     goal_edits.register(app, operator, goal_repos)
+    goal_save.register(
+        app,
+        operator,
+        goal_save.Hooks(
+            patch_model=GoalPatch,
+            goal_repos=goal_repos,
+            mode_allowed=mode_allowed,
+            parallel_reason=parallel_reason,
+            load=load,
+            change_with=change_with,
+            add=add,
+            check_refs=checked_refs,
+            locks=locks,
+            served=served,
+            apply_change=apply_change,
+            events=events,
+            tasks=tasks,
+        ),
+    )
     close_removed.register(app, operator, load, tracker)
     goal_cleanup.register(app, operator)
     spec_files.register(app, operator, readable)
