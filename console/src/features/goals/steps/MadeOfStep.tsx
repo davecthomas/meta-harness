@@ -1,10 +1,11 @@
 // Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { Button, Checkbox, Group, Stack, Text } from "@mantine/core";
+import { Button, Checkbox, Group, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconListCheck } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 import type { IssueSource, Tracker } from "../../../api";
 import { GoalTrackerFields } from "../../trackers/GoalTrackerFields";
+import { speaking } from "../../speech/SpeakButton";
 import { LabelField } from "../LabelField";
 import { SpecField } from "../SpecField";
 import { specName } from "../SpecDraft";
@@ -13,6 +14,9 @@ import { StepPanel } from "./StepPanel";
 import { LockedValue } from "./locked";
 import { offers } from "./sources";
 import type { GoalForm } from "./useGoalForm";
+
+// The most a described change may hold, as the planner takes it (planner/goal_changes.py MAX_TEXT).
+const MAX_TEXT = 4000;
 
 // The fields step 3 shows for a start: the ones a person can lock. The fields it shows depend on the source.
 export function madeOfFields(form: GoalForm, asksEpic: boolean): string[] {
@@ -48,15 +52,18 @@ export function MadeOfStep(props: {
   specStarts: "issue" | "repo";
   // The description with what belongs to it, drawn by the page.
   describing: ReactNode;
+  // Whether the step asks "What should change": the Change goal page, for every source but a label watch.
+  asksChange?: boolean;
 }) {
   const { form, locked } = props;
   const { source, watching, label, refs, spec, statement, title, chosen, tracker, trackerSettings, asked, untracked, labeled, createEpic, planOnly } = form;
-  const all = madeOfFields(form, props.asksEpic).every((f) => locked.has(f));
+  const asksChange = Boolean(props.asksChange) && !watching;
+  const all = !asksChange && madeOfFields(form, props.asksEpic).every((f) => locked.has(f));
   // The tracker's switches, which a locked tracker shows as they were saved.
   const switches = asked.filter((s) => !s.required && s.name !== "parent");
   const question = watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which spec?" : "What should it do?";
   return (
-    <StepPanel n={3} question={question} answer={form.madeAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} onEdit={props.onEdit}>
+    <StepPanel n={3} question={question} answer={form.madeAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} hint={asksChange ? "Open it to add issues or describe a change." : undefined} onEdit={props.onEdit}>
       {locked.has("title") && <LockedValue lead="Title.">{title}</LockedValue>}
       {watching && (
         <Stack gap="md" data-testid="watch-label">
@@ -123,6 +130,20 @@ export function MadeOfStep(props: {
           />
         ))}
       {source === "describe" && (locked.has("description") ? <LockedValue lead="Description.">{statement}</LockedValue> : props.describing)}
+      {asksChange && (
+        <Textarea
+          label="What should change"
+          description="Muxxy plans again with this as its note."
+          placeholder="Say what the goal should do differently"
+          maxLength={MAX_TEXT}
+          autosize
+          minRows={4}
+          value={form.text}
+          onChange={(e) => form.setText(e.currentTarget.value)}
+          {...speaking(form.text, form.setText)}
+          data-testid="what-should-change"
+        />
+      )}
       {props.asksEpic &&
         (locked.has("createEpic") ? (
           <LockedValue lead="Epic.">{createEpic ? "Creates an epic for this goal" : "Creates no epic"}</LockedValue>

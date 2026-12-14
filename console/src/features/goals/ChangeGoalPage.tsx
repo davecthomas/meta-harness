@@ -233,6 +233,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
           asksEpic={asksEpic}
           specStarts="repo"
           describing={describing}
+          asksChange
         />
         <RunsStep
           form={form}

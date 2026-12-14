@@ -17,6 +17,8 @@ export function StepPanel(props: {
   locked?: boolean;
   // Whether this step's values differ from the saved ones: says "Changed" beside the question.
   changed?: boolean;
+  // A line under the answer while the step is folded.
+  hint?: string;
   children?: ReactNode;
 }) {
   const closed = props.done && !props.open;
@@ -39,6 +41,7 @@ export function StepPanel(props: {
               {props.changed && <Badge size="sm" variant="light" color="orange" data-testid={`changed-${props.n}`}>Changed</Badge>}
             </Group>
             {!props.open && props.done && <Text size="sm" c="dimmed" data-testid={`answer-${props.n}`}>{props.answer}</Text>}
+            {!props.open && props.done && props.hint && <Text size="sm" c="dimmed" data-testid={`hint-${props.n}`}>{props.hint}</Text>}
           </Stack>
         </Group>
         {props.locked ? (

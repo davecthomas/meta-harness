@@ -19,6 +19,8 @@ export interface Values {
   trackerSettings: Record<string, string>;
   label: string;
   refs: string[];
+  // What should change, as a note for the planner. Only the Change goal page asks for it.
+  text: string;
   title: string;
   titleOwn: boolean;
   statement: string;
@@ -43,6 +45,7 @@ const EMPTY: Values = {
   trackerSettings: {},
   label: "",
   refs: [],
+  text: "",
   title: "",
   titleOwn: false,
   statement: "",
@@ -79,6 +82,7 @@ export function valuesOf(goal: Goal): Values {
     trackerSettings: { ...(goal.tracker_settings ?? {}) },
     label: goal.label ?? "",
     refs: [],
+    text: "",
     title: goal.title ?? "",
     titleOwn: Boolean(goal.title),
     statement: goal.statement,
@@ -109,6 +113,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const [trackerSettings, setTrackerSettings] = useState<Record<string, string>>(start.trackerSettings);
   const [label, setLabel] = useState(start.label);
   const [refs, setRefs] = useState<string[]>(start.refs);
+  const [text, setText] = useState(start.text);
   const [title, setTitle] = useState(start.title);
   // Whether the operator wrote the title: one they wrote is never written over.
   const [titleOwn, setTitleOwn] = useState(start.titleOwn);
@@ -163,6 +168,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     setTrackerSettings(v.trackerSettings);
     setLabel(v.label);
     setRefs(v.refs);
+    setText(v.text);
     setTitle(v.title);
     setTitleOwn(v.titleOwn);
     setStatement(v.statement);
@@ -199,7 +205,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
 
   return {
     source, setSource, chosen, setChosen, tracker, setTracker, trackerSettings, setTrackerSettings, label, setLabel,
-    refs, setRefs, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn,
+    refs, setRefs, text, setText, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn,
     spec, setSpec, createEpic, setCreateEpic, planOnly, setPlanOnly, autonomy, setAutonomy, budget, setBudget,
     overage, setOverage, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
     startNames, setStartNames, labeled, setLabeled,

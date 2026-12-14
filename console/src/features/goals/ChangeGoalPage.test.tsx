@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-c6a75019b11a:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -167,4 +167,60 @@ test("an empty pick shows the no_repo_found sentence", async () => {
   expect(await within(step).findByTestId("pick-none")).toBeTruthy();
   expect(within(step).getByTestId("pick-none").textContent).toContain("Muxxy found no repo for this goal among the repos you can push to.");
   expect((within(step).getByRole("checkbox", { name: /o\/a/ }) as HTMLInputElement).checked).toBe(true);
+});
+
+const SOURCES: [string, Record<string, unknown>][] = [
+  ["issues", GOAL],
+  ["spec", { ...GOAL, source: undefined, label: undefined, spec: { name: "plan.md" } }],
+  ["describe", { ...GOAL, source: ["prompt"], label: undefined }],
+];
+
+test.each(SOURCES)("step 3 asks what should change for %s, with its help and a 4000 character limit", async (_name, goal) => {
+  stub(goal);
+  show("/goals/g-1/change?step=3");
+  const field = (await screen.findByLabelText("What should change")) as HTMLTextAreaElement;
+  expect(field.maxLength).toBe(4000);
+  expect(screen.getByText("Muxxy plans again with this as its note.")).toBeTruthy();
+  fireEvent.change(field, { target: { value: "Also cover the CSV export." } });
+  await waitFor(() => expect(screen.getByTestId("changed-3")).toBeTruthy());
+});
+
+test("a label watch has no What should change field", async () => {
+  stub({ ...GOAL, watch: { label: "export" } });
+  show("/goals/g-1/change?step=3");
+  await screen.findByTestId("watch-label");
+  expect(screen.queryByLabelText("What should change")).toBeNull();
+});
+
+test("a folded step 3 tells how to add issues or describe a change", async () => {
+  stub();
+  show();
+  expect((await screen.findByTestId("hint-3")).textContent).toBe("Open it to add issues or describe a change.");
+});
+
+test("picked issues are held as the change and mark step 3 Changed", async () => {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/trackers/issues/list")) {
+      return respond({ issues: [{ ref: "github:o/a#7", number: 7, title: "Slow export", labels: [], status: "open", repo: "o/a", updated_at: "2026-01-01", held_by: null }], age_seconds: 0, error: "" });
+    }
+    if (url === "/v1/needs") return respond({ needs: [], waiting: [], informs: [] });
+    if (url === "/v1/goals/g-1") return respond(GOAL);
+    if (url === "/v1/repos" || url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/a" }] });
+    if (url === "/v1/trackers") return respond(TRACKERS);
+    if (url === "/v1/limits") return respond({ max_parallel: 4, max_sandboxes: 8 });
+    if (url.startsWith("/v1/labels")) return respond({ repos: ["o/a"], labels: [] });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  show("/goals/g-1/change?step=3");
+  const step = await screen.findByTestId("step-3");
+  expect(screen.queryByTestId("changed-3")).toBeNull();
+  await waitFor(() => expect((within(step).getByRole("button", { name: "Pick issues" }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(within(step).getByRole("button", { name: "Pick issues" }));
+  const field = await screen.findByRole("combobox", { name: "Find issues by key, link or text" });
+  act(() => field.focus());
+  fireEvent.change(field, { target: { value: "slow" } });
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select every issue on this page" }));
+  fireEvent.click(screen.getByRole("button", { name: "Use these issues" }));
+  await waitFor(() => expect(screen.getByTestId("changed-3")).toBeTruthy());
+  expect(within(step).getByText("1 picked by hand.")).toBeTruthy();
 });
