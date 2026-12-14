@@ -1,0 +1,97 @@
+# The HTTP Gateway's image. The VM runs the image deploy/vm/gateway.ref names, by version and digest, and only an
+# operator's merge changes it (deploy/README.md, "The HTTP Gateway's image").
+#
+# - A pull request that changes the image, its unit or its launcher starts the image as the VM does and checks it
+#   (deploy/gateway_image.sh smoke).
+# - Once a day, and by hand, a newer release that passes the same check is offered: a branch that names it, and an
+#   issue with a link that opens its pull request. The pull request's checks run once a person opens it. A workflow
+#   cannot open one here, and one it opened would run no checks.
+
+name: gateway image
+
+on:
+  pull_request:
+    paths:
+      - deploy/vm/gateway.ref
+      - deploy/vm/gateway_serve.py
+      - deploy/vm/units/mh-gateway@.service
+      - deploy/gateway_image.sh
+      - .github/workflows/gateway-image.yml
+  schedule:
+    - cron: "17 14 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pinned:
+    name: the pinned gateway image starts and serves Muxxy's routes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: deploy/gateway_image.sh smoke "$(tr -d '[:space:]' <deploy/vm/gateway.ref)"
+
+  newer:
+    name: offer a newer gateway image
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      # The branch that names the newer image, and the issue that offers it.
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Find the newest release
+        id: newest
+        run: |
+          set -o pipefail
+          deploy/gateway_image.sh newest | tee -a "$GITHUB_OUTPUT"
+      - name: Check it as the VM would run it
+        if: steps.newest.outputs.newer == 'true'
+        env:
+          REF: ${{ steps.newest.outputs.ref }}
+        run: deploy/gateway_image.sh smoke "$REF"
+      - name: Offer it
+        if: steps.newest.outputs.newer == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ steps.newest.outputs.ref }}
+          VERSION: ${{ steps.newest.outputs.version }}
+          PINNED: ${{ steps.newest.outputs.pinned }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          branch="chore/gateway-image-$VERSION"
+          title="A newer HTTP Gateway image: $VERSION"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch is already offered"
+            exit 0
+          fi
+          printf '%s\n' "$REF" >deploy/vm/gateway.ref
+          git switch -c "$branch"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "chore: run the HTTP Gateway image $VERSION" deploy/vm/gateway.ref
+          git push -q origin "$branch"
+          pr_title=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "chore: run the HTTP Gateway image $VERSION")
+          open="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?quick_pull=1&title=$pr_title"
+          changes="https://github.com/davecthomas/ai-api-unified-http/compare/v$PINNED...v$VERSION"
+          major=""
+          if [ "${VERSION%%.*}" != "${PINNED%%.*}" ]; then
+            major=$'\n'"This is a new major version. Read what changed before you merge."
+          fi
+          gh issue create --title "$title" --body-file - <<EOF
+          The gateway's CI published a newer image: \`$REF\`. Muxxy runs $PINNED.
+
+          It starts with Muxxy's launcher, answers on both ports and serves every gateway route Muxxy calls: $RUN
+          $major
+          To take it:
+          1. Read what changed: $changes
+          2. Open the pull request: $open
+          3. Merge it once its checks pass. The merge deploys the new gateway.
+          EOF

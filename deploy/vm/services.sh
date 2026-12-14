@@ -23,11 +23,15 @@ RETIRE_WAIT=${RETIRE_WAIT:-60}
 
 # The HTTP Gateway runs from a release of its own too, in one of two slots (deploy/vm/units/mh-gateway@.service).
 # An update starts the slot that is not serving, on the same port, then stops the other, which finishes its
-# calls (deploy/vm/gateway_serve.py). Each slot's file names the release it runs.
+# calls (deploy/vm/gateway_serve.py). Each slot's file names the release it runs: the gateway's image, by version
+# and digest (deploy/vm/gateway.ref). A release from before images is a directory the VM built from a clone; a
+# rollback may still start one.
 GATEWAY_RELEASES=${GATEWAY_RELEASES:-/opt/ai-api-unified-http-releases}
+GATEWAY_IMAGE_REPO=ghcr.io/davecthomas/ai-api-unified-http
 GATEWAY_SLOTS=${GATEWAY_SLOTS:-/etc/meta-harness}
 GATEWAY_PORT=8080
-# The launcher's name in a gateway release (deploy/vm/gateway_serve.py, copied there by swap_gateway).
+# The launcher's name in a gateway release from before images (deploy/vm/gateway_serve.py, copied there by
+# swap_gateway). A slot that runs an image reads it from gateway-<slot>-serve.py beside the slot's file.
 LAUNCHER=.mh-gateway-serve.py
 # How long a swap waits for a slot to finish the calls of an earlier swap: its unit's TimeoutStopSec.
 GATEWAY_STOP_WAIT=${GATEWAY_STOP_WAIT:-660}
@@ -198,22 +202,31 @@ install_dependencies() {
   prepare_gateway_release
 }
 
-# gateway_release_dir COMMIT: where the gateway's release of COMMIT is.
-gateway_release_dir() { echo "$GATEWAY_RELEASES/$1"; }
+# gateway_image RELEASE: true when RELEASE is the gateway's image; a release from before images is a directory.
+gateway_image() { [[ "$1" == "$GATEWAY_IMAGE_REPO":* ]]; }
 
-# prepare_gateway_release: makes GW_REL, the gateway release of the commit GW has checked out, once, as
-# prepare_release does for the meta-harness.
-prepare_gateway_release() (
-  umask 022
-  if ready "$GW_REL"; then
-    exit 0
+# gateway_ready RELEASE: true when RELEASE can start now: its image is on this machine, or its directory is ready.
+gateway_ready() {
+  if gateway_image "$1"; then
+    docker image inspect "$1" >/dev/null 2>&1
+  else
+    ready "$1"
   fi
-  remove_gateway_release "$GW_REL" || exit 1
-  install -d -o mh -g mh "$GATEWAY_RELEASES" || exit 1
-  sudo -u mh -H git -C "$GW" worktree add -q --detach --force "$GW_REL" "$(git -C "$GW" rev-parse HEAD)" || exit 1
-  sudo -u mh -H bash -c "cd $GW_REL && /usr/local/bin/poetry config virtualenvs.in-project true && /usr/local/bin/poetry install --only main -q" || exit 1
-  sudo -u mh -H touch "$GW_REL/$READY"
-)
+}
+
+# prepare_gateway_release: pulls GW_REL, the gateway's image, once. It is pulled by its digest, so the VM runs the
+# image the gateway's CI built and nothing is built here. A pull that fails is tried again, three times in all:
+# the registry has brief outages.
+prepare_gateway_release() {
+  local try
+  gateway_ready "$GW_REL" && return 0
+  for try in 1 2 3; do
+    docker pull -q "$GW_REL" >/dev/null && return 0
+    log "pulling the gateway image $GW_REL failed (try $try of 3)"
+    [ "$try" -lt 3 ] && sleep $((try * 10))
+  done
+  return 1
+}
 
 # remove_gateway_release DIR: takes DIR out of the gateway clone's worktrees and off the disk.
 remove_gateway_release() {
@@ -247,15 +260,28 @@ serving_gateway_release() {
   fi
 }
 
+# gateway_pids UNIT: the processes that may hold the gateway's socket: every process in the slot's container when
+# the slot runs an image, else the unit's own process.
+gateway_pids() {
+  local slot=${1#mh-gateway@}
+  if [ "$1" != mh-gateway ] && gateway_image "$(gateway_slot_release "$slot")"; then
+    docker top "mh-gateway-$slot" -eo pid 2>/dev/null | tail -n +2 || true
+  else
+    systemctl show -p MainPID --value "$1"
+  fi
+}
+
 # gateway_listens UNIT: waits up to HEALTH_TRIES seconds for the unit's process to listen on the gateway's port.
 gateway_listens() {
-  local pid
+  local pid listening
   for _ in $(seq 1 "$HEALTH_TRIES"); do
-    pid=$(systemctl show -p MainPID --value "$1")
     # Read whole, not piped to grep -q: under pipefail, a grep that stops at its match fails the pipe.
-    if [ "${pid:-0}" != 0 ] && [[ "$(ss -Hltnp "sport = :$GATEWAY_PORT")" == *"pid=$pid,"* ]]; then
-      return 0
-    fi
+    listening=$(ss -Hltnp "sport = :$GATEWAY_PORT")
+    for pid in $(gateway_pids "$1"); do
+      if [ "$pid" != 0 ] && [[ "$listening" == *"pid=$pid,"* ]]; then
+        return 0
+      fi
+    done
     sleep 1
   done
   log "$1 did not listen on port $GATEWAY_PORT"
@@ -302,9 +328,18 @@ swap_gateway() {
     active | activating | reloading) systemctl stop --no-block "mh-gateway@$new" ;;
   esac
   stopped "mh-gateway@$new" || return 1
-  echo "GATEWAY_RELEASE=$release" >"$GATEWAY_SLOTS/gateway-$new.env" || return 1
-  # In the release, so the slot never reads the meta-harness release it started beside, which a rollback can move.
-  install -o mh -g mh -m 644 "$REL/deploy/vm/gateway_serve.py" "$release/$LAUNCHER" || return 1
+  # The launcher is the slot's own copy, so the slot never reads the meta-harness release it started beside, which
+  # a rollback can move.
+  if gateway_image "$release"; then
+    # An image's files are its own: the launcher goes beside the slot's file. The container runs as mh-svc, by
+    # number, since the image has no such user.
+    printf 'GATEWAY_RELEASE=%s\nGATEWAY_USER=%s:%s\n' "$release" "$(id -u mh-svc)" "$(id -g mh-svc)" \
+      >"$GATEWAY_SLOTS/gateway-$new.env" || return 1
+    install -m 644 "$REL/deploy/vm/gateway_serve.py" "$GATEWAY_SLOTS/gateway-$new-serve.py" || return 1
+  else
+    echo "GATEWAY_RELEASE=$release" >"$GATEWAY_SLOTS/gateway-$new.env" || return 1
+    install -o mh -g mh -m 644 "$REL/deploy/vm/gateway_serve.py" "$release/$LAUNCHER" || return 1
+  fi
   if systemctl is-active -q mh-gateway; then
     log "the gateway moves to slots: the old one stops first"
     systemctl disable -q mh-gateway || true
@@ -331,9 +366,10 @@ gateway_changed() {
   [ "$(serving_gateway_release)" != "$GW_REL" ] || changed deploy/vm/units/mh-gateway@.service deploy/vm/gateway_serve.py
 }
 
-# prune_gateway_releases: removes every gateway release neither slot names.
+# prune_gateway_releases: removes every gateway release neither slot names: directories from before images, and
+# images.
 prune_gateway_releases() {
-  local keep dir
+  local keep dir ref id
   keep=" $(gateway_slot_release 1) $(gateway_slot_release 2) "
   for dir in "$GATEWAY_RELEASES"/*; do
     [ -d "$dir" ] || continue
@@ -341,6 +377,13 @@ prune_gateway_releases() {
     log "removing the gateway release $dir"
     remove_gateway_release "$dir"
   done
+  # A slot names its image by version and digest; the image list gives each by its digest.
+  while read -r ref id; do
+    [[ "$ref" == "$GATEWAY_IMAGE_REPO"@sha256:* ]] || continue
+    case "$keep" in *"@${ref#*@} "*) continue ;; esac
+    log "removing the gateway image $ref"
+    docker image rm "$id" >/dev/null || return 1
+  done < <(docker image ls --digests --format '{{.Repository}}@{{.Digest}} {{.ID}}' "$GATEWAY_IMAGE_REPO")
 }
 
 # install_units [DIR]: the systemd units of the release at DIR (default REL).
@@ -560,7 +603,7 @@ rollback_gateway() {
     systemctl enable -q "mh-gateway@$GATEWAY_OLD_SLOT" || true
     return 0
   fi
-  if ! ready "$GATEWAY_REPLACED"; then
+  if ! gateway_ready "$GATEWAY_REPLACED"; then
     log "the gateway release $GATEWAY_REPLACED is gone, so the gateway stays on the new one"
     return 1
   fi

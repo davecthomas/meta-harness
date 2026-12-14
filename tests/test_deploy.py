@@ -559,19 +559,67 @@ def test_the_boot_script_does_not_run_the_version_file_as_root():
     assert 'echo "MH_VERSION=$(' not in boot, "what the file prints is checked before it is written to the environment"
 
 
-def test_the_vm_runs_the_gateway_at_a_commit_this_repo_names_never_at_a_branch():
-    """The gateway starts with the provider keys, and nothing here checks its code: it runs at the commit an
-    operator-merged file names."""
-    import re
-
+def test_the_vm_runs_the_gateway_image_this_repo_names_by_version_and_digest():
+    """The gateway starts with the provider keys, and nothing here checks its code: it runs the image an
+    operator-merged file names, by digest, so a release republished under its tag could not change what runs."""
+    pattern = r"ghcr\.io/davecthomas/ai-api-unified-http:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}"
     ref = (ROOT / "deploy" / "vm" / "gateway.ref").read_text().strip()
-    assert re.fullmatch(r"[0-9a-f]{40}", ref)
+    assert re.fullmatch(pattern, ref)
     boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
-    assert "GW_REF=$(tr -d '[:space:]' <\"$MH/deploy/vm/gateway.ref\")" in boot
-    assert '[[ "$GW_REF" =~ ^[0-9a-f]{40}$ ]]' in boot
-    assert 'checkout "$GW" https://github.com/davecthomas/ai-api-unified-http.git "$GW_REF"' in boot
-    fetched = [line for line in boot.splitlines() if line.startswith("checkout ") and "ai-api-unified-http" in line]
-    assert fetched == ['checkout "$GW" https://github.com/davecthomas/ai-api-unified-http.git "$GW_REF"']
+    assert "GW_REL=$(tr -d '[:space:]' <\"$MH/deploy/vm/gateway.ref\")" in boot
+    assert f'[[ "$GW_REL" =~ ^{pattern}$ ]]' in boot
+    assert "ai-api-unified-http.git" not in boot, "the VM builds nothing of the gateway"
+
+
+def test_the_gateway_runs_in_its_image_as_mh_svc_with_no_capabilities():
+    """Root runs only the docker client; mh-svc stays outside the docker group (VL-14400)."""
+    unit = (UNITS / "mh-gateway@.service").read_text()
+    assert "\nUser=" not in unit
+    run = re.search(r"^ExecStart=(.*?[^\\])$", unit, re.M | re.S).group(1)
+    for flag in (
+        "--init",
+        "--network host",
+        "--user ${GATEWAY_USER}",
+        "--cap-drop ALL",
+        "--security-opt no-new-privileges",
+        "--env-file /etc/meta-harness/env",
+        "--volume /etc/meta-harness/gateway-%i-serve.py:/opt/mh-gateway-serve.py:ro",
+        "--entrypoint /venv/bin/python ${GATEWAY_RELEASE} -P /opt/mh-gateway-serve.py",
+    ):
+        assert flag in run, flag
+    services = (ROOT / "deploy" / "vm" / "services.sh").read_text()
+    assert '"$GATEWAY_SLOTS/gateway-$new-serve.py"' in services
+    assert "GATEWAY_USER=%s:%s" in services
+
+
+def test_the_smoke_check_starts_the_image_as_the_unit_does():
+    """What CI checks is what the VM runs: the same flags, the same launcher and entry point."""
+    smoke = (ROOT / "deploy" / "gateway_image.sh").read_text()
+    for flag in (
+        "--init",
+        "--network host",
+        "--cap-drop ALL",
+        "--security-opt no-new-privileges",
+        ':/opt/mh-gateway-serve.py:ro"',
+        '--entrypoint /venv/bin/python "$ref" -P /opt/mh-gateway-serve.py 8080',
+    ):
+        assert flag in smoke, flag
+    workflow = (ROOT / ".github" / "workflows" / "gateway-image.yml").read_text()
+    for path in ("deploy/vm/gateway.ref", "deploy/vm/gateway_serve.py", "deploy/vm/units/mh-gateway@.service"):
+        assert f"      - {path}\n" in workflow, f"a change to {path} runs the smoke check"
+
+
+def test_the_smoke_check_covers_the_gateway_routes_muxxy_names():
+    """A route Muxxy calls that a new gateway image dropped fails the image's check, not production."""
+    from meta_harness import ai
+
+    smoke = (ROOT / "deploy" / "gateway_image.sh").read_text()
+    routes = smoke[smoke.index("ROUTES=(") : smoke.index(")\nSMOKE=")]
+    model_client = (ROOT / "images" / "harness-pi" / "extension" / "model-client.ts").read_text()
+    named = {ai.STRUCTURED, ai.HEARD, "/v1/embeddings", f"{ai.SPOKEN}/capabilities"}
+    named |= set(re.findall(r"/v1/conversations/turn", model_client))
+    for route in named:
+        assert f"  {route}\n" in routes or f"  '{route}'\n" in routes, route
 
 
 def _secret_functions(tmp_path, gcloud: str) -> str:
@@ -887,7 +935,8 @@ def test_the_vm_and_ci_keep_a_runs_sandbox_off_this_machines_own_services():
 def test_only_the_units_that_run_containers_run_as_the_docker_user():
     """VL-14400: access to Docker is control of the VM. The services that answer requests run as mh-svc, which
     boot.sh keeps out of the docker group; Temporal, which listens on 127.0.0.1 alone, and the migration job
-    stay as they were."""
+    stay as they were. The gateway's unit runs only the docker client, as root, and the gateway in its container
+    runs as mh-svc."""
     users = {}
     for unit in sorted(UNITS.glob("*.service")):
         named = [line.split("=", 1)[1] for line in unit.read_text().splitlines() if line.startswith("User=")]
@@ -896,9 +945,13 @@ def test_only_the_units_that_run_containers_run_as_the_docker_user():
         "mh-worker", "mh-images", "mh-egress", "mh-temporal", "mh-migrate",
     }  # fmt: skip
     assert {name for name, user in users.items() if user == "mh-svc"} == {
-        "mh-gateway@", "mh-planner", "mh-tasks", "mh-events", "mh-scheduler",
+        "mh-planner", "mh-tasks", "mh-events", "mh-scheduler",
     }  # fmt: skip
     assert users["mh-postgres"] == "root" and len(users) == 11
+    assert users["mh-gateway@"] == "root"
+    assert "--user ${GATEWAY_USER}" in (UNITS / "mh-gateway@.service").read_text()
+    services = (ROOT / "deploy/vm/services.sh").read_text()
+    assert '"$(id -u mh-svc)" "$(id -g mh-svc)"' in services, "the container's user is mh-svc"
     boot = (ROOT / "deploy/vm/boot.sh").read_text()
     assert "usermod -aG mh mh-svc" in boot and "usermod -aG docker mh\n" in boot
     assert "docker mh-svc" not in boot.replace("gpasswd -d mh-svc docker", ""), "nothing adds mh-svc to docker"
@@ -1400,11 +1453,12 @@ def test_stop_egress_removes_every_proxy_so_a_stopped_local_stack_stays_stopped(
 def test_the_gateway_restart_waits_for_running_calls_and_systemd_waits_longer():
     """uvicorn waits 600 seconds for running model calls; systemd must not kill it before that."""
     unit = (UNITS / "mh-gateway@.service").read_text()
-    assert "8080 600 --own 808%i'" in unit
+    assert "/opt/mh-gateway-serve.py 8080 600 --own 808%i\n" in unit
     assert "TimeoutStopSec=660" in unit
-    graceful = int(re.search(r"gateway-serve.py\" 8080 (\d+)", unit).group(1))
+    graceful = int(re.search(r"gateway-serve.py 8080 (\d+)", unit).group(1))
+    docker_stop = int(re.search(r"^ExecStop=/usr/bin/docker stop --time (\d+) mh-gateway-%i$", unit, re.M).group(1))
     stop = int(re.search(r"^TimeoutStopSec=(\d+)$", unit, re.M).group(1))
-    assert stop > graceful, "systemd waits longer than uvicorn does"
+    assert graceful < docker_stop < stop, "docker waits longer than uvicorn does, and systemd longer than docker"
 
 
 PINNED_DOCKERFILES = (
