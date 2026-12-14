@@ -203,3 +203,27 @@ def test_a_patch_the_planner_refuses_reaches_no_store(patched, body):
     client, sent, _ = patched
     assert client.patch("/v1/goals/g-1", json=body, headers=OPERATOR).status_code == 422
     assert sent == []
+
+
+def test_a_patch_with_adversarial_review_saves_it_apart_from_the_store(patched, monkeypatch):
+    client, sent, _ = patched
+    saved: list[tuple[str, bool]] = []
+    monkeypatch.setattr(planner_service.plan_review, "set_enabled", lambda goal_id, on: saved.append((goal_id, on)))
+
+    both = client.patch("/v1/goals/g-1", json={"adversarial_review": True, "priority": 2}, headers=OPERATOR)
+    alone = client.patch("/v1/goals/g-1", json={"adversarial_review": False}, headers=OPERATOR)
+
+    assert both.status_code == alone.status_code == 200
+    assert saved == [("g-1", True), ("g-1", False)]
+    assert sent == [{"priority": 2}]
+
+
+def test_a_patch_without_adversarial_review_does_not_save_it(patched, monkeypatch):
+    client, _, _ = patched
+    saved: list[tuple[str, bool]] = []
+    monkeypatch.setattr(planner_service.plan_review, "set_enabled", lambda goal_id, on: saved.append((goal_id, on)))
+
+    assert client.patch("/v1/goals/g-1", json={"priority": 1}, headers=OPERATOR).status_code == 200
+    assert client.patch("/v1/goals/g-1", json={"adversarial_review": None}, headers=OPERATOR).status_code == 200
+
+    assert saved == []

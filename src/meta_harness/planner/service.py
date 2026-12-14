@@ -343,6 +343,8 @@ class GoalPatch(BaseModel):
     # Whether the files its runs create from now on take a provenance header. Sent as null:
     # config/provenance.json decides again.
     provenance: bool | None = None
+    # Whether a second model reviews the goal's plans (plan_review.py). Sent as null: left as it is.
+    adversarial_review: bool | None = None
 
 
 def system_max_parallel() -> int | None:
@@ -2878,6 +2880,8 @@ def create_app(
         once: the goal's standing is worked out again, and its tasks held for the budget look again. Answers the
         goal as its own read serves it."""
         fields = {k: v for k, v in body.model_dump().items() if v is not None}
+        # Saved by plan_review, not store.update, so it leaves the fields `change` takes.
+        review = fields.pop("adversarial_review", None)
         for clearable in ("label", "max_usd", "max_parallel", "provenance"):
             if clearable in body.model_fields_set:
                 fields[clearable] = getattr(body, clearable)
@@ -2889,7 +2893,13 @@ def create_app(
         store.check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))
         if "repos" in fields:
             fields["repos"] = await goal_repos(fields["repos"], who)
-        goal = await asyncio.to_thread(lambda: change(goal_id, who, **fields))
+        if fields:
+            goal = await asyncio.to_thread(lambda: change(goal_id, who, **fields))
+        else:
+            # Only the review was sent: the goal is read first, so a goal that is not there or not theirs is refused.
+            goal = await asyncio.to_thread(load, goal_id)
+        if review is not None:
+            await asyncio.to_thread(plan_review.set_enabled, goal_id, review)
         if "repos" in fields:
             await repos_changed(goal, who)
         if {"max_usd", "budget_mode", "budget_overage_percent"} & set(fields):
