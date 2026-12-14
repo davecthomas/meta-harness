@@ -42,7 +42,7 @@ export function ChangeGoalPage() {
 
 function Trail({ goal }: { goal: Goal }) {
   return (
-    <Breadcrumbs mb="sm" style={{ flexWrap: "wrap", minWidth: 0 }} data-testid="change-trail">
+    <Breadcrumbs mb="sm" style={{ flexWrap: "wrap", minWidth: 0, maxWidth: "100%" }} styles={{ breadcrumb: { whiteSpace: "normal", minWidth: 0, maxWidth: "100%", overflowWrap: "anywhere" } }} data-testid="change-trail">
       <Anchor component={Link} to="/goals" size="sm">Goals</Anchor>
       <Anchor component={Link} to={`/goals/${goal.id}`} size="sm" style={{ overflowWrap: "anywhere", wordBreak: "break-word", minWidth: 0, maxWidth: "100%", whiteSpace: "normal" }}>{goalTitle(goal)}</Anchor>
       <Text size="sm">Change</Text>
