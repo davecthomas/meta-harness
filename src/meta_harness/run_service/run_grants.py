@@ -46,9 +46,12 @@ async def issue(
     workflow_id: str,
     tags: dict[str, str],
     profile_id: str | None = None,
+    caller_id: str | None = None,
 ) -> dict[str, Any]:
     """POST /v1/run-grants. Asking again for a live run returns a new key for the same grant. profile_id: the
-    model profile of the user whose keys pay for the run; None for the deployment's own keys."""
+    model profile of the user whose keys pay for the run; None for the deployment's own keys. caller_id: the
+    user the run is for (user_keys.user_id), whom the gateway's cost records name; None for the deployment's own
+    work. The repo goes in tags, as `project`."""
     body = {
         "run_id": run_id,
         "engine": engine,
@@ -61,6 +64,8 @@ async def issue(
     }
     if profile_id:
         body["profile_id"] = profile_id
+    if caller_id:
+        body["caller_id"] = caller_id
     try:
         async with _client() as gateway:
             return await gateway.post("/v1/run-grants", json=body)
