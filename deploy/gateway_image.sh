@@ -48,7 +48,8 @@ health() {
 smoke() {
   local ref=$1 work
   work=$(mktemp -d)
-  trap 'docker rm -f "$SMOKE" "$SMOKE-redis" >/dev/null 2>&1; rm -rf "$work"' EXIT
+  # Expanded now: the trap runs at exit, once the function's own variables are gone.
+  trap "docker rm -f $SMOKE $SMOKE-redis >/dev/null 2>&1; rm -rf '$work'" EXIT
   # The container's user writes the cost log here, as mh-svc does on the VM.
   chmod 777 "$work"
   cp "$ROOT/deploy/vm/gateway_serve.py" "$work/serve.py"
