@@ -571,7 +571,7 @@ def create_app(
                 return store.untitled(conn)
 
         for goal in await asyncio.to_thread(untitled):
-            with work.current().paid_by(owners.owner_of(goal)).run():
+            with work.current().paid_by(owners.owner_of(goal)).about(work.goal_repo(goal)).run():
                 await title_one(goal)
 
     async def issues_to_plan(goal: dict) -> list:
@@ -796,7 +796,7 @@ def create_app(
         sweep, and the goal's page keeps the one before it."""
         for goal in only if only is not None else await listed(updates.goals, "updates"):
             try:
-                with work.current().paid_by(owners.owner_of(goal)).run():
+                with work.current().paid_by(owners.owner_of(goal)).about(work.goal_repo(goal)).run():
                     await updates.write(goal, tasks, events, update_writer)
             except asyncio.CancelledError:
                 raise

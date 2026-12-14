@@ -1199,9 +1199,12 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
             spend_limit_usd=request.spend_limit_usd,
             ttl_seconds=int(profile["max_minutes"]) * 60 + GRANT_GRACE_SECONDS,
             workflow_id=workflow_id,
-            tags={"profile": request.candidate.profile_name, **({"project": request.repo} if request.repo else {})},
+            tags={
+                "profile": request.candidate.profile_name,
+                **({user_keys.PROJECT_TAG: request.repo} if request.repo else {}),
+            },
             profile_id=payer,
-            caller_id=user_keys.user_id(owner) if owner else None,
+            caller_id=user_keys.caller_id(owner),
         )
     except run_grants.RunGrantError as err:
         # A refusal is the request's fault and retrying repeats it. No answer, or a 503, may pass.

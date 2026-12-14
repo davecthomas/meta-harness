@@ -59,7 +59,7 @@ class Work:
     named: bool = True
     payer_named: bool = True
     # The repo the work is about, which its model calls name to the gateway for its cost and log records (with the
-    # payer as the user: user_keys.attribute). Empty: none, or several.
+    # payer as the user: user_keys.stamp). Empty: none, or several.
     repo: str = ""
 
     @classmethod
@@ -87,12 +87,7 @@ class Work:
     @classmethod
     def for_goal(cls, goal: dict[str, Any]) -> Work:
         """A service's own work for one goal."""
-        repos = [str(r) for r in goal.get("repos") or [] if r]
-        return cls(
-            payer=owners.owner_of(goal) or None,
-            acts_as=str(goal.get("acts_as") or ""),
-            repo=repos[0] if len(repos) == 1 else "",
-        )
+        return cls(payer=owners.owner_of(goal) or None, acts_as=str(goal.get("acts_as") or ""), repo=goal_repo(goal))
 
     @classmethod
     def for_task(cls, task_id: str | None, goal_id: str | None = None) -> Work:
@@ -152,6 +147,12 @@ class Work:
         finally:
             for carrier, token in reversed(tokens):
                 carrier.reset(token)
+
+
+def goal_repo(goal: dict[str, Any]) -> str:
+    """The repo a goal's own work is about: its only repo, or empty when it has several or none."""
+    repos = {str(r) for r in goal.get("repos") or [] if r}
+    return repos.pop() if len(repos) == 1 else ""
 
 
 def current() -> Work:

@@ -534,7 +534,7 @@ class Supervisor:
         try:
             # The task's goal's owner's keys pay for the model that reads its failure.
             owner = await asyncio.to_thread(owners.owner_of_goal, task.get("goal_id"))
-            with work.current().paid_by(owner or None).run():
+            with work.current().paid_by(owner or None).about(task.get("repo")).run():
                 kind, why, model, cost = await self.diagnoser(reason)
         except user_keys.NoKeys as err:
             # The goal's owner has no model key: theirs to add, at every level (rules.PERMISSIONS).

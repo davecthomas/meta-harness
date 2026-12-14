@@ -100,3 +100,14 @@ def test_a_run_grant_names_the_runs_user_and_its_repo(monkeypatch):
 
     assert sent[0]["caller_id"] == "u-ana" and sent[0]["tags"]["project"] == "acme/web"
     assert "caller_id" not in sent[1], "the deployment's own run names no user"
+
+
+def test_a_goals_repo_is_its_only_repo_and_one_rule_decides_it():
+    """Work.for_goal and the planner's loops that keep their own reader read the same rule."""
+    assert work.goal_repo({"repos": ["acme/web"]}) == "acme/web"
+    assert work.goal_repo({"repos": ["acme/web", "acme/web"]}) == "acme/web"
+    assert work.goal_repo({"repos": ["acme/web", "acme/api"]}) == ""
+    assert work.goal_repo({}) == ""
+    assert work.Work.for_goal({"created_by": ANA, "repos": ["acme/web"]}).repo == work.goal_repo(
+        {"repos": ["acme/web"]}
+    )

@@ -93,6 +93,8 @@ PROFILE_HEADER = "X-Model-Profile"
 # gateway's cost summary groups and filters by both. A run's calls take them from its grant (run_grants.issue).
 CALLER_HEADER = "X-Caller-Id"
 PROJECT_HEADER = "X-Project-Id"
+# The run grant's tag the gateway reads as a run's project, as PROJECT_HEADER is for a call Muxxy makes itself.
+PROJECT_TAG = "project"
 # A model call names its job here (config/ai_models.py's JOBS), so the payer's profile for that job is used:
 # the one holding the job's other models, which the gateway tries when the first cannot be used. The header
 # never leaves this process.
@@ -191,10 +193,10 @@ def stamp(request: httpx.Request) -> None:
     gateway, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
     if not gateway or not key or not str(request.url).startswith(gateway):
         return
-    attribute(request)
-    if _resolve is None or PROFILE_HEADER in request.headers:
-        return
     if request.url.path not in PROFILE_PATHS or request.headers.get("Authorization") != f"Bearer {key}":
+        return
+    _attribute(request)
+    if _resolve is None or PROFILE_HEADER in request.headers:
         return
     if not named() and enabled():
         raise NoPayer(
@@ -208,22 +210,18 @@ def stamp(request: httpx.Request) -> None:
         request.headers[PROFILE_HEADER] = found
 
 
-def attributed() -> tuple[str | None, str]:
-    """Who and what a model call made now is for: the user's id (user_id), or None for the deployment's own work,
-    and the repo, or empty when the work is about none or several."""
-    who = payer()
-    return (user_id(who) if who else None), _repo.get()
+def caller_id(user: str | None) -> str | None:
+    """The id the gateway's cost records name a user by: user_id, never an address. None for the deployment."""
+    return user_id(user) if user else None
 
 
-def attribute(request: httpx.Request) -> None:
-    """Names, on a model call to the gateway, the user and the repo the work in effect is for, so the gateway's
-    cost record can be split by each. Only on a call for one person's work, a call their keys would pay for
-    (PROFILE_PATHS): an embeddings call reads many goals at once, such as the similar-goals check, and the
-    deployment pays for it. Never on a run's own call under its grant: the grant names both. A header the caller
+def _attribute(request: httpx.Request) -> None:
+    """Names, on a model call under Muxxy's key (stamp decides which), the user and the repo the work in effect is
+    for, so the gateway's cost record can be split by each. Only a call for one person's work, a call their keys
+    would pay for (PROFILE_PATHS): an embeddings call reads many goals at once, such as the similar-goals check,
+    and the deployment pays for it. A run's own calls never pass here: its grant names both. A header the caller
     set stays."""
-    if not request.headers.get("Authorization", "").startswith("Bearer ") or request.url.path not in PROFILE_PATHS:
-        return
-    caller, repo = attributed()
+    caller, repo = caller_id(payer()), _repo.get()
     if caller and CALLER_HEADER not in request.headers:
         request.headers[CALLER_HEADER] = caller
     if repo and PROJECT_HEADER not in request.headers:

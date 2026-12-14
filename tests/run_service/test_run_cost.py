@@ -66,6 +66,8 @@ class Gateway:
         self.deletes = 0
         # A status the gateway refuses each grant request with, and makes no grant.
         self.refuse: int | None = None
+        # Each grant request's body, in order.
+        self.asked: list[dict] = []
 
     def spend(self, run_id: str, usd: str) -> None:
         self.grants[run_id]["spent_usd"] = str(Decimal(self.grants[run_id]["spent_usd"]) + Decimal(usd))
@@ -77,6 +79,7 @@ class Gateway:
             return httpx.Response(self.refuse, json={"detail": "the grant request is refused"})
         if request.method == "POST":
             body = json.loads(request.content)
+            self.asked.append(body)
             grant = self.grants.setdefault(
                 body["run_id"], {"run_id": body["run_id"], "spent_usd": "0", "spend_limit_usd": body["spend_limit_usd"]}
             )
@@ -734,3 +737,23 @@ async def test_a_review_run_whose_cleanup_fails_ends_the_task_and_counts_its_who
         "run_cleanup_failed",
         {"run": 2, "usd": "$9.00"},
     )
+
+
+@pytest.mark.db
+async def test_a_run_grant_names_the_goals_owner_by_id_and_the_tasks_repo(gateway, store, monkeypatch):
+    """The gateway's cost records name a run's calls by its grant: the user it is for and the repo."""
+    from meta_harness import user_keys
+
+    async def who_pays(task_id: str) -> dict:
+        return {"owner": "ana@example.com", "profile_id": "u-ana"}
+
+    monkeypatch.setattr(activities, "_who_pays", who_pays)
+    request = HarnessRequest(
+        run_id=_run_id(), prompt="p", candidate=CANDIDATE, spend_limit_usd="5.00", repo="acme/web", task_id="t-1"
+    )
+    await activities._issue_grant("[test]", request, "run-task-test")
+
+    asked = gateway.asked[-1]
+    assert asked["caller_id"] == user_keys.caller_id("ana@example.com")
+    assert asked["tags"][user_keys.PROJECT_TAG] == "acme/web"
+    assert asked["profile_id"] == "u-ana"
