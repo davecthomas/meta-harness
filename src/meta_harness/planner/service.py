@@ -3262,6 +3262,7 @@ def create_app(
             load=load,
             change_with=change_with,
             add=add,
+            check_refs=checked_refs,
             locks=locks,
             served=served,
             apply_change=apply_change,

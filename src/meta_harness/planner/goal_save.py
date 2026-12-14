@@ -44,6 +44,7 @@ class Hooks:
     load: Callable[[str], dict]
     change_with: Callable[..., tuple[dict, dict]]
     add: Callable[[dict, str, list[str], list[str]], list[str]]
+    check_refs: Callable[..., Any]
     locks: dict[str, asyncio.Lock]
     served: Callable[[str], Awaitable[dict]]
     apply_change: Callable[[str, str, str], Awaitable[list[str]]]
@@ -162,6 +163,10 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
             what = await asyncio.to_thread(decide)
             if reasons := refusals(what, body.running):
                 raise inbound.Refused(reasons)
+            if body.refs:
+                hooks.check_refs(
+                    list(body.refs), change.repos, goal.get("tracker") or "github", goal.get("tracker_settings")
+                )
             same = not (what["removed"] or what["added"]) and label == (goal.get("label") or "")
             label_changed = label != (goal.get("label") or "")
 

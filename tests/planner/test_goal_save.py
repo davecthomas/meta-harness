@@ -184,3 +184,18 @@ def test_the_note_lists_each_part():
         "Issues added: acme/web-app#12, acme/web-app#14.",
     ]
     assert goal_save.note_of("", {"removed": [], "added": []}, None, False, []) == ""
+
+
+def test_a_bad_ref_saves_nothing(served):
+    client, tasks = served
+    goal = _feature(client, label="x")
+    before = len(_runs(tasks, goal["id"]))
+
+    refused = _post(
+        client, goal["id"], fields={"label": "auth-work"}, refs=["github:nobody/nothing#1"], text="Move it."
+    )
+
+    assert refused.status_code == 422
+    after = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert after["label"] == "x"
+    assert len(_runs(tasks, goal["id"])) == before
