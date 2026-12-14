@@ -103,7 +103,7 @@ def _kept(goal: dict) -> str:
     return f"The goal is {goal['status']}, so the save keeps the change. The next planning run includes it."
 
 
-def _plan(goal: dict, change: Change, same: bool) -> dict:
+def plan_of(goal: dict, change: Change, same: bool) -> dict:
     """What the save does to the plan, by goal_changes_apply: a planning goal, or one replannable, takes a run."""
     if same and not change.refs and not change.described:
         return {"plan": "none", "why": None}
@@ -153,7 +153,7 @@ def what_happens(conn: psycopg.Connection, goal: dict, change: Change, unreachab
         "added": sorted({name for name in change.repos if name.lower() in now - before}, key=str.lower),
         "running": _running(conn, goal["id"], removed),
         "not_started": _not_started(conn, goal["id"], removed),
-        **_plan(goal, change, same),
+        **plan_of(goal, change, same),
         "planning_usd": plan_api._planning_usd(),
         "refused": _refused(conn, goal, change, now, same, unreachable),
     }

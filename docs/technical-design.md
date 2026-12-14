@@ -1302,6 +1302,17 @@ first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
 `waits` or `kept`, with `why`), `planning_usd` and `refused`. It changes nothing and calls no model. A met or canceled
 goal answers 409. The save calls the same `what_happens`.
 
+`POST /v1/goals/{id}/change` saves a whole change and plans the goal once (`planner/goal_save.py`). The body is
+`fields` (the `GoalPatch` fields plus `repo_reasons`; a setting fixed at creation is refused with 422), `refs`, `text`
+(up to 4000 characters), `running` (`cancel` or `finish`) and `close_not_started`. Under the goal's sweep lock it
+works out the change with `what_happens` and refuses any reason in `refused`, or a removed repo with started tasks
+and no `running`. It then saves the fields, places issues held for their repo, looks at a changed budget
+(`budget_api.changed`), adds `refs` with no sweep, and reads the goal again. When that goal plans again, it saves one
+note (`goal_changes.add`) with `text` and a line for each repo, label and issue change, and starts one run. The answer
+is the goal, `said` and `done` (`tasks_canceled`, `pull_requests_closed`, `issues_closed`, `errors`). Here only `errors`
+has lines: what happens to the issues and tasks left in a removed repo comes in a later change. Sending the same
+change twice notes nothing twice. It records `goal_changed`, `issue_dropped`, `goal_change_asked` and no new event.
+
 **Watch columns.** Three nullable columns hold the label watch. `planner.goal.watch`
 is JSON, `{"repos", "since", "stopped_at"}`. `planner.goal.intake_at` is when the goal's open intake started.
 `planner.issue_link.repo_reason` is why the planner chose the issue's repo. `store.set_watch`, `store.set_intake`
