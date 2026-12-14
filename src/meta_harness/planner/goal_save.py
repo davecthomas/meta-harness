@@ -4,8 +4,8 @@
 
     POST /v1/goals/{id}/change   the fields, the issues to add and a described change, saved together
 
-The route follows docs/specs/change-goal-save.md, without its steps for the issues and tasks left in a removed
-repo. `goal_edits.what_happens` decides what the change does, so the page and the save never differ.
+The route follows docs/specs/change-goal-save.md. `goal_edits.what_happens` decides what the change does, so the
+page and the save never differ. The issues and tasks left in a removed repo are closed or canceled here too.
 """
 
 import asyncio
@@ -16,16 +16,19 @@ from typing import Any, Awaitable, Callable, Literal
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
-from meta_harness import db, errors, inbound
+from meta_harness import code_hosts, db, errors, inbound, outbound, shown, work
 from meta_harness.planner import (
     budget_api,
+    cancel_issues,
     goal_changes,
     goal_changes_apply,
     goal_edits,
     issue_repo,
     plan_review,
     store,
+    tracker_progress,
 )
+from meta_harness.run_service import provenance
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +53,8 @@ class Hooks:
     apply_change: Callable[[str, str, str], Awaitable[list[str]]]
     events: Any
     tasks: Any
+    tracker: Any
+    drop: Callable[[str, str, bool, str], dict]
 
 
 def request_models(patch_model: type[BaseModel]) -> type[BaseModel]:
@@ -140,6 +145,79 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
         log.warning("goal %s: %s: %s", goal_id, what, err, extra={"problem": "outside"})
         done["errors"].append(f"{what}: {err}")
 
+    async def close_pull_request(task: dict, goal: dict, who: str) -> str | None:
+        """Close the task's open pull request with the comment that says why. Returns the pull request's URL when
+        this call closed it: one already closed, or merged, is left as it is and not counted."""
+        url, repo = str(task.get("pr_url") or ""), str(task.get("repo") or "")
+        if not url or code_hosts.is_local(repo):
+            return None
+        said = f"Closed because {who} moved the goal {goal.get('title') or goal['id']} off {repo}."
+        body = await outbound.prepare(said, outbound.Context(outbound.GITHUB, outbound.COMMENT, outbound.FIXED))
+        pull_repo, number = code_hosts.pr_number(url)
+        signed = provenance.Provenance(provenance.COMMENT, task=task["id"])
+        did = await code_hosts.of(work.current()).close_pull_request(
+            pull_repo, number, body, tracker_progress.branch_of(task), provenance=signed
+        )
+        return url if "closed the pull request" in did else None
+
+    def link_of_task(goal_id: str, task_id: str) -> str | None:
+        with db.session(autocommit=True) as conn:
+            row = conn.execute(
+                "SELECT ref FROM planner.issue_link WHERE goal_id = %s AND task_id = %s AND NOT dropped",
+                (goal_id, task_id),
+            ).fetchone()
+        return row[0] if row else None
+
+    async def leave(goal_id: str, ref: str, force: bool, who: str, done: dict) -> None:
+        """Take an issue out of the goal through the drop function, which cancels its task."""
+        try:
+            dropped = await asyncio.to_thread(hooks.drop, goal_id, ref, force, who)
+        except errors.NotThere:
+            return  # already out of the goal: a change sent again
+        except Exception as err:  # noqa: BLE001 - the change is saved; the person can remove the issue by hand
+            outside(goal_id, f"Muxxy could not remove {ref} from the goal", err, done)
+            return
+        if dropped.get("task_canceled"):
+            done["tasks_canceled"].append(dropped["task_canceled"])
+
+    async def end_running(goal: dict, running: list[dict], who: str, done: dict) -> None:
+        """Cancel each started task in a removed repo and close its pull request."""
+        goal_id = goal["id"]
+        for found in running:
+            task_id = found["task_id"]
+            try:
+                task = await asyncio.to_thread(hooks.tasks.get, task_id)
+                ref = await asyncio.to_thread(link_of_task, goal_id, task_id)
+                if ref:
+                    await leave(goal_id, ref, True, who, done)
+                elif task["status"] in shown.NOT_OVER:
+                    await asyncio.to_thread(
+                        hooks.tasks.cancel, task_id, f"{who} moved goal {goal_id} off its repo", who
+                    )
+                    done["tasks_canceled"].append(task_id)
+                if closed := await close_pull_request({**task, **{"pr_url": found["pr_url"]}}, goal, who):
+                    done["pull_requests_closed"].append(closed)
+            except Exception as err:  # noqa: BLE001 - the change is saved; the person can end the task by hand
+                outside(goal_id, f"Muxxy could not end task {task_id}", err, done)
+
+    async def close_issues(goal: dict, not_started: list[dict], who: str, done: dict) -> None:
+        """Close, as not planned, the issues the goal created in a removed repo."""
+        from meta_harness.planner.sweep import goal_tracker
+
+        made = {issue["ref"]: issue["repo"] for issue in not_started if issue["created"]}
+        if not made:
+            return
+        try:
+            closed = await cancel_issues.close_created(
+                goal, goal_tracker(hooks.tracker, goal), who, [], only=set(made), moved_off=made
+            )
+        except Exception as err:  # noqa: BLE001 - nothing is saved yet, and the issues stay open
+            outside(goal["id"], "Muxxy could not close the issues", err, done)
+            return
+        done["issues_closed"] += closed["closed"]
+        for line in closed["errors"]:
+            outside(goal["id"], "Muxxy could not close an issue", ValueError(line), done)
+
     @app.post("/v1/goals/{goal_id}/change")
     async def save(goal_id: str, body: save_in, who: str = Depends(operator)) -> dict:  # type: ignore[valid-type]
         """Save the whole change under the goal's sweep lock, and plan the goal once when the change needs it.
@@ -170,6 +248,9 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
             same = not (what["removed"] or what["added"]) and label == (goal.get("label") or "")
             label_changed = label != (goal.get("label") or "")
 
+            if body.close_not_started:
+                await close_issues(goal, what["not_started"], who, done)
+
             saved, changed = goal, {}
             if fields:
                 saved, changed = await asyncio.to_thread(hooks.change_with, goal_id, who, **fields)
@@ -185,6 +266,10 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
                         "goal %s: could not look at its new budget: %s", goal_id, err, extra={"problem": "outside"}
                     )
                     done["errors"].append(f"Muxxy could not look at the new budget yet: {err}")
+            for issue in what["not_started"]:
+                await leave(goal_id, issue["ref"], False, who, done)
+            if body.running == "cancel":
+                await end_running(goal, what["running"], who, done)
             added: list[str] = []
             if body.refs:
                 current = await asyncio.to_thread(hooks.load, goal_id)

@@ -1306,11 +1306,18 @@ goal answers 409. The save calls the same `what_happens`.
 `fields` (the `GoalPatch` fields plus `repo_reasons`; a setting fixed at creation is refused with 422), `refs`, `text`
 (up to 4000 characters), `running` (`cancel` or `finish`) and `close_not_started`. Under the goal's sweep lock it
 works out the change with `what_happens` and refuses any reason in `refused`, or a removed repo with started tasks
-and no `running`. It then saves the fields, places issues held for their repo, looks at a changed budget
-(`budget_api.changed`), adds `refs` with no sweep, and reads the goal again. When that goal plans again, it saves one
-note (`goal_changes.add`) with `text` and a line for each repo, label and issue change, and starts one run. The answer
-is the goal, `said` and `done` (`tasks_canceled`, `pull_requests_closed`, `issues_closed`, `errors`). Here only `errors`
-has lines: what happens to the issues and tasks left in a removed repo comes in a later change. Sending the same
+and no `running`. With `close_not_started` it first closes the issues in `not_started` that the goal created, as not
+planned, through `cancel_issues.close_created` with a comment that says the person moved the goal off the repo. Those
+with no task are closed first because the save then drops their rows. It then saves the fields, places issues held for
+their repo, looks at a changed budget (`budget_api.changed`), and takes each `not_started` issue with a queued or
+blocked task out of the goal through the function `DELETE /v1/goals/{id}/issues/{ref}` also calls, which cancels the
+task. With `running: cancel` it does the same, with `force`, for each task in `running`, and closes each of its open
+pull requests with `close_pull_request`; the comment goes through `outbound.prepare`. With `finish` those tasks go
+on and their issues stay. It then adds `refs` with no sweep and reads the goal again. When that goal plans again, it
+saves one note (`goal_changes.add`) with `text` and a line for each repo, label and issue change, and starts one run.
+The answer is the goal, `said` and `done` (`tasks_canceled`, `pull_requests_closed`, `issues_closed`, `errors`). A
+refusal from the task service, the code host or the tracker adds a line to `errors` and a warning that names the goal;
+the saved fields stay saved. Work already ended is skipped and not counted again. Sending the same
 change twice notes nothing twice. It records `goal_changed`, `issue_dropped`, `goal_change_asked` and no new event.
 
 **Watch columns.** Three nullable columns hold the label watch. `planner.goal.watch`
