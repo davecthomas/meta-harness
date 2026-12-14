@@ -8,7 +8,7 @@ import pytest
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import code_hosts, db
-from meta_harness.code_hosts import CheckRun
+from meta_harness.code_hosts import CANCELED, FAILED, PASSED, STOPPED, CheckRun
 from meta_harness.run_service import activities, base_checks
 from meta_harness.run_service.shared import FailedCheck, LoopPromptRequest
 
@@ -46,9 +46,9 @@ def base(monkeypatch):
     asked: list[tuple] = []
     state = {"runs": [], "repairs": False}
     state["runs"] = [
-        CheckRun("lint", "completed", "failure", "lint failed", 7),
-        CheckRun("tests", "completed", "success", "", 7),
-        CheckRun("e2e", "completed", "failure", "e2e failed", 7),
+        CheckRun("lint", "completed", FAILED, "lint failed", 7),
+        CheckRun("tests", "completed", PASSED, "", 7),
+        CheckRun("e2e", "completed", FAILED, "e2e failed", 7),
     ]
 
     async def branch_head(repo, branch):
@@ -92,7 +92,7 @@ async def test_a_check_the_base_fails_too_gets_the_bases_log_and_the_rule_to_lea
 
 async def test_a_failure_only_the_pull_request_has_gets_the_prompt_it_got_before(base):
     _, state = base
-    state["runs"] = [CheckRun("lint", "completed", "success", "", 7), CheckRun("e2e", "completed", "failure", "", 7)]
+    state["runs"] = [CheckRun("lint", "completed", PASSED, "", 7), CheckRun("e2e", "completed", FAILED, "", 7)]
     request = _fix()
 
     assert await activities._failing_on_base(request) == {}
@@ -104,7 +104,7 @@ async def test_a_base_check_that_is_running_or_was_canceled_is_not_a_base_failur
     _, state = base
     state["runs"] = [
         CheckRun("lint", "in_progress", None, "", 7),
-        CheckRun("tests", "completed", "cancelled", "", 7),
+        CheckRun("tests", "completed", STOPPED, "", 7, stop=CANCELED),
     ]
 
     assert await activities._failing_on_base(_fix()) == {}

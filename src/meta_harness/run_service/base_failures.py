@@ -24,15 +24,15 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 
 from meta_harness import code_hosts
-from meta_harness.run_service.base_repair import HEALTHY_CONCLUSIONS
+from meta_harness.run_service.base_repair import healthy
 
 log = logging.getLogger("meta_harness.run_service")
 
 
 def failing(runs: Iterable[code_hosts.CheckRun]) -> set[str]:
     """The checks that ended without passing. A canceled one is no failure: a deploy that a later merge replaced
-    ends canceled."""
-    return {r.name for r in runs if r.status == "completed" and r.conclusion not in HEALTHY_CONCLUSIONS}
+    ends canceled (base_repair.healthy)."""
+    return {r.name for r in runs if r.status == "completed" and not healthy(r)}
 
 
 async def shared(
@@ -86,7 +86,7 @@ async def of_head(
             extra={"problem": "outside"},
         )
         return Whose(caused=names)
-    passed = {r.name for r in newest_runs if r.status == "completed" and r.conclusion in HEALTHY_CONCLUSIONS}
+    passed = {r.name for r in newest_runs if r.status == "completed" and healthy(r)}
     return Whose(
         caused=[name for name in names if name not in inherited],
         inherited=sorted(inherited),

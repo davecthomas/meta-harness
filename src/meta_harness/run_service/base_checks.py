@@ -253,10 +253,6 @@ async def _repair(request: BaseChecksRequest) -> None:
         )
 
 
-# A check run's conclusions that say nothing failed.
-HOST_PASSING = ("success", "neutral", "skipped")
-
-
 async def host_passed(repo: str, commit: str) -> bool:
     """Whether the code host's own checks all passed on that commit: at least one ran, none is still running
     or queued, and none failed. Its word is taken for a passing base only: a failing one is run in the
@@ -272,7 +268,7 @@ async def host_passed(repo: str, commit: str) -> bool:
             "base checks: %s's checks at %s could not be read: %s", repo, commit[:12], err, extra={"problem": "outside"}
         )
         return False
-    return all(run.status == "completed" and run.conclusion in HOST_PASSING for run in runs)
+    return all(run.status == "completed" and run.ended == code_hosts.PASSED for run in runs)
 
 
 def _keep_as_passed(request: BaseChecksRequest, commit: str, commands: list[str], held_as: str) -> None:

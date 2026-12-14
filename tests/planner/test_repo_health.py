@@ -9,6 +9,7 @@ from meta_harness import db, kept
 import meta_harness.planner.service  # noqa: F401 - loads the planner's modules in an order with no import cycle
 from meta_harness.planner import repo_health, repos
 from meta_harness import code_hosts
+import checks_said
 
 from .test_planner import OPERATOR, migrated  # noqa: F401
 from .test_planning import _feature
@@ -184,8 +185,8 @@ def test_a_skipped_deploy_is_no_failed_one(world, named, monkeypatch):  # noqa: 
     red, green = named
 
     async def check_details(repo, ref):
-        deploy = {"name": "deploy to Google Cloud", "seconds": 0, "status": "completed", "conclusion": "skipped"}
-        return [{"name": "tests", "seconds": 300, "status": "completed", "conclusion": "success"}, deploy]
+        deploy = {"name": "deploy to Google Cloud", "seconds": 0, **checks_said.of("completed", "skipped")}
+        return [{"name": "tests", "seconds": 300, **checks_said.of("completed", "success")}, deploy]
 
     async def head_commit(repo):
         return {"sha": "8eab9b4c0ffee", "title": "docs: a spec"}
@@ -203,12 +204,10 @@ def test_the_last_deploy_is_read_from_the_default_branchs_checks_whoever_merged(
     red, green = named
 
     async def check_details(repo, ref):
-        deploy = {"name": "deploy to Google Cloud", "seconds": 240, "status": "completed", "conclusion": "success",
+        deploy = {"name": "deploy to Google Cloud", "seconds": 240, **checks_said.of("completed", "success"),
                   "started_at": "2026-11-29T16:16:00Z", "completed_at": "2026-11-29T16:20:00Z", "url": "https://run/1"}  # fmt: skip
         return (
-            [{"name": "tests", "seconds": 300, "status": "completed", "conclusion": "success"}, deploy]
-            if repo == red
-            else []
+            [{"name": "tests", "seconds": 300, **checks_said.of("completed", "success")}, deploy] if repo == red else []
         )
 
     async def head_commit(repo):
@@ -237,12 +236,10 @@ def test_a_running_deploy_is_found_by_name_and_shown_running(world, named, monke
     red, green = named
 
     async def check_details(repo, ref):
-        deploy = {"name": "deploy to Google Cloud", "seconds": None, "status": "in_progress", "conclusion": None,
+        deploy = {"name": "deploy to Google Cloud", "seconds": None, **checks_said.of("in_progress", None),
                   "started_at": "2026-12-02T23:45:00Z", "completed_at": None, "url": "https://run/2"}  # fmt: skip
         return (
-            [{"name": "tests", "seconds": 300, "status": "completed", "conclusion": "success"}, deploy]
-            if repo == red
-            else []
+            [{"name": "tests", "seconds": 300, **checks_said.of("completed", "success")}, deploy] if repo == red else []
         )
 
     async def head_commit(repo):
@@ -435,9 +432,9 @@ def test_a_repos_checks_and_last_deploy_show_only_to_a_caller_whose_access_reach
         read.append(repo)
         if repo != green:
             return []
-        deploy = {"name": "deploy to Google Cloud", "seconds": 240, "status": "completed", "conclusion": "success",
+        deploy = {"name": "deploy to Google Cloud", "seconds": 240, **checks_said.of("completed", "success"),
                   "started_at": "2026-11-29T16:16:00Z", "completed_at": "2026-11-29T16:20:00Z", "url": "https://run/1"}  # fmt: skip
-        return [{"name": "tests", "seconds": 300, "status": "completed", "conclusion": "success"}, deploy]
+        return [{"name": "tests", "seconds": 300, **checks_said.of("completed", "success")}, deploy]
 
     async def head_commit(repo):
         return {"sha": "8eab9b4c0ffee", "title": "a change"}

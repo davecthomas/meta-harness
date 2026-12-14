@@ -11,7 +11,7 @@ import pytest
 from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
 from meta_harness import db, migrations
 from meta_harness.planner import store as goal_store
-from meta_harness.code_hosts import CheckRun, PullRequest
+from meta_harness.code_hosts import FAILED, PASSED, CheckRun, PullRequest
 from meta_harness.supervisor import standing
 from meta_harness.supervisor.loop import GRACE, Supervisor, spent_so_far
 from meta_harness.tasks.client import TaskApiError
@@ -361,7 +361,7 @@ def _auto_merge_goal() -> str:
 async def test_ready_tasks_of_an_auto_merge_goal_are_merged_fixed_or_waited_on_by_how_their_pull_request_stands(world):
     supervisor, tasks, events, _, host = world
     goal_id, url = _auto_merge_goal(), f"https://github.com/{REPO}/pull"
-    done = CheckRun("ci", "completed", "success", "")
+    done = CheckRun("ci", "completed", PASSED, "")
     clean = tasks.add("ready", pr_url=f"{url}/21", goal_id=goal_id)
     conflict = tasks.add("ready", pr_url=f"{url}/22", goal_id=goal_id)
     failing = tasks.add("ready", pr_url=f"{url}/23", goal_id=goal_id)
@@ -376,7 +376,7 @@ async def test_ready_tasks_of_an_auto_merge_goal_are_merged_fixed_or_waited_on_b
         24: {"mergeable": True, "mergeable_state": "blocked"},
         25: {"mergeable": True, "mergeable_state": "clean"},
     }
-    host.checks = {21: [done], 22: [done], 23: [CheckRun("ci", "completed", "failure", "")], 25: [done]}
+    host.checks = {21: [done], 22: [done], 23: [CheckRun("ci", "completed", FAILED, "")], 25: [done]}
     events.stored = [{"task_id": clean["id"], "event_type": "attempt_finished", "payload": {"spent_usd": "4.00"}}]
 
     result = await supervisor.pass_once()
@@ -408,7 +408,7 @@ async def test_a_pull_request_the_code_host_would_take_is_merged_once_per_commit
     task = tasks.add("ready", pr_url=f"{url}/31", goal_id=goal_id, drives=3)
     host.pulls = {31: "open"}
     host.raw = {31: {"mergeable": True, "mergeable_state": "clean"}}
-    host.checks = {31: [CheckRun("ci", "completed", "success", "")]}
+    host.checks = {31: [CheckRun("ci", "completed", PASSED, "")]}
 
     await supervisor.pass_once()
     assert [(t, a) for t, a, _, _ in tasks.driven] == [(task["id"], "merge")] and tasks.uncounted == [task["id"]]
@@ -443,7 +443,7 @@ async def test_a_merge_left_waiting_for_the_base_by_an_earlier_version_is_seen_t
     never = tasks.add("ready", pr_url=f"{url}/63", goal_id=by_hand, status_reason="review round 1 came back clean")
     host.pulls = {61: "open", 62: "open", 63: "open"}
     host.raw = {n: {"mergeable": True, "mergeable_state": "clean"} for n in host.pulls}
-    host.checks = {n: [CheckRun("ci", "completed", "success", "")] for n in host.pulls}
+    host.checks = {n: [CheckRun("ci", "completed", PASSED, "")] for n in host.pulls}
 
     await supervisor.pass_once()
 
@@ -463,7 +463,7 @@ async def test_a_mergeable_pull_request_no_model_reviewed_is_never_merged_by_the
     reviewed = tasks.add("ready", pr_url=f"{url}/52", goal_id=goal_id, status_reason="review round 1 came back clean")
     host.pulls = {51: "open", 52: "open"}
     host.raw = {n: {"mergeable": True, "mergeable_state": "clean"} for n in (51, 52)}
-    host.checks = {n: [CheckRun("ci", "completed", "success", "")] for n in (51, 52)}
+    host.checks = {n: [CheckRun("ci", "completed", PASSED, "")] for n in (51, 52)}
 
     for hours in (0, 2, 30):
         supervisor.forget_reads(unreviewed["id"])
@@ -738,7 +738,7 @@ async def test_required_checks_github_never_started_are_waited_out_in_an_outage_
     task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/903", goal_id=goal_id)
     host.pulls = {903: "open"}
     host.raw = {903: {"mergeable": True, "mergeable_state": "blocked", "base": {"ref": "main"}}}
-    host.checks = {903: [CheckRun("GitGuardian Security Checks", "completed", "success", "")]}
+    host.checks = {903: [CheckRun("GitGuardian Security Checks", "completed", PASSED, "")]}
     host.required = {"main": ["console", "control-plane", "e2e", "harness-pi", "image-checks"]}
     start = datetime.now(UTC)
 

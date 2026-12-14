@@ -2,6 +2,7 @@
 fails there (run_service/base_checks.py)."""
 
 import uuid
+from typing import Any
 
 import pytest
 from temporalio.testing import ActivityEnvironment
@@ -234,13 +235,13 @@ def _host(monkeypatch, runs: list[code_hosts.CheckRun], pending: int = 0) -> Non
     monkeypatch.setattr(code_hosts.GitHub, "pending_suites", staticmethod(pending_suites))
 
 
-def _check(conclusion: str | None, status: str = "completed") -> code_hosts.CheckRun:
-    return code_hosts.CheckRun(name="tests", status=status, conclusion=conclusion, summary="")
+def _check(ended: str | None, status: str = "completed", **more: Any) -> code_hosts.CheckRun:
+    return code_hosts.CheckRun(name="tests", status=status, ended=ended, summary="", **more)
 
 
 async def test_a_base_the_repos_own_checks_passed_is_kept_as_passing_and_the_sandbox_runs_nothing(base, monkeypatch):
     repo, ran, emitted, _ = base
-    _host(monkeypatch, [_check("success"), _check("skipped")])
+    _host(monkeypatch, [_check(code_hosts.PASSED), _check(code_hosts.PASSED, skipped=True)])
 
     known = await ActivityEnvironment().run(base_checks.known_base_checks, _asked(repo, "t-1"))
 
@@ -254,9 +255,9 @@ async def test_a_base_the_repos_own_checks_passed_is_kept_as_passing_and_the_san
 @pytest.mark.parametrize(
     "runs,pending",
     [
-        ([_check("success"), _check("failure")], 0),
-        ([_check("success"), _check(None, "in_progress")], 0),
-        ([_check("success")], 1),
+        ([_check(code_hosts.PASSED), _check(code_hosts.FAILED)], 0),
+        ([_check(code_hosts.PASSED), _check(None, "in_progress")], 0),
+        ([_check(code_hosts.PASSED)], 1),
         ([], 0),
     ],
     ids=["one failed", "one still running", "a workflow still queued", "none ran"],

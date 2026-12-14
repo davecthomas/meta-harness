@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from meta_harness import db, migrations, work
+from meta_harness import code_hosts, db, migrations, work
 from meta_harness.config import skills
 from meta_harness.planner import lessons, lessons_api
 from meta_harness.planner import store as planner_store
@@ -494,7 +494,7 @@ async def test_a_repaired_check_carries_the_end_of_its_failed_job_log(monkeypatc
     class Host:
         async def check_runs(self, repo: str, sha: str) -> list:
             assert (repo, sha) == ("o/r", "abc")
-            return [SimpleNamespace(name="lint", actions_run=42, conclusion="failure")]
+            return [SimpleNamespace(name="lint", actions_run=42, ended=code_hosts.FAILED)]
 
         async def failed_job_log(self, repo: str, run_id: int, check: str) -> str:
             assert (run_id, check) == (42, "lint")

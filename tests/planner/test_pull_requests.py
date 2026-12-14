@@ -1,5 +1,7 @@
 """The planner watching the pull requests of tasks that ended ready or review_unresolved, without Postgres."""
 
+from typing import Any
+
 import pytest
 
 from meta_harness.events.client import stable_event_id
@@ -7,8 +9,9 @@ from meta_harness.events.types import by_key
 from meta_harness.planner import progress, sweep
 from meta_harness.run_service import events as run_events
 from meta_harness import code_hosts
-from meta_harness.code_hosts import CheckRun, CodeHostError, PullRequest
+from meta_harness.code_hosts import FAILED, PASSED, STOPPED, TIME_LIMIT, CheckRun, CodeHostError, PullRequest
 from meta_harness.tasks.client import TaskApiError
+import checks_said
 
 GOAL = "g-prs"
 REPO = "davecthomas/meta-harness"
@@ -93,8 +96,8 @@ def _pull(number: int, state: str, head: str = "abc123", merge: str = "") -> Pul
     return PullRequest(REPO, number, f"https://github.com/{REPO}/pull/{number}", state, head, merge, base="main")
 
 
-def _run(name: str, status: str = "completed", conclusion: str | None = "success") -> CheckRun:
-    return CheckRun(name=name, status=status, conclusion=conclusion, summary="")
+def _run(name: str, status: str = "completed", ended: str | None = PASSED, **more: Any) -> CheckRun:
+    return CheckRun(name=name, status=status, ended=ended, summary="", **more)
 
 
 async def _watch(tasks, host, events=None):
@@ -294,7 +297,7 @@ async def test_a_canceled_task_of_no_goals_pull_request_merged_or_closed_later_i
 
 async def test_settled_checks_on_a_new_head_are_recorded_once_per_outcome():
     tasks = Tasks(_task("t-3", 13))
-    host = Host({13: _pull(13, "open", head="h2")}, {"h2": [_run("lint"), _run("tests", conclusion="failure")]})
+    host = Host({13: _pull(13, "open", head="h2")}, {"h2": [_run("lint"), _run("tests", ended=FAILED)]})
     events = Events()
     await _watch(tasks, host, events)
     await _watch(tasks, host, events)
@@ -314,8 +317,8 @@ async def test_settled_checks_on_a_new_head_are_recorded_once_per_outcome():
 
 async def test_a_failure_the_base_has_too_is_recorded_beside_the_pass_as_the_runs_wait_records_it():
     tasks = Tasks(_task("t-5", 15))
-    failing = [_run("lint"), _run("tests", conclusion="failure")]
-    host = Host({15: _pull(15, "open", head="h4")}, {"h4": failing, "base": [_run("tests", conclusion="failure")]})
+    failing = [_run("lint"), _run("tests", ended=FAILED)]
+    host = Host({15: _pull(15, "open", head="h4")}, {"h4": failing, "base": [_run("tests", ended=FAILED)]})
     events = Events()
     await _watch(tasks, host, events)
 
@@ -323,7 +326,7 @@ async def test_a_failure_the_base_has_too_is_recorded_beside_the_pass_as_the_run
     assert recorded["payload"] == {"head_sha": "h4", "state": "passed", "failed": [], "inherited": ["tests"]}
 
 
-@pytest.mark.parametrize("runs", [[], [_run("tests", status="in_progress", conclusion=None)]])
+@pytest.mark.parametrize("runs", [[], [_run("tests", status="in_progress", ended=None)]])
 async def test_pending_or_missing_checks_record_nothing_yet(runs):
     tasks = Tasks(_task("t-4", 14))
     _, events = await _watch(tasks, Host({14: _pull(14, "draft", head="h3")}, {"h3": runs}))
@@ -387,8 +390,8 @@ async def test_read_pull_request_reads_its_state_and_head(monkeypatch, pull, sta
 def test_checks_state_says_pending_until_every_check_completes():
     assert code_hosts.github.checks_state([]).state == "none"
     assert code_hosts.github.checks_state([_run("a"), _run("b", "queued", None)]).state == "pending"
-    assert code_hosts.github.checks_state([_run("a"), _run("b", conclusion="skipped")]).state == "passed"
-    failed = code_hosts.github.checks_state([_run("a", conclusion="failure"), _run("b", conclusion="timed_out")])
+    assert code_hosts.github.checks_state([_run("a"), _run("b", skipped=True)]).state == "passed"
+    failed = code_hosts.github.checks_state([_run("a", ended=FAILED), _run("b", ended=STOPPED, stop=TIME_LIMIT)])
     assert (failed.state, failed.failed) == ("failed", ["a", "b"])
 
 
@@ -532,7 +535,7 @@ async def test_a_check_the_default_branch_skipped_is_read_where_it_last_ran(monk
         return {"head": {"sha": sha}, "merged_at": merged_at}
 
     def check(name, conclusion, seconds):
-        return {"name": name, "status": "completed", "conclusion": conclusion, "seconds": seconds}
+        return {"name": name, **checks_said.of("completed", conclusion), "seconds": seconds}
 
     on = {
         "docs": [check("tests", "skipped", 0), check("sandbox", "skipped", 0)],

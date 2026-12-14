@@ -154,17 +154,57 @@ class ApprovalNeeded(errors.NotNow):
         self.branch, self.base = branch, base
 
 
+# How a check ended (CheckRun.ended): it finished and did not fail, one of its own steps failed, or it did not finish.
+PASSED, FAILED, STOPPED = "passed", "failed", "stopped"
+# Why a stopped check stopped (CheckRun.stop).
+# The host stopped it at its time limit.
+TIME_LIMIT = "time_limit"
+# A newer run took its place.
+REPLACED = "replaced"
+# It was canceled, by a person or for a reason the host does not give.
+CANCELED = "canceled"
+# The machine that ran it stopped answering, or was shut down.
+LOST_RUNNER = "lost_runner"
+# The host gave up on it before it finished.
+STALE = "stale"
+# It never started.
+NOT_STARTED = "not_started"
+# It waits for a person to act on the code host.
+NEEDS_ACTION = "needs_action"
+# The stops a check the code host reports canceled can have. The code host words all three the same way, so a wait
+# that treats a canceled check one way treats these alike.
+CANCELED_STOPS = (CANCELED, REPLACED, TIME_LIMIT)
+
+
 @dataclass
 class CheckRun:
     name: str
-    # queued, in_progress or completed; conclusion is set once completed.
+    # queued, in_progress or completed.
     status: str
-    conclusion: str | None
+    # How it ended once completed: PASSED, FAILED or STOPPED. None while it runs.
+    ended: str | None
     summary: str
     # The GitHub Actions workflow run behind the check, when it is one: what a re-run of its failed jobs names.
     actions_run: int | None = None
     # When it completed, as the code host says (ISO 8601); None while it runs or when the host does not say.
     completed_at: str | None = None
+    # Why a stopped check stopped: TIME_LIMIT, REPLACED, CANCELED, LOST_RUNNER, STALE, NOT_STARTED or NEEDS_ACTION.
+    # "" for a check that did not stop, and for one whose host gave a way of ending Muxxy does not know.
+    stop: str = ""
+    # The host's own words for the stop, such as "The job has exceeded the maximum execution time of 10m0s". "" when
+    # the host gave none.
+    reason: str = ""
+    # The time limit that stopped it, in seconds, when the host said it.
+    limit_seconds: int | None = None
+    # A passed check the host skipped, or that ended neutral: neither ran its work and succeeded. A skipped deploy
+    # deployed nothing.
+    skipped: bool = False
+    neutral: bool = False
+
+    @property
+    def succeeded(self) -> bool:
+        """Whether it ran and succeeded: passed, and neither skipped nor neutral. What says a deploy deployed."""
+        return self.ended == PASSED and not self.skipped and not self.neutral
 
 
 @dataclass

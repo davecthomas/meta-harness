@@ -201,13 +201,21 @@ def test_a_fix_that_worked_is_forgotten_so_a_later_failure_is_fixed_too(world, m
     assert len(_look(goal, tracker, events, tasks)[0]) == 1 and len(tracker.created) == 2
 
 
+# How a check ended, as the code host says it.
+ENDED = {
+    "passed": {"ended": code_hosts.PASSED},
+    "skipped": {"ended": code_hosts.PASSED, "skipped": True},
+    "failed": {"ended": code_hosts.FAILED},
+}
+
+
 @pytest.mark.parametrize(
     "ran, before, said",
     [
-        ("success", None, "The fix is confirmed. These checks pass on commit c2: tests."),
-        (None, "success", "The fix is not confirmed. On commit c2, these checks did not run and pass: tests."),
-        ("skipped", "success", "The fix is confirmed. These checks pass on commit c2: tests."),
-        ("skipped", "failure", "The fix is not confirmed."),
+        ("passed", None, "The fix is confirmed. These checks pass on commit c2: tests."),
+        (None, "passed", "The fix is not confirmed. On commit c2, these checks did not run and pass: tests."),
+        ("skipped", "passed", "The fix is confirmed. These checks pass on commit c2: tests."),
+        ("skipped", "failed", "The fix is not confirmed."),
         ("skipped", None, "The fix is not confirmed."),
     ],
     ids=["it passes", "it did not run again", "its pull request passed it", "its pull request did not", "it never ran"],
@@ -225,12 +233,12 @@ def test_the_fixs_issue_is_told_once_whether_its_check_passed(world, monkeypatch
         return ""
 
     async def check_runs(repo: str, sha: str) -> list[code_hosts.CheckRun]:
-        found = {"other": "success", **({"tests": ran} if ran else {})}
-        return [code_hosts.CheckRun(name=n, status="completed", conclusion=c, summary="") for n, c in found.items()]
+        found = {"other": "passed", **({"tests": ran} if ran else {})}
+        return [code_hosts.CheckRun(name=n, status="completed", summary="", **ENDED[c]) for n, c in found.items()]
 
     async def ran_before_merging(repo: str, names: set[str]) -> list[dict]:
         assert names <= {"tests"}, "only a check the commit skipped is looked for"
-        return [{"name": name, "conclusion": before} for name in names if before]
+        return [{"name": name, **ENDED[before]} for name in names if before]
 
     monkeypatch.setattr(tracker, "comment", comment, raising=False)
     monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))

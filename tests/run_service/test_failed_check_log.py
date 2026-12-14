@@ -70,16 +70,23 @@ async def test_each_failed_check_gets_its_log_and_one_that_cannot_be_read_keeps_
         return f"log of {check}"
 
     monkeypatch.setattr(code_hosts.GitHub, "failed_job_log", staticmethod(failed_job_log))
-    run = lambda name, conclusion, actions=5: code_hosts.CheckRun(name, "completed", conclusion, "summary", actions)  # noqa: E731
 
-    failed = await activities._failed_checks(
-        "o/r", [run("tests", "failure"), run("lint", "success"), run("e2e", "failure"), run("status", "failure", None)]
+    def run(name: str, ended: str, actions: int | None = 5, **more) -> code_hosts.CheckRun:
+        return code_hosts.CheckRun(name, "completed", ended, "summary", actions, **more)
+
+    failed, passed = code_hosts.FAILED, code_hosts.PASSED
+    # A job whose runner was lost did not finish: no step of its own failed, so it has no failed step's log.
+    lost = run("runner", code_hosts.STOPPED, stop=code_hosts.LOST_RUNNER)
+
+    found = await activities._failed_checks(
+        "o/r", [run("tests", failed), run("lint", passed), run("e2e", failed), run("status", failed, None), lost]
     )
 
-    assert [(f.name, f.summary, f.log) for f in failed] == [
+    assert [(f.name, f.summary, f.log) for f in found] == [
         ("tests", "summary", "log of tests"),
         ("e2e", "summary", ""),
         ("status", "summary", ""),
+        ("runner", "summary", ""),
     ]
 
 

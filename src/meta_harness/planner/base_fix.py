@@ -437,10 +437,14 @@ async def confirmed(row: dict, commit: str) -> str:
     merged pull request did: the default branch skips what passed there."""
     wanted = sorted({check["command"] for check in row["checks"] if check.get("host")})
     runs = await code_hosts.of().check_runs(row["repo"], commit)
-    passed = {run.name for run in runs if run.status == "completed" and run.conclusion == "success"}
-    skipped = {run.name for run in runs if run.conclusion == "skipped"} & set(wanted)
+    passed = {run.name for run in runs if run.status == "completed" and run.succeeded}
+    skipped = {run.name for run in runs if run.skipped} & set(wanted)
     before = await code_hosts.of().ran_before_merging(row["repo"], skipped)
-    passed |= {run["name"] for run in before if run["conclusion"] == "success"}
+    passed |= {
+        run["name"]
+        for run in before
+        if run.get("ended") == code_hosts.PASSED and not run.get("skipped") and not run.get("neutral")
+    }
     unseen = [name for name in wanted if name not in passed]
     if unseen:
         return (

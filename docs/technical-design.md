@@ -464,6 +464,13 @@ protections.
   act as its operator through their GitHub connection. That token is broader, and Muxxy stores it encrypted.
 - **Review and checks in the usual place.** Muxxy opens pull requests, posts reviews, reads checks and reruns failed
   jobs within limits.
+- **How each check ended.** The code host says it in Muxxy's terms (`CheckRun`): passed, failed (one of its own
+  steps failed) or stopped (it did not finish). A stopped check says why: its time limit, a newer run that replaced
+  it, a cancel, a lost runner, a stale run, a run that never started, or one that waits for a person on GitHub. It
+  gives GitHub's own words for the stop, and the limit when the limit stopped it. The adapter reads these from the check's
+  conclusion and what GitHub wrote on the job (its annotations, `GitHub._endings`). A newer run that replaces a
+  workflow run says so on its first job only, so the other canceled jobs of that run read as replaced too. No code
+  outside `code_hosts/` reads a conclusion (`tests/test_check_endings.py`).
 - **Merges tied to one commit.** After a clean review, Muxxy merges only the commit that was reviewed. A merge asked
   for directly uses the latest commit. If the base branch has changed, Muxxy brings it in and waits for the checks
   again. It also reviews again unless the diff is the same.
@@ -2593,6 +2600,9 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   Manager's read of a parked pull request, and the goal sweep's record of one (`planner/sweep.py`). Each records
   the base's failures beside the change's, as `inherited` on `pull_request_checks` and `merge_checks`. The
   console's Checks tab still shows each check as the code host reports it.
+- **A canceled check:** a check the code host canceled is no sign the base is broken, since a deploy that a later
+  merge replaced ends canceled. That covers a cancel, a newer run that replaced it, and a stop at its time limit.
+  Base repair, `base_failures` and the base's health before a merge ask one rule (`base_repair.healthy`).
 - **The code host's word:** before the sandbox runs a base commit's standing checks, Muxxy reads that commit's
   code-host checks. When at least one ran, none is still running and none failed, it keeps the standing checks as
   passing and the sandbox runs nothing (`base_checks.host_passed`). Muxxy takes the host's word only for a passing
@@ -4160,7 +4170,7 @@ name used more than once in the code has its module beside it.
 
 | Class | Parent | Purpose |
 |---|---|---|
-| `CheckRun` | none (dataclass) | Describes one check run on the code host. |
+| `CheckRun` | none (dataclass) | Describes one check run on the code host and how it ended: passed, failed or stopped, with why. |
 | `ChecksState` | none (dataclass) | Summarizes a commit's checks and names those that failed. |
 | `GitHub` | none; meets `CodeHost` | Calls GitHub for one piece of work, with the access its `Work` acts as. |
 | `Published` | none (dataclass) | Returns the branch, commit, files and pull request `publish` made. |

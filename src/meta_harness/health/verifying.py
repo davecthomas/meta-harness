@@ -61,8 +61,6 @@ MAX_TRIES = 5
 READ_LIMIT = 500
 # The event that records each move.
 CHANGED = "health_problem_changed"
-# The only conclusion of a deploy check that deployed: skipped and neutral deployed nothing.
-DEPLOYED = "success"
 # What a new goal on the problem forgets of the last fix. regressed_count stays, so it never starts on its own.
 FORGET_FIX: Final[LiteralString] = (
     "fix_sha = NULL, fix_pr_url = NULL, fix_task_id = NULL, fix_repo = NULL, fix_merged_at = NULL, "
@@ -201,8 +199,8 @@ def _found_check(names: list[str]) -> str:
 
 
 def _passed(runs: list[code_hosts.CheckRun], check: str) -> code_hosts.CheckRun | None:
-    """The run of the check that completed in success, if one did."""
-    return next((r for r in runs if r.name == check and r.status == "completed" and r.conclusion == DEPLOYED), None)
+    """The run of the check that completed in success, if one did: one skipped or neutral deployed nothing."""
+    return next((r for r in runs if r.name == check and r.status == "completed" and r.succeeded), None)
 
 
 def _assumed(merged_at: datetime, why: str) -> Deploy:

@@ -12,7 +12,7 @@ import dataclasses
 import pytest
 
 from meta_harness import said
-from meta_harness.code_hosts import CheckRun
+from meta_harness.code_hosts import FAILED, PASSED, CheckRun
 from meta_harness.supervisor import pulls, rules
 from meta_harness.supervisor.loop import Supervisor
 from meta_harness.supervisor.rules import Facts, decide
@@ -20,8 +20,8 @@ from meta_harness.supervisor.rules import Facts, decide
 REPO = "o/r"
 
 
-def _run(name: str, conclusion: str | None = "success") -> CheckRun:
-    return CheckRun(name, "completed", conclusion, "")
+def _run(name: str, ended: str | None = PASSED) -> CheckRun:
+    return CheckRun(name, "completed", ended, "")
 
 
 class Host:
@@ -59,7 +59,7 @@ def _ready(how: str) -> Facts:
 
 
 async def test_the_merge_waits_while_the_base_fails_the_checks_then_is_asked_for_once_it_passes_them():
-    host = Host({"h1": [_run("tests", "failure"), _run("lint")], "b1": [_run("tests", "failure")]})
+    host = Host({"h1": [_run("tests", FAILED), _run("lint")], "b1": [_run("tests", FAILED)]})
     supervisor = Supervisor(None, None, None, host)
 
     how = await supervisor._how_mergeable({"id": "t-1"}, Pull())
@@ -87,7 +87,7 @@ async def test_the_merge_waits_while_the_base_fails_the_checks_then_is_asked_for
 
 
 async def test_the_task_manager_still_sends_back_a_failure_of_the_pull_requests_own():
-    host = Host({"h1": [_run("tests", "failure")], "b1": [_run("tests")]})
+    host = Host({"h1": [_run("tests", FAILED)], "b1": [_run("tests")]})
 
     how = await Supervisor(None, None, None, host)._how_mergeable({"id": "t-1"}, Pull())
 

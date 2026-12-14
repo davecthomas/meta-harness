@@ -16,6 +16,7 @@ from meta_harness.planner import tracker as tracker_module
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue, depends_on
 from meta_harness.tasks.client import TaskApiError
+import checks_said
 
 pytestmark = pytest.mark.db
 OPERATOR = {"Authorization": "Bearer op-key"}
@@ -1774,8 +1775,7 @@ def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually
         times = {"started_at": "2026-11-18T23:35:00Z", "completed_at": None, "seconds": seconds}
         return {
             "name": name,
-            "status": status,
-            "conclusion": conclusion,
+            **checks_said.of(status, conclusion),
             **times,
             "url": f"https://github.com/o/r/runs/{name}",
         }
@@ -1884,7 +1884,7 @@ def test_the_default_branchs_checks_stand_while_the_stream_is_unread_and_a_faile
     asked = []
 
     def check(name, status, conclusion=None, seconds=None):
-        return {"name": name, "status": status, "conclusion": conclusion, "seconds": seconds, "url": ""}
+        return {"name": name, **checks_said.of(status, conclusion), "seconds": seconds, "url": ""}
 
     async def read_pull_request(repo, number):
         return PullRequest(repo=repo, number=number, url="", state="open", head_sha="abc", merge_sha="")
@@ -1918,7 +1918,7 @@ def test_the_default_branchs_checks_stand_while_the_stream_is_unread_and_a_faile
 
 def test_a_check_that_fails_on_the_base_too_is_served_apart_from_the_changes_own(api, parts, monkeypatch):
     from meta_harness import code_hosts
-    from meta_harness.code_hosts import CheckRun, PullRequest
+    from meta_harness.code_hosts import FAILED, PASSED, CheckRun, PullRequest
 
     _, _, tasks = parts
     tasks.tasks["t-pr"] = {
@@ -1933,7 +1933,7 @@ def test_a_check_that_fails_on_the_base_too_is_served_apart_from_the_changes_own
 
     def check(name, conclusion):
         times = {"started_at": "2026-11-18T23:35:00Z", "completed_at": "2026-11-18T23:36:40Z", "seconds": 100}
-        return {"name": name, "status": "completed", "conclusion": conclusion, **times, "url": ""}
+        return {"name": name, **checks_said.of("completed", conclusion), **times, "url": ""}
 
     async def read_pull_request(repo, number):
         state = "merged" if pull["merge_sha"] else "open"
@@ -1949,7 +1949,7 @@ def test_a_check_that_fails_on_the_base_too_is_served_apart_from_the_changes_own
     async def check_runs(repo, sha):
         # The base's newest commit fails tests too: that failure is main's, not the change's.
         base_reads.append(sha)
-        return [CheckRun("tests", "completed", "failure", ""), CheckRun("e2e", "completed", "success", "")]
+        return [CheckRun("tests", "completed", FAILED, ""), CheckRun("e2e", "completed", PASSED, "")]
 
     async def merge_base(repo, base, head):
         return "b1"
@@ -2134,8 +2134,7 @@ def test_a_merged_tasks_checks_a_newer_merge_canceled_show_the_run_that_replaced
     def check(name, status, conclusion=None):
         return {
             "name": name,
-            "status": status,
-            "conclusion": conclusion,
+            **checks_said.of(status, conclusion),
             "started_at": None,
             "completed_at": None,
             "seconds": None,
@@ -2177,4 +2176,5 @@ def test_a_merged_tasks_checks_a_newer_merge_canceled_show_the_run_that_replaced
     )
     assert by_name["deploy"]["status"] == "in_progress" and by_name["deploy"]["replaced"]["conclusion"] == "failure"
     assert by_name["e2e"]["status"] == "queued" and by_name["e2e"]["replaced"]["conclusion"] == "cancelled"
+    assert by_name["e2e"]["ended"] is None, "a check shown as queued has not ended"
     assert "replaced" not in by_name["lint"]

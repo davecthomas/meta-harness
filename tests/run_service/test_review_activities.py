@@ -15,7 +15,7 @@ from temporalio.testing import ActivityEnvironment
 from meta_harness import outbound
 from meta_harness.run_service import activities, routing
 from meta_harness import code_hosts
-from meta_harness.code_hosts import CheckRun, CodeHostError
+from meta_harness.code_hosts import FAILED, PASSED, CheckRun, CodeHostError
 from meta_harness.run_service.shared import ChecksRequest, FailedCheck, LoopPromptRequest, PostReviewRequest
 
 
@@ -227,8 +227,8 @@ def _checks_seq(monkeypatch, answers: list[list[CheckRun]]):
 
 
 async def test_checks_are_waited_on_until_every_one_completes(monkeypatch):
-    pending = [CheckRun("tests", "in_progress", None, ""), CheckRun("lint", "completed", "success", "")]
-    done = [CheckRun("tests", "completed", "success", ""), CheckRun("lint", "completed", "skipped", "")]
+    pending = [CheckRun("tests", "in_progress", None, ""), CheckRun("lint", "completed", PASSED, "")]
+    done = [CheckRun("tests", "completed", PASSED, ""), CheckRun("lint", "completed", PASSED, "", skipped=True)]
     calls = _checks_seq(monkeypatch, [pending, pending, done])
 
     result = await ActivityEnvironment().run(activities.wait_checks, ChecksRequest(repo="owner/repo", head_sha="abc"))
@@ -237,7 +237,7 @@ async def test_checks_are_waited_on_until_every_one_completes(monkeypatch):
 
 
 async def test_a_failed_check_is_reported_with_its_summary(monkeypatch):
-    runs = [CheckRun("tests", "completed", "failure", "1 failed"), CheckRun("lint", "completed", "success", "")]
+    runs = [CheckRun("tests", "completed", FAILED, "1 failed"), CheckRun("lint", "completed", PASSED, "")]
     _checks_seq(monkeypatch, [runs])
 
     result = await ActivityEnvironment().run(activities.wait_checks, ChecksRequest(repo="owner/repo", head_sha="abc"))
@@ -436,9 +436,9 @@ async def test_wait_checks_names_the_checks_that_passed(monkeypatch):
 
     async def check_runs(repo, sha):
         return [
-            CheckRun("tests", "completed", "success", ""),
-            CheckRun("lint", "completed", "skipped", ""),
-            CheckRun("deploy", "completed", "failure", "x"),
+            CheckRun("tests", "completed", PASSED, ""),
+            CheckRun("lint", "completed", PASSED, "", skipped=True),
+            CheckRun("deploy", "completed", FAILED, "x"),
         ]
 
     monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
@@ -588,7 +588,7 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
 
 async def test_a_check_re_run_once_for_the_task_goes_to_its_fix_run_on_a_later_commit(monkeypatch):
     """On 2026-12-05 one task re-ran the same failing checks on each of its 13 runs."""
-    failed = [CheckRun("tests", "completed", "failure", "real", actions_run=9)]
+    failed = [CheckRun("tests", "completed", FAILED, "real", actions_run=9)]
     seen = _checks(monkeypatch, [failed], {9: 1})
     seen["before"] = ["tests"]
     later = await ActivityEnvironment().run(
@@ -599,13 +599,13 @@ async def test_a_check_re_run_once_for_the_task_goes_to_its_fix_run_on_a_later_c
 
 async def test_a_failed_actions_check_is_re_run_once_and_a_pass_on_the_re_run_counts(monkeypatch):
     failed = [
-        CheckRun("tests", "completed", "failure", "flaky", actions_run=7),
-        CheckRun("lint", "completed", "success", ""),
+        CheckRun("tests", "completed", FAILED, "flaky", actions_run=7),
+        CheckRun("lint", "completed", PASSED, ""),
     ]
-    rerunning = [CheckRun("tests", "queued", None, "", actions_run=7), CheckRun("lint", "completed", "success", "")]
+    rerunning = [CheckRun("tests", "queued", None, "", actions_run=7), CheckRun("lint", "completed", PASSED, "")]
     passed = [
-        CheckRun("tests", "completed", "success", "", actions_run=7),
-        CheckRun("lint", "completed", "success", ""),
+        CheckRun("tests", "completed", PASSED, "", actions_run=7),
+        CheckRun("lint", "completed", PASSED, ""),
     ]
     seen = _checks(monkeypatch, [failed, failed, rerunning, passed], {7: 1})
 
@@ -620,7 +620,7 @@ async def test_a_failed_actions_check_is_re_run_once_and_a_pass_on_the_re_run_co
 
 
 async def test_a_check_that_fails_again_or_was_re_run_already_or_is_not_actions_goes_to_its_fix_run(monkeypatch):
-    failed = [CheckRun("tests", "completed", "failure", "real", actions_run=7)]
+    failed = [CheckRun("tests", "completed", FAILED, "real", actions_run=7)]
     rerunning = [CheckRun("tests", "in_progress", None, "", actions_run=7)]
     seen = _checks(monkeypatch, [failed, rerunning, failed], {7: 1})
     again = await ActivityEnvironment().run(
@@ -634,7 +634,7 @@ async def test_a_check_that_fails_again_or_was_re_run_already_or_is_not_actions_
     )
     assert done.state == "failed" and seen["rerun"] == [], "a workflow run past its re-run is not re-run again"
 
-    seen = _checks(monkeypatch, [[CheckRun("ci/legacy", "completed", "failure", "x")]], {})
+    seen = _checks(monkeypatch, [[CheckRun("ci/legacy", "completed", FAILED, "x")]], {})
     other = await ActivityEnvironment().run(
         activities.wait_checks, ChecksRequest(repo="o/r", head_sha="abc", task_id="t-1")
     )
@@ -649,8 +649,8 @@ def test_a_check_runs_actions_run_is_read_from_its_details_link():
 async def test_a_queued_workflow_holds_the_wait_though_every_check_listed_has_passed(monkeypatch):
     """One workflow's jobs have passed while another workflow is still queued, with no check run yet: the checks
     listed at that moment are not all the commit will have, so the head is not called passed."""
-    done = [CheckRun("lint", "completed", "success", "")]
-    both = [CheckRun("lint", "completed", "success", ""), CheckRun("tests", "completed", "failure", "1 failed")]
+    done = [CheckRun("lint", "completed", PASSED, "")]
+    both = [CheckRun("lint", "completed", PASSED, ""), CheckRun("tests", "completed", FAILED, "1 failed")]
     calls = _checks_seq(monkeypatch, [done, done, both])
     queued = [1, 1, 0]
 
@@ -681,7 +681,7 @@ async def test_no_checks_is_not_said_while_a_workflow_is_queued_and_the_wait_is_
 
 
 async def test_check_suites_that_cannot_be_read_leave_the_listed_checks_deciding(monkeypatch):
-    _checks_seq(monkeypatch, [[CheckRun("lint", "completed", "success", "")]])
+    _checks_seq(monkeypatch, [[CheckRun("lint", "completed", PASSED, "")]])
 
     async def unreadable(repo, sha):
         raise code_hosts.CodeHostError("GitHub answered 403", retryable=False, status=403)
