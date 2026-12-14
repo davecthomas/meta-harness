@@ -11,6 +11,7 @@ import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { useData } from "../../data";
 import { speaking } from "../speech/SpeakButton";
 import { useAction } from "../../action";
+import { WhatHappens, type RunningChoice } from "./WhatHappens";
 import { ImproveGoal } from "./ImproveGoal";
 import { IssuesPicker } from "./IssuesPicker";
 import { MadeOfStep } from "./steps/MadeOfStep";
@@ -110,6 +111,14 @@ function ChangeForm({ goal }: { goal: Goal }) {
   const asksEpic = parentAsked && !parent && offers(source, "epic") && goal.create_epic === true;
 
   const changes = changesOf(form, goal);
+  // What saving would do. The box shows once the form differs from the goal. It keeps the last answer on screen
+  // while a new one is read.
+  const described = form.statement !== goal.statement || form.text.trim() !== "";
+  const preview = useData(changes.any ? api.changePreview(goal.id, { repos: chosen, label, refs, described }) : null, { keep: true });
+  // The choices the box asks for. The Save button, in a later change, waits on mustWait and sends both.
+  const [running, setRunning] = useState<RunningChoice>(null);
+  const [closeThem, setCloseThem] = useState(true);
+  const trackerName = trackers.find((t) => t.scheme === tracker)?.title ?? tracker;
   const unsaved = useUnsavedChanges({
     dirty: changes.any,
     describe: `the goal "${goalTitle(goal).slice(0, 60)}"`,
@@ -253,6 +262,20 @@ function ChangeForm({ goal }: { goal: Goal }) {
           issueSource={issueSource}
         />
         <IssuesPicker opened={picking} onClose={() => setPicking(false)} repos={chosen} chosen={refs} viaLabel={viaLabel} action="Use these issues" onPick={form.setRefs} source={issueSource} />
+        {changes.any && preview.data && (
+          <WhatHappens
+            preview={preview.data}
+            reposChanged={preview.data.removed.length > 0 || preview.data.added.length > 0}
+            repos={chosen}
+            autonomy={form.autonomy}
+            tracker={trackerName}
+            running={running}
+            onRunning={setRunning}
+            close={closeThem}
+            onClose={setCloseThem}
+          />
+        )}
+        {changes.any && preview.error && <ErrorAlert error={preview.error} next="Change something or reload the page to try again." />}
         <Group justify="flex-end" maw={960}>
           <Button variant="default" onClick={() => unsaved.confirm(() => navigate(`/goals/${goal.id}`))}>Cancel</Button>
         </Group>

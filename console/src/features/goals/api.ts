@@ -12,6 +12,42 @@ import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 import type { DescriptionsFound, FoundKey, IssueList } from "./issueFinder";
 import type { SimilarAnswer, SimilarGoal } from "./SimilarGoals";
 
+// The change the Change goal page holds, as GET /v1/goals/{id}/change asks for it.
+export interface ChangeAsked {
+  repos: string[];
+  label: string;
+  refs: string[];
+  described: boolean;
+}
+
+export interface ChangeTask {
+  task_id: string;
+  title: string;
+  repo: string;
+  status: string;
+  pr_url: string | null;
+}
+
+export interface ChangeIssue {
+  ref: string;
+  title: string;
+  repo: string;
+  created: boolean;
+}
+
+// What a change would do (planner/goal_edits.py what_happens).
+export interface ChangePreview {
+  removed: string[];
+  added: string[];
+  running: ChangeTask[];
+  not_started: ChangeIssue[];
+  plan: "now" | "waits" | "kept" | "none";
+  // Why the save only keeps the change, when plan is kept.
+  why: string | null;
+  planning_usd: string | null;
+  refused: string[];
+}
+
 // An issue an ended goal created and left open: why the goal did not finish it, served for Said, and the choice
 // that fits it, where one does (planner/cancel_issues.py left_why).
 export interface LeftOpen {
@@ -490,6 +526,13 @@ export const goalsApi = {
   // The goals that have not ended: one read for every part that shows them, each picking its own. page: which
   // page of the most one read serves. A part that must see every open goal reads them all (openGoals.ts).
   openGoals: (page = 0): Read<Page<Goal>> => goalsApi.goals(OPEN_STATUSES, page * PAGE, PAGE),
+  // What saving a change would do, for the Change goal page (planner/goal_edits.py what_happens). It saves nothing.
+  // The change is in the query, so each change is its own read.
+  changePreview: (id: string, change: ChangeAsked) =>
+    read<ChangePreview>(
+      `/v1/goals/${id}/change` + query({ repos: change.repos.join(","), label: change.label, refs: change.refs.join(","), described: String(change.described) }),
+      { on: ["goal", "task", "issue", "plan"], goal: id },
+    ),
   goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: GOAL_ROW, goal: id, row: "goal" }),
   // The newest goals met, as their events, oldest first: the Inbox tells the person of each new one, so it is
   // read in view or not.

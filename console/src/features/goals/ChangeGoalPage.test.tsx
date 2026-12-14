@@ -36,8 +36,11 @@ const GOAL = {
   issues: [],
 };
 
-function stub(goal: Record<string, unknown> = GOAL, pick: Record<string, string> = {}, said?: string) {
+const PREVIEW = { removed: [], added: [], running: [], not_started: [], plan: "none", why: null, planning_usd: "1.00", refused: [] };
+
+function stub(goal: Record<string, unknown> = GOAL, pick: Record<string, string> = {}, said?: string, preview: Record<string, unknown> = PREVIEW) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url.startsWith("/v1/goals/g-1/change")) return respond(preview);
     if (url === "/v1/goals/g-1/repos/pick" && init?.method === "POST") return respond(said ? { repos: pick, said } : { repos: pick });
     if (url === "/v1/needs") return respond({ needs: [], waiting: [], informs: [] });
     if (url === "/v1/goals/g-1") return respond(goal);
@@ -223,4 +226,34 @@ test("picked issues are held as the change and mark step 3 Changed", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Use these issues" }));
   await waitFor(() => expect(screen.getByTestId("changed-3")).toBeTruthy());
   expect(within(step).getByText("1 picked by hand.")).toBeTruthy();
+});
+
+test("the box shows once the form differs, and a change to step 4 alone says Muxxy does not plan again", async () => {
+  stub();
+  show("/goals/g-1/change?step=4");
+  const step = await screen.findByTestId("step-4");
+  expect(screen.queryByTestId("what-happens")).toBeNull();
+  fireEvent.click(within(step).getByTestId("more-settings"));
+  fireEvent.change(within(step).getByLabelText("Priority"), { target: { value: "3" } });
+  const box = await screen.findByTestId("what-happens");
+  await waitFor(() => expect(within(box).getByTestId("happens-plan").textContent).toBe("Muxxy saves the change and doesn't plan the goal again."));
+});
+
+test("removing a repo asks the preview and shows its running tasks with no choice made", async () => {
+  const preview = {
+    ...PREVIEW,
+    removed: ["o/a"],
+    added: ["o/b"],
+    running: [{ task_id: "t-1", title: "T", repo: "o/a", status: "running", pr_url: null }],
+    plan: "now",
+  };
+  stub(GOAL, {}, undefined, preview);
+  show("/goals/g-1/change?step=2");
+  const step = await screen.findByTestId("step-2");
+  fireEvent.click(await within(step).findByRole("checkbox", { name: /o\/a/ }));
+  fireEvent.click(within(step).getByRole("checkbox", { name: /o\/b/ }));
+  const box = await screen.findByTestId("what-happens");
+  expect(within(box).getByText("1 task is running in o/a.")).toBeTruthy();
+  expect((within(box).getByRole("radio", { name: "Cancel them and close their pull requests" }) as HTMLInputElement).checked).toBe(false);
+  expect(box.getAttribute("data-save-waits")).toBe("true");
 });
