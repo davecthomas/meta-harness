@@ -63,17 +63,24 @@ The flow:
   `HEALTHY_CONCLUSIONS` go, and a test fails a file that reads one.
 - **`failures.of_check` answers for a check that did not pass**, beside `of_run`, with the standard library only,
   so the workflow, the activities and the Task Manager all call it. Its caller gives it what is known: how the
-  check ended, whether the base fails it too, whether GitHub Actions is down, how often it was started again at
-  this commit, and how long it usually takes (`repo_health.py` keeps `usual_seconds`).
+  check ended, whether the base fails it too, whether GitHub Actions is down, whether a newer commit holds the
+  check, how often it was started again at this commit, and how long it usually takes. The planner already reads
+  each check's usual time for Repo health (`usual_seconds` in `planner/service.py`): its last run on the default
+  branch, or before a merge when the default branch skipped it.
 
   | How the check ended | Whose | What happens |
   | --- | --- | --- |
   | Failed, and the base fails it too | The base's | The base's repair has it, as now |
   | Failed | Not known, then the work's | One re-run for the task, as now. Then a fix run, with the log |
   | Stopped while GitHub Actions is down | An outside system's | The task waits for Actions |
-  | Stopped: canceled, a lost runner, stale, never started | Not known, then an outside system's | Started again. Stopped again: a person is asked, with the host's reason |
-  | Stopped at its time limit, and it usually takes most of that limit | A setting's | Started again. Stopped again: the repo's limit is too low |
-  | Stopped at its time limit, and it usually ends well inside it | The work's | Started again. Stopped again: a fix run, told the limit, the usual time and the step that was running |
+  | Canceled because a newer commit's run replaced it | Nobody's | Nothing starts and nobody is asked. The same check on the newer commit decides, as now for a merge commit |
+  | Stopped for another reason: a lost runner, stale, never started, canceled by a person | Not known, then an outside system's | Started again. Stopped again: a person is asked, with the host's reason |
+  | Stopped at its time limit, and the limit is under twice its usual time | A setting's | Started again. Stopped again: the repo's limit is too low |
+  | Stopped at its time limit, and the limit is twice its usual time or more | The work's | Started again. Stopped again: a fix run, told the limit, the usual time and the step that was running |
+  | Stopped at its time limit, and it has no usual time | Not known | Started again. Stopped again: a person is asked, with the limit and the step that was running. No fix run starts by itself |
+
+  A newer commit's run replaced a check when the host's reason says so, or when the pull request's head or the base
+  has moved past the commit. A new check has no usual time, and neither does one that every read found skipped.
 
 - **The three waits share it.** `wait_checks`, `wait_merge_checks` and `base_repair.look` keep what differs: which
   commit they read, and that an older commit of the base is never run again. They call `of_check` and one function
@@ -113,6 +120,11 @@ The flow:
   failure by chance is the mistake this spec removes.
 - **A stop at the time limit is not always the repo's.** A change can make a test hang. How long the check usually
   takes tells the two apart, and a fix run is sent only for a hang.
+- **Twice the usual time is the line.** A limit under twice a check's usual time leaves no room for a slow runner,
+  so a stop there is the limit's. Pull request #1676 set the console check's limit at 20 minutes, twice its longest
+  run. With no usual time nothing says the change is at fault, so a person decides and no fix run starts.
+- **A check a newer commit replaced is nobody's failure.** A deploy that a later merge cancels is left alone now,
+  and a push cancels the checks of the commit before it. Starting one again would run old code.
 - **No new tool for the agent.** A fix run that finds nothing to change is read from its ending, and its answer is
   kept for the next model and for the person.
 - **`review_unresolved` stays one status.** The cause beside it decides, so no table, event or page learns a new
@@ -131,9 +143,12 @@ docs/technical-design.md
 - The GitHub adapter reads a canceled check whose annotation names its time limit as stopped at that limit.
 - December 14, as a workflow test: a check stops, is started again and fails for a reason, a fix run pushes, and
   the check stops again. It is started again, no fix run starts, and no status says a review has findings.
-- A check stopped twice at a limit it usually nears: no fix run starts, and the need is listed once for the repo.
-- A check stopped twice at a limit it usually ends well inside: the fix run's prompt names the limit, the usual
+- A check stopped twice at a limit under twice its usual time: no fix run starts, and the need is listed once for
+  the repo.
+- A check stopped twice at a limit of twice its usual time or more: the fix run's prompt names the limit, the usual
   time and the step that was running.
+- A check stopped twice at its limit with no usual time: no fix run starts, and a person is asked.
+- A check canceled because a newer commit's run replaced it: nothing starts and nobody is asked.
 - A fix round asked only for checks that changes nothing: the checks start again, and the review runs when they
   pass.
 - A source test fails a file outside `code_hosts/` that reads a check's conclusion.
