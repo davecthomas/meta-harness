@@ -2827,17 +2827,9 @@ def create_app(
         # What happened to an issue another goal had, for the console to say.
         return {"goal_id": goal_id, "added": added, "said": said}
 
-    @app.delete("/v1/goals/{goal_id}/issues/{ref:path}")
-    def drop_issue(goal_id: str, ref: str, force: bool = False, who: str = Depends(operator)) -> dict:
-        """Remove an issue from the goal, whether or not it has a task yet.
-
-        The goal holds the issue no longer: its sweep never takes it in again by its label, it does not
-        count toward the goal being met, and another goal may take it. Nothing changes on the tracker. A
-        task of the issue that has not ended is canceled: one queued or blocked at once, one running as a
-        cancel stops it. A task with a pull request open has work done and waiting, so it is refused (409)
-        unless `force` is set; with it the task is canceled and the pull request is left open for the
-        operator. Adding the issue back by ref holds it again.
-        """
+    def drop(goal_id: str, ref: str, force: bool, who: str) -> dict:
+        """Remove an issue from the goal and cancel its live task, as `drop_issue` says. The route and the
+        goal change save (goal_save.py) both call it."""
         load(goal_id)
         with app.state.pool.connection() as conn:
             link = store.link(conn, ref)
@@ -2864,6 +2856,19 @@ def create_app(
             store.drop_ref(conn, goal_id, ref)
         events.emit("issue_dropped", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return {"goal_id": goal_id, "dropped": ref, "task_canceled": ended}
+
+    @app.delete("/v1/goals/{goal_id}/issues/{ref:path}")
+    def drop_issue(goal_id: str, ref: str, force: bool = False, who: str = Depends(operator)) -> dict:
+        """Remove an issue from the goal, whether or not it has a task yet.
+
+        The goal holds the issue no longer: its sweep never takes it in again by its label, it does not
+        count toward the goal being met, and another goal may take it. Nothing changes on the tracker. A
+        task of the issue that has not ended is canceled: one queued or blocked at once, one running as a
+        cancel stops it. A task with a pull request open has work done and waiting, so it is refused (409)
+        unless `force` is set; with it the task is canceled and the pull request is left open for the
+        operator. Adding the issue back by ref holds it again.
+        """
+        return drop(goal_id, ref, force, who)
 
     @app.get("/v1/activity")
     def pull_request_activity(days: int = Query(91, ge=1, le=366), who: str = Depends(operator)) -> dict:
@@ -3268,6 +3273,8 @@ def create_app(
             apply_change=apply_change,
             events=events,
             tasks=tasks,
+            tracker=tracker,
+            drop=drop,
         ),
     )
     close_removed.register(app, operator, load, tracker)
