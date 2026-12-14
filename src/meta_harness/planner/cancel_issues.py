@@ -37,9 +37,12 @@ from meta_harness.run_service.provenance import parse as parse_provenance
 from meta_harness.trackers.base import Tracker, TrackerError
 
 
-def reason(who: str, status: str = "canceled", duplicate_of: str | None = None) -> str:
-    """Why the issue is closed, in its closing comment: a duplicate says which issue did its work; otherwise
-    what became of the goal, which a met goal's issue must not be told was canceled."""
+def reason(who: str, status: str = "canceled", duplicate_of: str | None = None, moved_off: str | None = None) -> str:
+    """Why the issue is closed, in its closing comment: a goal moved off a repo says so and never calls the goal
+    canceled; a duplicate says which issue did its work; otherwise what became of the goal, which a met goal's
+    issue must not be told was canceled."""
+    if moved_off:
+        return f"Closed as not planned: {who} moved the goal this issue was created for off {moved_off}."
     if duplicate_of:
         return (
             f"Closed as a duplicate of {duplicate_of}: it is the same work from the same goal, and the goal kept "
@@ -161,21 +164,30 @@ def _closed(ref: str) -> None:
         store.set_link_state(conn, ref, "closed")
 
 
-async def close_created(goal: dict, tracker: Tracker, who: str, left: list[str]) -> dict[str, list[str]]:
+async def close_created(
+    goal: dict,
+    tracker: Tracker,
+    who: str,
+    left: list[str],
+    only: set[str] | None = None,
+    moved_off: dict[str, str] | None = None,
+) -> dict[str, list[str]]:
     """Close each open issue the goal's plans created. left: the ids of the goal's tasks with a pull request
-    open (with_open_pull_request), whose issues stay open. Returns the refs closed, and for each one that could not be
+    open (with_open_pull_request), whose issues stay open. only: when given, just the created issues among
+    these refs close. moved_off: ref to the repo the goal moved off, which words the comment for that issue
+    as a move, not a cancel. Returns the refs closed, and for each one that could not be
     closed, the ref with why."""
     done: dict[str, list[str]] = {"closed": [], "errors": []}
     close = getattr(tracker, "close_unplanned", None)
     every = await asyncio.to_thread(_links, goal["id"])
     for link in await open_created(goal, tracker):
         ref = link["ref"]
-        if link.get("task_id") in left:
+        if link.get("task_id") in left or (only is not None and ref not in only):
             continue
         if close is None:
             done["errors"].append(f"{ref}: its tracker has no way to close an issue as not planned. Close it there")
             continue
-        said = reason(who, goal.get("status", "canceled"), duplicate_of(link, every))
+        said = reason(who, goal.get("status", "canceled"), duplicate_of(link, every), (moved_off or {}).get(ref))
         signed = Provenance(COMMENT, goal=goal["id"])
         body = partial(outbound.for_tracker, said, ref, outbound.COMMENT, outbound.FIXED, provenance=signed)
         try:
