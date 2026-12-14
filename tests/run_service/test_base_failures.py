@@ -6,18 +6,20 @@ A pull request whose only failed checks also failed on the base went to a fix ru
 changed nothing, and the task ended review_unresolved: a run spent, and a person asked.
 """
 
+from typing import Any
+
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import code_hosts, said
-from meta_harness.code_hosts import CheckRun
+from meta_harness.code_hosts import CANCELED, FAILED, PASSED, STOPPED, CheckRun
 from meta_harness.run_service import activities, base_failures
 from meta_harness.run_service.shared import ChecksRequest, MergeRequest
 
 REPO = "o/r"
 
 
-def _run(name: str, conclusion: str | None = "success", status: str = "completed") -> CheckRun:
-    return CheckRun(name, status, conclusion, "")
+def _run(name: str, ended: str | None = PASSED, status: str = "completed", **more: Any) -> CheckRun:
+    return CheckRun(name, status, ended, "", **more)
 
 
 class Host:
@@ -56,7 +58,7 @@ def _on_github(monkeypatch, host: Host) -> None:
 
 
 async def test_a_failure_the_base_newest_commit_shares_is_the_bases_and_still_unfixed():
-    host = Host({"b1": [_run("tests", "failure"), _run("lint")]})
+    host = Host({"b1": [_run("tests", FAILED), _run("lint")]})
 
     whose = await base_failures.of_head(REPO, "main", "h1", ["tests"], host=host)
 
@@ -64,7 +66,7 @@ async def test_a_failure_the_base_newest_commit_shares_is_the_bases_and_still_un
 
 
 async def test_a_failure_only_the_head_has_is_the_changes():
-    host = Host({"b1": [_run("tests"), _run("lint", "failure")]})
+    host = Host({"b1": [_run("tests"), _run("lint", FAILED)]})
 
     whose = await base_failures.of_head(REPO, "main", "h1", ["tests", "lint"], host=host)
 
@@ -74,7 +76,7 @@ async def test_a_failure_only_the_head_has_is_the_changes():
 async def test_a_failure_the_base_has_fixed_since_the_head_was_built_stays_the_bases():
     # The base's repair merged (b2 passes), and the head still sits on b1, which failed it: bringing the base in
     # clears it, and a fix run would only repeat the base's fix.
-    host = Host({"b1": [_run("tests", "failure")], "b2": [_run("tests")]}, newest="b2", sits_on="b1")
+    host = Host({"b1": [_run("tests", FAILED)], "b2": [_run("tests")]}, newest="b2", sits_on="b1")
 
     whose = await base_failures.of_head(REPO, "main", "h1", ["tests"], host=host)
 
@@ -82,7 +84,7 @@ async def test_a_failure_the_base_has_fixed_since_the_head_was_built_stays_the_b
 
 
 async def test_a_check_still_running_on_the_base_says_nothing_and_a_canceled_one_is_no_failure():
-    host = Host({"b1": [_run("tests", None, status="in_progress"), _run("deploy", "cancelled")]})
+    host = Host({"b1": [_run("tests", None, status="in_progress"), _run("deploy", STOPPED, stop=CANCELED)]})
 
     whose = await base_failures.of_head(REPO, "main", "h1", ["tests", "deploy"], host=host)
 
@@ -102,7 +104,7 @@ async def test_with_no_base_or_a_base_that_cannot_be_read_every_failure_is_the_c
 
 
 async def test_wait_checks_passes_a_head_whose_only_failure_fails_on_the_base_too(monkeypatch):
-    host = Host({"h1": [_run("tests", "failure"), _run("lint")], "b1": [_run("tests", "failure")]})
+    host = Host({"h1": [_run("tests", FAILED), _run("lint")], "b1": [_run("tests", FAILED)]})
     _on_github(monkeypatch, host)
     emitted = []
     monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **_: emitted.append((kind, payload)))
@@ -117,7 +119,7 @@ async def test_wait_checks_passes_a_head_whose_only_failure_fails_on_the_base_to
 
 
 async def test_wait_checks_still_fails_a_head_on_a_failure_of_its_own(monkeypatch):
-    host = Host({"h1": [_run("tests", "failure"), _run("lint", "failure")], "b1": [_run("lint", "failure")]})
+    host = Host({"h1": [_run("tests", FAILED), _run("lint", FAILED)], "b1": [_run("lint", FAILED)]})
     _on_github(monkeypatch, host)
     monkeypatch.setattr(activities.events, "emit", lambda *a, **k: None)
 
@@ -134,7 +136,7 @@ async def test_wait_checks_still_fails_a_head_on_a_failure_of_its_own(monkeypatc
 async def test_a_check_that_failed_then_passed_at_one_head_records_two_events(monkeypatch):
     """The id was the task and the head, so a person who re-ran a failed job at the same head got a new outcome
     the event service dropped: the task's path kept "checks failed", and what reads the checks read the old one."""
-    host = Host({"h1": [_run("tests", "failure"), _run("lint")]})
+    host = Host({"h1": [_run("tests", FAILED), _run("lint")]})
     _on_github(monkeypatch, host)
     # What the event service keeps: one event for each event id.
     stored: dict[str, dict] = {}
@@ -156,7 +158,7 @@ async def test_the_sweep_and_the_runs_wait_that_see_one_outcome_record_one_event
     from meta_harness.code_hosts import PullRequest
     from meta_harness.planner import sweep
 
-    host = Host({"h1": [_run("tests", "failure"), _run("lint", "failure"), _run("docs")]})
+    host = Host({"h1": [_run("tests", FAILED), _run("lint", FAILED), _run("docs")]})
     _on_github(monkeypatch, host)
     ids: list[str] = []
     monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **fields: ids.append(fields["event_id"]))
@@ -193,7 +195,7 @@ async def test_a_rerun_after_a_persons_retry_at_the_same_head_records_its_own_ev
 
 
 async def test_a_merge_refused_for_checks_the_base_fails_too_says_so(monkeypatch):
-    host = Host({"h1": [_run("tests", "failure")], "b1": [_run("tests", "failure")]})
+    host = Host({"h1": [_run("tests", FAILED)], "b1": [_run("tests", FAILED)]})
     _on_github(monkeypatch, host)
 
     async def merge_pull_request(repo, number, head_sha, base, kind="", provenance=None):

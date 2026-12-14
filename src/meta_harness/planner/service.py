@@ -1718,7 +1718,7 @@ def create_app(
                 log.warning("could not read %s's newest commit: %s", repo, err, extra={"problem": "outside"})
                 commit = {}
             # A check skipped there took no time: how long it takes is what its last run before a merge says.
-            skipped = {check["name"] for check in found if check.get("conclusion") == "skipped"}
+            skipped = {check["name"] for check in found if check.get("skipped")}
             ran = [check for check in found if check["name"] not in skipped]
             ran += await code_hosts.of().ran_before_merging(repo, skipped)
             usual = {check["name"]: check["seconds"] for check in ran if check["seconds"] is not None}
@@ -1751,13 +1751,13 @@ def create_app(
         deploy does."""
         _, found, commit = await head_checks(repo)
         run = next((check for check in found if check["name"] == deploy), None)
-        if run is None or run.get("conclusion") == "skipped":
+        if run is None or run.get("skipped"):
             return None
         return {
             "check": deploy,
             "state": "running"
             if run.get("status") != "completed"
-            else ("passed" if run.get("conclusion") == "success" else "failed"),
+            else ("passed" if run.get("ended") == code_hosts.PASSED and not run.get("neutral") else "failed"),
             "at": run.get("completed_at") or run.get("started_at") or "",
             "url": run.get("url") or "",
             "sha": commit.get("sha", ""),
@@ -1785,9 +1785,9 @@ def create_app(
         usual = await usual_seconds(repo)
         for check in checks:
             # One this commit skipped is waited on by nobody.
-            check["usual_seconds"] = None if check["conclusion"] == "skipped" else usual.get(check["name"])
+            check["usual_seconds"] = None if check.get("skipped") else usual.get(check["name"])
         done = [c for c in checks if c["status"] == "completed"]
-        failed = [c["name"] for c in done if c["conclusion"] not in code_hosts.PASSING_CONCLUSIONS]
+        failed = [c["name"] for c in done if c.get("ended") != code_hosts.PASSED]
         inherited: list[str] = []
         if failed and not pull.merge_sha:
             whose = await whose_failures(repo, pull.base, sha, failed)

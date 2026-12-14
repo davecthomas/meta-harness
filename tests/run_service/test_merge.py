@@ -12,7 +12,7 @@ from meta_harness import versioning
 from meta_harness import prompts
 from meta_harness.run_service import activities, provenance, security_review
 from meta_harness import code_hosts
-from meta_harness.code_hosts import CodeHostError
+from meta_harness.code_hosts import CANCELED, FAILED, PASSED, STOPPED, CodeHostError
 from meta_harness.run_service.provenance import COMMIT, Provenance
 from meta_harness.run_service.shared import MergeRequest
 
@@ -325,8 +325,8 @@ async def test_a_check_a_later_merge_canceled_is_judged_by_the_same_check_on_the
     from meta_harness.run_service.shared import MergeChecksRequest
 
     runs = {
-        "m1": [CheckRun("tests", "completed", "success", ""), CheckRun("deploy", "completed", "cancelled", "")],
-        "m2": [CheckRun("deploy", "completed", "success", "")],
+        "m1": [CheckRun("tests", "completed", PASSED, ""), CheckRun("deploy", "completed", STOPPED, "", stop=CANCELED)],
+        "m2": [CheckRun("deploy", "completed", PASSED, "")],
     }
 
     async def check_runs(repo, sha):
@@ -343,7 +343,7 @@ async def test_a_check_a_later_merge_canceled_is_judged_by_the_same_check_on_the
     result = await ActivityEnvironment().run(activities.wait_merge_checks, request)
     assert result.state == "passed"
 
-    runs["m2"] = [CheckRun("deploy", "completed", "failure", "apply failed")]
+    runs["m2"] = [CheckRun("deploy", "completed", FAILED, "apply failed")]
     result = await ActivityEnvironment().run(activities.wait_merge_checks, request)
     assert result.state == "failed" and [f.name for f in result.failed] == ["deploy"]
 
@@ -556,32 +556,32 @@ async def _judged(monkeypatch, merge: list, newer: list | None):
     monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
     monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest_containing))
     request = MergeChecksRequest(repo="o/r", merge_sha="m1", base="main", task_id="t-1")
-    return [(r.name, r.status, r.conclusion) for r in await activities._merge_runs(request)]
+    return [(r.name, r.status, r.ended) for r in await activities._merge_runs(request)]
 
 
 async def test_a_failed_merge_check_is_judged_by_the_same_check_on_a_newer_commit(monkeypatch):
     from meta_harness.code_hosts import CheckRun
 
-    failed = [CheckRun("tests", "completed", "success", ""), CheckRun("deploy", "completed", "failure", "")]
+    failed = [CheckRun("tests", "completed", PASSED, ""), CheckRun("deploy", "completed", FAILED, "")]
     # No newer commit: the failure stands.
     assert await _judged(monkeypatch, failed, None) == [
-        ("tests", "completed", "success"),
-        ("deploy", "completed", "failure"),
+        ("tests", "completed", PASSED),
+        ("deploy", "completed", FAILED),
     ]
     # The newer commit's deploy passed: so did this merge's.
-    newer = [CheckRun("deploy", "completed", "success", "")]
-    assert ("deploy", "completed", "success") in await _judged(monkeypatch, failed, newer)
+    newer = [CheckRun("deploy", "completed", PASSED, "")]
+    assert ("deploy", "completed", PASSED) in await _judged(monkeypatch, failed, newer)
     # It failed there too: it failed.
-    newer = [CheckRun("deploy", "completed", "failure", "apply failed")]
-    assert ("deploy", "completed", "failure") in await _judged(monkeypatch, failed, newer)
+    newer = [CheckRun("deploy", "completed", FAILED, "apply failed")]
+    assert ("deploy", "completed", FAILED) in await _judged(monkeypatch, failed, newer)
     # The newer commit's checks are still starting: wait for its deploy.
     assert ("deploy", "queued", None) in await _judged(monkeypatch, failed, [])
     assert ("deploy", "queued", None) in await _judged(
         monkeypatch, failed, [CheckRun("tests", "in_progress", None, "")]
     )
     # They finished and never ran a deploy: the failure stands.
-    assert ("deploy", "completed", "failure") in await _judged(
-        monkeypatch, failed, [CheckRun("tests", "completed", "success", "")]
+    assert ("deploy", "completed", FAILED) in await _judged(
+        monkeypatch, failed, [CheckRun("tests", "completed", PASSED, "")]
     )
 
 
@@ -605,12 +605,12 @@ async def test_the_bases_health_is_its_newest_commits_checks(monkeypatch):
         return result.state, result.sha, result.checks
 
     assert await health() == ("healthy", "abc123", []), "a base that runs no checks is healthy"
-    runs[:] = [CheckRun("tests", "completed", "success", ""), CheckRun("deploy", "in_progress", None, "")]
+    runs[:] = [CheckRun("tests", "completed", PASSED, ""), CheckRun("deploy", "in_progress", None, "")]
     assert await health() == ("running", "abc123", ["deploy"])
-    runs[:] = [CheckRun("tests", "completed", "failure", "x"), CheckRun("deploy", "in_progress", None, "")]
+    runs[:] = [CheckRun("tests", "completed", FAILED, "x"), CheckRun("deploy", "in_progress", None, "")]
     assert await health() == ("failed", "abc123", ["tests"]), "a failure counts before the rest finish"
     # A deploy a later merge replaced is canceled: no sign the base is broken.
-    runs[:] = [CheckRun("tests", "completed", "success", ""), CheckRun("deploy", "completed", "cancelled", "")]
+    runs[:] = [CheckRun("tests", "completed", PASSED, ""), CheckRun("deploy", "completed", STOPPED, "", stop=CANCELED)]
     assert (await health())[0] == "healthy"
     local = await ActivityEnvironment().run(
         activities.base_health, BaseHealthRequest(repo="/tmp/origin.git", base="main")

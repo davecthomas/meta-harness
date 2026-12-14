@@ -73,6 +73,17 @@ from meta_harness.code_hosts.base import (
     PullRequest,
     Release,
     app_place,
+    PASSED,
+    FAILED,
+    STOPPED,
+    TIME_LIMIT,
+    REPLACED,
+    CANCELED,
+    LOST_RUNNER,
+    STALE,
+    NOT_STARTED,
+    NEEDS_ACTION,
+    CANCELED_STOPS,
 )
 from meta_harness import environment
 from meta_harness import issue_text
@@ -134,8 +145,6 @@ WRITE_ACTIONS = {"actions": "write"}
 ACTIONS_RUN = re.compile(r"/actions/runs/(\d+)")
 # How many of the pull requests merged last are read for the newest run of a check the default branch skipped.
 MERGED_READ = 8
-# A check run that ends with one of these did not fail.
-PASSING_CONCLUSIONS = {"success", "neutral", "skipped"}
 PR_URL_PATTERN = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)$")
 # A check run's summary, in a fix prompt, is cut to this many characters.
 CHECK_SUMMARY_CHARS = 2000
@@ -467,6 +476,114 @@ def _actions_run(url: str) -> int | None:
     return int(found[1]) if found else None
 
 
+# GitHub's conclusions for a check run that finished and did not fail.
+_PASSED_BY = ("success", "neutral", "skipped")
+# GitHub's conclusions for a check run that did not finish, and why each stopped. A time limit or a newer run that
+# stopped a job is said only in what GitHub wrote on it (_runner_notes).
+_STOPPED_BY = {
+    "cancelled": CANCELED,
+    "timed_out": TIME_LIMIT,
+    "stale": STALE,
+    "startup_failure": NOT_STARTED,
+    "action_required": NEEDS_ACTION,
+}
+# The conclusions whose GitHub Actions jobs are read for what GitHub wrote on them: a time limit, a newer run or a
+# lost runner each ends a job with one of these.
+_NOTED = ("cancelled", "timed_out", "failure")
+# Where GitHub files what it writes on a job itself, apart from what a job's steps write on the repo's files.
+RUNNER_NOTES_PATH = ".github"
+# What GitHub writes on a job it stopped at its time limit: the limit as a Go duration (10m0s, 1h0m0s) or in words
+# (360 minutes).
+LIMIT_NOTE = re.compile(r"exceeded the maximum execution time of\s+(\d[\d.hms]*)(?:\s*(hour|minute|second)s?\b)?", re.I)
+LIMIT_PART = re.compile(r"(\d+(?:\.\d+)?)([hms])")
+LIMIT_UNIT_SECONDS = {"h": 3600, "m": 60, "s": 1, "hour": 3600, "minute": 60, "second": 1}
+# What GitHub writes on a run a newer one replaced: its concurrency group keeps only the newest waiting run.
+REPLACED_NOTE = re.compile(r"higher priority waiting request", re.I)
+# What GitHub writes on a job whose runner stopped answering, or was shut down, before the job could end.
+LOST_RUNNER_NOTE = re.compile(r"lost communication with the server|received a shutdown signal", re.I)
+# What was read of each completed check run, which never changes: by repo and check run, what GitHub wrote on it.
+_read_notes: dict[tuple[str, int], list[str]] = {}
+READ_NOTES_MOST = 1000
+
+
+def _limit_seconds(note: str) -> int | None:
+    """The time limit a note of GitHub's names, in seconds; None when it names none Muxxy can read."""
+    found = LIMIT_NOTE.search(note)
+    if not found:
+        return None
+    amount, unit = found[1].rstrip("."), found[2]
+    if unit:
+        try:
+            return int(float(amount) * LIMIT_UNIT_SECONDS[unit.lower()])
+        except ValueError:
+            return None
+    parts = LIMIT_PART.findall(amount)
+    if not parts or "".join(number + part for number, part in parts) != amount:
+        return None
+    return int(sum(float(number) * LIMIT_UNIT_SECONDS[part] for number, part in parts))
+
+
+def _facts(
+    ended: str | None,
+    stop: str = "",
+    reason: str = "",
+    limit_seconds: int | None = None,
+    skipped: bool = False,
+    neutral: bool = False,
+) -> dict[str, Any]:
+    """How a check ended, as the fields CheckRun and check_details both carry."""
+    return {
+        "ended": ended,
+        "stop": stop,
+        "reason": reason,
+        "limit_seconds": limit_seconds,
+        "skipped": skipped,
+        "neutral": neutral,
+    }
+
+
+def _ending(conclusion: str | None, notes: Collection[str] = ()) -> dict[str, Any]:
+    """How a completed check run ended, in Muxxy's terms: GitHub's conclusion, read with what GitHub wrote on the job
+    (_runner_notes). A canceled job that reached its time limit, or that a newer run replaced, says so only there,
+    and so does a failed one whose runner was lost: it did not finish, and no step of its own failed. A conclusion
+    GitHub adds later is a stop with no reason Muxxy knows."""
+    notes = list(notes)
+    if conclusion in _PASSED_BY:
+        return _facts(PASSED, skipped=conclusion == "skipped", neutral=conclusion == "neutral")
+    if conclusion == "failure":
+        lost = next((note for note in notes if LOST_RUNNER_NOTE.search(note)), "")
+        return _facts(STOPPED, LOST_RUNNER, lost) if lost else _facts(FAILED)
+    limit = next((note for note in notes if LIMIT_NOTE.search(note)), "")
+    if conclusion in ("cancelled", "timed_out") and limit:
+        return _facts(STOPPED, TIME_LIMIT, limit, _limit_seconds(limit))
+    replaced = next((note for note in notes if REPLACED_NOTE.search(note)), "")
+    if conclusion == "cancelled" and replaced:
+        return _facts(STOPPED, REPLACED, replaced)
+    if conclusion in ("cancelled", "timed_out"):
+        return _facts(STOPPED, _STOPPED_BY[conclusion], notes[0] if notes else "")
+    return _facts(STOPPED, _STOPPED_BY.get(conclusion or "", ""))
+
+
+def _status_ending(state: str) -> dict[str, Any]:
+    """How a commit status ended: it has no notes, and only passes, fails or is still pending."""
+    if state == "pending":
+        return _facts(None)
+    return _facts(PASSED if state == "success" else FAILED)
+
+
+def merge_check_as_judged(check: dict[str, Any], merge_sha: str, later: dict[str, Any] | None) -> dict[str, Any]:
+    """A merge commit's check that did not pass, as check_details gives it, the way the task's merge wait judges it
+    (run_service.activities._merge_runs): the same check on a newer commit of the base, when there is one; a
+    canceled one whose newer run has not appeared yet, as queued. Either carries `replaced`: the merge commit and
+    how GitHub said the run it stands in for ended, which the console reads. Any other is left as it is."""
+    replaced = {"sha": merge_sha, "conclusion": check.get("conclusion")}
+    if later is not None:
+        return {**later, "replaced": replaced}
+    if check.get("stop") in CANCELED_STOPS:
+        return {**check, "status": "queued", "conclusion": None, **_facts(None), "replaced": replaced}
+    return check
+
+
 # How much of a failed job's log a fix run is given, and how many of a commit's failed checks get theirs.
 JOB_LOG_CHARS = 4000
 JOB_LOGS_MOST = 5
@@ -511,7 +628,7 @@ def checks_state(runs: list[CheckRun], required: Collection[str] = ()) -> Checks
         return ChecksState("missing" if missing else "none", [], missing)
     if any(r.status != "completed" for r in runs):
         return ChecksState("pending", [], missing)
-    failed = [r.name for r in runs if r.conclusion not in PASSING_CONCLUSIONS]
+    failed = [r.name for r in runs if r.ended != PASSED]
     if failed:
         return ChecksState("failed", failed, missing)
     return ChecksState("missing" if missing else "passed", [], missing)
@@ -1237,19 +1354,83 @@ class GitHub:
         )
         return [run for run in (runs or {}).get("check_runs", []) if not await self._dependabots(repo, run)]
 
+    async def _runner_notes(self, repo: str, run: dict[str, Any]) -> list[str]:
+        """What GitHub wrote on a completed GitHub Actions job that did not pass: the messages of its annotations
+        filed under RUNNER_NOTES_PATH, kept once read, since a completed check run never changes. Nothing for any
+        other check. Nothing, after a warning, when they cannot be read: how it ended is then read from its
+        conclusion alone, and the read of the commit's checks goes on."""
+        if (
+            run.get("status") != "completed"
+            or run.get("conclusion") not in _NOTED
+            or (run.get("app") or {}).get("slug") != ACTIONS_APP
+            or run.get("id") is None
+        ):
+            return []
+        key = (repo.lower(), int(run["id"]))
+        if key not in _read_notes:
+            try:
+                found = await self._github(
+                    repo,
+                    READ_CHECKS,
+                    "GET",
+                    f"/repos/{repo}/check-runs/{run['id']}/annotations",
+                    params={"per_page": 100},
+                )
+            except CodeHostError as err:
+                log.warning(
+                    "%s: what GitHub wrote on the check %s could not be read, so its conclusion alone says how it "
+                    "ended: %s",
+                    repo,
+                    run.get("name"),
+                    err,
+                    extra={"problem": "outside"},
+                )
+                return []
+            if len(_read_notes) >= READ_NOTES_MOST:
+                _read_notes.clear()
+            _read_notes[key] = [
+                str(note.get("message") or "")
+                for note in (found if isinstance(found, list) else [])
+                if isinstance(note, dict) and note.get("path") == RUNNER_NOTES_PATH
+            ]
+        return _read_notes[key]
+
+    async def _endings(self, repo: str, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """How each of a commit's check runs ended (_ending), for check_runs and check_details alike.
+
+        A newer run that replaces a GitHub Actions workflow run cancels all of its jobs, and GitHub says why on the
+        first only: the others had not started, and carry no word. So a canceled job of a workflow run another of
+        whose jobs was replaced was replaced too, for the same reason."""
+        found = [
+            _ending(run.get("conclusion"), await self._runner_notes(repo, run))
+            if run.get("status") == "completed"
+            else _facts(None)
+            for run in runs
+        ]
+        workflow_runs = [_actions_run(run.get("details_url") or run.get("html_url") or "") for run in runs]
+        replaced: dict[int, str] = {}
+        for workflow_run, ending in zip(workflow_runs, found):
+            if workflow_run is not None and ending["stop"] == REPLACED:
+                replaced.setdefault(workflow_run, ending["reason"])
+        for workflow_run, ending in zip(workflow_runs, found):
+            if workflow_run in replaced and ending["stop"] == CANCELED:
+                ending.update(stop=REPLACED, reason=replaced[workflow_run])
+        return found
+
     async def check_runs(self, repo: str, sha: str) -> list[CheckRun]:
-        """Every check on a commit: its check runs, and its commit statuses as runs of their own. The jobs of
-        Dependabot updates are no checks of it (_dependabots)."""
+        """Every check on a commit: its check runs, and its commit statuses as runs of their own, each with how it
+        ended (_endings). The jobs of Dependabot updates are no checks of it (_dependabots)."""
+        runs = await self._commit_check_runs(repo, sha)
         found = [
             CheckRun(
                 name=run["name"],
                 status=run["status"],
-                conclusion=run.get("conclusion"),
                 summary=_check_summary(run.get("output") or {}),
                 actions_run=_actions_run(run.get("details_url") or run.get("html_url") or ""),
                 completed_at=run.get("completed_at"),
+                **ending,
             )
-            for run in await self._commit_check_runs(repo, sha)
+            for run, ending in zip(runs, await self._endings(repo, runs))
         ]
         combined = await self._github(repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{sha}/status")
         for status in combined.get("statuses", []):
@@ -1258,9 +1439,9 @@ class GitHub:
                 CheckRun(
                     name=status["context"],
                     status="in_progress" if state == "pending" else "completed",
-                    conclusion=None if state == "pending" else ("success" if state == "success" else "failure"),
                     summary=status.get("description") or "",
                     completed_at=None if state == "pending" else status.get("updated_at"),
+                    **_status_ending(state),
                 )
             )
         return found
@@ -1318,20 +1499,24 @@ class GitHub:
         )
 
     async def check_details(self, repo: str, ref: str) -> list[dict[str, Any]]:
-        """Every check on a commit (or a branch's newest), for an operator to watch: its name, how it stands, when it
-        started and ended, how long it ran, and where its log is. Commit statuses are included as checks of their
-        own, with no times. The jobs of Dependabot updates are left out, as check_runs does. Read only."""
+        """Every check on a commit (or a branch's newest), for an operator to watch: its name, how it stands, how it
+        ended (the fields of CheckRun that say so, as check_runs reads them), when it started and ended, how long it
+        ran, and where its log is. `conclusion` is GitHub's own word, which the console reads. Commit statuses are
+        included as checks of their own, with no times. The jobs of Dependabot updates are left out, as check_runs
+        does. Read only."""
+        runs = await self._commit_check_runs(repo, ref)
         found = [
             {
                 "name": run["name"],
                 "status": run["status"],
                 "conclusion": run.get("conclusion"),
+                **ending,
                 "started_at": run.get("started_at"),
                 "completed_at": run.get("completed_at"),
                 "seconds": _seconds(run.get("started_at"), run.get("completed_at")),
                 "url": run.get("html_url") or run.get("details_url"),
             }
-            for run in await self._commit_check_runs(repo, ref)
+            for run, ending in zip(runs, await self._endings(repo, runs))
         ]
         combined = await self._github(repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{ref}/status")
         for status in (combined or {}).get("statuses", []):
@@ -1341,6 +1526,7 @@ class GitHub:
                     "name": status["context"],
                     "status": "in_progress" if pending else "completed",
                     "conclusion": None if pending else ("success" if status["state"] == "success" else "failure"),
+                    **_status_ending(status["state"]),
                     "started_at": None,
                     "completed_at": None,
                     "seconds": None,
@@ -1361,7 +1547,7 @@ class GitHub:
         found: dict[str, dict[str, Any]] = {}
         for pull in merged[:MERGED_READ]:
             for check in await self.check_details(repo, pull["head"]["sha"]):
-                if check["name"] in names and check["status"] == "completed" and check["conclusion"] != "skipped":
+                if check["name"] in names and check["status"] == "completed" and not check["skipped"]:
                     found.setdefault(check["name"], check)
             if len(found) == len(set(names)):
                 break

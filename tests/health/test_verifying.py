@@ -13,7 +13,7 @@ import pytest
 from meta_harness import db
 from meta_harness.health import rules, store, verifying
 from meta_harness.planner import actions, repos
-from meta_harness.code_hosts import CheckRun
+from meta_harness.code_hosts import FAILED, PASSED, CheckRun
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, DONE, TODO, Issue, TrackerError
 
 from .test_store import NOW, conn, migrated  # noqa: F401
@@ -67,8 +67,8 @@ class Tracker:
         return True
 
 
-def run(name: str, status: str = "completed", conclusion: str | None = "success", done: datetime | None = None):
-    return CheckRun(name, status, conclusion, "", completed_at=done.isoformat() if done else None)
+def run(name: str, status: str = "completed", ended: str | None = PASSED, done: datetime | None = None, **more: Any):
+    return CheckRun(name, status, ended, "", completed_at=done.isoformat() if done else None, **more)
 
 
 class Host:
@@ -160,8 +160,8 @@ def test_a_merge_waits_for_its_deploy_check_to_succeed_on_a_commit_that_holds_it
     # Running, skipped or neutral: nothing deployed.
     for still in (
         run("Deploy", "in_progress", None),
-        run("Deploy", conclusion="skipped"),
-        run("Deploy", conclusion="neutral"),
+        run("Deploy", skipped=True),
+        run("Deploy", neutral=True),
     ):
         _advance(tracker, events, Host({NEWEST: [still]}))
         assert _row(conn)["deployed_at"] is None
@@ -351,7 +351,7 @@ def test_a_fix_whose_deploy_never_passed_in_a_week_is_filed_again_and_asked_of_t
     _named(monkeypatch)
     _merged(conn, merged_hours_ago=8 * 24)
     tracker = Tracker()
-    _advance(tracker, Events(), Host({NEWEST: [run("Deploy", conclusion="failure")]}))
+    _advance(tracker, Events(), Host({NEWEST: [run("Deploy", ended=FAILED)]}))
     row = _row(conn)
     assert (row["state"], row["fix_stale_at"], row["regressed_count"]) == (rules.FILED, NOW, 0)
     assert tracker.moves == [(REF, TODO)] and "did not pass in the 7 days" in tracker.comments[0][1]

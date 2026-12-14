@@ -31,8 +31,6 @@ from meta_harness import errors
 log = logging.getLogger("meta_harness.run_service")
 
 HEALTHY, RUNNING, RERUNNING, FAILED = "healthy", "running", "rerunning", "failed"
-# A check that ended one of these ways is no sign the base is broken: a deploy a later merge replaced is canceled.
-HEALTHY_CONCLUSIONS = (*code_hosts.PASSING_CONCLUSIONS, "cancelled")
 # How long a rerun's jobs may take to appear before the old failures are taken as its result. Also how long one
 # caller has to ask for a rerun before another may.
 RERUN_SHOWS_SECONDS = 180
@@ -40,6 +38,13 @@ RERUN_SHOWS_SECONDS = 180
 
 class RepairError(errors.OutsideError, RuntimeError):
     """A rerun an operator asked for could not be started. The message says what to do."""
+
+
+def healthy(run: code_hosts.CheckRun) -> bool:
+    """Whether a check's ending is no sign the base is broken: it passed, or the code host canceled it. A deploy a
+    later merge replaced ends canceled. Every reader of a base's checks asks this: base repair, whose a change's
+    failure is (base_failures.py) and the base's health before a merge (activities.base_health)."""
+    return run.ended == code_hosts.PASSED or run.stop in code_hosts.CANCELED_STOPS
 
 
 @dataclass
@@ -203,7 +208,7 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
         return Base(HEALTHY)
     sha = await code_hosts.of().branch_head(repo, base)
     runs = await code_hosts.of().check_runs(repo, sha)
-    failed = [r for r in runs if r.status == "completed" and r.conclusion not in HEALTHY_CONCLUSIONS]
+    failed = [r for r in runs if r.status == "completed" and not healthy(r)]
     running = sorted({r.name for r in runs if r.status != "completed"})
     if not runs and await code_hosts.of().pending_suites(repo, sha):
         # A commit pushed a moment ago: its workflows are queued and none of their jobs is a check yet.
@@ -315,7 +320,7 @@ async def rerun(repo: str) -> list[str]:
     if await code_hosts.of().branch_head(repo, base) != sha:
         raise newer
     runs = await code_hosts.of().check_runs(repo, sha)
-    failed = [r for r in runs if r.status == "completed" and r.conclusion not in HEALTHY_CONCLUSIONS]
+    failed = [r for r in runs if r.status == "completed" and not healthy(r)]
     if not any(r.actions_run for r in failed):
         raise RepairError(
             "the failed checks are not GitHub Actions jobs, so Muxxy cannot rerun them. Start a fix task, or rerun "

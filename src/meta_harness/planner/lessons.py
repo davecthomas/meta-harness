@@ -305,7 +305,7 @@ async def _with_logs(
         try:
             with work.current().acting(await asyncio.to_thread(acting.of_goal, goal_id or None)).run():
                 runs = await host.check_runs(repo, sha)
-                run = next((r for r in runs if r.name == name and r.actions_run and r.conclusion == "failure"), None)
+                run = next((r for r in runs if r.name == name and r.actions_run and r.ended == code_hosts.FAILED), None)
                 log_text = await host.failed_job_log(repo, run.actions_run, name) if run and run.actions_run else ""
         except errors.MuxxyError as err:
             log.warning(

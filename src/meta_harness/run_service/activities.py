@@ -1575,8 +1575,6 @@ CHECKS_POLL_SECONDS = 30
 NO_CHECKS_SECONDS = 300
 # How long a wait goes on for a queued workflow's jobs to show before it takes the checks listed as all there are.
 SUITES_WAIT_SECONDS = 900
-# A check run that ends with one of these did not fail.
-PASSING_CONCLUSIONS = code_hosts.PASSING_CONCLUSIONS
 # How long a wait looks for a re-run's jobs to appear before it takes the old failures as the result.
 RERUN_SHOWS_SECONDS = 180
 
@@ -1589,7 +1587,7 @@ async def _rerun_flaky(request: ChecksRequest, runs: list[code_hosts.CheckRun]) 
     from meta_harness.config.kinds import remedy_tries
 
     most = remedy_tries(routing.task_policy(), "rerun_checks")
-    failed = [r for r in runs if r.conclusion not in PASSING_CONCLUSIONS and r.actions_run]
+    failed = [r for r in runs if r.ended != code_hosts.PASSED and r.actions_run]
     if not most or not failed:
         return []
     if (await outside.health()).is_down("github_actions"):
@@ -1762,7 +1760,7 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
             raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
         pending = [r.name for r in runs if r.status != "completed"]
         restarted = restarted or bool(pending)
-        if runs and not pending and not rerun and any(r.conclusion not in PASSING_CONCLUSIONS for r in runs):
+        if runs and not pending and not rerun and any(r.ended != code_hosts.PASSED for r in runs):
             # A failure may be chance: its jobs are re-run once, and this wait goes on for their result.
             rerun = True
             if await _rerun_flaky(request, runs):
@@ -1793,9 +1791,9 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
             waited += CHECKS_POLL_SECONDS
             continue
         if runs and not pending:
-            passed = sorted({r.name for r in runs if r.conclusion in PASSING_CONCLUSIONS})
+            passed = sorted({r.name for r in runs if r.ended == code_hosts.PASSED})
             # A failure the base has too is not the change's: no fix run is spent on it, and the review goes on.
-            unpassed = [r.name for r in runs if r.conclusion not in PASSING_CONCLUSIONS]
+            unpassed = [r.name for r in runs if r.ended != code_hosts.PASSED]
             whose = await base_failures.of_head(request.repo, request.base, request.head_sha, unpassed)
             failed = await _failed_checks(request.repo, [r for r in runs if r.name not in whose.inherited])
             result = ChecksResult(
@@ -1865,7 +1863,7 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
             raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
         pending = [r.name for r in runs if r.status != "completed"]
         if runs and not pending:
-            unpassed = [r.name for r in runs if r.conclusion not in PASSING_CONCLUSIONS]
+            unpassed = [r.name for r in runs if r.ended != code_hosts.PASSED]
             # A job that failed by chance is run again before a fix run is paid for.
             if unpassed and repairs and await _rerunning_merge(request):
                 pending = unpassed
@@ -1888,7 +1886,7 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
         # The repo's deploy check as the task's goal's owner set it, else the registry's.
 
         with work.current().paid_by(((await _who_pays(request.task_id)) or {}).get("owner")).run():
-            skipped = {run.name for run in runs if run.conclusion == "skipped"}
+            skipped = {run.name for run in runs if run.skipped}
             live = await asyncio.to_thread(_live, request.repo, result, skipped)
         if inherited:
             # The base's own failures, which this merge did not cause. A deploy among them means it is not live.
@@ -2002,7 +2000,7 @@ async def _merge_runs(request: MergeChecksRequest) -> list[code_hosts.CheckRun]:
     running, and stands as failed once they are done without it.
     """
     runs = await code_hosts.of().check_runs(request.repo, request.merge_sha)
-    unpassed = [r for r in runs if r.status == "completed" and r.conclusion not in PASSING_CONCLUSIONS]
+    unpassed = [r for r in runs if r.status == "completed" and r.ended != code_hosts.PASSED]
     if not unpassed:
         return runs
     newest = await code_hosts.of().newest_containing(request.repo, request.base, request.merge_sha)
@@ -2015,7 +2013,7 @@ async def _merge_runs(request: MergeChecksRequest) -> list[code_hosts.CheckRun]:
     for run in runs:
         if run in unpassed and run.name in later:
             run = later[run.name]
-        elif run in unpassed and (run.conclusion == "cancelled" or not settled):
+        elif run in unpassed and (run.stop in code_hosts.CANCELED_STOPS or not settled):
             run = code_hosts.CheckRun(run.name, "queued", None, "")
         judged.append(run)
     return judged
@@ -2105,8 +2103,6 @@ async def post_comment(request: CommentRequest) -> str:
 
 # How long a merge waits for the base's own checks when the task policy does not say.
 MERGE_WAIT_MINUTES = 60
-# A check that ended one of these ways is no sign the base is broken: a deploy a later merge replaced is canceled.
-BASE_HEALTHY_CONCLUSIONS = (*PASSING_CONCLUSIONS, "cancelled")
 
 
 @activity.defn
@@ -2124,7 +2120,7 @@ async def base_health(request: BaseHealthRequest) -> BaseHealth:
         runs = await code_hosts.of().check_runs(request.repo, sha)
     except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
-    failed = sorted({r.name for r in runs if r.status == "completed" and r.conclusion not in BASE_HEALTHY_CONCLUSIONS})
+    failed = sorted({r.name for r in runs if r.status == "completed" and not base_repair.healthy(r)})
     if failed:
         return BaseHealth(state="failed", sha=sha, checks=failed)
     running = sorted({r.name for r in runs if r.status != "completed"})
@@ -2286,12 +2282,12 @@ async def _failed_checks(repo: str, runs: list[code_hosts.CheckRun]) -> list[Fai
     cannot be read leaves the summary, which is what the fix run had before."""
     failed = []
     for run in runs:
-        if run.conclusion in PASSING_CONCLUSIONS:
+        if run.ended == code_hosts.PASSED:
             continue
         log = ""
         if (
             run.actions_run
-            and run.conclusion == "failure"
+            and run.ended == code_hosts.FAILED
             and sum(1 for f in failed if f.log) < code_hosts.JOB_LOGS_MOST
         ):
             try:

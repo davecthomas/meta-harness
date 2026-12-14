@@ -12,11 +12,11 @@ from temporalio.testing import ActivityEnvironment
 from meta_harness import github_status
 from meta_harness.run_service import activities
 from meta_harness import code_hosts
-from meta_harness.code_hosts import CheckRun, CodeHostError
+from meta_harness.code_hosts import FAILED, PASSED, CheckRun, CodeHostError
 from meta_harness.run_service.shared import MergeRequest
 
 REQUIRED = ["control-plane", "console", "e2e", "image-checks", "harness-pi"]
-GITGUARDIAN = CheckRun("GitGuardian Security Checks", "completed", "success", "")
+GITGUARDIAN = CheckRun("GitGuardian Security Checks", "completed", PASSED, "")
 
 
 def test_a_branch_that_requires_checks_with_no_run_is_missing_them_not_passed():
@@ -31,9 +31,9 @@ def test_a_branch_that_requires_checks_with_no_run_is_missing_them_not_passed():
 def test_a_running_or_failed_check_says_more_than_a_missing_one():
     running = CheckRun("e2e", "in_progress", None, "")
     assert code_hosts.github.checks_state([GITGUARDIAN, running], REQUIRED).state == "pending"
-    failed = CheckRun("e2e", "completed", "failure", "")
+    failed = CheckRun("e2e", "completed", FAILED, "")
     assert code_hosts.github.checks_state([GITGUARDIAN, failed], REQUIRED).state == "failed"
-    every = [CheckRun(name, "completed", "success", "") for name in REQUIRED]
+    every = [CheckRun(name, "completed", PASSED, "") for name in REQUIRED]
     assert code_hosts.github.checks_state([GITGUARDIAN, *every], REQUIRED).state == "passed"
 
 
