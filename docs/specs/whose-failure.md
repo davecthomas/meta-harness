@@ -1,4 +1,4 @@
-# Whose failure it is: a check and a fix round say it once, as a run does
+# Checks and fix rounds: each check runs once, and each failure goes to its owner
 
 ## Why
 
@@ -11,17 +11,23 @@ review still had findings when no review had run, and sent another fix run on th
 The limit is 20 minutes now. The same steps would follow any check that stops: a canceled run, a lost runner, a
 workflow that never starts.
 
-When something in a task's life does not succeed, Muxxy has one question: whose failure is it, and so what happens
-next? A run answers it. `failures.of_run` says whose a failed run is (Muxxy's, the provider's or the work's) and
-the next step, and `failures.CAUSES` says what each recorded cause of a stopped task comes to. A check and a fix
-round do not:
+The same day two fix rounds each ran the repo's whole test suite in the sandbox, for 13 to 14 minutes. The repo's
+own checks run that suite on every push.
 
+Both come from one gap. Muxxy has two questions about a pull request's checks: who runs a check, and whose is its
+failure? A run's own failure has one answer. `failures.of_run` says whose a failed run is (Muxxy's, the provider's
+or the work's) and the next step, and `failures.CAUSES` says what each recorded cause of a stopped task comes to.
+A check and a fix round have no such answer:
+
+- **Who runs a check is said four ways.** The coding prompt leaves the whole suite to the repo's own checks, unless
+  an acceptance check names it. The planning prompt lets an issue name it. The fix prompt runs every acceptance
+  check in every round. Only the review is told what the code host already ran (`review-checks-passed.txt`).
 - **A check is passed or not, and nothing more.** Nine files outside `code_hosts/` read a check's conclusion
   themselves, and they disagree. `base_failures.failing` counts a canceled check as no failure. `wait_checks`
   counts it as one, and that sends a fix run.
 - **Each answer was added where its case was seen.** The base fails the check too (`base_failures.py`). GitHub
   Actions is down (`outside.py`). The checks never started (`restart_checks`). A later merge canceled a deploy
-  (`_merge_runs`). They are four answers to the one question, in four places. The wait for a pull request's
+  (`_merge_runs`). They are four answers to whose a failure is, in four places. The wait for a pull request's
   checks, the one that sends a model, never got the answer for a stopped check.
 - **Three waits start a check again, each in its own way**: `_rerun_flaky` for a pull request, `_rerunning_merge`
   for a merge commit and `base_repair._rerun` for the base. A pull request's check gets one re-run for the task,
@@ -34,12 +40,22 @@ round do not:
 
 The flow:
 
-1. A check ends. The code host says how: passed, failed or stopped, and why.
-2. One function says whose failure it is and the next step.
-3. Whoever owns that kind of failure takes it. Each owner exists today.
-4. A fix round ends. It records its cause, and the Task Manager decides from the cause.
-5. Every page says what happened, in the same words.
+1. A run tests what it changed. The repo's own checks run the whole suite, once.
+2. A check ends. The code host says how: passed, failed or stopped, and why.
+3. One function says whose failure it is and the next step.
+4. Whoever owns that kind of failure takes it. Each owner exists today.
+5. A fix round ends. It records its cause, and the Task Manager decides from the cause.
+6. Every page says what happened, in the same words.
 
+- **Each check has one runner.** One fact says what a repo's own checks run on a pull request. Repo health already
+  reads the base's checks (`repo_health.py`). The planner, the coding run, the fix run and the review are each
+  told it, as the review is now (`review-checks-passed.txt`, `review-checks-run.txt`).
+  - The planner narrows each acceptance check to what the task changes, as `fix-issue.txt` says for a tracker
+    issue.
+  - A coding run and a fix round run the tests of what they changed, and a fix round runs what it was asked to
+    fix. Neither runs again what the repo's own checks run.
+  - A repo with no checks of its own has no other runner. There the run runs its acceptance checks itself, as a
+    review does now.
 - **The code host says how a check ended.** `CheckRun` says it ended passed, failed (one of its own steps failed)
   or stopped (it did not finish: canceled, timed out, stale, never started). A stopped one carries the host's
   reason, and its time limit when the limit stopped it. The GitHub adapter reads these from the conclusion and
@@ -85,11 +101,14 @@ The flow:
   where the task's path says "Checks failed" now. "Sent back for its review" shows only when a review ran. The
   sentences are kinds in `said.py`.
 - **A deploy runs old and new code side by side.** The new facts on `pull_request_checks` and `merge_checks` are a
-  new version of each event, and a changed step of the run workflow goes behind `workflow.patched`.
+  new version of each event, a changed step of the run workflow goes behind `workflow.patched`, and a prompt that
+  takes a new value is a new prompt beside the old one.
 - **The design doc gets the rule** under Friction rules: a model is sent only a failure that is the work's.
 
 ## Decisions
 
+- **The whole suite is the repo's own checks' to run, even when an acceptance check names it.** They run it on
+  every push, and a failure there comes back to a fix run with its log.
 - **A failed check keeps its one re-run before a fix run.** A re-run costs minutes and no money. A model run for a
   failure by chance is the mistake this spec removes.
 - **A stop at the time limit is not always the repo's.** A change can make a test hang. How long the check usually
@@ -105,6 +124,9 @@ docs/technical-design.md
 
 ## Tests
 
+- The planning prompt asks for acceptance checks narrowed to what the task changes.
+- A coding run's and a fix round's prompt, for a repo with checks of its own: each names them and leaves the whole
+  suite to them. For a repo with none: each says to run the acceptance checks.
 - `of_check`: one test for each row of the table.
 - The GitHub adapter reads a canceled check whose annotation names its time limit as stopped at that limit.
 - December 14, as a workflow test: a check stops, is started again and fails for a reason, a fix run pushes, and
