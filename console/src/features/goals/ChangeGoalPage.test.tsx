@@ -36,8 +36,10 @@ const GOAL = {
   issues: [],
 };
 
-function stub(goal: Record<string, unknown> = GOAL) {
-  vi.stubGlobal("fetch", (url: string) => {
+function stub(goal: Record<string, unknown> = GOAL, pick: Record<string, string> = {}, said?: string) {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/goals/g-1/repos/pick" && init?.method === "POST") return respond(said ? { repos: pick, said } : { repos: pick });
+    if (url === "/v1/needs") return respond({ needs: [], waiting: [], informs: [] });
     if (url === "/v1/goals/g-1") return respond(goal);
     if (url === "/v1/repos" || url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/a" }, { name: "o/b" }] });
     if (url === "/v1/trackers") return respond(TRACKERS);
@@ -129,4 +131,40 @@ test("Cancel with changes asks before leaving", async () => {
   expect(screen.queryByText("Goal page")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Discard" }));
   expect(await screen.findByText("Goal page")).toBeTruthy();
+});
+
+test("unticking a saved repo marks it removed, ticking a new one marks it added, and the step says Changed", async () => {
+  stub();
+  show("/goals/g-1/change?step=2");
+  const step = await screen.findByTestId("step-2");
+  expect(within(step).queryByText("removed")).toBeNull();
+  fireEvent.click(await within(step).findByRole("checkbox", { name: /o\/a/ }));
+  fireEvent.click(within(step).getByRole("checkbox", { name: /o\/b/ }));
+  await waitFor(() => expect(within(step).getByText("removed")).toBeTruthy());
+  expect(within(step).getByText("added")).toBeTruthy();
+  expect(screen.getByTestId("changed-2").textContent).toBe("Changed");
+});
+
+test("Let Muxxy pick again ticks the picked repos and shows each reason", async () => {
+  stub(GOAL, { "o/b": "It holds the export." });
+  show("/goals/g-1/change?step=2");
+  const step = await screen.findByTestId("step-2");
+  expect(within(step).getByText("Muxxy reads the goal and picks its repos, with a reason for each.")).toBeTruthy();
+  fireEvent.click(within(step).getByRole("button", { name: "Let Muxxy pick again" }));
+  expect(await within(step).findByText("It holds the export.")).toBeTruthy();
+  expect((within(step).getByRole("checkbox", { name: /o\/b/ }) as HTMLInputElement).checked).toBe(true);
+  expect((within(step).getByRole("checkbox", { name: /o\/a/ }) as HTMLInputElement).checked).toBe(false);
+  expect(within(step).getByText("added")).toBeTruthy();
+  expect(within(step).getByText("removed")).toBeTruthy();
+});
+
+test("an empty pick shows the no_repo_found sentence", async () => {
+  const sentence = "Muxxy found no repo for this goal among the repos you can push to. Choose its repos.";
+  stub(GOAL, {}, sentence);
+  show("/goals/g-1/change?step=2");
+  const step = await screen.findByTestId("step-2");
+  fireEvent.click(within(step).getByRole("button", { name: "Let Muxxy pick again" }));
+  expect(await within(step).findByTestId("pick-none")).toBeTruthy();
+  expect(within(step).getByTestId("pick-none").textContent).toContain("Muxxy found no repo for this goal among the repos you can push to.");
+  expect((within(step).getByRole("checkbox", { name: /o\/a/ }) as HTMLInputElement).checked).toBe(true);
 });

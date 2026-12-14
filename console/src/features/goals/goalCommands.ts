@@ -77,7 +77,8 @@ export const GOAL_FORMS: Command[] = [
     says: "Opens the goal's settings, where you change what the goal says and how it runs.",
     takes: ["goal"],
     changes: false,
-    names: ["patchGoal", "acceptEnrichment"],
+    // pickRepos: Let Muxxy pick again, on the Change goal page, where the same settings are changed.
+    names: ["patchGoal", "acceptEnrichment", "pickRepos"],
     runs: opens((given) => `/goals/${goal(given)}?tab=settings`),
   },
   {

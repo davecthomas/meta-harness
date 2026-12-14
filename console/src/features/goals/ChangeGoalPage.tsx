@@ -85,6 +85,21 @@ function ChangeForm({ goal }: { goal: Goal }) {
   const [more, setMore] = useState(false);
   const [picking, setPicking] = useState(false);
   const improver = useAction();
+  const picker = useAction();
+  // Muxxy's reason for each repo it picked, kept for the save to send as repo_reasons.
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  // The sentence the server gives when Muxxy finds no repo.
+  const [noneSaid, setNoneSaid] = useState<string | null>(null);
+  const pickAgain = () =>
+    picker.act(async (run) => {
+      const answer = await run(api.pickRepos(goal.id, statement));
+      const picked = answer.repos;
+      const names = Object.keys(picked);
+      setNoneSaid(names.length ? null : (answer.said ?? null));
+      if (!names.length) return;
+      form.setChosen(names);
+      setReasons(picked);
+    });
 
   const trackersRead = listed.data !== null || listed.error !== null;
   const readable = trackersRead;
@@ -191,6 +206,9 @@ function ChangeForm({ goal }: { goal: Goal }) {
           ready
           offered={registered.data !== null ? repos : null}
           picksRepos={false}
+          marks={{ removed: goal.repos.filter((r) => !chosen.includes(r)), added: chosen.filter((r) => !goal.repos.includes(r)) }}
+          reasons={reasons}
+          pickAgain={{ onPick: () => void pickAgain(), busy: picker.busy, failed: picker.failed, none: noneSaid }}
           trackers={trackers}
           onTracker={noop}
           onSettings={noop}
