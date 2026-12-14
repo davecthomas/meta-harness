@@ -55,11 +55,17 @@ def test_the_deployments_own_work_names_no_user_and_a_header_set_by_the_caller_s
     assert kept[user_keys.PROJECT_HEADER] == "acme/docs"
 
 
-def test_a_call_elsewhere_or_for_a_grant_is_left_alone():
-    """A grant names its run's user and repo itself; a call to anywhere else carries neither."""
+def test_a_call_elsewhere_for_a_grant_or_for_many_goals_is_left_alone():
+    """A grant names its run's user and repo itself; a call to anywhere else carries neither. An embeddings call
+    reads many goals at once, such as the similar-goals check, and the deployment pays for it: the person signed in
+    is not named on it."""
     goal = work.Work.for_goal({"created_by": ANA, "repos": ["acme/web"]})
 
-    for url in ("http://elsewhere.test/v1/structured", "http://gateway.test/v1/run-grants"):
+    for url in (
+        "http://elsewhere.test/v1/structured",
+        "http://gateway.test/v1/run-grants",
+        "http://gateway.test/v1/embeddings",
+    ):
         headers = _stamped(goal, url)
         assert user_keys.CALLER_HEADER not in headers and user_keys.PROJECT_HEADER not in headers, url
 

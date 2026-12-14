@@ -216,12 +216,12 @@ def attributed() -> tuple[str | None, str]:
 
 
 def attribute(request: httpx.Request) -> None:
-    """Names, on a call to the gateway, the user and the repo the work in effect is for, so the gateway's cost
-    record can be split by each. Never on a run's own call under its grant: the grant names both. A header the
-    caller set stays."""
-    if not request.headers.get("Authorization", "").startswith("Bearer ") or request.url.path.startswith(
-        "/v1/run-grants"
-    ):
+    """Names, on a model call to the gateway, the user and the repo the work in effect is for, so the gateway's
+    cost record can be split by each. Only on a call for one person's work, a call their keys would pay for
+    (PROFILE_PATHS): an embeddings call reads many goals at once, such as the similar-goals check, and the
+    deployment pays for it. Never on a run's own call under its grant: the grant names both. A header the caller
+    set stays."""
+    if not request.headers.get("Authorization", "").startswith("Bearer ") or request.url.path not in PROFILE_PATHS:
         return
     caller, repo = attributed()
     if caller and CALLER_HEADER not in request.headers:
