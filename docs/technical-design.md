@@ -1237,6 +1237,9 @@ The `choose_repo` need has no Done: that closes an issue as done, and nobody did
 opens the Repos field on the goal's Settings tab, where the `no_repo_found` need opens too. Naming the repo in
 the issue's own text lifts the hold as before (`sweep._take_in_one`).
 
+`PATCH /v1/goals/{id}` also takes `adversarial_review` (a boolean; null leaves it as it is). The route saves it with
+`plan_review.set_enabled`, not `store.update`, before it answers the goal. A PATCH may send only that field.
+
 A change of a goal's repos (`PATCH /v1/goals/{id}`) lets go of each unstarted issue outside the new repos, except
 one held as `no_repo`: the repo on its link only stands in for one, so the link takes the goal's first repo
 (`store.update`). The route then calls `issue_repo.place`: an issue with exactly one of the goal's repos that no
