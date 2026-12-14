@@ -194,7 +194,8 @@ jobs:
     needs: scope
     if: ${{ !cancelled() && !contains(fromJSON(needs.scope.outputs.skip || '[]'), 'console web app') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # A normal run takes 6 to 10 minutes. The limit only stops a stuck job, so it sits well above that.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: console
