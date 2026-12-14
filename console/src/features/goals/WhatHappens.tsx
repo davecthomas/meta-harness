@@ -8,7 +8,7 @@ import { approvesItself, type Autonomy } from "./autonomy";
 export type RunningChoice = "cancel" | "finish" | null;
 
 const names = (list: string[]): string => [...new Set(list)].join(", ");
-const PARKED = new Set(["ready", "review_unresolved"]);
+const PARKED: Record<string, true> = { ready: true, review_unresolved: true };
 
 // Whether Save must wait: a reason refuses the save, or started tasks need a choice first.
 export function mustWait(preview: ChangePreview | null, running: RunningChoice): boolean {
@@ -48,7 +48,7 @@ export function WhatHappens(p: Props) {
   const { preview } = p;
   const where = names(preview.running.map((t) => t.repo));
   const count = preview.running.length;
-  const parked = preview.running.some((t) => PARKED.has(t.status));
+  const parked = preview.running.some((t) => t.status in PARKED);
   const left = preview.not_started;
   const made = left.filter((i) => i.created).length;
   const stay = left.length - made;
