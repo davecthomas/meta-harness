@@ -213,7 +213,10 @@ def test_pick_again_answers_an_empty_pick(world, monkeypatch):
     goal = _two_repos(world)
     _pick_stub(monkeypatch, {})
     answer = world.post(f"/v1/goals/{goal['id']}/repos/pick", json={"statement": "x"}, headers=OPERATOR)
-    assert answer.status_code == 200 and answer.json() == {"repos": {}}
+    assert answer.status_code == 200 and answer.json()["repos"] == {}
+    assert (
+        answer.json()["said"] == "Muxxy found no repo for this goal among the repos you can push to. Choose its repos."
+    )
     assert _rows(goal["id"]) == goal
 
 

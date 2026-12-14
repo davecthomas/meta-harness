@@ -9,8 +9,6 @@ import { aiWriting } from "../../components/AiWriting";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { useData } from "../../data";
-import { sayServed } from "../../said";
-import { aboutGoal } from "../overview/needsYou";
 import { speaking } from "../speech/SpeakButton";
 import { useAction } from "../../action";
 import { ImproveGoal } from "./ImproveGoal";
@@ -90,16 +88,14 @@ function ChangeForm({ goal }: { goal: Goal }) {
   const picker = useAction();
   // Muxxy's reason for each repo it picked, kept for the save to send as repo_reasons.
   const [reasons, setReasons] = useState<Record<string, string>>({});
-  const [found, setFound] = useState<boolean | null>(null);
-  const needs = useData(api.needs()).data?.needs;
-  // The sentence of the goal's no_repo_found need, from the shared needs list.
-  const noRepoNeed = (needs ?? []).find((n) => n.action === "no_repo_found" && aboutGoal(n, goal.id));
-  const noRepoSaid = noRepoNeed ? sayServed(noRepoNeed.said, noRepoNeed.what) : "Muxxy found no repo for this goal. Choose its repos.";
+  // The sentence the server gives when Muxxy finds no repo.
+  const [noneSaid, setNoneSaid] = useState<string | null>(null);
   const pickAgain = () =>
     picker.act(async (run) => {
-      const picked = (await run(api.pickRepos(goal.id, statement))).repos;
+      const answer = await run(api.pickRepos(goal.id, statement));
+      const picked = answer.repos;
       const names = Object.keys(picked);
-      setFound(names.length > 0);
+      setNoneSaid(names.length ? null : (answer.said ?? null));
       if (!names.length) return;
       form.setChosen(names);
       setReasons(picked);
@@ -212,7 +208,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
           picksRepos={false}
           marks={{ removed: goal.repos.filter((r) => !chosen.includes(r)), added: chosen.filter((r) => !goal.repos.includes(r)) }}
           reasons={reasons}
-          pickAgain={{ onPick: () => void pickAgain(), busy: picker.busy, failed: picker.failed, none: found === false ? noRepoSaid : null }}
+          pickAgain={{ onPick: () => void pickAgain(), busy: picker.busy, failed: picker.failed, none: noneSaid }}
           trackers={trackers}
           onTracker={noop}
           onSettings={noop}

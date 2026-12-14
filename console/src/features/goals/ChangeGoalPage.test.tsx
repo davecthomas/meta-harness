@@ -36,10 +36,10 @@ const GOAL = {
   issues: [],
 };
 
-function stub(goal: Record<string, unknown> = GOAL, pick: Record<string, string> = {}, needs: unknown[] = []) {
+function stub(goal: Record<string, unknown> = GOAL, pick: Record<string, string> = {}, said?: string) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-    if (url === "/v1/goals/g-1/repos/pick" && init?.method === "POST") return respond({ repos: pick });
-    if (url === "/v1/needs") return respond({ needs, waiting: [], informs: [] });
+    if (url === "/v1/goals/g-1/repos/pick" && init?.method === "POST") return respond(said ? { repos: pick, said } : { repos: pick });
+    if (url === "/v1/needs") return respond({ needs: [], waiting: [], informs: [] });
     if (url === "/v1/goals/g-1") return respond(goal);
     if (url === "/v1/repos" || url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/a" }, { name: "o/b" }] });
     if (url === "/v1/trackers") return respond(TRACKERS);
@@ -159,8 +159,8 @@ test("Let Muxxy pick again ticks the picked repos and shows each reason", async 
 });
 
 test("an empty pick shows the no_repo_found sentence", async () => {
-  const need = { key: "no_repo_found:g-1", action: "no_repo_found", goal_id: "g-1", what: "Muxxy found no repo for this goal among the repos you can push to. Choose its repos.", ref: "" };
-  stub(GOAL, {}, [need]);
+  const sentence = "Muxxy found no repo for this goal among the repos you can push to. Choose its repos.";
+  stub(GOAL, {}, sentence);
   show("/goals/g-1/change?step=2");
   const step = await screen.findByTestId("step-2");
   fireEvent.click(within(step).getByRole("button", { name: "Let Muxxy pick again" }));

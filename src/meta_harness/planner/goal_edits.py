@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
 from meta_harness import db, errors, owners, shown, work
-from meta_harness.planner import goal_changes, goal_moves, plan_api, plans, planning, repo_pick, store
+from meta_harness.planner import actions, goal_changes, goal_moves, plan_api, plans, planning, repo_pick, store
 
 # The statuses of a task that has started: it runs, a person took it over, or it waits on an open pull request.
 STARTED = (*shown.LIVE, "ready", "review_unresolved")
@@ -207,7 +207,7 @@ def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..
     @app.post("/v1/goals/{goal_id}/repos/pick")
     async def pick_again(goal_id: str, body: PickIn, who: str = Depends(operator)) -> dict:
         """Pick the goal's repos again for the description sent, and save nothing. Answers {repos: {name:
-        reason}}; empty when Muxxy found none. 409 for a met or canceled goal."""
+        reason, said}; `said` is the no_repo_found sentence, set only when Muxxy found none. 409 for a met or canceled goal."""
         goal = await asyncio.to_thread(current, goal_id)
         if goal["status"] in goal_changes.CLOSED:
             raise goal_changes.GoalClosed("this goal is closed: reopen it first, then change it")
@@ -216,4 +216,6 @@ def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..
                 picked = await repo_pick.pick({**goal, "statement": body.statement})
         except planning.PlanError as err:
             raise errors.YoursToFix(str(err)) from err
-        return {"repos": picked}
+        if picked:
+            return {"repos": picked}
+        return {"repos": {}, "said": actions.said({"action": "no_repo_found"}, goal, None, None, None)}
