@@ -19,6 +19,7 @@ from meta_harness import errors
 # for whose a check is read too (check_endings.py).
 from meta_harness.check_endings import (
     CANCELED as CANCELED,
+    ERRORED as ERRORED,
     FAILED as FAILED,
     LOST_RUNNER as LOST_RUNNER,
     NEEDS_ACTION as NEEDS_ACTION,
@@ -181,7 +182,8 @@ class CheckRun:
     actions_run: int | None = None
     # When it completed, as the code host says (ISO 8601); None while it runs or when the host does not say.
     completed_at: str | None = None
-    # Why a stopped check stopped: TIME_LIMIT, REPLACED, CANCELED, LOST_RUNNER, STALE, NOT_STARTED or NEEDS_ACTION.
+    # Why a stopped check stopped: TIME_LIMIT, REPLACED, CANCELED, LOST_RUNNER, STALE, NOT_STARTED, NEEDS_ACTION or
+    # ERRORED.
     # "" for a check that did not stop, and for one whose host gave a way of ending Muxxy does not know.
     stop: str = ""
     # The host's own words for the stop, such as "The job has exceeded the maximum execution time of 10m0s". "" when
