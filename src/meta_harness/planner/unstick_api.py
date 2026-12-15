@@ -38,6 +38,7 @@ STEPS_FOR_HOLDS = {RAISE: "raises its spend limit for its next run", END_HOLD: "
 # Why a task with one of these first moves is left for the operator.
 LEFT_FOR = {
     "open_pull_request": "its pull request needs something only a person gives on the code host",
+    "reopen_pull_request": "Muxxy closed its pull request and GitHub would not reopen it: reopen it on its page",
     "open_goal": "its goal is not running: resume it or approve its plan",
     "merge_as_is": "merging it with its review's findings unfixed is yours to decide",
     "cancel": "canceling it is yours to decide",

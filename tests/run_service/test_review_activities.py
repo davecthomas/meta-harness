@@ -651,7 +651,19 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
     async def restart_checks(repo, number):
         if seen.get("restart_refuses"):
             raise CodeHostError("GitHub answered 502", retryable=True, status=502)
+        if seen.get("reopen_refuses"):
+            seen["pull_state"] = "closed"
+            raise code_hosts.PullRequestLeftClosed("GitHub answered 422", status=422)
         seen["restarted"].append(number)
+        # GitHub starts a new run of each workflow a pull request event ran, as a reopen does, unless the workflow's
+        # trigger leaves reopened out (seen["reopen_starts_nothing"]).
+        if not seen.get("reopen_starts_nothing") and not isinstance(seen["workflow_runs"], Exception):
+            listed = list(seen["workflow_runs"])
+            seen["workflow_runs"] = listed + [
+                code_hosts.WorkflowRun(run.id * 100, run.workflow, run.event, run.number + 1, run.ref)
+                for run in listed
+                if run.event in code_hosts.REOPEN_EVENTS
+            ]
 
     async def check_runs(repo, sha):
         found = answers[min(seen["reads"], len(answers) - 1)]

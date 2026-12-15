@@ -317,6 +317,11 @@ CAUSES: dict[str, Cause] = {
     # workflows.py _merge). The task is ready again, and the Task Manager sends it back through its review loop, whose
     # wait starts the check again (supervisor/rules.py _stopped_check). A person's retry does the same.
     "merge_refused_check_stopped": Cause("none", lift=RUN),
+    # --- a pull request the wait for its checks closed to start them again, that GitHub would not reopen ---
+    # (run_service/activities.py _restart). It stays closed, and its task is not over: a person reopens it, whose
+    # button then sends the task back through its checks (planner/restart_checks_api.py). Until then the Task Manager
+    # and the goal's sweep leave the closed pull request be (supervisor/pulls.py left_closed).
+    "pull_left_closed": Cause("none", lift="reopen_pull_request"),
     # --- a review or security review run that gave no verdict, for a reason of its own (reviewer_cause) ---
     # The reviewer is not the task's work: its turn or time limit, a full disk or a reply cut off says nothing of the
     # change, so no issue is split or edited for it. A new review can pass, so Muxxy retries it as it retries a run
@@ -829,6 +834,11 @@ CHECK_STOPPED = "check_stopped"
 # In the order that decides for several checks at once, after any failure of the work's: an outage first, then a
 # limit that is too low, then what a person is asked.
 CHECK_CAUSES = (CHECKS_STOPPED_OUTSIDE, CHECK_LIMIT_LOW, CHECK_LIMIT_UNKNOWN, CHECK_STOPPED)
+# The wait for a pull request's checks closed it to start them again, and GitHub would not reopen it.
+PULL_LEFT_CLOSED = "pull_left_closed"
+# Every cause the wait for a pull request's checks ends a review loop with (its answer's cause): a check that stopped
+# where no failure was the work's, or a pull request its restart left closed.
+CHECKS_WAIT_CAUSES = (*CHECK_CAUSES, PULL_LEFT_CLOSED)
 # A fix round asked only for failed checks changed nothing, and the checks failed the same way when run once more.
 CHECKS_STILL_FAIL = "checks_still_fail"
 # The causes no step starts over (supervisor/rules.py _parked, moves.ranked): the work may be right, and a start over

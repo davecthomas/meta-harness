@@ -42,7 +42,7 @@ calls cleanup_run, which revokes the grant and removes the per-run sandbox.
 import asyncio
 import contextlib
 import hashlib
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 from collections.abc import Awaitable, Collection
@@ -1611,6 +1611,27 @@ SUITES_WAIT_SECONDS = 900
 # How long a wait looks for the jobs it ran again to appear before it takes the old results as the answer, and for a
 # newer run to show for a check the host says was replaced.
 RERUN_SHOWS_SECONDS = 180
+# How long a wait looks for the workflow runs its restart's reopen started before it takes it that the reopen started
+# none for a check: its workflow does not run when a pull request is reopened (_reopened). As long as a re-run's jobs
+# get to show: GitHub makes a reopened pull request's runs within seconds, so a run missing this long is most likely
+# none, and the step after that guess is a re-run of the check, which costs minutes of checks and no model.
+REOPEN_SHOWS_SECONDS = RERUN_SHOWS_SECONDS
+
+
+@dataclass
+class _Reopen:
+    """A restart of a pull request's checks whose reopen the wait has yet to read (_reopened): the checks it was for,
+    the workflow run a new one of each would take the place of, by name (checks_again.reopen_starts), when in seconds
+    of the wait it was made, and what its rows name."""
+
+    runs: list[code_hosts.CheckRun]
+    replaced: dict[str, code_hosts.WorkflowRun]
+    at: int
+    situation: str
+    most: int
+    retries: int
+    workflows: str
+    number: int
 
 
 class _Wait:
@@ -1628,10 +1649,16 @@ class _Wait:
         # Set once this wait closed and reopened the pull request (_restart), so it does that once at its head even
         # when its record could not be written.
         self.restarted = False
+        # That restart, until the wait knows what its reopen started (_reopened).
+        self.reopen: _Reopen | None = None
+        # Set when the restart closed the pull request and GitHub would not reopen it: the wait ends (_left_closed).
+        self.left_closed = False
         # In seconds of this wait: when the host first said a newer run replaced a check on a head that has not moved.
         self.replaced_at: int | None = None
         self.usual: dict[str, int] | None = None
         self.warned = False
+        # How long this wait has waited, in seconds, as of its current read: when a restart was made (_Reopen.at).
+        self.waited = 0
 
 
 class UnknownChecksState(errors.Fault):
@@ -1730,6 +1757,8 @@ async def _settle(
         if not earlier.read:
             earlier = await asyncio.to_thread(_earlier, request.task_id, request.head_sha)
         restarted = await _restart(request, low, earlier, wait, head, for_limit=True)
+        if wait.left_closed:
+            return _left_closed(passed, answers)
         if restarted:
             wait.started |= {r.name for r in restarted}
             wait.ran_again = True
@@ -1743,6 +1772,8 @@ async def _settle(
         # is re-run, and its row says why (_run_again), so a later wait at this commit runs it no more.
         first = [r for r in again if r.name not in once]
         restarted = await _restart(request, first, earlier, wait, head if stopped else None) if first else []
+        if wait.left_closed:
+            return _left_closed(passed, answers)
         rest = [r for r in again if r not in restarted]
         made = {r.name for r in restarted} | (await _run_again(request, rest, most, earlier, once) if rest else set())
         # A failed check re-run, or one the code host would not re-run, has used its re-run. A stopped check that
@@ -1757,6 +1788,15 @@ async def _settle(
         state, cause = failures.of_checks(found for _, found in answers)
     started = earlier.started | wait.started
     return await _answer(request, wait, answers, (state, cause), passed, head, started)
+
+
+def _left_closed(passed: list[str], answers: list[tuple[code_hosts.CheckRun, failures.CheckFailure]]) -> ChecksResult:
+    """The wait's answer once its restart closed the pull request and GitHub would not reopen it: no check started
+    again, and the pull request is closed. The review loop ends on that cause (failures.PULL_LEFT_CLOSED), as on a
+    check that stopped, and names no check, since none stopped for it. The Task Manager asks a person to reopen it,
+    and nothing ends the task meanwhile (supervisor/pulls.py left_closed)."""
+    inherited = sorted(run.name for run, found in answers if found.step == failures.BASE_REPAIR)
+    return ChecksResult(state="stopped", passed=passed, inherited=inherited, cause=failures.PULL_LEFT_CLOSED)
 
 
 async def _answer(
@@ -1921,13 +1961,14 @@ async def _restart(
     """Starts a pull request's checks again by closing and reopening it (checks_again.restart), in place of the re-run
     of their failed jobs, when the base has a workflow change the branch lacks (checks_again.workflows_behind). A
     reopen starts only the workflows a pull request event runs (checks_again.reopen_starts), so the restart is for
-    those checks of runs only: it is each failed one's re-run for the task and each stopped one's start at this
-    commit. Returns the checks it started again; none when it did not restart. The caller re-runs the rest as before
-    (_run_again).
+    those checks of runs only. Returns the checks it is for; none when it did not restart. The caller re-runs the rest
+    as before (_run_again), and holds these as re-run or started in this wait.
 
-    The commit keeps the old runs beside the new ones. The wait goes on as after a re-run: until GitHub makes the new
-    runs, the old results are all the commit shows (RERUN_SHOWS_SECONDS), and once it has, the code host's read of
-    the checks leaves the old ones out (code_hosts.GitHub._standing).
+    Its row counts none of them in the ledger. The wait reads what the reopen started first (_reopened): a check with
+    a newer run counts as its re-run or start there, and one with none is judged again by its old result, so it is
+    re-run as before. The commit keeps the old runs beside the new ones: once GitHub has made the new runs, the code
+    host's read of the checks leaves the old ones out (code_hosts.GitHub._standing). A pull request the restart closed
+    and GitHub would not reopen ends the wait (wait.left_closed, _left_closed).
 
     Only with a pull request and its base named, with the task policy's remedies.restart_checks on, and at a head
     whose checks were not restarted before, by this wait, the Task Manager or a person: the new runs a restart starts
@@ -1964,7 +2005,7 @@ async def _restart(
     if not behind or workflows in earlier.restarted_for:
         return []
     try:
-        runs = await checks_again.reopen_starts(request.repo, request.head_sha, runs)
+        starts = await checks_again.reopen_starts(request.repo, request.head_sha, runs)
     except code_hosts.CodeHostError as err:
         activity.logger.warning(
             "wait_checks: could not read which workflows a reopen of %s starts again: %s. Muxxy runs its failed jobs "
@@ -1974,30 +2015,36 @@ async def _restart(
             extra={"problem": "outside"},
         )
         return []
-    if not runs:
+    if not starts:
         return []
+    runs = [run for run, _ in starts]
     repo, number = code_hosts.pr_number(request.pr_url)
     failed = [r.name for r in runs if r.ended == code_hosts.FAILED]
     stopped = [r for r in runs if r.ended != code_hosts.FAILED]
     # The words name the checks and how they ended, and the base; the commit is in the ledger's finding (said.py).
     facts = {"failed": failed, **(said.started_facts(stopped) if stopped else {}), "number": number}
     because, did, next_step = said.remedy_words("checks_restarted", {**facts, "base": request.base})
+    situation = "checks_failed" if failed else "checks_stopped"
     try:
         unrecorded = await checks_again.restart(
             repo,
             number,
             request.head_sha,
             task_id=request.task_id,
-            situation="checks_failed" if failed else "checks_stopped",
+            situation=situation,
             because=because,
             did=did,
             next_step=next_step,
             most=most,
-            rerun=failed,
-            started=[r.name for r in stopped],
+            asked=[r.name for r in runs],
             retries=earlier.retries,
             workflows=workflows,
         )
+    except code_hosts.PullRequestLeftClosed:
+        # The code host logged it with what to do. The checks cannot start on a closed pull request, so the wait ends
+        # and a person reopens it: going on would read the closed pull request's old results as the answer.
+        wait.left_closed = True
+        return []
     except code_hosts.CodeHostError as err:
         activity.logger.warning(
             "wait_checks: could not close and reopen %s to start its checks again: %s. Muxxy runs its failed jobs "
@@ -2008,6 +2055,8 @@ async def _restart(
         )
         return []
     wait.restarted = True
+    replaced = {run.name: found for run, found in starts}
+    wait.reopen = _Reopen(runs, replaced, wait.waited, situation, most, earlier.retries, workflows, number)
     if unrecorded is not None:
         # The ledger is a database write whose statement is fixed, so what fails it is the database.
         activity.logger.warning(
@@ -2017,6 +2066,64 @@ async def _restart(
             extra={"problem": "outside"},
         )
     return runs
+
+
+async def _reopened(request: ChecksRequest, wait: _Wait, waited: int) -> bool:
+    """Whether the wait knows what its restart's reopen started (wait.reopen), so its checks' results can be judged.
+    Each read asks the code host for the commit's workflow runs (checks_again.reopen_started). Once every check the
+    restart was for has a newer run, or REOPEN_SHOWS_SECONDS have passed, the second restart row is written
+    (checks_again.reopened): a check with a newer run counts as its re-run or start. A check with none was started by
+    nothing, so this wait no longer holds it as re-run or started: its old result is judged as before the restart, and
+    the re-run of its failed jobs, which GitHub does run, is its re-run or start (_settle). A read that fails counts as
+    no newer run, after a warning."""
+    reopen = wait.reopen
+    if reopen is None:
+        return True
+    try:
+        shown = await checks_again.reopen_started(request.repo, request.head_sha, reopen.replaced)
+    except code_hosts.CodeHostError as err:
+        activity.logger.warning(
+            "wait_checks: could not read which workflows the reopen of %s started: %s. If GitHub keeps failing, check "
+            "its status page",
+            request.pr_url,
+            err,
+            extra={"problem": "outside"},
+        )
+        shown = set()
+    unstarted = [run.name for run in reopen.runs if run.name not in shown]
+    if unstarted and waited - reopen.at < REOPEN_SHOWS_SECONDS:
+        return False
+    wait.reopen = None
+    wait.rerun -= set(unstarted)
+    wait.started -= set(unstarted)
+    began = [run for run in reopen.runs if run.name in shown]
+    # The words name the checks the reopen started nothing for, when there are some, else those it started.
+    kind = "checks_reopen_unstarted" if unstarted else "checks_reopen_started"
+    named = said.named(unstarted or [run.name for run in began])
+    because, did, next_step = said.remedy_words(kind, {**named, "number": reopen.number})
+    unrecorded = await checks_again.reopened(
+        request.task_id,
+        request.head_sha,
+        situation=reopen.situation,
+        because=because,
+        did=did,
+        next_step=next_step,
+        most=reopen.most,
+        rerun=[run.name for run in began if run.ended == code_hosts.FAILED],
+        started=[run.name for run in began if run.ended != code_hosts.FAILED],
+        unstarted=unstarted,
+        retries=reopen.retries,
+        workflows=reopen.workflows,
+    )
+    if unrecorded is not None:
+        # The ledger is a database write whose statement is fixed, so what fails it is the database.
+        activity.logger.warning(
+            "could not record what the restart of the checks of %s started: %s",
+            request.pr_url,
+            unrecorded,
+            extra={"problem": "outside"},
+        )
+    return True
 
 
 def _earlier(task_id: str, sha: str) -> checks_again.Earlier:
@@ -2207,6 +2314,14 @@ async def wait_checks(request: ChecksRequest) -> ChecksResult:
     rerun_at: int | None = None
     required = await _required(request) if result is None else []
     while result is None:
+        wait.waited = waited
+        if not await _reopened(request, wait, waited):
+            # The restart's reopen has not shown a new run of each check it was for: until it does, or the wait for it
+            # ends, no old result is judged.
+            activity.heartbeat(waited)
+            await _poll_pause()
+            waited += CHECKS_POLL_SECONDS
+            continue
         try:
             runs = await code_hosts.of().check_runs(request.repo, request.head_sha)
         except code_hosts.CodeHostError as err:

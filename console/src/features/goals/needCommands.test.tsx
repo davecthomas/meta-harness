@@ -40,6 +40,7 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   review: { needs: [ofTask("review")] },
   settle_review: { needs: [ofTask("settle_review")] },
   retry: { needs: [ofTask("retry")] },
+  reopen_pull_request: { needs: [ofTask("reopen_pull_request")] },
   open_task: { needs: [ofTask("open_task"), about("open_task", { task_id: "t-1", ref: ISSUE })] },
   split_or_run: { needs: [about("split_or_run", { ref: ISSUE })] },
   edit_issue: { needs: [about("edit_issue", { ref: ISSUE })] },

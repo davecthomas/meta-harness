@@ -26,10 +26,11 @@ def _calls(name: str) -> list[ast.Call]:
 
 
 def _because_kinds(call: ast.Call) -> set[str]:
-    """The kinds a `_because` call can record: its first argument's strings, or the cause of a check that stopped."""
+    """The kinds a `_because` call can record: its first argument's strings, or the cause the wait for a pull request's
+    checks ended on."""
     first = call.args[0]
     if isinstance(first, ast.Attribute) and first.attr == "cause" and getattr(first.value, "id", "") == "checks":
-        return set(failures.CHECK_CAUSES)
+        return set(failures.CHECKS_WAIT_CAUSES)
     found = strings(first)
     assert found, f"workflows.py:{call.lineno}: a kind this test cannot read"
     return found

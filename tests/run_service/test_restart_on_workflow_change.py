@@ -141,8 +141,13 @@ async def test_a_stopped_check_on_a_branch_behind_the_bases_workflows_is_restart
     result = await _wait()
 
     assert seen["restarted"] == [9] and seen["rerun"] == [], "closed and reopened, and nothing else started"
-    [row] = seen["ledger"].rows
-    assert row["remedy"] == checks_again.RESTART and checks_again.restarted_at(row, HEAD)
+    restart, reopened = seen["ledger"].rows
+    for row in (restart, reopened):
+        assert row["remedy"] == checks_again.RESTART and checks_again.restarted_at(row, HEAD)
+    # The restart's row names the check it is for and counts nothing. Once GitHub showed a new run of the check's
+    # workflow, the second row counts the restart as its start.
+    assert json.loads(restart["finding"])["asked"] == [WEB] and json.loads(restart["finding"])["started"] == []
+    assert json.loads(reopened["finding"])["started"] == [WEB] and json.loads(reopened["finding"])["unstarted"] == []
     [restart] = _remedies(seen)
     # One said.py kind words both halves, with the host's words for the stop; the commit stays in the finding.
     assert restart["because"] == (
@@ -359,7 +364,8 @@ async def test_the_persons_button_and_the_wait_write_the_same_row(monkeypatch):
     seen = _checks(monkeypatch, [[STOP], [RUNNING], [PASS]], {7: 1})
     _behind(seen)
     await _wait()
-    [waited] = seen["ledger"].rows
+    # The restart's own row, beside the row of what its reopen started.
+    waited, _ = seen["ledger"].rows
 
     pressed: list[dict] = []
     monkeypatch.setattr(ledger, "write", pressed.append)

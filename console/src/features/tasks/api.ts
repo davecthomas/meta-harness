@@ -357,7 +357,8 @@ export const tasksApi = {
   // max_usd: as for a retry. Left out, the task keeps its own.
   restartTask: (id: string, max_usd?: number) =>
     send<Task>(`/v1/tasks/${id}/restart`, { method: "POST", body: JSON.stringify(max_usd === undefined ? {} : { max_usd }) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
-  // Closes and reopens the task's pull request, so the code host starts its checks again from nothing.
+  // Closes and reopens the task's pull request, so the code host starts its checks again from nothing. For a pull
+  // request Muxxy closed and GitHub would not reopen, it reopens it and sends the task back through its checks.
   restartChecks: (id: string) => send<{ task_id: string; restarted: boolean }>(`/v1/tasks/${id}/restart-checks`, { method: "POST" }, { changes: [{ kinds: ["task"], task: id }, { kinds: ["needs"] }] }),
   // Asks for the task's pull request to be merged through the merge queue.
   mergeTask: (id: string) => send<Task>(`/v1/tasks/${id}/merge`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),

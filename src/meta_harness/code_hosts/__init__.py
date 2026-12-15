@@ -13,6 +13,7 @@ from meta_harness.code_hosts import github
 from meta_harness.code_hosts.base import (
     CodeHostError,
     CodeHostSettingError,
+    PullRequestLeftClosed,
     GrantMissing,
     RepoNotInstalled,
     AlertsOff,
@@ -85,6 +86,7 @@ __all__ = [
     "GrantMissing",
     "app_failed",
     "CodeHostSettingError",
+    "PullRequestLeftClosed",
     "RepoNotInstalled",
     "AlertsOff",
     "AlertsPartlyRead",

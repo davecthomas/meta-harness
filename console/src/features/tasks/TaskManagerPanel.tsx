@@ -107,6 +107,7 @@ function movesFor(task: Task): Record<string, Move> {
       asks: TASK.restart_checks.asks,
       command: TASK.restart_checks,
     },
+    reopen_pull_request: { label: buttonLabel(TASK.reopen_pull_request), doing: "Reopening…", icon: <IconRefresh size={14} />, command: TASK.reopen_pull_request },
     // What only the person's own account settles: each opens Settings at its section.
     reconnect_github: { label: "Reconnect GitHub", to: () => ({ href: "/settings#github" }) },
     add_model_key: { label: "Add a model key", to: () => ({ href: "/settings#model-keys" }) },

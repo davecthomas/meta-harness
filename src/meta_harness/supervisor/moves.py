@@ -34,6 +34,9 @@ MOVES = {
         "Close and reopen the pull request, so GitHub starts its checks again from nothing, then merge it once they "
         "pass."
     ),
+    # The pull request Muxxy closed to start its checks again, and GitHub would not reopen (failures.PULL_LEFT_CLOSED).
+    # Its button then sends the task back through its checks and review, as a Retry does.
+    "reopen_pull_request": "Reopen the pull request, so GitHub starts its checks again.",
     "open_pull_request": "Open the pull request on the code host, to approve it or lift a rule only a person can.",
     "open_goal": "Open the task's goal, to resume it or approve its plan.",
     "start_over": (
@@ -192,6 +195,10 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
             return ("resolve_and_merge", "start_over", "cancel")
         # A check that stopped is no failure of the change: a retry starts it again, so it comes first.
         return ("retry", "merge", "cancel") if facts.mergeable == "checks_stopped" else ("merge", "retry", "cancel")
+    if situation == failures.PULL_LEFT_CLOSED:
+        # Muxxy closed the pull request to start its checks again, and GitHub would not reopen it: the reopen comes
+        # first, and Cancel ends the task with it closed.
+        return ("reopen_pull_request", "cancel")
     if situation == "parked_no_pull_request":
         return ("start_over", "cancel")
     if situation in ("blocked_on_stuck", "blocked_on_unheld"):

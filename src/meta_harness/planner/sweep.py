@@ -1263,7 +1263,10 @@ async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_h
 async def _record_end(
     goal: dict, task: dict, pull: PullRequest, tasks: TaskClient, events: Events, result: SweepResult
 ) -> None:
-    """A merged pull request closes its task; one closed without merging cancels it (pulls.end_of)."""
+    """A merged pull request closes its task; one closed without merging cancels it (pulls.end_of). One the wait for its
+    checks closed and GitHub would not reopen ends nothing: a person reopens it (pulls.left_closed)."""
+    if pulls.left_closed(task, pull):
+        return
     status, reason = pulls.end_of(pull.state)
     await record_pull_request_end(goal, task, pull, events)
     await asyncio.to_thread(tasks.set_status, task["id"], status, reason)

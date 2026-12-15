@@ -600,6 +600,19 @@ KINDS: dict[str, Kind] = {
         "Muxxy closed and reopened {pr}, so its checks start from the new workflow files.",
         "A check that fails again goes to a fix run, and one that stops again goes to you.",
     ),
+    # What the reopen of that restart started, once the wait for the checks read it (checks_again.reopened). A check
+    # GitHub started again counts as its re-run or start. A check whose workflow does not run on a reopen keeps its old
+    # result, and the wait re-runs it instead.
+    "checks_reopen_started": Kind("Muxxy reopened {pr} to start {check} again.", "GitHub started {it} again."),
+    "checks_reopen_unstarted": Kind(
+        "Muxxy reopened {pr}, and GitHub started no new run of {check}.", "Muxxy runs {it} again instead."
+    ),
+    # The restart closed the pull request, and GitHub would not reopen it (failures.PULL_LEFT_CLOSED): the review loop
+    # ends, and the Task Manager asks a person to reopen it (supervisor/rules.py _parked).
+    "pull_left_closed": Kind(
+        "Muxxy closed {pr} to start its checks again, and GitHub would not reopen it.",
+        "Reopen it from the task's page, and Muxxy sends the task back through its checks.",
+    ),
     "base_checks_rerun": Kind(
         "{check} failed on the default branch.",
         "Muxxy ran {it} again, since a check can fail by chance.",

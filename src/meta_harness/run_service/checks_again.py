@@ -10,10 +10,13 @@ the code host's attempts (`attempts`, `starts`), since the base has no task of i
 GitHub re-runs a workflow run with the workflow files it started with. So when the base has a workflow change the pull
 request's branch lacks (`workflows_behind`), the wait for a pull request's checks starts them again by closing and
 reopening the pull request (`restart`, `restart_checks`). A reopen starts only the workflows a pull request event runs
-(`reopen_starts`), and the restart is the re-run or start of those checks. The commit keeps the old runs beside the
-new ones, and the code host's read of its checks leaves the old ones out once the new ones exist. A person's Restart
-checks button restarts through the same function, and every restart at a head, the Task Manager's included, is read
-by one rule (`restarted_at`). The wait's row also names the base's workflow commits the restart ran with
+(`reopen_starts`), and not even those of a workflow whose trigger leaves reopened out. So the restart's row counts no
+check: once the code host shows a newer run of a check's workflow (`reopen_started`), a second row counts the restart
+as that check's re-run or start (`reopened`), and a check with none keeps its old result, which the wait re-runs as
+before. The commit keeps the old runs beside the new ones, and the code host's read of its checks leaves the old ones
+out once the new ones exist. A person's Restart checks button restarts through the same function, and reopens a pull
+request the wait's restart left closed (CodeHost.reopen_pull_request). Every restart at a head, the Task Manager's
+included, is read by one rule (`restarted_at`). The wait's row also names the base's workflow commits the restart ran with
 (`restarted_for`), so a check stopped at a time limit that is too low is restarted once more for a later change to
 them (run_service/activities.py _restart), and the Task Manager sends its task back once for them
 (supervisor/loop.py _ran_with).
@@ -59,7 +62,8 @@ class Earlier:
     """What a task ran again before, from the ledger: the failed checks re-run since a person last retried it
     (rerun), the stopped checks started at this commit since then (started), how often each was started at this
     commit in all (started_ever), and that count of a person's retries (retries, the task's person_retries). A
-    restart counts as the re-run of each failed check and the start of each stopped check it names (`restart`), and
+    restart counts as the re-run of each failed check and the start of each stopped check its rows name: the row of
+    what its reopen started (`reopened`), and the row of a restart from before that row was written (`restart`).
     restarted says one was made at this commit, by anyone. restarted_for: the base's workflow commits each restart
     made at this commit started the checks with, as the wait's row names them (`restarted_for`). again: the failed
     checks re-run once more at this commit since a person last retried the task, after a fix run changed nothing
@@ -109,9 +113,9 @@ def earlier(task_id: str, sha: str) -> Earlier:
             if now:
                 found.started.update(_names(said, "checks"))
         elif remedy == RESTART and outcome != "failed" and now:
-            # The restart was the re-run of its failed checks for the task, and the start of its stopped ones at its
-            # commit. It started new workflow runs and added no attempt to any, so started_ever, which bounds a run's
-            # attempts (activities._run_again), leaves it out.
+            # The restart was the re-run of the failed checks its reopen started again for the task, and the start of
+            # the stopped ones at its commit (`reopened`). It started new workflow runs and added no attempt to any, so
+            # started_ever, which bounds a run's attempts (activities._run_again), leaves it out.
             found.rerun.update(_names(said, "rerun"))
             if said.get("commit") == sha:
                 found.started.update(_names(said, "started"))
@@ -333,16 +337,35 @@ async def workflows_behind(
         return None, err
 
 
-async def reopen_starts(repo: str, sha: str, runs: Sequence[code_hosts.CheckRun]) -> list[code_hosts.CheckRun]:
-    """The checks of runs a close and reopen of the pull request would start again: those whose workflow run a pull
-    request event started (code_hosts.REOPEN_EVENTS), by one read of the commit's workflow runs. A push run's check is
-    not among them, and nor is one whose workflow run the read does not list. Raises what the code host raised.
+async def reopen_starts(
+    repo: str, sha: str, runs: Sequence[code_hosts.CheckRun]
+) -> list[tuple[code_hosts.CheckRun, code_hosts.WorkflowRun]]:
+    """The checks of runs a close and reopen of the pull request may start again, each with the workflow run a new one
+    would take the place of: those whose workflow run a pull request event started (code_hosts.REOPEN_EVENTS), by one
+    read of the commit's workflow runs. A push run's check is not among them, and nor is one whose workflow run the
+    read does not list. Raises what the code host raised.
 
     A workflow whose pull_request trigger names its types without reopened starts no new run either. This cannot see
-    that: its old result then stands, and the restart has used its re-run or start."""
+    that before the reopen: reopen_started reads it after."""
+    listed = {found.id: found for found in await code_hosts.of().workflow_runs(repo, sha)}
+    return [
+        (run, listed[run.actions_run])
+        for run in runs
+        if run.actions_run in listed and listed[run.actions_run].event in code_hosts.REOPEN_EVENTS
+    ]
+
+
+async def reopen_started(repo: str, sha: str, replaced: Mapping[str, code_hosts.WorkflowRun]) -> set[str]:
+    """The checks a reopen started again: those whose workflow has a newer run at the commit than the one the reopen
+    would replace (reopen_starts), by one read of the commit's workflow runs. Newer is as the code host's read of the
+    commit's checks takes it (WorkflowRun.key, GitHub._standing). replaced: by check name. Raises what the code host
+    raised."""
     listed = await code_hosts.of().workflow_runs(repo, sha)
-    reopened = {found.id for found in listed if found.event in code_hosts.REOPEN_EVENTS}
-    return [run for run in runs if run.actions_run in reopened]
+    return {
+        name
+        for name, old in replaced.items()
+        if any(found.key == old.key and found.number > old.number for found in listed)
+    }
 
 
 async def restart(
@@ -356,34 +379,86 @@ async def restart(
     did: str,
     next_step: str,
     most: int | None,
-    rerun: Sequence[str] = (),
-    started: Sequence[str] = (),
+    asked: Sequence[str] = (),
     retries: int | None = None,
     goal_id: str | None = None,
     host: code_hosts.CodeHost | None = None,
     workflows: str = "",
+    closed: bool = False,
 ) -> Exception | None:
     """Starts a pull request's checks again from nothing by closing and reopening it (CodeHost.restart_checks), and
     records it once in the ledger (record). The wait for a pull request's checks restarts them when the base has a
     workflow change the branch lacks (workflows_behind), with its remedy_applied event on the task's timeline. A
     person's Restart checks button restarts them (planner/restart_checks_api.py), whose press has an event of its
     own. The Task Manager's remedy for checks that never started calls the same host step, and its registry keeps the
-    record, as it does for every remedy.
+    record, as it does for every remedy. closed: the pull request is one the wait's restart closed and GitHub would not
+    reopen, which a person's button reopens (CodeHost.reopen_pull_request): the second half of a restart.
 
     The row names the head (restart_head), so the Task Manager restarts once per head whoever restarted, and the wait
-    never restarts twice at one head (restarted_at). rerun and started: the failed checks the wait's restart re-runs
-    for the task and the stopped checks it starts at this commit, which count against retries, the person's retries,
-    as a re-run and a start do (earlier). A restart with no retries is a person's: its row keeps the plain head, as
-    every restart's row did before the wait restarted. host: the caller's code host. workflows: the base's workflow
-    commits the restart starts the checks with (workflow_key), which the wait's row names (restarted_for). Raises
-    what the code host raised, with nothing recorded, and returns why the record could not be written: the restart
-    stands."""
-    await (host or code_hosts.of()).restart_checks(repo, number)
+    never restarts twice at one head (restarted_at). asked: the checks the wait's restart is for, which its row and
+    event name. Its row counts none of them: each counts as its re-run or start only once the code host shows a newer
+    run of it (reopen_started), in the row the wait writes then (reopened). retries: the person's retries those count
+    against (earlier). A restart with no retries is a person's: its row keeps the plain head, as every restart's row
+    did before the wait restarted. host: the caller's code host. workflows: the base's workflow commits the restart
+    starts the checks with (workflow_key), which the wait's row names (restarted_for). Raises what the code host
+    raised, with nothing recorded: code_hosts.PullRequestLeftClosed when GitHub would not reopen the pull request it
+    closed. Returns why the record could not be written: the restart stands."""
+    host = host or code_hosts.of()
+    await (host.reopen_pull_request(repo, number) if closed else host.restart_checks(repo, number))
     finding: dict[str, Any] | str = head
     if retries is not None:
-        finding = {"commit": head, "rerun": sorted(set(rerun)), "started": sorted(set(started)), "retries": retries}
+        finding = {"commit": head, "rerun": [], "started": [], "asked": sorted(set(asked)), "retries": retries}
         if workflows:
             finding["workflows"] = workflows
+    return await record(
+        task_id,
+        head,
+        list(asked),
+        remedy=RESTART,
+        situation=situation,
+        because=because,
+        did=did,
+        next_step=next_step,
+        most=most,
+        finding=finding,
+        retries=retries,
+        goal_id=goal_id,
+        timeline=retries is not None,
+    )
+
+
+async def reopened(
+    task_id: str,
+    head: str,
+    *,
+    situation: str,
+    because: str,
+    did: str,
+    next_step: str,
+    most: int | None,
+    rerun: Sequence[str],
+    started: Sequence[str],
+    unstarted: Sequence[str],
+    retries: int,
+    workflows: str,
+    goal_id: str | None = None,
+) -> Exception | None:
+    """What the wait's restart at head started, once the code host showed it (reopen_started), as a second restart row:
+    rerun, the failed checks its reopen started again, which count as their re-run for the task, and started, the
+    stopped ones, which count as their start at this commit (earlier). unstarted: the checks it started no new run of,
+    whose old result stands and counts nothing, so the wait re-runs them as before the restart. The row names the
+    head and the workflow commits as the restart's does (restarted_at, restarted_for), and has no timeline event of its
+    own: a re-run of an unstarted check has its own. because, did, next_step: its words, from a said.py kind
+    (checks_reopen_started, or checks_reopen_unstarted when the reopen started a check nothing). Returns why the row
+    could not be written."""
+    finding = {
+        "commit": head,
+        "rerun": sorted(set(rerun)),
+        "started": sorted(set(started)),
+        "unstarted": sorted(set(unstarted)),
+        "retries": retries,
+        "workflows": workflows,
+    }
     return await record(
         task_id,
         head,
@@ -397,7 +472,7 @@ async def restart(
         finding=finding,
         retries=retries,
         goal_id=goal_id,
-        timeline=retries is not None,
+        timeline=False,
     )
 
 
