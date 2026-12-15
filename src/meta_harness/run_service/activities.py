@@ -666,7 +666,7 @@ async def publish(request: PublishRequest) -> PublishResult:
         # rewritten the summary differently, so what is recorded is the section the description holds. Its source
         # is the one this request gives, which every attempt shares, not a guess from the text's first words.
         posted = pr_summary.posted_round(description or "", heading, part)
-        _record_summary(request, published.pr_url, posted or part)
+        _record_summary(request, published.pr_url, posted or part, published.commit)
     if request.fix_round and request.provenance and not published.created:
         # The description's Run section names the run that opened the pull request; each fix run pushed to it adds
         # its own provenance under a heading named for the run, so a retry of the activity adds it once.
@@ -868,28 +868,37 @@ async def _posted_summary(request: PublishRequest, pr_url: str, pr_record: Path)
     return pr_summary.posted(description, _summary_end(request.run_id))
 
 
-def _record_summary(request: PublishRequest, pr_url: str, part: pr_summary.Section) -> None:
+def _record_summary(request: PublishRequest, pr_url: str, part: pr_summary.Section, commit: str = "") -> None:
     """Records on the task which summary went into its pull request's description and where it came from, so
     the console can say whose words they are. Once per run and round, however often the activity is retried.
+    A fix round's also says whether its run changed anything (`changed`): commit, the branch's head after its push,
+    against the head before the run (PublishRequest.head). A fix run that changed nothing has usually found that a
+    check fails for a reason outside the change, and its answer says why: it is kept here like any round's.
 
     It appends at once rather than through the outbox, so the event is stored before Publish returns. An
     unreachable event service raises, so Temporal retries Publish, which finds the pull request and reads the
     summary back from it. A rejected event (422) is a bug a retry cannot fix."""
     if not request.task_id:
         return
+    payload: dict[str, Any] = {
+        "pr_url": pr_url,
+        "fix_round": request.fix_round,
+        "source": part.source,
+        "heading": part.heading,
+        "text": part.text,
+    }
+    if request.fix_round and request.head and commit:
+        payload["changed"] = commit != request.head
     try:
         events.append(
             "pull_request_summary",
-            {
-                "pr_url": pr_url,
-                "fix_round": request.fix_round,
-                "source": part.source,
-                "heading": part.heading,
-                "text": part.text,
-            },
+            payload,
             task_id=request.task_id,
             run_id=request.run_id,
             event_id=events.stable_id(request.task_id, "pull_request_summary", request.run_id, request.fix_round),
+            # The first version for a summary that says nothing of changed, so only a fix round's needs an event
+            # service that knows the second: one rolled back under a newer worker refuses it (422).
+            schema_version=events.SUMMARY_VERSION if "changed" in payload else 1,
         )
     except httpx.HTTPStatusError as err:
         if err.response.status_code == 422:
@@ -1674,11 +1683,17 @@ async def _settle(
     # checks on each of its 13 runs. A stopped check gets one start at each commit, apart from that re-run.
     read = await asyncio.to_thread(_earlier, request.task_id, request.head_sha) if may_rerun or may_start else None
     earlier = read or checks_again.Earlier()
+    # The failed checks a fix run that changed nothing asked to run once more at this commit (ChecksRequest.again),
+    # which this wait and no earlier one at this commit has: each runs once more although its re-run for the task is
+    # used, and what it does then decides. Asked twice, the second wait runs none.
+    once = set(request.again) - earlier.again - wait.rerun
 
     async def ask(run: code_hosts.CheckRun) -> failures.CheckFailure:
         if run.ended == code_hosts.FAILED:
-            left = can and bool(run.actions_run) and run.name not in earlier.rerun | wait.rerun
-            return checks_again.of_run(run, on_base=run.name in on_base, rerun_left=left)
+            left = can and bool(run.actions_run) and (run.name in once or run.name not in earlier.rerun | wait.rerun)
+            return checks_again.of_run(
+                run, on_base=run.name in on_base, rerun_left=left, actions_down=down, again=run.name in once
+            )
         count = 1 if run.name in earlier.started | wait.started else 0
         startable = can and bool(run.actions_run) and run.name not in wait.refused
         # How long it usually takes is read only when of_check will weigh its limit against it.
@@ -1713,10 +1728,12 @@ async def _settle(
         # When the base has a workflow change the branch lacks, the pull request is closed and reopened in place of
         # the re-run of the checks a reopen starts: a re-run would run the workflow files its run started with. The
         # rest are re-run as before. Both happen inside this activity, so the run workflow runs the same steps either
-        # way and its recorded histories replay as they ran.
-        restarted = await _restart(request, again, earlier, wait, head if stopped else None)
+        # way and its recorded histories replay as they ran. A check run once more after a fix run that changed nothing
+        # is re-run, and its row says why (_run_again), so a later wait at this commit runs it no more.
+        first = [r for r in again if r.name not in once]
+        restarted = await _restart(request, first, earlier, wait, head if stopped else None) if first else []
         rest = [r for r in again if r not in restarted]
-        made = {r.name for r in restarted} | (await _run_again(request, rest, most, earlier) if rest else set())
+        made = {r.name for r in restarted} | (await _run_again(request, rest, most, earlier, once) if rest else set())
         # A failed check re-run, or one the code host would not re-run, has used its re-run. A stopped check that
         # could not be started goes to its "stopped again" row.
         wait.rerun |= {r.name for r in again if r.ended == code_hosts.FAILED}
@@ -1812,20 +1829,26 @@ async def _stops(
 
 
 async def _run_again(
-    request: ChecksRequest, runs: list[code_hosts.CheckRun], most: int, earlier: checks_again.Earlier
+    request: ChecksRequest,
+    runs: list[code_hosts.CheckRun],
+    most: int,
+    earlier: checks_again.Earlier,
+    once: Collection[str] = (),
 ) -> set[str]:
     """Runs checks again on a pull request's head (checks_again.run_again): a failed check's one re-run for the task,
     which a check that failed by chance passes, and a stopped check's start at this commit. Each is recorded under
     its own remedy. A workflow run past its attempts is not run again: `remedies.rerun_checks` re-runs for its
     failed checks, one more for each start it had at this commit, and when the ledger cannot be read one start.
-    Returns the checks run again; none when the code host refuses (what they said stands)."""
+    once: the failed checks run once more after a fix run that changed nothing (ChecksRequest.again), whose workflow
+    run may be one attempt further, and whose record says why. Returns the checks run again; none when the code host
+    refuses (what they said stands)."""
     had: dict[int | None, int] = {}
     for run in runs:
         had[run.actions_run] = max(had.get(run.actions_run, 0), earlier.started_ever.get(run.name, 0))
 
     def bound(run: code_hosts.CheckRun) -> int | None:
         if run.ended == code_hosts.FAILED:
-            return most + had.get(run.actions_run, 0)
+            return most + had.get(run.actions_run, 0) + int(run.name in once)
         return None if earlier.read else most + 1
 
     done = await checks_again.run_again(request.repo, runs, bound)
@@ -1844,11 +1867,23 @@ async def _run_again(
                 err,
                 extra={"problem": "outside"},
             )
-    rerun = [r.name for r in done.ran if r.ended == code_hosts.FAILED]
+    failed = [r.name for r in done.ran if r.ended == code_hosts.FAILED]
+    rerun = [name for name in failed if name not in once]
+    unchanged = [name for name in failed if name in once]
     started = [r for r in done.ran if r.ended != code_hosts.FAILED]
     if rerun:
         await _record_rerun(
             request.task_id, request.head_sha, rerun, most, "checks_failed", RERUN_NEXT, retries=earlier.retries
+        )
+    if unchanged:
+        await _record_rerun(
+            request.task_id,
+            request.head_sha,
+            unchanged,
+            most,
+            checks_again.UNCHANGED,
+            ONCE_MORE_NEXT,
+            retries=earlier.retries,
         )
     if started:
         await _record_start(
@@ -1862,6 +1897,8 @@ async def _run_again(
 RERUN_NEXT = "if they fail again, a fix run takes them on"
 START_NEXT = "if it stops again, Muxxy tells you, or sends a fix run when the change makes it run too long"
 BOTH_NEXT = "if a check fails again, a fix run takes it on, and if one stops again, Muxxy tells you"
+# What comes after failed checks are run once more because a fix run asked only for them changed nothing.
+ONCE_MORE_NEXT = "if they fail the same way, the Task Manager takes the next step"
 
 
 async def _restart(
@@ -2083,22 +2120,33 @@ async def _record_rerun(
     task_id: str, sha: str, names: list[str], most: int, situation: str, next_step: str, retries: int | None = None
 ) -> None:
     """One rerun of failed checks in the ledger and on the task's timeline. A record that cannot be written is
-    logged: the rerun stands."""
+    logged: the rerun stands. A re-run made once more because a fix run asked only for the checks changed nothing
+    (checks_again.UNCHANGED) says so, and its finding names its commit, which the wait counts it at
+    (checks_again.earlier). Its event is apart from the re-run before it at the same commit."""
     said_ = ", ".join(names)
+    unchanged = situation == checks_again.UNCHANGED
+    # The checks re-run, and the person's retries they count against (checks_again.earlier).
+    finding = {"checks": names, "retries": retries} if retries is not None else None
+    if finding is not None and unchanged:
+        finding = {**finding, "commit": sha, checks_again.ONCE_MORE: True}
     failed = await checks_again.record(
         task_id,
         sha,
         names,
         remedy=checks_again.RERUN,
         situation=situation,
-        because=f"{said_} failed on {sha[:7]}",
-        did=f"re-ran the failed jobs of {said_}, in case they failed by chance",
+        # Repo health counts re-runs by the names before " failed on " (planner/repo_health.py reruns).
+        because=f"{said_} failed on {sha[:7]}"
+        + (", and the fix run asked to fix them changed nothing" if unchanged else ""),
+        did=f"re-ran the failed jobs of {said_} once more, to see whether they fail the same way"
+        if unchanged
+        else f"re-ran the failed jobs of {said_}, in case they failed by chance",
         next_step=next_step,
         most=most,
-        # The checks re-run, and the person's retries they count against (checks_again.earlier).
-        finding={"checks": names, "retries": retries} if retries is not None else None,
+        finding=finding,
         # A person's retry gives the checks a re-run again, and one at the same commit is its own event.
         retries=retries,
+        apart=(checks_again.ONCE_MORE,) if unchanged else (),
     )
     if failed is not None:
         # The ledger is a database write whose statement is fixed, so what fails it is the database.

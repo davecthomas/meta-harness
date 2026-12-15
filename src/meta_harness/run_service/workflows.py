@@ -307,6 +307,13 @@ SECURITY_ASKS = (
     "files, take it out."
 )
 
+# What a fix round was asked to fix, as the record of a round that changed nothing names it: failed checks only, or
+# "findings" (a review's), "security" (a security review's) or "conflict" (with the base). said.py ASKED_FOR words each.
+ASKED_CHECKS = "checks"
+# The patch behind which a fix round asked only for failed checks that changes nothing runs those checks once more at
+# the same head, and their result decides (RunTask._fix, _review_loop). A workflow from before it ends the loop there.
+CHECKS_AGAIN_PATCH = "fix-changed-nothing-checks-again"
+
 
 @workflow.defn
 class RunTask:
@@ -1411,7 +1418,11 @@ class RunTask:
         spent: Decimal,
         fix_round: int = 0,
         fixer: "_Loop | None" = None,
+        head: str = "",
     ) -> PublishResult:
+        """Publishes a run: the task's own, or a fix round's to its open pull request. head: a fix round's, the commit
+        the branch stood at before its run, so the round's summary says whether it changed anything. Data only: the
+        same activity runs, so a recorded history replays as it ran."""
         info = workflow.info()
         workflow.logger.info("%s: publishing run %s to %s", info.workflow_id, harness.run_id, prepared.repo)
         published = await self._push(
@@ -1428,6 +1439,7 @@ class RunTask:
                 fix_round=fix_round,
                 provenance=self._provenance.get(harness.run_id),
                 goal_id=self._goal_id,
+                head=head,
             ),
             fixer,
         )
@@ -1846,13 +1858,18 @@ class RunTask:
                     resolves += 1
                 else:
                     fixes += 1
-                stopped = await self._fix(loop, loop.prompt_request("fix", conflict=True), fixes + resolves)
+                stopped = await self._fix(
+                    loop, loop.prompt_request("fix", conflict=True), fixes + resolves, asked="conflict"
+                )
                 if stopped:
                     return "review_unresolved", stopped
             while True:
                 # Why a security review kept this round's clean pull request from merging, when one did.
                 insecure = ""
-                if base_first and not standing:
+                # The failed checks the last fix round was asked for and left unchanged (_fix, behind its patch): this
+                # wait runs them once more at the same head, so the base is not brought in first.
+                again, loop.again = loop.again, []
+                if base_first and not standing and not again:
                     brought = await self._activity(
                         bring_base,
                         BaseRequest(
@@ -1880,7 +1897,9 @@ class RunTask:
                             )
                             return "review_unresolved", _unresolved_conflict(clean_blocked, policy.max_rounds)
                         resolves += 1
-                        stopped = await self._fix(loop, loop.prompt_request("fix", conflict=True), fixes + resolves)
+                        stopped = await self._fix(
+                            loop, loop.prompt_request("fix", conflict=True), fixes + resolves, asked="conflict"
+                        )
                         if stopped:
                             return "review_unresolved", stopped
                         continue
@@ -1895,6 +1914,7 @@ class RunTask:
                         task_id=self._task_id,
                         base=loop.published.base,
                         pr_url=loop.published.pr_url,
+                        again=again,
                     ),
                     start_to_close_timeout=CHECKS_TIMEOUT,
                     heartbeat_timeout=CHECKS_HEARTBEAT_TIMEOUT,
@@ -1921,6 +1941,17 @@ class RunTask:
                 # leaves it out of failed and lists it in inherited. So a pull request whose every failure is the
                 # base's has passed: no fix run is spent on it, and it goes on to its review. Data only: the same
                 # steps run for the same answer, so a recorded history replays as it ran.
+                # Run once more after a fix round asked only for them changed nothing, the checks decide: passed, the
+                # review runs; stopped, the stop goes to its owner, as above. Failed the same way, the loop ends with a
+                # cause of its own, which no review's findings are: the Task Manager gives a stronger model one try,
+                # then asks a person with the fix run's answer (supervisor/rules.py _parked).
+                still = [c.name for c in checks.failed if c.name in again] if checks.state == "failed" else []
+                if still:
+                    round_no = fixes + resolves
+                    self._because("checks_still_fail", round=round_no, checks=still, asked=ASKED_CHECKS)
+                    return "review_unresolved", (
+                        f"fix round {round_no} changed nothing, and {', '.join(still)} still failed at {loop.head[:12]}"
+                    )
                 if checks.state == "failed":
                     standing, clean_blocked = "", ""
                     fix = loop.prompt_request("fix", failed_checks=checks.failed)
@@ -2106,7 +2137,17 @@ class RunTask:
                         else "fixing_findings",
                         facts={"checks": [c.name for c in fix.failed_checks], "round": reviews},
                     )
-                stopped = await self._fix(loop, fix, fixes + resolves)
+                # What the round is asked to fix, which a round that changes nothing records (_fix). Data only.
+                asked = (
+                    "conflict"
+                    if fix.conflict
+                    else ASKED_CHECKS
+                    if fix.failed_checks
+                    else "security"
+                    if insecure
+                    else "findings"
+                )
+                stopped = await self._fix(loop, fix, fixes + resolves, asked=asked)
                 if stopped:
                     return "review_unresolved", stopped
         except ActivityError as err:
@@ -2710,8 +2751,14 @@ class RunTask:
                 self._because("base_failing" if merged.checks == "inherited" else "merge_refused_by_github")
         return merged
 
-    async def _fix(self, loop: "_Loop", fix: LoopPromptRequest, round_no: int) -> str:
-        """One fix run on the pull request's branch, published to it. Returns why the loop must stop, or ""."""
+    async def _fix(self, loop: "_Loop", fix: LoopPromptRequest, round_no: int, asked: str = "") -> str:
+        """One fix run on the pull request's branch, published to it. Returns why the loop must stop, or "".
+
+        asked: what the round was asked to fix (ASKED_CHECKS, or said.py ASKED_FOR's other keys). A round that
+        changes nothing is recorded with it. One asked
+        only for failed checks does not stop the loop: behind a patch, the loop's next wait runs those checks once
+        more at the same head (loop.again), and their result decides. A fix run that finds nothing to change has
+        usually found that the check fails for a reason outside the change. A merge's own fix loop ends as before."""
         if loop.left() <= 0 and not self._holds():
             self._because("fix_spend_used", round=round_no)
             return f"the task spent its {usd(loop.limit)} spend limit before fix round {round_no}"
@@ -2739,10 +2786,14 @@ class RunTask:
             self._because("fix_unfinished", round=round_no, cause=self._stopped_by(harness))
             return f"fix round {round_no} on {loop.author.label} did not finish: {detail}"
         republished = await self._publish(
-            loop.prepared, harness, loop.author, loop.spent, fix_round=round_no, fixer=loop
+            loop.prepared, harness, loop.author, loop.spent, fix_round=round_no, fixer=loop, head=loop.head
         )
         if not republished.pr_url or republished.commit == loop.head:
-            self._because("fix_changed_nothing", round=round_no)
+            checks_only = asked == ASKED_CHECKS and not loop.merge_fix
+            if checks_only and workflow.patched(CHECKS_AGAIN_PATCH):
+                loop.again = [check.name for check in fix.failed_checks]
+                return ""
+            self._because("fix_changed_nothing", round=round_no, **({"asked": asked} if asked else {}))
             return f"fix round {round_no} changed nothing"
         loop.head = republished.commit
         return ""
@@ -3490,6 +3541,9 @@ class _Loop:
         self.merge_fix = False
         # How long a merge waits for the base's own checks, from the task policy; 0: it does not wait.
         self.merge_wait_minutes = 0
+        # The failed checks a fix round asked only for them left unchanged (RunTask._fix): the loop's next wait runs
+        # them once more at the same head, and their result decides.
+        self.again: list[str] = []
 
     def left(self) -> Decimal:
         return self.limit - self.spent

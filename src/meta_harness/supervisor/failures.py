@@ -287,6 +287,12 @@ CAUSES: dict[str, Cause] = {
     "conflict_unresolved": Cause("none", lift=RUN),
     # A fix round changed nothing, so the review's findings stand.
     "fix_changed_nothing": Cause("none", lift=RUN),
+    # A fix round asked only for failed checks changed nothing, and those checks failed the same way when run once more
+    # at the same commit (run_service/workflows.py _review_loop). No review found anything. A fix run that finds
+    # nothing to change has usually found that the check fails for a reason outside the change, so its answer says
+    # why. A stronger model tries once, then a person decides with that answer, and nothing starts the task over
+    # (KEEPS_WORK).
+    "checks_still_fail": Cause("none", lift="retry_stronger"),
     # The task's spend limit was used before its next fix round: a new run with the same limit stops at it again.
     "fix_spend_used": Cause("none", "spend_limit", lift=PERSON),
     "clean_conflict_no_round": Cause("none", "clean_conflict", clean_blocked=True, lift="resolve_and_merge"),
@@ -808,6 +814,11 @@ CHECK_STOPPED = "check_stopped"
 # In the order that decides for several checks at once, after any failure of the work's: an outage first, then a
 # limit that is too low, then what a person is asked.
 CHECK_CAUSES = (CHECKS_STOPPED_OUTSIDE, CHECK_LIMIT_LOW, CHECK_LIMIT_UNKNOWN, CHECK_STOPPED)
+# A fix round asked only for failed checks changed nothing, and the checks failed the same way when run once more.
+CHECKS_STILL_FAIL = "checks_still_fail"
+# The causes no step starts over (supervisor/rules.py _parked, moves.ranked): the work may be right, and a start over
+# throws it away for a check that fails for a reason outside the change.
+KEEPS_WORK = (CHECKS_STILL_FAIL,)
 # The causes a person is asked about, at every level of autonomy (supervisor/rules.py): no model is sent. A limit
 # that is too low is not among them: the task waits for the repo's limit, which is asked about once for the repo.
 CHECK_ASKS = (CHECK_LIMIT_UNKNOWN, CHECK_STOPPED)
@@ -841,6 +852,7 @@ def of_check(
     startable: bool = True,
     limit_seconds: int | None = None,
     usual_seconds: int | None = None,
+    again: bool = False,
 ) -> CheckFailure:
     """Whose a pull request's check that did not pass is, and what comes next, from what the wait knows of it.
 
@@ -850,13 +862,17 @@ def of_check(
     check, as the host said (REPLACED) or because the pull request's head moved. rerun_left: for a failed check, its
     one re-run for the task is not used and can be made. starts: for a stopped check, how often it was started again
     at this commit; startable: whether it can be started at all. limit_seconds and usual_seconds: its time limit and
-    how long it usually takes, when known.
+    how long it usually takes, when known. again: for a failed check, a fix run that changed nothing asked for it to
+    run once more at this commit, and it has not yet (run_service/shared.py ChecksRequest.again). During an outage
+    it cannot, and the stop is the outage's: no fix run and no person, as for a check that stopped.
 
     A model is sent only a failure that is the work's: a stop goes to its owner, and only one at a time limit of
     twice its usual time or more is the work's."""
     if ended == FAILED:
         if on_base:
             return CheckFailure(BASE, BASE_REPAIR)
+        if again and actions_down:
+            return CheckFailure(OUTSIDE, WAIT_FOR_ACTIONS, CHECKS_STOPPED_OUTSIDE)
         if rerun_left:
             return CheckFailure(NOT_KNOWN, RERUN)
         return CheckFailure(WORK, FIX_RUN)

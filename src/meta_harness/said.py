@@ -189,6 +189,13 @@ class Kind:
     more: str = ""
 
 
+# What a person does about a pull request whose fix rounds did not get it to pass: a review that left findings
+# (review_unresolved), and checks that still fail after a fix round that changed nothing (CAUSES, and its card in
+# supervisor/explain.py).
+RETRY_OR_MERGE = "Retry it, with a stronger model if one has not tried, or merge it as it is."
+# What the Task Manager does next for such a pull request while a stronger model has not tried it (fix_again).
+STRONGER_ROUNDS = "Muxxy gives it one more set of fix rounds on a stronger model."
+
 # Every kind a workflow or the Task Manager records, with its sentences. Written in full words: a casual voice
 # gets contractions, a formal one keeps them out. tests/test_principles.py fails a kind recorded anywhere that is
 # missing here, and a sentence that leaks what was written for the log or runs past two sentences at low detail.
@@ -401,9 +408,11 @@ KINDS: dict[str, Kind] = {
         "Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes.",
     ),
     "review_clean_unmerged_stopped": Kind("The last review of {pr} passed, but {why_stopped}.", "Merge it."),
-    "review_unresolved_fix_again": Kind(
-        "The review of {pr} still has findings after its fixes.",
-        "Muxxy gives it one more set of fix rounds on a stronger model.",
+    "review_unresolved_fix_again": Kind("The review of {pr} still has findings after its fixes.", STRONGER_ROUNDS),
+    # A fix round asked only for failed checks changed nothing, and they failed the same way when run once more
+    # (supervisor/failures.py CHECKS_STILL_FAIL): no review found anything.
+    "checks_still_fail_fix_again": Kind(
+        "The checks of {pr} still fail after a fix round that changed nothing.", STRONGER_ROUNDS
     ),
     "review_unresolved_conflict_fix": Kind(
         "The review of {pr} did not pass, and it conflicts with the default branch.",
@@ -421,13 +430,16 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} did not pass, and its fix rounds are used up.",
         "Muxxy closes it and starts the task over from the current default branch.",
     ),
-    "review_unresolved": Kind(
-        "The review of {pr} did not pass, and its fix rounds are used up.",
-        "Retry it, with a stronger model if one has not tried, or merge it as it is.",
-    ),
+    "review_unresolved": Kind("The review of {pr} did not pass, and its fix rounds are used up.", RETRY_OR_MERGE),
     # A review loop that stopped on a cause that is not a review's findings (supervisor/failures.py FINDINGS): what
     # stopped it and what lets it go on, as its card says them (`stop`).
     "review_ended_by_cause": Kind("{stopped}", "{goes_on}"),
+    # Checks that still fail after a fix round that changed nothing, once a stronger model has tried or may not
+    # (supervisor/rules.py _still_fail): the cause and the steps as its card says them, and where the fix run's answer
+    # is, which usually says why the check fails.
+    "checks_still_fail_ask": Kind(
+        "{stopped}", "{goes_on}", "The fix run's answer is in the pull request's description."
+    ),
     "merge_held": Kind(
         "The review of {pr} passed, and it changes files that run with Muxxy's own access once merged.",
         "Press Merge if the change to those files is right.",
@@ -640,7 +652,16 @@ KINDS: dict[str, Kind] = {
         "The task used up its spend limit before fix round {round} of {pr}.", "The Task Manager takes the next step."
     ),
     "fix_unfinished": Kind("Fix round {round} of {pr} did not finish.", "The Task Manager takes the next step."),
-    "fix_changed_nothing": Kind("Fix round {round} of {pr} changed nothing.", "The Task Manager takes the next step."),
+    # {asked_for}: what the round was asked to fix (ASKED_FOR); a record from before it was kept says nothing of it.
+    "fix_changed_nothing": Kind(
+        "Fix round {round} of {pr}{asked_for} changed nothing.", "The Task Manager takes the next step."
+    ),
+    # A fix round asked only for failed checks changed nothing, and they failed the same way when run once more.
+    "checks_still_fail": Kind(
+        "Fix round {round} of {pr} changed nothing, and the checks it was asked to fix still fail: {checks}.",
+        "The Task Manager takes the next step.",
+        "The fix run's answer is in the pull request's description.",
+    ),
     "conflict_unresolved": Kind(
         "{Pr} conflicts with the default branch, and {rounds} fix runs did not resolve it.",
         "The Task Manager starts it over or asks you.",
@@ -980,6 +1001,7 @@ CAUSES: dict[str, tuple[str, str]] = {
     ),
     # Its record names what stopped it (`stop`), which says it in place of this.
     "review_ended_by_cause": ("The task's review stopped before a review passed.", "Retry it, or cancel it."),
+    "checks_still_fail": ("The task's checks still fail after a fix round that changed nothing.", RETRY_OR_MERGE),
     "merge_held": ("GitHub holds the pull request back from merging.", "Clear what holds it, then retry the task."),
     "merge_refused": ("GitHub refused to merge the pull request.", "Fix what it refused on, then retry the task."),
     "merge_wait_stale": (
@@ -1026,6 +1048,16 @@ def _open_findings(cause: str, count: str) -> tuple[str, str]:
     if cause == "review_unresolved_conflict":
         text = text[:-1] + ", and the pull request conflicts with the default branch."
     return text, "Retry it first, or merge it as it is, or fix the findings on its branch."
+
+
+# What a fix round that changed nothing was asked to fix, by the `asked` fact its record keeps (run_service/workflows.py
+# _fix), as a clause after the pull request it names. A record from before the fact was kept says nothing of it.
+ASKED_FOR = {
+    "checks": ", asked to fix its failed checks,",
+    "findings": ", asked to fix the review's findings,",
+    "security": ", asked to fix the security review's findings,",
+    "conflict": ", asked to resolve its conflict with the default branch,",
+}
 
 
 # Why a review or security review gave no verdict, by the cause its record names: one that never ran, since the task's
@@ -1190,6 +1222,8 @@ class _Facts(dict):
             return CHECK_WORDS[key](self)
         if key == "gave_no_verdict":
             return _NO_VERDICT.get(str(self.get("cause") or ""), "gave no verdict")
+        if key == "asked_for":
+            return ASKED_FOR.get(str(self.get("asked") or ""), "")
         if key == "why_stopped":
             # What stopped a review loop after its review passed, as its card says it, without the card's step: a
             # clause, to follow "but".
@@ -1485,6 +1519,7 @@ SAYS_WHAT = frozenset(
         "fix_spend_used",
         "fix_unfinished",
         "fix_changed_nothing",
+        "checks_still_fail",
         "security_no_verdict",
         "review_no_verdict",
         "insecure_no_round",

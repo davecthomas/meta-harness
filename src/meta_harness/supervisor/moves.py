@@ -153,13 +153,18 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return (PERMISSION_MOVES[situation], "retry", "cancel")
     if situation == "review_clean_conflict":
         return ("resolve_and_merge" if facts.mergeable in ("conflict", "unknown") else "merge", "cancel")
+    stronger = ("retry_stronger",) if facts.fix_again_left else ()
     if situation == "review_unresolved_conflict":
-        stronger = ("retry_stronger",) if facts.fix_again_left else ()
-        return ("resolve_and_merge", *stronger, "start_over", "cancel")
+        # A cause whose work may be right is never started over (failures.KEEPS_WORK).
+        over = () if facts.cause in failures.KEEPS_WORK else ("start_over",)
+        return ("resolve_and_merge", *stronger, *over, "cancel")
     if situation == "review_unresolved":
-        if facts.fix_again_left:
-            return ("retry_stronger", "retry", "merge_as_is", "start_over", "cancel")
-        return ("retry", "merge_as_is", "start_over", "cancel")
+        return (*stronger, "retry", "merge_as_is", "start_over", "cancel")
+    if situation == failures.CHECKS_STILL_FAIL:
+        # Checks that still fail after a fix round asked only for them changed nothing: a stronger model while one has
+        # not tried, then the pull request, where the failing check and the fix run's answer are, Retry, which as a
+        # person's re-runs the failed checks first, and Merge as it is. Never a start over (failures.KEEPS_WORK).
+        return (*stronger, "open_pull_request", "retry", "merge_as_is", "cancel")
     if situation == "ready":
         if conflict:
             return ("resolve_and_merge", "open_pull_request")
@@ -230,29 +235,38 @@ def after_stop(facts: "Facts", *more: str) -> tuple[str, ...]:
 TAKEN_AT_YOLO = ("retry_stronger", "retry", "resolve_and_merge")
 
 
+def _tries(facts: "Facts") -> dict[str, bool]:
+    """Whether each move Muxxy may take itself at YOLO has a try left. Each is one of the task's drives, which the Task
+    API caps, so a stronger model's fix rounds need drives left as well as their own tries."""
+    return {
+        "retry_stronger": facts.fix_again_left and facts.drives_left,
+        "retry": facts.drives_left,
+        "resolve_and_merge": facts.drives_left,
+    }
+
+
 def holds(facts: "Facts") -> bool:
     """Whether the task's cause still holds, so a new run would stop the same way: Muxxy waits for a system that is
     still down or for a change its run needs that has not merged, or only a person's step lifts it
-    (failures.Read.lift). A move Muxxy takes itself lifts it too."""
+    (failures.Read.lift). A move Muxxy takes itself lifts it too, while that move has a try left. Once it has tried,
+    the cause holds: a plain retry of Muxxy's own would stop the same way, as for checks that still fail after a
+    stronger model's fix rounds, which no retry of Muxxy's runs again."""
     if facts.lift == failures.WAIT:
         return bool(facts.outside) or facts.unmerged
-    return facts.lift not in (failures.RUN, *TAKEN_AT_YOLO)
+    if facts.lift == failures.RUN:
+        return False
+    return facts.lift not in TAKEN_AT_YOLO or not _tries(facts)[facts.lift]
 
 
 def taken_at_yolo(situation: str, facts: "Facts") -> str | None:
     """The first move offered for this stop that Muxxy may take itself at YOLO: a retry, a run again or a resolve
     and merge. It is named only while the move has tries left and its spend fits the goal's budget, and never while
-    the task's cause holds: a new run would stop the same way. Each of these moves is one of the task's drives, which
-    the Task API caps, so a stronger model's fix rounds need drives left as well as their own tries. A failed task's
+    the task's cause holds: a new run would stop the same way. Each move needs a try left (_tries). A failed task's
     move runs it again through the retry remedy (rules._first_move), so none is taken while the task policy turns
     that remedy off."""
     if not facts.fits_budget or holds(facts) or (facts.status == "failed" and not facts.retry_left):
         return None
-    tries = {
-        "retry_stronger": facts.fix_again_left and facts.drives_left,
-        "retry": facts.drives_left,
-        "resolve_and_merge": facts.drives_left,
-    }
+    tries = _tries(facts)
     for move in ranked(situation, facts):
         if move in TAKEN_AT_YOLO and tries[move]:
             return move

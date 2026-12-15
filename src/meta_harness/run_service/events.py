@@ -70,6 +70,11 @@ def _present(**fields: Any) -> dict[str, Any]:
     return {key: value for key, value in fields.items() if value}
 
 
+# The version of pull_request_summary that Publish records for a fix round's summary that says whether its run changed
+# anything (v2's changed, events/types.py). Any other summary stays v1 (activities._record_summary).
+SUMMARY_VERSION = 2
+
+
 # The version of merge_checks that the wait for a merge commit's checks records. v2 adds the checks that stopped where
 # no failure was the work's, and their cause (events/types.py).
 MERGE_CHECKS_VERSION = 2

@@ -2,8 +2,9 @@
 
 retry_stronger  a task that failed on its own account (it could not finish the work) runs again with its
                 route raised to the complex tier, so a stronger model and the careful harness profile try it
-fix_again       a review its fix rounds did not settle goes through the review loop once more, its fix runs
-                on the complex tier, with a fresh set of fix rounds
+fix_again       a review its fix rounds did not settle, or checks still failing after a fix round that changed
+                nothing, goes through the review loop once more, its fix runs on the complex tier, with a fresh
+                set of fix rounds
 
 How many tries each makes is the task policy's `remedies` setting (0 turns it off), counted in the ledger.
 Each is also one of the task's drives, so the Task API's own cap still holds.
@@ -37,6 +38,5 @@ class FixAgain(Stronger):
     id = "fix_again"
     action = "review"
     did = "sent it back for another review, its fixes on the complex tier"
-    next = (
-        "if the review still has findings after these fix rounds, the Task Manager takes the next step its goal allows"
-    )
+    # Said of a review that left findings and of checks that still fail after a fix round that changed nothing alike.
+    next = "if it does not pass after these fix rounds, the Task Manager takes the next step its goal allows"

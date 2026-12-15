@@ -853,7 +853,8 @@ At YOLO, a stop that Assertive would set aside takes the first move its buttons 
 Retry, a stronger model's fix rounds, or Resolve and merge (`moves.taken_at_yolo`, `rules._first_move`). The
 decision is Muxxy's (`yolo_first_move`), and it does what the button does: a failed task runs again, and a task
 parked at its pull request goes back through its review loop. Each such move is one of the task's drives, so the
-Task API's cap of three bounds it. While the task's cause holds, Muxxy sets it aside instead. While a system a run
+Task API's cap of three bounds it. While the task's cause holds, Muxxy sets it aside instead. A cause that one of
+these moves lifts holds once that move has used its tries. While a system a run
 needs is down, the move waits for it.
 
 A task that failed on its own work, asked of a person or set aside, has no recommended move. Its sentence says what
@@ -933,7 +934,8 @@ Each rule prevents a known way for work to stop or be wasted:
   done with nothing built.
 - **Keep up with the base.** A mergeable pull request merges however many tries its task has used. One whose review or
   conflict stays unresolved can start over, once by default, before anyone is asked
-  (`supervisor/remedies/start_over.py`). Checks that fail on the base get fixed, and runs and reviews are told which
+  (`supervisor/remedies/start_over.py`). One whose checks still fail after a fix that changed nothing never does: its
+  work may be right. Checks that fail on the base get fixed, and runs and reviews are told which
   fail. A reviewer checks any claim that a check already failed on the base.
 - **End waits that can never succeed,** such as a hold for a budget that cannot be raised, or for a run whose pull
   request a person already merged on the code host. A canceled goal asks for nothing.
@@ -2535,7 +2537,11 @@ request makes the fix, in a new clone.
   (`supervisor.remedy.finding`), and a check that failed again goes straight to a fix on later commits. Muxxy starts
   a stopped check again once at each commit, as `start_checks`, with the commit in its finding. A person's retry
   gives it a fresh start. Neither uses up the other. `remedies.rerun_checks` turns both on and off. While GitHub
-  Actions is down Muxxy runs nothing again. After a start or a re-run the wait goes on for the new result.
+  Actions is down Muxxy runs nothing again. After a start or a re-run the wait goes on for the new result. A fix
+  round asked only for failed checks that changes nothing asks the next wait to run those checks once more at the
+  same head (`ChecksRequest.again`), even when their re-run for the task is used. That re-run's row says why
+  (`checks_again.UNCHANGED`), and its finding names the head and `once_more`, so a later wait at that head runs
+  them no more.
 - **Restarting the checks:** GitHub re-runs a workflow run with the workflow files it started with. So before it
   runs anything again, the wait asks a question: does the base have a workflow change the branch lacks
   (`checks_again.workflows_behind`)? It reads the base's newest commit that changed `.github/workflows`, and its
@@ -2567,7 +2573,8 @@ request makes the fix, in a new clone.
   | The check | Whose | Next step | Cause when the loop ends |
   |---|---|---|---|
   | Failed, and the base fails it too | the base's | base repair has it | none |
-  | Failed, its one re-run for the task left | not known | re-run it once | none |
+  | Failed, to run once more after a fix that changed nothing, while GitHub Actions is down | GitHub Actions' | the task waits for Actions | `checks_stopped_outside` |
+  | Failed, its one re-run for the task left, or to run once more after a fix that changed nothing | not known | re-run it once | none |
   | Failed, its re-run used or refused | the work's | a fix run, with the log | none |
   | Stopped, and a newer commit holds it | nobody's | nothing starts | none |
   | Stopped while GitHub Actions is down | GitHub Actions' | the task waits for Actions | `checks_stopped_outside` |
@@ -2644,7 +2651,16 @@ request makes the fix, in a new clone.
   `run_service/activities.py` has the exceptions. A round with only follow-ups is clean.
 - **Fix limits:** conflict fixes and other fixes each have `max_rounds`. If a needed fix has no rounds left, doesn't
   finish or changes nothing, the task ends `review_unresolved`. It also ends this way if no reviewer gives a verdict,
-  its budget hold ends, or an activity fails after its retries. The pull request stays open.
+  its budget hold ends, or an activity fails after its retries. The pull request stays open. A fix that changes
+  nothing records what it was asked to fix (`fix_changed_nothing`, its `asked` fact).
+- **A fix for checks that changes nothing:** a fix round asked only for failed checks has usually found that they
+  fail for a reason outside the change. So the loop runs those checks once more at the same head (Running a check
+  again), behind the `fix-changed-nothing-checks-again` patch, and their result decides. Passed: the review runs.
+  Stopped: the stop goes to its owner, as any stop does. Failed again: the task ends `review_unresolved` with the
+  cause `checks_still_fail`, whose facts name the round and the checks. The merge commit's own fix is not part of
+  this. Each fix round's summary, the fix run's answer, goes into the pull request's description under its own
+  heading and is recorded as `pull_request_summary`. Its second version says whether the round changed anything
+  (`changed`). The Repos page's activity counts only a round that did.
 - **Ready to merge:** the task ends `ready` if it has no goal, `auto_merge` is off or GitHub refuses the merge. If no
   reviewer is available, it ends `ready` and unreviewed. Only an operator can merge it.
 - **Merge reasons:** the reason names the pull request by its number and says what happens next. It never holds a
@@ -3298,6 +3314,12 @@ them or Merge as it is. The Task Manager decides in this order:
 - A conflict: a fix run resolves it, whatever the code host says now when the fix runs did not resolve it before
   (`conflict_unresolved`).
 - Findings standing: more fix rounds on a stronger model, then a start-over, then a person.
+- Checks that still fail after a fix that changed nothing (`checks_still_fail`): more fix rounds on a stronger model
+  once (`checks_still_fail_fix_again`), then a person, asked in `checks_still_fail_ask`. The ask names the checks,
+  says the fix changed nothing and says the fix run's answer is in the pull request's description. Its moves are a
+  stronger model while one has not tried, then the pull request, Retry and Merge as it is. Nothing starts the task
+  over at any level (`failures.KEEPS_WORK`). At Assertive and YOLO it is then set aside. Muxxy presses no Retry of
+  its own: its send-back runs no check again, so the cause holds (`moves.holds`).
 - Anything else, and a problem outside the task with no tries left: a person, asked in `review_ended_by_cause`.
 
 That ask says the cause in the words the task's card shows, and offers first the move that lifts it: Retry when a new
@@ -3409,7 +3431,7 @@ paths it touches say nothing. So the test is whether the default branch moved:
 | `merge` | Make an allowed merge, fixing conflicts first | `drives`; `clean` doesn't use one |
 | `review` | Review again | `drives` |
 | `retry` | Retry a system failure, going on from its kept work | `drives` or `restart_retries` |
-| `retry_stronger`, `fix_again` | Retry, or fix findings, on the complex tier | Policy and `drives` |
+| `retry_stronger`, `fix_again` | Retry, or fix findings or checks that still fail, on the complex tier | Policy and `drives` |
 | `start_over` | After a swept goal's unresolved review or conflict, close the pull request, delete its branch and restart | Policy, per task |
 | `raise_limit`, `end_hold` | Raise a limit, or end a hold | Budget holds |
 | `auto_split` | Split an issue that's too large | Policy, per issue; failures count |

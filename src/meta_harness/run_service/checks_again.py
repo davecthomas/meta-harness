@@ -45,6 +45,10 @@ START = "start_checks"
 # A pull request closed and reopened to start its checks again, whoever did it (`restart`, and the Task Manager's
 # remedy of the same name). The task policy's remedies.restart_checks turns off the wait's and the Task Manager's.
 RESTART = "restart_checks"
+# The situation of a failed check's re-run made once more at a commit because a fix run asked only for it changed
+# nothing (run_service/shared.py ChecksRequest.again). Its row is a re-run (RERUN) whose finding is marked ONCE_MORE.
+UNCHANGED = "fix_changed_nothing"
+ONCE_MORE = "once_more"
 
 
 @dataclass
@@ -54,8 +58,9 @@ class Earlier:
     commit in all (started_ever), and that count of a person's retries (retries, the task's person_retries). A
     restart counts as the re-run of each failed check and the start of each stopped check it names (`restart`), and
     restarted says one was made at this commit, by anyone. restarted_for: the base's workflow commits each restart
-    made at this commit started the checks with, as the wait's row names them (`restarted_for`). read: whether the
-    ledger was read; error: why it could not be."""
+    made at this commit started the checks with, as the wait's row names them (`restarted_for`). again: the failed
+    checks re-run once more at this commit since a person last retried the task, after a fix run changed nothing
+    (UNCHANGED), which each get once. read: whether the ledger was read; error: why it could not be."""
 
     rerun: set[str] = field(default_factory=set)
     started: set[str] = field(default_factory=set)
@@ -63,6 +68,7 @@ class Earlier:
     retries: int = 0
     restarted: bool = False
     restarted_for: set[str] = field(default_factory=set)
+    again: set[str] = field(default_factory=set)
     read: bool = False
     error: Exception | None = None
 
@@ -92,6 +98,8 @@ def earlier(task_id: str, sha: str) -> Earlier:
         now = said.get("retries") == retries
         if remedy == RERUN and now:
             found.rerun.update(_names(said, "checks"))
+            if said.get(ONCE_MORE) and said.get("commit") == sha:
+                found.again.update(_names(said, "checks"))
         elif remedy == START and said.get("commit") == sha:
             for name in _names(said, "checks"):
                 found.started_ever[name] = found.started_ever.get(name, 0) + 1
@@ -201,6 +209,7 @@ def of_run(
     starts: int = 0,
     startable: bool = True,
     usual_seconds: int | None = None,
+    again: bool = False,
 ) -> failures.CheckFailure:
     """failures.of_check's answer for a check that did not pass, as failures.unpassed or the code host gave it, with
     what the caller counted of it (the keywords are of_check's)."""
@@ -215,6 +224,7 @@ def of_run(
         startable=startable,
         limit_seconds=run.limit_seconds,
         usual_seconds=usual_seconds,
+        again=again,
     )
 
 

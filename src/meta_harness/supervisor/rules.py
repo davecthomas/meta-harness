@@ -120,6 +120,7 @@ SETS_ASIDE = (
     "failed_restarts_used",
     "review_unresolved",
     REVIEW_ENDED,
+    failures.CHECKS_STILL_FAIL,
     "review_unresolved_conflict",
     "review_clean_conflict",
     "merge_held",
@@ -896,6 +897,28 @@ def _stopped_review(facts: Facts) -> Decision:
     return _ask_after_stop(facts, REVIEW_ENDED, reason, kind="review_ended_by_cause", named=_named(facts))
 
 
+def _still_fail(facts: Facts) -> Decision:
+    """A review_unresolved task whose checks still fail after a fix round asked only for them changed nothing
+    (failures.CHECKS_STILL_FAIL), once a stronger model has tried or may not (_parked). No review found anything. A
+    person is asked with the cause's own sentence, as the task's card says it (_ask_after_stop), and where the fix
+    run's answer is: a fix run that finds nothing to change has usually found that the check fails for a reason
+    outside the change, and its answer says why. The moves offer a stronger model while one has not tried, then the
+    pull request, Retry, which as a person's gives the failed checks a fresh re-run (checks_again.earlier), and Merge
+    as it is (moves.ranked). Nothing starts the task over (failures.KEEPS_WORK): the work may be right. At Assertive
+    and YOLO it is set aside once the stronger model has tried. Muxxy presses no Retry of its own then
+    (moves.holds): its send-back runs no check again, so it would spend a fix run to stop the same way."""
+    from meta_harness import said
+
+    reason = (
+        "its checks still fail after a fix round that changed nothing, and Muxxy has taken every step it takes by "
+        "itself"
+    )
+    ask = f"{said.KINDS[failures.CHECKS_STILL_FAIL].more} {said.RETRY_OR_MERGE}"
+    return _ask_after_stop(
+        facts, failures.CHECKS_STILL_FAIL, reason, kind="checks_still_fail_ask", ask=ask, named=_named(facts)
+    )
+
+
 def _why_stopped(facts: Facts) -> dict[str, str]:
     """What stopped a review loop after its review passed, for the ask for its merge (said.py why_stopped): the
     stop's facts (_stop) under names of their own. A set-aside of that ask then says the passed review's sentence,
@@ -1329,6 +1352,10 @@ def _parked(facts: Facts) -> Decision:
     # Whether its review loop stopped with a review's findings standing. Only then does a rule below speak of findings
     # or offer their steps: more fix rounds on a stronger model, a start over, Merge as it is.
     findings = failures.findings_left(facts.cause)
+    # Or with checks that still fail after a fix round asked only for them changed nothing: no review found anything,
+    # and a stronger model's fix rounds are the one step of Muxxy's own. Then a person decides, with the fix run's
+    # answer, and nothing starts the task over (failures.KEEPS_WORK).
+    still_fail = facts.status == "review_unresolved" and facts.cause == failures.CHECKS_STILL_FAIL
     if (
         facts.status == "review_unresolved"
         and findings
@@ -1344,6 +1371,15 @@ def _parked(facts: Facts) -> Decision:
             kind="review_unresolved_fix_again",
             facts=_named(facts),
         )
+    if still_fail and facts.goal in SWEPT and facts.fix_again_left and facts.drives_left:
+        return Decision(
+            "supervisor",
+            failures.CHECKS_STILL_FAIL,
+            "its checks still fail after a fix round that changed nothing, and a stronger model has not tried them",
+            action="fix_again",
+            kind="checks_still_fail_fix_again",
+            facts=_named(facts),
+        )
     if facts.status == "review_unresolved" and (facts.mergeable == "conflict" or facts.cause == "conflict_unresolved"):
         # Resolving a conflict needs no person: the review loop brings the base in and resolves it before it
         # reviews. Said apart for an operator, since nothing else on the task's page shows the conflict. A loop that
@@ -1357,7 +1393,7 @@ def _parked(facts: Facts) -> Decision:
                 kind="review_unresolved_conflict_fix",
                 facts=_named(facts),
             )
-        if facts.goal in SWEPT and facts.start_over_left:
+        if facts.goal in SWEPT and facts.start_over_left and facts.cause not in failures.KEEPS_WORK:
             return _start_over(
                 "review_unresolved_conflict",
                 "its pull request conflicts with the default branch, and the fix runs did not resolve the conflict",
@@ -1372,6 +1408,8 @@ def _parked(facts: Facts) -> Decision:
             kind="review_unresolved_conflict",
             facts=_named(facts),
         )
+    if still_fail:
+        return _still_fail(facts)
     if facts.status == "review_unresolved" and not findings:
         return _stopped_review(facts)
     if facts.status == "review_unresolved" and facts.goal in SWEPT and facts.start_over_left:
@@ -1818,6 +1856,8 @@ RULES: dict[str, Rule] = {
     "review_clean_conflict_stopped": Rule(("review_clean_conflict",), _OP),
     "review_clean_unmerged_stopped": Rule(("review_clean_conflict",), _OP),
     "review_unresolved_fix_again": Rule(("review_unresolved_fix_again",), _SUP, "stronger", "fix_again_left"),
+    # Checks that still fail after a fix round asked only for them changed nothing: a stronger model tries once.
+    "checks_still_fail_fix_again": Rule((failures.CHECKS_STILL_FAIL,), _SUP, "stronger", "fix_again_left"),
     "review_unresolved_conflict_fix": Rule(("review_unresolved_conflict",), _SUP, "conflict", "drives_left"),
     "start_over_conflict": Rule(("review_unresolved_conflict", "merge_conflict"), _SUP, "conflict", "start_over_left"),
     "review_unresolved_conflict": Rule(("review_unresolved_conflict",), _OP),
@@ -1825,6 +1865,8 @@ RULES: dict[str, Rule] = {
     "review_unresolved": Rule(("review_unresolved",), _OP),
     # A review loop that stopped on a cause that left no review's findings standing, with no step of Muxxy's left.
     REVIEW_ENDED: Rule((REVIEW_ENDED,), _OP),
+    # Checks that still fail after a fix round that changed nothing, with no step of Muxxy's left (_still_fail).
+    "checks_still_fail_ask": Rule((failures.CHECKS_STILL_FAIL,), _OP),
     "merge_held": Rule(("merge_held",), _OP),
     "security_refused": Rule(("security_refused",), _OP),
     "merge_unreviewed": Rule(("merge_unreviewed",), _OP),
