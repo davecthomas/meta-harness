@@ -72,6 +72,7 @@ from meta_harness.code_hosts.base import (
     ChecksState,
     PullRequest,
     Release,
+    WorkflowRun,
     app_place,
     PASSED,
     FAILED,
@@ -181,7 +182,7 @@ async def workflow_change(git_dir: Path, workspace: Path, base: str, commit: str
     did not change it, so the approver reads what a new step runs.
     """
     span = f"{base}...{commit}"
-    where = [f":(top,literal){d}" for d in (WORKFLOWS_DIR, ACTIONS_DIR)]
+    where = [f":(top,literal){d}" for d in WORKFLOW_PATHS]
     raw = await run_git(git_dir, workspace, "diff", "--raw", "--no-abbrev", "--no-renames", span, "--", *where)
     if not raw:
         return None
@@ -353,6 +354,10 @@ def apps() -> GitHubApps:
 WORKFLOWS_DIR = ".github/workflows"
 # Local actions a workflow loads with `uses: ./`. A change here runs as a workflow change does.
 ACTIONS_DIR = ".github/actions"
+# Every place whose files say what a workflow run does: a change to any of them is a workflow change. The approval of
+# a run's own change (workflow_change) and the look for one on a base its branch lacks (GitHub.workflow_commits) both
+# read this one list. Only the push's need of the workflows permission is WORKFLOWS_DIR's alone (workflow_files).
+WORKFLOW_PATHS = (WORKFLOWS_DIR, ACTIONS_DIR)
 # What GitHub answers a push that changes one: from an App without the permission, and from a person's
 # connection without the scope.
 WORKFLOW_PUSH_REFUSED = re.compile(r"without `workflows?` (permission|scope)")
@@ -504,6 +509,10 @@ LOST_RUNNER_NOTE = re.compile(r"lost communication with the server|received a sh
 # What was read of each completed check run, which never changes: by repo and check run, what GitHub wrote on it.
 _read_notes: dict[tuple[str, int], list[str]] = {}
 READ_NOTES_MOST = 1000
+# The workflow runs read for a commit, by repo and commit, kept until a check run of a run not among them shows. What a
+# run is a run of never changes, so a commit whose checks are read every few seconds is asked for its runs only then.
+_kept_runs: dict[tuple[str, str], list[WorkflowRun]] = {}
+KEPT_RUNS_MOST = 1000
 
 
 def _limit_seconds(note: str) -> int | None:
@@ -1370,11 +1379,86 @@ class GitHub:
         return _read_runs[key]
 
     async def _commit_check_runs(self, repo: str, ref: str) -> list[dict[str, Any]]:
-        """The check runs on a commit, as GitHub gives them, without the jobs of Dependabot updates."""
+        """The check runs on a commit as they stand now (_standing), without the jobs of Dependabot updates."""
         runs = await self._github(
             repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{ref}/check-runs", params={"per_page": 100}
         )
-        return [run for run in (runs or {}).get("check_runs", []) if not await self._dependabots(repo, run)]
+        listed = [run for run in (runs or {}).get("check_runs", []) if not await self._dependabots(repo, run)]
+        return await self._standing(repo, ref, listed)
+
+    async def _standing(self, repo: str, ref: str, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """A commit's check runs without those of a workflow run a newer run of the same workflow took the place of,
+        one started by the same event for the same branch or tag: how the commit's checks stand now, for check_runs
+        and check_details alike.
+
+        GitHub lists every workflow run's check runs on a commit, and leaves out only the older attempts of one run.
+        A pull request closed and reopened (restart_checks) starts its workflows again as new runs, and the commit
+        keeps the old runs' check runs beside the new ones: on pull request #1130 every check showed twice. Newer is by
+        run_number: each run of a workflow takes the next number as it is made, and a re-run of its jobs keeps it,
+        where created_at, a time to the second, can tie. A run of the same workflow started by another event (a push
+        beside a pull_request) stands beside it, as GitHub's merge box shows both. So does one for another branch or
+        tag: a tag pushed on a commit, or a second branch at it, runs the workflow for itself, and its jobs may differ
+        (a deploy that only the default branch runs). Another app's check is untouched.
+
+        The workflow runs are read only when two GitHub Actions check runs share a name and come from different
+        workflow runs, so every other read makes only the calls it made before. They are then kept (_kept_runs), and
+        read again only when a check run of a run not among them shows: a repo that runs a workflow on a push and on
+        a pull request has such a pair on every commit. When they cannot be read, the runs stand as listed."""
+        ids: dict[str, set[int]] = {}
+        for run in runs:
+            workflow_run = _actions_run(run.get("details_url") or run.get("html_url") or "")
+            if workflow_run is not None and (run.get("app") or {}).get("slug") == ACTIONS_APP:
+                ids.setdefault(str(run.get("name")), set()).add(workflow_run)
+        if all(len(found) < 2 for found in ids.values()):
+            return runs
+        sha = next((str(run["head_sha"]) for run in runs if run.get("head_sha")), ref)
+        kept = (repo.lower(), sha)
+        listed = _kept_runs.get(kept)
+        if listed is None or not set().union(*ids.values()) <= {found.id for found in listed}:
+            try:
+                listed = await self.workflow_runs(repo, sha)
+            except CodeHostError as err:
+                log.warning(
+                    "%s: which workflow runs on %s newer runs took the place of could not be read, so every check run "
+                    "on it counts: %s. If GitHub keeps failing, check its status page",
+                    repo,
+                    sha[:7],
+                    err,
+                    extra={"problem": "outside"},
+                )
+                return runs
+            if len(_kept_runs) >= KEPT_RUNS_MOST:
+                _kept_runs.clear()
+            _kept_runs[kept] = listed
+        newest: dict[tuple[int, str, str], int] = {}
+        for found in listed:
+            key = (found.workflow, found.event, found.ref)
+            newest[key] = max(newest.get(key, 0), found.number)
+        older = {found.id for found in listed if found.number < newest[(found.workflow, found.event, found.ref)]}
+        return [
+            run
+            for run in runs
+            if (run.get("app") or {}).get("slug") != ACTIONS_APP
+            or _actions_run(run.get("details_url") or run.get("html_url") or "") not in older
+        ]
+
+    async def workflow_runs(self, repo: str, sha: str) -> list[WorkflowRun]:
+        """The GitHub Actions workflow runs on a commit, each once whatever its attempts, with the workflow, the event
+        that started it, its number and the branch or tag it ran for (GitHub's head_branch). Read only."""
+        listed = await self._github(
+            repo, READ_ACTIONS, "GET", f"/repos/{repo}/actions/runs", params={"head_sha": sha, "per_page": 100}
+        )
+        return [
+            WorkflowRun(
+                id=int(run["id"]),
+                workflow=int(run.get("workflow_id") or 0),
+                event=str(run.get("event") or ""),
+                number=int(run.get("run_number") or 0),
+                ref=str(run.get("head_branch") or ""),
+            )
+            for run in (listed or {}).get("workflow_runs", [])
+            if isinstance(run, dict) and run.get("id") is not None
+        ]
 
     async def _runner_notes(self, repo: str, run: dict[str, Any]) -> list[str]:
         """What GitHub wrote on a completed GitHub Actions job that did not pass: the messages of its annotations
@@ -1665,9 +1749,13 @@ class GitHub:
 
     async def restart_checks(self, repo: str, number: int) -> None:
         """Closes and reopens an open pull request, which is GitHub's way to start its workflows again from
-        nothing: a reopened pull request runs every workflow that runs on one, where a re-run needs a run to
-        exist first. For a pull request whose required checks never started, as in a GitHub Actions outage.
-        Leaves a pull request that is not open alone."""
+        nothing: a reopened pull request runs every workflow that runs on one (REOPEN_EVENTS), where a re-run needs a
+        run to exist first and runs the workflow files its run started with. For a pull request whose required checks
+        never started, as in a GitHub Actions outage, and one whose base changed a workflow file its runs started
+        before (run_service/checks_again.py). Leaves a pull request that is not open alone. The commit keeps the old
+        runs' check runs beside the new ones, and the reads of its checks leave them out once the new ones exist
+        (_standing). A workflow whose pull_request trigger names its types without reopened starts no new run, so its
+        old result stands."""
         pull = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
         if pull.get("state") != "open" or pull.get("merged"):
             return
@@ -1728,6 +1816,21 @@ class GitHub:
         """The branch's newest commit."""
         commit = await self._github(repo, READ_CODE, "GET", f"/repos/{repo}/commits/{branch}") or {}
         return str(commit.get("sha", ""))
+
+    async def workflow_commits(self, repo: str, branch: str) -> list[str]:
+        """The newest commit on branch that changed a file in each place of WORKFLOW_PATHS: the first commit GitHub
+        lists for that path on the branch. One for each place a commit changed, none for a branch whose history never
+        changed one. Read only."""
+        found: list[str] = []
+        for path in WORKFLOW_PATHS:
+            listed = await self._github(
+                repo, READ_CODE, "GET", f"/repos/{repo}/commits", params={"sha": branch, "path": path, "per_page": 1}
+            )
+            first = listed[0] if isinstance(listed, list) and listed else {}
+            sha = str((first or {}).get("sha") or "")
+            if sha and sha not in found:
+                found.append(sha)
+        return found
 
     async def uncovered_lines(self, repo: str, number: int) -> str:
         """What the repo's checks say of the pull request's changed lines that no test runs: the text of their

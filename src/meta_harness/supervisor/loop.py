@@ -54,7 +54,7 @@ from meta_harness.supervisor.remedies import registry
 from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS, Retry
 from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
 from meta_harness.config.kinds import max_turns_for, remedy_tries
-from meta_harness.run_service import base_failures, routing
+from meta_harness.run_service import base_failures, checks_again, routing
 from meta_harness.scheduler.admission import has_open_pull_request
 from meta_harness.supervisor.rules import (
     GOES_STALE,
@@ -374,6 +374,10 @@ class Supervisor:
         # its end: one that merged or closed outside Muxxy while the task held it. Muxxy's own merge is not that:
         # its run goes on to the merge commit's checks.
         parked = status in ("ready", "review_unresolved", "canceled")
+        if not parked and pulls.ended_while_held(held, task, now):
+            # An end stops a run only as a fresh read shows it. A restart of the checks closes the pull request for a
+            # moment (pulls.SETTLES), and a read kept from that moment for PULL_SECONDS can outlive SETTLES.
+            held_state, held = await self._pull(task, fresh=True)
         ended_outside = (
             not parked
             and pulls.ended_while_held(held, task, now)
@@ -619,10 +623,11 @@ class Supervisor:
             "retry_left": Retry().enabled(policy),
         }
 
-    async def _pull(self, task: dict) -> tuple[str, Any]:
-        """The task's pull request's state on the code host, read at most once every PULL_SECONDS."""
+    async def _pull(self, task: dict, fresh: bool = False) -> tuple[str, Any]:
+        """The task's pull request's state on the code host, read at most once every PULL_SECONDS, or now when
+        fresh."""
         cached = self._pulls.get(task["id"])
-        if cached and time.monotonic() - cached[0] < PULL_SECONDS:
+        if cached and not fresh and time.monotonic() - cached[0] < PULL_SECONDS:
             pull = cached[1]
         else:
             try:
@@ -980,7 +985,7 @@ def _checks_never_ran(task: dict, head: str) -> bool:
     asked = 0
     # Newest first: only the asks since the checks were last restarted at this commit count.
     for row in ledger.read(task_id=task["id"], limit=50):
-        if row["remedy"] == "restart_checks" and row["outcome"] != "failed" and row.get("finding") == head:
+        if checks_again.restarted_at(row, head):
             break
         if row["remedy"] == "merge" and row["situation"] == "merge_due" and head[:12] in (row["because"] or ""):
             asked += 1
@@ -988,17 +993,14 @@ def _checks_never_ran(task: dict, head: str) -> bool:
 
 
 def _restarted_at(task: dict, head: str) -> bool:
-    """Whether the supervisor already restarted the checks of the task's pull request at this head commit, or
-    may not restart them at all (the task policy's `remedies.restart_checks` is 0). Its ledger row keeps the
-    head as its finding (remedies/restart_checks.py)."""
+    """Whether the checks of the task's pull request were already restarted at this head commit, by the supervisor,
+    the run's wait for its checks or a person (checks_again.restarted_at), or the supervisor may not restart them at
+    all (the task policy's `remedies.restart_checks` is 0)."""
     if remedy_tries(routing.task_policy(), "restart_checks") <= 0:
         return True
     if not head:
         return False
-    return any(
-        row["remedy"] == "restart_checks" and row["outcome"] != "failed" and row.get("finding") == head
-        for row in ledger.read(task_id=task["id"], limit=50)
-    )
+    return any(checks_again.restarted_at(row, head) for row in ledger.read(task_id=task["id"], limit=50))
 
 
 def _retry_at(task: dict, wait: timedelta) -> str:

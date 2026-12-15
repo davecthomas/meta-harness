@@ -1610,6 +1610,9 @@ class _Wait:
         self.refused: set[str] = set()
         # Set by _settle when it ran a check again: the wait then goes on for the new result (rerun_at).
         self.ran_again = False
+        # Set once this wait closed and reopened the pull request (_restart), so it does that once at its head even
+        # when its record could not be written.
+        self.restarted = False
         # In seconds of this wait: when the host first said a newer run replaced a check on a head that has not moved.
         self.replaced_at: int | None = None
         self.usual: dict[str, int] | None = None
@@ -1694,7 +1697,13 @@ async def _settle(
     state, cause = failures.of_checks(found for _, found in answers)
     if state == failures.AGAIN:
         again = [run for run, found in answers if found.step in (failures.RERUN, failures.START_AGAIN)]
-        made = await _run_again(request, again, most, earlier)
+        # When the base has a workflow change the branch lacks, the pull request is closed and reopened in place of
+        # the re-run of the checks a reopen starts: a re-run would run the workflow files its run started with. The
+        # rest are re-run as before. Both happen inside this activity, so the run workflow runs the same steps either
+        # way and its recorded histories replay as they ran.
+        restarted = await _restart(request, again, earlier, wait, head if stopped else None)
+        rest = [r for r in again if r not in restarted]
+        made = {r.name for r in restarted} | (await _run_again(request, rest, most, earlier) if rest else set())
         # A failed check re-run, or one the code host would not re-run, has used its re-run. A stopped check that
         # could not be started goes to its "stopped again" row.
         wait.rerun |= {r.name for r in again if r.ended == code_hosts.FAILED}
@@ -1825,16 +1834,123 @@ async def _run_again(
     rerun = [r.name for r in done.ran if r.ended == code_hosts.FAILED]
     started = [r for r in done.ran if r.ended != code_hosts.FAILED]
     if rerun:
-        next_step = "if they fail again, a fix run takes them on"
         await _record_rerun(
-            request.task_id, request.head_sha, rerun, most, "checks_failed", next_step, retries=earlier.retries
+            request.task_id, request.head_sha, rerun, most, "checks_failed", RERUN_NEXT, retries=earlier.retries
         )
     if started:
-        next_step = "if it stops again, Muxxy tells you, or sends a fix run when the change makes it run too long"
         await _record_start(
-            request.task_id, request.head_sha, started, most, "checks_stopped", next_step, retries=earlier.retries
+            request.task_id, request.head_sha, started, most, "checks_stopped", START_NEXT, retries=earlier.retries
         )
     return {r.name for r in done.ran}
+
+
+# What comes after a pull request's failed checks are run again, and after its stopped checks are started again, as
+# the ledger and the task's timeline say it. A restart that runs both kinds again says both (_restart).
+RERUN_NEXT = "if they fail again, a fix run takes them on"
+START_NEXT = "if it stops again, Muxxy tells you, or sends a fix run when the change makes it run too long"
+BOTH_NEXT = "if a check fails again, a fix run takes it on, and if one stops again, Muxxy tells you"
+
+
+async def _restart(
+    request: ChecksRequest,
+    runs: list[code_hosts.CheckRun],
+    earlier: checks_again.Earlier,
+    wait: _Wait,
+    head: str | None,
+) -> list[code_hosts.CheckRun]:
+    """Starts a pull request's checks again by closing and reopening it (checks_again.restart), in place of the re-run
+    of their failed jobs, when the base has a workflow change the branch lacks (checks_again.workflows_behind). A
+    reopen starts only the workflows a pull request event runs (checks_again.reopen_starts), so the restart is for
+    those checks of runs only: it is each failed one's re-run for the task and each stopped one's start at this
+    commit. Returns the checks it started again; none when it did not restart. The caller re-runs the rest as before
+    (_run_again).
+
+    The commit keeps the old runs beside the new ones. The wait goes on as after a re-run: until GitHub makes the new
+    runs, the old results are all the commit shows (RERUN_SHOWS_SECONDS), and once it has, the code host's read of
+    the checks leaves the old ones out (code_hosts.GitHub._standing).
+
+    Only with a pull request and its base named, with the task policy's remedies.restart_checks on, and at a head
+    whose checks were not restarted before, by this wait, the Task Manager or a person: the new runs a restart starts
+    read the base's files of that moment. Only while the pull request's head is still this commit, since a restart
+    starts the checks of its head. head: the pull request's head as _settle read it ("" when the read failed), or
+    None when it read none."""
+    from meta_harness.config.kinds import remedy_tries
+
+    most = remedy_tries(routing.task_policy(), checks_again.RESTART)
+    if not most or not request.pr_url or not request.base or wait.restarted:
+        return []
+    # A ledger that could not be read cannot say whether a restart was made here before.
+    if not earlier.read or earlier.restarted:
+        return []
+    if (await _head_now(request) if head is None else head) != request.head_sha:
+        return []
+    behind, err = await checks_again.workflows_behind(request.repo, request.base, request.head_sha)
+    if err is not None:
+        activity.logger.warning(
+            "wait_checks: could not tell whether %s has workflow changes that %s lacks: %s. Muxxy runs its failed "
+            "jobs again with the files they started with. If GitHub keeps failing, check its status page",
+            request.base,
+            request.pr_url,
+            err,
+            extra={"problem": "outside"},
+        )
+        return []
+    if not behind:
+        return []
+    try:
+        runs = await checks_again.reopen_starts(request.repo, request.head_sha, runs)
+    except code_hosts.CodeHostError as err:
+        activity.logger.warning(
+            "wait_checks: could not read which workflows a reopen of %s starts again: %s. Muxxy runs its failed jobs "
+            "again instead. If GitHub keeps failing, check its status page",
+            request.pr_url,
+            err,
+            extra={"problem": "outside"},
+        )
+        return []
+    if not runs:
+        return []
+    repo, number = code_hosts.pr_number(request.pr_url)
+    failed = [r.name for r in runs if r.ended == code_hosts.FAILED]
+    stopped = [r for r in runs if r.ended != code_hosts.FAILED]
+    what = " and ".join(
+        part for part in (f"{', '.join(failed)} failed" if failed else "", _stopped_words(stopped)) if part
+    )
+    try:
+        unrecorded = await checks_again.restart(
+            repo,
+            number,
+            request.head_sha,
+            task_id=request.task_id,
+            situation="checks_failed" if failed else "checks_stopped",
+            because=f"{what} on {request.head_sha[:7]}, and {request.base} has workflow changes this branch lacks",
+            did=f"closed and reopened pull request #{number}, so its checks start from the workflow files "
+            f"{request.base} has now",
+            next_step=BOTH_NEXT if failed and stopped else RERUN_NEXT if failed else START_NEXT,
+            most=most,
+            rerun=failed,
+            started=[r.name for r in stopped],
+            retries=earlier.retries,
+        )
+    except code_hosts.CodeHostError as err:
+        activity.logger.warning(
+            "wait_checks: could not close and reopen %s to start its checks again: %s. Muxxy runs its failed jobs "
+            "again instead",
+            request.pr_url,
+            err,
+            extra={"problem": "outside"},
+        )
+        return []
+    wait.restarted = True
+    if unrecorded is not None:
+        # The ledger is a database write whose statement is fixed, so what fails it is the database.
+        activity.logger.warning(
+            "could not record the restart of the checks of %s: %s",
+            request.pr_url,
+            unrecorded,
+            extra={"problem": "outside"},
+        )
+    return runs
 
 
 def _earlier(task_id: str, sha: str) -> checks_again.Earlier:
@@ -1863,18 +1979,13 @@ async def _record_start(
     code host's attempts count. A record that cannot be written is logged: the start stands."""
     names = [r.name for r in runs]
     said_ = ", ".join(names)
-    limits = {r.limit_seconds for r in runs if r.stop == code_hosts.TIME_LIMIT}
-    at = ""
-    if len(limits) == 1 and all(r.stop == code_hosts.TIME_LIMIT for r in runs):
-        [limit] = limits
-        at = f" at its {said.duration(limit, before_noun=True)} time limit" if limit else " at its time limit"
     failed = await checks_again.record(
         task_id,
         sha,
         names,
         remedy=checks_again.START,
         situation=situation,
-        because=f"{said_} stopped{at} on {sha[:7]}",
+        because=f"{_stopped_words(runs)} on {sha[:7]}",
         did=f"started {said_} again",
         next_step=next_step,
         most=most,
@@ -1887,6 +1998,19 @@ async def _record_start(
     if failed is not None:
         # The ledger is a database write whose statement is fixed, so what fails it is the database.
         activity.logger.warning("could not record the start of %s: %s", said_, failed, extra={"problem": "outside"})
+
+
+def _stopped_words(runs: list[code_hosts.CheckRun]) -> str:
+    """Checks that stopped, as the ledger says it: their names, and the time limit when one limit stopped them all.
+    "" for none. A start and a restart of stopped checks both say it so (_record_start, _restart)."""
+    if not runs:
+        return ""
+    limits = {r.limit_seconds for r in runs if r.stop == code_hosts.TIME_LIMIT}
+    at = ""
+    if len(limits) == 1 and all(r.stop == code_hosts.TIME_LIMIT for r in runs):
+        [limit] = limits
+        at = f" at its {said.duration(limit, before_noun=True)} time limit" if limit else " at its time limit"
+    return f"{', '.join(r.name for r in runs)} stopped{at}"
 
 
 async def _head_now(request: ChecksRequest) -> str:

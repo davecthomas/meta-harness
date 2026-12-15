@@ -471,6 +471,15 @@ protections.
   conclusion and what GitHub wrote on the job (its annotations, `GitHub._endings`). A newer run that replaces a
   workflow run says so on its first job only, so the other canceled jobs of that run read as replaced too. No code
   outside `code_hosts/` reads a conclusion (`tests/test_check_endings.py`).
+- **Which checks stand.** GitHub lists the check runs of every workflow run on a commit, and leaves out only the
+  older attempts of one run. A pull request closed and reopened starts its workflows as new runs, and the commit
+  keeps the old ones too. So the adapter leaves out the check runs of a workflow run that a newer run of the same
+  workflow took the place of: one started by the same event for the same branch or tag (`GitHub._standing`). Newer is
+  the higher `run_number`. A run of the same workflow from another event, such as a push beside a pull request, stands
+  beside it, as on GitHub's merge box. So does a run for another branch or tag, such as a tag pushed on the commit. The
+  adapter reads the commit's workflow runs (`CodeHost.workflow_runs`) only when two GitHub Actions check runs share a
+  name and come from different runs. It keeps what it read until a check of a run it has not seen shows. Every reader
+  of a commit's checks gets this: the run's wait, the Task Manager, the sweep, base repair and the Checks tab.
 - **Merges tied to one commit.** After a clean review, Muxxy merges only the commit that was reviewed. A merge asked
   for directly uses the latest commit. If the base branch has changed, Muxxy brings it in and waits for the checks
   again. It also reviews again unless the diff is the same.
@@ -2525,6 +2534,21 @@ request makes the fix, in a new clone.
   a stopped check again once at each commit, as `start_checks`, with the commit in its finding. A person's retry
   gives it a fresh start. Neither uses up the other. `remedies.rerun_checks` turns both on and off. While GitHub
   Actions is down Muxxy runs nothing again. After a start or a re-run the wait goes on for the new result.
+- **Restarting the checks:** GitHub re-runs a workflow run with the workflow files it started with. So before it
+  runs anything again, the wait asks a question: does the base have a workflow change the branch lacks
+  (`checks_again.workflows_behind`)? It reads the base's newest commit that changed `.github/workflows`, and its
+  newest that changed `.github/actions` (`CodeHost.workflow_commits`). It checks each against the commit the head
+  stands on. When the answer is yes, the wait closes and reopens the pull request in place of the re-run
+  (`checks_again.restart`). Its checks then start from the base's files. A reopen runs again only the workflows a
+  pull request event starts (`checks_again.reopen_starts`). So the restart is for those checks: each failed one's
+  re-run for the task and each stopped one's start at that commit. The wait re-runs the other checks, such as a push
+  run's, in the same step. Its ledger row is a `restart_checks` row with the head in its finding, and the wait never
+  restarts twice at one head. The Task Manager and the Restart checks button count the same rows. The task's timeline
+  says why. After a restart the wait goes on as after a re-run. Until GitHub makes the new runs, the old results are
+  all the commit shows. Then the adapter leaves the old runs out (Which checks stand). A workflow whose
+  `pull_request` trigger lists types without `reopened` starts no new run, so its old result stands.
+  `remedies.restart_checks` turns it off. When the question cannot be answered, the wait logs a warning and re-runs
+  the failed jobs.
 - **Whose a check is:** the wait gives `of_check` how the check ended and why it stopped, and whether the base fails it
   too (`base_failures`), GitHub Actions is down (`outside.health`) or a newer commit holds it. A newer commit holds it
   when GitHub says a newer run replaced it, or when the pull request's head has moved (`ChecksRequest.pr_url`). When
@@ -3168,6 +3192,8 @@ taken-over task in every goal when its pull request merged or closed while the t
   and starts fresh from it, as after an operator's Retry of a task whose pull request a person closed.
 - The end must be `pulls.SETTLES` (5 minutes) old. A merge must not be Muxxy's own. Muxxy's run records its merge
   as `pull_request_merged` with source `run`, and goes on to the merge commit's checks.
+- A restart of the checks closes the pull request for a moment. So before the supervisor ends a queued or running
+  task, it reads the pull request again and acts only on what that read shows.
 - `end_at_pull_request` ends a queued task the scheduler hasn't started at once, as the sweep ends a task
   (`pulls.end_of`): `closed` when it merged, `canceled` when it closed without merging. The sweep reads that reason
   and leaves such a task alone.
@@ -3184,7 +3210,7 @@ third-party app's check:
 - `checks_missing_waiting`: Actions is up. The supervisor waits `MH_CHECKS_MISSING_SECONDS` (600) for the checks to
   start. The wait starts again after an outage or a restart.
 - `checks_missing`: still missing after that. `restart_checks` closes and reopens the pull request, once per head
-  commit.
+  commit. A restart the run's wait or a person made at that head counts (`checks_again.restarted_at`).
 - `checks_missing_restarted`: still missing after the restart and another wait. The ask names the missing checks and
   offers Restart checks. A goal that asks nobody sets the task aside.
 
@@ -3204,8 +3230,8 @@ Every operator's situation offers a move, a button that does the whole step, unl
 (`rules.ON_THE_PAGE`). No ask tells a person to open something.
 
 The Restart checks move is `POST /v1/tasks/{id}/restart-checks` (`planner/restart_checks_api.py`). The planner
-closes and reopens the pull request, records `pull_request_checks_restarted`, and notes the restart where the
-supervisor keeps its own. The edge sends this one task path to the planner, which holds the code host's access. It
+closes and reopens the pull request and writes its ledger row through `checks_again.restart`, the function the run's
+wait uses, then records `pull_request_checks_restarted`. The edge sends this one task path to the planner, which holds the code host's access. It
 answers 409 when the task has no open pull request, and while GitHub Actions is down.
 
 **Only a person decides:**
@@ -3304,7 +3330,7 @@ paths it touches say nothing. So the test is whether the default branch moved:
 | `auto_split` | Split an issue that's too large | Policy, per issue; failures count |
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
 | `start_checks` | Start a pull request's stopped checks again | Once per commit; `rerun_checks` turns it off |
-| `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
+| `restart_checks` | Close and reopen a pull request whose required checks never started, or whose base has a workflow change its branch lacks | Policy, per head commit |
 
 **Stuck tasks.** The Task Manager logs a stuck task once (`supervisor/stops.py`): one it sets aside, or one it
 hands to a person in a stuck situation. The line's template holds the situation it stopped in. A stop is the task's

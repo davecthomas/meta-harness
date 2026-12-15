@@ -595,7 +595,11 @@ class _Ledger:
 
     def fetchall(self) -> list[tuple]:
         _, params = self._query
-        return [(row["remedy"], row["finding"]) for row in self.rows if row["remedy"] in params[1:] and row["finding"]]
+        return [
+            (row["remedy"], row["finding"], row.get("outcome", "started"))
+            for row in self.rows
+            if row["remedy"] in params[1:] and row["finding"]
+        ]
 
     def rerun(self, *names: str, retries: int = 0) -> None:
         """A failed check's re-run, recorded before."""
@@ -614,6 +618,39 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
 
     ledger = _Ledger()
     seen = {"reads": 0, "rerun": [], "emitted": [], "ledger": ledger, "usual": {}, "step": "", "head": ""}
+    # The base's newest commits that changed a workflow file, the commit of the base the head stands on and the
+    # commits that one holds, the commit's workflow runs (run 7, which a pull request event started), and the pull
+    # requests closed and reopened (GitHub.restart_checks). No workflow change by default, so a wait re-runs failed
+    # jobs as it did before it asked.
+    seen.update(
+        workflows=[],
+        stands_on="b0b0b0b",
+        holds=set(),
+        restarted=[],
+        pull_state="open",
+        workflow_runs=[code_hosts.WorkflowRun(7, 1, "pull_request", 1)],
+    )
+
+    async def workflow_commits(repo, branch):
+        if isinstance(seen["workflows"], Exception):
+            raise seen["workflows"]
+        return list(seen["workflows"])
+
+    async def workflow_runs(repo, sha):
+        if isinstance(seen["workflow_runs"], Exception):
+            raise seen["workflow_runs"]
+        return list(seen["workflow_runs"])
+
+    async def merge_base(repo, base, sha):
+        return seen["stands_on"]
+
+    async def contains(repo, commit, sha):
+        return commit == sha or sha in seen["holds"]
+
+    async def restart_checks(repo, number):
+        if seen.get("restart_refuses"):
+            raise CodeHostError("GitHub answered 502", retryable=True, status=502)
+        seen["restarted"].append(number)
 
     async def check_runs(repo, sha):
         found = answers[min(seen["reads"], len(answers) - 1)]
@@ -638,7 +675,7 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
         return seen["step"]
 
     async def read_pull_request(repo, number):
-        return code_hosts.PullRequest(repo, number, "", "open", seen["head"], "")
+        return code_hosts.PullRequest(repo, number, "", seen["pull_state"], seen["head"], "")
 
     async def failed_job_log(repo, run_id, check):
         return ""
@@ -654,6 +691,11 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
         "stopped_step": stopped_step,
         "read_pull_request": read_pull_request,
         "failed_job_log": failed_job_log,
+        "workflow_commits": workflow_commits,
+        "workflow_runs": workflow_runs,
+        "merge_base": merge_base,
+        "contains": contains,
+        "restart_checks": restart_checks,
     }.items():
         monkeypatch.setattr(code_hosts.GitHub, name, staticmethod(fn))
     monkeypatch.setattr(activities.asyncio, "sleep", no_wait)

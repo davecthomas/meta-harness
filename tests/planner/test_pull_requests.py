@@ -713,6 +713,23 @@ async def test_an_ended_goals_parked_tasks_end_with_their_pull_requests(ends):
     assert ends == {("t-r", _url(43)): "merged", ("t-u", _url(44)): "closed"}
 
 
+async def test_no_watch_of_the_planner_ends_a_running_task_whose_pull_request_is_closed_for_a_restart(ends):
+    """The run's wait for its checks closes and reopens the pull request when the base has a workflow change its branch
+    lacks (run_service/checks_again.py restart). The task is running then: its run watches the pull request, and no
+    watch of the planner reads it, whatever the goal's status."""
+    tasks = Tasks(_task("t-w", 46, "running"))
+    host = Host({46: _pull(46, "closed")})
+    events = Events()
+
+    await _watch(tasks, host, events)
+    for status in ("active", *sweep.FOLLOWED_UP_STATUSES):
+        result = sweep.SweepResult(GOAL)
+        await sweep._watch_canceled_pull_requests({"id": GOAL, "status": status}, tasks, events, host, result)
+
+    assert tasks.moves == [] and tasks.tasks["t-w"]["status"] == "running"
+    assert host.reads == [] and events.events == [] and ends == {}
+
+
 def test_a_pull_request_waits_on_the_operator_only_when_the_task_manager_says_the_operator_has_its_task():
     from meta_harness.planner import activity
 

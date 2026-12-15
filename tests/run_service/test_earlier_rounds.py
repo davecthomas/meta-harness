@@ -110,10 +110,10 @@ def test_the_checks_re_run_for_a_task_count_until_a_person_retries_it(monkeypatc
                 return Rows([(self.retries,)])
             return Rows(
                 [
-                    ("rerun_checks", json.dumps({"checks": ["tests"], "retries": 0})),
-                    ("rerun_checks", json.dumps({"checks": ["lint"], "retries": 1})),
-                    ("rerun_checks", None),
-                    ("rerun_checks", "not json"),
+                    ("rerun_checks", json.dumps({"checks": ["tests"], "retries": 0}), "started"),
+                    ("rerun_checks", json.dumps({"checks": ["lint"], "retries": 1}), "started"),
+                    ("rerun_checks", None, "started"),
+                    ("rerun_checks", "not json", "started"),
                 ]
             )
 
