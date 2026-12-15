@@ -241,7 +241,7 @@ export const TOPICS: Topic[] = [
     slug: "autonomy",
     title: "How much Muxxy does without asking",
     blocks: [
-      { kind: "text", text: "Choose a level in New goal. You can change it later on the goal's Settings tab. The sysadmin chooses which levels you can pick, and YOLO appears only after they add it." },
+      { kind: "text", text: "Choose a level in New goal. You can change it later with Change goal. The sysadmin chooses which levels you can pick, and YOLO appears only after they add it." },
       {
         kind: "terms",
         items: [
@@ -350,7 +350,7 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["Overview", "A report on your goals, the list of what needs you, and the number of goals and tasks under way. You can also see reviews in progress and today's spending. To ask about your goals and tasks, type a question and press Ask."],
-          ["Goals", "Your goals and their costs. On an open goal, Change goal opens a page with the steps of New goal. Change what you need, read what happens when you save, then press Save. One save makes the whole change and plans the goal at most once. The goal's page lists each change and the plan version that took it in. Choose Open, Met, Canceled, Ended or All. With nothing open, it shows Met. Under Canceled, check the goals to delete, or check Select all and uncheck the ones to keep. The button shows how many you checked, such as Delete 18 goals. It removes them from your lists, and Undo brings back those it deleted."],
+          ["Goals", "Your goals and their costs. On a goal that has not ended, Change goal opens its steps, filled in. Change its repos, issues, or description. Adjust how it runs and see what happens to work under way before you save. One save makes the whole change and plans the goal at most once. The goal's page lists each change and the plan version that took it in. Choose Open, Met, Canceled, Ended or All. With nothing open, it shows Met. Under Canceled, check the goals to delete, or check Select all and uncheck the ones to keep. The button shows how many you checked, such as Delete 18 goals. It removes them from your lists, and Undo brings back those it deleted."],
           ["Tasks", "Your tasks. Choose List for a table. Auto and the numbered views, such as 4 up, show each task's output as it works."],
         ],
       },
@@ -358,7 +358,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "The inbox at the top of each page counts what is waiting for you and shows the first six. Each item has the button that does what it asks. The link at the bottom opens the whole list on the [Overview](/), under Needs you, with the same buttons. The inbox also lists work waiting on an outside service and reviews running now. Those need nothing from you." },
       { kind: "text", text: "For notices while Muxxy is open in your browser, turn on Browser notifications when something needs me in [Settings](/settings)." },
       { kind: "heading", text: "A goal's page" },
-      { kind: "text", text: "The Goal Planner says how the goal is going. The page has five tabs, described under [The goal's tabs](#goal-tabs). The Work tab has Board, Graph and Table views of the issues and tasks. The Settings tab changes the goal's settings." },
+      { kind: "text", text: "The Goal Planner says how the goal is going. The page has five tabs, described under [The goal's tabs](#goal-tabs). The Work tab has Board, Graph and Table views of the issues and tasks. Change goal changes the goal." },
       { kind: "text", text: "The Goal summary heading says what the goal was created from: label names, a spec's name, an epic's key, prompt, picked issues or assigned issues. Several sources are joined with \"and\". A goal with no recorded source shows only Goal summary." },
       { kind: "text", text: "Next to Pause, a timer such as 1h 42m 08s shows how long the goal has been running. It counts up each second while the goal runs. While the goal is paused it shows the total and holds it. When the goal is met or canceled it shows Took and the time, such as Took 3h 12m. The time comes from Muxxy's records, so your computer's clock does not change it. If the records cannot give a time, no timer shows." },
       { kind: "text", text: "An issue goes in Done when its work has finished. If it has a task, the task must have ended as done. After the pull request merges, the task still waits for the checks on the merge, so the issue stays in Running. If those checks fail, the card says the task failed, or that Muxxy is fixing them. An issue with no task goes in Done when it is closed or its pull request has merged. Once its pull request has merged, a card hides Fix with AI." },
@@ -419,11 +419,11 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
-          ["Overview", "Where the goal was planned from, the Goal Planner's updates, the Narrative so far and what comes next."],
+          ["Overview", "What the goal is: its repos, where its issues come from, how much Muxxy does without asking, and its budget. When it started. Where it was planned, the Goal Planner's updates, the Narrative so far and what comes next."],
           ["Plan", "The plan. While the goal is Planning, you decide on the plan here. After you approve it, the tab shows the approved plan."],
           ["Work", "What is stuck, failed or set aside, how far the goal has come, and its issues as a Board, Graph or Table."],
           ["Spend", "The goal's budget and what its runs have spent."],
-          ["Settings", "Where the goal's issues come from, who they are assigned to, its budget and its dates. Change a setting here."],
+          ["Settings", "How the goal runs: who its issues are assigned to, GitHub access, priority, parallel tasks and its dates."],
         ],
       },
       { kind: "text", text: "A goal that is Planning opens on Plan. An Active goal opens on Work. Any other goal opens on Overview." },

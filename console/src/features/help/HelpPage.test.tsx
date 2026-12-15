@@ -163,6 +163,14 @@ test("the goal's tabs topic names the five tabs", () => {
   expect(terms?.kind === "terms" ? terms.items.map(([name]) => name) : []).toEqual(["Overview", "Plan", "Work", "Spend", "Settings"]);
 });
 
+test("Help names Change goal where it used to name the goal's Settings tab", () => {
+  const all = JSON.stringify(TOPICS);
+  expect(all).toContain("Change goal opens its steps, filled in.");
+  expect(all).toContain("Change goal changes the goal.");
+  expect(all).toContain("You can change it later with Change goal.");
+  expect(all).not.toContain("goal's Settings tab");
+});
+
 // vitest empties a stylesheet imported as text, so the file is read from disk.
 const nodeProcess = (globalThis as unknown as { process: { getBuiltinModule: (id: string) => { readFileSync: (path: string, enc: string) => string } } }).process;
 const css = nodeProcess.getBuiltinModule("node:fs").readFileSync("src/styles.css", "utf8");
