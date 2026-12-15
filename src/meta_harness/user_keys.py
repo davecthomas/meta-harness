@@ -93,6 +93,9 @@ PROFILE_HEADER = "X-Model-Profile"
 # gateway's cost summary groups and filters by both. A run's calls take them from its grant (run_grants.issue).
 CALLER_HEADER = "X-Caller-Id"
 PROJECT_HEADER = "X-Project-Id"
+# What a call is for, which the gateway keeps as its cost record's workflow_id: the event a Muxxy event records
+# its cost on, or its job (spend.workflow). ai.py names it on each call.
+WORKFLOW_HEADER = "X-Workflow-Id"
 # The run grant's tag the gateway reads as a run's project, as PROJECT_HEADER is for a call Muxxy makes itself.
 PROJECT_TAG = "project"
 # A model call names its job here (config/ai_models.py's JOBS), so the payer's profile for that job is used:

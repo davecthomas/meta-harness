@@ -27,6 +27,7 @@ import httpx
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from meta_harness import spend
 from meta_harness import db
 from meta_harness import charter
 from meta_harness import prompts
@@ -170,6 +171,7 @@ def _set(goal_id: str, version: int, **fields: Any) -> None:
         )
 
 
+@spend.records("plan_fixes_assessed")
 async def maybe_start(
     goal: dict,
     plan: dict,

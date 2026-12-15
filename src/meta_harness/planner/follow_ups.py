@@ -34,6 +34,7 @@ import re
 from datetime import datetime
 from typing import Any
 
+from meta_harness import spend
 from meta_harness import code_hosts, db, outbound
 from meta_harness.planner import filings, splits, themes
 from meta_harness.planner.sweep import goal_tracker
@@ -243,6 +244,7 @@ def _by_ref(tracker: Any, writer: Any, ref: str) -> Any:
     return tracker.for_ref(ref) if hasattr(tracker, "for_ref") else writer
 
 
+@spend.records("writing_checked")
 async def _checked(text: str, where: str, kind: str, goal: dict, events: Any) -> outbound.Checked:
     """The findings' words after the writing pass, with its record emitted."""
     checked = await outbound.for_tracker(text, where, kind, outbound.GENERATED)

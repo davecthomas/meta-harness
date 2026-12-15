@@ -40,6 +40,7 @@ import httpx
 from fastapi import Depends, FastAPI, Query
 from psycopg.types.json import Jsonb
 
+from meta_harness import spend
 from meta_harness import db, outbound
 from meta_harness.events.client import stable_event_id
 from meta_harness.planner import narratives, overview, specs, updates
@@ -241,6 +242,7 @@ class NextSteps:
         # Why the last writing for a goal failed, with the facts it was for: told to the reads of the next minute.
         self._failed = narratives.Failed()
 
+    @spend.records("next_steps_written")
     async def _write(self, goal_id: str, digest: str, prompt: prompts.Prompt) -> None:
         try:
             steps, model, cost = await self.writer(system(), prompt)

@@ -174,3 +174,27 @@ def test_only_ai_calls_the_gateways_structured_route():
     added = sorted(found - NOT_MOVED)
     assert not added, f"ask the model through meta_harness.ai.ask: {added}"
     assert not sorted(NOT_MOVED - found), "take what has moved out of NOT_MOVED"
+
+
+async def test_a_call_names_its_job_or_the_event_that_records_its_cost_as_its_workflow():
+    """The gateway's cost record keeps the workflow, so the Costs page counts a call an event records once."""
+    seen: list[httpx.Request] = []
+    done = {"finish_reason": "complete", "data": {"name": "x"}, "usd_cost": "0.01"}
+
+    @spend.records("goal_titled")
+    async def titled() -> ai.Answer:
+        return await _ask(_answers(done, seen), job="write")
+
+    await _ask(_answers(done, seen), job="write")
+    with spend.recorded_on("goal_drafted"):
+        await _ask(_answers(done, seen), job="write")
+    await titled()
+    await _ask(_answers(done, seen), job="report")
+    await ai.hear(MINE, b"sound", "audio/webm", transport=_answers({"text": "hi", "usd_cost": "0"}, seen))
+    assert [r.headers["X-Workflow-Id"] for r in seen] == [
+        "write",
+        "recorded:goal_drafted",
+        "recorded:goal_titled",
+        "report",
+        "speech",
+    ]

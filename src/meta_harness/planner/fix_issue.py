@@ -27,6 +27,7 @@ accept that writes the issue clears it. A draft the model cannot give answers 50
 Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness calls.
 """
 
+from meta_harness import spend
 from meta_harness import shown
 from meta_harness import inbound
 import asyncio
@@ -341,6 +342,7 @@ def register(
         return issue
 
     @app.post("/v1/goals/{goal_id}/issues/fix-draft")
+    @spend.records("issue_fix_drafted")
     async def fix_draft(goal_id: str, body: FixDraftIn, who: str = Depends(operator)) -> dict:
         """Each part the issue's sizing marks missing or doubted, as a model drafts it, for the operator to edit.
         Writes nothing to the tracker."""
