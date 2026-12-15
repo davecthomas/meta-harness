@@ -44,6 +44,24 @@ function FixAction({ repo }: { repo: RepoHealth }) {
 // What the default branch's last deploy says, by how it stands. Only a failed one is red.
 const DEPLOY_WORDS: Record<string, string> = { passed: "Deployed", failed: "The deploy failed", stopped: "The deploy stopped before it finished", running: "Deploying now" };
 
+// The checks that stopped before they finished, apart from any that failed. A stop is no failure of the code, so it
+// raises no alarm: each is plain gray, with how it stopped in the server's words under its name.
+function StoppedChecks({ base }: { base: NonNullable<RepoHealth["base"]> }) {
+  const stopped = base.stopped ?? [];
+  if (!stopped.length) return null;
+  return (
+    <Stack gap={2} mt={base.state === "failing" ? 4 : 0} data-testid="base-stopped">
+      <Text size="sm" c="dimmed">{base.state === "failing" ? "These checks stopped before they finished:" : "These checks stopped on the default branch before they finished:"}</Text>
+      {stopped.map((check) => (
+        <div key={check.command}>
+          <Text size="xs" ff="monospace" c="dimmed">{check.command}</Text>
+          <Text size="xs" c="dimmed">{check.said}</Text>
+        </div>
+      ))}
+    </Stack>
+  );
+}
+
 function Base({ repo }: { repo: RepoHealth }) {
   const base = repo.base;
   const system = heldBy(repo);
@@ -57,11 +75,12 @@ function Base({ repo }: { repo: RepoHealth }) {
           <Text size="sm" c="orange">These checks fail on the default branch:</Text>
           {base.failing.map((command) => <Text key={command} size="xs" ff="monospace">{command}</Text>)}
         </>
-      ) : (
+      ) : base.state === "passing" ? (
         <Text size="sm">{onHost ? "The checks passed on GitHub" : "The checks passed when Muxxy ran them"}</Text>
-      )}
+      ) : null}
+      <StoppedChecks base={base} />
       <Text size="xs" c="dimmed">
-        on commit {base.commit.slice(0, 7)}{base.state === "failing" && base.found_by ? `, found while working on "${base.found_by}"` : ""}
+        on commit {base.commit.slice(0, 7)}{base.state !== "passing" && base.found_by ? `, found while working on "${base.found_by}"` : ""}
       </Text>
     </>
   );

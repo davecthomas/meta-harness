@@ -414,13 +414,13 @@ def _changed_settings(before: Any, after: Any, at: str = "") -> dict[str, dict[s
 
 
 def _stopped_said(check: dict[str, Any]) -> str:
-    """How a check as check_details gives it stopped, as a sentence beside its name (said.stopped_line). "" for one
+    """How a check as check_details gives it stopped, as a sentence beside its name (said.stopped_line_of). "" for one
     still running and for one that passed or failed. A completed check whose ending the code host did not name did not
     finish, as failures.of_check reads it. A merge commit's run that a newer one stands in for (`replaced`) carries the
     same fields, with no status of its own: it completed."""
     if check.get("status", "completed") != "completed" or check.get("ended") in (code_hosts.PASSED, code_hosts.FAILED):
         return ""
-    return said.stopped_line(str(check.get("stop") or ""), str(check.get("reason") or ""), check.get("limit_seconds"))
+    return said.stopped_line_of(check)
 
 
 def _deploy_state(run: code_hosts.CheckRun) -> str:
