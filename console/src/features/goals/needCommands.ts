@@ -4,6 +4,7 @@ import type { NeedsYouItem } from "../overview/needsYou";
 import { retryLimit } from "../tasks/Remedies";
 import { TASK } from "../tasks/taskCommands";
 import { issueUrl } from "../trackers/refs";
+import { changeLink } from "./changeLink";
 import { GOAL } from "./goalCommands";
 import { needLink } from "./needLink";
 import { PLAN } from "./planCommands";
@@ -72,7 +73,7 @@ export const NEED = {
   show_issues: forNeed("show_issues", "Show the goal's issues", "Opens the goal at its issues.", opens((given) => `/goals/${goal(given)}?do=issues`)),
   choose_issues: forNeed("choose_issues", "Choose issues", "Opens the goal, where you choose which issues that are not ready to include.", opens(atNeed("choose_issues"))),
   grant_github: forNeed("grant_github", "Give the permission", "Opens the goal, where you give Muxxy the GitHub permission it asks for.", opens(atNeed("grant_github"))),
-  choose_repos: forNeed("choose_repos", "Choose the repos", "Opens the goal's settings at its repos.", opens(atNeed("no_repo_found"))),
+  choose_repos: forNeed("choose_repos", "Choose the repos", "Opens the page where you change the goal's repos.", opens((given) => changeLink(goal(given), 2))),
   raise_budget: forNeed("raise_budget", "Raise the budget", "Opens the goal's spend, where you raise its budget.", opens(atNeed("raise_budget"))),
   rerun_base: forGoal("rerun_base", GOAL.rerun_base),
   fix_base: forGoal("fix_base", GOAL.fix_base),

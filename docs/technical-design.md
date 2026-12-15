@@ -1252,7 +1252,7 @@ records them, and then plans as it does for any goal. Every failure, including a
 be read, raises `PlanError`, which `plan_one` logs once and retries at its next pass. An answer with no listed
 repo saves `repo_reasons` as `{}` and leaves the repos empty. `plan_one` then asks the model no more, and the
 action `no_repo_found` (`planner/actions.py`) tells the goal's owner that Muxxy found no repo. Its button opens
-the Repos field on the goal's Settings tab.
+the Change goal page at its repos step. The Repos row of the goal's Overview shows the repos and Muxxy's reasons.
 
 A console user may also create a goal with no repos. `POST /v1/goals` allows that only with their own GitHub
 access (`owners.asking()` is set and GitHub sign-in is set up), for a goal planned from its description or from a
@@ -1291,7 +1291,7 @@ goal's repos, Remove from the goal and Open the issue (`actions.LIFT_BUTTONS`). 
 its own text names none keeps `edit_issue`: a change of the goal's repos does not place it.
 
 The `choose_repo` need has no Done: that closes an issue as done, and nobody did this work. Its first button
-opens the Repos field on the goal's Settings tab, where the `no_repo_found` need opens too. Naming the repo in
+opens the Change goal page at its repos step, where the `no_repo_found` need opens too. Naming the repo in
 the issue's own text lifts the hold as before (`sweep._take_in_one`).
 
 `PATCH /v1/goals/{id}` also takes `adversarial_review` (a boolean; null leaves it as it is). The route saves it with

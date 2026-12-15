@@ -14,7 +14,7 @@ export type { GoalTab, GoalTabProps } from "./types";
 // Each names the needs that belong to it by their action (needMarks.tsx): the plan's approval and its questions
 // in Plan, a failed, held or stuck task or issue in Work, and the budget in Spend.
 export const GOAL_TABS: GoalTab[] = [
-  { id: "overview", label: "Overview", component: OverviewTab },
+  { id: "overview", label: "Overview", component: OverviewTab, needs: ["no_repo_found"], needAt: "goal-repos" },
   { id: "plan", label: "Plan", component: PlanTab, needs: ["approve_plan", "fix_plan", "answer_plan", "accept_fix"], needAt: "goal-plan" },
   {
     id: "work",
@@ -24,7 +24,7 @@ export const GOAL_TABS: GoalTab[] = [
     needAt: "goal-issues",
   },
   { id: "spend", label: "Spend", component: SpendTab, needs: GOAL_BUDGET_NEEDS, needAt: "goal-budget" },
-  { id: "settings", label: "Settings", component: SettingsTab, needs: ["no_repo_found"], needAt: "goal-repos" },
+  { id: "settings", label: "Settings", component: SettingsTab },
 ];
 
 // The tab a goal opens on: its plan while it is planned, its work while it runs, otherwise the overview.

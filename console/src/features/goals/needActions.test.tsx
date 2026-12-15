@@ -50,19 +50,15 @@ test("a link to a need with a key names that need, so two needs with one action 
   expect(needLink("g-1", "edit_issue", "")).toBe("/goals/g-1?need=edit_issue");
 });
 
-test("a need's button sends its key with its action, on the goal's page and away from it", () => {
-  const heard: unknown[] = [];
-  const hear = (event: Event) => heard.push((event as CustomEvent).detail);
-  window.addEventListener("mh:open-need", hear);
-  show({ what: "", ref: "", action: "no_repo_found", key: "no_repo_found:g-1" }, "g-1");
-  fireEvent.click(screen.getByRole("button", { name: "Choose the repos" }));
-  window.removeEventListener("mh:open-need", hear);
-  expect(heard).toEqual([{ goalId: "g-1", action: "no_repo_found", key: "no_repo_found:g-1" }]);
-  cleanup();
-
+test("Choose the repos opens the Change goal page at its repos step, on the goal's page and away from it", () => {
   show({ what: "", ref: "", action: "no_repo_found", key: "no_repo_found:g-1" }, "g-1", true);
   fireEvent.click(screen.getByRole("button", { name: "Choose the repos" }));
-  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?need=no_repo_found&key=no_repo_found%3Ag-1");
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1/change?step=2");
+  cleanup();
+
+  show({ what: "", ref: "", action: "no_repo_found", key: "no_repo_found:g-1" }, "g-1");
+  fireEvent.click(screen.getByRole("button", { name: "Choose the repos" }));
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1/change?step=2");
 });
 
 test("Raise the budget on the goal's page opens the need's tab there", () => {

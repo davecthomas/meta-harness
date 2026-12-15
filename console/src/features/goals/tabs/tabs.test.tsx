@@ -294,3 +294,24 @@ test("the tab bar sits in a box that scrolls sideways at phone width, and the pa
   expect(list.style.overflowX).toBe("auto");
   expect(list.style.flexWrap).toBe("nowrap");
 });
+
+test("About this goal comes first in the Overview, and the Settings tab shows none of its rows", async () => {
+  renderPage(goal("active", { plan_approved_at: "2026-11-08T21:00:00Z", planned: true }));
+  await screen.findByRole("tab", { name: "Overview" });
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  const panel = screen.getByRole("tabpanel");
+  expect(panel.firstElementChild?.getAttribute("data-testid")).toBe("goal-summary");
+  const rows = ["Repos", "Issues from", "How much Muxxy does without asking", "Budget", "Started"];
+  for (const row of rows) expect(within(panel).getAllByText(row).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+  const settings = screen.getByTestId("goal-settings");
+  for (const row of [...rows, "Where its issues come from", "Issue tracker", "Label"]) expect(within(settings).queryByText(row)).toBeNull();
+  for (const row of ["Priority", "Parallel tasks", "Created"]) expect(within(settings).getAllByText(row).length).toBeGreaterThan(0);
+});
+
+test("the no_repo_found need marks the Overview tab, not Settings", () => {
+  const needing = (id: string) => GOAL_TABS.find((t) => t.id === id)?.needs ?? [];
+  expect(needing("overview")).toContain("no_repo_found");
+  expect(needing("settings")).not.toContain("no_repo_found");
+  expect(GOAL_TABS.find((t) => t.id === "overview")?.needAt).toBe("goal-repos");
+});

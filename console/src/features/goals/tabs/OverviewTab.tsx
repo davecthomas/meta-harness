@@ -1,6 +1,7 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { AlreadyDone } from "../AlreadyDone";
+import { GoalSummary } from "../GoalSummary";
 import { LeftOpenIssues } from "../LeftOpenIssues";
 import { NextSteps } from "../NextSteps";
 import { PlannerUpdates } from "../PlannerUpdates";
@@ -16,6 +17,7 @@ export function OverviewTab({ goal, open, progress, reload }: GoalTabProps) {
   const planning = planningOf(goal);
   return (
     <>
+      <GoalSummary goal={goal} open={open} />
       {goal.spec && <SpecView goalId={goal.id} spec={goal.spec} />}
       {/* A goal still being planned has no work to tell of, and its plan is in the Plan tab. */}
       {!planning && <Narrative title="Narrative so far" goalId={goal.id} />}

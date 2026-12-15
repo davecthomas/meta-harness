@@ -1,6 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { forget, READS_AGAIN } from "../../data";
-import { NOTHING_CHANGED } from "../../action";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -84,21 +83,6 @@ function renderGoal(start: Record<string, unknown>, refuse?: string, people?: Li
   return patched;
 }
 
-test("a cleared budget saves on leaving the field, sends only the budget, and shows None", async () => {
-  const patched = renderGoal(goal());
-
-  fireEvent.click(await screen.findByRole("button", { name: "Edit budget" }));
-  const input = screen.getByLabelText("Budget");
-  fireEvent.change(input, { target: { value: "" } });
-  fireEvent.blur(input);
-
-  await waitFor(() => expect(patched).toEqual([{ max_usd: null }]));
-  // Back to its value, with its pencil beside it.
-  expect(await screen.findByRole("button", { name: "Edit budget" })).toBeTruthy();
-  // Spend shows the budget too, in its hidden panel: look in the panel that is shown.
-  expect(within(screen.getByRole("tabpanel")).getByText("None")).toBeTruthy();
-});
-
 test("Escape cancels an edit and sends nothing", async () => {
   const patched = renderGoal(goal());
 
@@ -147,92 +131,6 @@ test("each repo Muxxy picked shows its reason on the goal page", async () => {
 
   expect(await screen.findByText("It holds the API.")).toBeTruthy();
   expect(screen.getByText("It holds the console.")).toBeTruthy();
-});
-
-test("a label is not cleared on a goal with no picked issues, and repos are picked as checkboxes", async () => {
-  const patched = renderGoal(goal());
-
-  fireEvent.click(await screen.findByRole("button", { name: "Edit label" }));
-  const label = screen.getByRole("combobox", { name: "Label" });
-  fireEvent.change(label, { target: { value: "" } });
-  fireEvent.keyDown(label, { key: "Enter" });
-  expect((await screen.findByRole("alert")).textContent).toContain("needs a label");
-  fireEvent.keyDown(label, { key: "Escape" });
-
-  fireEvent.click(screen.getByRole("button", { name: "Edit repos" }));
-  fireEvent.click(await screen.findByRole("checkbox", { name: "o/s" }));
-  fireEvent.keyDown(screen.getByRole("checkbox", { name: "o/s" }), { key: "Enter" });
-
-  await waitFor(() => expect(patched).toEqual([{ repos: ["o/r", "o/s"] }]));
-});
-
-test("a label its sweep's issues came from is kept, and one with a picked issue is cleared", async () => {
-  const swept = { ref: "github:o/r#7", repo: "o/r", task_id: null, state: "open", depends_on: [], refused_reason: null, picked: false };
-  const patched = renderGoal(goal("active", { issues: [swept] }));
-
-  fireEvent.click(await screen.findByRole("button", { name: "Edit label" }));
-  let label = screen.getByRole("combobox", { name: "Label" });
-  fireEvent.change(label, { target: { value: "" } });
-  fireEvent.keyDown(label, { key: "Enter" });
-  expect((await screen.findByRole("alert")).textContent).toContain("needs a label");
-  expect(patched).toEqual([]);
-  cleanup();
-
-  const picked = renderGoal(goal("active", { issues: [{ ...swept, picked: true }] }));
-  fireEvent.click(await screen.findByRole("button", { name: "Edit label" }));
-  label = screen.getByRole("combobox", { name: "Label" });
-  fireEvent.change(label, { target: { value: "" } });
-  fireEvent.keyDown(label, { key: "Enter" });
-  await waitFor(() => expect(picked).toEqual([{ label: null }]));
-});
-
-test("how much is done without asking is one choice of three, saved when picked, each saying what it does", async () => {
-  const patched = renderGoal(goal());
-
-  const choice = await screen.findByTestId("autonomy");
-  expect(choice.textContent).toContain("Muxxy fixes merge conflicts and review findings, and retries tasks, without asking. You merge each pull request after it passes its checks and review.");
-  // Each level is named as a driving profile is, and hovering one says what it does.
-  fireEvent.mouseEnter(screen.getByTestId("autonomy-full"));
-  expect(await screen.findByText(/^Assertive: everything Standard does, and Muxxy merges each pull request/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "Chill" }));
-  await waitFor(() => expect(patched).toEqual([{ autonomy: "ask" }]));
-  fireEvent.click(screen.getByRole("radio", { name: "Assertive" }));
-  await waitFor(() => expect(patched).toEqual([{ autonomy: "ask" }, { autonomy: "full" }]));
-});
-
-test("a pick of how much is done without asking is busy until the goal shows it, and a refusal shows under it", async () => {
-  let reply: (response: Response) => void = () => undefined;
-  const patched: unknown[] = [];
-  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-    if (init?.method === "PATCH") {
-      patched.push(JSON.parse(String(init.body)));
-      return new Promise<Response>((done) => (reply = done));
-    }
-    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
-    return respond(goal());
-  });
-  render(
-    <MantineProvider theme={theme}>
-      <MemoryRouter initialEntries={["/goals/g-1?tab=settings"]}>
-        <Routes>
-          <Route path="/goals/:goalId" element={<GoalPage />} />
-        </Routes>
-      </MemoryRouter>
-    </MantineProvider>,
-  );
-  await screen.findByTestId("autonomy");
-  fireEvent.click(screen.getByRole("radio", { name: "Chill" }));
-  // Busy from the pick: no second pick is taken until the answer shows.
-  await waitFor(() => expect((screen.getByRole("radio", { name: "Assertive" }) as HTMLInputElement).disabled).toBe(true));
-  fireEvent.click(screen.getByRole("radio", { name: "Assertive" }));
-  expect(patched).toEqual([{ autonomy: "ask" }]);
-
-  reply(new Response(JSON.stringify({ detail: "Only the goal's owner can change this." }), { status: 403, headers: { "Content-Type": "application/json" } }));
-  const failed = await screen.findByTestId("action-failed");
-  expect(failed.textContent).toContain("Only the goal's owner can change this.");
-  expect(failed.textContent).toContain(NOTHING_CHANGED);
-  expect(failed.parentElement?.contains(screen.getByTestId("autonomy"))).toBe(true);
-  await waitFor(() => expect((screen.getByRole("radio", { name: "Assertive" }) as HTMLInputElement).disabled).toBe(false));
 });
 
 test("the goal's assignee is named as the tracker lists them, from the goal's project and repos", async () => {
