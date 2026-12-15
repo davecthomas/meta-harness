@@ -52,7 +52,7 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
     .join("");
   return (
     <Stack gap="xs" data-testid="goal-summary">
-      <Title order={4}>About this goal</Title>
+      <Title order={2} size="h4">About this goal</Title>
       <Facts
         items={[
           [
