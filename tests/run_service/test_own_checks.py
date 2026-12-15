@@ -72,6 +72,9 @@ async def test_a_coding_run_in_a_repo_with_checks_of_its_own_names_them_and_leav
     assert asked == ["o/r"]
     assert NAMED in prompt and "The whole test suite is theirs to run." in prompt
     assert "run the tests of the files you changed" in prompt
+    # A test in another file that uses the change fails on the pull request too (PR #1716, PR #1711).
+    assert "and every other test that uses your change" in prompt
+    assert "npx vitest related --run" in prompt
     assert "Run each acceptance check that is narrower than the whole test suite." in prompt and LEAVES in prompt
     assert RUNS_EACH not in prompt
     assert "the acceptance checks you left to the repository's own checks" in prompt, "its summary names them"
@@ -92,7 +95,11 @@ async def test_a_fix_round_in_a_repo_with_checks_of_its_own_runs_what_it_was_ask
     prompt = await _fix_prompt([SUITE, NARROW])
 
     assert NAMED in prompt and "Run what this round asks you to fix" in prompt
-    assert "Run the tests of the files you changed too." in prompt
+    assert "Run the tests of the files you changed too, and every other test that uses your change" in prompt
+    assert "search the test files for each name you changed: a function, class, component or route." in prompt
+    # A test that draws every page names neither the changed component nor its path (PR #1711): only the import
+    # graph finds it.
+    assert "npx vitest related --run" in prompt and "from the folder that holds its config" in prompt
     assert "Leave the rest to the repository's own checks." in prompt
     assert "Do not run the whole suite, or an acceptance check this round does not ask about." in prompt
     assert RUNS_EACH not in prompt

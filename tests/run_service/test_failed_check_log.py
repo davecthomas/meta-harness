@@ -111,7 +111,9 @@ def test_a_tasks_run_is_told_to_test_what_it_changed_and_leave_the_whole_suite_t
     template = prompts.source(activities.REPO_TEMPLATE)
     left = prompts.render("own-checks-task").text
 
-    assert "run the tests of the files you changed. $tests" in template
+    assert "run the tests of the files you changed, and every other test that uses your change." in template
+    assert "search the test files for each name you changed: a function, class, component or route." in template
+    assert template.count("$tests") == 1
     assert "Do not run the whole suite, even when an acceptance check names it." in left
     assert "The whole suite is the repository's own checks' to run on the pull request." in left
     assert "A failure there comes back to a fix run with its log." in left
