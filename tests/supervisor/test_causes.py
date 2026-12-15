@@ -108,6 +108,62 @@ RECORDED = {
         "The review passed. GitHub would not merge pull request #12, because Console web app stopped before "
         "finishing. Muxxy runs Console web app again.",
     ),
+    # --- a stop the workflow decided, which means the same for every record: its kind is its cause ---
+    "goal_budget_ended": (
+        "goal_budget_ended",
+        "the goal had no budget left for the parallel runs, and no one raised the budget within 24 hours",
+    ),
+    "workflow_change_insecure": (
+        "workflow_change_insecure",
+        "it changed .github/workflows/ci.yml, and a security review did not pass it: It prints a secret. Nothing was "
+        "pushed",
+    ),
+    "workflow_change_not_approved": (
+        "workflow_change_not_approved",
+        "nobody approved its change to .github/workflows/ci.yml within a day, so nothing was pushed",
+    ),
+    "merge_checks_pending": (
+        "merge_checks_pending",
+        "The review passed. Pull request #12 merged; the merge commit's checks did not finish in 120 minutes: deploy",
+    ),
+    "merge_checks_no_output": (
+        "merge_checks_no_output",
+        "The review passed. Pull request #12 merged; deploy failed on the merge commit 0123456789ab with no output a "
+        "fix run could act on, so no fix run started",
+    ),
+    "merge_checks_fix_nothing": (
+        "merge_checks_fix_nothing",
+        "The review passed. Pull request #12 merged; deploy failed on the merge commit, and its fix changed nothing",
+    ),
+    "merge_checks_rounds_used": (
+        "merge_checks_rounds_used",
+        "The review passed. Pull request #12 merged; deploy failed on the merge commit, and the 3 fix rounds are used up",
+    ),
+    "merge_checks_spend_used": (
+        "merge_checks_spend_used",
+        "The review passed. Pull request #12 merged; deploy failed on the merge commit, and the spend limit is used up",
+    ),
+    "insecure_no_round": (
+        "insecure_no_round",
+        "The review passed. A security review did not pass pull request #12: It prints a secret. No fix round was "
+        "left for it: the loop used its 3 fix rounds",
+    ),
+    "conflict_unresolved": (
+        "conflict_unresolved",
+        "the pull request conflicts with its base, and 3 conflict fix runs did not resolve it",
+    ),
+    "fix_changed_nothing": ("fix_changed_nothing", "fix round 2 changed nothing"),
+    "fix_spend_used": ("fix_spend_used", "the task spent its $5.00 spend limit before fix round 3"),
+}
+# The kinds the model that reads failures was asked about before each had a row, since their words name no cause. Each
+# row says what Muxxy knows it wrote, with the lift here. Only goal_budget_ended's differs from its words': they read
+# as a failure a new run may pass, and only a person raising the goal's budget lifts it.
+MEANT = {
+    "goal_budget_ended": failures.PERSON,
+    "workflow_change_insecure": failures.RUN,
+    "conflict_unresolved": failures.RUN,
+    "merge_checks_fix_nothing": failures.RUN,
+    "fix_changed_nothing": failures.RUN,
 }
 DECIDED = ("kind", "restart", "permission", "outside", "unmerged", "out_of_run", "clean_blocked")
 
@@ -140,6 +196,31 @@ def test_a_cause_decides_what_its_reasons_words_decided(cause: str):
     assert by_cause.cause == cause and by_cause.known
     for part in DECIDED:
         assert getattr(by_cause, part) == getattr(by_words, part), (cause, part)
+
+
+@pytest.mark.parametrize("cause", sorted(MEANT))
+def test_a_row_for_a_kind_the_model_read_says_what_muxxy_wrote(cause: str):
+    task = _task(cause)
+    assert not failures.from_words(task["status_reason"]).known, "the model was asked about it before its row"
+    assert failures.of(task).known and failures.of(task).lift == MEANT[cause]
+
+
+def test_a_conflict_that_kept_a_clean_review_from_merging_reads_as_its_words_did():
+    """The row of conflict_unresolved cannot say both: one that kept a clean review from merging records the cause
+    whose words its reason has (run_service/workflows.py _conflict_cause)."""
+    clean = "review round 2 by harness:pi-review/claude:opus came back clean at 0123456789ab"
+    reason = workflows._unresolved_conflict(clean, 3)
+    task = {
+        "status": "review_unresolved",
+        "status_reason": reason,
+        "reason_kind": "conflict_unresolved",
+        "reason_facts": {"rounds": 3, "cause": workflows._conflict_cause(clean)},
+    }
+    by_cause, by_words = failures.of(task), failures.from_words(reason)
+    assert by_cause.known and by_cause.cause == "clean_conflict_no_round"
+    for part in (*DECIDED, "lift", "diagnosis"):
+        assert getattr(by_cause, part) == getattr(by_words, part), part
+    assert workflows._conflict_cause("") == ""
 
 
 def test_a_cause_decides_whatever_else_the_reason_says():

@@ -11,7 +11,12 @@ reason a run ended, or the kind of stop the workflow decided (run_service/workfl
 `reason_facts`, else its `reason_kind`). `CAUSES` says what each cause comes to, and `of` reads a task by it. A
 record with no cause in the table is read by its words (`from_words`), as every record was before causes were
 recorded: one from before the change, one the earlier code writes while a deploy restarts the services, or a
-cause the table does not know yet.
+cause the table does not know yet. Only such a record is sent to the model that reads failures (diagnose.py).
+
+Every kind a run ends with is in one of three places. A stop that means the same for every record is a row of
+`CAUSES`. A stop that says where a run stopped, while the real cause differs from record to record, records that
+cause as its `cause` fact and has no row (`RECORDS_CAUSE`). An ending that is no stop is in `NOT_STOPS`.
+tests/supervisor/test_every_ending.py reads the run workflow to hold every kind it writes to that.
 
 `kind` reads the recorded reason and answers transient or permanent. It answers transient only for the
 errors named here, each one a failure of the control plane or of something it depends on; anything it does
@@ -257,8 +262,32 @@ CAUSES: dict[str, Cause] = {
     # same way until it merges, and a person has nothing to give, so Muxxy waits for it and asks nobody.
     "needs_work": Cause("wait", unmerged=True, lift=WAIT),
     "spend_limit_used": Cause("none", "spend_limit", lift=PERSON),
+    # The goal had no budget left for the task's runs, and no one raised it within the hold, or an operator ended the
+    # hold: only a person raising the goal's budget lifts it.
+    "goal_budget_ended": Cause("none", lift=PERSON),
+    # A security review did not pass the task's change to a workflow file, so nothing was pushed: a new run writes the
+    # change again.
+    "workflow_change_insecure": Cause("none", lift=RUN),
+    # Nobody approved the task's change to a workflow file within a day: a retry asks again.
+    "workflow_change_not_approved": Cause("none", lift=RUN),
+    # The merge commit's checks did not finish, or failed with no output a fix run could act on: GitHub Actions'.
+    "merge_checks_pending": Cause("wait", system="github_actions", lift=WAIT),
+    "merge_checks_no_output": Cause("wait", system="github_actions", lift=WAIT),
+    # A check failed on the merge commit, and its fix changed nothing, used the fix rounds or found the spend limit used.
+    "merge_checks_fix_nothing": Cause("none", lift=RUN),
+    "merge_checks_rounds_used": Cause("none", lift=RUN),
+    "merge_checks_spend_used": Cause("none", lift=RUN),
     # Another set of fix rounds can settle the review.
     "fix_rounds_used": Cause("none", "fix_rounds", lift=RUN),
+    # A security review did not pass the pull request, and no fix round was left for it.
+    "insecure_no_round": Cause("none", "fix_rounds", lift=RUN),
+    # The conflict fix runs did not resolve the pull request's conflict with its base. One that kept a clean review from
+    # merging records clean_conflict_no_round as its cause (run_service/workflows.py _conflict_cause).
+    "conflict_unresolved": Cause("none", lift=RUN),
+    # A fix round changed nothing, so the review's findings stand.
+    "fix_changed_nothing": Cause("none", lift=RUN),
+    # The task's spend limit was used before its next fix round: a new run with the same limit stops at it again.
+    "fix_spend_used": Cause("none", "spend_limit", lift=PERSON),
     "clean_conflict_no_round": Cause("none", "clean_conflict", clean_blocked=True, lift="resolve_and_merge"),
     # --- a pull request's check that stopped, where no failure was the work's (of_check, CHECK_CAUSES) ---
     # supervisor/explain.py words each from its cause and facts, so none names a diagnosis its words choose.
@@ -278,6 +307,70 @@ CAUSES: dict[str, Cause] = {
     # wait starts the check again (supervisor/rules.py _stopped_check). A person's retry does the same.
     "merge_refused_check_stopped": Cause("none", lift=RUN),
 }
+
+# The cause a run records when it got no grant to start with: the task's spend limit is used.
+NO_GRANT = "spend_limit_used"
+
+# The ends of a run that speak of the task's own work: it ran out of room (out_of_run, which splits an issue as too
+# large for one run), it filled its disk (the issue must need less), or its reply was cut off before the change. A
+# review or security review run is not that work, so its stop records none of them (reviewer_cause).
+WORK_ENDS = (*(name for name, cause in CAUSES.items() if cause.out_of_run), "DiskLimit", "cut_off")
+
+# The stops that say where a run stopped while the real cause differs from record to record, such as a fix run that
+# did not finish: on its turn limit, on the model provider's error or for want of a grant. Each records that cause as
+# its `cause` fact (run_service/workflows.py): the type of the error its run raised, the run's end reason, NO_GRANT,
+# or the cause an inner review loop ended on. None has a row of its own, since a fixed row cannot be right for every
+# record, and a wrong one can send a task into a run it cannot pay for. cause_of reads the fact. A record without
+# one, or with one the table lacks, is read by its words, and then by the model (diagnose.py).
+RECORDS_CAUSE = (
+    # An error the workflow did not decide itself, by its type (run_service/workflows.py _error_kind).
+    "run_error",
+    "run_code_host_error",
+    "run_no_model_key",
+    "run_config_error",
+    "run_system_down",
+    "run_disk_limit",
+    # A run that ended for good, by its end reason or its error's type.
+    "run_ended_for_good",
+    # A review loop an error stopped, by the error's type.
+    "review_loop_stopped",
+    # A fix or review run that did not finish or gave no verdict, by its run's end. A review run's end that speaks of
+    # the task's own work is not recorded (reviewer_cause).
+    "fix_unfinished",
+    "merge_checks_fix_unfinished",
+    "review_no_verdict",
+    "security_no_verdict",
+    "workflow_change_no_verdict",
+    # A fix for checks that failed after the merge that did not merge, by the cause its own review loop ended on.
+    "merge_fix_unresolved",
+)
+
+# The endings a run records that are no stop (run_service/workflows.py): nothing stopped the work, so no cause is read
+# for them.
+NOT_STOPS = (
+    # Parked as ready: the pull request waits for its merge, by a person or by the Task Manager.
+    "unreviewed",
+    "base_pending",
+    "base_failing",
+    "ready_off_hours",
+    "ready_for_merge",
+    "ready_no_goal",
+    "security_refused",
+    "held_for_operator",
+    "merge_refused_by_github",
+    # Closed: the work merged or was done already, the run had nothing more to do, or the issue waits for a person.
+    "smoke_finished",
+    "planned",
+    "needs_person",
+    "already_done",
+    "merged_before",
+    "merged",
+    "run_finished",
+    "pull_merged_outside",
+    # Canceled: a person canceled the task, or closed its pull request without merging.
+    "run_canceled",
+    "pull_closed_outside",
+)
 
 
 # What held an issue, recorded as `held_kind` on its link beside the reason (planner/sweep.py, planner/store.py).
@@ -410,6 +503,24 @@ def cause_of(reason_kind: str | None, facts: dict[str, Any] | None) -> str:
         if name in CAUSES:
             return name
     return ""
+
+
+def wrapped_cause(reason_kind: str, facts: dict[str, Any]) -> str:
+    """The cause a stop that wraps an inner review loop's end records (merge_fix_unresolved): the cause that loop ended
+    on, its `cause` fact when the table knows it, else its kind. Not a check that stopped (CHECK_CAUSES): the Task
+    Manager decides one by the check's own data (check_stop), which the wrapping record does not carry, so that record
+    is read by its words."""
+    cause = cause_of(reason_kind, facts) or reason_kind
+    return "" if cause in CHECK_CAUSES else cause
+
+
+def reviewer_cause(end: str) -> str:
+    """The cause a review or security review run's end records for the stop it leads to (review_no_verdict,
+    security_no_verdict, workflow_change_no_verdict). Such a run is not the task's own work, so an end that speaks of
+    that work (WORK_ENDS) records none, and the record is read by its words, as it always was. Any other end, such as
+    a system that stopped answering, a setting or the task's spend limit, says the same of a reviewer's run as of the
+    task's own."""
+    return "" if end in WORK_ENDS else end
 
 
 def read(reason: str | None, reason_kind: str | None = None, facts: dict[str, Any] | None = None) -> Read:

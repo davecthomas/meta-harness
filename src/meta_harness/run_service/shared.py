@@ -589,6 +589,10 @@ class SecurityResult:
     # For a change that did not pass: whether the task had a fix run left for it, now taken
     # (security_review.take_fix). False: it is a person's to decide. None on a result from before this was kept.
     fix: bool | None = None
+    # With why: the cause the review's last run stopped on, as data the task's record keeps (failures.RECORDS_CAUSE).
+    # "" when nothing names one, for a cause that speaks of the task's own work (failures.reviewer_cause), and on a
+    # result from before this was kept.
+    cause: str = ""
 
 
 @dataclass
