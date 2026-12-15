@@ -719,6 +719,39 @@ async def test_a_check_the_default_branch_skipped_is_read_where_it_last_ran(monk
     assert await code_hosts.of().ran_before_merging("o/r", set()) == [] and read == []
 
 
+async def test_a_skipped_matrix_job_is_read_as_its_parts_where_they_last_ran(monkeypatch):
+    """The newest commit names a skipped matrix job by its template. Its parts come from the last pull request."""
+    from meta_harness import code_hosts
+
+    template = "sandbox check part (${{ matrix.part }})"
+
+    def check(name, conclusion, seconds):
+        return {"name": name, **checks_said.of("completed", conclusion), "seconds": seconds}
+
+    on = {
+        "HEAD": [check(template, "skipped", 0), check("lint", "success", 60)],
+        "pr": [
+            check("sandbox check part (console)", "success", 540),
+            check("sandbox check part (python-a)", "success", 480),
+        ],
+    }
+
+    async def github(repo, permissions, method, path, **kwargs):
+        return [{"head": {"sha": "pr"}, "merged_at": "2026-12-14"}]
+
+    async def check_details(repo, ref):
+        return on[ref]
+
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+
+    usual = await code_hosts.of().usual_seconds("o/r")
+    names = await code_hosts.of().check_names("o/r")
+
+    assert usual == {"lint": 60, "sandbox check part (console)": 540, "sandbox check part (python-a)": 480}
+    assert names == ["lint", "sandbox check part (console)", "sandbox check part (python-a)"]
+
+
 async def test_a_failed_tasks_pull_request_closed_by_hand_is_recorded_and_the_task_stays_failed(ends):
     tasks = Tasks(_task("t-f", 41, "failed"), _task("t-r", 42, "ready"))
     host = Host({41: _pull(41, "closed"), 42: _pull(42, "merged", merge="m42")})
