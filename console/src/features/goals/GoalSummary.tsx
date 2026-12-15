@@ -8,7 +8,7 @@ import { trackerTitle, type Goal } from "../../api";
 import { Facts, when } from "../../components/ui";
 import { usd } from "../../money";
 import { RepoMarker } from "../repos/RepoMarker";
-import { AutonomyEdit } from "./GoalFields";
+import { AUTONOMY, autonomyOf } from "./autonomy";
 import { BudgetRow, spentOf } from "./budget";
 import { changeLink, type ChangeStep } from "./changeLink";
 import { LOCKED_SENTENCE } from "./steps/locked";
@@ -36,11 +36,8 @@ function Editable({ goalId, step, what, open, children }: { goalId: string; step
   );
 }
 
-const noSave = (): Promise<void> => Promise.resolve();
-
 // About this goal: what the goal is now, read-only. Each row's pencil opens the Change goal page at its step.
 export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
-  const fields = { goal, readOnly: true, save: noSave };
   const label = goal.label ? (
     <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge>
   ) : (
@@ -89,17 +86,15 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
           [
             "How much Muxxy does without asking",
             <Editable goalId={goal.id} step={4} what="how much Muxxy does without asking" open={open}>
-              <AutonomyEdit {...fields} />
+              <Text size="sm">{AUTONOMY[autonomyOf(goal)].label}: {AUTONOMY[autonomyOf(goal)].says}</Text>
             </Editable>,
           ],
           [
             "Budget",
-            <Editable goalId={goal.id} step={4} what="budget" open={open}>
-              <Stack gap={2}>
-                <Text size="sm">Spent {usd(spentOf(goal))}</Text>
-                <BudgetRow {...fields} />
-              </Stack>
-            </Editable>,
+            <Stack gap={2}>
+              <Text size="sm">Spent {usd(spentOf(goal))}</Text>
+              <BudgetRow goal={goal} readOnly={!open} />
+            </Stack>,
           ],
           ["Started", <Text size="sm">{goal.started_at ? when(goal.started_at) : "Not started"}</Text>],
         ]}

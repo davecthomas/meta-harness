@@ -83,47 +83,33 @@ function renderGoal(start: Record<string, unknown>, refuse?: string, people?: Li
   return patched;
 }
 
-test("Escape cancels an edit and sends nothing", async () => {
+test("a multi-line description is saved with Ctrl+Enter, and Escape cancels an edit", async () => {
   const patched = renderGoal(goal());
 
-  fireEvent.click(await screen.findByRole("button", { name: "Edit priority" }));
-  const input = screen.getByLabelText("Priority");
-  fireEvent.change(input, { target: { value: "5" } });
-  fireEvent.keyDown(input, { key: "Escape" });
-
-  expect(screen.queryByLabelText("Priority")).toBeNull();
-  expect(patched).toEqual([]);
-});
-
-test("a priority is saved with Enter, and a multi-line description with Ctrl+Enter", async () => {
-  const patched = renderGoal(goal());
-
-  fireEvent.click(await screen.findByRole("button", { name: "Edit priority" }));
-  const priority = screen.getByLabelText("Priority");
-  fireEvent.change(priority, { target: { value: "3" } });
-  fireEvent.keyDown(priority, { key: "Enter" });
-  await waitFor(() => expect(patched).toEqual([{ priority: 3 }]));
-
-  fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit description" }));
   const text = screen.getByLabelText("Description");
   fireEvent.change(text, { target: { value: "Close #55.\nAnd #56." } });
   fireEvent.keyDown(text, { key: "Enter" });
-  expect(patched).toHaveLength(1);
+  expect(patched).toEqual([]);
   fireEvent.keyDown(text, { key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(patched).toEqual([{ statement: "Close #55.\nAnd #56." }]));
 
-  await waitFor(() => expect(patched).toEqual([{ priority: 3 }, { statement: "Close #55.\nAnd #56." }]));
+  fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
+  fireEvent.keyDown(screen.getByLabelText("Description"), { key: "Escape" });
+  expect(screen.queryByLabelText("Description")).toBeNull();
+  expect(patched).toHaveLength(1);
 });
 
 test("a refused save keeps the input open with the API's reason under it", async () => {
   renderGoal(goal(), "a goal with no picked issues needs a label: pick its issues first");
 
-  fireEvent.click(await screen.findByRole("button", { name: "Edit parallel tasks" }));
-  const input = screen.getByLabelText("Parallel tasks");
-  fireEvent.change(input, { target: { value: "2" } });
-  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit description" }));
+  const input = screen.getByLabelText("Description");
+  fireEvent.change(input, { target: { value: "More." } });
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
 
   expect((await screen.findByRole("alert")).textContent).toContain("needs a label");
-  expect(screen.getByLabelText("Parallel tasks")).toBeTruthy();
+  expect(screen.getByLabelText("Description")).toBeTruthy();
 });
 
 test("each repo Muxxy picked shows its reason on the goal page", async () => {
