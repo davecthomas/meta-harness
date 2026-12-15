@@ -3150,7 +3150,18 @@ permission, or a stop of the task's own. It also names the diagnosis `supervisor
 the cause ([What is tried, in order](#what-is-tried-in-order)). `failures.of` reads
 a task by its cause. `failures.from_words` reads a record with no cause in the table by its words: one from before
 causes, one the earlier code writes during a deploy, or a code host's error, whose words say whether the host refused or
-was down. A reason no rule reads goes to a model once (`supervisor/diagnose.py`).
+was down. Only such a record goes to a model, once (`supervisor/diagnose.py`).
+
+Every kind a run ends with is in one of three places in `supervisor/failures.py`. A stop that means the same for every
+record is a row of `CAUSES`. A stop that says where a run stopped, while the real cause differs from record to record,
+is in `RECORDS_CAUSE` and records that cause as its `cause` fact: a fix or review run that did not finish or gave no
+verdict records how its last run stopped (its end reason, its error's type, or `spend_limit_used` when it got no grant).
+A review or security review run is not the task's own work, so its end records no cause when that cause speaks of the
+work, such as a turn or time limit, a full disk or a reply cut off (`failures.reviewer_cause`): that record is read by
+its words. A fix after a merge that did not merge records the cause its own review loop ended on, unless a check stopped
+there. An ending that is no stop (parked as ready, closed or canceled) is in `NOT_STOPS`. A conflict its fix runs did
+not resolve records `clean_conflict_no_round` when it kept a clean review from merging. `tests/supervisor/test_every_ending.py`
+reads the run workflow and fails a kind in none of the three places or in two.
 
 **Holds.** The sweep records what holds an issue as `held_kind` on its link, beside the reason it writes for people:
 `failures.HOLDS` names each kind. A split records `split`, and a plan that splits an issue records `by_plan`.

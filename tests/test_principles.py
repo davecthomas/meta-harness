@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 import pytest
+from source_strings import strings
 
 from meta_harness import outside, said
 from meta_harness.planner import actions
@@ -183,17 +184,8 @@ def _kinds_in(path: Path, call: str) -> set[str]:
         if name == "_start_over" and len(node.args) > 2:
             args.append(node.args[2])
         for arg in args:
-            found |= _strings(arg)
+            found |= strings(arg)
     return found
-
-
-def _strings(expr: ast.expr) -> set[str]:
-    """The strings an expression can be: a literal, or either side of a conditional."""
-    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
-        return {expr.value}
-    if isinstance(expr, ast.IfExp):
-        return _strings(expr.body) | _strings(expr.orelse)
-    return set()
 
 
 def test_every_status_a_workflow_writes_and_every_decision_names_its_kind():

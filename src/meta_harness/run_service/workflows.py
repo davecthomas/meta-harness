@@ -348,7 +348,8 @@ class RunTask:
         # The kind and facts of how the task ends (said.py KINDS), set where its outcome is decided and read when
         # its status is written. Data only: no activity, timer or signal changes, so replay is unaffected.
         self._why: tuple[str, dict] | None = None
-        # The type of the error run_harness last raised: why a run that never ended stopped.
+        # Why the last run that never ended stopped: the type of the error run_harness raised, or failures.NO_GRANT for
+        # a run that got no grant to start with (_stopped_by).
         self._cause = ""
         # The cause of the last run's failure on Muxxy's side, once taking the run up again did not get it past
         # (failures.of_run); "" for any other end. Data only, set and read in the same step.
@@ -635,6 +636,12 @@ class RunTask:
         """Records the kind and facts of how the task ends (said.py KINDS), for the status the workflow writes
         when it does."""
         self._why = (kind, {key: value for key, value in facts.items() if value not in (None, "", [], ())})
+
+    def _stopped_by(self, harness: HarnessResult | None) -> str:
+        """Why the last run stopped, as the `cause` fact of a stop whose cause differs from record to record
+        (failures.RECORDS_CAUSE): its end reason when it ended, else the type of the error it raised, or
+        failures.NO_GRANT when it got no grant to start with."""
+        return harness.end_reason if harness is not None else self._cause
 
     def _holds(self) -> bool:
         """Whether this task holds for budget rather than ending when it runs out. Behind a patch: a workflow
@@ -1011,9 +1018,7 @@ class RunTask:
                         attempts,
                     )
                 if decision == "final":
-                    self._because(
-                        "run_ended_for_good", run=attempt, cause=harness.end_reason if harness else self._cause
-                    )
+                    self._because("run_ended_for_good", run=attempt, cause=self._stopped_by(harness))
                     raise _failed(f"run {attempt} on {candidate.label} ended for good: {detail}", attempts)
             next_tier = self._escalation(route_result, request) if not prepared.pinned else None
             if next_tier is None:
@@ -1469,6 +1474,7 @@ class RunTask:
                         self._because(
                             "workflow_change_no_verdict" if checked.why else "workflow_change_insecure",
                             files=list(published.files),
+                            cause=checked.cause,
                         )
                         raise ApplicationError(
                             f"it changed {names}, and {ended}. Nothing was pushed",
@@ -1500,7 +1506,9 @@ class RunTask:
         """Another model's security review of a change, when the goal's level leaves it to one: a workflow
         change by its digest, or, with pr_url, the pull request at the loop's head. It is a review run, so the
         task's spend limit holds, and it runs on the default branch, which the change's author cannot have
-        changed. A review that gives no verdict is no pass: it comes back with why."""
+        changed. A review that gives no verdict is no pass: it comes back with why, and with the cause its last run
+        stopped on as data the task's record keeps, unless that cause speaks of the task's own work
+        (failures.reviewer_cause)."""
         try:
             check = await self._activity(
                 security_prompt,
@@ -1526,9 +1534,11 @@ class RunTask:
                 retry_policy=PREPARE_RETRY,
             )
             why = "no other model can review it. A sysadmin can add one under AI models, Review a pull request"
+            cause = ""
             for reviewer in policy.reviewers:
                 if loop.left() <= 0 and not self._holds():
-                    return SecurityResult(asked=True, why=f"the task spent its {usd(loop.limit)} spend limit")
+                    spent = f"the task spent its {usd(loop.limit)} spend limit"
+                    return SecurityResult(asked=True, why=spent, cause=failures.NO_GRANT)
                 harness, detail = await self._loop_run(
                     loop,
                     check.prompt,
@@ -1555,14 +1565,16 @@ class RunTask:
                         retry_policy=RECORD_RETRY,
                     )
                 why = f"{reviewer.label} gave no verdict: {detail or 'it ended without one'}"
-            return SecurityResult(asked=True, why=why)
+                cause = failures.reviewer_cause(self._stopped_by(harness))
+            return SecurityResult(asked=True, why=why, cause=cause)
         except ActivityError as err:
             if isinstance(err.cause, CancelledError):
                 raise
             workflow.logger.warning(
                 "%s: the security review failed: %s", self._where(), err.cause or err, extra={"problem": "outside"}
             )
-            return SecurityResult(asked=True, why=capped(str(err.cause or err)))
+            cause = failures.reviewer_cause(getattr(err.cause, "type", None) or "")
+            return SecurityResult(asked=True, why=capped(str(err.cause or err)), cause=cause)
 
     async def _fix_rounds(self, loop: "_Loop") -> int:
         """How many fix runs the task policy allows."""
@@ -1846,7 +1858,9 @@ class RunTask:
                         loop.head = brought.head_sha
                     elif brought.state == "conflict":
                         if resolves >= policy.max_rounds:
-                            self._because("conflict_unresolved", rounds=policy.max_rounds)
+                            self._because(
+                                "conflict_unresolved", rounds=policy.max_rounds, cause=_conflict_cause(clean_blocked)
+                            )
                             return "review_unresolved", _unresolved_conflict(clean_blocked, policy.max_rounds)
                         resolves += 1
                         stopped = await self._fix(loop, loop.prompt_request("fix", conflict=True), fixes + resolves)
@@ -1934,11 +1948,11 @@ class RunTask:
                             kind="reviewing",
                             facts={"round": reviews, **found},
                         )
-                    review, reviewer, why = await self._review(
+                    review, reviewer, (why, cause) = await self._review(
                         loop, policy.reviewers, reviews, previous, list(checks.passed), list(checks.inherited)
                     )
                     if review is None:
-                        self._because("review_no_verdict", round=reviews)
+                        self._because("review_no_verdict", round=reviews, cause=cause)
                         return "review_unresolved", f"review round {reviews} got no verdict: {why}"
                     # A round after the first: a new finding on code the round before passed, which no fix has
                     # touched since, is a follow-up and does not hold the merge.
@@ -2035,7 +2049,9 @@ class RunTask:
                         )
                 if base_first and fix.conflict:
                     if resolves >= policy.max_rounds:
-                        self._because("conflict_unresolved", rounds=policy.max_rounds)
+                        self._because(
+                            "conflict_unresolved", rounds=policy.max_rounds, cause=_conflict_cause(clean_blocked)
+                        )
                         return "review_unresolved", _unresolved_conflict(clean_blocked, policy.max_rounds)
                     resolves += 1
                 else:
@@ -2212,7 +2228,7 @@ class RunTask:
                 purpose="a fix for the checks that failed after the merge",
             )
             if harness is None or harness.status != "FINISHED":
-                self._because("merge_checks_fix_unfinished", checks=failed)
+                self._because("merge_checks_fix_unfinished", checks=failed, cause=self._stopped_by(harness))
                 return (
                     "merge_checks_failed",
                     f"{reason}; {names} failed on the merge commit, and its fix did not finish: {detail}",
@@ -2263,7 +2279,9 @@ class RunTask:
                     outcome = "merge_checks_failed"
                 # A refusal of the security review keeps its kind: a person merges such a task, at every level.
                 if not (self._why and self._why[0] == "security_refused"):
-                    self._because("merge_fix_unresolved", checks=failed, **_pr_facts(merged_pr))
+                    # The cause the fix's own loop ended on, which the table reads (failures.RECORDS_CAUSE).
+                    cause = failures.wrapped_cause(*(self._why or ("", {})))
+                    self._because("merge_fix_unresolved", checks=failed, cause=cause, **_pr_facts(merged_pr))
                 return outcome, f"the fix for {names} after {merged_pr}: {reason}"
 
     async def _review_hold(self, loop: "_Loop", round_no: int, findings: list[dict], minutes: int) -> list[dict]:
@@ -2523,12 +2541,14 @@ class RunTask:
         previous: dict | None = None,
         passed_checks: list[str] | None = None,
         inherited: list[str] | None = None,
-    ) -> tuple[dict | None, str, str]:
+    ) -> tuple[dict | None, str, tuple[str, str]]:
         """One review round: each reviewer pair in order until one returns a verdict. previous is the round
         before's review, when it asked for changes: this round judges its findings first. passed_checks are
         the code host's checks that passed at this head, which the reviewer does not run again. inherited are
         the head's checks that failed and fail on the base too: the reviewer is told they do not hold the pull
-        request, as it is told of the base's failing standing checks."""
+        request, as it is told of the base's failing standing checks. With no verdict, it returns why: in words, and
+        as the cause the last reviewer run stopped on, data the task's record keeps unless that cause speaks of the
+        task's own work (failures.reviewer_cause)."""
         before = previous or {}
         prompt = await self._loop_prompt(
             loop.prompt_request(
@@ -2540,17 +2560,17 @@ class RunTask:
                 base_failing=[*await self._base_failing(), *(inherited or [])],
             )
         )
-        why = ""
+        why = cause = ""
         for reviewer in reviewers:
             if loop.left() <= 0 and not self._holds():
-                return None, "", f"the task spent its {usd(loop.limit)} spend limit"
+                return None, "", (f"the task spent its {usd(loop.limit)} spend limit", failures.NO_GRANT)
             harness, detail = await self._loop_run(
                 loop, prompt, reviewer, "review", thinking=None, purpose="a review of the pull request"
             )
             if harness is not None and harness.review:
-                return harness.review, reviewer.label, ""
-            why = f"{reviewer.label}: {detail}"
-        return None, "", why
+                return harness.review, reviewer.label, ("", "")
+            why, cause = f"{reviewer.label}: {detail}", failures.reviewer_cause(self._stopped_by(harness))
+        return None, "", (why, cause)
 
     async def _merge(self, loop: "_Loop", clean: str, asked_for: bool = False):
         """The merge after a clean review, when the goal allows it or an operator asked for it. Returns the
@@ -2622,7 +2642,7 @@ class RunTask:
                     "%s: the security review gave no verdict: %s", self._where(), checked.why, extra={"problem": "work"}
                 )
                 why = f"{said} The security review of {pr} gave no verdict, so it did not merge. The Task Manager takes it on."
-                self._because("security_no_verdict")
+                self._because("security_no_verdict", cause=checked.cause)
                 return MergeResult(state="unchecked", head_sha=loop.head, detail=why)
         merged = await self._activity(
             merge_pr,
@@ -2699,7 +2719,7 @@ class RunTask:
             resolved = f"its conflict with {loop.published.base} is resolved, and its checks and a review come next"
             await self._task_status("running", resolved, loop.published.pr_url, kind="conflict_resolved")
         if harness is None or harness.status != "FINISHED":
-            self._because("fix_unfinished", round=round_no)
+            self._because("fix_unfinished", round=round_no, cause=self._stopped_by(harness))
             return f"fix round {round_no} on {loop.author.label} did not finish: {detail}"
         republished = await self._publish(
             loop.prepared, harness, loop.author, loop.spent, fix_round=round_no, fixer=loop
@@ -2769,6 +2789,7 @@ class RunTask:
             loop.request.goal_id, loop.limit, loop.spent, _need(loop.attempts, kind), what
         )
         if grant is None:
+            self._cause = failures.NO_GRANT
             return None, f"the task spent its {usd(loop.limit)} spend limit"
         run_id = run_id_for(info.workflow_id, attempt)
         self._current_run_id = run_id
@@ -3398,6 +3419,13 @@ def _refused(said: str, pr: str, merged: MergeResult, facts: dict[str, Any]) -> 
         f"{said} GitHub would not merge {pr} yet: a rule on its branch is not met. The Task Manager tries the "
         "merge again, and asks you if GitHub still refuses."
     )
+
+
+def _conflict_cause(clean_blocked: str) -> str:
+    """The cause a conflict its fix runs did not resolve records when a clean review is what the conflict kept from
+    merging: the same as a clean review with no fix round left for its conflict (failures.CAUSES), whose words its
+    reason has. "" for any other: the kind's own row reads it."""
+    return "clean_conflict_no_round" if clean_blocked else ""
 
 
 def _unresolved_conflict(clean_blocked: str, tries: int) -> str:

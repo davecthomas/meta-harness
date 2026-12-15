@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from meta_harness import said
+from meta_harness import outside, said
 from meta_harness.supervisor import explain, failures, moves
 from meta_harness.supervisor.rules import Facts
 
@@ -34,6 +34,13 @@ def test_a_cause_no_rule_writes_names_its_sentence_and_its_move(cause: str):
     assert found["cause"] == said.happened(task["reason_kind"], task["reason_facts"])
     if lift == failures.RUN:
         assert found["fix"] == explain.RETRY
+    elif lift == failures.WAIT and failures.of(task).outside:
+        # Muxxy waits for the system it names, and the card says to retry once that system answers.
+        system = outside.get(failures.of(task).outside)
+        assert found["fix"] == f"Retry the task once {system.called} answers again."
+    elif lift == failures.PERSON:
+        # A person's step no button takes, and no diagnosis to name it: the card says it in general words.
+        assert found["fix"] == explain.PERSONS_STEP
     elif failures.of(task).unmerged:
         # Muxxy waits for the change the run needs, as the Task Manager's standing says: no step is a person's.
         assert found["fix"] == said.KINDS["waits_for_work"].next

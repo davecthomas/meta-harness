@@ -8,7 +8,7 @@ import pytest
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.supervisor.rules import Facts, decide
 
-from .test_causes import RECORDED, _task
+from .test_causes import MEANT, RECORDED, _task
 
 # The person's moves a cause may name: each is a button that does a step only a person can do.
 PERSONS = {"edit_issue", "add_model_key", "reconnect_github", "install_app"}
@@ -56,9 +56,10 @@ def _planners(name: str) -> bool:
 
 
 def test_a_cause_and_its_reasons_words_say_the_same_lift():
-    """A record from before causes is lifted the same way, unless its words name no diagnosis."""
+    """A record from before causes is lifted the same way, unless its words name no diagnosis, or name no cause at all
+    and its row says what Muxxy wrote (MEANT)."""
     for name in failures.CAUSES:
-        if name in WORDLESS:
+        if name in WORDLESS or name in MEANT:
             continue
         task = _task(name)
         assert failures.from_words(task["status_reason"]).lift == failures.of(task).lift, name
