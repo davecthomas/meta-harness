@@ -152,17 +152,15 @@ checkout() {
 checkout "$MH" https://github.com/davecthomas/meta-harness.git "$REF"
 REL=$(release_dir "$(git -C "$MH" rev-parse HEAD)")
 # The HTTP Gateway runs with the provider keys, and none of this repo's checks covers its code. So the VM runs
-# the one commit of it this checkout names (deploy/vm/gateway.ref, which only an operator's merge changes),
-# never whatever its main holds today.
-GW_REF=$(tr -d '[:space:]' <"$MH/deploy/vm/gateway.ref")
-if ! [[ "$GW_REF" =~ ^[0-9a-f]{40}$ ]]; then
-  log "deploy/vm/gateway.ref must hold the gateway's full commit SHA, 40 hex characters, and holds '$GW_REF'. Put the commit to run there (git ls-remote https://github.com/davecthomas/ai-api-unified-http.git main shows the newest) and deploy again."
+# the one image of it this checkout names (deploy/vm/gateway.ref, which only an operator's merge changes), by
+# version and digest: the image the gateway's CI built for that release, never a newer one.
+GW_REL=$(tr -d '[:space:]' <"$MH/deploy/vm/gateway.ref")
+if ! gateway_image "$GW_REL" || ! [[ "$GW_REL" =~ :[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]]; then
+  log "deploy/vm/gateway.ref must name the gateway's image by version and digest, as $GATEWAY_IMAGE_REPO:2.3.0@sha256:<64 hex characters>, and holds '$GW_REL'. The gateway's publish run prints the line to use. Fix the file and deploy again."
   # A failing command, not exit: that is what rolls an update back.
   false
 fi
-checkout "$GW" https://github.com/davecthomas/ai-api-unified-http.git "$GW_REF"
-GW_REL=$(gateway_release_dir "$GW_REF")
-log "the HTTP Gateway at $GW_REF"
+log "the HTTP Gateway at $GW_REL"
 
 log "secrets from Secret Manager into $ETC/env"
 # read_secret NAME: the secret's value on stdout. A read that fails is tried again, five times over about a

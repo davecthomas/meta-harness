@@ -167,16 +167,36 @@ no run waits or loses a connection. The old one takes no new connection and keep
 The next deploy's `stack.sh egress-retire` removes it, once it has none or six hours have passed: the worker
 this deploy restarted may still read through it. A rollback leaves a running proxy as the update left it.
 
-## The HTTP Gateway's commit
+## The HTTP Gateway's image
 
-The VM runs the HTTP Gateway at the one commit named in
-`deploy/vm/gateway.ref`, never at a branch. The gateway starts with the
-provider keys, and none of this repo's checks covers its code. To take a newer
-gateway, put its full commit SHA in that file
-(`git ls-remote https://github.com/davecthomas/ai-api-unified-http.git main`
-shows the newest) in a pull request. The file is under `deploy/`, so an
-operator merges it. The boot script stops, and an update rolls back, when the
-file does not hold 40 hex characters.
+The VM runs the HTTP Gateway's image that `deploy/vm/gateway.ref` names, by
+version and digest, such as
+`ghcr.io/davecthomas/ai-api-unified-http:2.3.0@sha256:<digest>`. The gateway's
+CI builds and publishes one image for each release, and never replaces it. The
+gateway starts with the provider keys, and none of this repo's checks covers
+its code, so the VM never runs a newer image on its own. The boot script stops,
+and an update rolls back, when the file does not name an image that way.
+
+The image runs in a container on the VM's network, as `mh-svc`, with no
+capabilities (`deploy/vm/units/mh-gateway@.service`). Muxxy's launcher,
+`deploy/vm/gateway_serve.py`, starts it, so two slots can share port 8080
+during an update, as before.
+
+To take a newer gateway:
+
+1. Each day, the `gateway image` workflow looks for a newer release. When it
+   finds one, it starts it as the VM would and checks that it serves every
+   gateway route Muxxy calls (`deploy/gateway_image.sh smoke`). It then pushes
+   a branch that names the image and opens an issue.
+2. Read what changed, from the link in the issue. A new major version may
+   change a route Muxxy calls.
+3. Open the pull request from the issue's link. Its checks run the same smoke
+   check. The file is under `deploy/`, so an operator merges it, and the merge
+   deploys the new gateway.
+
+To take a release by hand, run the workflow from the Actions tab, or put the
+line the gateway's publish run prints in `deploy/vm/gateway.ref` in a pull
+request.
 
 ## Backups of the data disk
 

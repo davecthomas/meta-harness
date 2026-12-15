@@ -803,3 +803,136 @@ def test_a_boot_tells_system_health_its_window(tmp_path):
     started = boot.index('deploy_window started "" "$STARTED_AT"')
     assert boot.index("STARTED_AT=$(date") < boot.index("MODE=${MH_DEPLOY_MODE:-boot}")
     assert boot.index("systemctl restart mh-events mh-tasks") < started < boot.index("deploy_window ended booted")
+
+
+GATEWAY_REPO = "ghcr.io/davecthomas/ai-api-unified-http"
+IMAGE = f"{GATEWAY_REPO}:2.3.0@sha256:{'a' * 64}"
+OLD_IMAGE = f"{GATEWAY_REPO}:2.2.0@sha256:{'b' * 64}"
+
+# A docker whose slot containers hold the gateway's socket under a process of their own, 90 plus the slot, never
+# under the unit's own process (the docker client); a slot on a directory release listens under its unit's process.
+# mh-svc's uid and gid are 990.
+IMAGE_STUBS = r"""
+id() { echo 990; }
+docker() {
+  case "$1 $2" in
+    "top mh-gateway-"*) [ "$(state "mh-gateway@${2#mh-gateway-}")" = active ] && printf 'PID\n9%s\n' "${2#mh-gateway-}" ;;
+    "image inspect") [ -z "${IMAGE_GONE:-}" ] || return 1
+      case "${@: -1}" in *aaaa*) echo sha256:serving ;; *bbbb*) echo sha256:replaced ;; esac ;;
+    "image ls") printf '%s\n' "${IMAGES:-}" ;;
+    "image rm") echo "docker image rm $3" >>"$CALLS"; [ "$3" != "${REFUSED:-}" ] ;;
+    *) return 0 ;;
+  esac
+}
+ss() {
+  local slot pid
+  for slot in 1 2; do
+    if [ "$(state "mh-gateway@$slot")" = active ] && [ "mh-gateway@$slot" != "${NEVER_LISTENS:-}" ]; then
+      if gateway_image "$(gateway_slot_release "$slot")"; then pid=9$slot; else pid=$(pid_of "mh-gateway@$slot"); fi
+      echo "LISTEN 0 2048 0.0.0.0:8080 0.0.0.0:* users:((\"python\",pid=$pid,fd=6))"
+    fi
+  done
+}
+"""
+
+
+def test_a_swap_to_an_image_runs_it_as_mh_svc_with_the_slots_own_launcher(tmp_path):
+    run, calls, states = _gateway(
+        tmp_path,
+        f'{IMAGE_STUBS}\nswap_gateway {IMAGE}; echo "replaced=$GATEWAY_REPLACED"',
+        {"mh-gateway@1": "active"},
+        {1: OLD_IMAGE},
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    started = calls.index(f"start mh-gateway@2 GATEWAY_RELEASE={IMAGE}")
+    assert calls[started + 1] == "GATEWAY_USER=990:990", "the container runs as mh-svc, by number"
+    assert started < calls.index("stop --no-block mh-gateway@1")
+    assert f"install {tmp_path / 'slots' / 'gateway-2-serve.py'}" in calls, "the launcher is the slot's own copy"
+    assert states == {"mh-gateway@1": "inactive", "mh-gateway@2": "active"}
+    assert f"replaced={OLD_IMAGE}" in run.stdout
+
+
+def test_a_slot_that_runs_an_image_listens_from_its_container_or_the_swap_fails(tmp_path):
+    """The unit's own process is the docker client: the socket is held inside the container."""
+    run, calls, states = _gateway(
+        tmp_path,
+        f"{IMAGE_STUBS}\nNEVER_LISTENS=mh-gateway@2\nswap_gateway {IMAGE} || echo failed",
+        {"mh-gateway@1": "active"},
+        {1: OLD_IMAGE},
+    )
+
+    assert "failed" in run.stdout and "did not listen on port 8080" in run.stdout, run.stdout + run.stderr
+    assert not any(c.startswith("stop --no-block mh-gateway@1") for c in calls)
+    assert states["mh-gateway@1"] == "active"
+
+
+def test_a_rollback_after_a_swap_puts_the_replaced_image_back(tmp_path):
+    run, calls, states = _gateway(
+        tmp_path,
+        f"{IMAGE_STUBS}\nswap_gateway {IMAGE}\nrollback_gateway && echo back",
+        {"mh-gateway@1": "active"},
+        {1: OLD_IMAGE},
+    )
+
+    assert "back" in run.stdout, run.stdout + run.stderr
+    assert f"start mh-gateway@1 GATEWAY_RELEASE={OLD_IMAGE}" in calls
+    assert states == {"mh-gateway@1": "active", "mh-gateway@2": "inactive"}
+
+
+def test_a_rollback_whose_image_is_gone_leaves_the_new_one_serving(tmp_path):
+    run, _calls, states = _gateway(
+        tmp_path,
+        f"{IMAGE_STUBS}\nswap_gateway {IMAGE}\nIMAGE_GONE=yes\nrollback_gateway || echo stays",
+        {"mh-gateway@1": "active"},
+        {1: OLD_IMAGE},
+    )
+
+    assert "stays" in run.stdout and "is gone" in run.stdout, run.stdout + run.stderr
+    assert states == {"mh-gateway@1": "inactive", "mh-gateway@2": "active"}
+
+
+def test_the_first_swap_to_an_image_can_roll_back_to_the_release_built_from_a_clone(tmp_path):
+    """The update that moves to images replaces a directory release, which its rollback starts again."""
+    old = tmp_path / "gw-releases" / "old"
+    old.mkdir(parents=True)
+    (old / ".mh-release-ready").touch()
+    run, calls, states = _gateway(
+        tmp_path,
+        f"{IMAGE_STUBS}\nswap_gateway {IMAGE}\nrollback_gateway && echo back",
+        {"mh-gateway@1": "active"},
+        {1: str(old)},
+    )
+
+    assert "back" in run.stdout, run.stdout + run.stderr
+    assert f"start mh-gateway@1 GATEWAY_RELEASE={old}" in calls
+    assert f"install {old}/.mh-gateway-serve.py" in calls
+    assert states == {"mh-gateway@1": "active", "mh-gateway@2": "inactive"}
+
+
+def test_pruning_removes_only_the_gateway_images_neither_slot_names(tmp_path):
+    """By image ID: a slot names the release's index digest, and Docker may list the image by its platform digest."""
+    images = "\n".join(["sha256:serving", "sha256:replaced", "sha256:old", "sha256:older"])
+    run, calls, _states = _gateway(
+        tmp_path,
+        f"{IMAGE_STUBS}\nIMAGES='{images}' REFUSED=sha256:old\nprune_gateway_releases",
+        {},
+        {1: IMAGE, 2: OLD_IMAGE},
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    removed = [c for c in calls if c.startswith("docker image rm")]
+    assert removed == ["docker image rm sha256:old", "docker image rm sha256:older"], "a refusal stops nothing"
+    assert "could not remove the gateway image sha256:old" in run.stdout
+
+
+def test_pruning_removes_no_image_when_one_a_slot_names_cannot_be_read(tmp_path):
+    run, calls, _states = _gateway(
+        tmp_path,
+        f"{IMAGE_STUBS}\nIMAGES='sha256:serving' IMAGE_GONE=yes\nprune_gateway_releases",
+        {},
+        {1: IMAGE},
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert not [c for c in calls if c.startswith("docker image rm")]
