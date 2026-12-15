@@ -729,8 +729,8 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} stopped on an error.",
         "The Task Manager sends it back to review if the cause was outside the task.",
     ),
-    # The review loop ended on a pull request's check that stopped while GitHub Actions was down (supervisor/
-    # failures.py of_check): no review ran, and no fix run started.
+    # The review loop ended on a pull request's check that stopped while GitHub Actions was down, or failed then with
+    # its run again still due (supervisor/failures.py of_check): no review ran, and no fix run started.
     "checks_stopped_outside": Kind(
         "{check} stopped while GitHub Actions was down.",
         "The Task Manager sends it back to review once Actions is back.",

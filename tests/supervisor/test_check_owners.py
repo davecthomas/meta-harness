@@ -16,6 +16,22 @@ MINUTE = 60
 def test_a_failed_check_the_base_fails_too_is_the_bases():
     found = of_check(ends.FAILED, on_base=True, rerun_left=True)
     assert found == CheckFailure(failures.BASE, failures.BASE_REPAIR)
+    during = of_check(ends.FAILED, on_base=True, actions_down=True, rerun_left=True, again=True)
+    assert during == found, "during an outage too: the base's repair holds it"
+
+
+def test_a_failed_check_due_to_run_again_waits_for_github_actions_while_it_is_down():
+    """A re-run during an outage starts nothing or fails as the first run did: no fix run is paid for a failure that
+    may be the outage's. Its re-run for the task, or its run once more after a fix that changed nothing, waits."""
+    outage = CheckFailure(failures.OUTSIDE, failures.WAIT_FOR_ACTIONS, failures.CHECKS_STOPPED_OUTSIDE)
+    assert of_check(ends.FAILED, actions_down=True, rerun_left=True) == outage
+    assert of_check(ends.FAILED, actions_down=True, again=True) == outage
+    assert of_check(ends.FAILED, actions_down=True, rerun_left=True, again=True) == outage
+
+
+def test_a_failed_check_whose_re_run_is_used_gets_a_fix_run_during_an_outage_too():
+    """It failed for a reason on its re-run, before the outage."""
+    assert of_check(ends.FAILED, actions_down=True) == CheckFailure(failures.WORK, failures.FIX_RUN)
 
 
 def test_a_failed_check_with_its_re_run_left_is_re_run_once():
