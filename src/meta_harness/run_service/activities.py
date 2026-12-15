@@ -1668,15 +1668,11 @@ async def _settle(
             return None
     most = remedy_tries(routing.task_policy(), "rerun_checks")
     # A check is run again only while GitHub Actions is up: during an outage a re-run starts nothing, or stops as the
-    # first did, and uses up the try. A failure then stands, and a stop waits for Actions.
+    # first did, and uses up the try. A stop then waits for Actions, and so does a failed check whose re-run is not
+    # used (failures.of_check): it is re-run once Actions is back.
     can = bool(most) and not down
-    if down and most and any(r.actions_run and r.name not in on_base for r in failed) and not wait.warned:
-        wait.warned = True
-        activity.logger.warning(
-            "wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again",
-            extra={"problem": "outside"},
-        )
-    may_rerun = can and any(r.actions_run and r.name not in on_base | wait.rerun for r in failed)
+    # Whether a failed check's re-run is used is read during an outage too: it decides between the wait and a fix run.
+    may_rerun = bool(most) and any(r.actions_run and r.name not in on_base | wait.rerun for r in failed)
     may_start = can and not moved and any(r.actions_run and r.name not in wait.started for r in stopped)
     # A check gets one re-run for a task, until a person retries it: one that failed again after its re-run fails for
     # a reason, and goes straight to the fix run on later commits too. On 2026-12-05 one task re-ran the same failing
@@ -1690,7 +1686,8 @@ async def _settle(
 
     async def ask(run: code_hosts.CheckRun) -> failures.CheckFailure:
         if run.ended == code_hosts.FAILED:
-            left = can and bool(run.actions_run) and (run.name in once or run.name not in earlier.rerun | wait.rerun)
+            # Whether its re-run is left, whatever the outage: of_check weighs that against actions_down.
+            left = bool(most and run.actions_run) and (run.name in once or run.name not in earlier.rerun | wait.rerun)
             return checks_again.of_run(
                 run, on_base=run.name in on_base, rerun_left=left, actions_down=down, again=run.name in once
             )
@@ -1709,6 +1706,14 @@ async def _settle(
         )
 
     answers = [(run, await ask(run)) for run in others]
+    # Said only when a failed check waits for Actions, which re-runs it once Actions is back.
+    held = any(run.ended == code_hosts.FAILED and found.step == failures.WAIT_FOR_ACTIONS for run, found in answers)
+    if held and not wait.warned:
+        wait.warned = True
+        activity.logger.warning(
+            "wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again",
+            extra={"problem": "outside"},
+        )
     state, cause = failures.of_checks(found for _, found in answers)
     if state == "stopped" and cause == failures.CHECK_LIMIT_LOW and not moved:
         # A check stopped at a time limit that is too low after its start here. The base may have changed a workflow

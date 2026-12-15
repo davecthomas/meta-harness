@@ -301,7 +301,8 @@ CAUSES: dict[str, Cause] = {
     "clean_conflict_no_round": Cause("none", "clean_conflict", clean_blocked=True, lift="resolve_and_merge"),
     # --- a pull request's check that stopped, where no failure was the work's (of_check, CHECK_CAUSES) ---
     # supervisor/explain.py words each from its cause and facts, so none names a diagnosis its words choose.
-    # It stopped while GitHub Actions was down: the task waits for Actions, and goes back to its review once it is back.
+    # It stopped while GitHub Actions was down, or failed then with its run again still due (of_check): the task waits
+    # for Actions, and goes back to its review once it is back, whose wait runs the check again.
     "checks_stopped_outside": Cause("wait", system="github_actions", lift=WAIT),
     # It stopped again at a time limit under twice its usual time: the limit is the repo's. The task waits for it,
     # and the Task Manager sends it back once the default branch changes a workflow file (supervisor/rules.py
@@ -874,18 +875,24 @@ def of_check(
     ending the host did not name (None) did not finish, so it is a stop.
     on_base: the base fails it too. actions_down: GitHub Actions is down now. newer_commit: a newer commit holds the
     check, as the host said (REPLACED) or because the pull request's head moved. rerun_left: for a failed check, its
-    one re-run for the task is not used and can be made. starts: for a stopped check, how often it was started again
-    at this commit; startable: whether it can be started at all. limit_seconds and usual_seconds: its time limit and
-    how long it usually takes, when known. again: for a failed check, a fix run that changed nothing asked for it to
-    run once more at this commit, and it has not yet (run_service/shared.py ChecksRequest.again). During an outage
-    it cannot, and the stop is the outage's: no fix run and no person, as for a check that stopped.
+    one re-run for the task is not used and the code host can make it, whether or not Actions is down now. starts: for
+    a stopped check, how often it was started again at this commit; startable: whether it can be started at all.
+    limit_seconds and usual_seconds: its time limit and how long it usually takes, when known. again: for a failed
+    check, a fix run that changed nothing asked for it to run once more at this commit, and it has not yet
+    (run_service/shared.py ChecksRequest.again).
+
+    A failed check that is due to run again (its re-run for the task, or once more after a fix run that changed
+    nothing) waits for GitHub Actions while it is down, as a check that stopped does: a re-run then starts nothing or
+    fails as the first did, and the failure may be the outage's. Once Actions is back it runs again, and what it does
+    then decides. One whose re-run is used failed for a reason on that re-run, and goes to a fix run during an outage
+    too.
 
     A model is sent only a failure that is the work's: a stop goes to its owner, and only one at a time limit of
     twice its usual time or more is the work's."""
     if ended == FAILED:
         if on_base:
             return CheckFailure(BASE, BASE_REPAIR)
-        if again and actions_down:
+        if actions_down and (again or rerun_left):
             return CheckFailure(OUTSIDE, WAIT_FOR_ACTIONS, CHECKS_STOPPED_OUTSIDE)
         if rerun_left:
             return CheckFailure(NOT_KNOWN, RERUN)

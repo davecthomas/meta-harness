@@ -7,6 +7,7 @@ local bare repo for git and a fake code host for GitHub's API.
 import contextlib
 import dataclasses
 import json
+import logging
 import subprocess
 from pathlib import Path
 
@@ -955,6 +956,61 @@ async def test_a_check_stopped_while_github_actions_is_down_starts_nothing_and_w
     assert result.state == "stopped" and result.cause == "checks_stopped_outside"
     assert result.system == "github_actions"
     assert result.stopped[0].usual_seconds is None, "during an outage the limit is not what stopped it"
+
+
+def _actions(monkeypatch, down: dict) -> None:
+    """GitHub's status page lists Actions as down while down["now"] is true."""
+    from meta_harness import outside
+
+    async def page() -> dict[str, str]:
+        return {"Actions": "major_outage"} if down["now"] else {}
+
+    monkeypatch.setattr(outside, "_status_page", page)
+
+
+OUTAGE_WARNING = "wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again"
+
+
+async def test_a_failed_check_waits_out_an_outage_and_is_re_run_once_actions_is_back(monkeypatch, caplog):
+    """Its re-run for the task is not used: during the outage no fix run is paid for a failure that may be the
+    outage's. Once Actions is back the Task Manager sends the task back, and the wait re-runs the check once."""
+    down = {"now": True}
+    _actions(monkeypatch, down)
+    seen = _checks(monkeypatch, [[FAIL]], {7: 1})
+
+    with caplog.at_level(logging.WARNING):
+        held = await _wait()
+
+    assert seen["rerun"] == [] and _remedies(seen) == [] and seen["ledger"].rows == [], "nothing runs or uses a try"
+    assert held.state == "stopped" and held.failed == [], "no fix run"
+    assert (held.cause, held.system) == ("checks_stopped_outside", "github_actions")
+    assert [check.name for check in held.stopped] == [WEB]
+    assert caplog.text.count(OUTAGE_WARNING) == 1
+
+    # Actions is back: the same head's wait re-runs it once, and what it does then decides.
+    down["now"] = False
+    seen.update(reads=0, emitted=[])
+    answers = [[FAIL], [RUNNING], [FAIL]]
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(_reads(seen, answers)))
+
+    after = await _wait()
+
+    assert seen["rerun"] == [7], "re-run once, as it would have been without the outage"
+    assert [r["remedy"] for r in _remedies(seen)] == ["rerun_checks"]
+    assert after.state == "failed" and [f.name for f in after.failed] == [WEB], "failed again, it goes to a fix run"
+
+
+async def test_during_an_outage_a_failed_check_whose_re_run_is_used_goes_to_its_fix_run(monkeypatch, caplog):
+    """It failed for a reason on its re-run, before the outage."""
+    _actions(monkeypatch, {"now": True})
+    seen = _checks(monkeypatch, [[FAIL]], {7: 2})
+    seen["ledger"].rerun(WEB)
+
+    with caplog.at_level(logging.WARNING):
+        result = await _wait()
+
+    assert result.state == "failed" and [f.name for f in result.failed] == [WEB] and seen["rerun"] == []
+    assert OUTAGE_WARNING not in caplog.text, "no check waits for Actions"
 
 
 async def test_a_start_and_a_re_run_never_use_each_other_up(monkeypatch):
