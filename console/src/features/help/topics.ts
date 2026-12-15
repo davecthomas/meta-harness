@@ -607,7 +607,7 @@ export const TOPICS: Topic[] = [
       {
         kind: "list",
         items: [
-          "Whether the default branch's checks pass, if Muxxy has a result.",
+          "Whether the default branch's checks pass, if Muxxy has a result. A check that stopped before it finished, such as at its time limit, shows in its own list with why it stopped. It doesn't count as failing.",
           "How long the checks usually take, if Muxxy knows.",
           "The last deploy, if Muxxy can tell. If no GitHub job in the repository has a name that says it deploys, press Name the deploy job.",
           "Your goals there that are planning, active, stalled or out of budget. The running number counts their tasks that aren't Done or Canceled, except planning tasks. The open pull requests number counts how many of those tasks have a pull request.",

@@ -1266,6 +1266,13 @@ def stopped_line(stop: str, reason: str = "", limit_seconds: int | None = None) 
     return _sentence(f"Stopped {_stopped_how({'check_stop': stop, 'reason': reason, 'limit_seconds': limit_seconds})}")
 
 
+def stopped_line_of(check: dict[str, Any]) -> str:
+    """stopped_line from what a record keeps of one stopped check: its stop, the host's reason and its time limit. A
+    pull request's check as check_details gives it (GET /v1/pulls/{task_id}/checks) and a check the default branch's
+    repair row keeps (run_service/base_repair.py _evidence, read by planner/repo_health.py) keep them alike."""
+    return stopped_line(str(check.get("stop") or ""), str(check.get("reason") or ""), check.get("limit_seconds"))
+
+
 def named(names: Sequence[str]) -> dict[str, Any]:
     """The data a sentence about checks Muxxy ran again names (CHECK_WORDS): their names, and whether there are
     several, so the sentence says "them"."""
