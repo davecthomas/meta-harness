@@ -129,14 +129,6 @@ SYSTEMS: tuple[System, ...] = (
         component="Git Operations",
     ),
     System(
-        "github_webhooks",
-        "GitHub webhooks",
-        "GitHub's webhooks service",
-        "updates from GitHub arrive late",
-        GITHUB_STATUS_URL,
-        component="Webhooks",
-    ),
-    System(
         "tracker_github_issues",
         "GitHub Issues",
         "GitHub Issues",

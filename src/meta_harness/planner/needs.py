@@ -168,12 +168,14 @@ def held_by(task: dict) -> str | None:
     """The id of the outside system that holds the task (outside.IDS), or None: the Task Manager found it to
     wait on one, or the scheduler holds its start for one."""
     standing = task.get("standing") or {}
+    system = None
     if standing.get("owner") == "outside":
-        return str(standing.get("system") or standing.get("outside") or "") or None
+        system = str(standing.get("system") or standing.get("outside") or "")
     held = task.get("held") or {}
-    if task.get("status") == "queued" and held.get("kind") == "outside":
-        return str((held.get("detail") or {}).get("system") or "") or None
-    return None
+    if not system and task.get("status") == "queued" and held.get("kind") == "outside":
+        system = str((held.get("detail") or {}).get("system") or "")
+    # A stored id the registry no longer lists (a system since removed) reads as no system.
+    return system if outside.get(system) else None
 
 
 def _waits(system: str, action: str, title: str, goal: dict | None, **about: str) -> dict:
