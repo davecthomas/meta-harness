@@ -8,7 +8,8 @@ on its own merge's checks, and the goal's sweep while it fails) calls `look`, wh
 check that did not pass on the base's newest commit, as the wait for a pull request's checks does:
 
     healthy     every check on the base's newest commit passed, or it runs none. A check the code host says a
-                newer run replaced is nobody's, and is not counted
+                newer run replaced is nobody's, and is not counted, when its newer run is on the commit too. One
+                whose newer run is not there counts as canceled (failures.unpassed)
     running     a check has not finished, or GitHub Actions is down (the hold below)
     rerunning   a check failed or stopped, and its GitHub Actions jobs are running again (checks_again.run_again)
     failed      it failed or stopped again, or could not run again. Each check on the row keeps what of_check said
@@ -46,18 +47,6 @@ RERUN_SHOWS_SECONDS = 180
 
 class RepairError(errors.OutsideError, RuntimeError):
     """A rerun an operator asked for could not be started. The message says what to do."""
-
-
-def unpassed(runs: Collection[code_hosts.CheckRun]) -> list[code_hosts.CheckRun]:
-    """The completed checks on a commit of the base that did not pass and count: every one but a check the code host
-    says a newer run replaced, which is nobody's (failures.of_check), so nothing starts for it and nobody is told."""
-    return [
-        run
-        for run in runs
-        if run.status == "completed"
-        and run.ended != code_hosts.PASSED
-        and checks_again.of_run(run).step != failures.NOTHING
-    ]
 
 
 def for_fix_run(check: dict[str, Any]) -> bool:
@@ -184,7 +173,8 @@ def _answers(
     refused: Collection[str] = (),
 ) -> list[tuple[code_hosts.CheckRun, failures.CheckFailure]]:
     """What failures.of_check says of each check that did not pass on the base's newest commit. Its commit is the
-    newest, so no newer commit holds it, and a stop the host says a newer run replaced was left out (unpassed).
+    newest, so no newer commit holds it. A stop the host says a newer run replaced was left out, or reads as
+    canceled when its newer run is not there (failures.unpassed).
 
     most: the attempt a workflow run may be at for its failed checks to run again (most_reruns), or None when an
     operator asked or an outage's hold ended: those run again however often they ran, and a stopped check is started
@@ -352,7 +342,7 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
         return Base(HEALTHY)
     sha = await code_hosts.of().branch_head(repo, base)
     runs = await code_hosts.of().check_runs(repo, sha)
-    found = unpassed(runs)
+    found = failures.unpassed(runs)
     running = sorted({r.name for r in runs if r.status != "completed"})
     if not runs and await code_hosts.of().pending_suites(repo, sha):
         # A commit pushed a moment ago: its workflows are queued and none of their jobs is a check yet.
@@ -466,7 +456,7 @@ async def rerun(repo: str) -> list[str]:
     )
     if await code_hosts.of().branch_head(repo, base) != sha:
         raise newer
-    found = unpassed(await code_hosts.of().check_runs(repo, sha))
+    found = failures.unpassed(await code_hosts.of().check_runs(repo, sha))
     # A fix task is offered only when what of_check said of a check that did not pass is a fix run: one for a stop that
     # is not the code's would send a model at a failure no change to the code can fix.
     fixable = any(for_fix_run(check) for check in row["checks"] or [])

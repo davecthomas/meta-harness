@@ -86,6 +86,7 @@ from meta_harness.code_hosts.base import (
 )
 from meta_harness import environment
 from meta_harness import issue_text
+from meta_harness.supervisor import failures
 from meta_harness.tasks import workflow_changes
 
 log = logging.getLogger("meta_harness.run_service")
@@ -581,18 +582,16 @@ def _status_ending(state: str) -> dict[str, Any]:
     return _facts(PASSED if state == "success" else FAILED)
 
 
-def merge_check_as_judged(
-    check: dict[str, Any], merge_sha: str, later: dict[str, Any] | None, held: bool
-) -> dict[str, Any]:
+def merge_check_as_judged(check: dict[str, Any], merge_sha: str, later: dict[str, Any] | None) -> dict[str, Any]:
     """A merge commit's check that did not pass, as check_details gives it, the way the task's merge wait judges it
     (run_service.activities._merge_runs): the same check on a newer commit of the base, when there is one; one the
-    newer commit holds (held, which the caller asks of supervisor/failures.py newer_holds, as the wait does) whose
-    newer run has not appeared yet, as queued. Either carries `replaced`: the merge commit and how GitHub said the run
-    it stands in for ended, which the console reads. Any other is left as it is."""
+    newer commit holds (supervisor/failures.py newer_holds, which the wait asks too) whose newer run has not appeared
+    yet, as queued. Either carries `replaced`: the merge commit and how GitHub said the run it stands in for ended,
+    which the console reads. Any other is left as it is."""
     replaced = {"sha": merge_sha, "conclusion": check.get("conclusion")}
     if later is not None:
         return {**later, "replaced": replaced}
-    if held:
+    if failures.newer_holds(check.get("ended"), check.get("stop") or ""):
         return {**check, "status": "queued", "conclusion": None, **_facts(None), "replaced": replaced}
     return check
 
@@ -630,20 +629,30 @@ def _seconds(started: str | None, completed: str | None) -> int | None:
 
 
 def checks_state(runs: list[CheckRun], required: Collection[str] = ()) -> ChecksState:
-    """How a commit's checks stand: pending until every one completes, then failed, missing or passed.
+    """How a commit's checks stand: pending until every one completes, then failed, stopped, missing or passed.
+
+    Which checks that did not pass count is failures.unpassed's, the one answer every reader of a commit's checks
+    takes. A check that ended FAILED is failed, and any other that did not pass stopped before it finished, which
+    is no failure of the change. A stop the code host says a newer run replaced is not counted when the same check
+    has a newer run among these runs: that run says how the check stands. With none, it counts as stopped, since
+    the check has not run to its end on this commit.
 
     required names the checks the base branch requires (required_checks). A required check with no run is not
     a pass: during a GitHub Actions outage a commit can carry only a third-party app's run, which passes, while
-    none of the checks GitHub waits for ever started. A failure says more than a missing check, so it comes
-    first."""
+    none of the checks GitHub waits for ever started. A failure says more than a stop, and a stop more than a
+    missing check, so they come in that order. Each list names its own checks whatever the state."""
     missing = sorted(set(required) - {r.name for r in runs})
     if not runs:
         return ChecksState("missing" if missing else "none", [], missing)
     if any(r.status != "completed" for r in runs):
         return ChecksState("pending", [], missing)
-    failed = [r.name for r in runs if r.ended != PASSED]
+    unpassed = failures.unpassed(runs)
+    failed = list(dict.fromkeys(r.name for r in unpassed if r.ended == FAILED))
+    stopped = list(dict.fromkeys(r.name for r in unpassed if r.ended != FAILED))
     if failed:
-        return ChecksState("failed", failed, missing)
+        return ChecksState("failed", failed, missing, stopped, unpassed)
+    if stopped:
+        return ChecksState("stopped", [], missing, stopped, unpassed)
     return ChecksState("missing" if missing else "passed", [], missing)
 
 

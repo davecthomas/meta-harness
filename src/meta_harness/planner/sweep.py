@@ -1228,26 +1228,24 @@ async def _watch_canceled_pull_requests(
 
 
 async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_hosts.CodeHost, events: Events) -> None:
-    """Record the head commit's checks once they settle: pending checks are recorded when they end. A failure the
-    base has too is recorded beside the change's, as the run's own wait records it (run_service/base_failures.py). A
-    check that stopped did not fail: it is recorded apart, and only a failure is the change's (failures.of_check)."""
+    """Record the head commit's checks once they settle: pending checks are recorded when they end. Which failed and
+    which stopped is code_hosts.checks_state's, and whose each failure is base_failures.state_of's: a failure the base
+    has too is recorded beside the change's, as the run's own wait records it. A check that stopped did not fail: it
+    is recorded apart, and only a failure is the change's (failures.of_check)."""
     if not pull.head_sha:
         return
-    runs = await host.check_runs(pull.repo, pull.head_sha)
-    checks = code_hosts.checks_state(runs)
-    if checks.state not in ("passed", "failed"):
+    checks = code_hosts.checks_state(await host.check_runs(pull.repo, pull.head_sha))
+    if checks.state not in ("passed", "failed", "stopped"):
         return
-    failed = sorted({r.name for r in runs if r.ended == code_hosts.FAILED})
-    stops = [r for r in runs if r.ended not in (code_hosts.PASSED, code_hosts.FAILED)]
-    inherited: list[str] = []
-    if failed:
-        # A pull request whose base the code host did not name leaves every failure the change's.
-        whose = await base_failures.of_head(pull.repo, pull.base, pull.head_sha, failed, host=host)
-        failed, inherited = whose.caused, whose.inherited
-    state = "failed" if failed else "stopped" if stops else "passed"
+    # A pull request whose base the code host did not name leaves every failure the change's.
+    state, whose = await base_failures.state_of(pull.repo, pull.base, pull.head_sha, checks, host=host)
+    # Every failure the base's, and no check stopped beside them: the change's checks passed.
+    state = "passed" if state == pulls.INHERITED else state
+    failed, inherited = whose.caused, whose.inherited
     stopped = [
         {"name": r.name, "stop": r.stop, "reason": r.reason, "limit_seconds": r.limit_seconds}
-        for r in (stops if state == "stopped" else [])
+        for r in (checks.unpassed if state == "stopped" else [])
+        if r.ended != code_hosts.FAILED
     ]
     events.emit(
         "pull_request_checks",

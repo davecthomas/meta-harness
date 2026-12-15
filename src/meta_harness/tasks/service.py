@@ -711,7 +711,7 @@ def create_app(
 
     @app.post("/v1/tasks/{task_id}/retry", status_code=202)
     def retry(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
-        """Send a review_unresolved, failed or canceled task back to the queue. With a pull request it resumes
+        """Send a ready, review_unresolved, failed or canceled task back to the queue. With a pull request it resumes
         at the review loop (or closes, when the pull request has merged); without one it starts a new first run.
         Its runs start from nothing spent, against max_usd when given. complexity high: on a stronger model."""
         body = body or RetryIn()

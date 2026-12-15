@@ -432,6 +432,11 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} passed, and its checks have failed since.",
         "Press Merge to try the merge: if GitHub refuses, the task's page says why.",
     ),
+    # A check that stopped is no failure of the change: the words come from the checks' data (_Facts, CHECK_WORDS).
+    "ready_check_stopped": Kind(
+        "The review of {pr} passed, and then {check} stopped before finishing: {why}.",
+        "Retry the task to run {check} again, or press Merge.",
+    ),
     "merge_blocked": Kind(
         "Every check {pr} needs passed, and GitHub still refuses the merge.",
         "Give what GitHub wants on the pull request, such as an approval, then press Merge.",
@@ -449,11 +454,21 @@ KINDS: dict[str, Kind] = {
         "{Pr} keeps stopping on {on}, and Muxxy has sent it back for fixes as often as it may.",
         "Merge it, retry it or cancel the task.",
     ),
+    # A check stopped, and the Task Manager has no send-back left to run it again with (rules._stopped_check). Retry
+    # comes first, as its buttons do (supervisor/moves.py).
+    "merge_check_stopped_tries_used": Kind(
+        "{check} stopped on {pr} after its review: {why}.",
+        "Retry the task to run {check} again, press Merge, or cancel the task: Muxxy has used its own tries.",
+    ),
     "merge_conflict": Kind(
         "{Pr} conflicts with the default branch.", "Muxxy resolves the conflict and merges it once a review passes."
     ),
     "merge_checks_failed": Kind(
         "The checks of {pr} failed after its review.", "Muxxy runs them again, and fixes what still fails."
+    ),
+    "merge_check_stopped": Kind(
+        "{check} stopped on {pr} after its review: {why}.",
+        "Muxxy runs {check} again, and keeps the review that passed.",
     ),
     "merge_waits_for_base": Kind(
         "The checks that fail on {pr} also fail on the default branch.", "Muxxy merges it once they pass there."
@@ -640,6 +655,11 @@ KINDS: dict[str, Kind] = {
     ),
     "merge_refused_by_github": Kind(
         "The review of {pr} passed, and GitHub would not merge it.", "The Task Manager handles the merge next."
+    ),
+    # GitHub refused the merge while a check on the head had stopped (supervisor/failures.py CAUSES). The run's
+    # reason is these words too (run_service/workflows.py _refused).
+    "merge_refused_check_stopped": Kind(
+        "GitHub would not merge {pr}, because {check} stopped before finishing.", "Muxxy runs {check} again."
     ),
     "base_failing": Kind(
         "The review of {pr} passed, and the default branch's checks fail.",
@@ -1068,6 +1088,19 @@ CHECK_WORDS: dict[str, Callable[[dict[str, Any]], str]] = {
     "times": lambda f: times(str(f.get("started") or "")),
     "in_step": lambda f: f', in the step "{f["step"]}"' if f.get("step") else "",
 }
+
+
+def stopped_facts(stopped: list[Any]) -> dict[str, Any]:
+    """The data a sentence about checks that stopped names (CHECK_WORDS): their names, and how the first one the code
+    host gave words for stopped, with those words. Each item has a name, a stop and a reason, as a code host's
+    CheckRun and the run's StoppedCheck do. Every record of stopped checks keeps them alike: the run's
+    (run_service/workflows.py _stop_facts) and the Task Manager's read of a pull request (supervisor/loop.py)."""
+    first = next((check for check in stopped if check.reason), stopped[0] if stopped else None)
+    return {
+        "check": [check.name for check in stopped],
+        "check_stop": first.stop if first else "",
+        "reason": first.reason if first else "",
+    }
 
 
 class _Facts(dict):

@@ -481,12 +481,24 @@ def test_only_an_ended_task_is_retried_and_only_one_with_a_pull_request_is_merge
     assert refused.status_code == 409 and "a running task cannot be retried" in refused.json()["detail"]
 
     ready = _ended(api, "ready")
-    assert api.post(f"/v1/tasks/{ready['id']}/retry", headers=_as(CALLER_KEY)).status_code == 409
     merge = api.post(f"/v1/tasks/{ready['id']}/merge", headers=_as(CALLER_KEY))
     assert merge.status_code == 202
     assert (merge.json()["status"], merge.json()["resume"]) == ("queued", "merge")
     assert merge.json()["resume_by"] == "operator"
     assert merge.json()["status_reason"] == "ops asked for its pull request's merge"
+
+
+def test_a_ready_task_is_retried_through_its_review_loop(api):
+    """The Task Manager's Retry for a ready task whose check stopped (supervisor/moves.py): the loop's wait starts the
+    check again, and the review that passed stands at the same commit."""
+    ready = _ended(api, "ready")
+
+    retried = api.post(f"/v1/tasks/{ready['id']}/retry", headers=_as(CALLER_KEY))
+
+    assert retried.status_code == 202
+    body = retried.json()
+    assert (body["status"], body["resume"], body["pr_url"]) == ("queued", "review", "https://github.com/o/r/pull/12")
+    assert body["status_reason"] == "ops retried it"
 
 
 def test_clearing_a_task_whose_pull_request_merged_closes_it(api, events):

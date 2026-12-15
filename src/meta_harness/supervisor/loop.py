@@ -14,7 +14,9 @@ Temporal, its pull request on the code host, its goal), asks rules.decide who ha
     merge                 a ready task of a goal that merges by itself, whose pull request the code host
                           would take or that conflicts with its base, goes back for its merge; the merge
                           step resolves a conflict in a fix run first
-    review                one whose checks failed after its review goes back through its review loop
+    review                one whose checks failed after its review goes back through its review loop, and so
+                          does a ready task one of whose checks stopped, whoever merges it: its loop's wait
+                          starts the check again, and the review that passed stands at the same commit
     wait                  one whose checks have not reported is looked at again next pass, and so is one that
                           waits on an outside system that is down (meta_harness/outside.py): GitHub Actions, the
                           code host, a model provider, the tracker, Temporal. Nothing is retried into an outage
@@ -209,8 +211,8 @@ class Supervisor:
         # When the supervisor last let one task try each system that had gone quiet (outside.State.unsettled).
         self._probed: dict[str, datetime] = {}
         self._pulls: dict[str, tuple[float, Any]] = {}
-        # How each task's pull request stands for a merge, and the required checks its head has no run of.
-        self._mergeable: dict[str, tuple[float, str, tuple[str, ...]]] = {}
+        # How each task's pull request stands for a merge, read at most once every MERGEABLE_SECONDS (_Mergeable).
+        self._mergeable: dict[str, _Mergeable] = {}
         # Each repo's default branch head, for the tasks that wait for a change to merge (_base_moved).
         self._bases: dict[str, tuple[float, str]] = {}
 
@@ -396,8 +398,14 @@ class Supervisor:
             # The refused asks were the wait: the checks are restarted now, once, and a person is asked only
             # if the merge is refused the same way as often again after that.
             missing = {**await self._missing(task, pull, earlier, now), "missing_long": True}
+        elif how == "checks_missing":
+            missing = await self._missing(task, pull, earlier, now)
+        elif how == "checks_stopped":
+            # A check that stopped is started again through the task's review loop, which waits for GitHub Actions
+            # while it is down (rules._stopped_check).
+            missing = {"actions_down": self._health.is_down("github_actions")}
         else:
-            missing = await self._missing(task, pull, earlier, now) if how == "checks_missing" else {}
+            missing = {}
         seen = Reviews()
         if pull_state == "open":
             seen = await asyncio.to_thread(reviews_seen, self.events, task["id"])
@@ -416,7 +424,11 @@ class Supervisor:
             waits_on = waits_on or "model_gateway"
         # A merge that waits on checks waits on GitHub Actions while it is down, and one the code host will not
         # describe waits on the code host while that is: neither is a wait a person can end.
-        if pull_state == "open" and (may_merge or stopped) and how in ("checks_pending", "checks_missing"):
+        if (
+            pull_state == "open"
+            and (may_merge or stopped)
+            and how in ("checks_pending", "checks_missing", "checks_stopped")
+        ):
             waits_on = waits_on or ("github_actions" if self._health.is_down("github_actions") else "")
         if "unknown" in (pull_state, how if pull_state == "open" and (may_merge or stopped) else ""):
             hosts = self._health.first_down(("github_api", "github_pulls"))
@@ -496,7 +508,7 @@ class Supervisor:
                 findings_open=seen.findings_open,
                 number=int(getattr(pull, "number", 0) or 0),
                 **missing,
-                **_check_facts(task),
+                **(_check_facts(task) or self._stopped_facts(task, how)),
             ),
             pull,
         )
@@ -507,7 +519,7 @@ class Supervisor:
         supervisor already restarted them at this head. The wait is timed from when the task's standing became
         a wait for them, so after a restart, or once an outage ends, it starts again."""
         cached = self._mergeable.get(task["id"])
-        names = cached[2] if cached else ()
+        names = cached.missing if cached else ()
         down = self._health.is_down("github_actions")
         waited = earlier is not None and (
             earlier.situation in ("checks_missing_restarted", SET_ASIDE)
@@ -629,8 +641,8 @@ class Supervisor:
         """How the task's open pull request stands for a merge (pulls.MERGEABLE), read at most once every
         MERGEABLE_SECONDS. A code host that does not answer reads as unknown, which the supervisor waits on."""
         cached = self._mergeable.get(task["id"])
-        if cached and time.monotonic() - cached[0] < MERGEABLE_SECONDS:
-            return cached[1]
+        if cached and time.monotonic() - cached.at < MERGEABLE_SECONDS:
+            return cached.how
         try:
             raw = await self.host.pull_request(pull.repo, pull.number)
             head = str((raw.get("head") or {}).get("sha") or pull.head_sha)
@@ -644,15 +656,24 @@ class Supervisor:
             )
         except Exception:  # noqa: BLE001 - unknown, and the next pass asks again
             return "unknown"
-        state = checks.state
-        if state == "failed":
-            # A failure the base has too is not the change's, as the run's own wait judged it (base_failures.py).
-            whose = await base_failures.of_head(pull.repo, base, head, checks.failed, host=self.host)
-            if not whose.caused:
-                state = pulls.INHERITED if whose.unfixed else pulls.FIXED_ON_BASE
+        # A failure the base has too is not the change's, as the run's own wait judged it (base_failures.py).
+        state, whose = await base_failures.state_of(pull.repo, base, head, checks, host=self.host)
+        if state == pulls.INHERITED and not whose.unfixed:
+            state = pulls.FIXED_ON_BASE
         how = pulls.mergeable(raw, state)
-        self._mergeable[task["id"]] = (time.monotonic(), how, tuple(checks.missing))
+        stopped = [run for run in checks.unpassed if run.name in checks.stopped]
+        self._mergeable[task["id"]] = _Mergeable(
+            time.monotonic(), how, tuple(checks.missing), _named_facts(said.stopped_facts(stopped))
+        )
         return how
+
+    def _stopped_facts(self, task: dict, how: str) -> dict[str, Any]:
+        """For a pull request with a check that stopped (mergeable checks_stopped): what the Task Manager read of it,
+        for its sentence (rules.Facts check_facts). Nothing for any other."""
+        cached = self._mergeable.get(task["id"])
+        if how != "checks_stopped" or cached is None:
+            return {}
+        return {"check_facts": cached.stopped}
 
     async def _base_moved(self, task: dict) -> bool:
         """Whether the task's repo's default branch has moved since the commit its last run started from (that
@@ -797,7 +818,12 @@ def _check_facts(task: dict) -> dict[str, Any]:
     cause = failures.check_stop(task)
     if not cause:
         return {}
-    recorded = task.get("reason_facts") or {}
+    return {"check_cause": cause, "check_facts": _named_facts(task.get("reason_facts") or {})}
+
+
+def _named_facts(recorded: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
+    """The data of checks that stopped that a sentence names (CHECK_FACTS), as rules.Facts holds it: each fact that
+    has a value, a list as a tuple of its words."""
     named = []
     for key in CHECK_FACTS:
         value = recorded.get(key)
@@ -805,7 +831,19 @@ def _check_facts(task: dict) -> dict[str, Any]:
             value = tuple(str(v) for v in value if str(v))
         if value not in (None, "", (), False):
             named.append((key, value))
-    return {"check_cause": cause, "check_facts": tuple(named)}
+    return tuple(named)
+
+
+@dataclass(frozen=True)
+class _Mergeable:
+    """What the Task Manager read of a task's pull request for a merge (_how_mergeable): when, how it stands
+    (pulls.MERGEABLE), the required checks its head has no run of, and the data of the checks that stopped there,
+    for a sentence (_named_facts)."""
+
+    at: float
+    how: str
+    missing: tuple[str, ...]
+    stopped: tuple[tuple[str, Any], ...]
 
 
 def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.Standing]) -> tuple[str, str]:

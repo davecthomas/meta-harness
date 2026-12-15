@@ -4,6 +4,8 @@ a pull request's end ends the task that held it."""
 from datetime import datetime, timedelta
 from typing import Any
 
+from meta_harness import code_hosts, errors
+
 # Why a task ends when its pull request merged, and when it was closed without merging. A task with the second
 # reason is not taken up again (planner/sweep.py), and its issue is not counted as having one open.
 MERGED_REASON = "its pull request merged"
@@ -21,13 +23,15 @@ ENDED_OUTSIDE = "pull_request_ended_outside"
 # its merge ends the task whenever it came (ended_while_held).
 BACK_TO_PULL_REQUEST = ("merge", "review")
 
-# How a parked task's open pull request stands. checks_missing: a check its base branch requires has no run on
-# its head at all. base_failing: every check that failed on its head fails on the base too, and the base has not
-# passed them yet. unknown: the code host has not worked it out, or was not asked.
+# How a parked task's open pull request stands. checks_stopped: no check failed on its head, and one stopped before
+# it finished. checks_missing: a check its base branch requires has no run on its head at all. base_failing: every
+# check that failed on its head fails on the base too, and the base has not passed them yet. unknown: the code host
+# has not worked it out, or was not asked.
 MERGEABLE = (
     "clean",
     "conflict",
     "checks_failed",
+    "checks_stopped",
     "base_failing",
     "checks_pending",
     "checks_missing",
@@ -42,24 +46,38 @@ MERGEABLE_STATES = ("clean", "unstable", "has_hooks", "behind")
 INHERITED, FIXED_ON_BASE = "inherited", "fixed_on_base"
 
 
+class UnknownChecks(errors.Fault):
+    """mergeable was given a state of a head's checks it does not know. It answers no merge for it: Muxxy's code is
+    wrong."""
+
+
 def mergeable(pull: dict[str, Any], checks: str) -> str:
     """One of MERGEABLE for an open pull request. checks is its head commit's checks against what its base
-    requires: passed, failed, pending, missing or none (code_hosts.checks_state), or INHERITED or FIXED_ON_BASE
-    when every failure is the base's.
+    requires: one of code_hosts.CHECKS_STATES, or INHERITED or FIXED_ON_BASE when every failure is the base's
+    (run_service/base_failures.py state_of). Any other raises UnknownChecks, so no state it does not know reads as
+    clean.
 
     A conflict comes first, since nothing else matters until it is resolved, then the checks. A failure the base
     has too is not the pull request's: while the base fails it, the merge waits for the base, and once the base
     passes it the merge is due, since the merge step brings the base in first and the head's checks run again. A
-    required check that never started is no rule a person must meet: GitHub has not run it, which the Task Manager
-    waits out or starts again. A pull request GitHub blocks while its checks have not reported is waiting for
-    them, and one it blocks with every required check passed needs something a person gives: an approval, or a
-    rule lifted.
+    check that stopped is no failure of the change: the Task Manager starts it again. A required check that never
+    started is no rule a person must meet: GitHub has not run it, which the Task Manager waits out or starts
+    again. A pull request GitHub blocks while its checks have not reported is waiting for them, and one it blocks
+    with every required check passed needs something a person gives: an approval, or a rule lifted.
     """
+    if checks not in (*code_hosts.CHECKS_STATES, INHERITED, FIXED_ON_BASE):
+        raise UnknownChecks(
+            f"How a pull request stands for a merge cannot be told from a state of its checks Muxxy does not know: "
+            f"{checks}.",
+            "Report it: this is a bug in Muxxy.",
+        )
     state = pull.get("mergeable_state")
     if pull.get("mergeable") is False or state == "dirty":
         return "conflict"
     if checks == "failed":
         return "checks_failed"
+    if checks == "stopped":
+        return "checks_stopped"
     if checks == INHERITED:
         return "base_failing"
     if checks == "pending":

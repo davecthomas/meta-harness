@@ -104,7 +104,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError, TimeoutError
 
 with workflow.unsafe.imports_passed_through():
-    from meta_harness.said import capped, happened
+    from meta_harness.said import capped, happened, kind_text, stopped_facts
     from meta_harness.run_service.activities import (
         HELD_FOR_OPERATOR,
         NOT_TAKEN,
@@ -2660,10 +2660,17 @@ class RunTask:
             merged.detail = f"{said} {_first_upper(pr)} is {merged.detail}"
             self._because("held_for_operator")
         elif merged.state == "blocked":
-            merged.detail = _refused(said, pr, merged)
-            # Refused only for checks that fail on the base too: the merge waits for the base's repair, and the Task
-            # Manager merges it once the base passes them (supervisor/rules.py _to_merge).
-            self._because("base_failing" if merged.checks == "inherited" else "merge_refused_by_github")
+            merged.detail = _refused(said, pr, merged, _pr_facts(loop.published.pr_url))
+            # Which kind is data the merge's answer carries, so no patch: the same activities run in the same order.
+            # Old code reads a refusal with stopped checks as a rule not met (merge_refused_by_github).
+            if merged.checks == "stopped":
+                # A check on its head stopped: the task is ready again, and the Task Manager sends it back through its
+                # review loop, whose wait starts the check again (supervisor/rules.py _stopped_check).
+                self._because("merge_refused_check_stopped", check=merged.stopped)
+            else:
+                # Refused only for checks that fail on the base too: the merge waits for the base's repair, and the
+                # Task Manager merges it once the base passes them (supervisor/rules.py _to_merge).
+                self._because("base_failing" if merged.checks == "inherited" else "merge_refused_by_github")
         return merged
 
     async def _fix(self, loop: "_Loop", fix: LoopPromptRequest, round_no: int) -> str:
@@ -3292,11 +3299,8 @@ def _stop_facts(checks: ChecksResult) -> dict[str, Any]:
     names, how the first stopped and the host's words for it, its time limit and usual time in seconds, the step that
     was running, whether Muxxy had started them again at this commit, and the outside system."""
     stopped = checks.stopped
-    first = next((c for c in stopped if c.reason), stopped[0] if stopped else None)
     return {
-        "check": [c.name for c in stopped],
-        "check_stop": first.stop if first else "",
-        "reason": first.reason if first else "",
+        **stopped_facts(stopped),
         "limit_seconds": next((c.limit_seconds for c in stopped if c.limit_seconds), None),
         "usual_seconds": next((c.usual_seconds for c in stopped if c.usual_seconds), None),
         "step": next((c.step for c in stopped if c.step), ""),
@@ -3376,14 +3380,20 @@ def _review_said(clean: str) -> str:
     return f"{_first_upper(_no_commits(clean))}."
 
 
-def _refused(said: str, pr: str, merged: MergeResult) -> str:
-    """Why GitHub's refusal left a reviewed pull request unmerged, and what happens next, in plain words."""
+def _refused(said: str, pr: str, merged: MergeResult, facts: dict[str, Any]) -> str:
+    """Why GitHub's refusal left a reviewed pull request unmerged, and what happens next, in plain words. facts: the
+    pull request's number, for a sentence said.py words."""
     if merged.checks == "missing":
         return f"Ready to merge {pr} once GitHub runs its required checks. They haven't started yet."
     if merged.checks == "pending":
         return f"Ready to merge {pr} once its required checks finish. They are still running."
     if merged.checks == "inherited":
         return f"{said} Ready to merge {pr} once the default branch's checks pass. The checks it fails also fail there."
+    if merged.checks == "stopped":
+        # In the formal voice, as the other refusals are written: "GitHub would not merge" is how the run's end is
+        # logged (RunTask.run).
+        stopped = {**facts, "check": merged.stopped}
+        return f"{said} {kind_text('merge_refused_check_stopped', stopped, {'tone': 'formal'})}"
     return (
         f"{said} GitHub would not merge {pr} yet: a rule on its branch is not met. The Task Manager tries the "
         "merge again, and asks you if GitHub still refuses."

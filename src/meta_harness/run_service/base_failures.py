@@ -4,9 +4,9 @@ A pull request merges when main is better with it than without it, and the base'
 work (first principle 2, docs/technical-design.md "Failures on the base"). So a failure the base shares is not the
 change's: no fix run is spent on it, and it does not keep the pull request from its review. Every reader of a
 change's checks asks this module which failures are the change's own: the wait for a pull request's checks
-(`activities.wait_checks`), the wait for a merge commit's (`activities._not_this_merges`), a merge GitHub refused
-(`activities._refused_checks`), the Task Manager's read of a parked pull request (`supervisor/loop.py`) and the
-goal sweep's record of one (`planner/sweep.py`).
+(`activities.wait_checks`), the wait for a merge commit's (`activities._not_this_merges`), and, through `state_of`,
+a merge GitHub refused (`activities._refused_checks`), the Task Manager's read of a parked pull request
+(`supervisor/loop.py`) and the goal sweep's record of one (`planner/sweep.py`).
 
 A check is the base's when it failed on a commit of the base the change stands on:
 
@@ -25,7 +25,7 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 
 from meta_harness import code_hosts
-from meta_harness.run_service import base_repair
+from meta_harness.supervisor import failures, pulls
 
 log = logging.getLogger("meta_harness.run_service")
 
@@ -87,12 +87,28 @@ async def of_head(
             extra={"problem": "outside"},
         )
         return Whose(caused=names)
-    # Passed there, or replaced there by a newer run, which is nobody's (base_repair.unpassed). One that failed or
-    # stopped there, or still runs, has not passed yet: base repair runs it again first.
-    left = {r.name for r in base_repair.unpassed(newest_runs)}
+    # Passed there, or replaced there by a newer run that is there too, which is nobody's (failures.unpassed). One
+    # that failed or stopped there, or still runs, has not passed yet: base repair runs it again first.
+    left = {r.name for r in failures.unpassed(newest_runs)}
     passed = {r.name for r in newest_runs if r.status == "completed" and r.name not in left}
     return Whose(
         caused=[name for name in names if name not in inherited],
         inherited=sorted(inherited),
         unfixed=sorted(inherited - passed),
     )
+
+
+async def state_of(
+    repo: str, base: str, head: str, checks: code_hosts.ChecksState, host: code_hosts.CodeHost | None = None
+) -> tuple[str, Whose]:
+    """How a pull request's head's checks stand once each failure the base has too is the base's (of_head), with
+    whose the failures are. The state is code_hosts.checks_state's, unless every failure is the base's: then a check
+    that stopped beside them makes it stopped, since a stop holds the merge until the check runs again, and else it
+    is pulls.INHERITED (whose.unfixed says whether the base still fails one). The Task Manager's read of a parked
+    pull request, a merge GitHub refused and the goal sweep's record all read this one answer."""
+    if checks.state != "failed":
+        return checks.state, Whose()
+    whose = await of_head(repo, base, head, checks.failed, host=host)
+    if whose.caused:
+        return "failed", whose
+    return ("stopped" if checks.stopped else pulls.INHERITED), whose

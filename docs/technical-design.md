@@ -2562,6 +2562,13 @@ request makes the fix, in a new clone.
 - **Required checks:** the base branch's required checks come from its protection and rulesets
   (`GitHub.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
   `missing`. `wait_checks` waits up to 15 minutes for one to start.
+- **One read of a commit's checks:** `failures.unpassed` says which completed checks on a commit did not pass and
+  count. A stop GitHub says a newer run replaced isn't counted when the same check has a newer run on that commit:
+  that run says how the check stands. With none there, it counts as canceled, in GitHub's words, since the check
+  hasn't run to its end on that commit. `checks_state` (`pending`, `failed`, `stopped`, `missing`, `passed` or
+  `none`) takes its lists from it: `failed` names only checks that ended failed, and `stopped` names the rest. A
+  failure comes first, then a stop, then a missing required check. The wait before a review, the wait after a
+  merge, base repair, `base_failures`, the Task Manager, a merge GitHub refused and the goal sweep all read it.
 - **Fix prompts:** a fix run's prompt (`fix-v5`) lists the pull request's earlier rounds: what each asked for and
   what its fix run said it changed (`run_service/earlier_rounds.py`). It keeps those changes. A start over's first
   run (`repo-task-v7`) is told what ended the last try: the last review's findings, and the files a security review
@@ -2615,7 +2622,9 @@ request makes the fix, in a new clone.
   commit, a model, GitHub's refusal or its API path, which go to the log. A refusal for required checks that haven't
   started reads "Ready to merge pull request #N once GitHub runs its required checks." A refusal for checks that
   fail on the base too reads "Ready to merge pull request #N once the default branch's checks pass." That task ends
-  with the reason kind `base_failing` (A failing base, below).
+  with the reason kind `base_failing` (A failing base, below). A refusal while a check on the head stopped names the
+  check and says Muxxy runs it again, with the reason kind `merge_refused_check_stopped`. A stop beside failures the
+  base has too still reads as a stop (`base_failures.state_of`).
 
 At Chill and Standard, an operator can dismiss findings during `hold_minutes` (0 by default). Assertive and YOLO skip
 this hold. At any level, an operator can take over one round, and only they can release it. Their verdict replaces the
@@ -2646,6 +2655,14 @@ also have any approval that [Changes that need approval](#changes-that-need-appr
   (`merge_waits_for_base`). Like every wait no outside system ends, it asks a person after a day
   (`merge_wait_stale`). Once the base passes them, the Task Manager asks for the merge (`merge_due`). The merge brings the base in, the new head's
   checks run, and it merges once they pass.
+- **A check that stopped after the review:** a ready task whose head has a check that stopped (`checks_stopped`)
+  goes back through its review loop at every level of autonomy, whoever merges it (`rules._stopped_check`, kind
+  `merge_check_stopped`). The loop's wait starts the check again, and the review that passed stands at the same
+  commit, so no review model runs. A goal at Ask is asked first. Each send-back is one of the task's drives. Once
+  they are used, a person is asked, with Retry first: Retry sends a ready task back through its review loop too. A
+  task whose goal isn't running asks a person at once (`ready_check_stopped`). While GitHub Actions is down, the
+  task waits for Actions. A failed check keeps its own decisions: a send-back for a fix, Merge first once the drives
+  are used, and Merge for a task a person merges.
 
 ### Failures on the base
 
@@ -2664,13 +2681,16 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
 - **A change's code-host checks:** one function says which of a change's failed checks the change caused
   (`run_service/base_failures.py`). Every reader of a change's checks uses it: the wait before a review
   (`wait_checks`), the wait after a merge (`_not_this_merges`), a merge GitHub refused (`_refused_checks`), the Task
-  Manager's read of a parked pull request, and the goal sweep's record of one (`planner/sweep.py`). Each records
+  Manager's read of a parked pull request, and the goal sweep's record of one (`planner/sweep.py`). The last three
+  read `state_of`, which also says `stopped` when every failure is the base's and a check stopped beside them. Each records
   the base's failures beside the change's, as `inherited` on `pull_request_checks` and `merge_checks`. The
   console's Checks tab still shows each check as the code host reports it.
 - **A check that stopped:** only a failed check counts against a change, in `base_failures` and in the base's health
   before a merge. A stop is no failure of the base's code. Base repair asks `of_check` about it, as the wait before a
-  review does (the table in Review loop). A stop GitHub says a newer run replaced is nobody's: a deploy that a later
-  merge replaced starts nothing and asks nobody (`base_repair.unpassed`).
+  review does (the table in Review loop). A stop GitHub says a newer run replaced is left to that run when it is on
+  the same commit, and counts as canceled when it isn't, so base repair starts it again once (`failures.unpassed`).
+  A merge commit's check that a newer commit of the base holds is nobody's: a deploy that a later merge replaced
+  starts nothing and asks nobody (`failures.newer_holds`).
 - **The code host's word:** before the sandbox runs a base commit's standing checks, Muxxy reads that commit's
   code-host checks. When at least one ran, none is still running and none failed, it keeps the standing checks as
   passing and the sandbox runs nothing (`base_checks.host_passed`). Muxxy takes the host's word only for a passing

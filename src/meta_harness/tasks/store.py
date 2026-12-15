@@ -43,8 +43,10 @@ TRANSITIONS: dict[str, set[str]] = {
 }
 # Statuses a task does not leave by itself, and a cancel has nothing to stop in.
 TERMINAL = set(shown.OVER)
-# The statuses an operator may retry a task from, and may ask for its pull request's merge from.
-RETRYABLE = ("review_unresolved", "failed", "canceled")
+# The statuses an operator may retry a task from, and may ask for its pull request's merge from. A ready task's retry
+# sends it back through its review loop, as the Task Manager's Retry button for it says (supervisor/moves.py): its
+# wait starts again a check that stopped, and the review that passed stands at the same commit.
+RETRYABLE = ("ready", "review_unresolved", "failed", "canceled")
 MERGEABLE = ("ready", "review_unresolved")
 # A task with a pull request not worth finishing may be started over: its pull request is closed, and it runs
 # fresh from the current base.
@@ -686,7 +688,7 @@ def requeue(
 
     action restart: from ready, review_unresolved, failed or canceled, with a pull request; the workflow closes
     the pull request, deletes its branch and starts a new first run from the current base.
-    action retry: from review_unresolved, failed or canceled. A task with a pull request resumes at its review
+    action retry: from ready, review_unresolved, failed or canceled. A task with a pull request resumes at its review
     loop. One without goes on from the work its last run kept when its failure was not the work's, and starts
     with a new first run otherwise (retried_from). action merge: from ready or review_unresolved, with a pull
     request; the workflow merges it and waits for the merge commit's checks. max_usd, when given, is the task's

@@ -11,6 +11,7 @@ import pytest
 from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
 from meta_harness import db, migrations
 from meta_harness.planner import store as goal_store
+from meta_harness.check_endings import STOPPED, TIME_LIMIT
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun, PullRequest
 from meta_harness.supervisor import standing
 from meta_harness.supervisor.loop import GRACE, Supervisor, spent_so_far
@@ -429,6 +430,57 @@ async def test_a_pull_request_the_code_host_would_take_is_merged_once_per_commit
     refused = _standing(task["id"])
     assert (refused["owner"], refused["situation"]) == ("planner", "set_aside")
     assert "refused the merge when the Task Manager asked" in refused["reason"]
+
+
+async def test_a_ready_tasks_check_that_stopped_sends_it_back_to_review_whoever_merges_it(world):
+    """A stop is no failure of the change: the review loop's wait starts the check again, and the standing names the
+    check and why it stopped."""
+    supervisor, tasks, _, _, host = world
+    url = f"https://github.com/{REPO}/pull"
+    auto = tasks.add("ready", pr_url=f"{url}/61", goal_id=_auto_merge_goal())
+    mine = tasks.add("ready", pr_url=f"{url}/62", goal_id=_goal("active"))
+    stopped = CheckRun("web", "completed", STOPPED, "", stop=TIME_LIMIT, reason="exceeded 10m0s")
+    host.pulls = {61: "open", 62: "open"}
+    host.raw = {n: {"mergeable": True, "mergeable_state": "unstable"} for n in (61, 62)}
+    host.checks = {n: [CheckRun("ci", "completed", PASSED, ""), stopped] for n in (61, 62)}
+
+    await supervisor.pass_once()
+
+    assert {(t, a) for t, a, _, _ in tasks.driven} == {(auto["id"], "review"), (mine["id"], "review")}
+    for task in (auto, mine):
+        sent = _standing(task["id"])
+        assert (sent["owner"], sent["situation"]) == ("supervisor", "merge_check_stopped")
+        assert "web stopped on pull request" in sent["reason"] and "fail" not in sent["reason"]
+        assert sent["said"]["kind"] == "merge_check_stopped"
+        assert "stopped on pull request" in sent["said"]["text"] and "exceeded 10m0s" in sent["said"]["text"]
+
+
+async def test_a_task_whose_checks_come_to_a_state_muxxy_does_not_know_leaves_the_other_tasks_turns_alone(
+    world, monkeypatch
+):
+    """pulls.UnknownChecks is a Fault: the pass records it against that task and goes on with the rest."""
+    from meta_harness.run_service import base_failures
+
+    supervisor, tasks, _, _, host = world
+    goal_id, url = _auto_merge_goal(), f"https://github.com/{REPO}/pull"
+    broken = tasks.add("ready", pr_url=f"{url}/63", goal_id=goal_id)
+    fine = tasks.add("ready", pr_url=f"{url}/64", goal_id=goal_id)
+    host.pulls = {63: "open", 64: "open"}
+    host.raw = {n: {"mergeable": True, "mergeable_state": "clean"} for n in (63, 64)}
+    host.checks = {n: [CheckRun("ci", "completed", PASSED, "")] for n in (63, 64)}
+    real = base_failures.state_of
+
+    async def state_of(repo, base, head, checks, host=None):
+        if head == "head-63":
+            return "made_up", base_failures.Whose()
+        return await real(repo, base, head, checks, host=host)
+
+    monkeypatch.setattr(base_failures, "state_of", state_of)
+
+    result = await supervisor.pass_once()
+
+    assert [error.split(":")[0] for error in result.errors] == [broken["id"]]
+    assert [(t, a) for t, a, _, _ in tasks.driven] == [(fine["id"], "merge")]
 
 
 async def test_a_merge_left_waiting_for_the_base_by_an_earlier_version_is_seen_through_at_once(world):

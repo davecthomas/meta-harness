@@ -121,7 +121,6 @@ def starts(run: code_hosts.CheckRun, found: dict[int, int]) -> int:
 def of_run(
     run: code_hosts.CheckRun,
     *,
-    stop: str | None = None,
     on_base: bool = False,
     actions_down: bool = False,
     newer_commit: bool = False,
@@ -130,13 +129,11 @@ def of_run(
     startable: bool = True,
     usual_seconds: int | None = None,
 ) -> failures.CheckFailure:
-    """failures.of_check's answer for a check that did not pass, as the code host reported it, with what the caller
-    counted of it (the keywords are of_check's). stop: why it stopped, when the caller reads the host's reason another
-    way (the wait for a pull request's checks reads a replaced check on a head that has not moved as canceled once its
-    newer run did not show)."""
+    """failures.of_check's answer for a check that did not pass, as failures.unpassed or the code host gave it, with
+    what the caller counted of it (the keywords are of_check's)."""
     return failures.of_check(
         run.ended,
-        run.stop if stop is None else stop,
+        run.stop,
         on_base=on_base,
         actions_down=actions_down,
         newer_commit=newer_commit,

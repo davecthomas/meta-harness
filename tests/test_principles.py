@@ -316,6 +316,9 @@ def _obvious(facts: Facts) -> str:
             return "conflict"
         if facts.status == "ready" and facts.auto_merge and facts.mergeable == "checks_failed":
             return "flaky_check"
+        if facts.status == "ready" and facts.mergeable == "checks_stopped" and not facts.actions_down:
+            # A check that stopped is started again whoever merges it, through the task's review loop.
+            return "flaky_check"
         if facts.status == "ready" and facts.auto_merge and facts.mergeable == "clean":
             return "" if facts.merge_refused_at_head else "merge"
     failed = facts.status == "failed" and facts.goal in rules.RUNNABLE and not facts.permission
