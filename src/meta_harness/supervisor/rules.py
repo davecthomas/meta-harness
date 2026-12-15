@@ -750,6 +750,15 @@ def _decide(facts: Facts) -> Decision:
 
 
 def _failed(facts: Facts) -> Decision:
+    """A task whose workflow ended failed. What only a person gives, a change its run needs and an outside system that
+    is back decide first. Then a cause its record names that the table knows decides, before any branch that reads only
+    whether the failure was the system's or the work's, as a stopped review loop's does (_parked): a model is sent only
+    a failure that is the work's (failures.stronger_serves). A wait for the repo's time limit for a check is the
+    planner's (_limit_low). A wait for an outside system is the transient branch: the task waits while that system is
+    down (decide, _waits_on) and runs again once it is back. Any other cause that is not the work's gets the one ask at
+    once (_failed_ask): a cause only a person lifts, what only a person gives, a full disk, a conflict to resolve. The
+    work's own causes, and a record whose cause the table lacks, take the branches below as before: a stronger model
+    once, then the planner's split for a task too large for one run, then a person."""
     if facts.goal in ("canceled", "met"):
         ended = "was canceled" if facts.goal == "canceled" else "was completed"
         return Decision(
@@ -780,6 +789,12 @@ def _failed(facts: Facts) -> Decision:
             action="wait",
             kind="failure_unread",
         )
+    if facts.cause == failures.CHECK_LIMIT_LOW:
+        return _limit_low(facts)
+    # Whether a stronger model may serve the cause: only a failure that is the work's. A wait's is decided below.
+    serves = failures.stronger_serves(facts.cause)
+    if not serves and failures.CAUSES[facts.cause].lift != failures.WAIT:
+        return _failed_ask(facts)
     if facts.failure == "transient" and facts.goal in RUNNABLE:
         if facts.failed_long_ago:
             return Decision(
@@ -841,7 +856,8 @@ def _failed(facts: Facts) -> Decision:
             "in its place",
             kind="failed_too_large",
         )
-    if facts.failure == "permanent" and facts.goal in RUNNABLE and facts.stronger_left and not facts.failed_long_ago:
+    stronger = facts.stronger_left and serves
+    if facts.failure == "permanent" and facts.goal in RUNNABLE and stronger and not facts.failed_long_ago:
         return Decision(
             "supervisor",
             "failed_try_stronger",
@@ -850,18 +866,26 @@ def _failed(facts: Facts) -> Decision:
             kind="failed_try_stronger",
         )
     if facts.failure == "permanent":
-        return _ask_after_stop(
-            facts,
-            "failed",
-            "the task failed on its own work, and Muxxy has taken every step it takes by itself",
-            kind="failed",
-        )
+        return _failed_ask(facts)
     return _ask_after_stop(
         facts,
         "failed",
         f"the task failed because of a problem outside it, and its goal is {facts.goal}, so a retry would not start",
         kind="failed_goal_held",
         ask="Resume the goal, then retry the task.",
+    )
+
+
+def _failed_ask(facts: Facts) -> Decision:
+    """The one ask for a failed task once Muxxy has no step of its own left for it, worded and ranked by its cause
+    (_ask_after_stop): the move that lifts the cause comes first (moves.after_stop). At YOLO Muxxy presses that move
+    only while it is one of its own with a try left (moves.holds, _first_move), so it presses none for a person's step,
+    and at Assertive the task is set aside."""
+    return _ask_after_stop(
+        facts,
+        "failed",
+        "the task failed on its own work, and Muxxy has taken every step it takes by itself",
+        kind="failed",
     )
 
 

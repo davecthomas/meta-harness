@@ -328,12 +328,19 @@ def _obvious(facts: Facts) -> str:
     if failed and facts.unmerged:
         # A run that needs a change not merged yet: a new run stops the same way until the default branch moves.
         return "system_retry" if facts.base_moved and facts.drives_left and facts.retry_left else ""
-    if failed and facts.failure == "transient" and facts.drives_left and not facts.failed_long_ago and retries:
-        return "system_retry"
     if failed and facts.after_outside:
         return "system_retry"
-    if failed and facts.failure == "permanent" and facts.stronger_left and not facts.failed_long_ago:
-        return "" if facts.after_outside else "stronger"
+    # A failed task's cause the table knows decides first (rules._failed). One that is not the work's, and no wait's,
+    # is asked of a person, and a wait for the repo's time limit is the planner's: no obvious step is Muxxy's. A
+    # stronger model is sent only a failure that is the work's.
+    serves = failures.stronger_serves(facts.cause)
+    if facts.cause == failures.CHECK_LIMIT_LOW or not (serves or failures.CAUSES[facts.cause].lift == failures.WAIT):
+        failed = False
+    if failed and facts.failure == "transient" and facts.drives_left and not facts.failed_long_ago and retries:
+        return "system_retry"
+    stronger = facts.stronger_left and serves
+    if failed and facts.failure == "permanent" and stronger and not facts.failed_long_ago:
+        return "stronger"
     return ""
 
 
