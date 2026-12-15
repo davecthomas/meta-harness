@@ -60,6 +60,7 @@ from meta_harness.run_service import (
     disk_watch,
     earlier_rounds,
     owner_route,
+    own_checks,
     base_failures,
     base_repair,
     checks_again,
@@ -121,7 +122,10 @@ from meta_harness.run_service.shared import (
     ref_for,
 )
 
-REPO_TEMPLATE = "repo-task-v6"
+REPO_TEMPLATE = "repo-task-v7"
+# The coding prompt of the release before. A workflow that started under it keeps it in prepare's result, in its
+# history, so a later first run of that workflow is still a coding run (workflows.adds_guidance).
+REPO_TEMPLATES = ("repo-task-v6", REPO_TEMPLATE)
 # A goal's planning task: the planner wrote what it asks; this wraps it with where the run is and what it may do.
 PLAN_TEMPLATE = "plan-v1"
 # A plan's adversarial review (planner/plan_review.py): a planning task whose pinned profile cannot draft issues.
@@ -185,7 +189,8 @@ async def _refused_files(task_id: str) -> list[str]:
 
 
 async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
-    """The repo-task prompt: the ticket's or the caller's task, the repo, and the acceptance checks."""
+    """The repo-task prompt: the ticket's or the caller's task, the repo, the acceptance checks, and the repo's own
+    checks, which the run leaves the whole suite to (own_checks.py)."""
     try:
         # A Task API task brings its own title and text, so no ticket is read.
         ticket = await code_hosts.of().read_ticket(request.ticket) if request.ticket and not request.title else None
@@ -227,13 +232,13 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
             title=title[:200],
             description=description,
         )
-    listed = "\n".join(f"- {check}" for check in checks) or prompts.render("checks-none").text
+    own = await own_checks.names(repo)
     prompt = prompts.render(
         REPO_TEMPLATE,
         repo=repo,
         title=title,
         description=description,
-        checks=listed,
+        **own_checks.values(own_checks.TASK, repo, own, checks),
         paths=issue_text.paths_rule(description, "task"),
         last_try=await asyncio.to_thread(
             earlier_rounds.read_last_try, events.client(), request.task_id, await _refused_files(request.task_id)
@@ -241,10 +246,11 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
         writing_rules=_closing(),
     )
     activity.logger.info(
-        "prepare: a repo task in %s%s, %d acceptance checks",
+        "prepare: a repo task in %s%s, %d acceptance checks, %d checks of the repo's own",
         repo,
         f" from ticket {ticket.ref}" if ticket else "",
         len(checks),
+        len(own),
     )
     return PreparedRun(
         template=REPO_TEMPLATE,
@@ -2399,16 +2405,18 @@ def _closing() -> str:
 @activity.defn
 async def loop_prompt(request: LoopPromptRequest) -> str:
     """A review, fix or already-done check's prompt (config/prompts, loop_template). A fix run is told what
-    the pull request's earlier rounds asked for and what their fix runs changed (earlier_rounds.py). It closes with the
+    the pull request's earlier rounds asked for and what their fix runs changed (earlier_rounds.py), and the repo's
+    own checks, to which it leaves the rest (own_checks.py). It closes with the
     charter (charter.py), so the reviewer and the fix are held to the same bar, then the writing rules. A review's shows the pull
     request's description as it stands, since the reviewer judges what it explains (why a file outside the
     task's paths changed) and has no other way to read it."""
-    checks = "\n".join(f"- {c}" for c in request.checks) or prompts.render("checks-none").text
-    values = {
+    values: dict[str, prompts.Piece] = {
         "repo": request.repo,
         "title": request.title,
         "description": request.description,
-        "checks": checks,
+        # A review and an already-done check are told the acceptance checks as before: a review reads what the
+        # code host's checks ran from their results (_checks_rule).
+        "checks": own_checks.listed(request.checks, ()),
         "base": request.base,
         "writing_rules": _closing(),
     }
@@ -2426,12 +2434,14 @@ async def loop_prompt(request: LoopPromptRequest) -> str:
         answer = request.answer.replace("--- end of the run's answer ---", "")[:ANSWER_CHARS].strip()
         values["answer"] = answer or prompts.render("already-done-said-nothing").text
     else:
+        on_base, own = await asyncio.gather(_failing_on_base(request), own_checks.names(request.repo))
         values |= {
             "branch": request.branch,
             "round_no": str(request.round_no),
-            "requested": _requested(request, await _failing_on_base(request)),
+            "requested": _requested(request, on_base),
             "paths": issue_text.paths_rule(request.description, request.kind),
             "earlier": await asyncio.to_thread(earlier_rounds.read, events.client(), request.task_id, request.round_no),
+            **own_checks.values(own_checks.FIX, request.repo, own, request.checks),
         }
     return prompts.render(name, **values).text
 

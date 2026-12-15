@@ -27,6 +27,17 @@ def no_queued_workflows(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_own_checks(monkeypatch):
+    """A repo runs no checks of its own, unless a test says it does: a coding or fix run's prompt reads them from
+    the code host (run_service/own_checks.py), and no test calls GitHub."""
+
+    async def none(repo: str, found: list | None = None) -> list[str]:
+        return []
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_names", staticmethod(none))
+
+
+@pytest.fixture(autouse=True)
 def named_work():
     """The work these tests call a feature for is named, as a service's own request names it: a model call for work that names nobody is refused (meta_harness/ai.py)."""
     from meta_harness import work

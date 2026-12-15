@@ -1598,6 +1598,17 @@ class GitHub:
         ran += await self.ran_before_merging(repo, rest, passed=True)
         return {check["name"]: check["seconds"] for check in ran if check["seconds"] is not None}
 
+    async def check_names(self, repo: str, found: list[dict[str, Any]] | None = None) -> list[str]:
+        """The names of a repo's own checks: every check on the default branch's newest commit, running, ended or
+        skipped, once each, in order of name. A check the default branch skipped because its pull request passed it
+        is still one of them (deploy/main_checks.py). Repo health shows these names, and a run's and a plan's
+        prompts name them (run_service/own_checks.py), so both read this one function. A local repo has
+        none. found: that commit's check_details, when the caller read them already. Read only."""
+        if is_local(repo):
+            return []
+        found = await self.check_details(repo, "HEAD") if found is None else found
+        return sorted({check["name"] for check in found}, key=str.lower)
+
     async def required_checks(self, repo: str, branch: str) -> list[str]:
         """The checks a branch requires before a pull request into it merges: its branch protection's required
         status checks, and those of the repo's rulesets that apply to it. Reading either needs only the repo's

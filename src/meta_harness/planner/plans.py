@@ -49,7 +49,7 @@ MANUAL_ONLY = "This task asks for a step only a person can do. Leave it out of t
 KEEP, SPLIT, LEAVE_OUT = "keep", "split", "leave_out"
 DECISIONS = (KEEP, SPLIT, LEAVE_OUT)
 # The kinds of reason code acts on, each with the opening the planning prompt tells the model to start it with
-# (config/prompts/plan-goal.txt): a step only a person can take (person_steps.py), work the repository already
+# (config/prompts/plan-goal-v2.txt): a step only a person can take (person_steps.py), work the repository already
 # has, the same work as another of the goal's issues, and work whose code is in a repo the goal does not have
 # (issue_repo.py). An item keeps its kind in a field of its own and the rest of the reason as its words, so the
 # writing pass can reword them and nothing that reads the kind breaks.

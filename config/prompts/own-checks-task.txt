@@ -1,0 +1,1 @@
+Run each acceptance check that is narrower than the whole test suite. Do not run the whole suite, even when an acceptance check names it. The whole suite is the repository's own checks' to run on the pull request. A failure there comes back to a fix run with its log.

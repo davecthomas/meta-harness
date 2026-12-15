@@ -1,0 +1,1 @@
+These are the checks on the newest commit of $repo's default branch: $checks. The repository's checks run again on every push to a pull request. The whole test suite is theirs to run.

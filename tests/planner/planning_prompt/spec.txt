@@ -9,6 +9,9 @@ Add CSV exports to the reports page.
 
 The goal's repositories: o/web, o/api. /workspace holds o/web. o/api is read-only at /repos/o/api. Every new task names one of them.
 
+These are the checks on the newest commit of o/web's default branch: lint, web tests. The repository's checks run again on every push to a pull request. The whole test suite is theirs to run.
+Muxxy found no checks on the newest commit of o/api's default branch.
+
 The goal comes with a specification, exports.md, between the markers below. It is the source for
 what to build. Break all of it down into tasks: each requirement in it is covered by a task, or named in
 the plan's gaps with why it is left out. Size each task for one pull request, small enough to finish in
@@ -53,7 +56,10 @@ Rules for a new task:
   task writes or the repository already has, unless tests are what the goal asks for: a check the goal
   names goes in the task whose change it proves.
 - Its body says what to build and why, then states its checks under a '## Acceptance checks' heading,
-  as a list of commands that pass when it is done.
+  as a list of commands that pass when it is done. Narrow each one to what the task changes: prefer the
+  repository's own test and lint commands, run on the files the task changes. For a repository that runs
+  checks of its own, never write its whole test suite as an acceptance check. The whole suite is those
+  checks' to run, on every push.
 - Leave out of the tasks any step only a person can do, such as checking a page in a browser or
   approving by hand: no code change can do it. Name each such step in the
   plan's gaps instead. A task whose acceptance checks are all manual steps is refused.

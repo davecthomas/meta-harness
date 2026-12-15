@@ -15,9 +15,11 @@ is. Its Classes section lists the main classes.
   of each checkout has a database of its own (`tests/conftest.py`), so a
   test may empty or read a whole table.
 - While you work, run the tests of what you changed, such as
-  `uv run pytest -q tests/planner/test_plans.py`. Run the whole suite once,
-  at the end, with `-n auto`. In a task's sandbox the whole suite takes
-  minutes, and each minute is paid for.
+  `uv run pytest -q tests/planner/test_plans.py`. A Muxxy task's run stops
+  there, since this repo's own checks run the whole suite on its pull
+  request. In a task's sandbox the whole suite takes minutes, and each minute
+  is paid for. Anyone else runs the whole suite once, at the end, with
+  `-n auto`.
 - A test run that stops with "The test database cannot be reached" has lost
   its database. Do not run tests again in that run: say so in your answer.
 - Lint and format: `uv run ruff check .` and `uv run ruff format --check src tests`.
