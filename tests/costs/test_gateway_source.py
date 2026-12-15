@@ -22,7 +22,7 @@ DAY = date(2026, 12, 15)
 def _record(request_id: str, workflow: str | None, **fields) -> dict:
     """A request's record as the gateway writes it to its cost file."""
     return {
-        "timestamp": 1765763373.35,
+        "timestamp": 1797299373.35,
         "event": "ai_api_request_cost",
         "request_id": request_id,
         "status": "ok",
@@ -128,3 +128,18 @@ def test_a_harvest_counts_each_unrecorded_call_once_by_its_user_and_repo(conn, t
 def test_no_cost_file_is_nothing_to_harvest(conn, tmp_path):
     assert gateway_source.harvest(conn, str(tmp_path / "none.jsonl"), PEOPLE) == 0
     assert gateway_source.harvest(conn, "", PEOPLE) == 0
+
+
+def test_a_line_that_is_not_json_is_skipped_and_a_record_with_no_start_or_cost_still_reads(conn, tmp_path, caplog):
+    log = tmp_path / "cost-events.jsonl"
+    no_start = {k: v for k, v in _record("ended", "talk").items() if k != "started_at_utc"}
+    log.write_text(
+        "not json\n" + json.dumps(no_start) + "\n" + json.dumps(_record("free", "talk", total_usd="?")) + "\n"
+    )
+
+    assert gateway_source.harvest(conn, str(log), PEOPLE) == 2
+    assert "not JSON" in caplog.text
+    # With no start, the time it was written; a cost that is no number is nothing, and adds no row.
+    assert store.total(conn, DAY, DAY, {}) == Decimal("0.25")
+    cost = gateway_source.cost_of({"timestamp": 1797299373.35, "total_usd": "?"}, PEOPLE)
+    assert (cost.day, cost.usd) == (DAY, Decimal(0))
