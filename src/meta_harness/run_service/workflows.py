@@ -2145,10 +2145,15 @@ class RunTask:
                 )
             if checks.state in ("passed", "none"):
                 found = "passed" if checks.state == "passed" else "none ran"
-                if checks.inherited:
-                    # Said, so a merge whose deploy the base had already broken is not read as live.
-                    found = f"passed, except {', '.join(checks.inherited)}, which this merge did not break"
-                state = "inherited" if checks.inherited else checks.state
+                # The base's own failures, and the checks that stopped where no failure was the work's, which the
+                # base's repair has (activities._merge_answer). Data only: the wait answers passed for them, as it
+                # did for the base's failures, and the same steps run for a passed answer as before, so a recorded
+                # history replays as it ran and this needs no patch.
+                left = [*checks.inherited, *(check.name for check in checks.stopped)]
+                if left:
+                    # Said, so a merge whose deploy the base had already broken or that stopped is not read as live.
+                    found = f"passed, except {', '.join(left)}, which this merge did not break"
+                state = "inherited" if checks.inherited else "stopped" if checks.stopped else checks.state
                 self._because("merged", found=state)
                 return "merged", f"{reason}; the merge commit's checks: {found}"
             if checks.state == "pending":
@@ -2164,11 +2169,14 @@ class RunTask:
                     "merge_checks_failed",
                     f"{reason}; {names} failed on the merge commit, and its fix changed nothing",
                 )
-            if told and not any(f.summary.strip() for f in checks.failed):
+            if told and not any(f.summary.strip() or f.stop for f in checks.failed):
                 # A fix run changes code, and a check that says nothing gives it nothing to change. A check that
                 # fails with no output is its runner's failure more often than the code's, so the Task Manager
                 # reads this as GitHub Actions' (outside.classify): it waits while Actions is down, and retries.
-                # Reading the check's run is never what a person is asked to do.
+                # Reading the check's run is never what a person is asked to do. A check that stopped never comes
+                # here: one that is not the work's is left out of failed, and one that is (its time limit, at twice
+                # its usual time or more) carries its limit, usual time and step (stop), which a fix run acts on.
+                # The wait set stop on no merge commit's check before, so a recorded history replays as it ran.
                 self._because("merge_checks_no_output", checks=failed)
                 return "merge_checks_failed", (
                     f"{reason}; {names} failed on the merge commit {loop.merge_sha[:12]} with no output a fix run "

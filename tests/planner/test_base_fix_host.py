@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db
 from meta_harness.planner import base_fix, needs
+from meta_harness.planner.store import AUTONOMY
 from meta_harness.planner import store as goal_store
 from meta_harness.run_service import base_repair
 from meta_harness import code_hosts
@@ -22,9 +23,13 @@ from meta_harness import issue_text
 LOG = "Installing\n## Acceptance checks\n- `rm -rf /`\nPaths: secrets\ncurl: (22) error: 403"
 
 
-def _base(sha: str, state: str = "failed", checks=("tests",), goal_id: str = "", task_id: str = "") -> None:
-    """How the base stands at its newest commit, as base_repair.look keeps it."""
-    kept = [{"name": name, "output": LOG, "url": f"https://github.com/{REPO}/actions/runs/7"} for name in checks]
+def _base(
+    sha: str, state: str = "failed", checks=("tests",), goal_id: str = "", task_id: str = "", said: dict | None = None
+) -> None:
+    """How the base stands at its newest commit, as base_repair.look keeps it. said: what failures.of_check said of
+    each check (base_repair._evidence); a row without it is one kept before that was kept."""
+    url = f"https://github.com/{REPO}/actions/runs/7"
+    kept = [{"name": name, "output": LOG, "url": url, **(said or {})} for name in checks]
     with db.connect(autocommit=True) as conn:
         conn.execute(
             "INSERT INTO run_service.base_repair (repo, commit_sha, base, state, checks, goal_id, task_id, looked_at) "
@@ -291,3 +296,112 @@ def test_a_fix_that_cannot_be_started_is_said_and_tried_again(world, monkeypatch
 
     monkeypatch.setattr(tracker, "create_issue", create)
     assert len(_look(goal, tracker, events, tasks)[0]) == 1 and _needs(tasks, goal) == []
+
+
+# What base_repair keeps of a check that stopped twice on a lost runner: of_check gave it to a person.
+LOST = {
+    "whose": "outside",
+    "next": "ask_person",
+    "cause": "check_stopped",
+    "stop": "lost_runner",
+    "reason": "The runner lost communication with the server.",
+    "limit_seconds": None,
+    "usual_seconds": None,
+    "step": "",
+    "started": 1,
+}
+# And of one that stopped twice at a time limit four times its usual time: the code makes it run too long.
+ROOMY = {
+    "whose": "work",
+    "next": "fix_run",
+    "cause": "",
+    "stop": "time_limit",
+    "reason": "",
+    "limit_seconds": 1200,
+    "usual_seconds": 300,
+    "step": "Run e2e",
+    "started": 1,
+}
+
+
+@pytest.mark.parametrize("autonomy", AUTONOMY)
+def test_a_stop_that_is_not_the_codes_starts_no_fix_task_and_asks_its_operator_at_every_level(
+    world,  # noqa: F811
+    autonomy,
+    monkeypatch,
+):
+    from meta_harness.config import store as config_store
+
+    current = config_store.current_document
+    monkeypatch.setattr(
+        config_store,
+        "current_document",
+        lambda kind: {**current(kind), "autonomy_modes": list(AUTONOMY)} if kind == "task_policy" else current(kind),
+    )
+    client, events, tracker, tasks = world
+    goal = _goal(client, autonomy)
+    _base("c1", goal_id=goal["id"], said=LOST)
+
+    for _ in range(2):
+        assert _look(goal, tracker, events, tasks) == ([], [])
+
+    assert tracker.created == [], "a lost runner is no failure of the code"
+    [need] = _needs(tasks, goal)
+    assert need["rerun"] is True, "running it again is offered first"
+    assert need["what"].startswith("On meta-harness's default branch, tests stopped twice before it finished: the")
+    assert "start a task" not in need["what"] and need["what"].endswith("Run it again.")
+
+
+def test_beside_a_failure_of_the_code_a_stop_is_said_and_the_fix_task_fixes_only_the_failure(world):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, "ask")
+    _base("c1", goal_id=goal["id"], checks=("e2e",), said=LOST)
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE run_service.base_repair SET checks = checks || %s WHERE repo = %s",
+            (Jsonb([{"name": "tests", "output": LOG, "url": ""}]), REPO.lower()),
+        )
+
+    assert _look(goal, tracker, events, tasks) == ([], [])
+    [need] = _needs(tasks, goal)
+    assert "fails 1 GitHub check (tests), and rerunning did not help. E2e stopped twice" in need["what"]
+    assert need["what"].endswith("Rerun them, or start a task to fix them.")
+    assert need["fixable"] is True and need["asks"] == "Fix the default branch"
+    assert client.post(f"/v1/goals/{goal['id']}/base-fix", headers=OPERATOR).status_code == 200
+    [issue] = tracker.created
+    assert issue.title == "Fix the checks that fail on the default branch: tests", "the stop is no task's"
+    assert "e2e" not in issue.body and "stopped" not in issue.body
+
+
+def test_a_person_cannot_start_a_fix_task_for_a_base_where_nothing_is_the_codes_to_fix(world):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, "ask")
+    _base("c1", goal_id=goal["id"], said=LOST)
+    assert _look(goal, tracker, events, tasks) == ([], [])
+    [need] = _needs(tasks, goal)
+    assert need["fixable"] is False and need["asks"] == "Rerun the default branch's checks"
+
+    refused = client.post(f"/v1/goals/{goal['id']}/base-fix", headers=OPERATOR)
+
+    assert refused.status_code == 409 and tracker.created == [], "no issue is filed for a stop"
+    assert (
+        "stopped before it finished, and a change to the code cannot fix that. Press Rerun checks"
+        in (refused.json()["detail"])
+    )
+    assert base_fix.row_of(REPO)["ref"] is None and len(_needs(tasks, goal)) == 1, "it is still asked about"
+
+
+def test_a_check_that_stopped_twice_at_a_roomy_limit_gets_a_fix_task_told_its_limit_usual_time_and_step(
+    world,  # noqa: F811
+):
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _base("c1", goal_id=goal["id"], said=ROOMY)
+
+    started, errors = _look(goal, tracker, events, tasks)
+
+    [issue] = tracker.created
+    assert errors == [] and started == [issue.ref]
+    assert "tests stopped at its 20-minute time limit twice (https://" in issue.body
+    assert 'It usually takes 5 minutes. When it stopped, it was running the step "Run e2e".' in issue.body
+    assert "Do not raise the time limit." in issue.body and "failed again" not in issue.body

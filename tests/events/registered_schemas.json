@@ -797,6 +797,91 @@
     ],
     "type": "object"
   },
+  "merge_checks v2": {
+    "type": "object",
+    "properties": {
+      "merge_sha": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "passed",
+          "failed",
+          "none",
+          "pending"
+        ]
+      },
+      "failed": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "round": {
+        "type": "integer"
+      },
+      "deploy_check": {
+        "type": "string"
+      },
+      "live": {
+        "type": "boolean"
+      },
+      "inherited": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "cause": {
+        "type": "string"
+      },
+      "stopped": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "stop": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "limit_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "usual_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "step": {
+              "type": "string"
+            },
+            "started": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": true
+        }
+      }
+    },
+    "required": [
+      "merge_sha",
+      "state"
+    ],
+    "additionalProperties": true
+  },
   "shipped_version v1": {
     "additionalProperties": true,
     "properties": {

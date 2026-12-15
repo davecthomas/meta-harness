@@ -83,7 +83,6 @@ from meta_harness.code_hosts.base import (
     STALE,
     NOT_STARTED,
     NEEDS_ACTION,
-    CANCELED_STOPS,
 )
 from meta_harness import environment
 from meta_harness import issue_text
@@ -582,15 +581,18 @@ def _status_ending(state: str) -> dict[str, Any]:
     return _facts(PASSED if state == "success" else FAILED)
 
 
-def merge_check_as_judged(check: dict[str, Any], merge_sha: str, later: dict[str, Any] | None) -> dict[str, Any]:
+def merge_check_as_judged(
+    check: dict[str, Any], merge_sha: str, later: dict[str, Any] | None, held: bool
+) -> dict[str, Any]:
     """A merge commit's check that did not pass, as check_details gives it, the way the task's merge wait judges it
-    (run_service.activities._merge_runs): the same check on a newer commit of the base, when there is one; a
-    canceled one whose newer run has not appeared yet, as queued. Either carries `replaced`: the merge commit and
-    how GitHub said the run it stands in for ended, which the console reads. Any other is left as it is."""
+    (run_service.activities._merge_runs): the same check on a newer commit of the base, when there is one; one the
+    newer commit holds (held, which the caller asks of supervisor/failures.py newer_holds, as the wait does) whose
+    newer run has not appeared yet, as queued. Either carries `replaced`: the merge commit and how GitHub said the run
+    it stands in for ended, which the console reads. Any other is left as it is."""
     replaced = {"sha": merge_sha, "conclusion": check.get("conclusion")}
     if later is not None:
         return {**later, "replaced": replaced}
-    if check.get("stop") in CANCELED_STOPS:
+    if held:
         return {**check, "status": "queued", "conclusion": None, **_facts(None), "replaced": replaced}
     return check
 

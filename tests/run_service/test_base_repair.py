@@ -10,7 +10,17 @@ from temporalio.testing import ActivityEnvironment
 from meta_harness import db, migrations
 from meta_harness.run_service import activities, base_repair
 from meta_harness import code_hosts
-from meta_harness.code_hosts import CANCELED, FAILED, PASSED, STOPPED, CheckRun, CodeHostError
+from meta_harness.code_hosts import (
+    CANCELED,
+    FAILED,
+    LOST_RUNNER,
+    PASSED,
+    REPLACED,
+    STOPPED,
+    TIME_LIMIT,
+    CheckRun,
+    CodeHostError,
+)
 from meta_harness.run_service.shared import BaseRepairRequest, MergeChecksRequest
 
 pytestmark = pytest.mark.db
@@ -22,6 +32,9 @@ ENDED: dict[str | None, dict] = {
     "passed": {"ended": PASSED},
     "failed": {"ended": FAILED},
     "canceled": {"ended": STOPPED, "stop": CANCELED},
+    "replaced": {"ended": STOPPED, "stop": REPLACED, "reason": "Canceled by a higher priority waiting request."},
+    "lost": {"ended": STOPPED, "stop": LOST_RUNNER, "reason": "The runner lost communication with the server."},
+    "limit": {"ended": STOPPED, "stop": TIME_LIMIT, "limit_seconds": 1200},
     "skipped": {"ended": PASSED, "skipped": True},
 }
 
@@ -36,7 +49,11 @@ class Host:
         self.reran: list[int] = []
         self.queued = 0
         self.refuses = False
-        for name in ("branch_head", "check_runs", "run_attempt", "rerun_failed_jobs", "failed_job_log"):
+        # How long each check usually takes, and the step a check its time limit stopped was in.
+        self.usual: dict[str, int] = {}
+        self.step = ""
+        names = ("branch_head", "check_runs", "run_attempt", "rerun_failed_jobs", "failed_job_log", "usual_seconds")
+        for name in (*names, "stopped_step"):
             monkeypatch.setattr(code_hosts.GitHub, name, staticmethod(getattr(self, name)))
         monkeypatch.setattr(code_hosts.GitHub, "pending_suites", staticmethod(self.pending_suites))
         monkeypatch.setattr(base_repair, "most_reruns", lambda: 1)
@@ -62,6 +79,12 @@ class Host:
 
     async def failed_job_log(self, repo, run_id, check):
         return "curl: (22) The requested URL returned error: 403"
+
+    async def usual_seconds(self, repo, found=None):
+        return dict(self.usual)
+
+    async def stopped_step(self, repo, run_id, check):
+        return self.step
 
     def checks(self, *endings, sha=None, run=7):
         """Sets the head's checks: how each ended (a word of ENDED), or None for one that still runs."""
@@ -147,10 +170,94 @@ async def test_a_failure_waits_for_the_rest_of_its_run_and_a_new_commit_for_its_
     assert base_repair.current(repo)["commit_sha"] == "c2"
 
 
-async def test_a_canceled_check_and_a_local_repo_are_healthy(host, repo):
-    host.checks("passed", "canceled", "skipped")
-    assert (await base_repair.look(repo, "main")).state == "healthy"
+async def test_a_deploy_a_later_run_replaced_and_a_local_repo_are_healthy(host, repo):
+    """A deploy that a later merge replaced is nobody's (failures.of_check): nothing starts, and nobody is asked."""
+    host.checks("passed", "replaced", "skipped")
+    assert (await base_repair.look(repo, "main")).state == "healthy" and host.reran == []
+    assert (await base_repair.look(repo, "main")).state == "healthy" and host.reran == []
     assert (await base_repair.look("/tmp/origin.git", "main")).state == "healthy"
+
+
+@pytest.mark.parametrize(
+    ("ending", "stop", "reason"),
+    [("canceled", CANCELED, ""), ("lost", LOST_RUNNER, "The runner lost communication with the server.")],
+)
+async def test_a_check_that_stops_on_the_base_is_started_again_once_then_goes_to_a_person(
+    host, repo, ending, stop, reason
+):
+    host.checks("passed", ending)
+
+    found = await base_repair.look(repo, "main", "g-1")
+    assert found.state == "rerunning" and host.reran == [7], "a stop is started again once"
+    assert [run.name for run in found.started] == ["check-1"] and found.reran == []
+    _rerun_shown(repo)
+
+    assert (await base_repair.look(repo, "main", "g-1")).state == "failed" and host.reran == [7], "and only once"
+    [check] = base_repair.current(repo)["checks"]
+    assert (check["name"], check["whose"], check["next"], check["cause"]) == (
+        "check-1",
+        "outside",
+        "ask_person",
+        "check_stopped",
+    )
+    assert (check["stop"], check["reason"], check["started"]) == (stop, reason, 1)
+    assert base_repair.for_fix_run(check) is False, "no fix task is started for it"
+
+
+async def test_a_check_that_stops_twice_at_a_roomy_limit_is_for_a_fix_task_with_its_limit_usual_time_and_step(
+    host, repo
+):
+    host.usual, host.step = {"check-0": 300}, "Run e2e"
+    host.checks("limit")
+    assert (await base_repair.look(repo, "main", "g-1")).state == "rerunning"
+    _rerun_shown(repo)
+
+    assert (await base_repair.look(repo, "main", "g-1")).state == "failed"
+    [check] = base_repair.current(repo)["checks"]
+    assert (check["whose"], check["next"]) == ("work", "fix_run") and base_repair.for_fix_run(check)
+    assert (check["limit_seconds"], check["usual_seconds"], check["step"], check["started"]) == (
+        1200,
+        300,
+        "Run e2e",
+        1,
+    )
+
+
+async def test_a_check_that_stops_twice_at_a_low_limit_asks_a_person_to_raise_it(host, repo):
+    host.usual = {"check-0": 900}
+    host.checks("limit")
+    await base_repair.look(repo, "main", "g-1")
+    _rerun_shown(repo)
+
+    assert (await base_repair.look(repo, "main", "g-1")).state == "failed"
+    [check] = base_repair.current(repo)["checks"]
+    assert (check["next"], check["cause"]) == ("limit_too_low", "check_limit_low") and not base_repair.for_fix_run(
+        check
+    )
+
+
+def test_a_row_kept_before_what_of_check_said_was_kept_reads_as_a_failure():
+    """Code from before this change wrote only these keys, and its row still means a failure of the code."""
+    assert base_repair.for_fix_run({"name": "tests", "output": "boom", "url": ""}) is True
+
+
+async def test_an_operators_rerun_of_stops_offers_no_fix_task(host, repo):
+    host.checks("lost")
+    await base_repair.look(repo, "main")
+    _rerun_shown(repo)
+    assert (await base_repair.look(repo, "main")).state == "failed"
+
+    host.refuses = True
+    with pytest.raises(base_repair.RepairError, match="Run them again on GitHub") as refused:
+        await base_repair.rerun(repo)
+    assert "fix task" not in str(refused.value)
+
+    host.head = "c2"
+    host.checks("lost", run=None)
+    assert (await base_repair.look(repo, "main")).state == "failed"
+    with pytest.raises(base_repair.RepairError, match="Run them again where they run") as not_actions:
+        await base_repair.rerun(repo)
+    assert "fix task" not in str(not_actions.value)
 
 
 async def test_an_operator_can_rerun_what_stands_however_often_it_ran(host, repo):
@@ -451,3 +558,124 @@ async def test_a_pull_requests_failed_checks_are_not_rerun_during_an_actions_out
     host.runs["c1"] = [CheckRun("console", "completed", FAILED, "", 8)]
     again = await ActivityEnvironment().run(activities.wait_checks, ChecksRequest(repo=repo, head_sha="c1"))
     assert host.reran == [8] and again.state == "failed", "once Actions is back it is rerun, and fails again"
+
+
+async def test_a_check_that_stops_during_an_actions_outage_is_held_and_started_again_after_it(host, repo, monkeypatch):
+    down = {"now": True}
+    _actions(monkeypatch, down)
+    host.checks("passed", "canceled")
+
+    assert (await base_repair.look(repo, "main", "g-1")).state == "running", "the outage's, not the code's"
+    assert host.reran == [] and base_repair.held_by(repo) == "github_actions"
+
+    down["now"] = False
+    again = await base_repair.look(repo, "main", "g-1")
+    assert again.state == "rerunning" and host.reran == [7] and [r.name for r in again.started] == ["check-1"]
+
+
+async def test_a_tasks_look_at_the_base_records_a_start_in_words_true_for_a_stop(host, repo, monkeypatch):
+    host.checks("canceled")
+    started: list[tuple] = []
+
+    async def record(task_id, sha, runs, most, situation, next_step, retries=None):
+        started.append((task_id, sha, [run.name for run in runs], situation, retries))
+
+    monkeypatch.setattr(activities, "_record_start", record)
+    found = await activities.look_at_base(repo, "main", "t-9", "g-1")
+
+    assert found.state == "rerunning" and found.reran == []
+    assert started == [("t-9", "c1", ["check-0"], "base_stopped", None)], "the base's starts are counted by GitHub"
+
+
+async def test_a_merge_commits_check_that_stops_is_started_again_then_left_to_the_base_and_its_event_says_so(
+    host, repo, monkeypatch
+):
+    from dataclasses import asdict
+
+    import jsonschema
+
+    from meta_harness.events import types
+
+    emitted: list[tuple[dict, dict]] = []
+    recorded: list[str] = []
+
+    async def record(task_id, sha, runs, most, situation, next_step, retries=None):
+        recorded.append(situation)
+
+    async def newest(name, base, sha):
+        return host.head
+
+    async def slept(seconds):
+        # The time a start has to show passes while the task waits; the check stops again.
+        _rerun_shown(repo)
+
+    async def nobody(task_id):
+        return None
+
+    monkeypatch.setattr(activities, "_record_start", record)
+    monkeypatch.setattr(activities, "_who_pays", nobody)
+    monkeypatch.setattr(activities, "merge_wait_minutes", lambda: 60)
+    monkeypatch.setattr(activities, "_live", lambda name, result, skipped=(): {"deploy_check": "check-1"})
+    monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **fields: emitted.append((payload, fields)))
+    monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest))
+    monkeypatch.setattr(activities.asyncio, "sleep", slept)
+    host.checks("passed", "lost")
+    request = MergeChecksRequest(repo=repo, merge_sha="c1", base="main", task_id="t-9")
+
+    result = await ActivityEnvironment().run(activities.wait_merge_checks, request)
+
+    assert host.reran == [7] and recorded == ["base_stopped"], "started again once, through the base's repair"
+    assert result.state == "passed" and result.failed == [], "no fix run is spent on a stop that is not the work's"
+    assert result.passed == ["check-0"] and result.cause == "check_stopped"
+    [stopped] = result.stopped
+    assert (stopped.name, stopped.stop, stopped.started) == ("check-1", LOST_RUNNER, True)
+    assert base_repair.current(repo)["state"] == "failed", "the base's repair asks a person about it"
+    [(payload, fields)] = [(p, f) for p, f in emitted if "merge_sha" in p]
+    assert fields["schema_version"] == 2
+    assert payload["stopped"] == [asdict(stopped)] and payload["cause"] == "check_stopped"
+    assert payload["live"] is False, "a deploy that stopped did not make the change live"
+    [v1] = [t.json_schema for t in types.REGISTRY if t.name == "merge_checks" and t.schema_version == 1]
+    [v2] = [t.json_schema for t in types.REGISTRY if t.name == "merge_checks" and t.schema_version == 2]
+    jsonschema.validate(payload, v2)
+    jsonschema.validate({k: v for k, v in payload.items() if k in v1["properties"]}, v1)
+    assert set(payload) <= set(v2["properties"]), "v2 declares every field the writer sends"
+    assert set(asdict(stopped)) == set(v2["properties"]["stopped"]["items"]["properties"])
+
+
+async def test_with_base_repair_off_a_merge_commits_stop_is_listed_and_a_failure_still_goes_to_a_fix_run(
+    host, repo, monkeypatch
+):
+    """merge_wait_minutes 0: nothing looks at the base, so a stop that is not the work's is listed and nobody is
+    asked, and no fix run is sent at it. A failure there is the task's to fix, as before."""
+    looked: list[str] = []
+
+    async def look(name, base, goal_id=""):
+        looked.append(name)
+        return base_repair.Base(base_repair.HEALTHY)
+
+    async def newest(name, base, sha):
+        return host.head
+
+    async def nobody(task_id):
+        return None
+
+    monkeypatch.setattr(base_repair, "look", look)
+    monkeypatch.setattr(activities, "merge_wait_minutes", lambda: 0)
+    monkeypatch.setattr(activities, "_who_pays", nobody)
+    monkeypatch.setattr(activities, "_live", lambda name, result, skipped=(): {})
+    monkeypatch.setattr(activities.events, "emit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest))
+    request = MergeChecksRequest(repo=repo, merge_sha="c1", base="main", task_id="t-9")
+    host.checks("passed", "lost")
+
+    stopped = await ActivityEnvironment().run(activities.wait_merge_checks, request)
+
+    assert stopped.state == "passed" and stopped.failed == [] and [c.name for c in stopped.stopped] == ["check-1"]
+    assert stopped.cause == "check_stopped" and host.reran == []
+
+    host.checks("passed", "failed")
+    failed = await ActivityEnvironment().run(activities.wait_merge_checks, request)
+
+    assert failed.state == "failed" and [c.name for c in failed.failed] == ["check-1"], "a failure goes to a fix run"
+    assert looked == [] and host.reran == [], "nothing looks at the base or runs a check again"
+    assert base_repair.current(repo) is None

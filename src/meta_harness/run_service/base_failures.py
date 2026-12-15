@@ -15,8 +15,9 @@ A check is the base's when it failed on a commit of the base the change stands o
   base in clears it, and a fix run would only repeat the base's fix.
 - for a merge commit, the commit before it.
 
-A check that has not ended on the base says nothing. When the base cannot be read, every failure is the change's,
-as it was before the base was looked at.
+A check that has not ended on the base says nothing, and neither does one that stopped there: a stop is no failure
+of the base's code, so it cannot be the cause of the change's failure (base_repair.py has it). When the base cannot be
+read, every failure is the change's, as it was before the base was looked at.
 """
 
 import logging
@@ -24,15 +25,15 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 
 from meta_harness import code_hosts
-from meta_harness.run_service.base_repair import healthy
+from meta_harness.run_service import base_repair
 
 log = logging.getLogger("meta_harness.run_service")
 
 
 def failing(runs: Iterable[code_hosts.CheckRun]) -> set[str]:
-    """The checks that ended without passing. A canceled one is no failure: a deploy that a later merge replaced
-    ends canceled (base_repair.healthy)."""
-    return {r.name for r in runs if r.status == "completed" and not healthy(r)}
+    """The checks that failed: one of their own steps failed. A check that stopped (canceled, at its time limit, a
+    lost runner) did not finish, so it says nothing about a change's failure."""
+    return {r.name for r in runs if r.status == "completed" and r.ended == code_hosts.FAILED}
 
 
 async def shared(
@@ -86,7 +87,10 @@ async def of_head(
             extra={"problem": "outside"},
         )
         return Whose(caused=names)
-    passed = {r.name for r in newest_runs if r.status == "completed" and healthy(r)}
+    # Passed there, or replaced there by a newer run, which is nobody's (base_repair.unpassed). One that failed or
+    # stopped there, or still runs, has not passed yet: base repair runs it again first.
+    left = {r.name for r in base_repair.unpassed(newest_runs)}
+    passed = {r.name for r in newest_runs if r.status == "completed" and r.name not in left}
     return Whose(
         caused=[name for name in names if name not in inherited],
         inherited=sorted(inherited),

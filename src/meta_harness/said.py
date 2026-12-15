@@ -996,6 +996,8 @@ _FOUND = {
     "passed": "passed",
     "none": "had nothing to run",
     "inherited": "passed, apart from checks that were already failing on the default branch",
+    # A merge commit's checks that stopped, where no failure was the work's: the default branch's repair has them.
+    "stopped": "passed, apart from checks that stopped before they finished",
 }
 
 
@@ -1041,16 +1043,29 @@ def _seconds(facts: dict[str, Any], key: str) -> int:
         return 0
 
 
-# The words a sentence about a pull request's check that stopped names, from the data the run recorded
-# (run_service/workflows.py _stop_facts): how it stopped and the host's words, its limit and usual time in seconds,
-# the step that was running, and whether Muxxy had started it again at that commit.
+def times(started: str) -> str:
+    """How often a check stopped, after the word "stopped", from how often Muxxy had started it again at its commit, as
+    a sentence's facts carry it: text, since _filled makes each fact a string. A pull request's record keeps whether
+    it was started (run_service/workflows.py _stop_facts), so True reads "True" and means once. The default branch's
+    repair row keeps a count (base_repair._evidence), since an operator's rerun can start a check there more than
+    once, so it reads as digits. "" when it stopped once."""
+    count = 1 if started == "True" else int(started) if started.isdigit() else 0
+    if count <= 0:
+        return ""
+    return "twice" if count == 1 else f"{count + 1} times"
+
+
+# The words a sentence about a check that stopped names, from the data its record keeps (run_service/workflows.py
+# _stop_facts for a pull request's, planner/actions.py base_said for the default branch's): how it stopped and the
+# host's words, its limit and usual time in seconds, the step that was running, and how often Muxxy had started it
+# again at that commit (`times`).
 CHECK_WORDS: dict[str, Callable[[dict[str, Any]], str]] = {
     "why": lambda f: stop_said(str(f.get("check_stop") or ""), str(f.get("reason") or "")) or "GitHub did not say why",
     "limit": lambda f: duration(_seconds(f, "limit_seconds"), before_noun=True) if _seconds(f, "limit_seconds") else "",
     "usual": lambda f: (
         duration(_seconds(f, "usual_seconds")) if _seconds(f, "usual_seconds") else "more than half that long"
     ),
-    "times": lambda f: "twice" if f.get("started") else "",
+    "times": lambda f: times(str(f.get("started") or "")),
     "in_step": lambda f: f', in the step "{f["step"]}"' if f.get("step") else "",
 }
 
