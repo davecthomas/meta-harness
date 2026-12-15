@@ -690,3 +690,17 @@ def test_a_run_of_checks_again_is_worded_by_one_kind_with_its_checks_named_and_n
     for kind in ("checks_started", "checks_rerun", "checks_once_more", "checks_restarted", "base_checks_rerun"):
         words = said.remedy_words(kind, said.named(["tests"]))
         assert all(part and not part.endswith(".") and not said.leaks(part) for part in words), (kind, words)
+
+
+def test_a_person_hold_names_the_step_from_its_reason_at_every_voice() -> None:
+    reason = "Needs a person: Register the DevFlow repository with this goal. Where: github_app"
+    served = said.held_served(reason, "person")
+    assert served["text"] == "Only a person can do this: register the DevFlow repository with this goal."
+    assert all("register the DevFlow repository" in text for text in served["wordings"].values())
+    assert served["raw"] == reason
+
+
+def test_a_person_hold_with_no_step_keeps_the_fixed_sentence() -> None:
+    served = said.held_served("Needs a person:", "person")
+    assert served["text"] == said.held_text("person")
+    assert said.HELD["person"].next in served["text"]
