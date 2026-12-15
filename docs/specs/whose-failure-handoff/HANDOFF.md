@@ -27,12 +27,13 @@ Each part is safe to deploy alone: a merge to main deploys itself.
 | 7 | A time limit that is too low is the repo's | PR #1691 | Merged, deployed |
 | 8 | Every ending has a cause | PR #1692 | Merged, deployed |
 | 9 | A stopped review is decided and worded from its cause | PR #1693 | Merged, deployed |
-| 10 | A fix round that changes nothing starts the checks again | PR #1694 | Merged as `74b26818` at 7:04 AM; deploy started then |
-| 11 | `fix_again`'s fix runs use the stronger model it promises, and are told what earlier fix runs found | none | Not started. Brief: `pr7b-brief.md` |
-| 12 | The task's path and the console say what happened to a check | none | Not started. Brief: `pr9a-brief.md` |
-| 13 | Every page tells a stopped check from a failed one | branch `VL-16183-pages-say-stopped` | Started, not finished: work-in-progress commit `6f91cb19`, pushed, not reviewed, no tests run. See `part13-wip.md`. Brief: `pr9b-brief.md` |
+| 10 | A fix round that changes nothing starts the checks again | PR #1694 | Merged, deployed |
+| 11 | `fix_again`'s fix runs use the stronger model it promises, and are told what earlier fix runs found | PR #1696 | Merged, deployed |
+| 12 | The task's path and the console say what happened to a check | PR #1697 | Merged, deployed |
+| 13 | Every page tells a stopped check from a failed one | PR #1699 | Merged, deployed. It took the sound parts of the draft on branch `VL-16183-pages-say-stopped` |
+| 14 | A failed task is decided from its cause, and a cause a person or a wait lifts never gets a stronger model | PR #1698 | Merged, deployed |
 
-Then close PR #1677 without merging and move VL-16183 to Done.
+Every part is built. The spec's "Status of the build" section says which pull request built each part of "What we want", where each of its tests is, and what is left for later. The design doc notes of parts 11 to 14 are applied in PR #1700. PR #1695 cut the wait for this repo's checks to about 6 minutes, which settles the CI section below.
 
 Part 11 needs part 10's code. Parts 12 and 13 both change the console and `said.py`, so build them one at a time too.
 
