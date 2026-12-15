@@ -377,7 +377,7 @@ export function IssuesPicker(props: {
               <Table.Tr key={row.ref} opacity={free(row) ? 1 : 0.55}>
                 <Table.Td>
                   {labeled.has(row.ref) && free(row) ? (
-                    <Tooltip label="This issue is in the goal because it has the goal's label. To leave it out, clear the label and pick issues by hand." multiline w={280}>
+                    <Tooltip label="This issue is in the goal because it has the goal's label. To take it out, use Remove from the goal on the goal's Work tab." multiline w={280}>
                       <Checkbox aria-label={`${row.ref} is in the goal by its label`} checked disabled readOnly />
                     </Tooltip>
                   ) : (

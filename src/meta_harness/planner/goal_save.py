@@ -68,6 +68,7 @@ def request_models(patch_model: type[BaseModel]) -> type[BaseModel]:
         model_config = ConfigDict(extra="forbid")
         fields: SaveFields = Field(default_factory=SaveFields)
         refs: list[str] = Field(default_factory=list)
+        drop: list[str] = Field(default_factory=list)
         text: str = Field(default="", max_length=goal_changes.MAX_TEXT)
         running: Literal["cancel", "finish"] | None = None
         close_not_started: bool = False
@@ -75,7 +76,9 @@ def request_models(patch_model: type[BaseModel]) -> type[BaseModel]:
     return SaveIn
 
 
-def note_of(text: str, what: dict, label: str | None, label_changed: bool, added: list[str]) -> str:
+def note_of(
+    text: str, what: dict, label: str | None, label_changed: bool, added: list[str], dropped: list[str] | None = None
+) -> str:
     """The note a saved change leaves on the goal: the person's words, then a line for each other part."""
     lines = [text.strip()] if text.strip() else []
     if what["removed"] or what["added"]:
@@ -89,6 +92,8 @@ def note_of(text: str, what: dict, label: str | None, label_changed: bool, added
         lines.append(f"Label: now {label}." if label else "Label: cleared.")
     if added:
         lines.append(f"Issues added: {', '.join(ref.removeprefix('github:') for ref in added)}.")
+    if dropped:
+        lines.append(f"Issues removed: {', '.join(ref.removeprefix('github:') for ref in dropped)}.")
     return "\n".join(lines)
 
 
@@ -231,7 +236,11 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
             goal = await asyncio.to_thread(hooks.load, goal_id)
             label = (fields["label"] or "") if "label" in fields else (goal.get("label") or "")
             change = goal_edits.Change(
-                fields.get("repos") or list(goal["repos"]), label, list(body.refs), bool(body.text.strip())
+                fields.get("repos") or list(goal["repos"]),
+                label,
+                list(body.refs),
+                bool(body.text.strip()),
+                list(body.drop),
             )
 
             def decide() -> dict:
@@ -268,6 +277,8 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
                     done["errors"].append(f"Muxxy could not look at the new budget yet: {err}")
             for issue in what["not_started"]:
                 await leave(goal_id, issue["ref"], False, who, done)
+            for issue in what["dropped"]:
+                await leave(goal_id, issue["ref"], True, who, done)
             if body.running == "cancel":
                 await end_running(goal, what["running"], who, done)
             added: list[str] = []
@@ -279,7 +290,7 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
             change.refs = added
             plan = goal_edits.plan_of(current, change, same)
             if plan["plan"] != "none":
-                note = note_of(body.text, what, label, label_changed, added)
+                note = note_of(body.text, what, label, label_changed, added, [i["ref"] for i in what["dropped"]])
                 if note and not resent(note, await asyncio.to_thread(goal_changes.changes_of, goal_id)):
                     try:
                         asked = await asyncio.to_thread(goal_changes.add, goal_id, note, who, hooks.events)

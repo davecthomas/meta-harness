@@ -86,7 +86,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
   const repos = useMemo(() => (registered.data ?? []).map((x) => x.name), [registered.data]);
   const systemParallel = useData(api.limits()).data?.max_parallel ?? null;
   const form = useGoalForm(goal, { trackers });
-  const { source, chosen, tracker, trackerSettings, label, refs, statement, title, asked, viaLabel, text } = form;
+  const { source, chosen, tracker, trackerSettings, label, refs, drop, statement, title, asked, viaLabel, text } = form;
   const [editingTitle, setEditingTitle] = useState(false);
   const [more, setMore] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -107,6 +107,11 @@ function ChangeForm({ goal }: { goal: Goal }) {
       setReasons(picked);
     });
 
+  // The issues the goal holds now, which step 3 lists so the person can take one out. Unread, step 3 shows only
+  // the issues being added.
+  const holds = useData(api.goalIssuesChecked(goal.id)).data;
+  const existing = useMemo(() => holds?.issues.map((i) => ({ ref: i.ref, title: i.title || i.ref })), [holds]);
+
   const trackersRead = listed.data !== null || listed.error !== null;
   const readable = trackersRead;
   const issueSource = useMemo<IssueSource | undefined>(() => (tracker ? { tracker, settings: trackerSettings } : undefined), [tracker, trackerSettings]);
@@ -119,8 +124,8 @@ function ChangeForm({ goal }: { goal: Goal }) {
   // The change as the preview and the save take it, once the form differs from the goal. It is described when it
   // edits the description or says in words what should change.
   const change = useMemo<GoalChange | null>(
-    () => (changes.any ? { repos: chosen, label: label.trim(), refs, described: statement !== valuesOf(goal).statement || Boolean(text.trim()) } : null),
-    [changes.any, chosen, label, refs, statement, text, goal],
+    () => (changes.any ? { repos: chosen, label: label.trim(), refs, drop, described: statement !== valuesOf(goal).statement || Boolean(text.trim()) } : null),
+    [changes.any, chosen, label, refs, drop, statement, text, goal],
   );
   // What the save would do, the running tasks' choice, the close box and whether Save waits: the Save button and
   // its request read them.
@@ -153,6 +158,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
     const body: GoalSave = {
       fields,
       refs,
+      drop,
       text: text.trim(),
       ...(whatHappens.running ? { running: whatHappens.running } : {}),
       close_not_started: whatHappens.closeIssues && Boolean(preview?.not_started.some((issue) => issue.created)),
@@ -298,6 +304,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
           specStarts="repo"
           describing={describing}
           asksChange
+          existing={existing}
         />
         <RunsStep
           form={form}

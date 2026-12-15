@@ -176,6 +176,29 @@ def test_a_blocked_task_is_canceled_and_its_issue_leaves_as_a_queued_one_does(tr
             assert conn.execute("SELECT dropped FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone() == (True,)
 
 
+def test_drop_takes_an_issue_out_of_the_goal_and_cancels_its_task_with_the_one_save(tracked):
+    client, tasks = tracked
+    goal = _two_repos(client)
+    task_id = _task(goal["id"], REPO, "queued")
+    tasks.tasks[task_id] = {"id": task_id, "status": "queued", "goal_id": goal["id"], "external_ref": task_id}
+    ref = _link(client, goal, REPO, task_id)
+
+    seen = client.get(
+        f"/v1/goals/{goal['id']}/change", params={"repos": f"{REPO},{OTHER}", "drop": ref}, headers=OPERATOR
+    )
+    assert seen.status_code == 200, seen.text
+    dropped = seen.json()["dropped"]
+    assert [i["ref"] for i in dropped] == [ref] and dropped[0]["leaves_pull_request"] is True
+
+    answer = _post(client, goal["id"], drop=[ref])
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["done"]["tasks_canceled"] == [task_id]
+    assert _status(tasks, task_id) == "canceled"
+    with db.connect(autocommit=True) as conn:
+        assert conn.execute("SELECT dropped FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone() == (True,)
+
+
 def test_finish_on_an_active_goal_keeps_its_ready_tasks_and_plans_again(tracked, host):
     client, tasks = tracked
     goal = _two_repos(client)
