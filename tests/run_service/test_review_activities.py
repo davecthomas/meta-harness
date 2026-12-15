@@ -1030,12 +1030,11 @@ async def test_a_failed_check_with_no_output_is_told_what_is_known():
     assert "gave no output" not in prompt
 
 
-def test_no_prompt_says_a_check_gave_no_output_but_the_one_the_release_before_fills():
-    """The release before still fills fix-check-no-output during a deploy, so it stays until a later one."""
-    saying = sorted(path.stem for path in prompts.FOLDER.glob("*.txt") if "gave no output" in path.read_text())
-    assert saying == ["fix-check-no-output"]
-    source = Path(activities.__file__).parents[1]
-    assert not [path.name for path in source.rglob("*.py") if '"fix-check-no-output"' in path.read_text()]
+def test_no_prompt_says_a_check_gave_no_output():
+    """A fix run is told what is known of a check: its log, that the code host kept none, or that it stopped at its
+    time limit. "Gave no output" told the run nothing it could act on, and sent it after a check that had stopped."""
+    saying = sorted(path.name for path in prompts.FOLDER.rglob("*.txt") if "gave no output" in path.read_text())
+    assert not saying, f"{saying}: a prompt says a check gave no output"
 
 
 def test_a_check_runs_actions_run_is_read_from_its_details_link():

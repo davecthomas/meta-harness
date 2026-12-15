@@ -213,6 +213,9 @@ class Cause:
     # Task Manager's carries what the task spent (remedies/drive.py), the guess with it, so its next run would stop
     # for budget: the Task Manager sends it back on no model. A person's Retry gives the task its limit again.
     guessed: bool = False
+    # The run's own work ended it before it made the change: it ran out of turns or time, or changed nothing. A person's
+    # step lifts it, and a stronger model may get past it first (stronger_serves).
+    stronger_helps: bool = False
 
 
 CAUSES: dict[str, Cause] = {
@@ -235,10 +238,10 @@ CAUSES: dict[str, Cause] = {
     "ImageMissing": Cause("none", "config", lift=PERSON),
     # --- the reason a run ended (the harness server's end_reason) ---
     # Muxxy tries a stronger model and a split first. After those, a person makes the issue smaller.
-    "max_turns": Cause("none", "limit", out_of_run=True, lift="edit_issue"),
-    "turn_limit": Cause("none", "limit", out_of_run=True, lift="edit_issue"),
-    "max_minutes": Cause("none", "limit", out_of_run=True, lift="edit_issue"),
-    "time_limit": Cause("none", "limit", out_of_run=True, lift="edit_issue"),
+    "max_turns": Cause("none", "limit", out_of_run=True, lift="edit_issue", stronger_helps=True),
+    "turn_limit": Cause("none", "limit", out_of_run=True, lift="edit_issue", stronger_helps=True),
+    "max_minutes": Cause("none", "limit", out_of_run=True, lift="edit_issue", stronger_helps=True),
+    "time_limit": Cause("none", "limit", out_of_run=True, lift="edit_issue", stronger_helps=True),
     # A new run with the same limit stops at it again: a person raises the limit.
     "spend_limit": Cause("none", "spend_limit", lift=PERSON),
     "model_error": Cause("wait", "model", system="model_provider", lift=WAIT),
@@ -250,8 +253,8 @@ CAUSES: dict[str, Cause] = {
     # A run failed and its cleanup failed too, so it counts its whole spend limit (run_service/workflows.py
     # _unclosed_end). A person retries it, and Muxxy does not: its retry would start into a limit the guess used up.
     "run_cleanup_failed": Cause("none", "infrastructure", lift=PERSON, guessed=True),
-    # A person says in the issue what to change, and a new run can make the change.
-    "nothing_changed": Cause("none", "no_change", lift="edit_issue"),
+    # A person says in the issue what to change, and a new run can make the change. Muxxy tries a stronger model first.
+    "nothing_changed": Cause("none", "no_change", lift="edit_issue", stronger_helps=True),
     # The model's replies hit the output limit before it made the change. Another try may do the same, so Muxxy
     # does not retry it by itself, but a new run a person starts can pass.
     "cut_off": Cause("none", "cut_off", lift=RUN),
@@ -330,8 +333,19 @@ NO_GRANT = "spend_limit_used"
 # The cause a run records when its goal had no budget left for it, and the hold for more ended.
 GOAL_BUDGET_ENDED = "goal_budget_ended"
 # The causes only a person lifts: a spend limit or a goal's budget that is used, a setting. A new run stops the same
-# way until they act, so the Task Manager starts none for a task stopped on one (supervisor/rules.py).
+# way until they act, so the Task Manager starts none for a task stopped on one, on any model (supervisor/rules.py).
 PERSON_LIFTS = tuple(name for name, cause in CAUSES.items() if cause.lift == PERSON)
+
+
+def stronger_serves(cause: str) -> bool:
+    """Whether the Task Manager may send a stronger model for a failed task that stopped on this cause
+    (supervisor/rules.py _failed). A model is sent only a failure that is the work's: a cause a new run or a stronger
+    model lifts, and the work's own end that a stronger model may get past (Cause.stronger_helps). A cause only a person
+    lifts, a wait, what only a person gives, a full disk and a conflict to resolve get none, since a stronger model
+    stops the same way. A cause the table lacks is decided as before causes were recorded, so it may have one."""
+    found = CAUSES.get(cause)
+    return found is None or found.lift in (RUN, "retry_stronger") or found.stronger_helps
+
 
 # The ends of a run that speak of the task's own work: it ran out of room (out_of_run, which splits an issue as too
 # large for one run), it filled its disk (the issue must need less), or its reply was cut off before the change. A
