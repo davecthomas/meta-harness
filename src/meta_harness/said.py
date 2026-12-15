@@ -1791,11 +1791,25 @@ HELD: dict[str, Kind] = {
 }
 
 
-def held_text(hold: str, voice: dict[str, Any] | None = None) -> str:
-    """The sentence for a kind of hold at this voice; empty for a hold `HELD` does not know."""
+def _person_step(reason: str | None) -> str:
+    """The step a plan named in a person-held reason, as a clause that follows a colon; empty when it names none."""
+    from meta_harness.planner import person_steps
+
+    words = person_steps.step(reason or "")[0].strip().rstrip(".").strip()
+    if not words:
+        return ""
+    return words[0].lower() + words[1:] if words[1:2].islower() else words
+
+
+def held_text(hold: str, voice: dict[str, Any] | None = None, reason: str | None = None) -> str:
+    """The sentence for a kind of hold at this voice; empty for a hold `HELD` does not know. A `person` hold names
+    the step its `reason` holds, when it names one."""
     known = HELD.get(hold)
     if known is None:
         return ""
+    step = _person_step(reason) if hold == "person" else ""
+    if step:
+        return _tone(f"Only a person can do this: {step}.", voice_settings.of({"voice": voice or {}})["tone"])
     text = " ".join(_sentence(part) for part in (known.what, known.next) if part)
     return _tone(text, voice_settings.of({"voice": voice or {}})["tone"])
 
@@ -1826,12 +1840,12 @@ def held_served(raw: str | None, hold: str, raw_by: str | None = None) -> dict[s
     if hold not in HELD:
         return {**served(raw, raw_by=raw_by), "kind": None}
     every = {
-        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail})
+        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw)
         for tone in voice_settings.TONES
         for detail in voice_settings.DETAILS
     }
     return {
-        "text": held_text(hold),
+        "text": held_text(hold, None, raw),
         "raw": raw,
         "raw_by": _author(raw_by),
         "kind": f"held_{hold}",

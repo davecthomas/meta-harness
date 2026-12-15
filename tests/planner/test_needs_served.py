@@ -316,3 +316,12 @@ def test_an_admins_needs_read_system_health_once_between_two_health_events_and_a
     _actions(edge, "root@example.com", "admin")
     assert len(reads) == 3
     kept.reset()
+
+
+def test_a_person_held_issues_card_names_the_step_from_its_held_reason():
+    from meta_harness import said
+
+    named = said.held_served("Needs a person: Register the DevFlow repository with this goal.", "person")
+    assert "register the DevFlow repository with this goal" in named["text"]
+    bare = said.held_served("Needs a person:", "person")
+    assert bare["text"] == said.held_text("person")
