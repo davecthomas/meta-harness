@@ -1,0 +1,1 @@
+Leave the rest to the repository's own checks. They run on the next push, and the whole test suite is theirs. A failure there comes back with its log. Do not run the whole suite, or an acceptance check this round does not ask about.

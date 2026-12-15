@@ -77,6 +77,7 @@ from meta_harness import environment
 from meta_harness.planner import (
     label_watch,
     later_work,
+    branch_checks,
     person_steps,
     aside,
     goals,
@@ -206,19 +207,6 @@ SWEPT_STATUSES = ("active", "budget_exhausted")
 SWEEP = "sweep"
 # How long a read of the tracker for a goal no sweep covers stands, before its page reads it again.
 STATE_CHECK_SECONDS = 60.0
-# How long a repo's usual check times are kept before they are read again.
-USUAL_CHECKS_SECONDS = 600.0
-# While a check on that commit still runs, its state is about to change, so the read is kept this long only: a
-# deploy that had finished was shown as "Deploying now" for ten minutes.
-RUNNING_CHECKS_SECONDS = 30.0
-# How long the last good read of those checks is served when the code host cannot be read.
-LAST_GOOD_CHECKS_SECONDS = 3600.0
-
-
-def checks_kept_for(found: list[dict]) -> float:
-    """How long a read of the default branch's checks is kept: briefly while any of them still runs."""
-    running = any(check.get("status") != "completed" for check in found)
-    return RUNNING_CHECKS_SECONDS if running else USUAL_CHECKS_SECONDS
 
 
 class SpecIn(BaseModel):
@@ -1681,16 +1669,9 @@ def create_app(
         files = await code_hosts.of().pull_request_files(repo, number)
         return {"repo": repo, "number": number, "head_sha": pull.head_sha, "state": pull.state, "files": files}
 
-    # How long each of a repo's checks took on its default branch's newest commit, kept (kept.py): what a wait for
-    # checks usually lasts, read once for every task that asks. Each repo's checks on that commit, and the commit,
-    # are kept the same while: the Repos page reads its last deploy from them. A check that ran on the repo
-    # drops them, and a running check shortens how long they stand. A read that fails serves the last good one.
+    # Whose a pull request's failed checks are, kept (kept.py) as briefly as a running check's read. A repo's checks on
+    # its default branch's newest commit are kept in branch_checks.py, where the planning prompt reads them too.
     checks = kept.Answers()
-
-    def kept_for() -> str:
-        """Who may be served a kept read of the code host: the caller's audience, and whose access read it."""
-        seen = work.current()
-        return f"{kept.audience(seen.is_admin, seen.for_user or '')}:{seen.acts_as}"
 
     async def whose_failures(repo: str, base: str, head: str, failed: list[str]) -> base_failures.Whose:
         """Whose the failed checks on a pull request's head are, as the run's own wait judges them
@@ -1702,51 +1683,17 @@ def create_app(
 
         return await checks.answer_async(
             ("whose", repo, base, head, *sorted(failed)),
-            kept_for(),
+            branch_checks.kept_for(),
             read,
             kinds=("repo",),
-            seconds=RUNNING_CHECKS_SECONDS,
+            seconds=branch_checks.RUNNING_CHECKS_SECONDS,
         )
-
-    async def head_checks(repo: str) -> tuple[dict[str, int], list[dict], dict[str, str]]:
-        async def read() -> tuple[tuple[dict[str, int], list[dict], dict[str, str]], bool]:
-            found = await code_hosts.of().check_details(repo, "HEAD")
-            # The commit only names the last deploy: the checks stand without it.
-            try:
-                commit = await code_hosts.of().head_commit(repo)
-            except Exception as err:  # noqa: BLE001 - the deploy is shown by its log, with no title
-                log.warning("could not read %s's newest commit: %s", repo, err, extra={"problem": "outside"})
-                commit = {}
-            # How long each check usually takes, worked out where the run's wait for checks reads it too.
-            usual = await code_hosts.of().usual_seconds(repo, found)
-            return (usual, found, commit), True
-
-        try:
-            return await checks.answer_async(
-                (repo,),
-                kept_for(),
-                read,
-                kinds=("repo",),
-                seconds=lambda value: checks_kept_for(value[1]),
-                last_good=LAST_GOOD_CHECKS_SECONDS,
-            )
-        except code_hosts.CodeHostError as err:
-            log.warning("could not read %s's checks on its default branch: %s", repo, err, extra={"problem": "outside"})
-            # The code host failed: the last good read stands in, so every task page keeps the usual check times.
-            return checks.last((repo,), kept_for()) or ({}, [], {})
-
-    async def usual_seconds(repo: str) -> dict[str, int]:
-        return (await head_checks(repo))[0]
-
-    async def check_names(repo: str) -> list[str]:
-        # Every check on the newest commit, running or not: a running deploy has no duration yet.
-        return [check["name"] for check in (await head_checks(repo))[1]]
 
     async def last_deploy(repo: str, deploy: str) -> dict | None:
         """The deploy job's run on the default branch's newest commit, whoever merged it: how it ended, when, its
         log, and the commit. None when that commit has no run of it, or skipped it, as a commit with nothing to
         deploy does."""
-        _, found, commit = await head_checks(repo)
+        _, found, commit = await branch_checks.head(repo)
         run = next((check for check in found if check["name"] == deploy), None)
         if run is None or run.get("skipped"):
             return None
@@ -1779,7 +1726,7 @@ def create_app(
         # own wait counts it.
         if pull.merge_sha and checks:
             checks = await merge_checks.judged(repo, pull.merge_sha, checks)
-        usual = await usual_seconds(repo)
+        usual = await branch_checks.usual_seconds(repo)
         for check in checks:
             # One this commit skipped is waited on by nobody.
             check["usual_seconds"] = None if check.get("skipped") else usual.get(check["name"])
@@ -1965,8 +1912,8 @@ def create_app(
         # Only a repo the caller may read: this once answered for any repo the GitHub App is installed on.
         repo = (await readable([f"{owner}/{name}"], who))[0]
         with inbound.reading(f"{repo}'s checks", "Type the check's name instead"):
-            found = await code_hosts.of().check_details(repo, "HEAD")
-        return {"repo": repo, "checks": sorted({check["name"] for check in found}, key=str.lower)}
+            names = await code_hosts.of().check_names(repo)
+        return {"repo": repo, "checks": names}
 
     @app.get("/v1/repos/available", dependencies=[Depends(auth.admin_only)])
     async def available_repos(who: str = Depends(operator)) -> dict:
@@ -3214,7 +3161,7 @@ def create_app(
     goal_changes.register(app, operator, served, events, apply_change)
     budget_api.register(app, operator, load, change_with, events, tasks)
     base_fix.register(app, operator, load, tracker, events)
-    repo_health.register(app, operator, tasks, events, usual_seconds, last_deploy, check_names)
+    repo_health.register(app, operator, tasks, events, branch_checks.usual_seconds, last_deploy, branch_checks.names)
     github_api.register(app, operator, events, github_transport)
     reach.register(app, operator, github_transport)
     lessons_api.register(app, operator)

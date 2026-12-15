@@ -333,6 +333,11 @@ class CodeHost(Protocol):
     # read it here, so both show the same number. Read only.
     async def usual_seconds(self, repo: str, found: list[dict[str, Any]] | None = None) -> dict[str, int]: ...
 
+    # The names of a repo's own checks: every check on the default branch's newest commit, running, ended or skipped,
+    # once each. Repo health shows them, and a run's and a plan's prompts name them. A local repo has none.
+    # found: that commit's check_details, when the caller read them already. Read only.
+    async def check_names(self, repo: str, found: list[dict[str, Any]] | None = None) -> list[str]: ...
+
     # The checks a branch requires before a pull request into it merges: its branch protection's required status
     # checks, and those of the repo's rulesets that apply to it. Reading either needs only the repo's contents or
     # metadata. A branch with neither, or whose rules cannot be read, requires none here, so its checks are judged

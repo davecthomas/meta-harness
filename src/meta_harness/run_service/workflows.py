@@ -108,7 +108,7 @@ with workflow.unsafe.imports_passed_through():
     from meta_harness.run_service.activities import (
         HELD_FOR_OPERATOR,
         NOT_TAKEN,
-        REPO_TEMPLATE,
+        REPO_TEMPLATES,
         cleanup_run,
         deliver_message,
         goal_auto_merge,
@@ -290,8 +290,9 @@ CODE_HOST_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_att
 
 
 def adds_guidance(repo: str, kind: str, template: str) -> bool:
-    """Whether a run adds an AGENTS.md to a repo that has none: a coding run, not a review, a fix or a plan."""
-    return bool(repo) and kind == "task" and template == REPO_TEMPLATE
+    """Whether a run adds an AGENTS.md to a repo that has none: a coding run, not a review, a fix or a plan. A
+    workflow that started under the coding prompt of the release before keeps that prompt's name, so it counts."""
+    return bool(repo) and kind == "task" and template in REPO_TEMPLATES
 
 
 def gets_guidance(repo: str, template: str) -> bool:

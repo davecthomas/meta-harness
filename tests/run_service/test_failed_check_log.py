@@ -109,9 +109,12 @@ def test_a_fix_run_is_given_the_log_as_data_and_the_summary_when_there_is_none()
 
 def test_a_tasks_run_is_told_to_test_what_it_changed_and_leave_the_whole_suite_to_the_repos_checks():
     template = prompts.source(activities.REPO_TEMPLATE)
+    left = prompts.render("own-checks-task").text
 
-    assert "run the tests of the files you changed, as well as each acceptance check" in template
-    assert "Do not run the repository's whole test suite unless an acceptance check names it" in template
+    assert "run the tests of the files you changed. $tests" in template
+    assert "Do not run the whole suite, even when an acceptance check names it." in left
+    assert "The whole suite is the repository's own checks' to run on the pull request." in left
+    assert "A failure there comes back to a fix run with its log." in left
 
 
 def test_a_merge_commits_checks_say_whether_the_repos_named_deploy_check_passed(monkeypatch):

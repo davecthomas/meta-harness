@@ -688,7 +688,8 @@ base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py
 checked commit passes on the code host and in the sandbox, the fix task for a failing base, how long the checks
 usually take, the checks rerun in the last seven days, the repo's goals, tasks and pull requests, and the last change
 that went live. A check's usual time is its newest passing run's, as the wait for a pull request's checks reads it
-(`CodeHost.usual_seconds`). The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. A repeating pass, every 30 seconds, reads the checks from the code host, so a page never waits on it once a repo has been read, and an unreachable code host leaves the last answer in place. The Activity tab
+(`CodeHost.usual_seconds`). The check names it shows are `CodeHost.check_names`, which a run's and a plan's prompts read
+too. The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. A repeating pass, every 30 seconds, reads the checks from the code host, so a page never waits on it once a repo has been read, and an unreachable code host leaves the last answer in place. The Activity tab
 shows each repo's pull requests from `GET /v1/activity`, and the Settings tab holds the repositories' configuration.
 The sidebar counts the repos whose base fails. New goal and a goal's fields show the same base marker beside each
 repo (`RepoMarker.tsx`).
@@ -1027,7 +1028,7 @@ deleted: git keeps its history. The run service's prompts are there. Copies of t
 `run_service/prompts`, where the worker of the release before reads them while a deploy restarts it. That release
 fills the new files too, so a prompt keeps the values it merged with: new text that takes other values is a new prompt
 beside it, such as `guidance-rules-v2`, and a later pull request deletes the old one (`tests/prompt_values.json`).
-The planning prompt is `plan-goal.txt`, with a file for each block it holds only sometimes (`planning.PROMPTS`). Decision names
+The planning prompt is `plan-goal-v2.txt`, with a file for each block it holds only sometimes (`planning.PROMPTS`). Decision names
 and fixed strings, such as `plans.GUARD_GAP`, come in as values. `ai.ask` takes a rendered prompt as its system text
 or its prompt, and the call's row in `planner.model_spend` keeps each one's `name@digest` in `prompts`.
 Every planner, System health, writing pass and supervisor prompt is there, the planner's voice and the split rule
@@ -1094,7 +1095,7 @@ card's), its second, Done, closes the issue as done (`close_removed.py`), and th
 left. A plan whose every issue is left for a person is valid. The System health problem the goal was started on
 becomes `setup`, chosen by `planner` unless a sysadmin chose its kind, so no fix starts on it again
 (`health/store.left_for_person`).
-A coding run can find the same: its prompt (`repo-task-v6`) tells it to change no file and end with "Needs a
+A coding run can find the same: its prompt (`repo-task-v7`) tells it to change no file and end with "Needs a
 person:" and the step, and the check of a run that changed nothing (`already-done-v2`) confirms it. The task then
 closes with no pull request (outcome `needs_person`, behind the `needs-a-person` patch). The check says so only
 when every blocking finding is a person's step, so code work beside one is never dropped. Each sweep reads the
@@ -1409,7 +1410,7 @@ its follow-up is the full one.
 run. A watching goal never moves to `planning`. When the sweep of an active watching goal holds an issue no plan
 decided on, `service.sweep_one` starts one if `intake.due`: no open intake, no planning task, and budget left. It
 does so at every autonomy level, and asks nobody. Starting sets `intake_at` (`store.set_intake`) and runs
-`plan-goal`, unchanged, through `planning.start` as Muxxy's own run. The run gets the open issues no plan decided
+`plan-goal-v2`, unchanged, through `planning.start` as Muxxy's own run. The run gets the open issues no plan decided
 on, at most `max_issues`, oldest first, read through `issues_to_plan`, so an outsider's text is withheld. It works
 in the repos those issues name (`planning.intake_repos`). An issue that joins while the intake is open is left for
 the next one. Each such issue is held as `after_plan` with "Muxxy is planning it." (`intake.HELD`), and the hold
@@ -2558,9 +2559,9 @@ request makes the fix, in a new clone.
 - **Required checks:** the base branch's required checks come from its protection and rulesets
   (`GitHub.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
   `missing`. `wait_checks` waits up to 15 minutes for one to start.
-- **Fix prompts:** a fix run's prompt (`fix-v4`) lists the pull request's earlier rounds: what each asked for and
+- **Fix prompts:** a fix run's prompt (`fix-v5`) lists the pull request's earlier rounds: what each asked for and
   what its fix run said it changed (`run_service/earlier_rounds.py`). It keeps those changes. A start over's first
-  run (`repo-task-v6`) is told what ended the last try: the last review's findings, and the files a security review
+  run (`repo-task-v7`) is told what ended the last try: the last review's findings, and the files a security review
   refused, which it leaves unchanged unless the task needs them. Both blocks are data between random markers.
 - **Check logs:** for a failed check that a GitHub Actions job ran, a fix run's prompt holds that job's log up to
   its last error line, cut to 4,000 characters, for at most five checks (`GitHub.failed_job_log`,
@@ -2581,8 +2582,18 @@ request makes the fix, in a new clone.
   failure itself, every open pull request changed the same lines, and they conflicted. The task that repairs the
   base (`planner/base_fix.py`) gets no such note. A base that can't be read in 15 seconds leaves the prompt as it
   was.
-- **Tests in a run:** a task's run tests the files it changed and each acceptance check. The repo's own checks run
-  the whole suite on the pull request (`repo-task-v6`).
+- **Tests in a run:** each check has one runner. A repo's own checks are the checks on the newest commit of its
+  default branch (`CodeHost.check_names`, the names Repo health shows). A prompt says only that, since some of them,
+  such as a deploy job, may run only on that branch. The repo's checks run again on every push to the pull request,
+  and the whole suite is theirs to run. A run leaves the suite to them, even when an acceptance check names it. A coding run tests the files it changed and each acceptance check narrower than the suite. Its summary names
+  each acceptance check it left to those checks (`repo-task-v7`). A fix round runs the check or test it is fixing and
+  the tests of the files it changed, and leaves the rest to them (`fix-v5`). A repo with none has no other runner, so
+  a run there runs each acceptance check itself. With no acceptance checks, a run in a repo with checks of its own
+  tests the files it changed. One sentence names a repo's own checks, in every prompt that needs them
+  (`run_service/own_checks.py`). A read that fails, or takes a run more than 10 seconds, counts as none, with a
+  warning. The run then spends time and misses nothing, and the task still starts. The planner is told each repo's own
+  checks, from its kept read (`planner/branch_checks.py`). It narrows each acceptance check to what its task changes.
+  It never writes the whole suite of a repo with checks of its own (`plan-goal-v2`).
 - **Status:** the task's status says each step as it starts: waiting for checks, review N running, or fixing what
   failed or what a review found.
 - **Reviewers:** they're tried in order, leaving out any missing profile and the model of every run that committed
@@ -2747,7 +2758,7 @@ closes the task. Closing it without a merge cancels the task.
 - **Fixed text:** a string the code writes for people is held to the same skills before it merges.
   `tests/outbound/test_fixed_strings.py` runs no-ai-slop2's scanner over every such string in `src/` and
   `console/src` and fails on a decided hit. The coding and fix runs run speak-simply and no-ai-slop2 on each string
-  they add or reword for people, and the review blocks on one that breaks either skill (`repo-task-v6`, `fix-v4`,
+  they add or reword for people, and the review blocks on one that breaks either skill (`repo-task-v7`, `fix-v5`,
   `review-v8`; the `pi-lean`, `pi-careful` and `pi-review` profiles load both skills, and `add_shipped_to_profiles`
   adds speak-simply to a deployment's profiles).
 - **Credential redaction:** it's off unless `credential_redaction` is `true`, or the text's `Context` sets `redact`,
@@ -2841,7 +2852,7 @@ and review profiles load it; the planning profile does not.
 - The model reads the change for what the script can't see: a second way to do a job the code does soundly, a
   copy of existing logic, a second source of truth, logic in a central list file, a carried-forward weakness, and
   work the task did not ask for.
-- A coding or fix run (`repo-task-v6`, `fix-v4`) is told to hold the change to the rules, and its summary lists the
+- A coding or fix run (`repo-task-v7`, `fix-v5`) is told to hold the change to the rules, and its summary lists the
   problems it left alone as follow-ups.
 - A review (`review-v8`) blocks on a design break, a decided scan entry, a carried-forward weakness in security or
   correctness, and a part of the change the task does not need. The guidance lines Muxxy asked the run to add are

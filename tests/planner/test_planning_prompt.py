@@ -1,4 +1,4 @@
-"""The planning prompt is config/prompts/plan-goal.txt with its blocks, and says what planning.py said before it
+"""The planning prompt is config/prompts/plan-goal-v2.txt with its blocks, and says what planning.py said before it
 moved there (docs/technical-design.md, "Prompts in one folder").
 
 Each case's text is in tests/planner/planning_prompt/<case>.txt. A change to the prompt on purpose writes the new
@@ -33,6 +33,8 @@ PREVIOUS = [
     {"draft_id": "d2", "repo": "o/api", "title": "Route", "body": "Serve it.", "depends_on": ["d1"]},
 ]
 STUCK = [("t-1", "o/web#3", "its checks failed three times"), ("t-2", "o/api#4", "it waited a day for review")]
+# Each repo's own checks: o/web runs two, and o/api, which it leaves out, runs none.
+OWN = {"o/web": ["lint", "web tests"]}
 
 
 def _cases() -> dict[str, dict]:
@@ -63,13 +65,33 @@ def test_the_planning_prompt_says_what_it_said_before_it_moved(case, monkeypatch
     monkeypatch.setattr(stuck_causes.secrets, "token_hex", lambda n: "0" * 2 * n)
 
     said = planning.prompt(
-        GOAL, given.get("note"), given.get("previous"), given.get("issues"), given.get("spec"), given.get("stuck")
+        GOAL,
+        given.get("note"),
+        given.get("previous"),
+        given.get("issues"),
+        given.get("spec"),
+        given.get("stuck"),
+        own=OWN,
     )
 
     expected = CASES / f"{case}.txt"
     if os.environ.get("MH_WRITE_PROMPT_CASES"):
         expected.write_text(said + "\n", encoding="utf-8")
     assert said + "\n" == expected.read_text(encoding="utf-8")
+
+
+def test_the_planning_prompt_names_each_repos_own_checks_and_asks_for_checks_narrowed_to_the_task():
+    said = " ".join(planning.prompt(GOAL, None, None, own=OWN).split())
+
+    assert "These are the checks on the newest commit of o/web's default branch: lint, web tests." in said
+    assert "Muxxy found no checks on the newest commit of o/api's default branch." in said
+    assert "Narrow each one to what the task changes" in said
+    assert "repository's own test and lint commands, run on the files the task changes" in said
+    assert "never write its whole test suite as an acceptance check" in said
+    assert "The whole suite is those checks' to run, on every push." in said
+    # A goal whose repos' checks were not read is told each runs none.
+    assert said.count("Muxxy found no checks") == 1
+    assert " ".join(planning.prompt(GOAL, None, None).split()).count("Muxxy found no checks") == 2
 
 
 def test_the_planners_startup_fills_every_planning_prompt(monkeypatch):
@@ -85,8 +107,8 @@ def test_the_planners_startup_fills_every_planning_prompt(monkeypatch):
     monkeypatch.setattr(prompts, "render", recorded)
     planning.check_prompts(planning.settings())
 
-    # The voice and the split rule it holds are filled too, from files of their own.
-    assert set(planning.PROMPTS) <= set(filled)
+    # The voice and the split rule it holds are filled too, from files of their own, and each repo's own checks.
+    assert set(planning.PROMPTS) | {"own-checks", "own-checks-none"} <= set(filled)
 
 
 def test_a_planning_prompt_that_cannot_be_filled_stops_the_planner(monkeypatch):

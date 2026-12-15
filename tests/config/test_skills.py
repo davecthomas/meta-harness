@@ -246,7 +246,7 @@ def test_design_and_scope_asks_that_a_change_reach_every_copy_of_what_it_changes
 
 
 def test_the_planners_paths_guidance_covers_every_copy_of_what_a_task_changes():
-    plan = " ".join(prompts.source("plan-goal").split())
+    plan = " ".join(prompts.source("plan-goal-v2").split())
     assert "Before naming them, find every place that does or shows what the task changes" in plan
     assert "The paths cover each copy, or the task merges the copies into one." in plan
     assert "A split never names fewer copies than the change needs." in plan

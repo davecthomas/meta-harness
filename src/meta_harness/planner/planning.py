@@ -18,6 +18,7 @@ import asyncio
 import functools
 import logging
 import re
+from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
 from meta_harness import shown
@@ -30,6 +31,7 @@ from meta_harness.planner import person_steps, voice
 from meta_harness.trackers.base import TrackerError
 from meta_harness.planner import (
     assignees,
+    branch_checks,
     draft_sizes,
     epics,
     filings,
@@ -49,7 +51,7 @@ from meta_harness.planner import (
 from meta_harness.planner.drafting import PLANNER_CONFIG_PATH
 from meta_harness.supervisor import failures
 from meta_harness.planner.tracker import Issue, ref_for, task_text
-from meta_harness.run_service import provenance, writing
+from meta_harness.run_service import own_checks, provenance, writing
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import errors
 from meta_harness.events.client import Events
@@ -77,7 +79,7 @@ _CONTINUES = re.compile(r":continue$")
 CREATE_ISSUE, PLAN_ISSUE, PLAN_SUMMARY = "create_issue", "plan_issue", "plan_summary"
 # The prompts a planning run is asked with (config/prompts): the prompt and each block it has only sometimes.
 PROMPTS = (
-    "plan-goal",
+    "plan-goal-v2",
     "plan-goal-issues",
     "plan-goal-issues-cut",
     "plan-goal-issue",
@@ -202,6 +204,8 @@ def check_prompts(config: dict[str, Any]) -> None:
         prompts.render("plan-goal-continues", title="t", statement="s", record="r")
         # What a goal built a few tasks at a time is told (later_work.py).
         filled(config, "track", goal, None, None, [], later=later_work.rule(config))
+        # A repo with checks of its own: every other fill says the repo runs none.
+        filled(config, "track", goal, None, None, [], own={"o/r": ["ci"]})
         prompts.render("plan-goal-later-named", later="l", opening=later_work.OPENING)
         prompts.render("plan-goal-later-built", built="b")
         later_note()
@@ -225,13 +229,26 @@ def prompt(
     changes: list[dict[str, Any]] | None = None,
     earlier: prompts.Prompt | None = None,
     later: prompts.Prompt | None = None,
+    own: Mapping[str, Sequence[str]] | None = None,
 ) -> str:
-    """What the planning task is asked (config/prompts/plan-goal.txt): the goal, its repos, the specification it
-    was created with if it has one, the issues it already has, and the rules for the plan. A replan adds the
-    operator's note and the plan it replaces. later: what a goal built a few tasks at a time is told
-    (later_work.told)."""
+    """What the planning task is asked (config/prompts/plan-goal-v2.txt): the goal, its repos and the checks each
+    runs of its own, the specification it was created with if it has one, the issues it already has, and the rules
+    for the plan. A replan adds the operator's note and the plan it replaces. later: what a goal built a few tasks
+    at a time is told (later_work.told). own: each repo's own checks by name (own_checks.names); a repo it leaves
+    out runs none."""
     return filled(
-        settings(), config_store.budget_policy(), goal, note, previous, issues, spec, stuck, changes, earlier, later
+        settings(),
+        config_store.budget_policy(),
+        goal,
+        note,
+        previous,
+        issues,
+        spec,
+        stuck,
+        changes,
+        earlier,
+        later,
+        own,
     )
 
 
@@ -247,10 +264,12 @@ def filled(
     changes: list[dict[str, Any]] | None = None,
     earlier: prompts.Prompt | None = None,
     later: prompts.Prompt | None = None,
+    own: Mapping[str, Sequence[str]] | None = None,
 ) -> str:
     """The planning prompt for a planning configuration and a budget policy (prompt). changes: the goal's
     changes, oldest first, which every run keeps. later: the rule for later work and what the goal has built
-    (later_work.told), None for a goal planned whole."""
+    (later_work.told), None for a goal planned whole. own: each repo's own checks by name; a repo it leaves out
+    runs none."""
     after = ""
     if later:
         after += "\n\n" + later.text
@@ -265,12 +284,13 @@ def filled(
     if previous:
         after += "\n\n" + revising(previous)
     return prompts.render(
-        "plan-goal",
+        "plan-goal-v2",
         title=goal.get("title") or "",
         statement=goal["statement"],
         repos=", ".join(goal["repos"]),
         first_repo=goal_repos.run_repos(goal["repos"])[0],
         others=goal_repos.where_others(goal["repos"]),
+        own_checks=prompts.joined("\n", [own_checks.fact(repo, (own or {}).get(repo, ())) for repo in goal["repos"]]),
         spec=specs.prompt_block(spec, int(config.get("spec_chars", specs.PROMPT_CHARS))) if spec else "",
         stuck=stuck_causes.block(stuck or []),
         issues=_issues(issues or [], bool(spec), config) + "\n\n",
@@ -492,6 +512,8 @@ async def start(
                 changes,
                 await asyncio.to_thread(follow_on.block, goal, tasks, events),
                 told,
+                # Each repo's own checks, from the planner's kept read of them, which Repo health shows too.
+                {repo: await own_checks.names(repo, branch_checks.names) for repo in goal["repos"]},
             ),
             acceptance_checks=[],
             goal_id=goal["id"],
