@@ -59,3 +59,79 @@ def test_a_stream_ticket_in_a_logged_request_is_hidden():
 
     assert row["message"] == "GET /v1/events/tail?task_id=t-1&ticket=(hidden)&from_position=3 200"
     assert "eyJhbGciOi" not in str(row)
+
+
+def _call(**fields) -> dict:
+    """A model call's record, as the Ops Agent ships the gateway's cost file to Cloud Logging."""
+    payload = {
+        "event": "ai_api_request_cost",
+        "caller_id": "meta-harness:u-0123456789abcdef",
+        "tag_project": "acme/web",
+        "served_by": "claude:claude-sonnet-5-5",
+        "total_usd": "0.0034836",
+        "status": "ok",
+    }
+    return {"timestamp": "2026-12-15T01:49:33Z", "jsonPayload": {**payload, **fields}}
+
+
+def test_a_model_call_reads_as_who_it_was_for_its_repo_model_and_cost():
+    people = {"u-0123456789abcdef": "dave@example.com"}
+    row = entry_row(_call(), people)
+    assert row["message"] == "dave@example.com, acme/web, claude:claude-sonnet-5-5, $0.0035"
+    assert (row["service"], row["severity"]) == ("model-calls", "INFO")
+    # Muxxy's own work names nobody; an id no user has is someone whose access was removed from the list.
+    assert entry_row(_call(caller_id="meta-harness"), people)["message"].startswith("Muxxy's own work, ")
+    assert entry_row(_call(caller_id="meta-harness:u-gone"), people)["message"].startswith("someone who is no ")
+    failed = entry_row(_call(status="error", served_by=None, tag_project=None), people)
+    assert failed["message"] == "dave@example.com, no repo, no model answered, $0.0035, ended: error"
+    assert failed["severity"] == "WARNING"
+
+
+def test_model_calls_filter_by_their_user_and_repo_and_a_warning_is_a_failed_call():
+    from datetime import datetime, timezone
+
+    from meta_harness.edge.logs import log_filter
+
+    since = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    found = log_filter("p", "model-calls", "WARNING", since, None, user_id="u-abc", repo='acme/"web"')
+    assert found.startswith('logName="projects/p/logs/mh_gateway_costs" AND jsonPayload.event="ai_api_request_cost"')
+    assert 'jsonPayload.caller_id=~":u-abc$"' in found and 'jsonPayload.tag_project="acme/ web "' in found
+    assert 'NOT jsonPayload.status="ok"' in found and "severity>=" not in found
+    # Below a warning, every call: a call's record has no severity of its own.
+    assert "status" not in log_filter("p", "model-calls", "INFO", since, None)
+
+
+def test_only_model_calls_take_a_person_or_a_repo():
+    import asyncio
+    from datetime import datetime, timezone
+
+    import pytest
+
+    from meta_harness.edge.logs import BadFilter, read_logs
+
+    with pytest.raises(BadFilter):
+        asyncio.run(read_logs("mh-worker", None, datetime.now(timezone.utc), None, repo="acme/web", project="p"))
+
+
+def test_the_vm_ships_the_gateways_cost_file_as_the_log_the_page_reads():
+    """The Ops Agent's file is the gateway unit's HTTP_COST_LOG_PATH, and its log is the one log_filter names."""
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    agent = yaml.safe_load((root / "deploy/vm/ops-agent.yaml").read_text())["logging"]
+    unit = (root / "deploy/vm/units/mh-gateway@.service").read_text()
+    path = unit.split("Environment=HTTP_COST_LOG_PATH=", 1)[1].split()[0]
+    assert agent["receivers"]["mh_gateway_costs"]["include_paths"] == [path]
+    pipeline = agent["service"]["pipelines"]["mh_gateway_costs"]
+    assert pipeline["receivers"] == ["mh_gateway_costs"]
+    assert [agent["processors"][p]["type"] for p in pipeline["processors"]] == ["parse_json"]
+
+
+def test_a_records_caller_names_its_user_by_id_and_muxxys_own_work_by_none():
+    from meta_harness import user_keys
+
+    assert user_keys.recorded_user("meta-harness:u-0123") == "u-0123"
+    assert user_keys.recorded_user("meta-harness") == user_keys.recorded_user(None) == ""
+    assert user_keys.emails_by_id(["dave@example.com"]) == {user_keys.user_id("dave@example.com"): "dave@example.com"}

@@ -17,7 +17,9 @@ from meta_harness import retrying
 from meta_harness.said import capped
 from meta_harness import errors
 from meta_harness import environment
+from meta_harness import money
 from meta_harness import remote
+from meta_harness import user_keys
 
 METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 ENTRIES_LIST = "https://logging.googleapis.com/v2/entries:list"
@@ -44,11 +46,19 @@ UNITS = (
     "mh-images",
 )
 EDGE = "edge"
+# The HTTP Gateway's record of each model call: what it cost, the user it was for and its repo. The Ops Agent
+# ships the gateway's cost file as the log mh_gateway_costs (deploy/vm/ops-agent.yaml). Only the request's
+# record is read (user_keys.REQUEST_COST).
+MODEL_CALLS = "model-calls"
 SEVERITIES = ("DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")
 
 
 class LogsError(errors.OutsideError, RuntimeError):
     pass
+
+
+class BadFilter(errors.YoursToFix, ValueError):
+    """A person or a repo asked of a service's logs: only model calls name them."""
 
 
 class LogsLimited(LogsError):
@@ -71,12 +81,17 @@ def log_filter(
     since: datetime,
     q: str | None,
     until: datetime | None = None,
+    user_id: str | None = None,
+    repo: str | None = None,
 ) -> str:
     """The Cloud Logging filter for one unit (or every one, and the edge), a lowest severity, a start, an end and
-    text. A page token is good only with the filter it came from, so the same arguments give the same text."""
+    text, and for model calls a user's id and a repo. A page token is good only with the filter it came from,
+    so the same arguments give the same text."""
     vm = f'logName="projects/{project}/logs/mh_journald"'
     edge = 'resource.type="cloud_run_revision" AND resource.labels.service_name="mh-edge"'
-    if unit == EDGE:
+    if unit == MODEL_CALLS:
+        source = f'logName="projects/{project}/logs/mh_gateway_costs" AND jsonPayload.event="{user_keys.REQUEST_COST}"'
+    elif unit == EDGE:
         source = edge
     elif unit:
         # A unit with instances, such as the gateway's two slots (mh-gateway@1), is one unit on the page.
@@ -86,12 +101,25 @@ def log_filter(
     parts = [source, f'timestamp>="{since.astimezone(timezone.utc).isoformat()}"']
     if until:
         parts.append(f'timestamp<"{until.astimezone(timezone.utc).isoformat()}"')
-    if severity:
+    if severity and unit == MODEL_CALLS:
+        # A model call's record has no severity of its own: one that failed reads as a warning (entry_row).
+        if SEVERITIES.index(severity) >= SEVERITIES.index("WARNING"):
+            parts.append('NOT jsonPayload.status="ok"')
+    elif severity:
         parts.append(f"severity>={severity}")
     if q:
-        # Quotes and backslashes would end the search string early.
-        parts.append(f'SEARCH("{re.sub(r"[\\\\\"]", " ", q)}")')
+        parts.append(f'SEARCH("{_quotable(q)}")')
+    if user_id:
+        # The gateway records the caller as its key's label, a colon and the X-Caller-Id Muxxy sent.
+        parts.append(f'jsonPayload.caller_id=~":{_quotable(user_id)}$"')
+    if repo:
+        parts.append(f'jsonPayload.tag_project="{_quotable(repo)}"')
     return " AND ".join(parts)
+
+
+def _quotable(text: str) -> str:
+    """Text with its quotes and backslashes made spaces, which would end a quoted string of a filter early."""
+    return re.sub(r"[\\\\\"]", " ", text)
 
 
 # A stream ticket rides in the event stream's query string, so Cloud Run logs it with the request. It opens a
@@ -153,9 +181,40 @@ def blank_line(entry: dict[str, Any]) -> bool:
     return "_SYSTEMD_UNIT" in payload and not str(payload.get("MESSAGE") or "").strip()
 
 
-def entry_row(entry: dict[str, Any]) -> dict[str, Any]:
-    """One log entry as the page shows it: time, service, severity and message, with the whole entry."""
+def model_call_line(payload: dict[str, Any], people: dict[str, str]) -> str:
+    """A model call in a line: who it was for, its repo, the model that answered and what it cost, and how it
+    ended when that was not well. "dave@example.com, acme/web, anthropic:claude-sonnet-5, $0.0123".
+
+    people: each user's email by their id, the X-Caller-Id Muxxy sends (user_keys.caller_id)."""
+    user = user_keys.recorded_user(payload.get("caller_id"))
+    if not user:
+        who = "Muxxy's own work"
+    else:
+        who = people.get(user) or "someone who is no longer a user"
+    parts = [
+        who,
+        str(payload.get("tag_project") or "no repo"),
+        str(payload.get("served_by") or "no model answered"),
+        money.usd_small(payload.get("total_usd")),
+    ]
+    status = str(payload.get("status") or "ok")
+    if status != "ok":
+        parts.append(f"ended: {status}")
+    return ", ".join(parts)
+
+
+def entry_row(entry: dict[str, Any], people: dict[str, str] | None = None) -> dict[str, Any]:
+    """One log entry as the page shows it: time, service, severity and message, with the whole entry. people:
+    each user's email by their id, for a model call's line."""
     payload = entry.get("jsonPayload") or {}
+    if payload.get("event") == user_keys.REQUEST_COST:
+        return {
+            "time": entry.get("timestamp"),
+            "service": MODEL_CALLS,
+            "severity": "INFO" if str(payload.get("status") or "ok") == "ok" else "WARNING",
+            "message": model_call_line(payload, people or {}),
+            "entry": entry,
+        }
     unit = payload.get("_SYSTEMD_UNIT", "")
     service = unit.removesuffix(".service").split("@")[0] if unit else EDGE
     severity = entry.get("severity", "DEFAULT")
@@ -195,16 +254,24 @@ async def read_logs(
     page: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     project: str | None = None,
+    user_id: str | None = None,
+    repo: str | None = None,
+    people: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """One page of entries, newest first, and the token for the next older page (None when none is left).
+    user_id and repo: only the model calls for that user and that repo. people: each user's email by their id.
 
     `page` is a token an earlier read returned, given with the same unit, severity, start, end and text, as
     Google requires. While Google answers with a token and no entries, the read goes on, up to EMPTY_TRIES pages,
     so one request never spins. Raises LogsLimited when Google's request limit is reached, and LogsError with
     Cloud Logging's or the metadata server's reason.
     """
-    if unit and unit != EDGE and unit not in UNITS:
-        raise LogsError(f"no unit {unit}: the units are {', '.join(UNITS)} and {EDGE}")
+    if unit and unit not in (EDGE, MODEL_CALLS) and unit not in UNITS:
+        raise LogsError(f"no unit {unit}: the units are {', '.join(UNITS)}, {EDGE} and {MODEL_CALLS}")
+    if (user_id or repo) and unit != MODEL_CALLS:
+        raise BadFilter(
+            "Only model calls name a person and a repo.", "Pick Model calls under Service, or clear the filter."
+        )
     if severity and severity not in SEVERITIES:
         raise LogsError(f"no severity {severity}: use one of {', '.join(SEVERITIES)}")
     project = project or environment.MH_PROJECT()
@@ -219,7 +286,7 @@ async def read_logs(
             raise LogsError(f"the metadata server gave no token ({err.status})") from err
         body: dict[str, Any] = {
             "resourceNames": [f"projects/{project}"],
-            "filter": log_filter(project, unit, severity, since, q, until),
+            "filter": log_filter(project, unit, severity, since, q, until, user_id, repo),
             "orderBy": "timestamp desc",
             "pageSize": PAGE_SIZE,
         }
@@ -236,7 +303,7 @@ async def read_logs(
                         "The entries shown stay. Wait a minute, then scroll or change a filter to read more.",
                     ) from err
                 raise LogsError(f"Cloud Logging answered {err.status}: {capped(err.detail)}") from err
-            rows = [entry_row(e) for e in (found or {}).get("entries", []) if not blank_line(e)]
+            rows = [entry_row(e, people) for e in (found or {}).get("entries", []) if not blank_line(e)]
             page = (found or {}).get("nextPageToken") or None
             if rows or not page:
                 break
