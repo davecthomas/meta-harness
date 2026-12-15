@@ -47,7 +47,7 @@ def model_of(candidate: str) -> tuple[str, str]:
     return (engine, model) if model else ("", engine)
 
 
-def _code_host_repo(repo: str | None) -> str:
+def code_host_repo(repo: str | None) -> str:
     """The task's repo as a cost names it: owner/name on a code host, or none for a path on the deployment's own
     machine (the deploy's smoke task's bare repo), which is no repo a person works in."""
     return "" if not repo or local_repos.is_local(repo) else repo
@@ -122,7 +122,7 @@ def _harvest(
                     usd=usd,
                     goal_id=spec.get("goal_id") or "",
                     task_id=event.get("task_id") or "",
-                    repo=_code_host_repo(spec.get("repo")),
+                    repo=code_host_repo(spec.get("repo")),
                     model=model,
                     engine=engine,
                     # Who the work was for: the operator who created the goal, else whoever submitted the task.
@@ -141,7 +141,7 @@ def _harvest(
                     usd=usd,
                     goal_id=spec.get("goal_id") or "",
                     task_id=event["task_id"],
-                    repo=_code_host_repo(spec.get("repo")),
+                    repo=code_host_repo(spec.get("repo")),
                     model=model,
                     engine=engine,
                     operator=owner.get("created_by") or spec.get("caller") or "",

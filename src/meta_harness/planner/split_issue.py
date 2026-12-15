@@ -14,6 +14,7 @@ import functools
 import logging
 from typing import Any
 
+from meta_harness import spend
 from meta_harness import outbound
 from meta_harness import db
 from meta_harness.planner import assignees, filings, ready, splits, store
@@ -99,7 +100,8 @@ async def split_issue(
             # earlier parts it waits for as "part N" in the draft, written here as the issues they became, so the
             # tracker holds it until they close and the parts run in order.
             own, named = splits.take_depends(body)
-            checked = await outbound.for_tracker(own, where, outbound.BODY, outbound.GENERATED)
+            with spend.recorded_on("writing_checked"):
+                checked = await outbound.for_tracker(own, where, outbound.BODY, outbound.GENERATED)
             if payload := writing.record("issue", outbound.writing_outcomes([checked]), goal_id=goal_id):
                 events.emit("writing_checked", payload, actor="planner", tags={"goal_id": goal_id})
             ordered = splits.with_depends(str(checked), splits.depends_names(named, created))

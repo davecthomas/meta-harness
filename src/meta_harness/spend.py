@@ -11,8 +11,11 @@ limit needs before the next call.
 
 from __future__ import annotations
 
+import functools
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -191,6 +194,46 @@ def over(work: Work, purpose: str) -> OverLimit | None:
     except errors.Fault:
         return None
     return None
+
+
+# The cost event a model call's cost is recorded on, while the code that records it makes the call (recorded_on).
+_recorded_on: ContextVar[str] = ContextVar("mh_recorded_on", default="")
+# How the gateway's cost record names a call whose cost a Muxxy event records: "recorded:<event type>".
+RECORDED = "recorded:"
+
+
+@contextmanager
+def recorded_on(event_type: str) -> Iterator[None]:
+    """Says that the model calls made inside have their cost recorded on the event `event_type`, which the Costs
+    page counts (costs/model_source.py). Their gateway records say so (`workflow`), so the Costs page does not
+    count them a second time from the gateway's records (costs/gateway_source.py)."""
+    token = _recorded_on.set(event_type)
+    try:
+        yield
+    finally:
+        _recorded_on.reset(token)
+
+
+def records(event_type: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """A decorator for an async function that makes model calls and records their cost on the event
+    `event_type`: each call it makes is recorded_on that event."""
+
+    def wrap(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(fn)
+        async def run(*args: Any, **kwargs: Any) -> Any:
+            with recorded_on(event_type):
+                return await fn(*args, **kwargs)
+
+        return run
+
+    return wrap
+
+
+def workflow(job: str) -> str:
+    """What a model call names as its workflow to the gateway, which its cost record keeps: the event its cost is
+    recorded on, as "recorded:<event type>", or else the job it is made for."""
+    event = _recorded_on.get()
+    return f"{RECORDED}{event}" if event else job
 
 
 def record(work: Work, purpose: str, usd: Any, model: str = "", used: list[str] | None = None) -> None:

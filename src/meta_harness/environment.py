@@ -42,6 +42,9 @@ FAKE_FIRST_REVIEW = Setting("FAKE_FIRST_REVIEW", "clean")
 FAKE_GATEWAY_GRANTS = Setting("FAKE_GATEWAY_GRANTS")
 FAKE_TURN_SECONDS = Setting("FAKE_TURN_SECONDS", "2")
 GATEWAY_API_KEY = Setting("GATEWAY_API_KEY")
+# The HTTP Gateway's cost file, its HTTP_COST_LOG_PATH on the VM (deploy/vm/units/mh-gateway@.service): the Costs page
+# reads the model calls no event records from it (costs/gateway_source.py). Elsewhere there is no such file.
+MH_GATEWAY_COST_LOG = Setting("MH_GATEWAY_COST_LOG", "/var/lib/meta-harness/gateway/cost-events.jsonl")
 GATEWAY_URL = Setting("GATEWAY_URL")
 HARNESS_DIR = Setting("HARNESS_DIR")
 HARNESS_IMAGE = Setting("HARNESS_IMAGE", "harness-pi:dev")

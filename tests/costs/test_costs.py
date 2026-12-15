@@ -843,7 +843,14 @@ def test_an_admins_harvest_now_saves_every_users_costs_and_those_of_no_goal(clea
         harvested = client.post("/v1/costs/harvest", headers=admin)
 
     assert harvested.status_code == 200, harvested.text
-    assert harvested.json()["harvested"] == {"model": 4, "model_hours": 4, "runs": 0, "cloud": 1}
+    assert harvested.json()["harvested"] == {
+        "model": 4,
+        "model_hours": 4,
+        "gateway": 0,
+        "gateway_hours": 0,
+        "runs": 0,
+        "cloud": 1,
+    }
     with db.connect(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT source, goal_id, operator, sum(usd) FROM costs.daily_cost GROUP BY 1, 2, 3 ORDER BY 1, 2"
@@ -1108,7 +1115,7 @@ def test_the_smoke_tasks_local_repo_is_no_repository_on_the_performance_page(api
     """The Performance page's Repository filter offered /var/lib/meta-harness/smoke/origin.git: the deploy's
     smoke task works in a bare repo on the machine, which is no repo a person works in."""
     smoke = "/var/lib/meta-harness/smoke/origin.git"
-    assert model_source._code_host_repo(smoke) == "" and model_source._code_host_repo("o/r") == "o/r"
+    assert model_source.code_host_repo(smoke) == "" and model_source.code_host_repo("o/r") == "o/r"
     # A row harvested before that, with the path in it, is counted as no repo too.
     with db.connect(autocommit=True) as conn:
         store.add(

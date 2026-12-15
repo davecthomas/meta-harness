@@ -33,6 +33,7 @@ from meta_harness.supervisor import failures, ledger, moves
 from meta_harness.supervisor.too_large import larger_than_a_run, too_large, tries_left
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
+from meta_harness import spend
 from meta_harness import db
 from meta_harness.said import capped
 
@@ -164,6 +165,7 @@ def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[di
     return found
 
 
+@spend.records("split_drafted")
 async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[str]:
     """Split each issue of the active goal held for its size, and each whose task failed for being too large
     for one run, whose task is then closed. Returns the refs split."""

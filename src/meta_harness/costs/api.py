@@ -46,9 +46,12 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
 from meta_harness import db, fallback
-from meta_harness.costs import cloud_source, compare, machine, model_source, restart, run_usage, scale, series, store
+from meta_harness.costs import cloud_source, compare, gateway_source, machine, model_source, restart, run_usage, scale
+from meta_harness.costs import series, store
 from meta_harness.work import Work
 from meta_harness import environment
+from meta_harness import user_keys
+from meta_harness.planner import users
 
 log = logging.getLogger("meta_harness.costs")
 HARVEST_SETTING = "MH_COSTS_HARVEST_SECONDS"
@@ -132,9 +135,12 @@ def harvest_all(
         return cache.get(task_id)
 
     with db.session(autocommit=True) as conn:
+        cost_log = environment.MH_GATEWAY_COST_LOG()
         sources = [
             (model_source.SOURCE, lambda: model_source.harvest(conn, events, task, goal)),
             (model_source.HOURS, lambda: model_source.harvest(conn, events, task, goal, hourly=True)),
+            (gateway_source.SOURCE, lambda: gateway_source.harvest(conn, cost_log, people(conn))),
+            (gateway_source.HOURS, lambda: gateway_source.harvest(conn, cost_log, people(conn), hourly=True)),
             (run_usage.SOURCE, lambda: run_usage.harvest(conn, events)),
         ]
         last_read = store.last_success(conn, cloud_source.SOURCE)
@@ -165,6 +171,12 @@ def harvest_all(
     return found
 
 
+def people(conn: Any) -> dict[str, str]:
+    """Each user's email by the id the gateway records them by (user_keys.user_id), those whose access ended
+    included: a call made for one still names them."""
+    return user_keys.emails_by_id(user["email"] for user in users.list_users(conn))
+
+
 def sources(conn: Any) -> dict[str, dict]:
     """Each cost source, for the page to say what it is showing and what it is not."""
     harvested = store.harvests(conn)
@@ -173,7 +185,8 @@ def sources(conn: Any) -> dict[str, dict]:
         "model": {
             "configured": True,
             **harvested.get("model", {}),
-            "note": "What model calls cost, as Muxxy recorded each one.",
+            "note": "What model calls cost, from Muxxy's own records. Calls Muxxy does not record, such as Talk "
+            "with Muxxy, come from the HTTP Gateway's records.",
         },
         "cloud": {
             "configured": configured,

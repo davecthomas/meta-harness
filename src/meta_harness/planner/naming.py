@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx
 
+from meta_harness import spend
 from meta_harness import owners, user_keys
 from meta_harness import outbound
 from meta_harness.outbound import rules as writing_rules
@@ -108,6 +109,7 @@ def fit(name: str) -> str | None:
         return None
 
 
+@spend.records("task_names_written")
 async def name_unnamed(tasks: Any, events: Any, namer: Namer | None = None) -> int:
     """Name the tasks that have no name yet, a goal's at a time. Returns how many were named. A goal whose
     call fails is logged with what to do and tried again later; the other goals are still named."""

@@ -30,6 +30,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness.config import ai_models
+from meta_harness import spend
 from meta_harness import db, outbound, shown
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import (
@@ -614,6 +615,7 @@ async def stale(goal: dict, tasks: Any, events: Any) -> bool:
     return bool(before) and before["digest"] != state
 
 
+@spend.records("goal_update_written")
 async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = None, asked: bool = False) -> dict | None:
     """Writes the goal's next update when its state has changed since the last one. Returns the update saved,
     or None when there was nothing new to say, updates are off, the goal has had its share of them, or the

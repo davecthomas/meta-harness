@@ -157,7 +157,7 @@ async def ask(
         "max_response_tokens": max_tokens,
         **(extra or {}),
     }
-    headers = {**remote.bearer(key), user_keys.JOB_HEADER: job}
+    headers = {**remote.bearer(key), user_keys.JOB_HEADER: job, user_keys.WORKFLOW_HEADER: spend.workflow(job)}
     try:
         with work.run():
             async with remote.connect(
@@ -224,7 +224,7 @@ def _lost() -> AiError:
 
 
 # The gateway's route for speech to text.
-HEARD = "/v1/transcriptions"
+HEARD, SPEECH = "/v1/transcriptions", "speech"
 # The most texts one call embeds: the gateway refuses more.
 EMBED_MOST = 256
 
@@ -258,7 +258,7 @@ async def embed(
                     result = await gateway.post(
                         "/v1/embeddings",
                         json={"engine": engine, "model": name, "inputs": batch},
-                        headers=remote.bearer(key),
+                        headers={**remote.bearer(key), user_keys.WORKFLOW_HEADER: spend.workflow(job)},
                     )
                     result = result if isinstance(result, dict) else {}
                     spend.record(work, job, str(result.get("usd_cost") or "0"), model)
@@ -283,19 +283,21 @@ async def hear(work: Work, audio: bytes, mime_type: str, *, transport: httpx.Asy
     """
     import base64
 
-    _checked(work, "speech")
+    _checked(work, SPEECH)
     url, key = _gateway()
     body = {"audio_base64": base64.b64encode(audio).decode("ascii"), "mime_type": mime_type}
     try:
         with work.run():
             async with remote.connect("gateway", url, remote.bearer(key), transport=transport) as gateway:
-                result = await gateway.post(HEARD, json=body)
+                result = await gateway.post(
+                    HEARD, json=body, headers={user_keys.WORKFLOW_HEADER: spend.workflow(SPEECH)}
+                )
     except remote.Unreachable as err:
         raise AiError("The HTTP Gateway did not answer, so nothing was written.") from err
     except remote.Refused as err:
         raise _refused(err, told=False) from err
     result = result if isinstance(result, dict) else {}
-    spend.record(work, "speech", str(result.get("usd_cost") or "0"), str(result.get("engine") or ""))
+    spend.record(work, SPEECH, str(result.get("usd_cost") or "0"), str(result.get("engine") or ""))
     return str(result.get("text") or "").strip()
 
 
@@ -344,7 +346,9 @@ class Conversation:
                     remote.connect("gateway", url, remote.bearer(key), transport=self._transport)
                 )
                 self._socket = await self._open.enter_async_context(
-                    gateway.socket(SPOKEN, headers={user_keys.JOB_HEADER: TALK})
+                    gateway.socket(
+                        SPOKEN, headers={user_keys.JOB_HEADER: TALK, user_keys.WORKFLOW_HEADER: spend.workflow(TALK)}
+                    )
                 )
             await self.send(
                 {

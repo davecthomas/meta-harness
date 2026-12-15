@@ -1,0 +1,138 @@
+"""Model calls no Muxxy event records, harvested from the HTTP Gateway's own record of each call.
+
+The gateway writes one JSON object a line to its cost file (its HTTP_COST_LOG_PATH): what each request cost, the
+user it was for (X-Caller-Id), its repo (X-Project-Id) and what it was for (X-Workflow-Id, spend.workflow). Most
+of Muxxy's model calls are counted already, from the events that record their cost (model_source): a run's calls
+by its `attempt_finished`, and a call made inside spend.recorded_on by that event, which its record names as
+"recorded:<event type>". This source counts the rest, such as Talk with Muxxy, transcription and the
+similar-goals check, by the user and the repo the gateway recorded.
+
+The planner reads the file on the VM, where the gateway writes it, from the byte the last harvest reached. A
+record from before Muxxy named what each call was for has no workflow, and is left out: it cannot be told apart
+from a call an event counted. Each request is counted once, by its id.
+"""
+
+import json
+import logging
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+
+import psycopg
+
+from meta_harness import spend, user_keys
+from meta_harness.costs import model_source, store
+from meta_harness.costs.store import Cost
+
+log = logging.getLogger(__name__)
+
+# The harvest of the gateway's records into the daily table, and its own harvest into the hourly one.
+SOURCE = "gateway"
+HOURS = "gateway_hours"
+# The most of the file one harvest reads. A file that has grown more is read over the next harvests.
+READ_BYTES = 4 * 1024 * 1024
+# Each job's kind on the Costs page (model_source's kinds), for a call no event records: spoken calls are talk,
+# the writing pass is writing, and the rest plan the work or tell people about it.
+KINDS = {
+    "talk": "talk",
+    "speech": "talk",
+    "clean_up": "writing",
+    "plan": "planning",
+    "plan_review": "planning",
+    "size": "planning",
+    "write": "planning",
+    "embed": "planning",
+    "similar_goals": "planning",
+    "report": "narratives",
+    "pr_review": "review",
+    "health_issue": "health",
+}
+
+
+def counted(record: Mapping[str, Any]) -> bool:
+    """Whether this source counts the request: a model call of Muxxy's own that no event records."""
+    if record.get("event") != user_keys.REQUEST_COST or record.get("tag_run_id"):
+        # Not a request's record, or a run's call, which the run's attempt_finished counts.
+        return False
+    workflow = str(record.get("workflow_id") or "")
+    return bool(workflow) and not workflow.startswith(spend.RECORDED)
+
+
+def _at(record: Mapping[str, Any]) -> datetime:
+    """When the request started, as the gateway recorded it."""
+    for name in ("started_at_utc", "event_time_utc"):
+        try:
+            return datetime.fromisoformat(str(record[name])).astimezone(UTC)
+        except (KeyError, TypeError, ValueError):
+            continue
+    return datetime.fromtimestamp(float(record.get("timestamp") or 0), UTC)
+
+
+def _usd(record: Mapping[str, Any]) -> Decimal:
+    try:
+        return Decimal(str(record.get("total_usd") or 0))
+    except InvalidOperation:
+        return Decimal(0)
+
+
+def cost_of(record: Mapping[str, Any], people: Mapping[str, str]) -> Cost:
+    """The request as a cost. people: each user's email by their id (user_keys.user_id); a call for Muxxy's own
+    work, or for an id no user has, is the deployment's."""
+    user = user_keys.recorded_user(record.get("caller_id"))
+    engine, model = model_source.model_of(str(record.get("served_by") or ""))
+    workflow = str(record.get("workflow_id") or "")
+    at = _at(record)
+    return Cost(
+        day=at.date(),
+        at=at,
+        source=model_source.SOURCE,
+        item=KINDS.get(workflow, workflow),
+        usd=_usd(record),
+        repo=model_source.code_host_repo(record.get("tag_project")),
+        model=model,
+        engine=engine,
+        operator=people.get(user, "") if user else "",
+    )
+
+
+def harvest(conn: psycopg.Connection, path: str, people: Mapping[str, str], hourly: bool = False) -> int:
+    """Harvest the requests the gateway recorded in its cost file at `path` since the last harvest. people:
+    each user's email by their id. hourly: into the hourly table, as the HOURS harvest. Returns how many
+    requests were counted. A file that is not there has nothing to harvest: the gateway runs elsewhere."""
+    name = HOURS if hourly else SOURCE
+    file = Path(path) if path else None
+    if file is None or not file.is_file():
+        return 0
+    with conn.transaction():
+        store.lock(conn, name)
+        start = store.position(conn, name)
+        if file.stat().st_size < start:
+            # The file was replaced, as by a new disk: read it again from its start. A request already counted
+            # is claimed, so it is not counted twice.
+            start = 0
+        with file.open("rb") as read:
+            read.seek(start)
+            chunk = read.read(READ_BYTES)
+        # Only whole lines: the gateway may be writing the last one.
+        end = chunk.rfind(b"\n") + 1
+        if not end:
+            return 0
+        found: list[tuple[str, int, dict]] = []
+        offset = start
+        for line in chunk[:end].splitlines(keepends=True):
+            at, offset = offset, offset + len(line)
+            try:
+                record = json.loads(line)
+            except ValueError:
+                log.warning(
+                    "skipped a line of the gateway's cost file at byte %d: not JSON", at, extra={"problem": "outside"}
+                )
+                continue
+            if isinstance(record, dict) and counted(record):
+                found.append((f"request:{record.get('request_id') or at}", at, record))
+        fresh = store.claim(conn, name, [(key, at) for key, at, _ in found])
+        costs = [cost_of(record, people) for key, _, record in found if key in fresh]
+        store.add(conn, name, [c for c in costs if c.usd], start + end, hourly=hourly)
+        return len(costs)

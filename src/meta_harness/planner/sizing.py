@@ -51,6 +51,7 @@ from typing import Any, Awaitable, Callable
 
 import httpx
 
+from meta_harness import spend
 from meta_harness import charter, outbound, retrying
 from meta_harness.events.client import Events, stable_event_id
 from meta_harness.outbound import rules as writing_rules
@@ -283,6 +284,7 @@ def parse(data: dict[str, Any], issue: Issue, model: str, usd_cost: str) -> Size
     )
 
 
+@spend.records("issue_sized")
 async def size_issue(
     issue: Issue, transport: httpx.AsyncBaseTransport | None = None, policy: retrying.Policy = retrying.PATIENT
 ) -> Sized | None:
