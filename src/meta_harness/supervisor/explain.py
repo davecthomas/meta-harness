@@ -44,8 +44,7 @@ def _said(summary: str, cause: str, fix: str, remedies: list[str]) -> Diagnosis:
 CLEAN_CONFLICT = _said(
     "The review passed, but the pull request conflicts with the branch it merges into",
     "Resolving the conflict takes a fix round, and the task had used all of its fix rounds. The review itself passed.",
-    "Press Merge. Muxxy resolves the conflict first, then runs the checks and a new review. The pull request merges "
-    "once that review is clean.",
+    "Press Merge. Muxxy resolves any conflict first, and the pull request merges once its checks and review pass.",
     ["task", "retry"],
 )
 # A running task held for budget, for its own spend limit or for its goal's budget (budget_request.held_for).
@@ -221,8 +220,18 @@ FAILED = ("failed", "review_unresolved")
 
 
 # The diagnoses whose words need nothing from the reason: a recorded cause that names one gets it whatever the
-# reason says.
-WORDLESS = ("config", "cut_off", "no_change", "limit", "model", "infrastructure", "clean_conflict", "no_verdict")
+# reason says. A spend limit's names its amount when the reason has it.
+WORDLESS = (
+    "config",
+    "cut_off",
+    "no_change",
+    "limit",
+    "model",
+    "infrastructure",
+    "clean_conflict",
+    "no_verdict",
+    "spend_limit",
+)
 
 
 def of_reason(
@@ -276,8 +285,12 @@ def _check_stop(read: "Read", facts: dict[str, Any] | None) -> dict[str, Any]:
 
 # What to do about a failure no rule writes when a new run can pass now (failures.RUN).
 RETRY = "Retry the task."
-# What to do when only a person's step lifts the cause and said.py STOPS has no sentence for its diagnosis.
+# What to do when only a person's step lifts the cause, and neither said.py STOPS has a sentence for its diagnosis nor
+# said.py KINDS one for the cause.
 PERSONS_STEP = "Fix what stopped it, then retry the task."
+# What to do about a review loop whose fix run needs a change that is not on the default branch yet. The Task Manager
+# sends it back to review with its retry waits, and asks a person once those are used (rules._parked).
+UNMERGED_REVIEW = "Retry the task once the work it needs is on the default branch."
 
 
 def _unmatched(
@@ -287,19 +300,22 @@ def _unmatched(
     recorded, in the words a person reads (said.inline): the needs list, the tracker and the Task Manager say this
     cause too (said.stop), so it holds no internals. Its fix is the move that lifts the cause
     (failures.Read.lift), which a failed task's moves offer first (moves.ranked), so the card and the buttons
-    agree. A review loop's fix is the review's own."""
+    agree. A review loop that stopped with a review's findings standing (failures.findings_left) has the review's
+    own fix; one that stopped on any other cause has its cause's."""
     from meta_harness import said
+    from meta_harness.supervisor import failures
 
     if kind and kind in said.KINDS:
         cause = said.happened(kind, facts)
     else:
         line = said.inline(detail)
         cause = f"Muxxy recorded: {line}" if line else "No reason was recorded."
-    if unresolved:
+    findings = unresolved and failures.findings_left(read.cause)
+    if findings:
         fix = "Read the last review on the task's page, then merge, retry or fix it yourself."
     else:
-        fix = _lifted(read)
-    issue = not unresolved and read.lift == "edit_issue"
+        fix = _lifted(read, unresolved)
+    issue = not findings and read.lift == "edit_issue"
     return {
         "kind": f"other:{detail}",
         "summary": "The review loop ended without a clean review" if unresolved else "The task failed",
@@ -310,17 +326,18 @@ def _unmatched(
     }
 
 
-def _lifted(read: "Read") -> str:
-    """What to do about a failed task, from what lifts its cause (failures.Read.lift): retry it now; retry it once
-    the outside system it waits for answers; nothing, while Muxxy waits for a change its run needs to merge; take
-    the person's step the move names, then retry; or, for a step no button does, the step said.py STOPS gives for
-    its diagnosis."""
+def _lifted(read: "Read", unresolved: bool = False) -> str:
+    """What to do about a failed task, or a review loop that stopped on a cause that left no review's findings
+    (unresolved), from what lifts its cause (failures.Read.lift): retry it now; retry it once the outside system it
+    waits for answers; nothing, while Muxxy waits for a change a failed task's run needs to merge; take the person's
+    step the move names, then retry; or, for a step no button does, the step said.py STOPS gives for its diagnosis."""
     from meta_harness import outside, said
     from meta_harness.supervisor import failures, moves
 
     if read.lift == failures.WAIT and read.unmerged:
-        # The Task Manager's own words for that wait (rules.py waits_for_work), so the card and the standing agree.
-        return said.KINDS["waits_for_work"].next
+        # The Task Manager's own words for that wait (rules.py waits_for_work), so the card and the standing agree. It
+        # waits so for a failed task only: a review loop goes back to review with its retry waits.
+        return UNMERGED_REVIEW if unresolved else said.KINDS["waits_for_work"].next
     if read.lift == failures.WAIT:
         system = outside.get(read.outside)
         if system is None:
@@ -328,7 +345,10 @@ def _lifted(read: "Read") -> str:
         called = re.sub(r"^The ", "the ", system.called)
         return f"Retry the task once {called} answers again."
     if read.lift == failures.PERSON:
-        return said.STOPS[read.diagnosis][1] if read.diagnosis and read.diagnosis in said.STOPS else PERSONS_STEP
+        if read.diagnosis and read.diagnosis in said.STOPS:
+            return said.STOPS[read.diagnosis][1]
+        # A cause with a sentence of its own says the person's step, such as raising the goal's budget.
+        return said.KINDS[read.cause].next if read.cause in said.KINDS else PERSONS_STEP
     if read.lift != failures.RUN and read.lift in moves.MOVES:
         return f"{moves.MOVES[read.lift]} Then retry the task."
     return RETRY
@@ -388,7 +408,16 @@ def diagnose(task: dict, situation: str = "") -> Diagnosis | None:
         reason, unresolved=status == "review_unresolved", kind=task.get("reason_kind"), facts=task.get("reason_facts")
     )
     if situation == "review_clean_conflict":
-        return {**found, "kind": "clean_conflict", **CLEAN_CONFLICT}
+        from meta_harness.supervisor import failures
+
+        clean = {**found, "kind": "clean_conflict", **CLEAN_CONFLICT}
+        if found["kind"] != "clean_conflict" and not failures.left_findings(task):
+            # Its loop stopped after the review passed on a cause of its own, such as a spend limit or an outage: the
+            # card says that cause where the used fix rounds would be, and still asks for the merge.
+            from meta_harness import said
+
+            clean["cause"] = f"{said.stop(found)[0]} The review itself passed."
+        return clean
     if situation == "waits_for_work_stale":
         from meta_harness import said
 

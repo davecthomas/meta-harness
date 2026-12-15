@@ -154,7 +154,31 @@ RECORDED = {
     ),
     "fix_changed_nothing": ("fix_changed_nothing", "fix round 2 changed nothing"),
     "fix_spend_used": ("fix_spend_used", "the task spent its $5.00 spend limit before fix round 3"),
+    # --- a review run that gave no verdict for a reason of its own (failures.reviewer_cause) ---
+    "reviewer_limit": (
+        "review_no_verdict",
+        "review round 2 got no verdict: harness:pi-review/openai:sol: ended ERROR (max_turns): The run passed its 10 "
+        "turn limit.",
+    ),
+    "reviewer_disk_limit": (
+        "review_no_verdict",
+        "review round 2 got no verdict: harness:pi-review/openai:sol: run_harness failed (DiskLimit): Muxxy stopped "
+        "the run because its files held 11.0 GB",
+    ),
+    "reviewer_cut_off": (
+        "security_no_verdict",
+        "The review passed. The security review of pull request #12 gave no verdict, so it did not merge: "
+        "harness:pi-review/openai:sol gave no verdict: ended ERROR (cut_off): None. The Task Manager takes it on.",
+    ),
+    "reviewer_no_verdict": (
+        "review_no_verdict",
+        "review round 2 got no verdict: harness:pi-review/openai:sol: ended FINISHED (completed)",
+    ),
 }
+# The rows whose words read another cause: a reviewer's own end reads as a model provider's wait, or as the task's own
+# turn limit, which an edited or split issue lifts. Each row says what Muxxy knows it wrote: a new review can pass, so
+# Muxxy retries it, with no outside system to wait for and no issue to split.
+REVIEWERS = failures.REVIEWER_STOPS
 # The kinds the model that reads failures was asked about before each had a row, since their words name no cause. Each
 # row says what Muxxy knows it wrote, with the lift here. Only goal_budget_ended's differs from its words': they read
 # as a failure a new run may pass, and only a person raising the goal's budget lifts it.
@@ -188,7 +212,7 @@ def test_every_cause_has_a_record_here_and_names_only_what_exists():
         assert RECORDED[name][0] in said.KINDS, f"{name}: recorded with a kind that has no sentence"
 
 
-@pytest.mark.parametrize("cause", sorted(failures.CAUSES))
+@pytest.mark.parametrize("cause", sorted(set(failures.CAUSES) - set(REVIEWERS)))
 def test_a_cause_decides_what_its_reasons_words_decided(cause: str):
     """Reading the cause changes no decision for a reason the words already read right."""
     task = _task(cause)
@@ -203,6 +227,16 @@ def test_a_row_for_a_kind_the_model_read_says_what_muxxy_wrote(cause: str):
     task = _task(cause)
     assert not failures.from_words(task["status_reason"]).known, "the model was asked about it before its row"
     assert failures.of(task).known and failures.of(task).lift == MEANT[cause]
+
+
+@pytest.mark.parametrize("cause", REVIEWERS)
+def test_a_reviewers_own_end_is_retried_and_never_splits_or_edits_an_issue(cause: str):
+    task = _task(cause)
+    read = failures.of(task)
+    assert read.known and read.cause == cause
+    assert (read.kind, read.lift, read.outside, read.out_of_run) == (failures.TRANSIENT, failures.RUN, None, False)
+    assert not read.restart, "a retry of a reviewer's end is one of the task's tries"
+    assert explain.diagnose(task)["kind"] == "no_verdict"
 
 
 def test_a_conflict_that_kept_a_clean_review_from_merging_reads_as_its_words_did():
@@ -283,7 +317,9 @@ def test_a_cause_names_its_diagnosis_whatever_the_reason_says():
     assert explain.diagnose({**task, "reason_facts": {}})["kind"] == "no_verdict"
 
 
-@pytest.mark.parametrize("cause", sorted(name for name, cause in failures.CAUSES.items() if cause.diagnosis))
+@pytest.mark.parametrize(
+    "cause", sorted(name for name, cause in failures.CAUSES.items() if cause.diagnosis and name not in REVIEWERS)
+)
 def test_a_causes_diagnosis_is_the_one_its_reasons_words_gave(cause: str):
     """Where the words found a diagnosis, the cause names the same one, with the same remedies. Where they found
     none ("The task failed", with the raw reason), the cause now names one."""

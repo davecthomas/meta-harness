@@ -159,7 +159,7 @@ STOPPED = {
 
 
 # The kinds a review or security review run's end leads to. Such a run is not the task's own work, so an end that
-# speaks of that work is not recorded (failures.reviewer_cause).
+# speaks of that work records the reviewer's own cause (failures.reviewer_cause).
 REVIEWER_SITES = ("review_no_verdict", "workflow_change_no_verdict", "security_no_verdict")
 # The ends of a run that speak of the task's own work: it ran out of room, filled its disk, or was cut off before the
 # change.
@@ -173,10 +173,15 @@ def _recorded(kind: str, stopped: str, facts: dict) -> dict:
     return {"status": status, "status_reason": reason, "reason_kind": kind, "reason_facts": facts}
 
 
-def test_a_reviewer_run_records_its_end_only_when_that_end_says_nothing_of_the_tasks_own_work():
+def test_a_reviewer_run_records_its_own_cause_for_an_end_that_speaks_of_the_tasks_own_work():
     for name in failures.CAUSES:
-        assert (failures.reviewer_cause(name) == "") == (name in OF_THE_WORK), name
-    for name in ("completed", "Boom", failures.NO_GRANT, ""):
+        own = failures.reviewer_cause(name)
+        assert (own != name) == (name in OF_THE_WORK), name
+        reviewers = name in OF_THE_WORK or name in failures.REVIEWER_STOPS
+        assert own in failures.CAUSES and (own in failures.REVIEWER_STOPS) == reviewers, name
+    # A run that finished with no verdict has a cause of its own too.
+    assert failures.reviewer_cause("completed") == "reviewer_no_verdict"
+    for name in ("Boom", failures.NO_GRANT, failures.GOAL_BUDGET_ENDED, ""):
         assert failures.reviewer_cause(name) == name
 
 

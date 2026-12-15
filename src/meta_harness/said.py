@@ -29,6 +29,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from meta_harness import check_endings, outside
 from meta_harness.planner import voice as voice_settings
+from meta_harness.supervisor import failures
 
 # How many words a reason may run to at each level of detail. High keeps every clause, cleaned.
 WORDS = {"low": 30, "medium": 50, "high": 120}
@@ -371,6 +372,13 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} stopped on a problem outside the task, not on its findings.",
         "Muxxy sends it back to review now.",
     ),
+    # A review run that gave no verdict for a reason of its own run (supervisor/failures.py REVIEWER_STOPS).
+    "review_no_verdict_again": Kind(
+        "A review run of {pr} ended without a verdict.", "Muxxy sends it back to review now."
+    ),
+    "review_no_verdict_waiting": Kind(
+        "A review run of {pr} ended without a verdict.", "Muxxy sends it back to review at {at}."
+    ),
     "retry_waiting_review": Kind(
         "The review of {pr} stopped on a problem outside the task.", "Muxxy sends it back to review at {at}."
     ),
@@ -386,6 +394,13 @@ KINDS: dict[str, Kind] = {
         "Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes.",
     ),
     "review_clean_unmerged": Kind("The last review of {pr} passed, and it has not merged.", "Merge it."),
+    # A review that passed, whose loop then stopped on a cause of its own, such as a spend limit or an outage: the ask
+    # for its merge says that cause too (`why_stopped`, supervisor/rules.py _why_stopped).
+    "review_clean_conflict_stopped": Kind(
+        "The review of {pr} passed, but it conflicts with the default branch, and {why_stopped}.",
+        "Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes.",
+    ),
+    "review_clean_unmerged_stopped": Kind("The last review of {pr} passed, but {why_stopped}.", "Merge it."),
     "review_unresolved_fix_again": Kind(
         "The review of {pr} still has findings after its fixes.",
         "Muxxy gives it one more set of fix rounds on a stronger model.",
@@ -410,6 +425,9 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} did not pass, and its fix rounds are used up.",
         "Retry it, with a stronger model if one has not tried, or merge it as it is.",
     ),
+    # A review loop that stopped on a cause that is not a review's findings (supervisor/failures.py FINDINGS): what
+    # stopped it and what lets it go on, as its card says them (`stop`).
+    "review_ended_by_cause": Kind("{stopped}", "{goes_on}"),
     "merge_held": Kind(
         "The review of {pr} passed, and it changes files that run with Muxxy's own access once merged.",
         "Press Merge if the change to those files is right.",
@@ -611,7 +629,7 @@ KINDS: dict[str, Kind] = {
         "The Task Manager takes the next step.",
     ),
     "workflow_change_no_verdict": Kind(
-        "The security review of the change to {files} gave no verdict, so nothing was pushed.",
+        "The security review of the change to {files} {gave_no_verdict}, so nothing was pushed.",
         "The Task Manager takes the next step.",
     ),
     "workflow_change_not_approved": Kind(
@@ -628,10 +646,10 @@ KINDS: dict[str, Kind] = {
         "The Task Manager starts it over or asks you.",
     ),
     "security_no_verdict": Kind(
-        "The security review of {pr} gave no verdict, so it did not merge.",
+        "The security review of {pr} {gave_no_verdict}, so it did not merge.",
         "The Task Manager takes the next step.",
     ),
-    "review_no_verdict": Kind("Review {round} of {pr} gave no verdict.", "The Task Manager takes the next step."),
+    "review_no_verdict": Kind("Review {round} of {pr} {gave_no_verdict}.", "The Task Manager takes the next step."),
     "insecure_no_round": Kind(
         "A security review did not pass {pr}, and no fix round was left.", "The Task Manager takes the next step."
     ),
@@ -955,9 +973,13 @@ CAUSES: dict[str, tuple[str, str]] = {
         "Retry it, or cancel it.",
     ),
     "review_clean_conflict": (
-        "The review found nothing to fix, but the pull request conflicts with the default branch.",
-        "Retry it to clear the conflict, or merge it by hand.",
+        # Its review passed at its pull request's current commit, with or without a conflict, and what stopped its loop
+        # after, when it was a cause of its own (`passed_but`): a Merge resolves any conflict first.
+        "{passed_but}",
+        "Merge it: Muxxy resolves any conflict first.",
     ),
+    # Its record names what stopped it (`stop`), which says it in place of this.
+    "review_ended_by_cause": ("The task's review stopped before a review passed.", "Retry it, or cancel it."),
     "merge_held": ("GitHub holds the pull request back from merging.", "Clear what holds it, then retry the task."),
     "merge_refused": ("GitHub refused to merge the pull request.", "Fix what it refused on, then retry the task."),
     "merge_wait_stale": (
@@ -985,7 +1007,16 @@ CAUSES: dict[str, tuple[str, str]] = {
 
 
 def _open_findings(cause: str, count: str) -> tuple[str, str]:
-    """The sentence for a review that left findings open, with their count when the record has one."""
+    """The sentence for a review that left findings open, with their count when the record has one. A review loop
+    that stopped on a cause that left no findings records none open ("0", supervisor/rules.py _stopped): its conflict
+    is said alone."""
+    if count == "0":
+        if cause == "review_unresolved_conflict":
+            return (
+                "The pull request conflicts with the default branch.",
+                "Resolve the conflict and merge, or start the task over.",
+            )
+        return CAUSES["review_ended_by_cause"]
     if count.isdigit() and int(count) > 0:
         number = int(count)
         found = "one finding" if number == 1 else f"{number} findings"
@@ -995,6 +1026,15 @@ def _open_findings(cause: str, count: str) -> tuple[str, str]:
     if cause == "review_unresolved_conflict":
         text = text[:-1] + ", and the pull request conflicts with the default branch."
     return text, "Retry it first, or merge it as it is, or fix the findings on its branch."
+
+
+# Why a review or security review gave no verdict, by the cause its record names: one that never ran, since the task's
+# spend limit or its goal's budget was used before it, says so. Any other cause, and a record from before causes were
+# recorded, reads as one that gave none.
+_NO_VERDICT = {
+    failures.NO_GRANT: "did not run because the task had used up its spend limit",
+    failures.GOAL_BUDGET_ENDED: "did not run because the goal had no budget left for it",
+}
 
 
 def stop(diagnosis: dict[str, Any] | None) -> tuple[str, str]:
@@ -1011,10 +1051,12 @@ def stop(diagnosis: dict[str, Any] | None) -> tuple[str, str]:
 
 
 def failure(task: dict) -> tuple[str, str]:
-    """A failed task's cause and next step, from its diagnosis (`stop`): the same words its card shows."""
-    from meta_harness.supervisor import explain
+    """A failed task's cause and next step, from its diagnosis (`stop`): the same words its card shows. A task whose
+    review passed at its pull request's current commit (failures.review_passed) has the card that asks for the
+    merge."""
+    from meta_harness.supervisor import explain, failures
 
-    return stop(explain.diagnose(task))
+    return stop(explain.diagnose(task, "review_clean_conflict" if failures.review_passed(task) else ""))
 
 
 _ON = {
@@ -1146,6 +1188,22 @@ class _Facts(dict):
             return _ON.get(str(self.get("on") or ""), "its checks")
         if key in CHECK_WORDS:
             return CHECK_WORDS[key](self)
+        if key == "gave_no_verdict":
+            return _NO_VERDICT.get(str(self.get("cause") or ""), "gave no verdict")
+        if key == "why_stopped":
+            # What stopped a review loop after its review passed, as its card says it, without the card's step: a
+            # clause, to follow "but".
+            why = {
+                "kind": self.get("why_stop") or "",
+                "cause": self.get("why_stop_cause"),
+                "fix": self.get("why_stop_fix"),
+            }
+            return _as_clause(stop(why)[0]) if why["kind"] else ""
+        if key == "passed_but":
+            why = self["why_stopped"]
+            return (
+                f"The review passed, but {why}." if why else "The review passed, and the pull request has not merged."
+            )
         defaults = {
             "checks": "its checks",
             "files": "a workflow file",
@@ -1186,7 +1244,7 @@ class _Facts(dict):
             return _open_findings(cause, str(self.get("findings_open") or ""))
         found = CAUSES.get(cause)
         # A stop's own facts, such as the change a wait was for, fill its sentence.
-        return (found[0].format_map(self), found[1].format_map(self)) if found else stop(None)
+        return (found[0].format_map(self).strip(), found[1].format_map(self).strip()) if found else stop(None)
 
 
 def _filled(template: str, facts: dict[str, Any]) -> str:
@@ -1255,6 +1313,15 @@ def say(
 
 # Names that keep their capital inside a sentence.
 _NAMES = ("GitHub", "Muxxy", "Jira")
+
+
+def _as_clause(text: str) -> str:
+    """A sentence to go inside another, after "but": its first sentence, with no capital, unless a name, and no
+    stop."""
+    line = next(iter(sentences(text)), "").rstrip(".…")
+    if line[:1].isupper() and (line[1:2].islower() or line[1:2] == " ") and not line.startswith(_NAMES):
+        return line[0].lower() + line[1:]
+    return line
 
 
 def inline(raw: str | None, voice: dict[str, Any] | None = None) -> str:

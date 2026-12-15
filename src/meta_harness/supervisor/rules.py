@@ -106,6 +106,9 @@ OVER = ("canceled", "failed_goal_ended", "goal_ended")
 # itself has been tried. The goal goes on without it, and lists it when it ends. It keeps its moves, so its
 # owner can act on it at any time.
 SET_ASIDE = "set_aside"
+# The situation of a review_unresolved task whose review loop stopped on a cause that left no review's findings
+# standing (failures.findings_left), once Muxxy has no step of its own left for it (_stopped_review).
+REVIEW_ENDED = "review_ended_by_cause"
 # What is set aside. Anything else that ends at a person still does, at every level: a budget, the kill
 # switch, a goal that is not running, a review a person took, and what only a person can give, such as an
 # approval the code host wants or a key for a reviewing model.
@@ -116,6 +119,7 @@ SETS_ASIDE = (
     "failed_retry_off",
     "failed_restarts_used",
     "review_unresolved",
+    REVIEW_ENDED,
     "review_unresolved_conflict",
     "review_clean_conflict",
     "merge_held",
@@ -355,14 +359,18 @@ class Facts:
     actions_down: bool = False
     missing_long: bool = False
     checks_restarted: bool = False
-    # For a review_unresolved task whose review loop ended on a pull request check that stopped, where no failure was
-    # the work's (failures.check_stop): the cause, and the checks' data as the run recorded it (loop.CHECK_FACTS),
-    # which said.py words. For any other task whose pull request has a check that stopped (mergeable checks_stopped):
-    # no cause, and the data the Task Manager read of those checks: their names, how the first stopped and the code
-    # host's words for it.
-    check_cause: str = ""
-    check_facts: tuple[tuple[str, Any], ...] = ()
-    # For a task that waits for its repo's time limit (check_cause check_limit_low): the open issue that raises the
+    # For a failed or review_unresolved task: the cause its record names that the table knows (failures.of; for a
+    # review loop, failures.review_stop), read once, which every rule for it decides from. Empty for a record whose
+    # cause the table lacks, which is decided as every record was before causes were recorded. A review loop that
+    # stopped on a cause outside failures.FINDINGS left no review's findings standing.
+    cause: str = ""
+    # The data a sentence about that stop names: for a review loop that ended on a pull request check that stopped,
+    # where no failure was the work's (failures.CHECK_CAUSES), the checks' data as the run recorded it
+    # (loop.CHECK_FACTS), which said.py words. For any other task whose pull request has a check that stopped
+    # (mergeable checks_stopped): the data the Task Manager read of those checks: their names, how the first stopped
+    # and the code host's words for it.
+    cause_facts: tuple[tuple[str, Any], ...] = ()
+    # For a task that waits for its repo's time limit (cause check_limit_low): the open issue that raises the
     # limit, as a person names it (planner/check_limits.py); empty while none is open. And the default branch's
     # workflow commits its pull request does not stand on (run_service/checks_again.py workflows_behind) while its
     # checks have not run with them yet (loop._ran_with); empty otherwise. Those commits are the ledger's finding for
@@ -566,12 +574,13 @@ def decide(facts: Facts) -> Decision:
 
 def _stopped(decision: Decision, facts: Facts) -> dict[str, Any]:
     """A stop's facts with the situation it stopped in, which its stop is logged with (stops.py), and the findings
-    a review left open, which its sentence counts (said.py)."""
-    return {
-        **decision.facts,
-        "cause": decision.situation,
-        **({"findings_open": facts.findings_open} if facts.findings_open > 0 else {}),
-    }
+    a review left open, which its sentence counts (said.py). A review loop that stopped on a cause that is no
+    review's findings (failures.findings_left) records none open, so its sentence says no review left findings."""
+    if facts.status == "review_unresolved" and not failures.findings_left(facts.cause):
+        found = {"findings_open": 0}
+    else:
+        found = {"findings_open": facts.findings_open} if facts.findings_open > 0 else {}
+    return {**decision.facts, "cause": decision.situation, **found}
 
 
 def paused_waits(facts: Facts) -> Decision:
@@ -829,18 +838,69 @@ def _failed(facts: Facts) -> Decision:
             action="retry_stronger",
             kind="failed_try_stronger",
         )
+    if facts.failure == "permanent":
+        return _ask_after_stop(
+            facts,
+            "failed",
+            "the task failed on its own work, and Muxxy has taken every step it takes by itself",
+            kind="failed",
+        )
+    return _ask_after_stop(
+        facts,
+        "failed",
+        f"the task failed because of a problem outside it, and its goal is {facts.goal}, so a retry would not start",
+        kind="failed_goal_held",
+        ask="Resume the goal, then retry the task.",
+    )
+
+
+# What a person is asked of a task that stopped on a cause Muxxy takes no further step for by itself.
+STOP_ASK = "Retry it, or cancel it if you no longer want the work."
+
+
+def _ask_after_stop(
+    facts: Facts, situation: str, reason: str, *, kind: str, ask: str = STOP_ASK, named: dict[str, Any] | None = None
+) -> Decision:
+    """A person asked about a task that stopped on a cause Muxxy takes no further step for by itself: its sentence is
+    the cause's own, with the step that lets it go on (`_stop`, said.py `stop`), as the task's card says them, and
+    its moves are ranked by what lifts the cause, the most likely first (moves.ranked, moves.after_stop). The one ask
+    of a failed task (`_failed`) and of a review loop that stopped on a cause that is no review's findings
+    (`_stopped_review`). named: what else its sentence names, such as the pull request."""
     return Decision(
         "operator",
-        "failed",
-        "the task failed on its own work, and Muxxy has taken every step it takes by itself"
-        if facts.failure == "permanent"
-        else f"the task failed because of a problem outside it, and its goal is {facts.goal}, so a retry would not start",
-        ask="Retry it, or cancel it if you no longer want the work."
-        if facts.failure == "permanent"
-        else "Resume the goal, then retry the task.",
-        kind="failed" if facts.failure == "permanent" else "failed_goal_held",
-        facts={"goal": facts.goal, **_stop(facts)},
+        situation,
+        reason,
+        ask=ask,
+        kind=kind,
+        facts={"goal": facts.goal, **_stop(facts), **(named or {})},
     )
+
+
+def _stopped_review(facts: Facts) -> Decision:
+    """A review_unresolved task whose review loop stopped on a cause that left no review's findings standing, once
+    Muxxy has no step of its own left for it (_parked): only a person lifts the cause, a problem outside the task
+    stopped it and the Task Manager sends it back no more, or nothing else it does fits the cause. A person is asked
+    with the cause's own sentence, and offered first the move that lifts it, Retry when a new review can pass
+    (_ask_after_stop): never more fix rounds, which are for a review's findings. At YOLO Muxxy presses that Retry
+    itself while the task has tries and its cause no longer holds (_first_move), and at Assertive it is set aside. A
+    review that passed at its pull request's current commit is asked for its merge instead (_parked)."""
+    if facts.cause in failures.PERSON_LIFTS:
+        reason = "its review loop stopped on a cause only a person lifts, so the Task Manager starts no run for it"
+    elif facts.failure == "transient":
+        reason = (
+            "its review loop stopped on a problem outside the task, and the Task Manager does not send it back by "
+            "itself"
+        )
+    else:
+        reason = "its review loop stopped before a review passed, and Muxxy has taken every step it takes by itself"
+    return _ask_after_stop(facts, REVIEW_ENDED, reason, kind="review_ended_by_cause", named=_named(facts))
+
+
+def _why_stopped(facts: Facts) -> dict[str, str]:
+    """What stopped a review loop after its review passed, for the ask for its merge (said.py why_stopped): the
+    stop's facts (_stop) under names of their own. A set-aside of that ask then says the passed review's sentence,
+    not the stop's step, such as a higher limit or a split, which would drop work that passed."""
+    return {f"why_{key}": text for key, text in _stop(facts).items()}
 
 
 def _waits_for_work(facts: Facts) -> Decision:
@@ -1180,42 +1240,61 @@ def _parked(facts: Facts) -> Decision:
             kind="retry_after_outside_review",
             facts=_named(facts),
         )
-    stopped = facts.status == "review_unresolved" and facts.failure == "transient" and not facts.failed_long_ago
+    # Its review loop was stopped by the system, or a review run gave no verdict for a reason of its own, not by its
+    # findings: it goes back through the loop, with the retry waits. A cause the table names decides first, whatever
+    # step the loop stopped at and however long ago: going back to review is what lifts it, where more fix rounds on
+    # a stronger model are for findings. A stop read by its words, a check that stopped (_check_stopped), and a review
+    # that passed at its pull request's current commit (the clean review below), go back only within RETRY_WINDOW, as
+    # before.
+    transient = facts.status == "review_unresolved" and facts.failure == "transient"
+    named = bool(facts.cause) and facts.cause not in failures.CHECK_CAUSES
+    stopped = transient and (not facts.failed_long_ago or (named and not facts.clean_review))
     if stopped and facts.goal in SWEPT:
-        # Its review loop was stopped by the system, not by its findings: it goes back through the loop.
+        reviewer = facts.cause in failures.REVIEWER_STOPS
         if facts.drives_left and facts.retry_due:
             return Decision(
                 "supervisor",
                 "review_stopped",
-                "its review was stopped by a problem outside the task, not by its findings",
+                "a review run ended without a verdict, so the Task Manager sends it back to review"
+                if reviewer
+                else "its review was stopped by a problem outside the task, not by its findings",
                 action="review",
-                kind="review_stopped",
+                kind="review_no_verdict_again" if reviewer else "review_stopped",
                 facts=_named(facts),
             )
         if facts.drives_left:
             return Decision(
                 "supervisor",
                 "retry_waiting",
-                "its review was stopped by a problem outside the task, and the Task Manager sends it back to review "
-                "once its wait is over",
+                "a review run ended without a verdict, and the Task Manager sends it back to review once its wait is "
+                "over"
+                if reviewer
+                else "its review was stopped by a problem outside the task, and the Task Manager sends it back to "
+                "review once its wait is over",
                 action="wait",
-                kind="retry_waiting_review",
+                kind="review_no_verdict_waiting" if reviewer else "retry_waiting_review",
                 facts={**_named(facts), **_at(facts)},
             )
-    if facts.status == "review_unresolved" and facts.check_cause in failures.CHECK_CAUSES:
+    if facts.status == "review_unresolved" and facts.cause in failures.CHECK_CAUSES:
         # Its review loop ended on a check that stopped, and no review has findings: decided from that cause, before
         # any rule that speaks of a review. An outage that is over sent it back above, when its goal runs.
         return _check_stopped(facts)
     if facts.status == "review_unresolved" and facts.clean_review:
         # The review passed: what is left is the conflict, which a fresh set of fix rounds resolves first. A
         # goal that merges by itself has it merged once a review is clean again; any other gets it back ready.
+        # Merge is the step most likely to finish it, whatever its loop stopped on after the review passed: a start
+        # over or a split would drop work that passed.
         passed = (
             "its review passed, and only a conflict with the default branch kept it from merging"
             if facts.mergeable in ("conflict", "unknown")
             else "its last review passed at its pull request's current commit, and it has not merged"
         )
         conflicted = facts.mergeable in ("conflict", "unknown")
-        if facts.goal in SWEPT and facts.drives_left:
+        # Only a person lifts its cause: the Task Manager's merge or review would run a model the task cannot pay
+        # for, a conflict's fix run or a merge's security review, or fail on the same setting. A person's Merge
+        # starts a new count of what the task spends (tasks/service.py requeue).
+        person = facts.cause in failures.PERSON_LIFTS
+        if facts.goal in SWEPT and facts.drives_left and not person:
             return Decision(
                 "supervisor",
                 "review_clean_conflict",
@@ -1224,6 +1303,8 @@ def _parked(facts: Facts) -> Decision:
                 kind="review_clean_conflict_resolve" if conflicted else "review_clean_unmerged_merge",
                 facts=_named(facts),
             )
+        # A loop that stopped after the review passed on a cause of its own says it, as the task's card does.
+        why = _why_stopped(facts) if person or (transient and named) else {}
         return Decision(
             "operator",
             "review_clean_conflict",
@@ -1231,10 +1312,30 @@ def _parked(facts: Facts) -> Decision:
             ask="Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes."
             if conflicted
             else "Merge it: its review passed.",
-            kind="review_clean_conflict" if conflicted else "review_clean_unmerged",
-            facts=_named(facts),
+            kind=("review_clean_conflict_stopped" if conflicted else "review_clean_unmerged_stopped")
+            if why
+            else ("review_clean_conflict" if conflicted else "review_clean_unmerged"),
+            facts={**_named(facts), **why},
         )
-    if facts.status == "review_unresolved" and facts.goal in SWEPT and facts.fix_again_left and facts.drives_left:
+    if facts.status == "review_unresolved" and facts.cause in failures.PERSON_LIFTS:
+        # Only a person lifts its cause: the task's spend limit or its goal's budget was used and a budget hold for
+        # more ended with none, or a setting is wrong. Any step that runs a model would stop the same way, a review, a
+        # conflict's fix run and a merge's security review alike, so the Task Manager takes none, at any level.
+        return _stopped_review(facts)
+    if transient and named:
+        # A problem outside the task stopped it, and the Task Manager sends it back no more: its tries are used, or
+        # its goal does not run. A person is asked, with Retry first.
+        return _stopped_review(facts)
+    # Whether its review loop stopped with a review's findings standing. Only then does a rule below speak of findings
+    # or offer their steps: more fix rounds on a stronger model, a start over, Merge as it is.
+    findings = failures.findings_left(facts.cause)
+    if (
+        facts.status == "review_unresolved"
+        and findings
+        and facts.goal in SWEPT
+        and facts.fix_again_left
+        and facts.drives_left
+    ):
         return Decision(
             "supervisor",
             "review_unresolved_fix_again",
@@ -1243,9 +1344,10 @@ def _parked(facts: Facts) -> Decision:
             kind="review_unresolved_fix_again",
             facts=_named(facts),
         )
-    if facts.status == "review_unresolved" and facts.mergeable == "conflict":
+    if facts.status == "review_unresolved" and (facts.mergeable == "conflict" or facts.cause == "conflict_unresolved"):
         # Resolving a conflict needs no person: the review loop brings the base in and resolves it before it
-        # reviews. Said apart for an operator, since nothing else on the task's page shows the conflict.
+        # reviews. Said apart for an operator, since nothing else on the task's page shows the conflict. A loop that
+        # stopped on a conflict its fix runs did not resolve comes here whatever GitHub says now.
         if facts.goal in SWEPT and facts.drives_left:
             return Decision(
                 "supervisor",
@@ -1270,6 +1372,8 @@ def _parked(facts: Facts) -> Decision:
             kind="review_unresolved_conflict",
             facts=_named(facts),
         )
+    if facts.status == "review_unresolved" and not findings:
+        return _stopped_review(facts)
     if facts.status == "review_unresolved" and facts.goal in SWEPT and facts.start_over_left:
         return _start_over(
             "review_unresolved",
@@ -1366,11 +1470,11 @@ def _check_stopped(facts: Facts) -> Decision:
     the outage as why."""
     from meta_harness import said
 
-    if facts.check_cause == failures.CHECK_LIMIT_LOW:
+    if facts.cause == failures.CHECK_LIMIT_LOW:
         return _limit_low(facts)
-    cause = facts.check_cause if facts.check_cause in failures.CHECK_ASKS else failures.CHECK_STOPPED
-    named = {**dict(facts.check_facts), **_named(facts)}
-    if facts.check_cause == failures.CHECKS_STOPPED_OUTSIDE:
+    cause = facts.cause if facts.cause in failures.CHECK_ASKS else failures.CHECK_STOPPED
+    named = {**dict(facts.cause_facts), **_named(facts)}
+    if facts.cause == failures.CHECKS_STOPPED_OUTSIDE:
         named["reason"] = "GitHub Actions was down"
     return Decision("operator", cause, said.happened(cause, named), ask=said.KINDS[cause].next, kind=cause, facts=named)
 
@@ -1384,7 +1488,7 @@ def _limit_low(facts: Facts) -> Decision:
     does not stand on, raised by Muxxy's task or by hand, the Task Manager sends it back through its review loop,
     whose wait runs the check again on the new file: once for those commits, which the ledger keeps as the
     send-back's finding. If the check stops again at a limit still too low, the task waits again."""
-    named = {**dict(facts.check_facts), **_named(facts)}
+    named = {**dict(facts.cause_facts), **_named(facts)}
     if facts.workflows_behind and facts.goal in RUNNABLE:
         return Decision(
             "supervisor",
@@ -1532,8 +1636,8 @@ def _stopped_check(facts: Facts, sends: bool) -> Decision:
     down it waits for Actions. Each send-back is one of the task's drives: once they are used, a person is asked,
     with Retry first. sends: whether the Task Manager may send it back at all; a task whose goal does not run has a
     person asked at once."""
-    named = {**dict(facts.check_facts), **_named(facts)}
-    checks = ", ".join(dict(facts.check_facts).get("check") or ()) or "the check"
+    named = {**dict(facts.cause_facts), **_named(facts)}
+    checks = ", ".join(dict(facts.cause_facts).get("check") or ()) or "the check"
     if facts.actions_down:
         return waiting_on("github_actions")
     if sends and facts.drives_left:
@@ -1704,16 +1808,23 @@ RULES: dict[str, Rule] = {
     "retry_after_outside_review": Rule(("retry_after_outside",), _SUP, "system_retry", "after_outside"),
     "review_stopped": Rule(("review_stopped",), _SUP, "system_retry", "drives_left"),
     "retry_waiting_review": Rule(("retry_waiting",), _SUP),
+    # A review run that gave no verdict for a reason of its own goes back to review, with the retry waits.
+    "review_no_verdict_again": Rule(("review_stopped",), _SUP, "system_retry", "drives_left"),
+    "review_no_verdict_waiting": Rule(("retry_waiting",), _SUP),
     "review_clean_conflict_resolve": Rule(("review_clean_conflict",), _SUP, "conflict", "drives_left"),
     "review_clean_unmerged_merge": Rule(("review_clean_conflict",), _SUP, "merge", "drives_left"),
     "review_clean_conflict": Rule(("review_clean_conflict",), _OP),
     "review_clean_unmerged": Rule(("review_clean_conflict",), _OP),
+    "review_clean_conflict_stopped": Rule(("review_clean_conflict",), _OP),
+    "review_clean_unmerged_stopped": Rule(("review_clean_conflict",), _OP),
     "review_unresolved_fix_again": Rule(("review_unresolved_fix_again",), _SUP, "stronger", "fix_again_left"),
     "review_unresolved_conflict_fix": Rule(("review_unresolved_conflict",), _SUP, "conflict", "drives_left"),
     "start_over_conflict": Rule(("review_unresolved_conflict", "merge_conflict"), _SUP, "conflict", "start_over_left"),
     "review_unresolved_conflict": Rule(("review_unresolved_conflict",), _OP),
     "start_over_unresolved": Rule(("review_unresolved",), _SUP, "", "start_over_left"),
     "review_unresolved": Rule(("review_unresolved",), _OP),
+    # A review loop that stopped on a cause that left no review's findings standing, with no step of Muxxy's left.
+    REVIEW_ENDED: Rule((REVIEW_ENDED,), _OP),
     "merge_held": Rule(("merge_held",), _OP),
     "security_refused": Rule(("security_refused",), _OP),
     "merge_unreviewed": Rule(("merge_unreviewed",), _OP),

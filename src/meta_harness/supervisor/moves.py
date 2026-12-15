@@ -208,9 +208,21 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("retry", "edit_issue", "cancel")
     if situation == "failed":
         # The task's own work stopped it: the move that lifts its cause comes first, and Retry follows it.
-        first = (facts.lift,) if facts.lift in MOVES and facts.lift != failures.RUN else ()
-        return (*first, "retry", "cancel")
+        return after_stop(facts)
+    if situation == "review_ended_by_cause":
+        # Its review loop stopped on a cause that left no review's findings: the same moves, Retry sending it back to
+        # review. A person may still start it over. Neither merge is offered: no review passed, and none left
+        # findings to merge with.
+        return after_stop(facts, "start_over")
     return ()
+
+
+def after_stop(facts: "Facts", *more: str) -> tuple[str, ...]:
+    """The moves for a task that stopped on a cause Muxxy takes no further step for (rules._ask_after_stop), ranked by
+    what lifts the cause (failures.Read.lift): the move that does, when one does, then Retry, which runs it again or
+    sends it back to review, then the others, then Cancel."""
+    first = (facts.lift,) if facts.lift in MOVES and facts.lift != failures.RUN else ()
+    return (*first, "retry", *more, "cancel")
 
 
 # The moves Muxxy may take itself at YOLO, each with the fact that says its tries are left. Merge and cancel are
@@ -376,7 +388,9 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
         return None
     owner = str(standing.get("owner") or "")
     situation = str(standing.get("situation") or "")
-    diagnosis = explain.diagnose(task, situation)
+    # A review that passed at the pull request's current commit has the card that asks for the merge, in the ask and
+    # once that ask is set aside (standing.for_tasks review_passed).
+    diagnosis = explain.diagnose(task, "review_clean_conflict" if standing.get("review_passed") else situation)
     standing = {**standing, "step": step_of(owner, situation)}
     if owner == "outside" or (status == "queued" and (task.get("held") or {}).get("kind") == "outside"):
         return {**standing, "moves": [], "recommended": None, "diagnosis": diagnosis}

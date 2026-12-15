@@ -333,6 +333,8 @@ class RunTask:
         self._workflow_approved = False
         # Set once a budget hold ended with no more budget: the task then ends, and never holds again.
         self._budget_ended = False
+        # Whether that hold was for the goal's budget, and how it ended (_no_grant). Data only.
+        self._ended_hold: tuple[bool, str] | None = None
         self._task_type = ""
         # The repos the task's runs read besides their own (TaskSpec.reads).
         self._reads: list[str] = []
@@ -348,8 +350,8 @@ class RunTask:
         # The kind and facts of how the task ends (said.py KINDS), set where its outcome is decided and read when
         # its status is written. Data only: no activity, timer or signal changes, so replay is unaffected.
         self._why: tuple[str, dict] | None = None
-        # Why the last run that never ended stopped: the type of the error run_harness raised, or failures.NO_GRANT for
-        # a run that got no grant to start with (_stopped_by).
+        # Why the last run that never ended stopped: the type of the error run_harness raised, or, for a run that got
+        # no grant to start with, failures.NO_GRANT or GOAL_BUDGET_ENDED (_stopped_by, _no_grant).
         self._cause = ""
         # The cause of the last run's failure on Muxxy's side, once taking the run up again did not get it past
         # (failures.of_run); "" for any other end. Data only, set and read in the same step.
@@ -639,8 +641,8 @@ class RunTask:
 
     def _stopped_by(self, harness: HarnessResult | None) -> str:
         """Why the last run stopped, as the `cause` fact of a stop whose cause differs from record to record
-        (failures.RECORDS_CAUSE): its end reason when it ended, else the type of the error it raised, or
-        failures.NO_GRANT when it got no grant to start with."""
+        (failures.RECORDS_CAUSE): its end reason when it ended, else the type of the error it raised, or why it got
+        no grant to start with (_no_grant)."""
         return harness.end_reason if harness is not None else self._cause
 
     def _holds(self) -> bool:
@@ -710,8 +712,17 @@ class RunTask:
                 ended = _hold_ended(answer)
                 await self._budget_hold(False, f"{why}, and {ended}")
                 self._budget_ended = True
+                self._ended_hold = (for_goal, ended)
                 return None, limit
             limit = _raised(answer, limit)
+
+    def _no_grant(self, limit: Decimal) -> tuple[str, str]:
+        """Why a run got no grant, as the cause its stop records and the words of its reason: the goal's budget, when
+        the hold for it ended with none, else the task's spend limit. Data only, read from the hold's own end."""
+        held = self._ended_hold
+        if held is not None and held[0]:
+            return failures.GOAL_BUDGET_ENDED, f"the goal had no budget left for the task's runs, and {held[1]}"
+        return failures.NO_GRANT, f"the task spent its {usd(limit)} spend limit"
 
     async def _parallel_grant(
         self, picked: list[Candidate], limit: Decimal
@@ -936,6 +947,11 @@ class RunTask:
                     request.goal_id, limit, spent, _need(attempts, "task"), f"run {len(attempts) + 1}"
                 )
                 if left is None:
+                    cause, spent_words = self._no_grant(limit)
+                    if cause == failures.GOAL_BUDGET_ENDED:
+                        # The hold was for the goal's budget, not the task's own limit (_no_grant).
+                        self._because("goal_budget_ended", ended=self._ended_hold[1] if self._ended_hold else "")
+                        raise _failed(spent_words, attempts)
                     self._because("spend_limit_used", usd=usd(limit), runs=len(attempts))
                     raise _failed(f"the task spent its {usd(limit)} spend limit after {len(attempts)} runs", attempts)
                 attempt = len(attempts) + 1
@@ -1456,9 +1472,10 @@ class RunTask:
                     continue
                 if checked.asked:
                     # Nobody is asked at this level. What is not passed is fixed, or the task ends and says why.
-                    ended = f"its security review gave no verdict: {checked.why}"
+                    # Each said without its own full stop, which the reason below puts after it.
+                    ended = f"its security review gave no verdict: {checked.why.rstrip('.')}"
                     if not checked.why:
-                        ended = f"a security review did not pass it: {checked.summary}"
+                        ended = f"a security review did not pass it: {checked.summary.rstrip('.')}"
                         # A result that says whether a fix run was left carries the task's own count, which a
                         # send-back does not start again. One from before that counts rounds within this push.
                         if checked.fix is False:
@@ -2789,8 +2806,8 @@ class RunTask:
             loop.request.goal_id, loop.limit, loop.spent, _need(loop.attempts, kind), what
         )
         if grant is None:
-            self._cause = failures.NO_GRANT
-            return None, f"the task spent its {usd(loop.limit)} spend limit"
+            self._cause, words = self._no_grant(loop.limit)
+            return None, words
         run_id = run_id_for(info.workflow_id, attempt)
         self._current_run_id = run_id
         harness, decision, detail, run_spent = await self._try(
