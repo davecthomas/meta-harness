@@ -1,6 +1,7 @@
 """A failed task is decided from its cause (rules._failed), as a stopped review loop is (rules._parked): a model is sent
 only a failure that is the work's (failures.stronger_serves). A cause only a person lifts, a wait, what only a person
-gives, a full disk and a conflict never run on a stronger model. These run without Postgres."""
+gives, a full disk and a conflict never run on a stronger model, by the Task Manager or by a person's Run again on a
+set-aside task (planner/aside_api.py). These run without Postgres."""
 
 import dataclasses
 import itertools
@@ -8,6 +9,7 @@ import itertools
 import pytest
 
 from meta_harness import said
+from meta_harness.planner import aside_api
 from meta_harness.supervisor import explain, failures, moves, rules
 from meta_harness.supervisor.rules import Facts, decide
 
@@ -170,3 +172,34 @@ def test_a_cause_a_move_of_muxxys_own_lifts_gets_that_move_and_no_stronger_model
     assert decide(dataclasses.replace(facts, autonomy="yolo")).action == "retry"
     spent = decide(dataclasses.replace(facts, autonomy="yolo", drives_left=False))
     assert (spent.owner, spent.situation) == ("planner", rules.SET_ASIDE)
+
+
+class _Retries:
+    """The Task API's retry, recorded: the complexity each retry asked for."""
+
+    def __init__(self) -> None:
+        self.asked: list[str | None] = []
+
+    def retry(self, task_id: str, actor: str | None = None, complexity: str | None = None) -> dict:
+        self.asked.append(complexity)
+        return {}
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        *(_task(cause) for cause in sorted(failures.CAUSES)),
+        {"status": "failed", "status_reason": "something nobody expected", "reason_kind": None, "reason_facts": {}},
+    ],
+    ids=[*sorted(failures.CAUSES), "read_from_words"],
+)
+def test_run_again_on_a_set_aside_task_uses_a_stronger_model_only_where_the_task_manager_would(task: dict):
+    """A person's Run again on a failed task the goal set aside (aside_api.restart) reads the rule the Task Manager
+    decides with (rules.stronger_for). A failure that is the work's runs on a stronger model, as the Task Manager's
+    retry_stronger would. Any other runs again at the task's own tier, as a person's Retry does: a spend limit would
+    stop a stronger model the same way."""
+    retries = _Retries()
+    did = aside_api.restart(retries, {"id": "t-1", **task}, "dave")
+    manager = decide(_facts(task)).action == "retry_stronger"
+    assert retries.asked == ["high" if manager else None]
+    assert did == ("retried it with a stronger model" if manager else "retried it")
