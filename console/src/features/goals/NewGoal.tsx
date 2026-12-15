@@ -556,10 +556,8 @@ export function NewGoal() {
     describe: `the new goal${title.trim() ? ` "${title.trim().slice(0, 60)}"` : ""}`,
     // The open panel is in the address: stepping between panels is not leaving.
     ownsQuery: true,
-    // Save here saves the goal without starting it, so leaving never starts work.
-    // A send that failed throws, so the prompt says why and what to do next: with no answer, Muxxy may have
-    // made the goal anyway.
-    save: async () => (await create(false, sender.send)) !== null,
+    // No Save here: a goal saved on leaving would be stored as paused, with no plan, and nothing leads back
+    // to Plan and build. Leaving never makes a goal the person didn't choose to make.
     discard: () => {
       setStatement("");
       setLabel("");
