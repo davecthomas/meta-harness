@@ -1,6 +1,6 @@
 # VL-16183 handoff: where the build stands
 
-Written 2026-12-15 at 7:05 AM Central, after PR #1694 merged. Jira issue VL-16183: "Checks and fix rounds: each check runs once, and each failure goes to its owner".
+Written 2026-12-15 at 7:05 AM Central, after PR #1694 merged. The CI section was added at 7:20 AM. Jira issue VL-16183: "Checks and fix rounds: each check runs once, and each failure goes to its owner".
 
 ## The spec
 
@@ -36,9 +36,39 @@ Then close PR #1677 without merging and move VL-16183 to Done.
 
 Part 11 needs part 10's code. Parts 12 and 13 both change the console and `said.py`, so build them one at a time too.
 
-## Part 10: the coverage check is close to its limit
+## CI checks: why jobs have time limits, and why they take so long
 
-"what this change adds unchecked" reruns the whole suite under coverage to report which changed lines no test ran. It ignores its own test results (`|| true`) and has a 25-minute limit. Passes over the last 77 runs took 11 to 18 minutes. On PR #1694 its first run was cut off at 25 minutes: its log shows six tests failing under coverage between 87% and 98%, then no progress for 8 minutes. The second run passed in 20 minutes. The suite gives each test 120 s (360 s in `tests/test_principles.py`, via pytest-timeout). The likely cause is the decision-walk tests passing that limit under coverage on CI's slower runner. Not confirmed: the cut-off run never printed its summary.
+**Why the limits exist.** GitHub lets a job run for up to 6 hours unless its workflow sets `timeout-minutes`. Every job in `.github/workflows/` sets one, so a stuck job (a hung test, a server that never answers) stops in minutes and frees the pull request, where it would otherwise hold it for 6 hours. The workflow comments say a limit "only stops a stuck job, so it sits well above" a normal run, and the coverage job's is "about one and a half times the slowest".
+
+**What went wrong.** The coverage check, "what this change adds unchecked" in `control-plane.yml`, reruns the whole suite under coverage to report which changed lines no test ran. It decides nothing: it ignores its own test results (`|| true`) and is not a required check. It has outgrown its limit twice:
+
+- Dec 10: at a 15-minute limit, GitHub cut it off on four pull requests, and each needed a rerun before it could merge. PR #1371 moved the type check into a job of its own and raised the limit to 25 minutes.
+- Dec 15: PR #1694's first run was cut off at 25 minutes. The rerun passed in 19:39, with "4 failed, 7102 passed".
+
+**Why it takes so long.** Four tests walk every combination of the Task Manager's facts and decide each one. Under coverage on CI, each passes its per-test limit (pytest-timeout: 120 s, or 360 s in `tests/test_principles.py`) and fails:
+
+- `tests/test_principles.py::test_p1_every_situation_has_an_owner_and_a_next_step` (over 360 s)
+- `tests/test_principles.py::test_every_channel_serves_text_and_none_breaks_the_rule[standing]` (over 360 s)
+- `tests/supervisor/test_moves.py::test_every_move_offered_is_a_known_one_and_only_an_operator_is_offered_any` (over 120 s)
+- `tests/supervisor/test_rules.py::test_every_combination_of_facts_has_an_owner_a_driver_and_for_a_person_a_button` (over 120 s)
+
+Together they hold the runner's workers for up to 16 minutes before they are stopped. Measured on a 10-core Mac: the slowest walk takes 75 s plain and 156 s under coverage, and the whole suite about 3 minutes plain and 5:44 under coverage. CI's runner is about 3.4 times slower under coverage (19:39 against 5:44).
+
+The walks grow with every cause, situation and fact the Task Manager learns, and VL-16183 added many. `_walk()` in `tests/test_principles.py` is cached, but only inside one test process. Under `pytest -n auto`, each worker that runs one of these tests walks again.
+
+The same tests pass in the plain "control plane tests" job (7 minutes), where nothing slows them. The other long checks on PR #1694 took: zero-cost end-to-end 12:49, the console part of the sandbox check 9:09, console web app 7:04. So the coverage check decides how long each pull request waits: 13 to 20 minutes, plus a rerun when it is cut off.
+
+**Is it a problem? Yes.**
+
+- A cut-off costs a rerun of up to 25 minutes before a merge, though nothing is wrong with the change.
+- The coverage report is incomplete: the four tests stop early, so lines that only they run are reported as untested.
+- It gets worse with each change to the Task Manager. Raising the limit from 15 to 25 minutes on Dec 10 bought five days.
+
+**What would fix it (not built), smallest first:**
+
+1. Keep the four walks out of the coverage run, behind a mark the coverage job leaves out. They still run, and must pass, in "control plane tests".
+2. Make the walks cheaper: share one walk among the tests that need it, or skip facts that cannot change the decision.
+3. Then set the coverage job's limit back to about one and a half times its slowest normal run.
 
 ## What is in this folder
 
@@ -63,7 +93,7 @@ Other agents open pull requests in this repo. Before each push and merge, compar
 - Console texts that are false for the cause `checks_still_fail`: the Merge as it is confirm, `needCommands.ts` and the help on Start over. The task's page has no mark for a fix round that changed nothing. Part 12's brief covers these.
 - `checks_still_fail` does not wait for the default branch to move. A person presses Retry.
 - `rules._failed` still offers a stronger model for a failed task whose cause only a person can lift.
-- The coverage check ("what this change adds unchecked") runs the whole suite under coverage with a 25-minute limit. Over the last 77 runs, passes took 11 to 18 minutes. See "Part 10" below.
+- The coverage check is near its time limit and four tests fail under it: see "CI checks" above.
 - `tests/tasks/test_task_service.py` leaves a held task that later tests in the same database can read. PR #1693 only made the one test that read it stop depending on it.
 
 ## State of the machine
