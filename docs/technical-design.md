@@ -959,7 +959,8 @@ Each rule prevents a known way for work to stop or be wasted:
 - **Ask for a repo, never for a step, when the code is elsewhere.** A Jira issue whose code is in a repo its goal
   lacks is held for its repo, with the goal's Repos field as its first button, and a change there plans it
   (`planner/issue_repo.py`). A plan once left such an issue for a person, whose Done button closes the issue as
-  done with nothing built.
+  done with nothing built. A change of the goal's repos also lifts each person hold of an open issue in a repo the goal
+  still has (`lift_person_holds`), and the goal is planned again.
 - **Keep up with the base.** A mergeable pull request merges however many tries its task has used. One whose review or
   conflict stays unresolved can start over, once by default, before anyone is asked
   (`supervisor/remedies/start_over.py`). One whose checks still fail after a fix that changed nothing never does: its
@@ -1132,7 +1133,9 @@ Work no code change can do, such as granting a permission, is left out by the pl
 "Needs a person:", says the step and may end "Where: config:<kind>" or "Where: github_app"
 (`planner/person_steps.py`); an address is never taken from a plan. Approving the plan holds the issue with the
 kind `person` and the place (`held_fix_at`) and comments the step on it once. Nothing runs or splits it, and Plan
-again leaves it out of the next plan; removed and added back, it loses the hold. An issue whose code is in a repo
+again leaves it out of the next plan. The hold stands until Done or until the issue is removed, and a change of the
+goal's repos lifts it (`issue_repo.lift_person_holds`): the goal is planned again, and a plan that still finds a
+person's step holds the issue again. An issue in a repo the save removed stays held. An issue whose code is in a repo
 the goal lacks is not a person's step: it is held for its repo ("Picking repos").
 Needs you offers `do_step`: its first button opens the place (`health/destination.button`, the System health setup
 card's), its second, Done, closes the issue as done (`close_removed.py`), and the goal is met once nothing else is
