@@ -285,6 +285,24 @@ REGISTRY: list[EventType] = [
             ["pr_url", "fix_round", "source"],
         ),
     ),
+    # v2 adds, for a fix round, whether its run changed anything: false for a fix run that pushed nothing, whose
+    # summary is its answer of why (run_service/activities.py _record_summary). Left out where it is not known: the
+    # opening summary, and a fix round of a workflow that did not say the head before its run.
+    EventType(
+        "pull_request_summary",
+        2,
+        _object(
+            {
+                "pr_url": {"type": "string"},
+                "fix_round": {"type": "integer"},
+                "source": {"type": "string", "enum": ["run", "recorded", "files"]},
+                "heading": {"type": "string"},
+                "text": {"type": "string"},
+                "changed": {"type": "boolean"},
+            },
+            ["pr_url", "fix_round", "source"],
+        ),
+    ),
     # The review loop on a task's pull request
     # An operator sent a task whose workflow had ended back to the queue: a retry, or a merge they asked for
     EventType(

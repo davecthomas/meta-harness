@@ -217,6 +217,10 @@ class PublishRequest:
     # Whether the caller can wait for a person to approve a change to a workflow file. One that cannot, such as a
     # workflow from before they were asked, is refused: it would read the missing pull request as no change.
     can_wait: bool = False
+    # A fix round's: the commit the pull request's branch stood at before its fix run, so the round's summary records
+    # whether the run changed anything. Empty from a workflow that started before the publish took it: the summary is
+    # recorded as before, saying neither.
+    head: str = ""
 
 
 @dataclass
@@ -395,6 +399,10 @@ class ChecksRequest:
     # The pull request, whose head tells the wait that a newer commit holds a stopped check. Empty from a workflow
     # that started before the wait read it: the head is then not read.
     pr_url: str = ""
+    # The failed checks a fix round asked only for them left unchanged: the wait runs each once more at this commit,
+    # although its one re-run for the task is used, to see whether it fails the same way (activities._settle). Empty
+    # from every other wait, and from a workflow that started before the wait took it.
+    again: list[str] = field(default_factory=list)
 
 
 @dataclass

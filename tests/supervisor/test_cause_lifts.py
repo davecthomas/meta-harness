@@ -27,6 +27,8 @@ def _failed(cause: str, **more) -> Facts:
         lift=read.lift,
         unmerged=read.unmerged,
         stronger_left=False,
+        # A stronger model's fix rounds, the move that lifts checks still failing after a fix that changed nothing.
+        fix_again_left=True,
         drives_left=True,
         retry_due=True,
     )

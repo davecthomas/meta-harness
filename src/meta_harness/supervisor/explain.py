@@ -251,6 +251,8 @@ def of_reason(
     found = _Found(words.found, words.missing)
     if read.cause in failures.CHECK_CAUSES:
         return {"kind": read.cause, "detail": detail, **_check_stop(read, facts)}
+    if read.cause == failures.CHECKS_STILL_FAIL:
+        return {"kind": read.cause, "detail": detail, **_still_fail(facts)}
     writers = dict(RULES)
     if diagnosis in writers and (words.diagnosis == diagnosis or diagnosis in WORDLESS):
         return {"kind": diagnosis, "detail": detail, **writers[diagnosis](found, detail)}
@@ -281,6 +283,22 @@ def _check_stop(read: "Read", facts: dict[str, Any] | None) -> dict[str, Any]:
     cause = read.cause
     fix = _lifted(read) if read.lift == failures.WAIT and read.outside else said.KINDS[cause].next
     return _said(CHECK_SUMMARIES[cause], said.happened(cause, facts), fix, ["task", "retry"])
+
+
+def _still_fail(facts: dict[str, Any] | None) -> dict[str, Any]:
+    """What checks that still fail after a fix round that changed nothing say on the task's card
+    (failures.CHECKS_STILL_FAIL): the round and the checks, in the cause's sentence, and what a person does. No review
+    found anything, so nothing here speaks of findings. The fix run's answer, which usually says why the check fails
+    outside the change, is in the pull request's description, where the task's page shows each fix round's."""
+    from meta_harness import said
+    from meta_harness.supervisor import failures
+
+    return _said(
+        "A fix round changed nothing, and the checks it was asked to fix still fail",
+        said.happened(failures.CHECKS_STILL_FAIL, facts),
+        said.RETRY_OR_MERGE,
+        ["task", "retry"],
+    )
 
 
 # What to do about a failure no rule writes when a new run can pass now (failures.RUN).

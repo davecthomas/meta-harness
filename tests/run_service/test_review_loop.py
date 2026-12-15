@@ -93,6 +93,10 @@ class Script:
     # The checks' state on each head commit; a head not listed passes. inherited: a check failed there that fails
     # on the base too, which wait_checks leaves out of failed (base_failures.py). A ChecksResult is the answer itself.
     checks: dict[str, "str | ChecksResult"] = field(default_factory=dict)
+    # The checks' state on a head once a wait runs failed ones once more (ChecksRequest.again), as checks says it; a
+    # head not listed answers as in checks. And each wait's request.
+    checks_again: dict[str, "str | ChecksResult"] = field(default_factory=dict)
+    checks_asked: list[ChecksRequest] = field(default_factory=list)
     # Each review run's verdict, in order: a dict, or None for a run that ends without one.
     verdicts: list[dict | None] = field(default_factory=list)
     # The commit each fix run's publish returns, in order. The first publish (the PR) returns "c0".
@@ -332,10 +336,12 @@ class Script:
         @activity.defn(name="wait_checks")
         async def wait_checks(request: ChecksRequest) -> ChecksResult:
             self.waited_on.append(request.head_sha)
+            self.checks_asked.append(request)
             if self.loop_restarts > 0:
                 self.loop_restarts -= 1
                 raise ApplicationError("Worker is shutting down", type="WorkerShutdown", non_retryable=True)
-            state = self.checks.get(request.head_sha, "passed")
+            again = request.again and request.head_sha in self.checks_again
+            state = (self.checks_again if again else self.checks).get(request.head_sha, "passed")
             if isinstance(state, ChecksResult):
                 return state
             if state == "inherited":

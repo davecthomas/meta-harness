@@ -44,6 +44,9 @@ TABLE: dict[str, tuple[str, bool, str, str]] = {
     "fix_rounds_used": ("fix_rounds_used", True, "fix_again", "start_over"),
     "insecure_no_round": ("insecure_no_round", True, "fix_again", "start_over"),
     "fix_changed_nothing": ("fix_changed_nothing", True, "fix_again", "start_over"),
+    # A fix round asked only for failed checks changed nothing, and they failed the same way when run once more: no
+    # review found anything. A stronger model tries once, then a person is asked, and nothing starts it over.
+    failures.CHECKS_STILL_FAIL: ("checks_still_fail", False, "fix_again", failures.CHECKS_STILL_FAIL),
     # A fix run that ran out of room, filled its disk or had its reply cut off: the findings stand.
     **{end: ("fix_unfinished", True, "fix_again", "start_over") for end in failures.WORK_ENDS},
     # A clean review a conflict kept from merging, and a conflict the fix runs did not resolve.

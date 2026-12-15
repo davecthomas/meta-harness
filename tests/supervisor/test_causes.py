@@ -153,6 +153,7 @@ RECORDED = {
         "the pull request conflicts with its base, and 3 conflict fix runs did not resolve it",
     ),
     "fix_changed_nothing": ("fix_changed_nothing", "fix round 2 changed nothing"),
+    "checks_still_fail": ("checks_still_fail", "fix round 2 changed nothing, and lint still failed at 0123456789ab"),
     "fix_spend_used": ("fix_spend_used", "the task spent its $5.00 spend limit before fix round 3"),
     # --- a review run that gave no verdict for a reason of its own (failures.reviewer_cause) ---
     "reviewer_limit": (
@@ -188,6 +189,8 @@ MEANT = {
     "conflict_unresolved": failures.RUN,
     "merge_checks_fix_nothing": failures.RUN,
     "fix_changed_nothing": failures.RUN,
+    # A stronger model's fix rounds lift it first; nothing starts the task over (failures.KEEPS_WORK).
+    "checks_still_fail": "retry_stronger",
 }
 DECIDED = ("kind", "restart", "permission", "outside", "unmerged", "out_of_run", "clean_blocked")
 
