@@ -1,16 +1,15 @@
 // Created by the meta-harness in run t-d1e597046c17:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { type ReactNode } from "react";
-import { ActionIcon, Badge, Group, Stack, Text, Title } from "@mantine/core";
-import { Link } from "react-router-dom";
-import { IconPencil } from "@tabler/icons-react";
+import { Badge, Group, Stack, Text, Title } from "@mantine/core";
 import { trackerTitle, type Goal } from "../../api";
 import { Facts, when } from "../../components/ui";
 import { usd } from "../../money";
 import { RepoMarker } from "../repos/RepoMarker";
 import { AUTONOMY, autonomyOf } from "./autonomy";
 import { BudgetRow, spentOf } from "./budget";
-import { changeLink, type ChangeStep } from "./changeLink";
+import { ChangePencil } from "./ChangePencil";
+import { type ChangeStep } from "./changeLink";
 import { LOCKED_SENTENCE } from "./steps/locked";
 import { offers } from "./steps/sources";
 import { valuesOf } from "./steps/useGoalForm";
@@ -27,11 +26,7 @@ function Editable({ goalId, step, what, open, children }: { goalId: string; step
   return (
     <Group gap="xs" wrap="nowrap" align="flex-start" justify="space-between">
       <div style={{ minWidth: 0 }}>{children}</div>
-      {open && (
-        <ActionIcon component={Link} to={changeLink(goalId, step)} variant="subtle" size="sm" aria-label={`Change ${what}`}>
-          <IconPencil size={14} />
-        </ActionIcon>
-      )}
+      {open && <ChangePencil goalId={goalId} step={step} what={what} />}
     </Group>
   );
 }

@@ -1,14 +1,12 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { type ReactNode } from "react";
-import { ActionIcon, Group, Text } from "@mantine/core";
-import { Link } from "react-router-dom";
-import { IconPencil } from "@tabler/icons-react";
+import { Group, Text } from "@mantine/core";
 import { ActsAs } from "../ActsAs";
 import { ProvenanceEdit } from "../provenanceHeaders";
 import { StrictIssuesEdit } from "../sizing";
 import { AssigneeField, ParentField } from "../GoalFields";
-import { changeLink } from "../changeLink";
+import { ChangePencil } from "../ChangePencil";
 import { parallelLabel } from "../parallel";
 import { api, type Goal } from "../../../api";
 import { Facts, when } from "../../../components/ui";
@@ -20,11 +18,7 @@ function Pencilled({ goalId, what, open, children }: { goalId: string; what: str
   return (
     <Group gap="xs" wrap="nowrap" align="flex-start">
       {children}
-      {open && (
-        <ActionIcon component={Link} to={changeLink(goalId, 4)} variant="subtle" size="sm" aria-label={`Change ${what}`}>
-          <IconPencil size={14} />
-        </ActionIcon>
-      )}
+      {open && <ChangePencil goalId={goalId} step={4} what={what} />}
     </Group>
   );
 }
