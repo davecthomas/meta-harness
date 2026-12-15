@@ -104,7 +104,11 @@ async def answer(task: dict[str, Any], recorded: list[dict[str, Any]], question:
     from meta_harness.planner import updates
 
     config = updates.settings()
-    work = Work.for_task(task["id"], task.get("goal_id")).paid_by(owners.owner_of_goal(task.get("goal_id")) or None)
+    work = (
+        Work.for_task(task["id"], task.get("goal_id"))
+        .paid_by(owners.owner_of_goal(task.get("goal_id")) or None)
+        .about(task.get("repo"))
+    )
     result = await ai.ask(
         work,
         "report",

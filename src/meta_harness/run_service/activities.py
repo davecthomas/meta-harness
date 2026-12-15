@@ -756,10 +756,11 @@ def _signed(request: PublishRequest) -> provenance.Provenance:
 WITHHELD = "Muxxy left this text out: a check before posting stopped it. The service's log says which check and why."
 
 
-async def _written(kind: str, texts: list[str], task_id: str, **extra: Any) -> list[outbound.Checked]:
+async def _written(kind: str, texts: list[str], task_id: str, repo: str, **extra: Any) -> list[outbound.Checked]:
     """The texts of one post after the outbound pipeline, in order: redacted, and each one's rewrite where the
     writing pass kept it. What the pass found and changed is recorded on the task as `writing_checked`, once
-    for the same texts however often the activity is retried."""
+    for the same texts however often the activity is retried. repo: the post's, which the pass's model calls
+    name to the gateway."""
     where = outbound.Context(
         outbound.GITHUB, outbound.COMMENT if kind == "comment" else outbound.BODY, outbound.GENERATED
     )
@@ -782,7 +783,7 @@ async def _written(kind: str, texts: list[str], task_id: str, **extra: Any) -> l
             activity.logger.warning("a %s text was left out of its post: %s", kind, err, extra={"problem": "work"})
             return await outbound.prepare(WITHHELD, outbound.Context(where.destination, where.kind, outbound.FIXED))
 
-    with work.current().paid_by(owner or None).run():
+    with work.current().paid_by(owner or None).about(repo).run():
         checked = list(await asyncio.gather(*(one(text) for text in texts)))
     payload = writing.record(kind, outbound.writing_outcomes(checked), **extra)
     if payload and task_id:
@@ -843,7 +844,7 @@ async def _summary_section(request: PublishRequest, files: list[str]) -> pr_summ
     part = pr_summary.section(request.summary, files, request.summary_source)
     if not part.from_run:
         return part
-    [text] = await _written("pull_request", [part.text], request.task_id, run_id=request.run_id)
+    [text] = await _written("pull_request", [part.text], request.task_id, request.repo, run_id=request.run_id)
     return replace(part, text=text)
 
 
@@ -1181,8 +1182,11 @@ async def _who_pays(task_id: str) -> dict | None:
 
 async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> str:
     """Asks the HTTP Gateway for the run's grant and returns its key."""
+    from meta_harness import user_keys
+
     profile = request.candidate.profile
-    payer = await _payer(request.task_id)
+    pays = await _who_pays(request.task_id) or {}
+    payer, owner = pays.get("profile_id"), pays.get("owner")
     # Whether this call is the first to write the run down, here and in the store: a refusal then clears it.
     before = await _kept_cost(tag, request.run_id)
     fresh_in_store = before is not None and not before[0]
@@ -1197,8 +1201,12 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
             spend_limit_usd=request.spend_limit_usd,
             ttl_seconds=int(profile["max_minutes"]) * 60 + GRANT_GRACE_SECONDS,
             workflow_id=workflow_id,
-            tags={"profile": request.candidate.profile_name},
+            tags={
+                "profile": request.candidate.profile_name,
+                **({user_keys.PROJECT_TAG: request.repo} if request.repo else {}),
+            },
             profile_id=payer,
+            caller_id=user_keys.caller_id(owner),
         )
     except run_grants.RunGrantError as err:
         # A refusal is the request's fault and retrying repeats it. No answer, or a 503, may pass.
@@ -2313,7 +2321,7 @@ async def post_comment(request: CommentRequest) -> str:
         return ""
     try:
         repo, number = code_hosts.pr_number(request.pr_url)
-        [body] = await _written("comment", [request.body], request.task_id)
+        [body] = await _written("comment", [request.body], request.task_id, request.repo)
         signed = provenance.Provenance(provenance.COMMENT, task=request.task_id)
         return await code_hosts.of().comment(repo, number, body, provenance=signed)
     except code_hosts.CodeHostError as err:
@@ -2642,7 +2650,7 @@ async def post_review(request: PostReviewRequest) -> str:
     # The review's own words go through the writing pass before they are posted: its summary and each
     # finding. The pull request gets the checked text; the fix run still gets the review as the run wrote it.
     texts = [review.get("summary") or "", *(str(f.get("body") or "") for f in findings)]
-    summary, *bodies = await _written("review", texts, request.task_id, round=request.round_no)
+    summary, *bodies = await _written("review", texts, request.task_id, request.repo, round=request.round_no)
     for n, (finding, text) in enumerate(zip(findings, bodies, strict=True)):
         finding["body"] = f"Follow-up, not blocking: {text}" if n in follow else text
     body = "\n".join(
