@@ -70,7 +70,7 @@ def test_a_check_stopped_again_at_its_limit_with_no_usual_time_asks_a_person_and
 
 
 def test_a_check_stopped_again_for_another_reason_asks_a_person():
-    stops = (ends.CANCELED, ends.LOST_RUNNER, ends.STALE, ends.NOT_STARTED, ends.NEEDS_ACTION, "")
+    stops = (ends.CANCELED, ends.LOST_RUNNER, ends.STALE, ends.NOT_STARTED, ends.NEEDS_ACTION, ends.ERRORED, "")
     for stop in stops:
         found = of_check(ends.STOPPED, stop, starts=1)
         assert found == CheckFailure(failures.OUTSIDE, failures.ASK_PERSON, failures.CHECK_STOPPED), stop
@@ -80,6 +80,9 @@ def test_a_check_that_cannot_be_started_goes_to_its_stopped_again_row():
     found = of_check(ends.STOPPED, ends.TIME_LIMIT, startable=False, limit_seconds=600, usual_seconds=480)
     assert found.cause == failures.CHECK_LIMIT_LOW
     assert of_check(ends.STOPPED, ends.CANCELED, startable=False).cause == failures.CHECK_STOPPED
+    # A commit status that errored: no GitHub Actions run stands behind it, so a person is asked at once.
+    errored = of_check(ends.STOPPED, ends.ERRORED, startable=False)
+    assert errored == CheckFailure(failures.OUTSIDE, failures.ASK_PERSON, failures.CHECK_STOPPED)
 
 
 def test_every_cause_it_records_is_one_the_task_manager_knows():
@@ -102,6 +105,7 @@ def test_why_a_check_stopped_reads_inside_a_sentence():
     assert said.stop_said(ends.CANCELED, "The operation was canceled.") == "the operation was canceled"
     assert said.stop_said(ends.LOST_RUNNER, "GitHub lost the runner.") == "GitHub lost the runner"
     assert said.stop_said(ends.NOT_STARTED) == "it never started"
+    assert said.stop_said(ends.ERRORED) == "the system running it reported an error"
     assert said.stop_said("") == ""
 
 
