@@ -145,9 +145,9 @@ def replannable(goal: dict) -> bool:
     return (at_work and bool(goal.get("plan_approved_at"))) or planned_only(goal)
 
 
-def _watching(goal: dict) -> bool:
-    """Whether the goal watches its label now. Only such a goal gets new issues the sweep has not read already,
-    so only it is offered Check for new issues now."""
+def watching(goal: dict) -> bool:
+    """Whether the goal watches its label now: it has a watch, and the watch has not stopped. Only such a goal
+    gets new issues the sweep has not read already, so only it is offered Check for new issues now."""
     watch = goal.get("watch")
     return bool(watch) and not watch.get("stopped_at")
 
@@ -167,7 +167,7 @@ def for_goal(goal: dict) -> list[str]:
     if stops(goal) and status in ("active", "budget_exhausted") and budget_state(goal) != "ok":
         first.append("raise_budget")
     rest = ["pause"] if status == "active" else []
-    if status == "active" and _watching(goal):
+    if status == "active" and watching(goal):
         rest.insert(0, "sweep")
     return [*first, *rest, "cancel"]
 
