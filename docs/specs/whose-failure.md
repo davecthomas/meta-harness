@@ -154,3 +154,68 @@ docs/technical-design.md
 - A source test fails a file outside `code_hosts/` that reads a check's conclusion.
 - A source test fails a `_because` kind that is in neither `CAUSES` nor the list of endings that are not stops.
 - The recorded histories replay, and a history of the new path is recorded.
+
+## Status of the build
+
+Every part has merged to main and deployed. Each row says which part of "What we want" a pull request built, so the
+whole stack can be checked against this spec.
+
+| # | Pull request | Merge commit | What it built, against "What we want" |
+| --- | --- | --- | --- |
+| 1 | PR #1678 | `3abf6e62` | The code host says how a check ended: `CheckRun.ended` is passed, failed or stopped, with `stop`, `reason` and `limit_seconds` (`check_endings.py`). No file outside `code_hosts/` reads a conclusion. |
+| 2 | PR #1681 | `3c418774` | `failures.of_check` answers for a check that did not pass, one row of the table each. The wait for a pull request's checks starts a stopped check again and sends it to its owner. Only a failure of the work gets a fix run. |
+| 3 | PR #1682 | `a5f88905` | Each check has one runner. The planner, the coding run, the fix run and the review learn what the repo's own checks run. A run tests what it changed. |
+| 4 | PR #1686 | `436b6031` | The three waits share it: the base's repair and the wait for a merge commit's checks call `of_check` and the one restart (`checks_again.py`). |
+| 5 | PR #1689 | `8d0f72c7` | Every reader of a commit's checks tells a stopped check from a failed one (`failures.unpassed`, `code_hosts.checks_state`). The Task Manager starts a stopped one again. |
+| 6 | PR #1690 | `b3c3868b` | Starting again picks up the repo's workflow files: a close and reopen when the base has a workflow change the branch lacks. |
+| 7 | PR #1691 | `1098b7c8` | A limit that is too low is the repo's (`planner/check_limits.py`). It is listed once per repo and raised by one task. Then each waiting task's checks start again. |
+| 8 | PR #1692 | `0c7b35c6` | Every ending has a cause (`CAUSES`, `RECORDS_CAUSE` or `NOT_STOPS`), and the diagnosing model is asked only about a cause the table lacks. |
+| 9 | PR #1693 | `836b3d9d` | The Task Manager decides a `review_unresolved` task from its cause. "Its review still has findings" is said only for a review that left some. |
+| 10 | PR #1694 | `74b26818` | A fix round asked only for checks that changes nothing starts those checks again, and their result decides (`checks_still_fail`). |
+| 11 | PR #1696 | `503a6a10` | `fix_again`'s fix runs run on a pair routed at the complex tier, and its first fix run is told every earlier round, checks rounds included. A fix run that changes nothing says why. |
+| 12 | PR #1697 | `3f31f223` | The words say what happened on the task's path: "Console web app stopped at its 10-minute time limit. Muxxy started it again." "Sent back for its review" shows only when a review ran (`back_to_checks`). |
+| 13 | PR #1699 | `cca59bb4` | Every page says what happened, in the same words. The Checks tab, the Goal Board, the Repos page, the task policy settings and the help each tell a stopped check from a failed one. |
+| 14 | PR #1698 | `eeeb8086` | Muxxy sends a model only a failure that is the work's, for a failed task too. `rules._failed` decides from the cause first. A cause a person or a wait lifts never gets a stronger model (`failures.stronger_serves`). No prompt says a check "gave no output". |
+| Docs | PR #1700 | | The design doc says what parts 11 to 14 built. Parts 1 to 10 updated it in their own pull requests. |
+
+Beside the spec, PR #1695 (`747a745d`) cut the wait for this repo's own checks from 13 to 20 minutes to about 6. It
+runs the tests, the end-to-end check and the console check in parts side by side. The coverage report reads the
+coverage the test run records, and the sandbox check runs only for a change to what it proves.
+
+### Each test the spec asks for
+
+| Test | Where |
+| --- | --- |
+| The planning prompt asks for acceptance checks narrowed to what the task changes | `tests/planner/test_planning_prompt.py`, PR #1682 |
+| A coding run's and a fix round's prompt name the repo's own checks, or say to run the acceptance checks when there are none | `tests/run_service/test_own_checks.py`, PR #1682 |
+| `of_check`: one test for each row of the table | `tests/supervisor/test_check_owners.py`, PR #1681 |
+| The GitHub adapter reads a canceled check whose annotation names its time limit as stopped at that limit | `tests/run_service/test_github_check_endings.py`, PR #1678 |
+| December 14, as a workflow test | `tests/run_service/test_review_loop.py`, `test_december_14_...`, PR #1681 |
+| A check stopped twice at a limit under twice its usual time: no fix run, the need listed once for the repo | `tests/planner/test_check_limits.py`, PR #1691 |
+| A check stopped twice at twice its usual time or more: the fix run's prompt names the limit, the usual time and the step | `tests/run_service/test_review_loop.py`, PR #1681 |
+| A check stopped twice at its limit with no usual time: no fix run, a person is asked | `tests/run_service/test_review_loop.py`, PR #1681 |
+| A check a newer commit's run replaced: nothing starts and nobody is asked | `tests/supervisor/test_check_owners.py` and `tests/run_service/test_base_repair.py`, PR #1681 and PR #1686 |
+| A fix round asked only for checks that changes nothing: the checks start again, and the review runs when they pass | `tests/run_service/test_fix_changed_nothing.py`, PR #1694 |
+| A source test fails a file outside `code_hosts/` that reads a check's conclusion | `tests/test_check_endings.py`, PR #1678; `console/src` added by PR #1699 |
+| A source test fails a `_because` kind in neither `CAUSES` nor the endings that are not stops | `tests/supervisor/test_every_ending.py`, PR #1692 |
+| The recorded histories replay, and a history of the new path is recorded | `tests/run_service/test_replay.py`, each part with a workflow change (PR #1694, PR #1696) |
+
+### Left for later
+
+Found while building, none of it in "What we want":
+
+- **Same failure, same head.** A sent-back task's new workflow may ask a fix for the same failure at the same head. It then stores no new `pull_request_checks` event, since the event's id comes from the head and the outcome. So later fix runs in that workflow don't hear of that round. A `pull_request_summary` version 3 that records each fix round's request would close it.
+- **Pinned tasks.** For a pinned task, `fix_again`'s words ("routed to the complex tier") are not true.
+- **Old wording that remains:**
+  - A merge resume still writes `back_to_review`.
+  - The path's "Waiting for the pull request's checks" step says "The review starts when they pass", even when a review stands.
+  - The admin Decisions page shows the wait's runs of checks as decided by "The Task Manager".
+- **Stopped checks on the default branch.** The Repos page and the repos marker still call a stopped default-branch check failing (`repo_health._with_host`).
+- **The held task's badge.** A task held for its repo's time limit shows the status badge "Review unresolved", which every page shares (`shown.of_task`).
+- **Restoring a set-aside task.** `planner/aside_api.restart` restores any set-aside failed task on the complex tier, whatever its cause. A person presses it.
+- **`check_limit_low` on a failed task.** `planner/check_limits.py` lists only `review_unresolved` tasks, so a failed task that recorded `check_limit_low` would have nothing to end its wait. None records it today.
+- **`checks_still_fail` and the default branch.** That cause does not wait for the default branch to move: a person presses Retry.
+- **Old fields still served.** `conclusion` stays on the checks route for console pages loaded before PR #1699, and a later pull request removes it.
+- **Small duplicates:**
+  - Three callers of `explain.diagnose` each work out the review-clean situation.
+  - The checks route and `sweep._record_checks` each turn `pulls.INHERITED` into `passed`.
