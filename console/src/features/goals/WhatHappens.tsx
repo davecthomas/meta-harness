@@ -1,7 +1,7 @@
 // Created by the meta-harness in run t-a25650f6ffbe:run-5 on harness:pi-careful/claude:claude-opus-5-5.
 
 import { useState } from "react";
-import { Alert, Checkbox, Loader, Paper, Radio, Stack, Text, Title } from "@mantine/core";
+import { Alert, Checkbox, Group, Loader, Paper, Radio, Stack, Text, Title } from "@mantine/core";
 import { api } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { useData, type Data } from "../../data";
@@ -16,25 +16,36 @@ export type RunningChoice = "cancel" | "finish";
 // and request read it.
 export interface WhatHappensState {
   preview: Data<ChangePreview>;
+  // Whether the answer shown is for an earlier form: the read for the form as it is now has not answered yet.
+  pending: boolean;
   running: RunningChoice | null;
   setRunning: (choice: RunningChoice) => void;
   closeIssues: boolean;
   setCloseIssues: (close: boolean) => void;
-  // Save waits until the preview is read, until the person chooses what happens to the running tasks, and while
-  // the save would be refused.
+  // Save waits until the preview of the form as it is now is read, until the person chooses what happens to the
+  // running tasks, and while the save would be refused.
   saveWaits: boolean;
 }
 
 // Reads what saving `change` would do, keeping the last answer on screen while a new one is read. A null change
 // (the form holds the goal as it is) reads nothing. Neither running choice is made at first, and the goal's own
-// issues are closed unless the person unticks the box.
+// issues are closed unless the person unticks the box. A running choice holds only for the tasks it was made for:
+// when the running tasks change, the person chooses again.
 export function useWhatHappens(goalId: string, change: GoalChange | null): WhatHappensState {
-  const preview = useData(change ? api.goalChange(goalId, change) : null, { keep: true });
-  const [running, setRunning] = useState<RunningChoice | null>(null);
-  const [closeIssues, setCloseIssues] = useState(true);
+  const read = change ? api.goalChange(goalId, change) : null;
+  const preview = useData(read, { keep: true });
+  // The same read without keeping: it has data only once the path for the form as it is now has answered.
+  const current = useData(read);
+  const pending = read !== null && current.data === null;
   const shown = preview.data;
-  const saveWaits = !shown || (shown.running.length > 0 && running === null) || shown.refused.length > 0;
-  return { preview, running, setRunning, closeIssues, setCloseIssues, saveWaits };
+  const tasks = shown ? shown.running.map((task) => task.task_id).sort().join(" ") : "";
+  const [picked, setPicked] = useState<{ tasks: string; choice: RunningChoice | null }>({ tasks, choice: null });
+  if (picked.tasks !== tasks) setPicked({ tasks, choice: null });
+  const running = picked.tasks === tasks ? picked.choice : null;
+  const setRunning = (choice: RunningChoice) => setPicked({ tasks, choice });
+  const [closeIssues, setCloseIssues] = useState(true);
+  const saveWaits = pending || !shown || (shown.running.length > 0 && running === null) || shown.refused.length > 0;
+  return { preview, pending, running, setRunning, closeIssues, setCloseIssues, saveWaits };
 }
 
 // "a", "a and b", "a, b and c".
@@ -58,14 +69,20 @@ export function planSentence(preview: ChangePreview, repos: string[], autonomy: 
 // choice of what happens to them, the issues there that leave the goal, and what happens to the plan.
 // repos: the goal's repos after the change. tracker: the name of the goal's issue tracker.
 export function WhatHappens({ state, repos, autonomy, tracker }: { state: WhatHappensState; repos: string[]; autonomy: Autonomy; tracker: string }) {
-  const { preview, running, setRunning, closeIssues, setCloseIssues } = state;
+  const { preview, pending, running, setRunning, closeIssues, setCloseIssues } = state;
   const shown = preview.data;
   return (
     <Paper withBorder p="md" maw={960} data-testid="what-happens">
       <Title order={2} size="h4" mb="sm">What happens when you save</Title>
       {shown ? (
-        <Stack gap="sm">
-          {shown.running.length > 0 && <Running preview={shown} choice={running} onChoose={setRunning} />}
+        <Stack gap="sm" aria-busy={pending}>
+          {pending && (
+            <Group gap="xs" data-testid="what-happens-updating">
+              <Loader size="xs" />
+              <Text size="sm" c="dimmed">Checking your latest change. The text below is from before it.</Text>
+            </Group>
+          )}
+          {shown.running.length > 0 && <Running preview={shown} choice={running} onChoose={setRunning} autonomy={autonomy} />}
           {shown.not_started.length > 0 && <NotStarted preview={shown} close={closeIssues} onClose={setCloseIssues} tracker={tracker} />}
           <Text size="sm" data-testid="plan-sentence">{planSentence(shown, repos, autonomy)}</Text>
         </Stack>
@@ -77,11 +94,14 @@ export function WhatHappens({ state, repos, autonomy, tracker }: { state: WhatHa
   );
 }
 
-function Running({ preview, choice, onChoose }: { preview: ChangePreview; choice: RunningChoice | null; onChoose: (choice: RunningChoice) => void }) {
+function Running({ preview, choice, onChoose, autonomy }: { preview: ChangePreview; choice: RunningChoice | null; onChoose: (choice: RunningChoice) => void; autonomy: Autonomy }) {
   const tasks = preview.running;
   const where = reposOf(tasks);
   // A task parked on an open pull request is looked at again once the new plan is approved.
   const waitsOnPull = preview.plan === "now" && tasks.some((task) => task.status === "ready" || task.status === "review_unresolved");
+  const again = approvesItself(autonomy)
+    ? "Muxxy looks at their pull requests again after it approves the new plan."
+    : "Muxxy looks at their pull requests again after you approve the new plan.";
   return (
     <Radio.Group
       value={choice}
@@ -91,7 +111,7 @@ function Running({ preview, choice, onChoose }: { preview: ChangePreview; choice
     >
       <Stack gap="xs" mt="xs">
         <Radio value="cancel" label="Cancel them and close their pull requests" />
-        <Radio value="finish" label={`Let them finish in ${where}`} description={waitsOnPull ? "Muxxy looks at their pull requests again after you approve the new plan." : undefined} />
+        <Radio value="finish" label={`Let them finish in ${where}`} description={waitsOnPull ? again : undefined} />
       </Stack>
     </Radio.Group>
   );

@@ -62,14 +62,18 @@ function Box({ change, autonomy }: { change: GoalChange; autonomy: Autonomy }) {
   );
 }
 
-function show(change: GoalChange = MOVED, autonomy: Autonomy = "standard") {
-  render(
+function shown(change: GoalChange, autonomy: Autonomy) {
+  return (
     <MantineProvider theme={theme}>
       <MemoryRouter>
         <Box change={change} autonomy={autonomy} />
       </MemoryRouter>
-    </MantineProvider>,
+    </MantineProvider>
   );
+}
+
+function show(change: GoalChange = MOVED, autonomy: Autonomy = "standard") {
+  return render(shown(change, autonomy));
 }
 
 test("the box reads the change in its path and shows the running tasks, the issues not started and the plan", async () => {
@@ -157,5 +161,58 @@ test("a failed read says why and what to do", async () => {
   vi.stubGlobal("fetch", () => respond({ detail: "the planner is down" }, 503));
   show();
   expect(await screen.findByText(/Check your connection, then reload the page\./)).toBeTruthy();
+  expect(screen.getByTestId("save-waits").textContent).toBe("true");
+});
+
+test("at YOLO the pull request line says Muxxy approves the new plan itself", async () => {
+  stub(MOVED_ANSWER);
+  show(MOVED, "yolo");
+  expect(await screen.findByText("Muxxy looks at their pull requests again after it approves the new plan.")).toBeTruthy();
+  expect(screen.queryByText("Muxxy looks at their pull requests again after you approve the new plan.")).toBeNull();
+});
+
+// Serves each path the answer `answers` gives it, holding back a path while `held` names it.
+function stubEach(answers: (url: string) => ChangePreview, held: Set<string>): () => void {
+  const waiting: (() => void)[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    if (!url.startsWith("/v1/goals/g-1/change")) return respond({ detail: "not stubbed" }, 404);
+    const repos = new URL(url, "http://x").searchParams.get("repos") ?? "";
+    if (!held.has(repos)) return respond(answers(url));
+    return new Promise<Response>((resolve) => waiting.push(() => void respond(answers(url)).then(resolve)));
+  });
+  return () => waiting.splice(0).forEach((go) => go());
+}
+
+test("while a new form is read, the old answer is marked as waiting and Save waits for the new one", async () => {
+  const OTHER: GoalChange = { ...MOVED, repos: ["acme/web-app", "acme/web-legacy"] };
+  const release = stubEach((url) => (url.includes("web-legacy") ? NOTHING : { ...MOVED_ANSWER, running: [] }), new Set(["acme/web-app,acme/web-legacy"]));
+  const { rerender } = show(MOVED);
+  expect(await screen.findByText("3 issues in acme/web-legacy have not started. They leave the goal.")).toBeTruthy();
+  expect(screen.getByTestId("save-waits").textContent).toBe("false");
+  expect(screen.queryByTestId("what-happens-updating")).toBeNull();
+
+  rerender(shown(OTHER, "standard"));
+  expect(await screen.findByTestId("what-happens-updating")).toBeTruthy();
+  expect(screen.getByText("Checking your latest change. The text below is from before it.")).toBeTruthy();
+  expect(screen.getByTestId("save-waits").textContent).toBe("true");
+
+  release();
+  await waitFor(() => expect(screen.queryByTestId("what-happens-updating")).toBeNull());
+  expect(screen.queryByTestId("not-started")).toBeNull();
+  expect(screen.getByTestId("save-waits").textContent).toBe("false");
+});
+
+test("the running choice clears when the running tasks change", async () => {
+  const MORE: GoalChange = { ...MOVED, repos: [] };
+  const other = { task_id: "t-3", title: "Ship the export", repo: "acme/web-app", status: "running" as const, pr_url: null };
+  stubEach((url) => (new URL(url, "http://x").searchParams.get("repos") ? MOVED_ANSWER : { ...MOVED_ANSWER, running: [...MOVED_ANSWER.running, other] }), new Set());
+  const { rerender } = show(MOVED);
+  fireEvent.click(await screen.findByLabelText("Let them finish in acme/web-legacy"));
+  await waitFor(() => expect(screen.getByTestId("choices").textContent).toBe("finish true"));
+
+  rerender(shown(MORE, "standard"));
+  expect(await screen.findByText("3 tasks are running in acme/web-legacy and acme/web-app.")).toBeTruthy();
+  expect(screen.getByTestId("choices").textContent).toBe("null true");
+  expect((screen.getByLabelText("Let them finish in acme/web-legacy and acme/web-app") as HTMLInputElement).checked).toBe(false);
   expect(screen.getByTestId("save-waits").textContent).toBe("true");
 });
