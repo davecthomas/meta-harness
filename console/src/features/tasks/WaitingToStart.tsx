@@ -1,3 +1,4 @@
+import { blockedWait } from "./waitWords";
 import { HoldLine } from "./HoldLine";
 import { Said } from "../../components/Said";
 import { Alert, Anchor, Group, Stack, Text } from "@mantine/core";
@@ -20,10 +21,9 @@ const TaskLinks = ({ ids }: { ids: string[] }) => (
 );
 
 // In a list or on a card: why a queued or blocked task waits, in a line. Null for a task that does not wait.
-export function waitReason(task: Pick<Task, "status" | "held" | "depends_on" | "starts">): string | null {
+export function waitReason(task: Pick<Task, "status" | "held" | "depends_on" | "waits_on" | "starts">): string | null {
   if (task.status === "blocked") {
-    const n = task.depends_on?.length ?? 0;
-    return n ? `waiting for ${n} ${n === 1 ? "issue" : "issues"} to close` : "waiting for other issues to close";
+    return blockedWait(task);
   }
   if (task.status !== "queued") return null;
   return task.held ? (task.held.said?.short ?? "waiting") : (task.starts?.short ?? "waiting to start");
