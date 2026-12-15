@@ -36,3 +36,16 @@ test("other waits say why in a sentence, a blocked task says what it waits on, a
   const { container } = show({ status: "running", held: null });
   expect(container.querySelector('[data-testid="wait-line"]')).toBeNull();
 });
+
+test("a blocked task counts the issues still open, and falls back to depends_on without waits_on", () => {
+  const { unmount } = show({ status: "blocked", depends_on: ["jira:VL-1", "jira:VL-2"], waits_on: ["jira:VL-2"] });
+  expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for another issue to close");
+  unmount();
+  show({ status: "blocked", depends_on: ["jira:VL-1", "jira:VL-2"] });
+  expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for 2 other issues to close");
+});
+
+test("a task that is not blocked shows no wait line", () => {
+  const { container } = show({ status: "running", depends_on: ["jira:VL-1"], waits_on: ["jira:VL-1"], held: null });
+  expect(container.querySelector('[data-testid="wait-line"]')).toBeNull();
+});

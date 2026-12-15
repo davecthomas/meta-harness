@@ -1,3 +1,4 @@
+import { blockedWait } from "./waitWords";
 import { HoldLine } from "./HoldLine";
 import { Group, Text } from "@mantine/core";
 import { IconHourglass, IconLock } from "@tabler/icons-react";
@@ -8,13 +9,12 @@ import { TaskName } from "../../components/TaskName";
 // row of the task table. Waiting so two tasks never change the same files at once is a reason to wait, and
 // says which tasks it waits for. Nothing for a task that does not wait. Any other reason is cut at three lines, so
 // a long one keeps a card or a row short; the button to the reason as written stays after the cut words.
-export function WaitLine({ task }: { task: Pick<Task, "status" | "held" | "depends_on"> }) {
+export function WaitLine({ task }: { task: Pick<Task, "status" | "held" | "depends_on" | "waits_on"> }) {
   if (task.status === "blocked") {
-    const n = task.depends_on?.length ?? 0;
     return (
       <Group gap={4} wrap="nowrap" data-testid="wait-line">
         <IconLock size={12} color="var(--mantine-color-yellow-6)" style={{ flex: "none" }} />
-        <Text size="xs" c="dimmed">Waiting for {n === 1 ? "another issue" : n ? `${n} other issues` : "other issues"} to close</Text>
+        <Text size="xs" c="dimmed">{blockedWait(task)}</Text>
       </Group>
     );
   }
