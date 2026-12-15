@@ -2821,7 +2821,10 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   route (`GET /v1/pulls/{task_id}/checks`) sums the checks with `code_hosts.checks_state` and judges the base's
   failures with `base_failures.state_with`. Its `state` is `stopped` when no check failed and one stopped. It lists
   `stopped` apart from `failed`, and says `failed` at once for a failure of the change, while other checks still
-  run. It keeps `conclusion` only for console pages loaded before the change. `tests/test_check_endings.py` fails a
+  run. It takes an optional `sha`: a commit the task's own `pull_request_checks` events name, or its merge
+  commit. Any other is refused (`inbound.Refused`), and none reads the newest commit. A checks box on the task's
+  path opens the Checks tab on its event's `head_sha` (`?tab=checks&sha=`), and the tab says when that commit is
+  not the answer's `newest`. It keeps `conclusion` only for console pages loaded before the change. `tests/test_check_endings.py` fails a
   file in `console/src` that reads a conclusion.
 - **A check that stopped:** only a failed check counts against a change, in `base_failures` and in the base's health
   before a merge. A stop is no failure of the base's code. Base repair asks `of_check` about it, as the wait before a

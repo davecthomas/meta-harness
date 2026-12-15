@@ -1,10 +1,10 @@
 // Created by the meta-harness in run t-7bf226cab0f6:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import {
-  IconBan, IconChecks, IconCircleCheck, IconClock, IconCloudOff, IconEye, IconFlag, IconGitMerge, IconGitPullRequest, IconPlayerPause, IconPlayerPlay, IconSitemap,
+  IconBan, IconChecks, IconCircleCheck, IconCircleX, IconClock, IconCloudOff, IconEye, IconFlag, IconGitMerge, IconGitPullRequest, IconPlayerPause, IconPlayerPlay, IconPlayerStop, IconSitemap,
   IconTag,
 } from "@tabler/icons-react";
-import type { Step } from "./path";
+import type { CheckOutcome, Step } from "./path";
 
 // What a box is for, as the reader tells boxes apart: the path's step kind, with a planner's run and the two
 // ways a task ends split out, so no two kinds share an icon or a color.
@@ -43,4 +43,16 @@ export function boxKind(step: Pick<Step, "kind" | "title">, planner = false): Bo
   if (step.kind === "planning") return "planner";
   if (step.kind === "run" && planner) return "planner";
   return step.kind;
+}
+
+// How a checks round ended, as an icon: a failure and a stop each have their own mark, so a failed round never
+// looks like a pass.
+export const OUTCOME_ICONS: Record<Exclude<CheckOutcome, "passed">, typeof IconClock> = { failed: IconCircleX, stopped: IconPlayerStop };
+
+// The icon of a step's box. A checks box follows how its round ended; a passed or unfinished round, and every other
+// kind, keeps the kind's own icon. The diagram and the list both draw it from here.
+export function boxIcon(step: Pick<Step, "kind" | "title" | "outcome">, planner = false): typeof IconClock {
+  const kind = boxKind(step, planner);
+  if ((kind === "checks" || kind === "merge_checks") && step.outcome && step.outcome !== "passed") return OUTCOME_ICONS[step.outcome];
+  return KIND_ICONS[kind];
 }

@@ -1740,7 +1740,7 @@ def create_app(
         }
 
     @app.get("/v1/pulls/{task_id}/checks")
-    async def pull_checks(task_id: str, who: str = Depends(operator)) -> dict:
+    async def pull_checks(task_id: str, sha: str | None = Query(None), who: str = Depends(operator)) -> dict:
         """The code host's checks on the commit the task waits on, for an operator to watch: its pull request's
         head, or its merge commit once merged (`of`). Each check has its state, how it ended (`ended`: passed, failed
         or stopped, with `stop`, `reason` and `limit_seconds` for a stop), times and log, `usual_seconds`, how long it
@@ -1755,14 +1755,28 @@ def create_app(
         stands as the task's own wait and the Task Manager judge it (base_failures.state_with): passed when every
         failure is the base's, stopped when a check stopped beside them. A merge commit's checks stand as the code
         host reports them. `usual_seconds` is how long the wait usually is: the slowest of these checks'. 404 for a
-        task with no pull request, 502 when the code host cannot be read."""
+        task with no pull request, 502 when the code host cannot be read.
+
+        `sha` asks for an earlier commit: one the task's own `pull_request_checks` events name, or its merge commit.
+        Any other is refused. `newest` is the commit with no `sha`, so a page can say a commit is not the newest."""
         _, repo, number = await task_pull(task_id)
         pull = await code_hosts.of().read_pull_request(repo, number)
-        sha = pull.merge_sha or pull.head_sha
+        newest = pull.merge_sha or pull.head_sha
+        if sha and sha != newest:
+            from meta_harness.events import pages
+
+            recorded = await asyncio.to_thread(
+                pages.every, events.read, task_id=task_id, event_type="pull_request_checks"
+            )
+            named = {str(e["payload"].get("head_sha") or "") for e in recorded}
+            if sha not in named | {pull.head_sha, pull.merge_sha}:
+                raise inbound.Refused([f"{sha[:12]} is not a commit this task's checks ran on."])
+        else:
+            sha = newest
         checks = await code_hosts.of().check_details(repo, sha) if sha else []
         # A merged task's run that a newer merge canceled or replaced counts by the newer run, as the task's
         # own wait counts it.
-        if pull.merge_sha and checks:
+        if sha == pull.merge_sha and checks:
             checks = await merge_checks.judged(repo, pull.merge_sha, checks)
         usual = await branch_checks.usual_seconds(repo)
         for check in checks:
@@ -1780,7 +1794,7 @@ def create_app(
         stopped = list(dict.fromkeys(run.name for run in unpassed if run.ended != code_hosts.FAILED))
         inherited: list[str] = []
         state = summed.state
-        if failed and not pull.merge_sha:
+        if failed and sha != pull.merge_sha:
             whose = await whose_failures(repo, pull.base, sha, failed)
             inherited = [name for name in failed if name in whose.inherited]
             failed = [name for name in failed if name not in whose.inherited]
@@ -1806,7 +1820,9 @@ def create_app(
             "repo": repo,
             "number": number,
             "sha": sha,
-            "of": "merge" if pull.merge_sha else "pull_request",
+            "of": "merge" if sha == pull.merge_sha else "pull_request",
+            # The commit the task waits on now, which this answer is not about when `sha` named an earlier one.
+            "newest": newest,
             "state": state,
             "passed": sum(1 for run in runs if run.status == "completed" and run.ended == code_hosts.PASSED),
             "failed": failed,

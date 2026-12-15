@@ -2294,3 +2294,54 @@ def test_a_merged_tasks_checks_a_newer_merge_canceled_show_the_run_that_replaced
     assert by_name["e2e"]["ended"] is None, "a check shown as queued has not ended"
     assert by_name["e2e"]["said"] == "", "nor stopped"
     assert "replaced" not in by_name["lint"]
+
+
+def test_a_tasks_checks_can_be_read_on_an_earlier_commit_its_events_name(api, parts, monkeypatch):
+    from meta_harness import code_hosts
+    from meta_harness.code_hosts import PullRequest
+    from meta_harness.planner import branch_checks
+
+    events, _, tasks = parts
+    tasks.tasks["t-old"] = {
+        "id": "t-old",
+        "status": "running",
+        "pr_url": "https://github.com/o/r/pull/8",
+        "goal_id": None,
+    }
+    events.emit("pull_request_checks", {"head_sha": "first", "state": "failed", "failed": ["tests"]}, task_id="t-old")
+    events.emit("pull_request_checks", {"head_sha": "second", "state": "passed", "failed": []}, task_id="t-old")
+    pull = {"merge_sha": ""}
+    asked = []
+
+    async def read_pull_request(repo, number):
+        return PullRequest(
+            repo=repo, number=number, url="", state="open", head_sha="second", merge_sha=pull["merge_sha"]
+        )
+
+    async def check_details(repo, ref):
+        asked.append(ref)
+        done = checks_said.of("completed", "failure" if ref == "first" else "success")
+        return [{"name": "tests", **done, "started_at": None, "completed_at": None, "seconds": 5, "url": ""}]
+
+    async def usual_seconds(repo):
+        return {}
+
+    async def pending_suites(repo, sha):
+        return 0
+
+    monkeypatch.setattr(kept, "_heard", time.monotonic())
+    monkeypatch.setattr(code_hosts.GitHub, "read_pull_request", staticmethod(read_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    monkeypatch.setattr(code_hosts.GitHub, "pending_suites", staticmethod(pending_suites))
+    monkeypatch.setattr(branch_checks, "usual_seconds", usual_seconds)
+
+    older = api.get("/v1/pulls/t-old/checks?sha=first", headers=OPERATOR).json()
+    assert (older["sha"], older["newest"], older["state"], older["failed"]) == ("first", "second", "failed", ["tests"])
+    assert asked == ["first"]
+    newest = api.get("/v1/pulls/t-old/checks", headers=OPERATOR).json()
+    assert (newest["sha"], newest["newest"], newest["state"]) == ("second", "second", "passed")
+    refused = api.get("/v1/pulls/t-old/checks?sha=unknown", headers=OPERATOR)
+    assert refused.status_code == 422 and "unknown" in refused.text
+    # The merge commit is named by the pull request, not by an event.
+    pull["merge_sha"] = "m1"
+    assert api.get("/v1/pulls/t-old/checks?sha=m1", headers=OPERATOR).json()["of"] == "merge"

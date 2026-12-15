@@ -4,7 +4,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { StepList, summary } from "./StepList";
 import { IconArrowBackUp, IconNote } from "@tabler/icons-react";
-import { boxKind, KIND_COLORS, KIND_ICONS } from "./kinds";
+import { boxIcon, boxKind, KIND_COLORS } from "./kinds";
 import { useNow } from "../../clock";
 import type { MhEvent, PullChecks, TaskStanding } from "../../api";
 import { Said } from "../../components/Said";
@@ -71,7 +71,7 @@ export function About({ step }: { step: Step }) {
 // checks: how the code host's checks stand, shown on the step that waits for them.
 function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: boolean; step: Step; now: number; picked: boolean; onPick: () => void; checks?: PullChecks | null }) {
   const kind = boxKind(step, planner);
-  const Icon = KIND_ICONS[kind];
+  const Icon = boxIcon(step, planner);
   const colors = useBoxBorder();
   const [hovered, setHovered] = useState(false);
   const waiting = step.kind === "wait" || step.kind === "parked";
@@ -205,7 +205,7 @@ function readView(): "list" | "diagram" {
 // waits: what the task's open wait says now, as the task read serves it (path.ts withWait).
 // system: the outside system that holds the task, when one does. Its steps then raise no alarm (a step that
 // failed there is drawn as any other) and the summary says what it waits on.
-export function TaskPath(props: { waits?: { title: string; detail: string; parked?: string } | null; system?: string | null; standing?: TaskStanding | null; ended?: boolean; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes") => void }) {
+export function TaskPath(props: { waits?: { title: string; detail: string; parked?: string } | null; system?: string | null; standing?: TaskStanding | null; ended?: boolean; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes", sha?: string) => void }) {
   const drawn = withWait(steps(props.events), props.waits);
   const path = props.system ? drawn.map((s) => (s.tone === "bad" ? { ...s, tone: "plain" as const } : s)) : drawn;
   // A link that names a run opens on that run's step.
@@ -249,7 +249,7 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
     const target = opens(s);
     if (target === "reviews") return props.onOpenReviews(s.round);
     if (target === "terminal") return props.onOpenRun(s.runId!);
-    if (target && props.onOpenTab) return props.onOpenTab(target);
+    if (target && props.onOpenTab) return target === "checks" && s.sha ? props.onOpenTab(target, s.sha) : props.onOpenTab(target);
     setPicked(picked === s.key ? null : s.key);
     if (s.runId && picked !== s.key) props.onPickRun?.(s.runId);
   };

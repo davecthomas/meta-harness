@@ -243,3 +243,20 @@ test("a left edge keeps its tone color after one box is picked and then another"
   expect(before.some((c) => c.includes("gray-5"))).toBe(false);
   expect(papers().map((p) => p.style.borderTopWidth)).toEqual(papers().map(() => `${BOX_BORDER_WIDTH}px`));
 });
+
+test("a failed checks box opens the Checks tab on the commit its event names", () => {
+  const onOpenTab = vi.fn();
+  show({
+    onOpenTab,
+    events: [
+      ev("task_created", 0, { status: "queued" }),
+      ev("pull_request_opened", 1, { pr_url: "https://github.com/o/r/pull/9", files: ["a"] }),
+      ev("pull_request_checks", 2, { state: "failed", failed: ["tests"], head_sha: "41f6d3f2aaaa" }),
+      ev("pull_request_checks", 5, { state: "passed", failed: [], head_sha: "8cc573e5bbbb" }),
+    ],
+  });
+  fireEvent.click(screen.getByText("Checks failed"));
+  expect(onOpenTab).toHaveBeenLastCalledWith("checks", "41f6d3f2aaaa");
+  fireEvent.click(screen.getByText("Checks passed"));
+  expect(onOpenTab).toHaveBeenLastCalledWith("checks", "8cc573e5bbbb");
+});

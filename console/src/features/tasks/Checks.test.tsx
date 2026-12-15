@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, type MhEvent, type PullCheck, type PullChecks } from "../../api";
@@ -214,4 +214,17 @@ test("the Checks tab's name says how the checks stand: how many passed while the
 test("the live line under the path's waiting step names a check that stopped apart from one that failed", () => {
   const stopped = { ...CHECKS, state: "stopped" as const, passed: 3, stopped: ["sandbox"], checks: CHECKS.checks.map((c) => ({ ...c, status: "completed", seconds: 100 })) };
   expect(checksLine(stopped, NOW)).toBe("3 of 4 passed, stopped: sandbox");
+});
+
+test("the Checks tab on an older commit says it is not the newest and links to the newest", () => {
+  const onNewest = vi.fn();
+  const older = { ...CHECKS, sha: "41f6d3f2aaaa", newest: "80e1d6c0bbbb", state: "failed" as const, failed: ["tests"] };
+  render(<MantineProvider theme={theme}><Checks checks={older} error={null} retries={READS_AGAIN} onNewest={onNewest} /></MantineProvider>);
+  expect(screen.getByTestId("checks-summary").textContent).toContain("earlier commit, 41f6d3f");
+  expect(screen.getByTestId("checks-not-newest").textContent).toContain("80e1d6c");
+  fireEvent.click(screen.getByRole("button", { name: /Show the newest commit's checks/ }));
+  expect(onNewest).toHaveBeenCalled();
+  cleanup();
+  render(<MantineProvider theme={theme}><Checks checks={{ ...CHECKS, newest: CHECKS.sha }} error={null} retries={READS_AGAIN} /></MantineProvider>);
+  expect(screen.queryByTestId("checks-not-newest")).toBeNull();
 });
