@@ -425,6 +425,7 @@ test("a goal shows its title over its description, and its title is edited in pl
   expect(await screen.findByRole("heading", { name: "Fix issue 55" })).toBeTruthy();
   expect(screen.getByText("Close #55: the save loses the last edit.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Edit goal" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Change description" }).getAttribute("href")).toBe("/goals/g-1/change?step=4");
   fireEvent.click(screen.getByText("Fix issue 55"));
   const input = await screen.findByLabelText("Title");
   fireEvent.change(input, { target: { value: "Save keeps every edit" } });

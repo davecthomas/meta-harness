@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { forget, READS_AGAIN } from "../../data";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { GoalPage } from "./GoalPage";
@@ -74,6 +74,7 @@ function renderGoal(start: Record<string, unknown>, refuse?: string, people?: Li
       <MemoryRouter initialEntries={["/goals/g-1"]}>
         <Routes>
           <Route path="/goals/:goalId" element={<GoalPage />} />
+          <Route path="/goals/:goalId/change" element={<Landed />} />
         </Routes>
       </MemoryRouter>
     </MantineProvider>,
@@ -83,33 +84,45 @@ function renderGoal(start: Record<string, unknown>, refuse?: string, people?: Li
   return patched;
 }
 
-test("a multi-line description is saved with Ctrl+Enter, and Escape cancels an edit", async () => {
-  const patched = renderGoal(goal());
+function Landed() {
+  const at = useLocation();
+  return <p data-testid="landed">{at.pathname + at.search}</p>;
+}
 
-  fireEvent.click(await screen.findByRole("button", { name: "Edit description" }));
-  const text = screen.getByLabelText("Description");
-  fireEvent.change(text, { target: { value: "Close #55.\nAnd #56." } });
-  fireEvent.keyDown(text, { key: "Enter" });
-  expect(patched).toEqual([]);
-  fireEvent.keyDown(text, { key: "Enter", ctrlKey: true });
-  await waitFor(() => expect(patched).toEqual([{ statement: "Close #55.\nAnd #56." }]));
+test.each([
+  ["a goal described in words", { source: ["prompt"], label: undefined }, 3],
+  ["a goal made of a label", {}, 4],
+])("the description of %s is read-only and its pencil and Improve with AI open Change goal at step %i", async (_name, more, step) => {
+  renderGoal(goal("active", more));
 
-  fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
-  fireEvent.keyDown(screen.getByLabelText("Description"), { key: "Escape" });
+  expect(await screen.findByText("Close #55.")).toBeTruthy();
+  fireEvent.click(screen.getByText("Close #55."));
   expect(screen.queryByLabelText("Description")).toBeNull();
-  expect(patched).toHaveLength(1);
+  const to = `/goals/g-1/change?step=${step}`;
+  expect(screen.getByRole("link", { name: "Change description" }).getAttribute("href")).toBe(to);
+  expect(screen.getByRole("link", { name: "Improve with AI" }).getAttribute("href")).toBe(to);
+  fireEvent.click(screen.getByRole("link", { name: "Improve with AI" }));
+  expect((await screen.findByTestId("landed")).textContent).toBe(to);
+});
+
+test("an ended goal's description has no pencil and no Improve with AI", async () => {
+  renderGoal(goal("met"));
+
+  expect(await screen.findByText("Close #55.")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Change description" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Improve with AI" })).toBeNull();
 });
 
 test("a refused save keeps the input open with the API's reason under it", async () => {
   renderGoal(goal(), "a goal with no picked issues needs a label: pick its issues first");
 
-  fireEvent.click(await screen.findByRole("button", { name: "Edit description" }));
-  const input = screen.getByLabelText("Description");
+  fireEvent.click(await screen.findByText("Fix issue 55"));
+  const input = await screen.findByLabelText("Title");
   fireEvent.change(input, { target: { value: "More." } });
   fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
 
   expect((await screen.findByRole("alert")).textContent).toContain("needs a label");
-  expect(screen.getByLabelText("Description")).toBeTruthy();
+  expect(screen.getByLabelText("Title")).toBeTruthy();
 });
 
 test("each repo Muxxy picked shows its reason on the goal page", async () => {

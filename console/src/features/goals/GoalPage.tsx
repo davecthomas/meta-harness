@@ -14,7 +14,6 @@ import { RunningTimer } from "./RunningTimer";
 import { WatchLine } from "./WatchLine";
 import { planningOf } from "./watch";
 import { CancelGoal } from "./CancelGoal";
-import { ImproveGoal } from "./ImproveGoal";
 import { NoSuchRecord, readNotFound } from "../../components/NoSuchRecord";
 import { WaitsFor } from "./WaitsFor";
 import { GoalStanding } from "./GoalStanding";
@@ -29,7 +28,7 @@ import { GOAL } from "./goalCommands";
 import { EVENT_BY_DO, NEED_KEY_PARAM, NEED_PARAM } from "./needActions";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
-import { DescriptionField, TitleField } from "./GoalFields";
+import { DescriptionField, ImproveLink, TitleField } from "./GoalFields";
 import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../../components/ui";
 import type { Run } from "../../action";
 import { useSent } from "./useSent";
@@ -369,18 +368,8 @@ export function GoalPage() {
                 </>
               )}
             </Text>
-            <DescriptionField {...editable} />
-            {/* While the goal can still change: the rewritten description is saved as the goal's at once. */}
-            {open && (
-              <ImproveGoal
-                statement={goal.statement}
-                context={{ goal_id: goal.id }}
-                settle={() => lastSave.current}
-                onAccept={async (statement) => {
-                  await saver.send(api.acceptEnrichment(goal.id, statement));
-                }}
-              />
-            )}
+            <DescriptionField goal={goal} readOnly={!open} />
+            {open && <ImproveLink goal={goal} />}
             <Group gap="xs"><StatusBadge status={goalBadge(goal)} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
           </Stack>
       <WatchLine goal={goal} open={open} onChanged={reload} />
