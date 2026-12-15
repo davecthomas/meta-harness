@@ -27,6 +27,7 @@ the split ends.
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
 
+from meta_harness import spend
 from meta_harness import inbound
 from meta_harness import errors
 import asyncio
@@ -187,6 +188,7 @@ def register(
         return {"goal_id": goal_id, "ref": body.ref, "created": created}
 
     @app.post("/v1/goals/{goal_id}/issues/split-drafts")
+    @spend.records("split_drafted")
     async def split_drafts(goal_id: str, body: HeldIn, who: str = Depends(operator)) -> dict:
         """The parts of a held issue as a model drafts them, each a complete issue to edit before splitting.
         502 when the issue cannot be read or the model cannot draft them, saying what to do."""

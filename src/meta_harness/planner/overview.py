@@ -1069,6 +1069,7 @@ class Overview:
             log.error("planner: %s", said, extra={"problem": "outside"})
         self.failed = said
 
+    @spend.records("overview_report_written")
     async def _write(self, since: datetime) -> dict[str, Any]:
         """A new report, when the facts changed since the last and min_seconds and max_usd allow one. Called
         with the lock held and the event log loaded."""
@@ -1146,6 +1147,7 @@ class Overview:
         self.spent[_today()] = self.spent_today() + _cost(report)
         return self.view(written=True)
 
+    @spend.records("overview_question_answered")
     async def ask(self, question: str, who: str, since: datetime | None = None) -> dict[str, Any]:
         """The answer to the operator's question, from the facts a report is written from and the events of what
         the question names. since: when the operator last looked, for what finished; the latest report's when

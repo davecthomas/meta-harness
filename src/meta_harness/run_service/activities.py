@@ -53,6 +53,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness.events.types import HARNESS_EVENT_TYPES
+from meta_harness import spend
 from meta_harness import charter, db, outbound, outside, said
 from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
@@ -773,6 +774,7 @@ async def _written(kind: str, texts: list[str], task_id: str, repo: str, **extra
     if owner:
         user_keys.told(owner, (pays or {}).get("profile_id"), (pays or {}).get("job_profiles"))
 
+    @spend.records("writing_checked")
     async def one(text: str) -> outbound.Checked:
         # A text a stage stops (outbound.Blocked) is left out. The post goes on with a sentence saying so: a
         # withheld review summary once stopped the review loop, and 26 tasks ended unresolved for it in a week

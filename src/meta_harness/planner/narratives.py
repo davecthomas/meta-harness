@@ -340,6 +340,7 @@ class Narratives:
         # Why the last write of a narrative failed, with the facts it was for: told to the reads of the next minute.
         self._failed = Failed()
 
+    @spend.records("narrative_written")
     async def _write(
         self,
         key: tuple[str, str],

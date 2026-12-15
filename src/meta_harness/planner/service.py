@@ -545,7 +545,8 @@ def create_app(
         """Give a goal with no title one its model writes. A failure leaves it untitled, and the console shows
         the start of its statement instead."""
         try:
-            titled = await name(goal["statement"])
+            with spend.recorded_on("goal_titled"):
+                titled = await name(goal["statement"])
         except Exception as err:  # noqa: BLE001 - a title is a convenience: log it and go on
             log.warning("could not title goal %s: %s", goal["id"], err, extra={"problem": "outside"})
             return
@@ -2160,7 +2161,8 @@ def create_app(
         """The title a goal with this description would get, saved nowhere: the New goal page shows it as the
         page's title before the goal is saved, as the title the goal is then created with."""
         try:
-            titled = await name(body.statement)
+            with spend.recorded_on("goal_titled"):
+                titled = await name(body.statement)
         except Exception as err:  # noqa: BLE001 - the model is the caller's 502
             raise errors.OutsideError(
                 f"no title could be written ({err}). Type one with the pencil, or save without"
@@ -2203,7 +2205,8 @@ def create_app(
             # The refs as checked, spelled as the registry spells their repo: a ref typed in other case is kept.
             wanted = set(picked)
             issues = [i for i in issues if i.ref in wanted]
-        drafted = await draft(said, issues)
+        with spend.recorded_on("goal_drafted"):
+            drafted = await draft(said, issues)
         events.emit(
             "goal_drafted",
             {

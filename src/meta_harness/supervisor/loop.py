@@ -42,6 +42,7 @@ from decimal import Decimal
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
+from meta_harness import spend
 from meta_harness import acting, db, errors, fallback, outside, owners, said, shown, user_keys
 from meta_harness.planner import cost_facts, store as goal_store
 from meta_harness import code_hosts
@@ -521,6 +522,7 @@ class Supervisor:
             "checks_restarted": restarted,
         }
 
+    @spend.records("failure_diagnosed")
     async def _failure(self, task: dict) -> str:
         """Whether the task's failure was the system's or its own: by the rules (failures.kind) when its reason
         names a failure they know, else as a model read it once (diagnose.py), recorded in the ledger."""
