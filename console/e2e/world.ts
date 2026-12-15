@@ -357,6 +357,13 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/goals/g-1/next-steps") return { steps: [], written_at: null, started: [], continues: null, budget_usd: "40.00", enabled: true, stale: false, why: "", writing: false };
   if (path === "/v1/goals/g-1/plan") return { goal_id: "g-1", status: "stalled", planning_task_id: null, approved_at: null, plan: null };
   if (path === "/v1/goals/g-1/plan/versions") return { versions: [] };
+  // What saving a change to the goal would do: taking o/r away leaves its unresolved task running there.
+  if (path === "/v1/goals/g-1/change") {
+    const repos = (q.get("repos") ?? "").split(",").filter(Boolean);
+    const gone = repos.includes("o/r") ? [] : ["o/r"];
+    const running = gone.length ? [{ task_id: "t-2", title: "Held unresolved task", repo: "o/r", status: "review_unresolved", pr_url: "https://github.com/o/r/pull/8" }] : [];
+    return { removed: gone, added: repos.filter((r) => r !== "o/r"), running, not_started: [], plan: "now", why: null, planning_usd: "5.00", refused: repos.length ? [] : ["a goal needs at least one repo: pick one"] };
+  }
   if (path === "/v1/goals/similar/shown") return SIMILAR;
   if (path === "/v1/performance") return performance(q);
   if (path === "/v1/costs") return costs(q);

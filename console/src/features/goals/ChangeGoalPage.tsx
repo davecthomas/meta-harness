@@ -19,8 +19,10 @@ import { SourceStep } from "./steps/SourceStep";
 import { WhereStep } from "./steps/WhereStep";
 import { changesOf } from "./steps/changed";
 import { offers } from "./steps/sources";
-import { useGoalForm } from "./steps/useGoalForm";
+import { useGoalForm, valuesOf } from "./steps/useGoalForm";
+import { Refused, WhatHappens, useWhatHappens } from "./WhatHappens";
 import type { IssueSource } from "../../api";
+import type { GoalChange } from "./api";
 
 // What a goal keeps once it is made: its source, its tracker and its settings, and these three values.
 const LOCKED: ReadonlySet<string> = new Set(["source", "tracker", "spec", "createEpic", "planOnly", "startAfter"]);
@@ -80,7 +82,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
   const repos = useMemo(() => (registered.data ?? []).map((x) => x.name), [registered.data]);
   const systemParallel = useData(api.limits()).data?.max_parallel ?? null;
   const form = useGoalForm(goal, { trackers });
-  const { source, chosen, tracker, trackerSettings, label, refs, statement, title, asked, viaLabel } = form;
+  const { source, chosen, tracker, trackerSettings, label, refs, statement, title, asked, viaLabel, text } = form;
   const [editingTitle, setEditingTitle] = useState(false);
   const [more, setMore] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -110,6 +112,16 @@ function ChangeForm({ goal }: { goal: Goal }) {
   const asksEpic = parentAsked && !parent && offers(source, "epic") && goal.create_epic === true;
 
   const changes = changesOf(form, goal);
+  // The change as the preview and the save take it, once the form differs from the goal. It is described when it
+  // edits the description or says in words what should change.
+  const change = useMemo<GoalChange | null>(
+    () => (changes.any ? { repos: chosen, label: label.trim(), refs, described: statement !== valuesOf(goal).statement || Boolean(text.trim()) } : null),
+    [changes.any, chosen, label, refs, statement, text, goal],
+  );
+  // What the save would do, the running tasks' choice, the close box and whether Save waits: the Save button and
+  // its request read them.
+  const whatHappens = useWhatHappens(goal.id, change);
+  const trackerName = trackers.find((t) => t.scheme === tracker)?.title ?? tracker;
   const unsaved = useUnsavedChanges({
     dirty: changes.any,
     describe: `the goal "${goalTitle(goal).slice(0, 60)}"`,
@@ -253,6 +265,8 @@ function ChangeForm({ goal }: { goal: Goal }) {
           issueSource={issueSource}
         />
         <IssuesPicker opened={picking} onClose={() => setPicking(false)} repos={chosen} chosen={refs} viaLabel={viaLabel} action="Use these issues" onPick={form.setRefs} source={issueSource} />
+        {change && <WhatHappens state={whatHappens} repos={chosen} autonomy={form.autonomy} tracker={trackerName} />}
+        {change && <Refused reasons={whatHappens.preview.data?.refused} />}
         <Group justify="flex-end" maw={960}>
           <Button variant="default" onClick={() => unsaved.confirm(() => navigate(`/goals/${goal.id}`))}>Cancel</Button>
         </Group>
