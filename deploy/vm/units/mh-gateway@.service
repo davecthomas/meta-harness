@@ -1,28 +1,39 @@
 [Unit]
 Description=HTTP Gateway (ai-api-unified-http), slot %i: the only model endpoint a per-run sandbox can reach
-After=network-online.target redis-server.service
+After=network-online.target redis-server.service docker.service
 Wants=redis-server.service
+Requires=docker.service
 
 [Service]
-User=mh-svc
-EnvironmentFile=/etc/meta-harness/env
-# The gateway release this slot runs: deploy/vm/services.sh (swap_gateway) writes it before it starts the slot. An
-# update starts the slot that is not serving, on the same port, then stops the other one.
+# Root runs only the docker client: the gateway itself runs in its container as mh-svc (GATEWAY_USER), with no
+# capabilities, and mh-svc stays outside the docker group.
+# The slot's release, the gateway's image by version and digest, and the user it runs as: deploy/vm/services.sh
+# (swap_gateway) writes both before it starts the slot. An update starts the slot that is not serving, on the same
+# port, then stops the other one.
 EnvironmentFile=/etc/meta-harness/gateway-%i.env
-# Where the gateway writes: its cost log, and the artifacts it keeps. Both default to its release, which
-# mh-svc may not write.
+# Where the gateway writes: its cost log, and the artifacts it keeps, on the VM's disk, which mh-svc owns.
 Environment=HTTP_COST_LOG_PATH=/var/lib/meta-harness/gateway/cost-events.jsonl
 Environment=HTTP_ARTIFACT_DIR=/var/lib/meta-harness/gateway/artifacts
-# The gateway reads its own config/models.json (relative to its working directory, the release). It must never
-# get the worker's AI_MODELS_CONFIG: that file's router names `harness` candidates, and the gateway's completions
+# A container left by a crash holds the slot's name.
+ExecStartPre=-/usr/bin/docker rm -f mh-gateway-%i
+# The gateway reads its own config/models.json, from the image. It gets the VM's environment file, which never holds
+# the worker's AI_MODELS_CONFIG: that file's router names `harness` candidates, and the gateway's completions
 # factory refuses them ("Unsupported COMPLETIONS engine: 'harness'") on the first model call.
-# On all interfaces so the egress proxy container reaches it through the Docker bridge. No firewall rule
-# admits port 8080 from outside the VM. Both slots listen on 8080 (deploy/vm/gateway_serve.py), and each on a port of
-# its own on loopback, 8081 or 8082, where an update reads its /health. The launcher is in the release
-# (services.sh copies it there), so a slot never reads the meta-harness release it started beside.
-# A stop waits for running model calls. The harness sets no limit on a model turn, so 600 seconds is the
-# bound: uvicorn stops waiting then. TimeoutStopSec is 60 seconds longer, so systemd waits past uvicorn.
-ExecStart=/bin/sh -c 'cd "${GATEWAY_RELEASE}" && exec "${GATEWAY_RELEASE}/.venv/bin/python" -P "${GATEWAY_RELEASE}/.mh-gateway-serve.py" 8080 600 --own 808%i'
+# On the host's network, as a process of the VM would be: the egress proxy container reaches it through the Docker
+# bridge, it reaches Redis on loopback, and two slots share port 8080 (deploy/vm/gateway_serve.py). No firewall rule
+# admits port 8080 from outside the VM. Each slot also listens on a port of its own on loopback, 8081 or 8082, where
+# an update reads its /health. The launcher is the slot's own copy (services.sh puts it beside the slot's file), so
+# a slot never reads the meta-harness release it started beside. --init passes the stop signal on to it.
+# A stop waits for running model calls. The harness sets no limit on a model turn, so 600 seconds is the bound:
+# uvicorn stops waiting then. docker stop waits 30 seconds longer, and systemd 30 seconds longer than that.
+ExecStart=/usr/bin/docker run --rm --name mh-gateway-%i --init --network host \
+  --user ${GATEWAY_USER} --cap-drop ALL --security-opt no-new-privileges \
+  --env-file /etc/meta-harness/env -e HTTP_COST_LOG_PATH -e HTTP_ARTIFACT_DIR \
+  --volume /var/lib/meta-harness/gateway:/var/lib/meta-harness/gateway \
+  --volume /etc/meta-harness/gateway-%i-serve.py:/opt/mh-gateway-serve.py:ro \
+  --log-opt max-size=10m --log-opt max-file=2 \
+  --entrypoint /venv/bin/python ${GATEWAY_RELEASE} -P /opt/mh-gateway-serve.py 8080 600 --own 808%i
+ExecStop=/usr/bin/docker stop --time 630 mh-gateway-%i
 TimeoutStopSec=660
 Restart=always
 RestartSec=3
