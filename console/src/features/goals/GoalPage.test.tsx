@@ -589,7 +589,7 @@ test("the settings are in their own tab, open, with no fold", async () => {
 
   expect(screen.queryByRole("button", { name: "Show and edit settings" })).toBeNull();
   fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
-  expect(await screen.findByRole("button", { name: "Edit priority" })).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "Change priority" })).toBeTruthy();
 });
 
 test("a link that asks for something on arrival has the page do it once, then drops it from the address", async () => {
