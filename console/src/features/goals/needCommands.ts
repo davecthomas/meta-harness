@@ -67,6 +67,7 @@ export const NEED = {
   merge: forTask("merge", TASK.merge),
   merge_as_is: forTask("merge_as_is", TASK.merge, { label: "Merge as is", says: "Merges the task's pull request as it is, with what its fix rounds left unfixed." }),
   retry: forTask("retry", TASK.retry, { says: "Runs the failed task again." }),
+  reopen_pull_request: forTask("reopen_pull_request", TASK.reopen_pull_request),
   open_task: forNeed("open_task", "Open the task", "Opens the task's page.", opens((given) => `/tasks/${task(given)}`)),
   show_issues: forNeed("show_issues", "Show the goal's issues", "Opens the goal at its issues.", opens((given) => `/goals/${goal(given)}?do=issues`)),
   choose_issues: forNeed("choose_issues", "Choose issues", "Opens the goal, where you choose which issues that are not ready to include.", opens(atNeed("choose_issues"))),
@@ -121,6 +122,8 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return ofTask(NEED.merge_as_is);
     case "retry":
       return ofTask(NEED.retry);
+    case "reopen_pull_request":
+      return ofTask(NEED.reopen_pull_request);
     case "review":
     case "open_task":
       return ofTask(NEED.open_task);

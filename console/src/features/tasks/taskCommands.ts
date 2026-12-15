@@ -37,6 +37,9 @@ export const TASK = {
     says: "Muxxy closes the pull request and opens it again, so GitHub runs its checks again from the start. The pull request merges once they pass.",
     confirm: "Restart the checks",
   }),
+  // The pull request Muxxy closed to restart its checks, and GitHub would not reopen: the same send reopens it and
+  // sends the task back through its checks (planner/restart_checks_api.py).
+  reopen_pull_request: sending("tasks.reopen_pull_request", { label: "Reopen the task's pull request", short: "Reopen the pull request" }, "Reopens the task's pull request, which Muxxy closed to restart its checks, and sends the task back through its checks.", ["task"], sends("restartChecks", (given) => [task(given)])),
   // A message to a running task's agent, by when it reads it, and the choice of one of its attempts: each is a
   // command of its own, though one send carries them all.
   tell: sending("tasks.tell", { label: "Tell the task's agent", short: "Send" }, "Sends the task's agent a message it reads at its next turn.", ["task", "words"], sends("messageTask", (given) => [task(given), taken(given, "words"), "next_turn"])),

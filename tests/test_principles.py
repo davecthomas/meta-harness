@@ -213,10 +213,10 @@ def test_every_kind_recorded_has_its_sentence_and_every_sentence_is_recorded():
         rules.WAITS_ON_OUTSIDE,
         *(p[0] for p in rules.PERMISSIONS.values()),
         *rules.GOES_STALE.values(),
-        *failures.CHECK_CAUSES,
+        *failures.CHECKS_WAIT_CAUSES,
     }
     run = _kinds_in(WORKFLOWS, "_task_status") | set(workflows.ERROR_KINDS.values()) | {workflows.UNKNOWN_ERROR}
-    run |= set(failures.CHECK_CAUSES)
+    run |= set(failures.CHECKS_WAIT_CAUSES)
     decided = _kinds_in(RULES, "Decision") | named
     assert run - set(said.KINDS) == set(), "kinds a workflow records with no sentence"
     assert decided - set(said.KINDS) == set(), "kinds the Task Manager records with no sentence"

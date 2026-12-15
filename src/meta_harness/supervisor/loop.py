@@ -521,6 +521,7 @@ class Supervisor:
                 raise_left=task.get("waiting_on") == "budget" and await asyncio.to_thread(self._may_raise, task, goal),
                 own_limit=task.get("waiting_on") == "budget" and for_task(task),
                 ended_outside=ended_outside,
+                left_closed=parked and pulls.left_closed(task, held),
                 over_ceiling=task.get("waiting_on") == "budget" and await asyncio.to_thread(over_ceiling, task),
                 clean_review=status == "review_unresolved" and (failures.of(task).clean_blocked or passed_head),
                 review_stands=passed_head,

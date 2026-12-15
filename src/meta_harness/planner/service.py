@@ -1644,7 +1644,12 @@ def create_app(
         work.current().acting(await asyncio.to_thread(acting.of_goal, task.get("goal_id"))).begin()
         return task, repo, number
 
-    restart_checks_api.register(app, operator, task_pull, events)
+    async def retry_as(task_id: str, who: str) -> None:
+        """Sends the task back to the queue as that person's Retry (restart_checks_api, for a pull request Muxxy
+        left closed)."""
+        await asyncio.to_thread(tasks.retry, task_id, actor=who)
+
+    restart_checks_api.register(app, operator, task_pull, events, retry=retry_as)
 
     @app.get("/v1/pulls/{task_id}/attempts")
     async def attempt_compare(task_id: str, who: str = Depends(operator)) -> dict:

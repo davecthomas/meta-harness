@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from meta_harness import code_hosts, errors
+from meta_harness.supervisor import failures
 
 # Why a task ends when its pull request merged, and when it was closed without merging. A task with the second
 # reason is not taken up again (planner/sweep.py), and its issue is not counted as having one open.
@@ -147,3 +148,17 @@ def ended_while_held(pull: Any, task: dict, now: datetime) -> bool:
     if not changed or at >= datetime.fromisoformat(str(changed)):
         return True
     return pull.state == "merged" and task.get("resume") in BACK_TO_PULL_REQUEST
+
+
+def left_closed(task: dict, pull: Any) -> bool:
+    """Whether the task's pull request is closed because the wait for its checks closed it to start them again and
+    GitHub would not reopen it: its review loop stopped on that (failures.PULL_LEFT_CLOSED), and the pull request
+    closed before the task stopped. Its task is not over then: a person reopens it, and the Task Manager and the
+    goal's sweep, which end a task whose pull request closed, leave it be. A close after the task stopped is a
+    person's, and ends the task as any close does. A close whose time the code host did not give counts as that one."""
+    if pull is None or pull.state != "closed" or failures.review_stop(task) != failures.PULL_LEFT_CLOSED:
+        return False
+    ended, changed = str(getattr(pull, "ended_at", "") or ""), task.get("status_changed_at")
+    if not ended or not changed:
+        return True
+    return datetime.fromisoformat(ended) <= datetime.fromisoformat(str(changed))

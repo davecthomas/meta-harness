@@ -103,6 +103,10 @@ RECORDED = {
         "Console web app stopped twice at its 10-minute time limit, and Muxxy has no usual time to judge the limit by.",
     ),
     "check_stopped": ("check_stopped", "Console web app stopped twice before it finished: the operation was canceled."),
+    "pull_left_closed": (
+        "pull_left_closed",
+        "Muxxy closed pull request #9 to start its checks again, and GitHub would not reopen it.",
+    ),
     "merge_refused_check_stopped": (
         "merge_refused_check_stopped",
         "The review passed. GitHub would not merge pull request #12, because Console web app stopped before "
@@ -191,6 +195,8 @@ MEANT = {
     "fix_changed_nothing": failures.RUN,
     # A stronger model's fix rounds lift it first; nothing starts the task over (failures.KEEPS_WORK).
     "checks_still_fail": "retry_stronger",
+    # Its button reopens the pull request Muxxy left closed and sends the task back (planner/restart_checks_api.py).
+    "pull_left_closed": "reopen_pull_request",
 }
 DECIDED = ("kind", "restart", "permission", "outside", "unmerged", "out_of_run", "clean_blocked")
 

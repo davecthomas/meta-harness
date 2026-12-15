@@ -42,6 +42,10 @@ log = logging.getLogger("meta_harness.planner")
 
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
 ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_budget", "open_issue")
+# The need of a task whose review loop ended on a pull request Muxxy closed to restart its checks and GitHub would not
+# reopen (failures.PULL_LEFT_CLOSED, whose lift it is): its button reopens it and sends the task back through its
+# checks (planner/restart_checks_api.py).
+REOPEN = "reopen_pull_request"
 # A watching goal's budget is per month: its owner raises it, or stops watching so no more issues join. Only a raise
 # or the month's first check lifts the hold, so a goal that stopped watching is asked only to raise it.
 WATCH_BUDGET = "raise_or_stop_watching"
@@ -52,6 +56,7 @@ WATCH_BUDGET = "raise_or_stop_watching"
 STATE_ACTIONS = (
     "settle_review",
     "retry",
+    REOPEN,
     "split_or_run",
     "fix_plan",
     "answer_plan",
@@ -238,6 +243,10 @@ def actionable(
         status = (task or {}).get("status")
         if wanted == "accept_fix" and suggestion:
             action = "accept_fix"
+        elif task and pr and status == "review_unresolved" and after_failure(task) == REOPEN:
+            # Its review loop ended on its pull request left closed, whatever its last review said: nothing merges or
+            # runs until it is reopened.
+            action = REOPEN
         elif task and pr and failures.review_passed(task):
             # Its review passed at its pull request's current commit, whatever its loop stopped on after: the need is
             # the merge the Task Manager asks for. A Merge resolves a conflict first.
@@ -1228,12 +1237,16 @@ def _by_cause(task: dict) -> bool:
 
 def after_failure(task: dict) -> str:
     """The action a failed task's need offers, from what lifts its cause (failures.Read.lift). Retry only when a
-    new run can pass now. The task's page when a person's step comes first: its moves offer that step, and Retry
-    after it. Empty for a cause Muxxy still waits out, which asks nothing. Once what it waits for is back, the Task
-    Manager runs the task again, and asks a person to retry it only when its own tries are used."""
+    new run can pass now. The reopen of a pull request Muxxy left closed, whose button does it and sends the task back
+    (REOPEN), for a task with a pull request. The task's page when another person's step comes first: its moves offer
+    that step, and Retry after it.
+    Empty for a cause Muxxy still waits out, which asks nothing. Once what it waits for is back, the Task Manager runs
+    the task again, and asks a person to retry it only when its own tries are used."""
     lift = failures.of(task).lift
     if lift == failures.WAIT:
         return "retry" if task.get("standing") and waits_on_operator(task) else ""
+    if lift == REOPEN and task.get("pr_url"):
+        return REOPEN
     return "retry" if lift == failures.RUN else "open_task"
 
 
@@ -1657,6 +1670,8 @@ ASKS = {
     "fix_base": "Fix the default branch",
     # A check's time limit in a repo is too low, and tasks wait on it (check_limits.py): one task raises it.
     check_limits.ACTION: "Raise the time limit",
+    # Muxxy closed a task's pull request to restart its checks, and GitHub would not reopen it.
+    REOPEN: "Reopen the pull request",
     # The operator's GitHub connection lacks a scope Muxxy asks for (github_user.SCOPE).
     "grant_github": "Give a GitHub permission",
     # Muxxy found no repo for a goal that had none (repo_pick.py): its owner chooses them.
@@ -1677,6 +1692,7 @@ LIFT_ASKS = {
     "add_model_key": "Add a model key",
     "reconnect_github": "Reconnect GitHub",
     "install_app": "Install the GitHub App",
+    REOPEN: ASKS[REOPEN],
     failures.PERSON: "Fix it, then retry",
 }
 
@@ -1887,7 +1903,9 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return f"{name} waits on your answer."
     standing = (task or {}).get("standing") or {}
     situation = str(standing.get("situation") or "")
-    if action == "open_task" and (task or {}).get("status") == "review_unresolved" and _by_cause(task or {}):
+    if action == REOPEN or (
+        action == "open_task" and (task or {}).get("status") == "review_unresolved" and _by_cause(task or {})
+    ):
         # Its review loop stopped on a cause that left no review's findings, such as a check that stopped, and a
         # person's step lets it go on, as its card says them.
         stopped, goes_on = plain_words.failure(task or {})
@@ -1917,7 +1935,7 @@ _ANSWERS = {
     "accept_fix": ("accept_fix",),
     "merge": ("merge", "settle_review"),
     "review": ("merge", "settle_review", "review"),
-    "open_task": ("retry", "settle_review", "merge", "open_task"),
+    "open_task": ("retry", REOPEN, "settle_review", "merge", "open_task"),
     # A watching goal's budget need offers Stop watching beside the raise (WATCH_BUDGET).
     "raise_budget": ("raise_budget", WATCH_BUDGET),
     "open_issue": (

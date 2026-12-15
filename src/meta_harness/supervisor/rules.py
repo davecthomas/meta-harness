@@ -342,6 +342,9 @@ class Facts:
     # has_open_pull_request): the pull request merged or closed outside Muxxy while the task held it, long enough ago
     # that a merge of Muxxy's own would show (supervisor/pulls.py ended_while_held). `pull` says which end it was.
     ended_outside: bool = False
+    # For a task parked at its pull request: the wait for its checks closed the pull request to start them again, and
+    # GitHub would not reopen it (supervisor/pulls.py left_closed). `pull` says closed, and the task is not over.
+    left_closed: bool = False
     # For a task parked at its pull request: how many reviews it has had, how many of them passed, and how
     # many findings the last one left open (its pull_request_reviewed events).
     reviews: int = 0
@@ -1267,6 +1270,18 @@ def _parked(facts: Facts) -> Decision:
             "goal_ended",
             "its goal was canceled, so nothing more is done for it: its pull request stays open on the code host",
             kind="canceled_pull_open",
+            facts=_named(facts),
+        )
+    if facts.left_closed:
+        # Muxxy closed it and could not reopen it: no person closed it, so the task is not over. A person reopens it,
+        # at every level of autonomy, since GitHub refused Muxxy's own reopen, and its button sends the task back
+        # through its checks. The goal's sweep leaves it be too (planner/sweep.py).
+        return Decision(
+            "operator",
+            failures.PULL_LEFT_CLOSED,
+            "Muxxy closed its pull request to start its checks again, and GitHub would not reopen it",
+            ask="Reopen the pull request from the task's page. Muxxy then sends the task back through its checks.",
+            kind=failures.PULL_LEFT_CLOSED,
             facts=_named(facts),
         )
     if facts.pull in ("merged", "closed"):

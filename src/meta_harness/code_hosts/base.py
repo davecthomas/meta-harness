@@ -60,6 +60,15 @@ class CodeHostSettingError(errors.SettingError, CodeHostError):
             self.fix_at = fix_at
 
 
+class PullRequestLeftClosed(CodeHostError):
+    """A pull request closed to start its checks again that GitHub would not reopen (CodeHost.restart_checks). It is
+    left closed, and its task is not over: a person reopens it (supervisor/rules.py, failures.PULL_LEFT_CLOSED). Apart
+    from the CodeHostError of a close that failed, which leaves the pull request open as it was."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message, retryable=False, status=status)
+
+
 def app_place(permissions: dict[str, str] | None) -> str:
     """Where a missing permission of the GitHub App is fixed, naming the permissions the call asked for
     (problems.FIX_AT). Every line that met the same missing permission then names the same place, so System
@@ -230,6 +239,13 @@ class WorkflowRun:
     event: str
     number: int
     ref: str = ""
+
+    @property
+    def key(self) -> tuple[int, str, str]:
+        """What a newer run takes the place of an older one by: the same workflow, started by the same event for the
+        same branch or tag. Its number then says which is newer (GitHub._standing, run_service/checks_again.py
+        reopen_started)."""
+        return (self.workflow, self.event, self.ref)
 
 
 # The events whose workflows a pull request closed and reopened runs again (CodeHost.restart_checks). A run started by
@@ -403,6 +419,11 @@ class CodeHost(Protocol):
     # request that is not open alone. The commit keeps the old runs beside the new, and check_runs leaves them out
     # once the new ones exist.
     async def restart_checks(self, repo: str, number: int) -> None: ...
+
+    # Reopens a pull request that is closed and not merged, trying again on a transient failure: the second half of
+    # restart_checks, which a person's button takes alone for a pull request restart_checks closed and GitHub would
+    # not reopen (PullRequestLeftClosed). A reopen starts the workflows a reopened pull request runs.
+    async def reopen_pull_request(self, repo: str, number: int) -> None: ...
 
     # The newest commit on branch that changed a file in each place a workflow run's files are (WORKFLOW_PATHS): one
     # for each place a commit changed, none for a branch whose history never changed one. Read only.

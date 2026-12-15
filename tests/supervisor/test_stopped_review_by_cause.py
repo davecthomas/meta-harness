@@ -70,6 +70,10 @@ TABLE: dict[str, tuple[str, bool, str, str]] = {
     "check_limit_low": ("check_limit_low", False, "check_limit_low", "check_limit_low"),
     "check_limit_unknown": ("check_limit_unknown", False, "check_limit_unknown", "check_limit_unknown"),
     "check_stopped": ("check_stopped", False, "check_stopped", "check_stopped"),
+    # The wait's restart left the pull request closed, and a person reopened it on GitHub: no review has findings, and
+    # a person's Retry, or the reopen's button, sends it back through its checks. Closed, a person is asked to reopen
+    # it (test_restart_counts.py).
+    "pull_left_closed": ("pull_left_closed", False, ENDED, ENDED),
 }
 # The causes only a failed task records: a run's own outcome, a workflow change, or the merge commit's checks.
 FAILED_ONLY = {
@@ -281,8 +285,9 @@ def test_the_task_managers_ask_and_the_needs_lists_name_the_same_cause_and_first
         assert need["action"] == "retry" and first == "review", (need, decision.moves)
     elif lift in moves.MOVES:
         # A person's step a button takes, or a move that resolves a conflict: the need opens the task, whose first
-        # move is that step.
-        assert need["action"] == "open_task" and first == rules.PARKED_MOVES.get(lift, lift), (need, decision.moves)
+        # move is that step, or is that step when the needs list offers it as one (the reopen of a pull request).
+        shown = lift if lift in actions.ASKS else "open_task"
+        assert need["action"] == shown and first == rules.PARKED_MOVES.get(lift, lift), (need, decision.moves)
     else:
         # A person's step no button takes, such as raising a limit or fixing a setting: the need names it, and the
         # Task Manager offers Retry once it is taken.

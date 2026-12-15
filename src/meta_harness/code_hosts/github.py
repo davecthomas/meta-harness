@@ -61,6 +61,7 @@ from meta_harness.run_service.provenance import Provenance, commit_message, stam
 from meta_harness.code_hosts.base import (
     CodeHostError,
     CodeHostSettingError,
+    PullRequestLeftClosed,
     GrantMissing,
     RepoNotInstalled,
     AlertsOff,
@@ -1486,9 +1487,8 @@ class GitHub:
             _kept_runs[kept] = listed
         newest: dict[tuple[int, str, str], int] = {}
         for found in listed:
-            key = (found.workflow, found.event, found.ref)
-            newest[key] = max(newest.get(key, 0), found.number)
-        older = {found.id for found in listed if found.number < newest[(found.workflow, found.event, found.ref)]}
+            newest[found.key] = max(newest.get(found.key, 0), found.number)
+        older = {found.id for found in listed if found.number < newest[found.key]}
         return [
             run
             for run in runs
@@ -1815,27 +1815,40 @@ class GitHub:
         before (run_service/checks_again.py). Leaves a pull request that is not open alone. The commit keeps the old
         runs' check runs beside the new ones, and the reads of its checks leave them out once the new ones exist
         (_standing). A workflow whose pull_request trigger names its types without reopened starts no new run, so its
-        old result stands."""
+        old result stands (run_service/checks_again.py reopen_started).
+
+        A close that fails leaves the pull request open, and raises the CodeHostError. A reopen that fails for good
+        leaves it closed, and raises PullRequestLeftClosed, so no caller goes on as if its checks started again."""
         pull = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
         if pull.get("state") != "open" or pull.get("merged"):
             return
+        await self._github(repo, REVIEW, "PATCH", f"/repos/{repo}/pulls/{number}", json={"state": "closed"})
+        try:
+            await self.reopen_pull_request(repo, number)
+        except CodeHostError as err:
+            log.error(
+                "%s: pull request %s was closed to restart its checks and could not be reopened: %s. Reopen it on GitHub",
+                repo,
+                number,
+                err,
+                extra={"problem": "outside"},
+            )
+            raise PullRequestLeftClosed(
+                f"Muxxy closed pull request #{number} to restart its checks, and GitHub would not reopen it: {err}",
+                status=err.status,
+            ) from err
+
+    async def reopen_pull_request(self, repo: str, number: int) -> None:
+        """Reopens a closed pull request: the second half of restart_checks, and what a person's button does for one
+        restart_checks left closed (planner/restart_checks_api.py). A pull request left closed would end its task, so
+        a transient failure is tried again: repeating a reopen is harmless. Raises the last CodeHostError."""
         path = f"/repos/{repo}/pulls/{number}"
-        await self._github(repo, REVIEW, "PATCH", path, json={"state": "closed"})
-        # A pull request left closed would end its task, so the reopen is tried again: repeating it is harmless.
         for attempt in range(REOPEN_TRIES):
             try:
                 await self._github(repo, REVIEW, "PATCH", path, json={"state": "open"})
                 return
             except CodeHostError as err:
                 if not err.retryable or attempt == REOPEN_TRIES - 1:
-                    log.error(
-                        "%s: pull request %s was closed to restart its checks and could not be reopened: %s. "
-                        "Reopen it on GitHub",
-                        repo,
-                        number,
-                        err,
-                        extra={"problem": "outside"},
-                    )
                     raise
                 log.warning(
                     "%s: reopening pull request %s failed, trying again: %s",

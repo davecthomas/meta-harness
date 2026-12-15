@@ -92,6 +92,15 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
     case "retry":
       buttons = <>{retry("Retry")}{open}</>;
       break;
+    // The pull request Muxxy closed to restart its checks, and GitHub would not reopen.
+    case "reopen_pull_request":
+      buttons = (
+        <>
+          <CommandButton command={TASK.reopen_pull_request} given={{ task: taskId }} size="xs" color="teal" doing="Reopening…" leftSection={<IconRefresh size={14} />} onDone={onDone} />
+          {open}
+        </>
+      );
+      break;
     default:
       buttons = open;
   }
@@ -210,6 +219,8 @@ export type NeedAction =
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github" | "no_repo_found" | "resume"
   // A check's time limit that is too low in a repo, listed once for the repo (planner/check_limits.py).
   | "raise_check_limit"
+  // A task's pull request Muxxy closed to restart its checks, and GitHub would not reopen (planner/actions.py REOPEN).
+  | "reopen_pull_request"
   // A watching goal its month's budget stopped (planner/actions.py WATCH_BUDGET), and a goal whose open issues
   // nothing moves (STUCK), whose button shows the goal's issues.
   | "raise_or_stop_watching" | "stuck_goal"
@@ -335,6 +346,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "review":
     case "settle_review":
     case "retry":
+    case "reopen_pull_request":
     case "open_task": {
       const own = task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} /> : <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
       // Where the page draws the served buttons itself, the task's are all that is left, with no read of the issue.
