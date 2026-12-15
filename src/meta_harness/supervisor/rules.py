@@ -416,6 +416,15 @@ def retries(task: dict) -> tuple[int, int]:
     return int(task.get("drives") or 0), MAX_DRIVES
 
 
+def stronger_for(failure: str, cause: str) -> bool:
+    """Whether a stronger model may serve a failed task: its failure is the work's (failure, failures.kind), and its
+    cause is one a stronger model may get past (failures.stronger_serves). A failure of a system outside the task gets a
+    plain retry, which goes on from the work its last run kept. A cause only a person lifts, such as a spend limit,
+    stops a stronger model the same way. The one rule for the Task Manager's stronger model (_failed) and for a
+    person's Run again on a set-aside task (planner/aside_api.py)."""
+    return failure == failures.PERMANENT and failures.stronger_serves(cause)
+
+
 def retry_wait(tried: int) -> timedelta:
     """How long after its failure the Task Manager retries a task it has already retried `tried` times (retries)."""
     return RETRY_WAITS[min(tried, len(RETRY_WAITS) - 1)]
@@ -856,8 +865,8 @@ def _failed(facts: Facts) -> Decision:
             "in its place",
             kind="failed_too_large",
         )
-    stronger = facts.stronger_left and serves
-    if facts.failure == "permanent" and facts.goal in RUNNABLE and stronger and not facts.failed_long_ago:
+    stronger = facts.stronger_left and stronger_for(facts.failure, facts.cause)
+    if facts.goal in RUNNABLE and stronger and not facts.failed_long_ago:
         return Decision(
             "supervisor",
             "failed_try_stronger",
