@@ -1672,8 +1672,8 @@ async def _settle(
     # A check gets one re-run for a task, until a person retries it: one that failed again after its re-run fails for
     # a reason, and goes straight to the fix run on later commits too. On 2026-12-05 one task re-ran the same failing
     # checks on each of its 13 runs. A stopped check gets one start at each commit, apart from that re-run.
-    earlier = await asyncio.to_thread(_earlier, request.task_id, request.head_sha) if may_rerun or may_start else None
-    earlier = earlier or checks_again.Earlier()
+    read = await asyncio.to_thread(_earlier, request.task_id, request.head_sha) if may_rerun or may_start else None
+    earlier = read or checks_again.Earlier()
 
     async def ask(run: code_hosts.CheckRun) -> failures.CheckFailure:
         if run.ended == code_hosts.FAILED:
@@ -1695,6 +1695,19 @@ async def _settle(
 
     answers = [(run, await ask(run)) for run in others]
     state, cause = failures.of_checks(found for _, found in answers)
+    if state == "stopped" and cause == failures.CHECK_LIMIT_LOW and not moved:
+        # A check stopped at a time limit that is too low after its start here. The base may have changed a workflow
+        # file since that start, such as the task that raises the limit (planner/check_limits.py): then a restart
+        # starts it with the base's files, once for those files, and the Task Manager sends the task back for them
+        # (supervisor/rules.py check_limit_raised). A re-run would run the old ones, so nothing else starts it.
+        low = [run for run, found in answers if found.cause == cause]
+        if not earlier.read:
+            earlier = await asyncio.to_thread(_earlier, request.task_id, request.head_sha)
+        restarted = await _restart(request, low, earlier, wait, head, for_limit=True)
+        if restarted:
+            wait.started |= {r.name for r in restarted}
+            wait.ran_again = True
+            return None
     if state == failures.AGAIN:
         again = [run for run, found in answers if found.step in (failures.RERUN, failures.START_AGAIN)]
         # When the base has a workflow change the branch lacks, the pull request is closed and reopened in place of
@@ -1857,6 +1870,8 @@ async def _restart(
     earlier: checks_again.Earlier,
     wait: _Wait,
     head: str | None,
+    *,
+    for_limit: bool = False,
 ) -> list[code_hosts.CheckRun]:
     """Starts a pull request's checks again by closing and reopening it (checks_again.restart), in place of the re-run
     of their failed jobs, when the base has a workflow change the branch lacks (checks_again.workflows_behind). A
@@ -1873,18 +1888,23 @@ async def _restart(
     whose checks were not restarted before, by this wait, the Task Manager or a person: the new runs a restart starts
     read the base's files of that moment. Only while the pull request's head is still this commit, since a restart
     starts the checks of its head. head: the pull request's head as _settle read it ("" when the read failed), or
-    None when it read none."""
+    None when it read none.
+
+    for_limit: the runs stopped at a time limit that is too low after their start here. They are restarted at a head
+    restarted before too, once for each set of the base's workflow commits (checks_again.workflow_key): a change
+    to a workflow file since the last restart, such as a raised limit, is what can make them pass."""
     from meta_harness.config.kinds import remedy_tries
 
     most = remedy_tries(routing.task_policy(), checks_again.RESTART)
     if not most or not request.pr_url or not request.base or wait.restarted:
         return []
     # A ledger that could not be read cannot say whether a restart was made here before.
-    if not earlier.read or earlier.restarted:
+    if not earlier.read or (earlier.restarted and not for_limit):
         return []
     if (await _head_now(request) if head is None else head) != request.head_sha:
         return []
-    behind, err = await checks_again.workflows_behind(request.repo, request.base, request.head_sha)
+    read: dict[tuple[str, str], list[str]] = {}
+    behind, err = await checks_again.workflows_behind(request.repo, request.base, request.head_sha, read)
     if err is not None:
         activity.logger.warning(
             "wait_checks: could not tell whether %s has workflow changes that %s lacks: %s. Muxxy runs its failed "
@@ -1895,7 +1915,8 @@ async def _restart(
             extra={"problem": "outside"},
         )
         return []
-    if not behind:
+    workflows = checks_again.workflow_key(read.get((request.repo, request.base)) or [])
+    if not behind or workflows in earlier.restarted_for:
         return []
     try:
         runs = await checks_again.reopen_starts(request.repo, request.head_sha, runs)
@@ -1931,6 +1952,7 @@ async def _restart(
             rerun=failed,
             started=[r.name for r in stopped],
             retries=earlier.retries,
+            workflows=workflows,
         )
     except code_hosts.CodeHostError as err:
         activity.logger.warning(

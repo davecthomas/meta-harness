@@ -495,9 +495,21 @@ KINDS: dict[str, Kind] = {
         "{check} stopped {times} at its {limit} time limit{in_step}, and Muxxy has no usual time to judge the limit by.",
         "Retry the task to start the check again and go on to its review, or cancel it.",
     ),
+    # A time limit that is too low is the repo's: the task waits for it, and nobody is asked about the task
+    # (supervisor/rules.py _limit_low). What needs the operator lists the repo's limit once (planner/check_limits.py).
+    # {limit_low} is the one wording of a limit that is too low (limit_too_low).
     "check_limit_low": Kind(
-        "{check} stopped {times} at its {limit} time limit, and it usually takes {usual}, so the limit is too low.",
-        "Raise the check's time limit in the repo's workflow file, then retry the task.",
+        "{limit_low}.", "Muxxy waits for the repo's time limit to be raised, then runs the check again."
+    ),
+    # The same, while the issue that raises the limit is open: {key} names it.
+    "check_limit_raising": Kind(
+        "{limit_low}.", "Muxxy waits for {key}, which raises the limit, then runs the check again."
+    ),
+    # The default branch changed a workflow file the task's branch does not have: the Task Manager sends the task back
+    # through its review loop, whose wait runs the check again on the new files.
+    "check_limit_raised": Kind(
+        "The default branch changed a workflow file since {check} stopped at its time limit.",
+        "Muxxy sends {pr} back through its checks, so {check} runs again with the new file.",
     ),
     # --- What a task's run says as it moves (run_service/workflows.py) ---
     "run_started": Kind("The task's run started.", "Muxxy says when it needs anything.", "This is try {retries}."),
@@ -1087,7 +1099,18 @@ CHECK_WORDS: dict[str, Callable[[dict[str, Any]], str]] = {
     ),
     "times": lambda f: times(str(f.get("started") or "")),
     "in_step": lambda f: f', in the step "{f["step"]}"' if f.get("step") else "",
+    "limit_low": lambda f: _filled(_LIMIT_LOW, f),
 }
+# The one wording of a check whose time limit is too low (supervisor/failures.py of_check, CHECK_LIMIT_LOW): the
+# task's record and the Task Manager's wait ({limit_low}), the repo's need, and the issue that raises the limit all
+# say it through limit_too_low, so each says the same thing.
+_LIMIT_LOW = "{check} stopped at its {limit} time limit, and it usually takes {usual}, so the limit is too low"
+
+
+def limit_too_low(check: str, limit_seconds: int, usual_seconds: int) -> str:
+    """A check whose time limit is too low, in one clause with no full stop: which check, its limit and its usual
+    time."""
+    return _filled(_LIMIT_LOW, {"check": check, "limit_seconds": limit_seconds, "usual_seconds": usual_seconds})
 
 
 def stopped_facts(stopped: list[Any]) -> dict[str, Any]:

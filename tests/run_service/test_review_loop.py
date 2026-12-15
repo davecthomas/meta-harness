@@ -630,8 +630,7 @@ async def test_december_14_a_check_stopped_after_a_fix_run_ends_the_loop_with_no
     assert _kinds(result) == ["standard", "fix"], "a fix run for the failure, none for the stop, and no review"
     assert script.waited_on == ["c0", "c1"] and script.posted == []
     assert result.outcome_reason == (
-        "Console web app stopped twice at its 10-minute time limit, and it usually takes 8 minutes, so the limit is "
-        "too low."
+        "Console web app stopped at its 10-minute time limit, and it usually takes 8 minutes, so the limit is too low."
     )
     assert "finding" not in result.outcome_reason and "review" not in result.outcome_reason
 

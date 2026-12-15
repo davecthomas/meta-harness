@@ -97,6 +97,7 @@ from meta_harness.planner import (
     goal_save,
     goal_cleanup,
     base_fix,
+    check_limits,
     follow_ups,
     budget_api,
     github_api,
@@ -3164,6 +3165,7 @@ def create_app(
     goal_changes.register(app, operator, served, events, apply_change)
     budget_api.register(app, operator, load, change_with, events, tasks)
     base_fix.register(app, operator, load, tracker, events)
+    check_limits.register(app, operator, load, tracker, events)
     repo_health.register(app, operator, tasks, events, branch_checks.usual_seconds, last_deploy, branch_checks.names)
     github_api.register(app, operator, events, github_transport)
     reach.register(app, operator, github_transport)

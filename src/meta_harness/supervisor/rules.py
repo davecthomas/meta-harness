@@ -362,6 +362,13 @@ class Facts:
     # host's words for it.
     check_cause: str = ""
     check_facts: tuple[tuple[str, Any], ...] = ()
+    # For a task that waits for its repo's time limit (check_cause check_limit_low): the open issue that raises the
+    # limit, as a person names it (planner/check_limits.py); empty while none is open. And the default branch's
+    # workflow commits its pull request does not stand on (run_service/checks_again.py workflows_behind) while its
+    # checks have not run with them yet (loop._ran_with); empty otherwise. Those commits are the ledger's finding for
+    # the send-back, so it is made once for them (loop._limit_facts).
+    limit_issue: str = ""
+    workflows_behind: str = ""
 
 
 # How long after a failure on the system's side the supervisor retries the task: by how often it has already
@@ -470,6 +477,9 @@ class Decision:
     # number, an issue's key, a goal's status. Stable, so the words can change without a rule changing.
     kind: str = ""
     facts: dict[str, Any] = field(default_factory=dict, hash=False)
+    # For the supervisor: what its action is for, kept as the ledger row's finding when the remedy names none, so a
+    # rule can tell the action was taken for it already. Empty for none.
+    finding: str = ""
 
 
 def _pr(facts: Facts) -> str:
@@ -1348,18 +1358,54 @@ def _parked(facts: Facts) -> Decision:
 
 def _check_stopped(facts: Facts) -> Decision:
     """A review loop that ended on a pull request's check that stopped, where no failure was the work's
-    (failures.of_check): a person is asked at every level of autonomy, and no model is sent. The decision is the
-    cause's own: its situation and kind are the cause, and its ask is the cause's next step (said.py), whose first move
-    sends the task back through its review loop as a person's retry, which starts its checks again. A stop during a
-    GitHub Actions outage is asked about only when nothing sent the task back once Actions was back: as a check that
-    stopped, with the outage as why."""
+    (failures.of_check): no model is sent. A time limit that is too low is the repo's, and the task waits for it
+    (_limit_low). Any other stop asks a person at every level of autonomy. The decision is the cause's own: its
+    situation and kind are the cause, and its ask is the cause's next step (said.py), whose first move sends the task
+    back through its review loop as a person's retry, which starts its checks again. A stop during a GitHub Actions
+    outage is asked about only when nothing sent the task back once Actions was back: as a check that stopped, with
+    the outage as why."""
     from meta_harness import said
 
+    if facts.check_cause == failures.CHECK_LIMIT_LOW:
+        return _limit_low(facts)
     cause = facts.check_cause if facts.check_cause in failures.CHECK_ASKS else failures.CHECK_STOPPED
     named = {**dict(facts.check_facts), **_named(facts)}
     if facts.check_cause == failures.CHECKS_STOPPED_OUTSIDE:
         named["reason"] = "GitHub Actions was down"
     return Decision("operator", cause, said.happened(cause, named), ask=said.KINDS[cause].next, kind=cause, facts=named)
+
+
+def _limit_low(facts: Facts) -> Decision:
+    """A review loop that ended on a check whose time limit is too low: the limit is the repo's, so the task is the
+    planner's to hold and no person is asked about it, at every level of autonomy. What needs the operator lists the
+    repo's limit once, however many tasks wait, and its button starts the one task that raises it
+    (planner/check_limits.py). The task's wait names that task's issue while it is open, as a merge that waits for the
+    default branch names what it waits for. Once the default branch has a workflow change the task's pull request
+    does not stand on, raised by Muxxy's task or by hand, the Task Manager sends it back through its review loop,
+    whose wait runs the check again on the new file: once for those commits, which the ledger keeps as the
+    send-back's finding. If the check stops again at a limit still too low, the task waits again."""
+    named = {**dict(facts.check_facts), **_named(facts)}
+    if facts.workflows_behind and facts.goal in RUNNABLE:
+        return Decision(
+            "supervisor",
+            "check_limit_raised",
+            "the default branch changed a workflow file since its check stopped, so it goes back to run its checks",
+            action="review",
+            kind="check_limit_raised",
+            facts=named,
+            finding=facts.workflows_behind,
+        )
+    by = f" by {facts.limit_issue}" if facts.limit_issue else ""
+    reason = f"its check's time limit is too low, so it waits for the repo's limit to be raised{by}"
+    if facts.limit_issue:
+        return Decision(
+            "planner",
+            failures.CHECK_LIMIT_LOW,
+            reason,
+            kind="check_limit_raising",
+            facts={**named, "key": facts.limit_issue},
+        )
+    return Decision("planner", failures.CHECK_LIMIT_LOW, reason, kind=failures.CHECK_LIMIT_LOW, facts=named)
 
 
 def _start_over(situation: str, why: str, kind: str, facts: Facts) -> Decision:
@@ -1585,6 +1631,7 @@ LIMITS = {
     "raise_left": False,
     "merge_refused_at_head": True,
     "checks_restarted": True,
+    "workflows_behind": "",
 }
 # The steps that repeat something already tried: each has a limit.
 REPEATS = ("retry", "review", "retry_stronger", "fix_again", "start_over", "restart_checks", "merge", "raise_limit")
@@ -1690,4 +1737,9 @@ RULES: dict[str, Rule] = {
     "checks_missing_restarted": Rule(("checks_missing_restarted",), _OP),
     # A pull request's check that stopped, where no failure was the work's: a person is asked, and no model is sent.
     **{cause: Rule((cause,), _OP) for cause in failures.CHECK_ASKS},
+    # A check whose time limit is too low: the task waits for the repo's limit, and goes back to its checks once the
+    # default branch changes a workflow file (_limit_low).
+    failures.CHECK_LIMIT_LOW: Rule((failures.CHECK_LIMIT_LOW,), _PLAN),
+    "check_limit_raising": Rule((failures.CHECK_LIMIT_LOW,), _PLAN),
+    "check_limit_raised": Rule(("check_limit_raised",), _SUP, "", "workflows_behind"),
 }

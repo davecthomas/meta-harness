@@ -633,6 +633,8 @@ export const goalsApi = {
   // The planner's suggested fix for the plan: make it the plan's next version, or leave it behind.
   // Start the task that fixes a base branch this goal's tasks found failing its checks.
   fixBase: (id: string) => send<{ goal_id: string; started: string[] }>(`/v1/goals/${id}/base-fix`, { method: "POST" }, { changes: [{ kinds: ["task", "goal", "needs"], goal: id }] }),
+  // Start the task that raises a check's time limit that is too low in one of this goal's repos.
+  raiseCheckLimit: (id: string) => send<{ goal_id: string; started: string[] }>(`/v1/goals/${id}/check-limit`, { method: "POST" }, { changes: [{ kinds: ["task", "goal", "needs"], goal: id }] }),
   // Run the code host's failed checks on that base again.
   rerunBase: (id: string) => send<{ goal_id: string; rerun: Record<string, string[]> }>(`/v1/goals/${id}/base-rerun`, { method: "POST" }, { changes: [{ kinds: ["task", "goal", "needs"], goal: id }] }),
   acceptFix: (id: string) => send<GoalPlan>(`/v1/goals/${id}/suggestion/accept`, { method: "POST" }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),

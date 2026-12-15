@@ -96,8 +96,7 @@ RECORDED = {
     ),
     "check_limit_low": (
         "check_limit_low",
-        "Console web app stopped twice at its 10-minute time limit, and it usually takes 8 minutes, so the limit is "
-        "too low.",
+        "Console web app stopped at its 10-minute time limit, and it usually takes 8 minutes, so the limit is too low.",
     ),
     "check_limit_unknown": (
         "check_limit_unknown",

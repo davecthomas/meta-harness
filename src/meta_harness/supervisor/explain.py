@@ -262,13 +262,15 @@ CHECK_SUMMARIES = {
 
 def _check_stop(read: "Read", facts: dict[str, Any] | None) -> dict[str, Any]:
     """What a check that stopped says on the task's card: what happened, in its cause's sentence with the check's
-    recorded data named, and the step that lets it go on: wait for GitHub Actions, raise the limit, or retry, which
-    starts the check again."""
+    recorded data named, and what lets it go on: wait for GitHub Actions, wait for the repo's time limit
+    (supervisor/rules.py _limit_low), or retry, which starts the check again. Every card offers Retry, though nobody
+    is asked about the task: a person who raised a limit by hand or updated the branch sends the task through its
+    checks with it."""
     from meta_harness import said
     from meta_harness.supervisor import failures
 
     cause = read.cause
-    fix = _lifted(read) if read.lift == failures.WAIT else said.KINDS[cause].next
+    fix = _lifted(read) if read.lift == failures.WAIT and read.outside else said.KINDS[cause].next
     return _said(CHECK_SUMMARIES[cause], said.happened(cause, facts), fix, ["task", "retry"])
 
 

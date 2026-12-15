@@ -28,7 +28,7 @@ from meta_harness.run_service.shared import (
 from meta_harness.run_service.workflows import RunTask
 
 from .test_replay import HISTORIES, _public, _task_activities
-from .test_review_loop import AUTHOR, CHANGES, CLEAN, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
+from .test_review_loop import AUTHOR, CHANGES, CLEAN, LIMIT_LOW, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
 
 PR = f"https://github.com/{REPO}/pull/7"
 EARLIER = [
@@ -434,6 +434,45 @@ async def test_a_retried_task_whose_head_moved_past_its_clean_review_is_reviewed
     result, _ = await _resume(env, script, "review", _passed("c4"), goal_id="g-1")
 
     assert result.outcome == "merged" and [r.prompt for r in script.runs] == ["review"]
+
+
+# A task that waited for its repo's time limit, sent back by the Task Manager once the default branch changed a
+# workflow file (supervisor/rules.py check_limit_raised): the action is "review", as a person's retry sends it.
+
+
+async def test_a_task_sent_back_for_a_workflow_change_with_no_review_standing_brings_the_base_in_first(env):  # noqa: F811
+    """The base comes into the branch, so the new head has the changed workflow file and its checks run there from
+    nothing. A stop again at a limit still too low ends the loop waiting again, with no fix run and no review."""
+    script = Script(bases=[("head_changed", "c9")], verdicts=[CLEAN], auto_merge=True)
+
+    result, _ = await _resume(env, script, "review", _open(), goal_id="g-1")
+
+    assert [b.head_sha for b in script.bases_asked][:1] == ["c5"] and script.waited_on[0] == "c9"
+    assert result.outcome == "merged" and [r.prompt for r in script.runs] == ["review"]
+
+    again = Script(bases=[("head_changed", "c9")], checks={"c9": LIMIT_LOW})
+    result, _ = await _resume(env, again, "review", _open(), goal_id="g-1")
+    assert result.outcome == "review_unresolved" and not again.runs and again.waited_on == ["c9"]
+    assert result.outcome_reason.startswith("Console web app stopped at its 10-minute time limit")
+
+
+async def test_a_task_sent_back_for_a_workflow_change_with_its_review_standing_merges_once_its_checks_pass(
+    env,  # noqa: F811
+):
+    """The review passed at the head, so the base does not come in and nothing is reviewed again: the wait for the
+    checks at the same head restarts the stopped check with the base's files (activities._settle, for_limit;
+    test_restart_on_workflow_change.py), and once it passes the task merges."""
+    script = Script(auto_merge=True)
+
+    result, _ = await _resume(env, script, "review", _passed("c5"), goal_id="g-1")
+
+    assert script.bases_asked == [] and script.waited_on == ["c5"] and not script.runs
+    assert result.outcome == "merged" and [m.head_sha for m in script.merge_requests] == ["c5"]
+
+    again = Script(auto_merge=True, checks={"c5": LIMIT_LOW})
+    result, _ = await _resume(env, again, "review", _passed("c5"), goal_id="g-1")
+    assert result.outcome == "review_unresolved" and not again.runs and not again.merge_requests
+    assert again.bases_asked == [] and again.waited_on == ["c5"], "no new commit: it ends at the same head"
 
 
 @pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")

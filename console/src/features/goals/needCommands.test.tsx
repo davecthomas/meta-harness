@@ -54,6 +54,7 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   raise_budget: { needs: [about("raise_budget")] },
   raise_or_stop_watching: { needs: [about("raise_or_stop_watching")] },
   fix_base: { needs: [about("fix_base", { rerun: true }), about("fix_base")] },
+  raise_check_limit: { needs: [about("raise_check_limit")] },
   fix_setting: { needs: [about("fix_setting")] },
   check_health: { needs: [about("check_health")] },
   file_health_issue: { needs: [about("file_health_issue", { signature: "s-1" })] },

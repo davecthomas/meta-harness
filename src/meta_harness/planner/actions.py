@@ -21,6 +21,7 @@ from meta_harness import said as plain_words
 from meta_harness.health import destination
 from meta_harness.planner import (
     aside,
+    check_limits,
     goal_moves,
     intake,
     issue_repo,
@@ -705,6 +706,7 @@ def for_goal(
     startable: bool = True,
     *,
     now: datetime | None = None,
+    limits: list[dict] | None = None,
 ) -> list[dict]:
     """What the goal needs from the operator now, from its records alone, each as the action a page offers:
     most urgent first, `MAX_FOR_GOAL` at most. No model has a say, so a page that lists goals (the Overview)
@@ -719,6 +721,9 @@ def for_goal(
     is offered only then: a start that finds nothing is refused.
 
     now: the time of the read, which decides how long the goal has stood still (stuck_issues).
+
+    limits: the repos whose time limit this goal's operator is asked to have raised (check_limits.for_goal), each as
+    its need.
 
     Each is what `actionable` answers, with the goal it is about (`goal_id`) and that goal's label, which
     splitting a held issue needs."""
@@ -801,6 +806,8 @@ def for_goal(
     found = for_scopes(missing or [], for_scope, goal) + found
     # A base branch that fails its checks, which this goal's operator is asked to have fixed (base_fix.py).
     found += for_bases(bases or [])
+    # A repo's time limit that is too low for a check, listed once for the repo (check_limits.py).
+    found += limits or []
     # Open issues that nothing moves on, in a goal that asks nothing: Muxxy has no next step for them.
     if stuck := stuck_issues(goal, links, tasks, found, plan, now or datetime.now(UTC)):
         found.append(stuck_need(stuck, tasks))
@@ -1080,7 +1087,9 @@ def base_said(base: dict) -> str:
     """What the operator is told of a failing base they are asked about (planner.base_fix's row). A failure of the
     code was rerun first, and a task can fix it. A check that stopped where the code is not to blame is said as the
     pull request's own stop is (said.py KINDS, by the cause the repair row keeps): which check, how often and why, in
-    the host's words when it gave some. A task to fix it is offered only when some check is the code's to fix."""
+    the host's words when it gave some. A task to fix it is offered only when some check is the code's to fix. A time
+    limit that is too low is not among the row's checks here: it is the repo's limit, listed apart
+    (planner/base_fix.py needs_asking, planner/check_limits.py)."""
     from meta_harness.planner import base_fix
 
     count = len(base.get("checks") or [])
@@ -1105,8 +1114,6 @@ def base_said(base: dict) -> str:
         them = "them" if len(host) > 1 else "it"
         if task:
             said_.append(f"Rerun {them}, or start a task to fix {them}.")
-        elif any(check.get("cause") == failures.CHECK_LIMIT_LOW for check in stops):
-            said_.append(f"Raise the time limit in the repo's workflow file, then run {them} again.")
         else:
             said_.append(f"Run {them} again.")
         return " ".join(said_)
@@ -1172,8 +1179,10 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
     status = task.get("status")
     ready = status == "ready" and bool(task.get("pr_url")) and not auto_merge
     failed = status == "failed" and failures.of(task).lift != failures.WAIT
-    # A review loop that ended on a check that stopped during a GitHub Actions outage waits for Actions.
-    unresolved = status == "review_unresolved" and failures.check_stop(task) != failures.CHECKS_STOPPED_OUTSIDE
+    # A review loop that ended on a check that stopped during a GitHub Actions outage waits for Actions, and one that
+    # stopped at a time limit that is too low waits for the repo's limit: Muxxy waits for both (failures.Read.lift).
+    waits = bool(failures.check_stop(task)) and failures.of(task).lift == failures.WAIT
+    unresolved = status == "review_unresolved" and not waits
     return bool(task.get("waiting_on")) or failed or unresolved or ready
 
 
@@ -1606,6 +1615,8 @@ ASKS = {
     "check_events": "Check the event service",
     # A repo's base branch fails its standing checks, and a goal that asks before it acts found it.
     "fix_base": "Fix the default branch",
+    # A check's time limit in a repo is too low, and tasks wait on it (check_limits.py): one task raises it.
+    check_limits.ACTION: "Raise the time limit",
     # The operator's GitHub connection lacks a scope Muxxy asks for (github_user.SCOPE).
     "grant_github": "Give a GitHub permission",
     # Muxxy found no repo for a goal that had none (repo_pick.py): its owner chooses them.
@@ -1760,6 +1771,9 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return need.get("what") or "System health has a high-priority problem filed as an issue, waiting for a fix."
     if action == "fix_base":
         return need.get("what") or "The repo's default branch fails its checks in the sandbox."
+    if action == check_limits.ACTION:
+        # Worked out with the need (check_limits.said_of), from the same records every page reads.
+        return need.get("what") or "A check's time limit is too low in one of this goal's repos."
     if action == "accept_fix":
         return "The planner drafted a fix for gaps in this goal's plan. Accepting it makes a new plan version."
     if action == "build_plan":

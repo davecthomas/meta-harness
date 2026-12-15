@@ -13,7 +13,10 @@ reopening the pull request (`restart`, `restart_checks`). A reopen starts only t
 (`reopen_starts`), and the restart is the re-run or start of those checks. The commit keeps the old runs beside the
 new ones, and the code host's read of its checks leaves the old ones out once the new ones exist. A person's Restart
 checks button restarts through the same function, and every restart at a head, the Task Manager's included, is read
-by one rule (`restarted_at`).
+by one rule (`restarted_at`). The wait's row also names the base's workflow commits the restart ran with
+(`restarted_for`), so a check stopped at a time limit that is too low is restarted once more for a later change to
+them (run_service/activities.py _restart), and the Task Manager sends its task back once for them
+(supervisor/loop.py _ran_with).
 
 What decides whether a check runs again is failures.of_check, which takes plain values. `of_run` asks it of a check
 as the code host reported it, with what the caller counted, and `usual_seconds` and `stopped_step` read what it needs
@@ -50,14 +53,16 @@ class Earlier:
     (rerun), the stopped checks started at this commit since then (started), how often each was started at this
     commit in all (started_ever), and that count of a person's retries (retries, the task's person_retries). A
     restart counts as the re-run of each failed check and the start of each stopped check it names (`restart`), and
-    restarted says one was made at this commit, by anyone. read: whether the ledger was read; error: why it could
-    not be."""
+    restarted says one was made at this commit, by anyone. restarted_for: the base's workflow commits each restart
+    made at this commit started the checks with, as the wait's row names them (`restarted_for`). read: whether the
+    ledger was read; error: why it could not be."""
 
     rerun: set[str] = field(default_factory=set)
     started: set[str] = field(default_factory=set)
     started_ever: dict[str, int] = field(default_factory=dict)
     retries: int = 0
     restarted: bool = False
+    restarted_for: set[str] = field(default_factory=set)
     read: bool = False
     error: Exception | None = None
 
@@ -82,6 +87,7 @@ def earlier(task_id: str, sha: str) -> Earlier:
     for remedy, finding, outcome in rows:
         if restarted_at({"remedy": remedy, "finding": finding, "outcome": outcome}, sha):
             found.restarted = True
+            found.restarted_for.add(restarted_for(finding))
         said = _finding(finding)
         now = said.get("retries") == retries
         if remedy == RERUN and now:
@@ -122,6 +128,20 @@ def restart_head(finding: str | None) -> str:
     before a restart named its checks kept it."""
     said = _finding(finding)
     return str(said.get("commit") or "") if said else str(finding or "")
+
+
+def workflow_key(commits: Sequence[str]) -> str:
+    """The base's workflow commits (CodeHost.workflow_commits) as one value: what a restart of a pull request's checks
+    started them with (`restart`), and what the Task Manager sends a task back for (supervisor/loop.py _limit_facts).
+    Each is made once for one value."""
+    return ",".join(sorted(set(commits)))
+
+
+def restarted_for(finding: str | None) -> str:
+    """The base's workflow commits a restart_checks row started the checks with (workflow_key), as the wait's row
+    names them (`restart`). "" for a row that names none: the Task Manager's, a person's, and every row from before
+    the wait named them."""
+    return str(_finding(finding).get("workflows") or "")
 
 
 def restarted_at(row: Mapping[str, Any], head: str) -> bool:
@@ -259,11 +279,21 @@ async def run_again(
     return done
 
 
-async def workflows_behind(repo: str, base: str, head: str) -> tuple[bool | None, code_hosts.CodeHostError | None]:
+async def workflows_behind(
+    repo: str,
+    base: str,
+    head: str,
+    read: dict[tuple[str, str], list[str]] | None = None,
+    host: code_hosts.CodeHost | None = None,
+) -> tuple[bool | None, code_hosts.CodeHostError | None]:
     """Whether base has a commit that changed a workflow file and that the head's branch does not stand on: the newest
     such commit of each place workflow files are (CodeHost.workflow_commits), and whether the commit of base the head
     was built on (CodeHost.merge_base) holds it (CodeHost.contains). True or False, or None with the error when it
     cannot be told.
+
+    read: base's workflow commits already read, by (repo, base), which a caller asking for many heads of one base
+    holds for its pass, so they are read once for all of them (supervisor/loop.py _limit_facts). What this reads is
+    added to it. host: the code host to ask, as base_failures.state_of takes it; none is code_hosts.of().
 
     GitHub re-runs a workflow run with the workflow files it started with, so while this is true a check run again by
     a re-run of its failed jobs would stop at a limit the base has since raised (`restart`). The question needs no
@@ -271,9 +301,12 @@ async def workflows_behind(repo: str, base: str, head: str) -> tuple[bool | None
     through a merge commit keeps its older date. It answers yes a little more often than "since the run began" would,
     for a change that landed after the branch left the base and before the run started. That is the safe side: a
     restart costs check minutes and no money, while a re-run with old files sends a check to a person for nothing."""
-    host = code_hosts.of()
+    host = host or code_hosts.of()
     try:
-        newest = await host.workflow_commits(repo, base)
+        held = read.get((repo, base)) if read is not None else None
+        newest = held if held is not None else await host.workflow_commits(repo, base)
+        if read is not None:
+            read[(repo, base)] = newest
         if not newest:
             return False, None
         stands_on = await host.merge_base(repo, base, head)
@@ -315,6 +348,7 @@ async def restart(
     retries: int | None = None,
     goal_id: str | None = None,
     host: code_hosts.CodeHost | None = None,
+    workflows: str = "",
 ) -> Exception | None:
     """Starts a pull request's checks again from nothing by closing and reopening it (CodeHost.restart_checks), and
     records it once in the ledger (record). The wait for a pull request's checks restarts them when the base has a
@@ -327,12 +361,16 @@ async def restart(
     never restarts twice at one head (restarted_at). rerun and started: the failed checks the wait's restart re-runs
     for the task and the stopped checks it starts at this commit, which count against retries, the person's retries,
     as a re-run and a start do (earlier). A restart with no retries is a person's: its row keeps the plain head, as
-    every restart's row did before the wait restarted. host: the caller's code host. Raises what the code host
-    raised, with nothing recorded, and returns why the record could not be written: the restart stands."""
+    every restart's row did before the wait restarted. host: the caller's code host. workflows: the base's workflow
+    commits the restart starts the checks with (workflow_key), which the wait's row names (restarted_for). Raises
+    what the code host raised, with nothing recorded, and returns why the record could not be written: the restart
+    stands."""
     await (host or code_hosts.of()).restart_checks(repo, number)
     finding: dict[str, Any] | str = head
     if retries is not None:
         finding = {"commit": head, "rerun": sorted(set(rerun)), "started": sorted(set(started)), "retries": retries}
+        if workflows:
+            finding["workflows"] = workflows
     return await record(
         task_id,
         head,
