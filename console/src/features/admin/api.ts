@@ -336,11 +336,12 @@ export const adminApi = {
     send<SizeRestart>("/v1/costs/scale/restart", { method: "POST", body: JSON.stringify({ machine_type }) }, { changes: [{ kinds: ["config"] }] }),
   // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page
   // answered and the same filters. `next` is the token for the next older page, null when none is left.
-  logs: (params: { unit?: string; severity?: string; minutes?: number; q?: string; start?: string; end?: string; page?: string }) =>
+  // With the unit model-calls, `user` (an email) and `repo` keep only the model calls made for that user and in that repo.
+  logs: (params: { unit?: string; severity?: string; minutes?: number; q?: string; start?: string; end?: string; page?: string; user?: string; repo?: string }) =>
     // The person pages and refreshes the log themselves: no event names a log line.
     read<LogPage>("/v1/admin/logs" + query(params), { on: [] }),
   // The newest page from `start`, read on a pace while the person follows the log, in view or not.
-  logsFollowed: (params: { unit?: string; severity?: string; q?: string; start: string; end?: string }) =>
+  logsFollowed: (params: { unit?: string; severity?: string; q?: string; start: string; end?: string; user?: string; repo?: string }) =>
     read<LogPage>("/v1/admin/logs" + query(params), { on: [], every: { ms: 5000, why: "no event names a log line, and Follow shows each as it is logged" }, always: true }),
   deploys: () =>
     read<{ version: string; commit: string | null; revision: string | null; project?: string | null; region?: string | null; zone?: string | null }>(

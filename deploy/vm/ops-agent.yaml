@@ -1,11 +1,25 @@
 # The Google Cloud Ops Agent's logging on the VM: the systemd journal, which holds every mh-* unit's
 # output, goes to Cloud Logging as the log mh_journald. The console's Logs page reads it back through the
 # edge (GET /v1/admin/logs), filtered by unit. deploy/vm/boot.sh installs the agent and this file.
+#
+# The HTTP Gateway's record of each model call goes too, as the log mh_gateway_costs: one JSON object a line,
+# with what the call cost, the user it was for (X-Caller-Id) and its repo (X-Project-Id). The Logs page reads
+# it as Model calls (src/meta_harness/edge/logs.py). The path is the gateway's HTTP_COST_LOG_PATH
+# (units/mh-gateway@.service).
 logging:
   receivers:
     mh_journald:
       type: systemd_journald
+    mh_gateway_costs:
+      type: files
+      include_paths: [/var/lib/meta-harness/gateway/cost-events.jsonl]
+  processors:
+    mh_gateway_costs_json:
+      type: parse_json
   service:
     pipelines:
       mh:
         receivers: [mh_journald]
+      mh_gateway_costs:
+        receivers: [mh_gateway_costs]
+        processors: [mh_gateway_costs_json]

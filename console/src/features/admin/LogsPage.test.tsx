@@ -195,3 +195,36 @@ test("after empty older pages, a refused read shows its error and the press read
   expect(await screen.findByText("Older line.")).toBeTruthy();
   await waitFor(() => expect(screen.queryByText(/60 log reads a minute/)).toBeNull());
 });
+
+test("Model calls show every call, and filter by a person and a repo picked from their lists", async () => {
+  const asked: string[] = [];
+  const call = { time: "2026-11-09T10:00:00Z", service: "model-calls", severity: "INFO", message: "dave@example.com, acme/web, claude:claude-sonnet-5-5, $0.0035", entry: { insertId: "c1" } };
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    if (url.includes("/v1/admin/users")) return answer({ users: [{ email: "dave@example.com", role: "admin" }] });
+    if (url.includes("/v1/repos")) return answer({ repos: [{ name: "acme/web" }] });
+    return answer({ units: ["mh-worker", "edge", "model-calls"], entries: [call], next: null, start: START, end: null });
+  });
+  show();
+
+  expect(await screen.findByTitle(call.message)).toBeTruthy();
+  // No person or repo until Model calls is picked: only model calls name them.
+  expect(screen.queryByRole("combobox", { name: "Person" })).toBeNull();
+  fireEvent.click(screen.getByRole("combobox", { name: "Service" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Model calls", hidden: true }));
+  // Model calls open on every call, failed or not.
+  await waitFor(() => expect(asked.some((u) => u.includes("unit=model-calls") && !u.includes("severity="))).toBe(true));
+
+  fireEvent.click(await screen.findByRole("combobox", { name: "Person" }));
+  fireEvent.click(await screen.findByRole("option", { name: "dave@example.com", hidden: true }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Repo" }));
+  fireEvent.click(await screen.findByRole("option", { name: "acme/web", hidden: true }));
+  await waitFor(() => expect(asked.some((u) => u.includes("user=dave%40example.com") && u.includes("repo=acme%2Fweb"))).toBe(true));
+
+  // Another service drops the person and the repo from the read.
+  fireEvent.click(screen.getByRole("combobox", { name: "Service" }));
+  fireEvent.click(await screen.findByRole("option", { name: "edge", hidden: true }));
+  await waitFor(() => expect(asked.at(-1)).toContain("unit=edge"));
+  expect(asked.at(-1)).not.toContain("user=");
+  expect(screen.queryByRole("combobox", { name: "Person" })).toBeNull();
+});

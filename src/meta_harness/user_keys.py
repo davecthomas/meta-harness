@@ -25,7 +25,7 @@ import base64
 import hashlib
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -213,6 +213,23 @@ def stamp(request: httpx.Request) -> None:
 def caller_id(user: str | None) -> str | None:
     """The id the gateway's cost records name a user by: user_id, never an address. None for the deployment."""
     return user_id(user) if user else None
+
+
+# The gateway's record of one request in its cost file: what it cost, its caller and its repo (ai_api_unified's
+# request cost event). It adds up the calls inside it, which the gateway also records one by one.
+REQUEST_COST = "ai_api_request_cost"
+
+
+def recorded_user(caller: str | None) -> str:
+    """The user id in a cost record's caller, which the gateway writes as its key's label, a colon and the
+    X-Caller-Id Muxxy sent (caller_id). Empty for a call that named nobody: Muxxy's own work."""
+    _, _, user = str(caller or "").partition(":")
+    return "" if user == "none" else user
+
+
+def emails_by_id(emails: Iterable[str]) -> dict[str, str]:
+    """Each email by the user id the gateway's records name it by (user_id)."""
+    return {user_id(email): email for email in emails}
 
 
 def _attribute(request: httpx.Request) -> None:
