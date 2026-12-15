@@ -147,6 +147,15 @@ export interface ChangePreview {
   refused: string[];
 }
 
+// The body of the save: only fields the request takes, never one a goal keeps from its creation.
+export interface GoalSave {
+  fields: Record<string, unknown>;
+  refs: string[];
+  text: string;
+  running?: "cancel" | "finish";
+  close_not_started: boolean;
+}
+
 export interface PlanGlance {
   tasks: number;
   repos: string[];
@@ -570,6 +579,15 @@ export const goalsApi = {
     read<ChangePreview>(
       `/v1/goals/${goalId}/change` + query({ repos: change.repos.join(","), label: change.label, refs: change.refs.join(","), described: change.described ? "true" : undefined }),
       { on: ["goal", "task", "issue", "plan"], goal: goalId },
+    ),
+  // Save the whole change in one request (planner/goal_save.py): the settings that changed, the issues to add, the
+  // described change and the choices the preview asked for. The answer is the goal's row with `said` (why no
+  // planning run started) and `done.errors` (each step another system refused).
+  saveGoalChange: (goalId: string, change: GoalSave) =>
+    send<Goal & { issues: IssueLink[]; said?: string[]; done?: { errors?: string[] } }>(
+      `/v1/goals/${goalId}/change`,
+      { method: "POST", body: JSON.stringify(change) },
+      { row: { kind: "goal", id: goalId }, changes: [{ kinds: ["goal", "issue", "task", "plan", "needs"], goal: goalId }] },
     ),
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
     read<LabelIssue[]>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) }), { on: ["issue"] }, (r: unknown) => listed(r, "issues")),

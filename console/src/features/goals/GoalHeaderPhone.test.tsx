@@ -38,7 +38,7 @@ function show() {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/goals/g-1"]}>
-        <Routes><Route path="/goals/:goalId" element={<GoalPage />} /></Routes>
+        <Routes><Route path="/goals/:goalId" element={<GoalPage />} /><Route path="/goals/:goalId/change" element={<p>Change page</p>} /></Routes>
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -69,6 +69,15 @@ test("on a phone the header keeps two buttons in a row and the rest work from a 
   await waitFor(() => expect(posted).toContain("/v1/goals/g-1/pause"));
 });
 
+test("on a phone the Change goal menu entry opens the change page and no dialog", async () => {
+  phone(true);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "More" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Change goal" }));
+  expect(await screen.findByText("Change page")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("on a phone a move picked from the More menu is busy on its button until answered, and a refusal shows beside it", async () => {
   phone(true);
   // Over its budget: Raise budget comes first, so Pause is the menu's.
@@ -86,7 +95,7 @@ test("on a phone a move picked from the More menu is busy on its button until an
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/goals/g-1"]}>
-        <Routes><Route path="/goals/:goalId" element={<GoalPage />} /></Routes>
+        <Routes><Route path="/goals/:goalId" element={<GoalPage />} /><Route path="/goals/:goalId/change" element={<p>Change page</p>} /></Routes>
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -114,6 +123,9 @@ test("on a desktop every header button shows and there is no More menu", async (
     expect(await screen.findByRole("button", { name })).toBeTruthy();
   }
   expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Change goal" }));
+  expect(await screen.findByText("Change page")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("Change goal shows on a goal that has not ended and is gone on a met or canceled goal", async () => {
