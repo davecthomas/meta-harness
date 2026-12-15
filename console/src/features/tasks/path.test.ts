@@ -301,6 +301,8 @@ test("a merge commit's checks say the change is live, or that the deploy failed,
   expect(mergeChecksTitle({ state: "passed", failed: [] })).toBe("Merge commit's checks passed");
   expect(mergeChecksTitle({ state: "passed", failed: [], deploy_check: "deploy", live: true })).toBe("Live");
   expect(mergeChecksTitle({ state: "failed", failed: ["deploy"], deploy_check: "deploy", live: false })).toBe("The deploy failed");
+  // A deploy that stopped before it finished is no failed one: the base's repair has it (merge_checks v2's stopped).
+  expect(mergeChecksTitle({ state: "passed", failed: [], deploy_check: "deploy", live: false, stopped: [{ name: "deploy", stop: "time_limit" }] })).toBe("The deploy stopped");
   // Another check failed, and the deploy's own word is not known: said as the checks' state.
   expect(mergeChecksTitle({ state: "failed", failed: ["tests"], deploy_check: "deploy" })).toBe("Merge commit's checks failed");
 });

@@ -1257,6 +1257,14 @@ def _ended(facts: dict[str, Any]) -> str:
     return " and ".join(part for part in parts if part) or "Its checks ended"
 
 
+def stopped_line(stop: str, reason: str = "", limit_seconds: int | None = None) -> str:
+    """How one check stopped, as a sentence beside its name: "Stopped at its 10-minute time limit." when the code host
+    named the limit, else "Stopped before finishing:" with why, in the host's words when it gave some. The planner
+    serves it on each stopped check of a pull request's or a merge commit's checks (GET /v1/pulls/{task_id}/checks),
+    so the console keeps no words for a stop. The same words as every sentence about stopped checks (_stopped_how)."""
+    return _sentence(f"Stopped {_stopped_how({'check_stop': stop, 'reason': reason, 'limit_seconds': limit_seconds})}")
+
+
 def named(names: Sequence[str]) -> dict[str, Any]:
     """The data a sentence about checks Muxxy ran again names (CHECK_WORDS): their names, and whether there are
     several, so the sentence says "them"."""

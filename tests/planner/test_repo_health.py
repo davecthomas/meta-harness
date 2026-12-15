@@ -243,6 +243,31 @@ def test_the_last_deploy_is_read_from_the_default_branchs_checks_whoever_merged(
     assert found[green]["deployed"] is None, "its deploy job did not run on the newest commit"
 
 
+def test_a_deploy_that_stopped_is_no_failed_one(world, named, monkeypatch):  # noqa: F811
+    """GitHub stopped the deploy at its time limit: it did not finish, and no step of it failed."""
+    client, _, _, _ = world
+    red, green = named
+    limit = "The job has exceeded the maximum execution time of 10m0s"
+
+    async def check_details(repo, ref):
+        deploy = {"name": "deploy to Google Cloud", "seconds": 600, **checks_said.of("completed", "cancelled", [limit])}
+        return [{"name": "tests", "seconds": 300, **checks_said.of("completed", "success")}, deploy]
+
+    async def head_commit(repo):
+        return {"sha": "8eab9b4c0ffee", "title": "a change"}
+
+    async def ran_before_merging(repo, names, passed=False):
+        # Its usual time comes from a run that passed before a merge, and none did.
+        return []
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    monkeypatch.setattr(code_hosts.GitHub, "head_commit", staticmethod(head_commit))
+    monkeypatch.setattr(code_hosts.GitHub, "ran_before_merging", staticmethod(ran_before_merging))
+    _feature(client, repos=[red], statement="Add CSV export")
+
+    assert _health(client, red, green)[red]["deployed"]["state"] == "stopped"
+
+
 def test_a_running_deploy_is_found_by_name_and_shown_running(world, named, monkeypatch):  # noqa: F811
     """A running check has no duration yet. It is still the deploy job: the card asks for no name."""
     client, _, _, _ = world

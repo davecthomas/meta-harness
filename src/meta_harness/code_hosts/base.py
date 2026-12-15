@@ -7,7 +7,7 @@ caller names none of the adapter's own.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -198,6 +198,23 @@ class CheckRun:
     def succeeded(self) -> bool:
         """Whether it ran and succeeded: passed, and neither skipped nor neutral. What says a deploy deployed."""
         return self.ended == PASSED and not self.skipped and not self.neutral
+
+    @classmethod
+    def of_details(cls, check: Mapping[str, Any]) -> CheckRun:
+        """A check as CodeHost.check_details gives it, as check_runs gives the same run. A reader of what an operator
+        is shown of a commit's checks sums them with checks_state, so it counts them as every other reader does."""
+        return cls(
+            name=str(check["name"]),
+            status=str(check.get("status") or ""),
+            ended=check.get("ended"),
+            summary="",
+            completed_at=check.get("completed_at"),
+            stop=str(check.get("stop") or ""),
+            reason=str(check.get("reason") or ""),
+            limit_seconds=check.get("limit_seconds"),
+            skipped=bool(check.get("skipped")),
+            neutral=bool(check.get("neutral")),
+        )
 
 
 @dataclass(frozen=True)

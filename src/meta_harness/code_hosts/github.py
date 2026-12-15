@@ -595,9 +595,15 @@ def merge_check_as_judged(check: dict[str, Any], merge_sha: str, later: dict[str
     """A merge commit's check that did not pass, as check_details gives it, the way the task's merge wait judges it
     (run_service.activities._merge_runs): the same check on a newer commit of the base, when there is one; one the
     newer commit holds (supervisor/failures.py newer_holds, which the wait asks too) whose newer run has not appeared
-    yet, as queued. Either carries `replaced`: the merge commit and how GitHub said the run it stands in for ended,
-    which the console reads. Any other is left as it is."""
-    replaced = {"sha": merge_sha, "conclusion": check.get("conclusion")}
+    yet, as queued. Either carries `replaced`: the merge commit and how the run it stands in for ended (the fields of
+    _facts that say so), which the console reads. `conclusion`, GitHub's own word, stays for a console page loaded
+    before it read those; no reader outside code_hosts/ reads it (tests/test_check_endings.py). Any other is left as
+    it is."""
+    replaced = {
+        "sha": merge_sha,
+        "conclusion": check.get("conclusion"),
+        **{key: check.get(key) for key in ("ended", "stop", "reason", "limit_seconds")},
+    }
     if later is not None:
         return {**later, "replaced": replaced}
     if failures.newer_holds(check.get("ended"), check.get("stop") or ""):
@@ -1625,7 +1631,8 @@ class GitHub:
     async def check_details(self, repo: str, ref: str) -> list[dict[str, Any]]:
         """Every check on a commit (or a branch's newest), for an operator to watch: its name, how it stands, how it
         ended (the fields of CheckRun that say so, as check_runs reads them), when it started and ended, how long it
-        ran, and where its log is. `conclusion` is GitHub's own word, which the console reads. Commit statuses are
+        ran, and where its log is. `conclusion` is GitHub's own word, kept for a console page loaded before the
+        console read `ended`: no reader outside code_hosts/ reads it (tests/test_check_endings.py). Commit statuses are
         included as checks of their own, with no times. The jobs of Dependabot updates are left out, as check_runs
         does. Read only."""
         runs = await self._commit_check_runs(repo, ref)
