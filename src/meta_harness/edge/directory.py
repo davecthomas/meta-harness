@@ -125,6 +125,12 @@ class Directory:
             return who in self.first
         return who in self.users and self.users[who]["status"] != "deprovisioned"
 
+    def emails(self) -> list[str]:
+        """Every user's email, as last read, those whose access ended included: a model call made for one still
+        names them. Until a read has found users, the first access list."""
+        self._read()
+        return sorted(self.first if self.users is None else self.users)
+
     def is_admin(self, who: str) -> bool:
         self._read()
         if not self.known:

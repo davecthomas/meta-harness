@@ -574,6 +574,52 @@ def test_an_admin_reads_logs_from_cloud_logging_with_the_edges_own_token(tmp_pat
     assert client.get("/v1/admin/logs", params={"unit": "mh-nothing"}).status_code == 502
 
 
+def test_model_calls_are_read_for_a_person_by_their_user_id_and_name_them_by_email(tmp_path, monkeypatch):
+    """The page picks a person by email; the gateway's record holds their user id (user_keys.caller_id)."""
+    import json
+
+    from meta_harness import user_keys
+
+    monkeypatch.setenv("MH_PROJECT", "example-project")
+    sent: list[dict] = []
+    record = {
+        "event": "ai_api_request_cost",
+        "caller_id": "meta-harness:" + user_keys.user_id("dave@example.com"),
+        "tag_project": "acme/web",
+        "served_by": "claude:claude-sonnet-5-5",
+        "total_usd": "0.0034836",
+        "status": "ok",
+    }
+
+    def google(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "metadata.google.internal":
+            return httpx.Response(200, json={"access_token": "tok"})
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"entries": [{"timestamp": "2026-12-15T01:49:33Z", "jsonPayload": record}]})
+
+    (tmp_path / "index.html").write_text("<div id=root></div>")
+    app = create_app(
+        dist=tmp_path,
+        operators={"dave@example.com"},
+        identity="dave@example.com",
+        service_key="svc-key",
+        logs_transport=httpx.MockTransport(google),
+        directory=Directory(None, "", {"dave@example.com"}, set()),
+    )
+    client = TestClient(app)
+
+    shown = client.get("/v1/admin/logs", params={"unit": "model-calls", "user": "dave@example.com", "repo": "acme/web"})
+
+    assert shown.status_code == 200
+    assert shown.json()["entries"][0]["message"] == "dave@example.com, acme/web, claude:claude-sonnet-5-5, $0.0035"
+    assert "model-calls" in shown.json()["units"]
+    assert f'jsonPayload.caller_id=~":{user_keys.user_id("dave@example.com")}$"' in sent[0]["filter"]
+    assert "dave@example.com" not in sent[0]["filter"]
+    # Only model calls name a person or a repo.
+    refused = client.get("/v1/admin/logs", params={"unit": "mh-worker", "repo": "acme/web"})
+    assert refused.status_code == 422 and "Model calls" in refused.json()["detail"]
+
+
 def _paging_edge(tmp_path, pages: dict[str | None, dict], asked: list[dict]) -> TestClient:
     """An edge whose Cloud Logging answers each page token with the page given for it."""
     import json

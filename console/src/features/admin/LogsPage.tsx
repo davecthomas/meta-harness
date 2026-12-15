@@ -21,6 +21,9 @@ const RANGES = [
   { value: CUSTOM, label: "Custom" },
 ];
 const SEVERITIES = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"];
+// The HTTP Gateway's record of each model call, which names the person it was for and its repo. A call has no
+// severity of its own: one that failed reads as a warning.
+const MODEL_CALLS = "model-calls";
 const COLORS: Record<string, string> = { WARNING: "yellow", ERROR: "red", CRITICAL: "red", ALERT: "red", EMERGENCY: "red", INFO: "blue" };
 // Each entry is one line of this height, so the page draws only the rows on screen, however many are loaded.
 const ROW = 30;
@@ -59,6 +62,12 @@ const isoOf = (local: string) => {
 export function LogsPage() {
   usePageTitle("Logs");
   const [unit, setUnit] = useState<string | null>(null);
+  // Model calls only: the person they were for and their repo, each picked from its list.
+  const [person, setPerson] = useState<string | null>(null);
+  const [repo, setRepo] = useState<string | null>(null);
+  const calls = unit === MODEL_CALLS;
+  const people = useData(calls ? api.users() : null);
+  const repos = useData(calls ? api.repos() : null);
   // Opens on warnings and errors: what went wrong, without the routine lines around it. A link may name the
   // search and the range, as a failed task's page does (?q=<task id>&minutes=1440).
   const [params] = useSearchParams();
@@ -74,11 +83,17 @@ export function LogsPage() {
   const list = useRef<HTMLDivElement>(null);
 
   const filters = useMemo(() => {
-    const base = { unit: unit ?? undefined, severity: severity ?? undefined, q: q.trim() || undefined };
+    const base = {
+      unit: unit ?? undefined,
+      severity: severity ?? undefined,
+      q: q.trim() || undefined,
+      user: calls ? person ?? undefined : undefined,
+      repo: calls ? repo ?? undefined : undefined,
+    };
     if (minutes !== CUSTOM) return { ...base, minutes: Number(minutes) };
     const start = isoOf(from);
     return start ? { ...base, start, end: isoOf(to) } : null;
-  }, [unit, severity, minutes, from, to, q]);
+  }, [unit, severity, minutes, from, to, q, calls, person, repo]);
   // A read waits until the filters stop changing for a moment, so typing a search reads once.
   const [settled] = useDebouncedValue(filters, 300);
 
@@ -148,6 +163,11 @@ export function LogsPage() {
 
   const firstRow = Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN);
   const lastRow = Math.min(entries.length, Math.ceil((scrollTop + height) / ROW) + OVERSCAN);
+  // Model calls open on every call: the page's own start, warnings and up, would show only the failed ones.
+  const pickUnit = (value: string | null) => {
+    if (value === MODEL_CALLS && unit !== MODEL_CALLS) setSeverity(null);
+    setUnit(value);
+  };
   const pickRange = (value: string | null) => {
     const next = value ?? "60";
     if (next === CUSTOM && !from) setFrom(inputTime(new Date(Date.now() - Number(minutes === CUSTOM ? 1440 : minutes) * 60000)));
@@ -159,7 +179,21 @@ export function LogsPage() {
     <>
       <PageHeader title="Logs" actions={<Refreshing on={firstRead.refreshing} />} />
       <Group mb="md" align="flex-end" wrap="wrap">
-        <Select label="Service" placeholder="Every service" clearable value={unit} onChange={setUnit} data={units} w={180} />
+        <Select
+          label="Service"
+          placeholder="Every service"
+          clearable
+          value={unit}
+          onChange={pickUnit}
+          data={units.map((u) => ({ value: u, label: u === MODEL_CALLS ? "Model calls" : u }))}
+          w={180}
+        />
+        {calls && (
+          <>
+            <Picked label="Person" what="person" list="people" typed="Type their email" value={person} onChange={setPerson} known={people.data?.map((u) => u.email) ?? null} unreadable={people.error} />
+            <Picked label="Repo" what="repo" list="repos" typed="Type it as owner/name" value={repo} onChange={setRepo} known={repos.data?.map((r) => r.name) ?? null} unreadable={repos.error} />
+          </>
+        )}
         <Select label="At least" placeholder="Any severity" clearable value={severity} onChange={setSeverity} data={SEVERITIES} w={150} />
         <Select label="Time" value={minutes} onChange={pickRange} data={RANGES} w={170} />
         {minutes === CUSTOM && (
@@ -244,5 +278,44 @@ export function LogsPage() {
         </ScrollArea.Autosize>
       </Modal>
     </>
+  );
+}
+
+// A filter picked from a service's list. When the list cannot be read, the field says why and takes a typed name.
+function Picked(props: {
+  label: string;
+  // One of what the list holds, the list itself, and what to type when it cannot be read.
+  what: string;
+  list: string;
+  typed: string;
+  value: string | null;
+  onChange: (value: string | null) => void;
+  known: string[] | null;
+  unreadable: unknown;
+}) {
+  if (props.unreadable) {
+    return (
+      <TextInput
+        label={props.label}
+        placeholder={props.typed}
+        description={`The list of ${props.list} could not be read.`}
+        value={props.value ?? ""}
+        onChange={(e) => props.onChange(e.currentTarget.value.trim() || null)}
+        w={220}
+      />
+    );
+  }
+  return (
+    <Select
+      label={props.label}
+      placeholder={props.known === null ? "Loading…" : `Every ${props.what}`}
+      searchable
+      clearable
+      value={props.value}
+      onChange={props.onChange}
+      data={props.known ?? []}
+      nothingFoundMessage={`No ${props.what} by that name`}
+      w={220}
+    />
   );
 }

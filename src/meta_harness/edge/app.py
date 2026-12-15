@@ -73,11 +73,22 @@ from meta_harness import fallback, said
 from meta_harness import __version__, remote, retrying
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.slow import SlowReads
-from meta_harness.edge.logs import EDGE, MAX_MINUTES, UNITS, BadRange, LogsError, read_logs, time_range
+from meta_harness.edge.logs import (
+    EDGE,
+    MAX_MINUTES,
+    MODEL_CALLS,
+    UNITS,
+    BadFilter,
+    BadRange,
+    LogsError,
+    read_logs,
+    time_range,
+)
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import environment
 from meta_harness import inbound
+from meta_harness import user_keys
 from meta_harness.edge import talk
 
 log = logging.getLogger("meta_harness.edge")
@@ -719,10 +730,13 @@ def create_app(
         start: datetime | None = None,
         end: datetime | None = None,
         page: str | None = None,
+        user: str | None = None,
+        repo: str | None = None,
     ) -> Response:
-        """A page of log entries of one VM unit, or the edge, or all of them, for the Logs page: the newest, or
-        with `page` the next older ones. The answer's `start` is the start it read from: an older page is read
-        with it and the same filters, and `next` is the token for that page (null when none is left)."""
+        """A page of log entries of one VM unit, or the edge, or all of them, or the model calls, for the Logs
+        page: the newest, or with `page` the next older ones. The answer's `start` is the start it read from: an
+        older page is read with it and the same filters, and `next` is the token for that page (null when none
+        is left). user (an email) and repo: only the model calls made for that user and in that repo."""
         who, denied = await asyncio.to_thread(signed_in, request)
         if denied:
             return denied
@@ -735,8 +749,20 @@ def create_app(
             )
         try:
             since, until = time_range(minutes, start, end)
-            read = await read_logs(unit, severity, since, q, until=until, page=page, transport=logs_transport)
-        except (LogsError, BadRange) as err:
+            people = {user_keys.user_id(email): email for email in users.emails()}
+            read = await read_logs(
+                unit,
+                severity,
+                since,
+                q,
+                until=until,
+                page=page,
+                transport=logs_transport,
+                user_id=user_keys.user_id(user) if user else None,
+                repo=repo,
+                people=people,
+            )
+        except (LogsError, BadRange, BadFilter) as err:
             return private(JSONResponse({"detail": str(err)}, status_code=err.answers()))
         return private(
             JSONResponse(
@@ -745,7 +771,7 @@ def create_app(
                     "next": read["next"],
                     "start": since.isoformat(),
                     "end": until.isoformat() if until else None,
-                    "units": [*UNITS, EDGE],
+                    "units": [*UNITS, EDGE, MODEL_CALLS],
                 }
             )
         )
