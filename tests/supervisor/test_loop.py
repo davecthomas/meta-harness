@@ -1007,6 +1007,45 @@ async def test_a_task_started_over_ends_as_merged_once_a_person_merges_its_new_p
     )
 
 
+async def test_a_running_tasks_pull_request_closed_for_a_restart_of_its_checks_never_stops_its_run(world):
+    """The run's wait for its checks closes and reopens the pull request when the base has a workflow change its branch
+    lacks (run_service/checks_again.py restart). A pass that reads it in that moment leaves the run alone, and so does
+    a pass after pulls.SETTLES that would read the same kept read: the Task Manager reads it again before it acts."""
+    from meta_harness.supervisor import pulls
+
+    supervisor, tasks, _, workflows, host = world
+    now = datetime.now(UTC)
+    task = tasks.add("running", pr_url=f"https://github.com/{REPO}/pull/111", status_changed_at=now.isoformat())
+    workflows.states[task["id"]] = "running"
+    # Read between the close and the reopen.
+    host.pulls[111], host.ended[111] = "closed", now.isoformat()
+
+    await supervisor.pass_once(now + timedelta(seconds=1))
+
+    assert workflows.stopped == [] and _standing(task["id"])["owner"] == "workflow"
+    reads = host.reads
+
+    # Reopened a second later. The read kept from the moment would now be older than SETTLES.
+    host.pulls[111], host.ended[111] = "open", ""
+    result = await supervisor.pass_once(now + pulls.SETTLES + timedelta(seconds=1))
+
+    assert workflows.stopped == [] and task["id"] not in result.driven and task["status"] == "running"
+    assert host.reads == reads + 1, "read again before it acted on an end"
+    assert _standing(task["id"])["owner"] == "workflow"
+
+
+async def test_a_pull_request_closed_outside_muxxy_still_stops_the_run_once_the_close_settles(world):
+    supervisor, tasks, _, workflows, host = world
+    now = datetime.now(UTC)
+    task = tasks.add("running", pr_url=f"https://github.com/{REPO}/pull/112", status_changed_at=now.isoformat())
+    workflows.states[task["id"]] = "running"
+    host.pulls[112], host.ended[112] = "closed", (now + timedelta(seconds=1)).isoformat()
+
+    await supervisor.pass_once(now + timedelta(minutes=6))
+
+    assert workflows.stopped == [(task["id"], "closed", task["pr_url"])]
+
+
 def _reopened(old: str) -> str:
     """A task whose pull request merged and whose issue was then opened again, from the task store, and its new
     run started. Returns its id."""
