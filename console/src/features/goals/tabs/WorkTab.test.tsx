@@ -96,3 +96,21 @@ test("a goal not started says when its tasks appear", async () => {
   );
   expect(await screen.findByText("No tasks yet. They appear when the goal starts.")).toBeTruthy();
 });
+
+test("a goal with no issue yet links its Change goal words to the Change goal page", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const props = {
+    goal: { id: "g-1", status: "planning", ended: false, tracker: "github", label: "mh:fix", issues: [] },
+    tasks: {}, open: true, status: "planning", progress: null, spend: {}, taskSteps: {}, waiting: [], states: null,
+    refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
+  } as unknown as GoalTabProps;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WorkTab {...props} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const link = await screen.findByRole("link", { name: "Change goal" });
+  expect(link.getAttribute("href")).toBe("/goals/g-1/change?step=3");
+});
