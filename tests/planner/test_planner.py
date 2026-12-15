@@ -180,6 +180,10 @@ class FakeTasks:
         self.tasks[task_id]["status"] = status
         return self.tasks[task_id]
 
+    def set_waits_on(self, task_id, refs):
+        self.tasks[task_id]["waits_on"] = list(refs)
+        return self.tasks[task_id]
+
     def cancel(self, task_id, reason="", actor=None):
         self.tasks[task_id]["status"] = "canceled"
         return self.tasks[task_id]

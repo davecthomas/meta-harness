@@ -56,7 +56,7 @@ COLUMNS = (
     "acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, status_reason, cancel_requested, owner, "
     "pr_url, head_sha, created_at, updated_at, attempts, waiting_on, retries, resume, review_claimed_by, "
     "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by, "
-    "stopped_by_switch, restart_retries, reason_kind, reason_facts, reads, reason_author, work_began_at"
+    "stopped_by_switch, restart_retries, reason_kind, reason_facts, reads, reason_author, work_began_at, waits_on"
 )
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
@@ -211,6 +211,16 @@ def unnamed(conn: psycopg.Connection, limit: int = 60) -> tuple[list[dict], dict
         for row in cur.fetchall():
             taken.setdefault(row["goal_id"], []).append(row["name"])
     return found, taken
+
+
+def set_waits_on(conn: psycopg.Connection, task_id: str, refs: list[str]) -> dict:
+    """Record the issues a blocked task still waits for. `depends_on` keeps every issue it waited for."""
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(f"UPDATE tasks.task SET waits_on = %s WHERE id = %s RETURNING {COLUMNS}", (refs, task_id))
+        row = cur.fetchone()
+        if row is None:
+            raise NotFound(task_id)
+        return _jsonable(row)
 
 
 def set_name(conn: psycopg.Connection, task_id: str, name: str) -> dict:
