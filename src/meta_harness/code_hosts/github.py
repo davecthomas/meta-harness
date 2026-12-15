@@ -594,6 +594,25 @@ def _ending(conclusion: str | None, notes: Collection[str] = ()) -> dict[str, An
     return _facts(STOPPED, _STOPPED_BY.get(conclusion or "", ""))
 
 
+def _is_template(name: str) -> bool:
+    """Whether a check's name still holds an unexpanded `${{`: GitHub names a skipped matrix job so, and it is no
+    check's name."""
+    return "${{" in name
+
+
+def _wanted(name: str, wanted: Collection[str]) -> bool:
+    """Whether a check's name is one of these, or a part of a matrix job that a name in them with an unexpanded
+    `${{` stands for."""
+    if name in wanted:
+        return True
+    for template in wanted:
+        if _is_template(template) and not _is_template(name):
+            head = template.partition("${{")[0]
+            if len(name) > len(head) and name.startswith(head):
+                return True
+    return False
+
+
 def _passed(check: dict[str, Any]) -> bool:
     """Whether a check as check_details gives it ran and passed: completed, ended passed, and neither skipped nor
     neutral. Only such a run says how long the check takes (usual_seconds)."""
@@ -1722,7 +1741,8 @@ class GitHub:
     async def ran_before_merging(self, repo: str, names: Collection[str], passed: bool = False) -> list[dict[str, Any]]:
         """The newest run of each of these checks on a merged pull request, as check_details gives it. For a check
         the default branch skips because its pull request had passed it (deploy/main_checks.py). One that none of
-        the last MERGED_READ ran is left out. passed: only a run that passed counts (_passed). Read only."""
+        the last MERGED_READ ran is left out. A name with an unexpanded `${{` (a skipped matrix job) stands for every
+        check of that shape that a pull request ran, such as each part. passed: only a run that passed counts (_passed). Read only."""
         if not names:
             return []
         newest = {"state": "closed", "sort": "updated", "direction": "desc", "per_page": 30}
@@ -1732,9 +1752,10 @@ class GitHub:
         for pull in merged[:MERGED_READ]:
             for check in await self.check_details(repo, pull["head"]["sha"]):
                 ran = check["status"] == "completed" and not check["skipped"]
-                if check["name"] in names and ran and (_passed(check) or not passed):
+                if _wanted(check["name"], names) and ran and (_passed(check) or not passed):
                     found.setdefault(check["name"], check)
-            if len(found) == len(set(names)):
+            # A template stands for parts none of which is known yet, so only plain names end the search early.
+            if not any(_is_template(name) for name in names) and len(found) == len(set(names)):
                 break
         return list(found.values())
 
@@ -1747,11 +1768,15 @@ class GitHub:
         and the wait for a pull request's checks both read this one function, so both show the same number. found:
         that commit's check_details, when the caller read them already. Read only."""
         found = await self.check_details(repo, "HEAD") if found is None else found
-        ran = [check for check in found if _passed(check)]
+        ran = [check for check in found if _passed(check) and not _is_template(check["name"])]
         ended = {check["name"] for check in found if check.get("status") == "completed"}
         rest = ended - {check["name"] for check in ran}
         ran += await self.ran_before_merging(repo, rest, passed=True)
-        return {check["name"]: check["seconds"] for check in ran if check["seconds"] is not None}
+        return {
+            check["name"]: check["seconds"]
+            for check in ran
+            if check["seconds"] is not None and not _is_template(check["name"])
+        }
 
     async def check_names(self, repo: str, found: list[dict[str, Any]] | None = None) -> list[str]:
         """The names of a repo's own checks: every check on the default branch's newest commit, running, ended or
@@ -1762,7 +1787,11 @@ class GitHub:
         if is_local(repo):
             return []
         found = await self.check_details(repo, "HEAD") if found is None else found
-        return sorted({check["name"] for check in found}, key=str.lower)
+        names = {check["name"] for check in found if not _is_template(check["name"])}
+        skipped = {check["name"] for check in found if _is_template(check["name"])}
+        if skipped:
+            names |= {check["name"] for check in await self.ran_before_merging(repo, skipped)}
+        return sorted(names, key=str.lower)
 
     async def required_checks(self, repo: str, branch: str) -> list[str]:
         """The checks a branch requires before a pull request into it merges: its branch protection's required
