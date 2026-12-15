@@ -677,7 +677,7 @@ class CheckFailure:
 
 
 def of_check(
-    ended: str,
+    ended: str | None,
     stop: str = "",
     *,
     on_base: bool = False,
@@ -691,7 +691,8 @@ def of_check(
 ) -> CheckFailure:
     """Whose a pull request's check that did not pass is, and what comes next, from what the wait knows of it.
 
-    ended and stop: how it ended and why it stopped (FAILED or STOPPED, and TIME_LIMIT, REPLACED and the rest).
+    ended and stop: how it ended and why it stopped (FAILED or STOPPED, and TIME_LIMIT, REPLACED and the rest). An
+    ending the host did not name (None) did not finish, so it is a stop.
     on_base: the base fails it too. actions_down: GitHub Actions is down now. newer_commit: a newer commit holds the
     check, as the host said (REPLACED) or because the pull request's head moved. rerun_left: for a failed check, its
     one re-run for the task is not used and can be made. starts: for a stopped check, how often it was started again
@@ -720,6 +721,14 @@ def of_check(
             return CheckFailure(SETTING, LIMIT_TOO_LOW, CHECK_LIMIT_LOW)
         return CheckFailure(WORK, FIX_RUN)
     return CheckFailure(OUTSIDE, ASK_PERSON, CHECK_STOPPED)
+
+
+def newer_holds(ended: str | None, stop: str = "") -> bool:
+    """Whether a merge commit's check that did not pass is nobody's once the base has moved past that commit: of_check
+    with a newer commit holding it. A stop is, and the same check on the newer commit decides it. A failure is not:
+    it stands when the newer commit ran no such check. The wait for a merge commit's checks (activities._merge_runs)
+    and what a person is shown of them (planner/merge_checks.py) both ask this, so they never disagree."""
+    return of_check(ended, stop, newer_commit=True).step == NOTHING
 
 
 # What a wait does next for several checks at once (of_checks): run checks again first, so a fix run is told every

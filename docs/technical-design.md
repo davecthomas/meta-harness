@@ -2209,7 +2209,10 @@ These control spending and base repair:
 - **`budget_policy`:** `block`, the default, enforces goal budgets and task limits. Under `track`, goal budgets stop
   nothing, and each task's limit is `max_task_usd`. If the policy can't be read, Muxxy uses `block` and the default
   ceilings.
-- **`merge_wait_minutes`:** 0 turns off base repair. Any higher value turns it on. Merges never wait for it.
+- **`merge_wait_minutes`:** 0 turns off base repair. Any higher value turns it on. Merges never wait for it. With 0,
+  a merge commit's check that stopped where the work is not to blame is listed on the task and in its `merge_checks`
+  event, and a deploy check among them means the change is not said to be live. Nothing starts it again or asks
+  anyone.
 - **Run folders:** the worker deletes `runs/<task>` (`run_service/run_folders.py`) once no task may still use it and
   nothing in the folder has changed for `closed_run_days` (2, closed or canceled), `failed_run_days` (7) or
   `egress_check_run_days` (2, the egress check's folders). A bad value falls back to its default
@@ -2664,40 +2667,58 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   Manager's read of a parked pull request, and the goal sweep's record of one (`planner/sweep.py`). Each records
   the base's failures beside the change's, as `inherited` on `pull_request_checks` and `merge_checks`. The
   console's Checks tab still shows each check as the code host reports it.
-- **A canceled check:** a check the code host canceled is no sign the base is broken, since a deploy that a later
-  merge replaced ends canceled. That covers a cancel, a newer run that replaced it, and a stop at its time limit.
-  Base repair, `base_failures` and the base's health before a merge ask one rule (`base_repair.healthy`).
+- **A check that stopped:** only a failed check counts against a change, in `base_failures` and in the base's health
+  before a merge. A stop is no failure of the base's code. Base repair asks `of_check` about it, as the wait before a
+  review does (the table in Review loop). A stop GitHub says a newer run replaced is nobody's: a deploy that a later
+  merge replaced starts nothing and asks nobody (`base_repair.unpassed`).
 - **The code host's word:** before the sandbox runs a base commit's standing checks, Muxxy reads that commit's
   code-host checks. When at least one ran, none is still running and none failed, it keeps the standing checks as
   passing and the sandbox runs nothing (`base_checks.host_passed`). Muxxy takes the host's word only for a passing
   base. A failing one still runs in the sandbox, whose output the fix needs.
-- **Code-host checks:** when repair is on, failed GitHub Actions jobs rerun up to `remedies.rerun_checks`. They rerun
-  only on the base's newest commit, because an older deploy could replace newer code. One row per commit prevents
-  duplicate reruns (`run_service/base_repair.py`).
+- **Code-host checks:** when repair is on, base repair asks `of_check` about each check on the base's newest commit
+  that did not pass. A failed one reruns up to `remedies.rerun_checks`. A stopped one starts again once. The base has
+  no task ledger, so a workflow run's attempt on GitHub counts its reruns and starts (`checks_again.attempts`). Both
+  go through the loop a pull request's checks use (`checks_again.run_again`), and only on the base's newest commit,
+  read again right before each run, because an older deploy could replace newer code. One row per commit prevents
+  duplicate reruns (`run_service/base_repair.py`). Each check that still did not pass keeps on that row what `of_check`
+  said: whose it is and the next step, and for a stop why it stopped, GitHub's words, its limit, its usual time, the
+  step that was running and how often it started. A row kept before these were kept reads as a failure of the code.
 - **Dependabot:** its update jobs never count as checks, on any commit. Muxxy knows them by the event and workflow
   path in GitHub's record of the run. If it can't read that record, the check counts (`GitHub._dependabots`). A
   fix must quote the output that shows the cause. A guess blocks its merge (`base_fix.body`).
 - **After a fix:** once no code-host check fails, a comment on its issue says whether the checks it was for passed. A
   check that didn't run leaves the fix unconfirmed (`base_fix.confirmed`).
-- **Fixes:** Chill asks before starting one. Other levels start it at the next sweep. Each repo has at most one open
-  fix, apart from set-aside ones. Each commit gets one, unless different code-host checks fail or the second try below
-  applies (`planner/base_fix.py`).
+- **Fixes:** only a failure of the code gets a fix: a check that failed again, or one that stopped again at a time
+  limit of twice its usual time or more. That one's issue names the limit, the usual time and the step, and says not
+  to raise the limit (`base_fix.body`). The fix leaves out a check that stopped where the code is not to blame. Chill
+  asks before starting one. Other levels start it at the next sweep. Each repo has at most one open fix, apart from
+  set-aside ones. Each commit gets one, unless different code-host checks fail or the second try below applies
+  (`planner/base_fix.py`).
+- **A stop that is not the code's:** when every check that did not pass stopped where the code is not to blame (a
+  lost runner, a cancel, a time limit under twice the usual time, a limit Muxxy cannot judge), no fix starts at any
+  level. The goal's operator is asked, with running the checks again first. The sentence says which check stopped,
+  how often and why, in GitHub's words when it gave some (`actions.base_said`). It offers a fix task only beside a
+  failure of the code, and so does an operator's rerun that GitHub refuses (`base_repair.rerun`).
 - **If a code-host fix fails:** Chill and Standard ask the operator. Assertive and YOLO try once more on the strongest
-  tier, then report the failure. No more fixes for it start unasked. If the tracker refuses the first fix for good,
-  every level asks. If the tracker did not answer, nobody is asked and the next sweep tries again.
-- **During a GitHub Actions outage:** failed checks on the base are held (`base_repair.held_by`). They are not rerun,
-  not counted as failing, and no fix task starts for them. When Actions is back they run once more, and that result
-  is the first that counts. Repo health serves the hold as `held_by`. A pull request's checks are not run again
-  during the outage either: a failure stands, and a stop waits for Actions.
+  tier, for a failure of the code only, then report the failure. No more fixes for it start unasked. If the tracker
+  refuses the first fix for good, every level asks. If the tracker did not answer, nobody is asked and the next sweep
+  tries again.
+- **During a GitHub Actions outage:** failed and stopped checks on the base are held (`base_repair.held_by`). They are
+  not run again, not counted as failing, and no fix task starts for them. When Actions is back they run once more,
+  and that result is the first that counts. Repo health serves the hold as `held_by`. A pull request's checks are not
+  run again during the outage either: a failure stands, and a stop waits for Actions.
 
 ### After the merge
 
 The task stays `running` and keeps its lock until the merge commit's checks end, deploys included. If a check fails or
-is canceled, Muxxy uses the same check's result on the base's newest commit that contains the merge (`_merge_runs`).
+stops, Muxxy uses the same check's result on the base's newest commit that contains the merge (`_merge_runs`). A
+stopped one waits for that commit's run, since the base has moved past it (a newer commit holds it, in `of_check`). A
+failed one stands once that commit's checks are done without it.
 
 When base repair is on, no base fix for this merge commit starts until the task is `closed`, `failed` or `canceled`.
-Failed GitHub Actions jobs rerun only while the commit is the base's newest. Each remaining failure has one owner, in
-this order:
+Failed and stopped GitHub Actions jobs run again only while the commit is the base's newest, through base repair
+(`_rerunning_merge`). Then `of_check` says whose each check is (`_merge_answer`), with the answer parts the wait before
+a review uses. Each remaining failure has one owner, in this order:
 
 1. Base repair owns a check that failed on the commit before the merge (`base_failures.shared`, as before a review).
 2. This task owns a check that failed on its merge commit, even if another task merged later.
@@ -2705,8 +2726,13 @@ this order:
    If no other task did, this task owns it.
 
 If Muxxy can't work out the owner, or repair is off, this task owns the failure. Other owners' failures are
-`inherited`. If the deploy check is inherited, the change isn't live. If the deploy was skipped, the task doesn't say
-that its change is live.
+`inherited`. A check that stopped again where the work is not to blame is the base's too: it is left out of the
+failures and listed in `ChecksResult.stopped` with its cause, and base repair, when it is on, asks a person about
+it. A check that
+stopped again at a time limit of twice its usual time or more is this task's, for a fix told the limit, the usual time
+and the step. The `merge_checks` event's version 2 holds the stopped checks and their cause beside `inherited`, the
+deploy check and `live`. If the deploy check is inherited or stopped, the change isn't live. If the deploy was
+skipped, the task doesn't say that its change is live.
 
 The **deploy check** is the merge commit's check that says a change is live. A repo's registry entry names it as
 `deploy_check`, and a user may set their own for a repo (`overrides.py`). With none named, it is the one check whose
@@ -2723,13 +2749,14 @@ the release. A release published after the checks end is found on a later pass. 
 looking, and a repo with no matching release shows no version. The merge message's `Meta-Harness-Version` line is
 never used: it names the version of Muxxy that did the work.
 
-- **Closed:** the task closes if checks pass, only inherited failures remain, or no checks appear within five minutes.
+- **Closed:** the task closes if checks pass, only the base's failures and stops remain, or no checks appear within
+  five minutes.
 - **Fix:** if a failure that this task owns has output, a fix starts from the base on a new branch. Its pull request
   needs the same review, approvals, merge and checks. If it doesn't merge, the task ends with that result. If a fix
   changes nothing and the checks still fail, the task fails.
 - **Limits:** these fixes have their own `max_rounds`, and their runs count toward the task's limit. The task fails if
-  either limit runs out or a fix doesn't finish. It also fails if no failure has output, or checks run past 120
-  minutes.
+  either limit runs out or a fix doesn't finish. It also fails if no failure it owns has output or names a time
+  limit, or checks run past 120 minutes.
 
 When a task ends `ready` or `review_unresolved`, it gives back its task slot and goal sweeps watch its pull request.
 Its paths stay held until that pull request merges or closes (What stops a task from starting, below). Merging it

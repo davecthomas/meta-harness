@@ -585,6 +585,36 @@ async def test_a_failed_merge_check_is_judged_by_the_same_check_on_a_newer_commi
     )
 
 
+async def test_the_wait_and_what_a_person_is_shown_hold_the_same_merge_checks_for_the_newer_commit(monkeypatch):
+    """A merge commit's check that did not pass waits for the newer commit's run when that commit holds it. The task's
+    wait (_merge_runs) and the Checks tab (planner/merge_checks.py) ask one rule, failures.newer_holds, for every
+    ending the code host gives."""
+    from meta_harness import check_endings
+    from meta_harness.code_hosts import CheckRun
+    from meta_harness.planner import merge_checks
+
+    stops = [
+        value
+        for name, value in vars(check_endings).items()
+        if name.isupper() and isinstance(value, str) and value not in (PASSED, FAILED, STOPPED)
+    ]
+    assert stops, "the code host's stops are read from check_endings"
+    newer = [CheckRun("tests", "completed", PASSED, "")]
+
+    async def check_details(repo, sha):
+        return [{"name": "tests", "status": "completed", "conclusion": "success", "ended": PASSED}]
+
+    for ended, stop in [(FAILED, ""), *((STOPPED, stop) for stop in [*stops, ""])]:
+        run = CheckRun("deploy", "completed", ended, "", stop=stop)
+        [waits] = [
+            status == "queued" for name, status, _ in await _judged(monkeypatch, [run], newer) if name == "deploy"
+        ]
+        monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+        shown = {"name": "deploy", "status": "completed", "conclusion": "failure", "ended": ended, "stop": stop}
+        [judged] = await merge_checks.judged("o/r", "m1", [shown])
+        assert waits == (judged["status"] == "queued") == (ended != FAILED), (ended, stop)
+
+
 async def test_the_bases_health_is_its_newest_commits_checks(monkeypatch):
     from meta_harness.code_hosts import CheckRun
     from meta_harness.run_service.shared import BaseHealthRequest

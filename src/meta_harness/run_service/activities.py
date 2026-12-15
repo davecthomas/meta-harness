@@ -46,6 +46,7 @@ from dataclasses import asdict, replace
 from decimal import Decimal
 from pathlib import Path
 from collections.abc import Awaitable, Callable, Collection
+from operator import attrgetter
 from typing import Any
 
 import httpx
@@ -1674,20 +1675,18 @@ async def _settle(
     async def ask(run: code_hosts.CheckRun) -> failures.CheckFailure:
         if run.ended == code_hosts.FAILED:
             left = can and bool(run.actions_run) and run.name not in earlier.rerun | wait.rerun
-            return failures.of_check(code_hosts.FAILED, on_base=run.name in on_base, rerun_left=left)
+            return checks_again.of_run(run, on_base=run.name in on_base, rerun_left=left)
         count = 1 if run.name in earlier.started | wait.started else 0
         startable = can and bool(run.actions_run) and run.name not in wait.refused
-        usual = None
-        if stop_of(run) == code_hosts.TIME_LIMIT and run.limit_seconds and (count or not startable):
-            usual = (await _usual(request.repo, wait)).get(run.name)
-        return failures.of_check(
-            run.ended or code_hosts.STOPPED,
-            stop_of(run),
+        # How long it usually takes is read only when of_check will weigh its limit against it.
+        usual = await _usual(request.repo, wait, run) if run.limit_seconds and (count or not startable) else None
+        return checks_again.of_run(
+            run,
+            stop=stop_of(run),
             actions_down=down,
             newer_commit=moved,
             starts=count,
             startable=startable,
-            limit_seconds=run.limit_seconds,
             usual_seconds=usual,
         )
 
@@ -1726,35 +1725,12 @@ async def _answer(
     state, cause = decided
     inherited = sorted(run.name for run, found in answers if found.step == failures.BASE_REPAIR)
     if state == "failed":
-        work = [run for run, found in answers if found.step == failures.FIX_RUN]
-        checks = await _failed_checks(request.repo, [r for r in work if r.ended == code_hosts.FAILED])
-        for run in work:
-            if run.ended != code_hosts.FAILED:
-                # Stopped at its time limit twice, at twice its usual time or more: the change makes it run too long.
-                checks.append(
-                    FailedCheck(
-                        run.name,
-                        run.summary,
-                        stop=stop_of(run),
-                        limit_seconds=run.limit_seconds,
-                        usual_seconds=(await _usual(request.repo, wait)).get(run.name),
-                        step=await _stopped_step(request.repo, run),
-                    )
-                )
+        checks = await _work_failures(request.repo, wait, answers, stop_of)
         return ChecksResult(state="failed", failed=checks, passed=passed, inherited=inherited)
     if state == "stopped":
-        stopped = []
-        for run in [run for run, found in answers if found.cause == cause]:
-            # A check its time limit stopped names the limit, how long it usually takes and the step it was in. During
-            # an outage the limit is not what stopped it.
-            limited = stop_of(run) == code_hosts.TIME_LIMIT and cause != failures.CHECKS_STOPPED_OUTSIDE
-            usual = (await _usual(request.repo, wait)).get(run.name) if limited else None
-            step = await _stopped_step(request.repo, run) if limited else ""
-            stopped.append(
-                StoppedCheck(
-                    run.name, stop_of(run), run.reason, run.limit_seconds, usual, step, started=run.name in started
-                )
-            )
+        stopped = await _stops(
+            request.repo, wait, [(run, found) for run, found in answers if found.cause == cause], stop_of, started
+        )
         system = failures.CAUSES[cause].system
         return ChecksResult(
             state="stopped", passed=passed, inherited=inherited, cause=cause, system=system, stopped=stopped
@@ -1765,6 +1741,57 @@ async def _answer(
         return ChecksResult(state="passed", passed=passed, inherited=inherited)
     # Never a pass for a state this does not know: a check to run again, or a state added later.
     raise UnknownChecksState(f"The wait for a pull request's checks came to a state it does not know: {state}.", REPORT)
+
+
+async def _work_failures(
+    repo: str,
+    wait: _Wait,
+    answers: list[tuple[code_hosts.CheckRun, failures.CheckFailure]],
+    stop_of: Callable[[code_hosts.CheckRun], str],
+) -> list[FailedCheck]:
+    """The checks failures.of_check gave to a fix run, as the fix run is told them: a failed one with its job's log,
+    and one that stopped at its time limit twice, at twice its usual time or more, with that limit, its usual time and
+    the step that was running. The waits for a pull request's checks and for a merge commit's both answer with these."""
+    work = [run for run, found in answers if found.step == failures.FIX_RUN]
+    checks = await _failed_checks(repo, [r for r in work if r.ended == code_hosts.FAILED])
+    for run in work:
+        if run.ended != code_hosts.FAILED:
+            # Stopped at its time limit twice, at twice its usual time or more: the change makes it run too long.
+            checks.append(
+                FailedCheck(
+                    run.name,
+                    run.summary,
+                    stop=stop_of(run),
+                    limit_seconds=run.limit_seconds,
+                    usual_seconds=await _usual(repo, wait, run),
+                    step=await _stopped_step(repo, run),
+                )
+            )
+    return checks
+
+
+async def _stops(
+    repo: str,
+    wait: _Wait,
+    answers: list[tuple[code_hosts.CheckRun, failures.CheckFailure]],
+    stop_of: Callable[[code_hosts.CheckRun], str],
+    started: Collection[str],
+) -> list[StoppedCheck]:
+    """The checks that stopped where no failure was the work's, as their owner is told them: why each stopped and the
+    host's words. One its time limit stopped names the limit, how long it usually takes and the step it was in; during
+    an outage the limit is not what stopped it. started: the checks Muxxy had started again at this commit. The waits
+    for a pull request's checks and for a merge commit's both answer with these."""
+    stopped = []
+    for run, found in answers:
+        limited = found.cause != failures.CHECKS_STOPPED_OUTSIDE
+        usual = await _usual(repo, wait, run) if limited else None
+        step = await _stopped_step(repo, run) if limited else ""
+        stopped.append(
+            StoppedCheck(
+                run.name, stop_of(run), run.reason, run.limit_seconds, usual, step, started=run.name in started
+            )
+        )
+    return stopped
 
 
 async def _run_again(
@@ -1808,7 +1835,10 @@ async def _run_again(
             request.task_id, request.head_sha, rerun, most, "checks_failed", next_step, retries=earlier.retries
         )
     if started:
-        await _record_start(request, started, most, earlier.retries)
+        next_step = "if it stops again, Muxxy tells you, or sends a fix run when the change makes it run too long"
+        await _record_start(
+            request.task_id, request.head_sha, started, most, "checks_stopped", next_step, retries=earlier.retries
+        )
     return {r.name for r in done.ran}
 
 
@@ -1824,9 +1854,18 @@ def _earlier(task_id: str, sha: str) -> checks_again.Earlier:
     return found
 
 
-async def _record_start(request: ChecksRequest, runs: list[code_hosts.CheckRun], most: int, retries: int) -> None:
-    """One start of stopped checks in the ledger and on the task's timeline, in words true for a stop. A record that
-    cannot be written is logged: the start stands."""
+async def _record_start(
+    task_id: str,
+    sha: str,
+    runs: list[code_hosts.CheckRun],
+    most: int,
+    situation: str,
+    next_step: str,
+    retries: int | None = None,
+) -> None:
+    """One start of stopped checks in the ledger and on the task's timeline, in words true for a stop. retries: the
+    person's retries a pull request's start counts against (checks_again.earlier); None for the base's, which the
+    code host's attempts count. A record that cannot be written is logged: the start stands."""
     names = [r.name for r in runs]
     said_ = ", ".join(names)
     limits = {r.limit_seconds for r in runs if r.stop == code_hosts.TIME_LIMIT}
@@ -1835,17 +1874,17 @@ async def _record_start(request: ChecksRequest, runs: list[code_hosts.CheckRun],
         [limit] = limits
         at = f" at its {said.duration(limit, before_noun=True)} time limit" if limit else " at its time limit"
     failed = await checks_again.record(
-        request.task_id,
-        request.head_sha,
+        task_id,
+        sha,
         names,
         remedy=checks_again.START,
-        situation="checks_stopped",
-        because=f"{said_} stopped{at} on {request.head_sha[:7]}",
+        situation=situation,
+        because=f"{said_} stopped{at} on {sha[:7]}",
         did=f"started {said_} again",
-        next_step="if it stops again, Muxxy tells you, or sends a fix run when the change makes it run too long",
+        next_step=next_step,
         most=most,
         # The checks started, the commit and the person's retries they count against (checks_again.earlier).
-        finding={"checks": names, "commit": request.head_sha, "retries": retries},
+        finding={"checks": names, "commit": sha, "retries": retries} if retries is not None else None,
         # Each start at a commit is its own event, and a person's retry gives the checks a start again.
         retries=retries,
         apart=sorted(names),
@@ -1870,36 +1909,33 @@ async def _head_now(request: ChecksRequest) -> str:
         return ""
 
 
-async def _usual(repo: str, wait: _Wait) -> dict[str, int]:
-    """How long the repo's checks usually take, by name, read once a wait (code_hosts usual_seconds, as Repo health
-    reads it). None known when it cannot be read: a check stopped at its limit then goes to a person, never to a fix
-    run."""
+async def _usual(repo: str, wait: _Wait, run: code_hosts.CheckRun) -> int | None:
+    """How long a check its time limit stopped usually takes (checks_again.usual_seconds), with the repo's checks read
+    once a wait. None for another check, and when it cannot be read: a read that fails is logged and never fails the
+    wait."""
+    if not checks_again.at_limit(run):
+        return None
     if wait.usual is None:
-        try:
-            wait.usual = await code_hosts.of().usual_seconds(repo)
-        except code_hosts.CodeHostError as err:
+        wait.usual, err = await checks_again.usual_seconds(repo)
+        if err is not None:
             activity.logger.warning(
                 "wait_checks: could not read how long the checks of %s usually take: %s",
                 repo,
                 err,
                 extra={"problem": "outside"},
             )
-            wait.usual = {}
-    return wait.usual
+    return wait.usual.get(run.name)
 
 
 async def _stopped_step(repo: str, run: code_hosts.CheckRun) -> str:
-    """The step a check's job was running when the host stopped it at its time limit. "" when it cannot be told: a
-    read that fails is logged and never fails the wait."""
-    if not run.actions_run:
-        return ""
-    try:
-        return await code_hosts.of().stopped_step(repo, run.actions_run, run.name)
-    except code_hosts.CodeHostError as err:
+    """The step a check's job was running when the host stopped it at its time limit (checks_again.stopped_step). ""
+    when it cannot be told: a read that fails is logged and never fails the wait."""
+    step, err = await checks_again.stopped_step(repo, run)
+    if err is not None:
         activity.logger.warning(
             "wait_checks: could not read the step %s stopped in: %s", run.name, err, extra={"problem": "outside"}
         )
-        return ""
+    return step
 
 
 async def _record_rerun(
@@ -2066,16 +2102,18 @@ MERGE_CHECKS_SECONDS = 120 * 60
 
 @activity.defn
 async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
-    """Waits until every check on a merge commit has completed, and says how they ended.
+    """Waits until every check on a merge commit has completed, and says how they ended: each check that did not
+    pass goes to its owner (failures.of_check), as on a pull request's head.
 
-    A check canceled because a later merge replaced its run (a deploy that keeps only the newest waiting run)
-    is judged by the same check on the newest commit of the base that contains the merge commit, whose run
-    covers this merge too. Gives up after MERGE_CHECKS_SECONDS with state pending, naming what still runs.
+    A check that did not pass is judged by the same check on the newest commit of the base that contains the merge
+    commit, when there is a newer one, whose run covers this merge too (_merge_runs). While the merge commit is the
+    base's newest, the base's repair runs a check that failed or stopped there again first (_rerunning_merge). Then
+    only a failure that is the work's goes to a fix run (_merge_answer). Gives up after MERGE_CHECKS_SECONDS with
+    state pending, naming what still runs.
     """
     details = activity.info().heartbeat_details
     waited = int(details[0]) if details else 0
     result = ChecksResult(state="none") if code_hosts.is_local(request.repo) else None
-    inherited: list[str] = []
     runs: list[code_hosts.CheckRun] = []
     repairs = result is None and bool(request.task_id) and await asyncio.to_thread(merge_wait_minutes) > 0
     if repairs:
@@ -2097,14 +2135,11 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
         pending = [r.name for r in runs if r.status != "completed"]
         if runs and not pending:
             unpassed = [r.name for r in runs if r.ended != code_hosts.PASSED]
-            # A job that failed by chance is run again before a fix run is paid for.
+            # A job that failed by chance, or stopped, is run again before a fix run is paid for or a person asked.
             if unpassed and repairs and await _rerunning_merge(request):
                 pending = unpassed
             else:
-                failed = await _failed_checks(request.repo, runs)
-                inherited = await _not_this_merges(request, failed) if failed and repairs else []
-                failed = [check for check in failed if check.name not in inherited]
-                result = ChecksResult(state="failed" if failed else "passed", failed=failed, inherited=inherited)
+                result = await _merge_answer(request, runs, repairs)
                 break
         if not runs and waited >= NO_CHECKS_SECONDS:
             result = ChecksResult(state="none")
@@ -2121,32 +2156,99 @@ async def wait_merge_checks(request: MergeChecksRequest) -> ChecksResult:
         with work.current().paid_by(((await _who_pays(request.task_id)) or {}).get("owner")).run():
             skipped = {run.name for run in runs if run.skipped}
             live = await asyncio.to_thread(_live, request.repo, result, skipped)
-        if inherited:
-            # The base's own failures, which this merge did not cause. A deploy among them means it is not live.
-            live = {**live, "inherited": inherited}
-            if live.get("deploy_check") in inherited:
-                live["live"] = False
+        # The base's own failures and stops, which this merge did not cause. A deploy among them means it is not live.
+        if live.get("deploy_check") in [*result.inherited, *(check.name for check in result.stopped)]:
+            live = {**live, "live": False}
         events.emit(
             "merge_checks",
-            {
-                "merge_sha": request.merge_sha,
-                "state": result.state,
-                "failed": [f.name for f in result.failed],
-                "round": request.round_no,
-                **live,
-            },
+            events.merge_checks_payload(
+                request.merge_sha,
+                result.state,
+                [f.name for f in result.failed],
+                request.round_no,
+                live,
+                result.inherited,
+                result.cause,
+                [asdict(check) for check in result.stopped],
+            ),
             task_id=request.task_id,
+            schema_version=events.MERGE_CHECKS_VERSION,
             event_id=events.stable_id(request.task_id, "merge_checks", request.merge_sha),
         )
     activity.logger.info("wait_merge_checks: %s at %s: %s", request.repo, request.merge_sha[:12], result.state)
     return result
 
 
+# Why a merge commit's check stopped, as the code host reported it: a check a newer commit holds was judged by that
+# commit's run already (_merge_runs), so no stop is read another way, as a pull request's wait reads one (_settle).
+_AS_REPORTED = attrgetter("stop")
+
+
+async def _merge_answer(request: MergeChecksRequest, runs: list[code_hosts.CheckRun], repairs: bool) -> ChecksResult:
+    """What a merge commit's completed checks come to: failures.of_check says whose each check that did not pass is,
+    and failures.of_checks what they come to together, as for a pull request's head (_settle).
+
+    What differs: a failure is the base's or another task's when _not_this_merges says so, and nothing here runs a
+    check again. The base's repair does that, only on the base's newest commit (_rerunning_merge), so no check is
+    startable here, and a check it started again counts its starts by its workflow run's attempts, as the repair
+    does. A failure of the work's goes to a fix run, as before. A stop that is not the work's is the base's, as a
+    failure the base has too is: it is left out of failed and listed in stopped with its cause, so a merge whose
+    every other check passed has passed, and the base's repair asks a person about it (planner/base_fix.py). The run
+    workflow takes the same steps for a passed answer as before, so this needs no patch."""
+    passed = sorted({r.name for r in runs if r.ended == code_hosts.PASSED})
+    others = [r for r in runs if r.ended != code_hosts.PASSED]
+    failed = [r.name for r in others if r.ended == code_hosts.FAILED]
+    stopped = [r for r in others if r.ended != code_hosts.FAILED]
+    on_base = set(await _not_this_merges(request, failed)) if failed and repairs else set()
+    down = bool(stopped) and (await outside.health()).is_down("github_actions")
+    attempts, unread = await checks_again.attempts(request.repo, stopped)
+    for run_id, _, err in unread:
+        activity.logger.warning(
+            "wait_merge_checks: could not read how often workflow run %s ran: %s; its checks count as run once",
+            run_id,
+            err,
+            extra={"problem": "outside"},
+        )
+    starts = {r.name: checks_again.starts(r, attempts) for r in stopped}
+    wait = _Wait()
+
+    async def ask(run: code_hosts.CheckRun) -> failures.CheckFailure:
+        if run.ended == code_hosts.FAILED:
+            return checks_again.of_run(run, on_base=run.name in on_base)
+        usual = await _usual(request.repo, wait, run) if run.limit_seconds else None
+        return checks_again.of_run(
+            run, actions_down=down, starts=starts[run.name], startable=False, usual_seconds=usual
+        )
+
+    answers = [(run, await ask(run)) for run in others]
+    state, _ = failures.of_checks(found for _, found in answers)
+    # Each stop that goes to a person or waits for Actions; together they have the first cause of_checks names.
+    left = [(run, found) for run, found in answers if found.cause]
+    _, cause = failures.of_checks(found for _, found in left)
+    stops = await _stops(request.repo, wait, left, _AS_REPORTED, {name for name, count in starts.items() if count})
+    owned = {
+        "passed": passed,
+        "inherited": sorted(run.name for run, found in answers if found.step == failures.BASE_REPAIR),
+        "cause": cause,
+        "system": failures.CAUSES[cause].system if cause else "",
+        "stopped": stops,
+    }
+    if state == "failed":
+        return ChecksResult(
+            state="failed", failed=await _work_failures(request.repo, wait, answers, _AS_REPORTED), **owned
+        )
+    if state in ("stopped", "replaced", "passed"):
+        # A stop that is not the work's is the base's, and one a newer run replaced is nobody's: no fix run is spent.
+        return ChecksResult(state="passed", **owned)
+    # Never a pass for a state this does not know: a check to run again, or a state added later.
+    raise UnknownChecksState(f"The wait for a merge commit's checks came to a state it does not know: {state}.", REPORT)
+
+
 def _live(repo: str, result: ChecksResult, skipped: Collection[str] = ()) -> dict[str, Any]:
     """What a merge commit's checks say about the repo's deploy: the check that says a merge is live, and whether
     it passed. The check is the one the repo's settings name, else the one check whose name says it deploys
-    (repos.found_deploy_check). Nothing when there is none, or while that check has not ended
-    (docs/technical-design.md). skipped: the checks that ended skipped. A skipped deploy deployed nothing,
+    (repos.found_deploy_check), among every check the merge ran. Nothing when there is none, or while that check has
+    not ended (docs/technical-design.md). skipped: the checks that ended skipped. A skipped deploy deployed nothing,
     so it does not say whether the change is live."""
     from meta_harness.planner import repos
 
@@ -2159,7 +2261,8 @@ def _live(repo: str, result: ChecksResult, skipped: Collection[str] = ()) -> dic
         )
         return {}
     # A repo whose settings name no deploy check: the merge's own check whose name says it deploys, when one does.
-    named = named or repos.found_deploy_check([*result.passed, *(check.name for check in result.failed)])
+    ran = [*result.passed, *(check.name for check in result.failed), *result.inherited]
+    named = named or repos.found_deploy_check([*ran, *(check.name for check in result.stopped)])
     if not named or result.state not in ("passed", "failed"):
         return {}
     failed = {check.name for check in result.failed}
@@ -2171,7 +2274,7 @@ def _live(repo: str, result: ChecksResult, skipped: Collection[str] = ()) -> dic
     return {"deploy_check": named, "live": named not in failed}
 
 
-async def _not_this_merges(request: MergeChecksRequest, failed: list[FailedCheck]) -> list[str]:
+async def _not_this_merges(request: MergeChecksRequest, failed: Collection[str]) -> list[str]:
     """The failed checks that are not this merge's to fix, so no fix run of this task is spent on them. Merges
     do not wait for one another, so a merge commit can show a failure it did not cause. Each failure has one
     owner, decided in this order:
@@ -2183,7 +2286,7 @@ async def _not_this_merges(request: MergeChecksRequest, failed: list[FailedCheck
 
     The base is looked at so that its repair starts. When it cannot be told, every failure is this merge's, as
     it was."""
-    names = {check.name for check in failed}
+    names = set(failed)
     try:
         # The commit before the merge is the base the change stood on (base_failures.py).
         before = await code_hosts.of().parent_of(request.repo, request.merge_sha)
@@ -2206,9 +2309,9 @@ async def _not_this_merges(request: MergeChecksRequest, failed: list[FailedCheck
 
 
 async def _rerunning_merge(request: MergeChecksRequest) -> bool:
-    """Whether the merge commit's failed jobs are being run again, after starting that when it is due. Only
-    while it is the base's newest commit: an older one's deploy is never run again over a newer one's. When it
-    cannot be told, the failure stands."""
+    """Whether the merge commit's checks that failed or stopped are being run again, after starting that when it is
+    due (base_repair.look). Only while it is the base's newest commit: an older one's deploy is never run again over
+    a newer one's. When it cannot be told, what they said stands."""
     try:
         if await code_hosts.of().branch_head(request.repo, request.base) != request.merge_sha:
             return False
@@ -2229,8 +2332,9 @@ async def _merge_runs(request: MergeChecksRequest) -> list[code_hosts.CheckRun]:
     That commit's run covers this merge too, so it is the one that counts: a deploy that a later merge canceled,
     or that failed for a reason outside the code (a refused login, a provider's outage) and passed on the next
     commit, is not this merge's failure. A check that failed there too is. While the newer commit's run has not
-    appeared, a canceled check waits for it; a failed one waits only while that commit's checks are still
-    running, and stands as failed once they are done without it.
+    appeared, a check that stopped here waits for it: the base has moved past this commit, so the stop is nobody's
+    (failures.newer_holds). A failed one waits only while that commit's checks are still running, and stands as
+    failed once they are done without it.
     """
     runs = await code_hosts.of().check_runs(request.repo, request.merge_sha)
     unpassed = [r for r in runs if r.status == "completed" and r.ended != code_hosts.PASSED]
@@ -2246,7 +2350,7 @@ async def _merge_runs(request: MergeChecksRequest) -> list[code_hosts.CheckRun]:
     for run in runs:
         if run in unpassed and run.name in later:
             run = later[run.name]
-        elif run in unpassed and (run.stop in code_hosts.CANCELED_STOPS or not settled):
+        elif run in unpassed and (failures.newer_holds(run.ended, run.stop) or not settled):
             run = code_hosts.CheckRun(run.name, "queued", None, "")
         judged.append(run)
     return judged
@@ -2353,7 +2457,8 @@ async def base_health(request: BaseHealthRequest) -> BaseHealth:
         runs = await code_hosts.of().check_runs(request.repo, sha)
     except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
-    failed = sorted({r.name for r in runs if r.status == "completed" and not base_repair.healthy(r)})
+    # Only a failure counts, as for whose a change's failure is: a stop is no failure of the base's code.
+    failed = sorted(base_failures.failing(runs))
     if failed:
         return BaseHealth(state="failed", sha=sha, checks=failed)
     running = sorted({r.name for r in runs if r.status != "completed"})
@@ -2368,12 +2473,18 @@ def merge_wait_minutes() -> int:
 
 
 async def look_at_base(repo: str, base: str, task_id: str, goal_id: str) -> base_repair.Base:
-    """base_repair.look for a task: a rerun it starts goes on the task's timeline."""
+    """base_repair.look for a task: a rerun or a start it makes goes on the task's timeline, each in words true for
+    it."""
     found = await base_repair.look(repo, base, goal_id)
+    if not found.reran and not found.started:
+        return found
+    most = await asyncio.to_thread(base_repair.most_reruns)
     if found.reran:
-        most = await asyncio.to_thread(base_repair.most_reruns)
         next_step = "if they fail again, one task is started to fix the default branch"
         await _record_rerun(task_id, found.sha, found.reran, most, "base_failed", next_step)
+    if found.started:
+        next_step = "if it stops again, Muxxy tells you, or starts a task to fix the default branch when its code makes it run too long"
+        await _record_start(task_id, found.sha, found.started, most, "base_stopped", next_step)
     return found
 
 

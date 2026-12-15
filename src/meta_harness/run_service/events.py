@@ -61,8 +61,35 @@ def checks_payload(
     """A pull_request_checks payload at CHECKS_VERSION, with only the fields its outcome has: the base's own failures
     beside the change's, and for a stop its cause and checks, or for a newer commit the pull request's head now."""
     payload: dict[str, Any] = {"head_sha": head_sha, "state": state, "failed": list(failed)}
-    extra = {"inherited": list(inherited), "cause": cause, "stopped": list(stopped), "head": head}
-    return {**payload, **{key: value for key, value in extra.items() if value}}
+    return {**payload, **_present(inherited=list(inherited), cause=cause, stopped=list(stopped), head=head)}
+
+
+def _present(**fields: Any) -> dict[str, Any]:
+    """The optional fields of a checks payload that its outcome has: one that is empty is left out, so a reader of
+    either version finds a field only when it says something."""
+    return {key: value for key, value in fields.items() if value}
+
+
+# The version of merge_checks that the wait for a merge commit's checks records. v2 adds the checks that stopped where
+# no failure was the work's, and their cause (events/types.py).
+MERGE_CHECKS_VERSION = 2
+
+
+def merge_checks_payload(
+    merge_sha: str,
+    state: str,
+    failed: Collection[str],
+    round_no: int,
+    live: dict[str, Any],
+    inherited: Collection[str] = (),
+    cause: str = "",
+    stopped: Sequence[dict[str, Any]] = (),
+) -> dict[str, Any]:
+    """A merge_checks payload at MERGE_CHECKS_VERSION, with only the fields its outcome has: what the deploy check
+    says (live: deploy_check and live, as activities._live and the base's checks decide them), the base's own failures
+    beside the change's, and the checks that stopped where no failure was the work's, with their cause."""
+    payload: dict[str, Any] = {"merge_sha": merge_sha, "state": state, "failed": list(failed), "round": round_no}
+    return {**payload, **live, **_present(inherited=list(inherited), cause=cause, stopped=list(stopped))}
 
 
 def close() -> None:

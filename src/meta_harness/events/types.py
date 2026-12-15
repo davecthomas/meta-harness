@@ -28,6 +28,24 @@ def _object(properties: dict[str, Any], required: list[str] | None = None) -> di
     }
 
 
+# A check that stopped where no failure was the work's (run_service/shared.py StoppedCheck, as dataclasses.asdict sends
+# it): why it stopped (code_hosts' stop), the host's own words, its time limit and usual time in seconds, the step its
+# job was running, and whether Muxxy had started it again at that commit before it stopped this time. The waits for a
+# pull request's checks and for a merge commit's both send it (pull_request_checks v2, merge_checks v2).
+_STOPPED_CHECK = _object(
+    {
+        "name": {"type": "string"},
+        "stop": {"type": "string"},
+        "reason": {"type": "string"},
+        "limit_seconds": {"type": ["integer", "null"]},
+        "usual_seconds": {"type": ["integer", "null"]},
+        "step": {"type": "string"},
+        "started": {"type": "boolean"},
+    },
+    ["name"],
+)
+
+
 REGISTRY: list[EventType] = [
     # A test producer's event, for `mh events emit` and the event service checks.
     EventType("debug_ping", 1, _object({"n": {"type": "integer"}, "note": {"type": "string"}}, ["n"]), "short"),
@@ -878,6 +896,29 @@ REGISTRY: list[EventType] = [
             ["merge_sha", "state"],
         ),
     ),
+    # v2 names every field the wait for a merge commit's checks sends (run_service/events.py merge_checks_payload):
+    # the deploy check and whether the merge is live, the base's own failures (inherited), and the checks that stopped
+    # where no failure was the work's (supervisor/failures.py of_check), with their cause. Those are the base's, as
+    # the failures in inherited are, so a merge whose every other check passed is passed. failed still holds only the
+    # change's own failures.
+    EventType(
+        "merge_checks",
+        2,
+        _object(
+            {
+                "merge_sha": {"type": "string"},
+                "state": {"type": "string", "enum": ["passed", "failed", "none", "pending"]},
+                "failed": {"type": "array", "items": {"type": "string"}},
+                "round": {"type": "integer"},
+                "deploy_check": {"type": "string"},
+                "live": {"type": "boolean"},
+                "inherited": {"type": "array", "items": {"type": "string"}},
+                "cause": {"type": "string"},
+                "stopped": {"type": "array", "items": _STOPPED_CHECK},
+            },
+            ["merge_sha", "state"],
+        ),
+    ),
     # The release a merge shipped in: the first release of the repo whose commit holds the merge commit
     # (planner/shipped.py). version is the release's tag, url its page.
     EventType(
@@ -918,22 +959,7 @@ REGISTRY: list[EventType] = [
                 "failed": {"type": "array", "items": {"type": "string"}},
                 "inherited": {"type": "array", "items": {"type": "string"}},
                 "cause": {"type": "string"},
-                "stopped": {
-                    "type": "array",
-                    "items": _object(
-                        {
-                            "name": {"type": "string"},
-                            "stop": {"type": "string"},
-                            "reason": {"type": "string"},
-                            "limit_seconds": {"type": ["integer", "null"]},
-                            "usual_seconds": {"type": ["integer", "null"]},
-                            "step": {"type": "string"},
-                            # Muxxy had started it again at that commit before it stopped this time.
-                            "started": {"type": "boolean"},
-                        },
-                        ["name"],
-                    ),
-                },
+                "stopped": {"type": "array", "items": _STOPPED_CHECK},
                 "head": {"type": "string"},
             },
             ["head_sha", "state"],

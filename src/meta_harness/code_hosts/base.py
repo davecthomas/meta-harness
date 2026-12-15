@@ -15,11 +15,10 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from meta_harness import errors
 
-# How a check ended (CheckRun.ended), why a stopped one stopped (CheckRun.stop), and the stops the host reports as a
-# cancel: one vocabulary, which the rules for whose a check is read too (check_endings.py).
+# How a check ended (CheckRun.ended) and why a stopped one stopped (CheckRun.stop): one vocabulary, which the rules
+# for whose a check is read too (check_endings.py).
 from meta_harness.check_endings import (
     CANCELED as CANCELED,
-    CANCELED_STOPS as CANCELED_STOPS,
     FAILED as FAILED,
     LOST_RUNNER as LOST_RUNNER,
     NEEDS_ACTION as NEEDS_ACTION,

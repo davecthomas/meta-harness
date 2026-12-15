@@ -22,6 +22,3 @@ STALE = "stale"
 NOT_STARTED = "not_started"
 # It waits for a person to act on the code host.
 NEEDS_ACTION = "needs_action"
-# The stops a check the code host reports canceled can have. The code host words all three the same way, so a wait
-# that treats a canceled check one way treats these alike.
-CANCELED_STOPS = (CANCELED, REPLACED, TIME_LIMIT)

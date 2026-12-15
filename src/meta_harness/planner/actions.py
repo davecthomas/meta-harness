@@ -1065,27 +1065,78 @@ def statuses_said(links: list[dict], goal: dict, plan: dict | None) -> str:
 
 
 def _host_facts(base: dict) -> dict:
-    """For a base that fails the code host's checks: that they can be rerun, and the first one's page."""
+    """For a base that fails the code host's checks: that they can be rerun, the first one's page, and whether a fix
+    task can help (fixable): false when every check that fails there stopped where the code is not to blame, so its
+    button is not offered (base_fix.for_a_task, which the route that starts one asks too)."""
+    from meta_harness.planner import base_fix
+
     host = [check for check in base.get("checks") or [] if check.get("host")]
     urls = [check["url"] for check in host if check.get("url")]
-    return {"rerun": bool(urls), "link": urls[0] if urls else ""} if host else {}
+    fixable = bool(base_fix.for_a_task(base))
+    return {"rerun": bool(urls), "link": urls[0] if urls else "", "fixable": fixable} if host else {}
 
 
 def base_said(base: dict) -> str:
-    """One sentence on a failing base the operator is asked about (planner.base_fix's row)."""
+    """What the operator is told of a failing base they are asked about (planner.base_fix's row). A failure of the
+    code was rerun first, and a task can fix it. A check that stopped where the code is not to blame is said as the
+    pull request's own stop is (said.py KINDS, by the cause the repair row keeps): which check, how often and why, in
+    the host's words when it gave some. A task to fix it is offered only when some check is the code's to fix."""
+    from meta_harness.planner import base_fix
+
     count = len(base.get("checks") or [])
     name = str(base.get("repo") or "The repo").rsplit("/", 1)[-1]
-    host = [str(check["command"]) for check in base.get("checks") or [] if check.get("host")]
+    host = [check for check in base.get("checks") or [] if check.get("host")]
     if host:
-        why = f" Muxxy could not repair it: {base['why']}." if base.get("why") else ""
-        return (
-            f"{name}'s default branch fails {_count(len(host), 'GitHub check')} ({', '.join(host)}), and rerunning "
-            f"did not help.{why} Rerun them, or start a task to fix them."
-        )
+        task = base_fix.for_a_task(base)
+        fixes = [str(check["command"]) for check in task if check.get("host")]
+        stops = [check for check in host if check not in task]
+        said_ = []
+        if fixes:
+            said_.append(
+                f"{name}'s default branch fails {_count(len(fixes), 'GitHub check')} ({', '.join(fixes)}), and "
+                "rerunning did not help."
+            )
+        if stops:
+            # The default branch is named once: by the failure before them, else before the first stop.
+            lead = "" if fixes else f"On {name}'s default branch,"
+            said_ += [_stop_said(check, lead if at == 0 else "") for at, check in enumerate(stops)]
+        if base.get("why"):
+            said_.append(f"Muxxy could not repair it: {base['why']}.")
+        them = "them" if len(host) > 1 else "it"
+        if task:
+            said_.append(f"Rerun {them}, or start a task to fix {them}.")
+        elif any(check.get("cause") == failures.CHECK_LIMIT_LOW for check in stops):
+            said_.append(f"Raise the time limit in the repo's workflow file, then run {them} again.")
+        else:
+            said_.append(f"Run {them} again.")
+        return " ".join(said_)
     return (
         f"{name}'s default branch fails {count} check{'' if count == 1 else 's'} in the sandbox, before any "
         "task changes it. Muxxy tells each task which checks fail, and you can start one task to fix them."
     )
+
+
+def _stop_said(check: dict, lead: str = "") -> str:
+    """One sentence on a check of the default branch that stopped, from what its repair row keeps. lead: a clause
+    before it, after which the check's name keeps its own case."""
+    cause = str(check.get("cause") or "")
+    facts = {
+        "check": check.get("command"),
+        "check_stop": check.get("stop"),
+        "reason": check.get("reason"),
+        "limit_seconds": check.get("limit_seconds"),
+        "usual_seconds": check.get("usual_seconds"),
+        "step": check.get("step"),
+        "started": check.get("started"),
+    }
+    text = plain_words.happened(cause if cause in failures.CHECK_ASKS else failures.CHECK_STOPPED, facts)
+    if not lead:
+        return text
+    # The sentence starts with the check's name, capitalized as a sentence starts.
+    command = str(check.get("command") or "")
+    if command and text[: len(command)].lower() == command.lower():
+        text = command + text[len(command) :]
+    return f"{lead} {text}"
 
 
 def for_bases(bases: list[dict]) -> list[dict]:
@@ -1597,6 +1648,9 @@ def asks(need: dict, goal: dict, task: dict | None) -> str:
         return "Approve a workflow change"
     if need["action"] == "raise_budget" and goal.get("status") != "budget_exhausted":
         return "Over budget" if goal.get("budget_state") == "over" else ASKS["raise_budget"]
+    if need["action"] == "fix_base" and need.get("fixable") is False:
+        # Every check that fails there stopped where the code is not to blame: running them again comes first.
+        return "Rerun the default branch's checks"
     return ASKS.get(need["action"], ASKS["open_task"])
 
 
