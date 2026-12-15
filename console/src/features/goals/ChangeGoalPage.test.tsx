@@ -395,3 +395,22 @@ test("a refused save shows its reason beside the button, keeps the form and cann
   expect((within(step).getByRole("checkbox", { name: /o\/a/ }) as HTMLInputElement).checked).toBe(false);
   expect(saved.bodies).toEqual([]);
 });
+
+test("a new description saved from Improve with AI plans the goal again", async () => {
+  stub({ ...GOAL, source: ["prompt"], label: undefined });
+  const base = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/goals/enrich") return respond({ statement: "Make the export faster, and say why.", questions: [] });
+    return base(url, init);
+  });
+  show("/goals/g-1/change?step=3");
+  fireEvent.click(await screen.findByRole("button", { name: "Improve with AI" }));
+  await screen.findByTestId("improve-done");
+  const box = await screen.findByTestId("what-happens");
+  await waitFor(() => expect(within(box).getByTestId("plan-sentence").textContent).toContain("plans the goal again"));
+  const button = await screen.findByRole("button", { name: /^Save and plan again/ });
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(button);
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(saved.bodies[0].fields).toEqual({ statement: "Make the export faster, and say why." });
+});
