@@ -476,3 +476,22 @@ def test_every_reader_asks_for_the_merge_of_a_passed_review(cause: str):
     aside = {**task, "standing": _standing("set_aside", {"cause": "review_clean_conflict"})}
     assert board.says(row, "stopped", {}, None, None, True, aside, set()) == "Left with its review passed"
     assert tracker_progress.told_for(aside) == told
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_a_passed_reviews_card_speaks_of_a_conflict_only_when_there_is_one(conflict: bool):
+    """The decision keeps whether the pull request conflicted (rules._conflict), the standing serves it
+    (review_conflicts), and the card's summary, which heads the task's page, names a conflict only then."""
+    task = _task("clean_conflict_no_round")
+    decision = decide(_facts(task, mergeable="conflict" if conflict else "clean", drives_left=False))
+    assert decision.situation == "review_clean_conflict" and bool(decision.facts.get("conflict")) == conflict
+    assert standing.review_conflicts(decision.situation, decision.facts) == conflict
+    served = {**_standing(decision.situation, decision.facts), "review_conflicts": conflict}
+    card = moves.served({**served, "moves": list(decision.moves)}, {**task, "standing": served})
+    assert card is not None
+    summary = card["diagnosis"]["summary"]
+    assert ("conflict" in summary) == conflict, summary
+    assert summary == (explain.CLEAN_CONFLICT if conflict else explain.CLEAN_UNMERGED)["summary"]
+    assert failures.review_conflicts({**task, "standing": served}) == conflict
+    # The words every reader takes from the card (said.failure) say a conflict only then too.
+    assert ("conflict" in " ".join(said.failure({**task, "standing": served}))) == conflict

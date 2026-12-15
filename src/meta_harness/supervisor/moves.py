@@ -29,7 +29,7 @@ MOVES = {
     ),
     "retry_stronger": "Run the review and its fixes again, with a stronger model writing the fixes.",
     "retry": "Send the task back to review, or run it again when it has no pull request.",
-    "merge_as_is": "Merge the pull request with the last review's findings unfixed.",
+    "merge_as_is": "Merge the pull request as it is, with what its fix rounds left unfixed.",
     "restart_checks": (
         "Close and reopen the pull request, so GitHub starts its checks again from nothing, then merge it once they "
         "pass."
@@ -404,7 +404,11 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     situation = str(standing.get("situation") or "")
     # A review that passed at the pull request's current commit has the card that asks for the merge, in the ask and
     # once that ask is set aside (standing.for_tasks review_passed).
-    diagnosis = explain.diagnose(task, "review_clean_conflict" if standing.get("review_passed") else situation)
+    diagnosis = explain.diagnose(
+        task,
+        "review_clean_conflict" if standing.get("review_passed") else situation,
+        bool(standing.get("review_conflicts")),
+    )
     standing = {**standing, "step": step_of(owner, situation)}
     if owner == "outside" or (status == "queued" and (task.get("held") or {}).get("kind") == "outside"):
         return {**standing, "moves": [], "recommended": None, "diagnosis": diagnosis}

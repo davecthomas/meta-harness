@@ -49,6 +49,9 @@ RESTART = "restart_checks"
 # nothing (run_service/shared.py ChecksRequest.again). Its row is a re-run (RERUN) whose finding is marked ONCE_MORE.
 UNCHANGED = "fix_changed_nothing"
 ONCE_MORE = "once_more"
+# The version of remedy_applied a run of checks again records: v2 names the checks it ran again (`record`). The Task
+# Manager's own remedies record v1.
+REMEDY_VERSION = 2
 
 
 @dataclass
@@ -415,7 +418,9 @@ async def record(
     goal_id: str | None = None,
     timeline: bool = True,
 ) -> Exception | None:
-    """One run of checks again in the ledger and on the task's timeline. most: the remedy's tries, None for no limit.
+    """One run of checks again in the ledger and on the task's timeline. names: the checks run again, which the event
+    names as data (`checks`, remedy_applied v2): Repo health counts re-runs by them, and the words (because, did,
+    next_step, from a said.py kind) never have to be read for them. most: the remedy's tries, None for no limit.
     finding: what the ledger keeps to count it by (earlier), an object, or a plain head commit as a restart's row
     kept it before (restart_head). apart: what else tells this event from another of its remedy at the commit;
     retries, the person's retries it counts against, does too. goal_id: the task's goal. timeline: whether the
@@ -450,8 +455,10 @@ async def record(
     payload = {k: row[k] for k in ("situation", "remedy", "try", "outcome", "because", "did", "next")}
     events.emit(
         "remedy_applied",
-        {**payload, "of": most},
+        {**payload, "of": most, "checks": list(names)},
         task_id=task_id,
         event_id=events.stable_id(task_id, remedy, sha, *apart, since=retries),
+        # The version that names the checks run again (events/types.py).
+        schema_version=REMEDY_VERSION,
     )
     return failed

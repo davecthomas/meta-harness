@@ -27,6 +27,87 @@ export interface ReviewRound {
   next: { kind: "fix" | "merged" | "reviewed_again" | "waiting" | "ended" | "under_way"; run_id?: string | null; attempt?: number; reason?: string | null };
 }
 
+// The fields of the events a task's path, its timeline and its terminal read, as the server records them
+// (src/meta_harness/events/types.py). Each field a later version added is optional: an older event has none.
+
+// A check that stopped before it finished, where no failure was the work's (pull_request_checks and merge_checks v2).
+export interface StoppedCheckData {
+  name: string;
+  stop?: string;
+  reason?: string;
+  limit_seconds?: number | null;
+  usual_seconds?: number | null;
+  step?: string;
+  started?: boolean;
+}
+
+// pull_request_checks: how a pull request's checks ended at a commit. v2 adds stopped (with its cause and checks) and
+// replaced (a newer commit, head, holds the checks).
+export interface ChecksPayload {
+  head_sha?: string;
+  state: string;
+  failed?: string[];
+  inherited?: string[];
+  cause?: string;
+  stopped?: StoppedCheckData[];
+  head?: string;
+}
+
+// merge_checks: how a merge commit's checks ended. v2 adds the deploy check, the base's failures and the stops.
+export interface MergeChecksPayload {
+  merge_sha?: string;
+  state: string;
+  failed?: string[];
+  deploy_check?: string;
+  live?: boolean;
+  inherited?: string[];
+  cause?: string;
+  stopped?: StoppedCheckData[];
+}
+
+// remedy_applied: one try of a remedy, in its own words. v2 is a run of checks again by the wait for a pull request's
+// checks or the default branch's repair, with the checks it ran again by name.
+export interface RemedyPayload {
+  situation: string;
+  remedy: string;
+  try?: number;
+  of?: number | null;
+  outcome?: string;
+  because?: string;
+  did?: string;
+  next?: string;
+  checks?: string[];
+}
+
+// task_status_changed: the task's new status, its reason, and the server's words for it (v3 said). v4 adds a failed
+// task's cause and next step, and v5 the title of the step a review loop stopped at when no review's findings stand.
+export interface StatusPayload {
+  from?: string;
+  to: string;
+  reason?: string | null;
+  reason_kind?: string | null;
+  said?: Partial<Served> | null;
+  cause?: string | null;
+  next?: string | null;
+  summary?: string | null;
+}
+
+// task_driven: the Task Manager sent the task back, for its merge, its review loop or a whole new run, and why.
+export interface DrivenPayload {
+  action: string;
+  why?: string;
+}
+
+// pull_request_summary: a summary that went into the pull request's description. v2 adds changed: false for a fix
+// round's run that pushed nothing.
+export interface SummaryPayload {
+  fix_round?: number;
+  source?: string;
+  heading?: string;
+  text?: string;
+  changed?: boolean;
+}
+
 // A change to a repo's workflow files that waits for approval. digest names it exactly; diff is all of it.
 export interface WorkflowChange { digest: string; files: string[]; diff: string }
 

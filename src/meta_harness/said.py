@@ -16,7 +16,7 @@ principles.
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -552,8 +552,14 @@ KINDS: dict[str, Kind] = {
     "security_fixing": Kind(
         "A security review did not pass the change to {files}.", "A fix run is working on what it found."
     ),
-    # {fixes_by}: who makes its fixes, when its floor rose above the tier its work was written at (FIXES_BY).
+    # {fixes_by}: who makes its fixes, when its floor rose above the tier its work was written at (FIXES_BY). A task sent
+    # back whose last review passed at its pull request's head keeps that verdict, and only its checks run again
+    # (run_service/workflows.py _resume): back_to_checks. back_to_review is for one that will be reviewed.
     "back_to_review": Kind("{Pr} is open again{fixes_by}.", "Its checks and a review come next."),
+    "back_to_checks": Kind(
+        "{Pr} is open again{fixes_by}.",
+        "Its last review passed, and it has not changed since, so only its checks run again.",
+    ),
     "waiting_for_checks": Kind("{Pr} is open.", "Muxxy waits for its checks."),
     "reviewing": Kind("The checks of {pr} {checks_found}.", "Review {round} is running."),
     "base_in_review_stands": Kind(
@@ -567,6 +573,43 @@ KINDS: dict[str, Kind] = {
         "Its checks and a new review run.",
     ),
     "fixing_checks": Kind("Checks failed on {pr}: {checks}.", "A fix run is working on them."),
+    # What the wait for a pull request's checks, and the default branch's repair for a task, says when it runs checks
+    # again (run_service/activities.py), on the task's path as a remedy_applied event: `what` is its because, `next`
+    # its did and `more` its next (remedy_words). The facts are the checks' data (named, started_facts), worded by
+    # CHECK_WORDS. The commit stays in the ledger's finding and out of the words.
+    "checks_started": Kind(
+        "{check} stopped {stopped_how}.",
+        "Muxxy started {it} again.",
+        "If a check stops again, Muxxy tells you, or sends a fix run when the change makes it run too long.",
+    ),
+    "checks_rerun": Kind(
+        "{check} failed.",
+        "Muxxy ran {it} again, since a check can fail by chance.",
+        "A check that fails again goes to a fix run.",
+    ),
+    # Run once more because the fix round asked only for the failed checks changed nothing (checks_again.UNCHANGED).
+    "checks_once_more": Kind(
+        "{check} failed, and the fix run asked to fix {it} changed nothing.",
+        "Muxxy ran {it} once more, to see whether the failure repeats.",
+        "If it does, the Task Manager takes the next step.",
+    ),
+    # Started again by closing and reopening the pull request, since the base has workflow files the branch lacks
+    # (checks_again.restart).
+    "checks_restarted": Kind(
+        "{ended}, and {base} has workflow changes this branch lacks.",
+        "Muxxy closed and reopened {pr}, so its checks start from the new workflow files.",
+        "A check that fails again goes to a fix run, and one that stops again goes to you.",
+    ),
+    "base_checks_rerun": Kind(
+        "{check} failed on the default branch.",
+        "Muxxy ran {it} again, since a check can fail by chance.",
+        "If a check fails again, Muxxy starts one task to fix the default branch.",
+    ),
+    "base_checks_started": Kind(
+        "{check} stopped on the default branch {stopped_how}.",
+        "Muxxy started {it} again.",
+        "If a check stops again, Muxxy tells you, or starts a fix task when the branch's code makes it run too long.",
+    ),
     "fixing_findings": Kind("Review {round} of {pr} asked for changes.", "A fix run is making them."),
     "fixing_security": Kind("A security review asked for changes to {pr}.", "A fix run is making them."),
     "merge_checks_waiting": Kind("{Pr} merged.", "Muxxy waits for the checks on the default branch."),
@@ -1099,7 +1142,8 @@ def failure(task: dict) -> tuple[str, str]:
     merge."""
     from meta_harness.supervisor import explain, failures
 
-    return stop(explain.diagnose(task, "review_clean_conflict" if failures.review_passed(task) else ""))
+    passed = failures.review_passed(task)
+    return stop(explain.diagnose(task, "review_clean_conflict" if passed else "", failures.review_conflicts(task)))
 
 
 _ON = {
@@ -1185,11 +1229,58 @@ CHECK_WORDS: dict[str, Callable[[dict[str, Any]], str]] = {
     "times": lambda f: times(str(f.get("started") or "")),
     "in_step": lambda f: f', in the step "{f["step"]}"' if f.get("step") else "",
     "limit_low": lambda f: _filled(_LIMIT_LOW, f),
+    # The checks a sentence names, as one word: "them" for several (`named`).
+    "it": lambda f: "them" if f.get("many") else "it",
+    "stopped_how": lambda f: _stopped_how(f),
+    "ended": lambda f: _ended(f),
 }
 # The one wording of a check whose time limit is too low (supervisor/failures.py of_check, CHECK_LIMIT_LOW): the
 # task's record and the Task Manager's wait ({limit_low}), the repo's need, and the issue that raises the limit all
 # say it through limit_too_low, so each says the same thing.
 _LIMIT_LOW = "{check} stopped at its {limit} time limit, and it usually takes {usual}, so the limit is too low"
+
+
+def _stopped_how(facts: dict[str, Any]) -> str:
+    """How checks stopped, after the word "stopped": at their time limit, with the limit, when one limit stopped them
+    all (started_facts), else before finishing, with why."""
+    limit = CHECK_WORDS["limit"](facts)
+    if facts.get("check_stop") == check_endings.TIME_LIMIT and limit:
+        return f"at {'their' if facts.get('many') else 'its'} {limit} time limit"
+    return f"before finishing: {CHECK_WORDS['why'](facts)}"
+
+
+def _ended(facts: dict[str, Any]) -> str:
+    """How a commit's checks ended, when some failed and some stopped (checks_restarted): the failed ones' names
+    (`failed`), then the stopped ones' and how they stopped."""
+    failed, stopped = facts.get("failed"), facts.get("check")
+    parts = [f"{failed} failed" if failed else "", f"{stopped} stopped {_stopped_how(facts)}" if stopped else ""]
+    return " and ".join(part for part in parts if part) or "Its checks ended"
+
+
+def named(names: Sequence[str]) -> dict[str, Any]:
+    """The data a sentence about checks Muxxy ran again names (CHECK_WORDS): their names, and whether there are
+    several, so the sentence says "them"."""
+    return {"check": list(names), **({"many": True} if len(names) > 1 else {})}
+
+
+def started_facts(stopped: Sequence[Any]) -> dict[str, Any]:
+    """The data a sentence about stopped checks Muxxy started again names: stopped_facts, with the time limit when one
+    limit stopped them all, and whether there are several (`named`). Each item has a name, a stop, a reason and a
+    limit_seconds, as a code host's CheckRun does."""
+    facts = {**stopped_facts(list(stopped)), **named([check.name for check in stopped])}
+    limits = {check.limit_seconds for check in stopped}
+    if len(limits) == 1 and all(check.stop == check_endings.TIME_LIMIT for check in stopped):
+        facts["check_stop"], facts["limit_seconds"] = check_endings.TIME_LIMIT, next(iter(limits))
+    return facts
+
+
+def remedy_words(kind: str, facts: dict[str, Any]) -> tuple[str, str, str]:
+    """What a run of checks again says in the ledger and on the task's path (remedy_applied): why, what Muxxy did and
+    what comes next. They are the kind's what, next and more, with its facts named, each a clause without its stop, as
+    every remedy's words are. One kind writes all three, so they cannot disagree."""
+    known = KINDS[kind]
+    because, did, after = (_filled(part, facts).rstrip(".") for part in (known.what, known.next, known.more))
+    return because, did, after
 
 
 def limit_too_low(check: str, limit_seconds: int, usual_seconds: int) -> str:
@@ -1276,6 +1367,7 @@ class _Facts(dict):
             "at": "the end of its wait",
             "sweep": "its next check for new issues",
             "check": "a check",
+            "base": "the default branch",
         }
         return defaults.get(key, "")
 

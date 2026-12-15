@@ -1873,7 +1873,7 @@ async def _run_again(
     started = [r for r in done.ran if r.ended != code_hosts.FAILED]
     if rerun:
         await _record_rerun(
-            request.task_id, request.head_sha, rerun, most, "checks_failed", RERUN_NEXT, retries=earlier.retries
+            request.task_id, request.head_sha, rerun, most, "checks_failed", "checks_rerun", retries=earlier.retries
         )
     if unchanged:
         await _record_rerun(
@@ -1882,23 +1882,20 @@ async def _run_again(
             unchanged,
             most,
             checks_again.UNCHANGED,
-            ONCE_MORE_NEXT,
+            "checks_once_more",
             retries=earlier.retries,
         )
     if started:
         await _record_start(
-            request.task_id, request.head_sha, started, most, "checks_stopped", START_NEXT, retries=earlier.retries
+            request.task_id,
+            request.head_sha,
+            started,
+            most,
+            "checks_stopped",
+            "checks_started",
+            retries=earlier.retries,
         )
     return {r.name for r in done.ran}
-
-
-# What comes after a pull request's failed checks are run again, and after its stopped checks are started again, as
-# the ledger and the task's timeline say it. A restart that runs both kinds again says both (_restart).
-RERUN_NEXT = "if they fail again, a fix run takes them on"
-START_NEXT = "if it stops again, Muxxy tells you, or sends a fix run when the change makes it run too long"
-BOTH_NEXT = "if a check fails again, a fix run takes it on, and if one stops again, Muxxy tells you"
-# What comes after failed checks are run once more because a fix run asked only for them changed nothing.
-ONCE_MORE_NEXT = "if they fail the same way, the Task Manager takes the next step"
 
 
 async def _restart(
@@ -1971,9 +1968,9 @@ async def _restart(
     repo, number = code_hosts.pr_number(request.pr_url)
     failed = [r.name for r in runs if r.ended == code_hosts.FAILED]
     stopped = [r for r in runs if r.ended != code_hosts.FAILED]
-    what = " and ".join(
-        part for part in (f"{', '.join(failed)} failed" if failed else "", _stopped_words(stopped)) if part
-    )
+    # The words name the checks and how they ended, and the base; the commit is in the ledger's finding (said.py).
+    facts = {"failed": failed, **(said.started_facts(stopped) if stopped else {}), "number": number}
+    because, did, next_step = said.remedy_words("checks_restarted", {**facts, "base": request.base})
     try:
         unrecorded = await checks_again.restart(
             repo,
@@ -1981,10 +1978,9 @@ async def _restart(
             request.head_sha,
             task_id=request.task_id,
             situation="checks_failed" if failed else "checks_stopped",
-            because=f"{what} on {request.head_sha[:7]}, and {request.base} has workflow changes this branch lacks",
-            did=f"closed and reopened pull request #{number}, so its checks start from the workflow files "
-            f"{request.base} has now",
-            next_step=BOTH_NEXT if failed and stopped else RERUN_NEXT if failed else START_NEXT,
+            because=because,
+            did=did,
+            next_step=next_step,
             most=most,
             rerun=failed,
             started=[r.name for r in stopped],
@@ -2030,22 +2026,25 @@ async def _record_start(
     runs: list[code_hosts.CheckRun],
     most: int,
     situation: str,
-    next_step: str,
+    kind: str,
     retries: int | None = None,
 ) -> None:
-    """One start of stopped checks in the ledger and on the task's timeline, in words true for a stop. retries: the
-    person's retries a pull request's start counts against (checks_again.earlier); None for the base's, which the
-    code host's attempts count. A record that cannot be written is logged: the start stands."""
+    """One start of stopped checks in the ledger and on the task's timeline, in the words of a said.py kind true for a
+    stop: which checks stopped and how, and that Muxxy started them again (checks_started, or base_checks_started for
+    the default branch's). retries: the person's retries a pull request's start counts against
+    (checks_again.earlier); None for the base's, which the code host's attempts count. A record that cannot be written
+    is logged: the start stands."""
     names = [r.name for r in runs]
     said_ = ", ".join(names)
+    because, did, next_step = said.remedy_words(kind, said.started_facts(runs))
     failed = await checks_again.record(
         task_id,
         sha,
         names,
         remedy=checks_again.START,
         situation=situation,
-        because=f"{_stopped_words(runs)} on {sha[:7]}",
-        did=f"started {said_} again",
+        because=because,
+        did=did,
         next_step=next_step,
         most=most,
         # The checks started, the commit and the person's retries they count against (checks_again.earlier).
@@ -2057,19 +2056,6 @@ async def _record_start(
     if failed is not None:
         # The ledger is a database write whose statement is fixed, so what fails it is the database.
         activity.logger.warning("could not record the start of %s: %s", said_, failed, extra={"problem": "outside"})
-
-
-def _stopped_words(runs: list[code_hosts.CheckRun]) -> str:
-    """Checks that stopped, as the ledger says it: their names, and the time limit when one limit stopped them all.
-    "" for none. A start and a restart of stopped checks both say it so (_record_start, _restart)."""
-    if not runs:
-        return ""
-    limits = {r.limit_seconds for r in runs if r.stop == code_hosts.TIME_LIMIT}
-    at = ""
-    if len(limits) == 1 and all(r.stop == code_hosts.TIME_LIMIT for r in runs):
-        [limit] = limits
-        at = f" at its {said.duration(limit, before_noun=True)} time limit" if limit else " at its time limit"
-    return f"{', '.join(r.name for r in runs)} stopped{at}"
 
 
 async def _head_now(request: ChecksRequest) -> str:
@@ -2117,30 +2103,29 @@ async def _stopped_step(repo: str, run: code_hosts.CheckRun) -> str:
 
 
 async def _record_rerun(
-    task_id: str, sha: str, names: list[str], most: int, situation: str, next_step: str, retries: int | None = None
+    task_id: str, sha: str, names: list[str], most: int, situation: str, kind: str, retries: int | None = None
 ) -> None:
-    """One rerun of failed checks in the ledger and on the task's timeline. A record that cannot be written is
-    logged: the rerun stands. A re-run made once more because a fix run asked only for the checks changed nothing
-    (checks_again.UNCHANGED) says so, and its finding names its commit, which the wait counts it at
-    (checks_again.earlier). Its event is apart from the re-run before it at the same commit."""
+    """One rerun of failed checks in the ledger and on the task's timeline, in the words of a said.py kind: which
+    checks failed, and that Muxxy ran them again (checks_rerun, base_checks_rerun for the default branch's, and
+    checks_once_more for one made once more because a fix run asked only for the checks changed nothing). A record
+    that cannot be written is logged: the rerun stands. The once-more re-run (checks_again.UNCHANGED) has a finding
+    that names its commit, which the wait counts it at (checks_again.earlier), and its event is apart from the re-run
+    before it at the same commit."""
     said_ = ", ".join(names)
     unchanged = situation == checks_again.UNCHANGED
     # The checks re-run, and the person's retries they count against (checks_again.earlier).
     finding = {"checks": names, "retries": retries} if retries is not None else None
     if finding is not None and unchanged:
         finding = {**finding, "commit": sha, checks_again.ONCE_MORE: True}
+    because, did, next_step = said.remedy_words(kind, said.named(names))
     failed = await checks_again.record(
         task_id,
         sha,
         names,
         remedy=checks_again.RERUN,
         situation=situation,
-        # Repo health counts re-runs by the names before " failed on " (planner/repo_health.py reruns).
-        because=f"{said_} failed on {sha[:7]}"
-        + (", and the fix run asked to fix them changed nothing" if unchanged else ""),
-        did=f"re-ran the failed jobs of {said_} once more, to see whether they fail the same way"
-        if unchanged
-        else f"re-ran the failed jobs of {said_}, in case they failed by chance",
+        because=because,
+        did=did,
         next_step=next_step,
         most=most,
         finding=finding,
@@ -2668,11 +2653,9 @@ async def look_at_base(repo: str, base: str, task_id: str, goal_id: str) -> base
         return found
     most = await asyncio.to_thread(base_repair.most_reruns)
     if found.reran:
-        next_step = "if they fail again, one task is started to fix the default branch"
-        await _record_rerun(task_id, found.sha, found.reran, most, "base_failed", next_step)
+        await _record_rerun(task_id, found.sha, found.reran, most, "base_failed", "base_checks_rerun")
     if found.started:
-        next_step = "if it stops again, Muxxy tells you, or starts a task to fix the default branch when its code makes it run too long"
-        await _record_start(task_id, found.sha, found.started, most, "base_stopped", next_step)
+        await _record_start(task_id, found.sha, found.started, most, "base_stopped", "base_checks_started")
     return found
 
 

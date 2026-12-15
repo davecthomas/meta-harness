@@ -308,7 +308,7 @@ class Supervisor:
                 # end sent now could arrive with it and win. The hold is looked at again on a later pass.
                 continue
             if decision.action and _due(decision, earlier if not changed else None, now):
-                await self._act(task, goal, pull, decision, result)
+                await self._act(task, goal, pull, decision, result, facts)
         await asyncio.to_thread(_forget, [task["id"] for task in found])
         return result
 
@@ -523,6 +523,7 @@ class Supervisor:
                 ended_outside=ended_outside,
                 over_ceiling=task.get("waiting_on") == "budget" and await asyncio.to_thread(over_ceiling, task),
                 clean_review=status == "review_unresolved" and (failures.of(task).clean_blocked or passed_head),
+                review_stands=passed_head,
                 reviews=seen.rounds,
                 clean_reviews=seen.clean,
                 findings_open=seen.findings_open,
@@ -767,8 +768,17 @@ class Supervisor:
         self._mergeable.pop(task_id, None)
         self._pulls.pop(task_id, None)
 
-    async def _act(self, task: dict, goal: dict | None, pull: Any, decision: Decision, result: PassResult) -> None:
-        """Apply the remedy the decision names, and record the try in the ledger (ledger.py)."""
+    async def _act(
+        self,
+        task: dict,
+        goal: dict | None,
+        pull: Any,
+        decision: Decision,
+        result: PassResult,
+        facts: Facts | None = None,
+    ) -> None:
+        """Apply the remedy the decision names, and record the try in the ledger (ledger.py). facts: what the decision
+        was made from, which a remedy's words may name (remedies.Context)."""
         task_id = task["id"]
         try:
             remedy = registry.get(decision.action)
@@ -787,7 +797,7 @@ class Supervisor:
             "because": decision.reason,
         }
         try:
-            outcome = await remedy.apply(remedies.Context(task, goal, pull, decision, self))
+            outcome = await remedy.apply(remedies.Context(task, goal, pull, decision, self, facts))
         except (TaskApiError, CodeHostError, WorkflowUnreachable, ValueError) as err:
             result.errors.append(f"{task_id}: {decision.action}: {err}")
             await asyncio.to_thread(_acted, task_id, said.capped(str(err)))

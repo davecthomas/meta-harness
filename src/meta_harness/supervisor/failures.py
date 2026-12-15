@@ -1029,6 +1029,12 @@ def review_passed(task: dict[str, Any]) -> bool:
     return task.get("status") == "review_unresolved" and bool((task.get("standing") or {}).get("review_passed"))
 
 
+def review_conflicts(task: dict[str, Any]) -> bool:
+    """Whether the Task Manager found the review_unresolved task's last review passed (review_passed) and its pull
+    request conflicting with its base (standing.review_conflicts): only then does its card speak of a conflict."""
+    return review_passed(task) and bool((task.get("standing") or {}).get("review_conflicts"))
+
+
 def check_stop(task: dict[str, Any]) -> str:
     """The cause a review_unresolved task's loop ended on when that was a pull request's check that stopped, where no
     failure was the work's (CHECK_CAUSES): review_stop, for those causes. "" for any other task."""
