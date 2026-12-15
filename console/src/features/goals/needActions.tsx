@@ -17,6 +17,7 @@ import { issueUrl } from "../trackers/refs";
 import { reviewLink } from "../tasks/reviewing";
 import { ChooseIssues } from "./NotReady";
 import { HeldActions, heldButtons } from "./sizing";
+import { changeLink } from "./changeLink";
 import { NEED_KEY_PARAM, NEED_PARAM, needLink } from "./needLink";
 import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
@@ -368,9 +369,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <ChooseIssues goalId={goalId} onDone={onDone} />;
     case "grant_github":
       return <GrantGitHub issues={onIssue ? [] : need.issues} />;
-    // No repo fit the goal: its Repos field, on the Settings tab.
+    // No repo fit the goal: the Change goal page at its repos step.
     case "no_repo_found":
-      return <Button size="xs" variant="default" onClick={openNeed("no_repo_found")}>Choose the repos</Button>;
+      return <Button size="xs" variant="default" onClick={() => void navigate(changeLink(goalId, 2))}>Choose the repos</Button>;
     case "raise_budget":
       return <Button size="xs" variant="default" onClick={openNeed("raise_budget")}>Raise the budget</Button>;
     // A watching goal its month's budget stopped: raise the budget, or stop watching so it ends once its issues

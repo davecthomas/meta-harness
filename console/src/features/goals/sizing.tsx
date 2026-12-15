@@ -11,7 +11,7 @@ import { IconPlayerPlay, IconPlus, IconScissors, IconTrash } from "@tabler/icons
 import { Link } from "react-router-dom";
 import { api, issueUrl, refLabel, type Goal, type HeldButton, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
 import { RemoveIssue } from "./RemoveIssue";
-import { needLink } from "./needLink";
+import { changeLink } from "./changeLink";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
 import { errorText } from "../../components/ReadFailed";
@@ -221,9 +221,6 @@ export function SplitWindows(props: { issues: IssueProgress[]; children: ReactNo
   );
 }
 
-// The need whose tab holds the goal's Repos field (tabs/index.ts): a link to it opens the Settings tab there.
-const GOAL_REPOS_NEED = "no_repo_found";
-
 // The buttons the planner serves for an issue's card (held_buttons, from actions.held_view): the ones that lift its
 // hold, or Split for a failed task too large for one run. Every page that draws or counts them reads them here, with
 // or without a task or a hold. None for an issue already split: its parts run in its place, and a task of its own
@@ -300,8 +297,8 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
             </Button>
           )}
           {allowed.has("goal_repos") && (
-            // The goal's Repos field, on its Settings tab: a change there places the issue and plans the goal again.
-            <Button size="compact-xs" variant="filled" color="teal" component={Link} to={needLink(props.goalId, GOAL_REPOS_NEED)}>
+            // The Repos row of the goal's Overview opens the Change goal page at its repos step: a change there places the issue and plans the goal again.
+            <Button size="compact-xs" variant="filled" color="teal" component={Link} to={changeLink(props.goalId, 2)}>
               Change the goal's repos
             </Button>
           )}

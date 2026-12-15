@@ -505,8 +505,8 @@ test("an issue held for its repo offers the goal's Repos field first, and no Don
   });
   renderIn(<HeldActions goalId="g-1" label={LABEL} issue={elsewhere} onChanged={() => {}} />);
 
-  // It opens the goal's Settings tab at its Repos field, where the need for a goal with no repos opens too.
-  expect(screen.getByRole("link", { name: "Change the goal's repos" }).getAttribute("href")).toBe("/goals/g-1?need=no_repo_found");
+  // It opens the Change goal page at its repos step, where the need for a goal with no repos opens too.
+  expect(screen.getByRole("link", { name: "Change the goal's repos" }).getAttribute("href")).toBe("/goals/g-1/change?step=2");
   expect(screen.getByRole("button", { name: /Remove .* from the goal/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
