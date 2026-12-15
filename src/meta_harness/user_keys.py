@@ -71,6 +71,9 @@ class NoKeys(errors.SettingError, RuntimeError):
 # Work.for_deployment names the deployment; work that never names a payer reads UNNAMED.
 UNNAMED = object()
 _payer: ContextVar[Any] = ContextVar("mh_payer", default=UNNAMED)
+# The repo the work making a call now is about, for the gateway's cost and log records: empty when it is about
+# none or several. Only work.Work sets it (Work.about).
+_repo: ContextVar[str] = ContextVar("mh_repo", default="")
 # Set by a service that can read the database: a user's profile id, None when the deployment's keys pay for
 # their work, or NoKeys. Unset, as in a process that never names a payer, every call uses the deployment's keys.
 _resolve: Callable[[str], str | None] | None = None
@@ -85,6 +88,13 @@ PROFILE_PATHS = (
     "/v1/speech-to-speech/capabilities",
 )
 PROFILE_HEADER = "X-Model-Profile"
+# Who and what a call to the gateway is for, which it writes on each cost record (ai-api-unified-http's
+# caller_context.py): the user as user_id gives it, never an address, and the repo as the gateway's project. The
+# gateway's cost summary groups and filters by both. A run's calls take them from its grant (run_grants.issue).
+CALLER_HEADER = "X-Caller-Id"
+PROJECT_HEADER = "X-Project-Id"
+# The run grant's tag the gateway reads as a run's project, as PROJECT_HEADER is for a call Muxxy makes itself.
+PROJECT_TAG = "project"
 # A model call names its job here (config/ai_models.py's JOBS), so the payer's profile for that job is used:
 # the one holding the job's other models, which the gateway tries when the first cannot be used. The header
 # never leaves this process.
@@ -180,12 +190,13 @@ def stamp(request: httpx.Request) -> None:
     job = request.headers.get(JOB_HEADER)
     if job is not None:
         del request.headers[JOB_HEADER]
-    if _resolve is None or PROFILE_HEADER in request.headers:
-        return
     gateway, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
     if not gateway or not key or not str(request.url).startswith(gateway):
         return
     if request.url.path not in PROFILE_PATHS or request.headers.get("Authorization") != f"Bearer {key}":
+        return
+    _attribute(request)
+    if _resolve is None or PROFILE_HEADER in request.headers:
         return
     if not named() and enabled():
         raise NoPayer(
@@ -197,6 +208,24 @@ def stamp(request: httpx.Request) -> None:
         if job:
             found = (_job_profile(who, job) if _job_profile else _told_jobs.get((who, job))) or found
         request.headers[PROFILE_HEADER] = found
+
+
+def caller_id(user: str | None) -> str | None:
+    """The id the gateway's cost records name a user by: user_id, never an address. None for the deployment."""
+    return user_id(user) if user else None
+
+
+def _attribute(request: httpx.Request) -> None:
+    """Names, on a model call under Muxxy's key (stamp decides which), the user and the repo the work in effect is
+    for, so the gateway's cost record can be split by each. Only a call for one person's work, a call their keys
+    would pay for (PROFILE_PATHS): an embeddings call reads many goals at once, such as the similar-goals check,
+    and the deployment pays for it. A run's own calls never pass here: its grant names both. A header the caller
+    set stays."""
+    caller, repo = caller_id(payer()), _repo.get()
+    if caller and CALLER_HEADER not in request.headers:
+        request.headers[CALLER_HEADER] = caller
+    if repo and PROJECT_HEADER not in request.headers:
+        request.headers[PROJECT_HEADER] = repo
 
 
 def backend() -> tuple[str, str]:

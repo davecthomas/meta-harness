@@ -58,6 +58,9 @@ class Work:
     # Whether the work said who it is for, and who pays. Work that said neither is told apart by these.
     named: bool = True
     payer_named: bool = True
+    # The repo the work is about, which its model calls name to the gateway for its cost and log records (with the
+    # payer as the user: user_keys.stamp). Empty: none, or several.
+    repo: str = ""
 
     @classmethod
     def from_request(
@@ -84,7 +87,7 @@ class Work:
     @classmethod
     def for_goal(cls, goal: dict[str, Any]) -> Work:
         """A service's own work for one goal."""
-        return cls(payer=owners.owner_of(goal) or None, acts_as=str(goal.get("acts_as") or ""))
+        return cls(payer=owners.owner_of(goal) or None, acts_as=str(goal.get("acts_as") or ""), repo=goal_repo(goal))
 
     @classmethod
     def for_task(cls, task_id: str | None, goal_id: str | None = None) -> Work:
@@ -112,6 +115,10 @@ class Work:
         """This work as another operator on the code host. Empty or None: the GitHub App."""
         return dataclasses.replace(self, acts_as=identity or "")
 
+    def about(self, repo: str | None) -> Work:
+        """This work about one repo, such as a task's. Empty or None: none."""
+        return dataclasses.replace(self, repo=repo or "")
+
     def seen_by(self, user: str | None, admin: bool = False) -> Work:
         """This work reading as another user. None: everything."""
         return dataclasses.replace(self, for_user=_name(user), is_admin=admin, named=True)
@@ -123,6 +130,7 @@ class Work:
             (owners._named, owners._named.set(self.named)),
             (user_keys._payer, user_keys._payer.set(self.payer if self.payer_named else user_keys.UNNAMED)),
             (_acts_as, _acts_as.set(self.acts_as)),
+            (user_keys._repo, user_keys._repo.set(self.repo)),
         ]
 
     def begin(self) -> None:
@@ -141,6 +149,12 @@ class Work:
                 carrier.reset(token)
 
 
+def goal_repo(goal: dict[str, Any]) -> str:
+    """The repo a goal's own work is about: its only repo, or empty when it has several or none."""
+    repos = {str(r) for r in goal.get("repos") or [] if r}
+    return repos.pop() if len(repos) == 1 else ""
+
+
 def current() -> Work:
     """The work in effect now. Work that never said who it is for reads with `named` false."""
     payer_named = user_keys._payer.get() is not user_keys.UNNAMED
@@ -151,4 +165,5 @@ def current() -> Work:
         acts_as=_acts_as.get(),
         named=owners.named(),
         payer_named=payer_named,
+        repo=user_keys._repo.get(),
     )
