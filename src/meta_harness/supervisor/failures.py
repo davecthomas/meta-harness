@@ -167,8 +167,9 @@ DECISIONS = ("retry_free", "retry", "wait", "ask", "none")
 
 # What lifts a cause (Cause.lift, Read.lift), which the moves a person is offered (moves.ranked) and the needs list
 # (planner/actions.py) both read. RUN: a new run can pass now, so Retry is the move. WAIT: Muxxy waits for what it
-# watches, the outside system or the unmerged change the cause names, and asks nobody; once that system is back or
-# that change has merged, a new run can pass. PERSON: only a person's step lifts it, and no button does that step,
+# watches, the outside system or the unmerged change the cause names, or the repo's time limit for a check, and asks
+# nobody; once that system is back, that change has merged or the default branch changed a workflow file, a new run
+# can pass. PERSON: only a person's step lifts it, and no button does that step,
 # such as fixing a setting or raising a spend limit: the task's page says it. Any other value is the move whose
 # button does a person's step (moves.MOVES), such as editing the issue or adding a model key, after which a new run
 # can pass.
@@ -263,8 +264,10 @@ CAUSES: dict[str, Cause] = {
     # supervisor/explain.py words each from its cause and facts, so none names a diagnosis its words choose.
     # It stopped while GitHub Actions was down: the task waits for Actions, and goes back to its review once it is back.
     "checks_stopped_outside": Cause("wait", system="github_actions", lift=WAIT),
-    # It stopped again at a time limit under twice its usual time: a person raises the limit, then retries.
-    "check_limit_low": Cause("none", lift=PERSON),
+    # It stopped again at a time limit under twice its usual time: the limit is the repo's. The task waits for it,
+    # and the Task Manager sends it back once the default branch changes a workflow file (supervisor/rules.py
+    # _limit_low). What needs the operator lists the repo's limit once (planner/check_limits.py), not the task.
+    "check_limit_low": Cause("none", lift=WAIT),
     # It stopped again at its time limit, with no usual time to judge it by: a person's retry starts it again.
     "check_limit_unknown": Cause("none", lift=RUN),
     # It stopped again for a reason of the code host's, such as a cancel or a lost runner: a person's retry starts
@@ -648,7 +651,7 @@ NOTHING = "nothing"
 WAIT_FOR_ACTIONS = "wait_for_actions"
 # Its jobs start again: its start for this commit.
 START_AGAIN = "start_again"
-# The repo's time limit for it is too low: a person raises it.
+# The repo's time limit for it is too low: the task that raises it is the repo's (planner/check_limits.py).
 LIMIT_TOO_LOW = "limit_too_low"
 # A person is asked, with what is known.
 ASK_PERSON = "ask_person"
@@ -660,8 +663,9 @@ CHECK_STOPPED = "check_stopped"
 # In the order that decides for several checks at once, after any failure of the work's: an outage first, then a
 # limit that is too low, then what a person is asked.
 CHECK_CAUSES = (CHECKS_STOPPED_OUTSIDE, CHECK_LIMIT_LOW, CHECK_LIMIT_UNKNOWN, CHECK_STOPPED)
-# The causes a person is asked about, at every level of autonomy (supervisor/rules.py): no model is sent.
-CHECK_ASKS = (CHECK_LIMIT_LOW, CHECK_LIMIT_UNKNOWN, CHECK_STOPPED)
+# The causes a person is asked about, at every level of autonomy (supervisor/rules.py): no model is sent. A limit
+# that is too low is not among them: the task waits for the repo's limit, which is asked about once for the repo.
+CHECK_ASKS = (CHECK_LIMIT_UNKNOWN, CHECK_STOPPED)
 # A time limit this many times a check's usual time or more leaves room enough: a check that still stops at it is
 # the change's to fix. Under it, the limit is too low. Exactly twice is the change's.
 ROOM = 2

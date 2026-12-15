@@ -208,6 +208,8 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, sho
 export type NeedAction =
   | "approve_plan" | "accept_fix" | "build_plan" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "start_health_goal" | "fix_task_policy"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github" | "no_repo_found" | "resume"
+  // A check's time limit that is too low in a repo, listed once for the repo (planner/check_limits.py).
+  | "raise_check_limit"
   // A watching goal its month's budget stopped (planner/actions.py WATCH_BUDGET), and a goal whose open issues
   // nothing moves (STUCK), whose button shows the goal's issues.
   | "raise_or_stop_watching" | "stuck_goal"
@@ -376,6 +378,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
           {need.link && <Button size="xs" variant="default" component="a" href={need.link} target="_blank" rel="noreferrer">Open the check</Button>}
         </Group>
       );
+    // A check's time limit that is too low: start the one task that raises it.
+    case "raise_check_limit":
+      return <CommandButton command={GOAL.raise_check_limit} given={{ goal: goalId }} size="xs" color="teal" leftSection={<IconCheck size={14} />} doing="Starting the task…" onDone={onDone} />;
     // A service's setting that fell back to its default: the logs name it, the value and how to fix it.
     case "fix_setting":
       return <Button size="xs" variant="default" component={Link} to="/sysadmin/logs">Open the logs</Button>;

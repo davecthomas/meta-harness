@@ -2543,8 +2543,11 @@ request makes the fix, in a new clone.
   pull request event starts (`checks_again.reopen_starts`). So the restart is for those checks: each failed one's
   re-run for the task and each stopped one's start at that commit. The wait re-runs the other checks, such as a push
   run's, in the same step. Its ledger row is a `restart_checks` row with the head in its finding, and the wait never
-  restarts twice at one head. The Task Manager and the Restart checks button count the same rows. The task's timeline
-  says why. After a restart the wait goes on as after a re-run. Until GitHub makes the new runs, the old results are
+  restarts twice at one head. The row also names the base's workflow commits the restart ran with
+  (`checks_again.workflow_key`). The one exception is a check stopped at a time limit that is too low, after its start
+  at that head: when the base has workflow commits the head's restarts did not run with, such as a raised limit, the
+  wait restarts it once more for them (`activities._restart`, `for_limit`). The Task Manager and the Restart checks
+  button count the same rows. The task's timeline says why. After a restart the wait goes on as after a re-run. Until GitHub makes the new runs, the old results are
   all the commit shows. Then the adapter leaves the old runs out (Which checks stand). A workflow whose
   `pull_request` trigger lists types without `reopened` starts no new run, so its old result stands.
   `remedies.restart_checks` turns it off. When the question cannot be answered, the wait logs a warning and re-runs
@@ -2567,7 +2570,7 @@ request makes the fix, in a new clone.
   | Stopped, and a newer commit holds it | nobody's | nothing starts | none |
   | Stopped while GitHub Actions is down | GitHub Actions' | the task waits for Actions | `checks_stopped_outside` |
   | Stopped, not yet started again at this commit | not known | start it again | none |
-  | Stopped again at a time limit under twice its usual time | a setting's | a person raises the limit | `check_limit_low` |
+  | Stopped again at a time limit under twice its usual time | the repo's | the task waits for the repo's limit | `check_limit_low` |
   | Stopped again at twice its usual time or more | the work's | a fix run, told the limit, the usual time and the step | none |
   | Stopped again at its time limit, with no usual time or no limit | not known | Muxxy asks a person | `check_limit_unknown` |
   | Stopped again for another reason | the code host's | Muxxy asks a person, with its reason | `check_stopped` |
@@ -2740,9 +2743,25 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   (`planner/base_fix.py`).
 - **A stop that is not the code's:** when every check that did not pass stopped where the code is not to blame (a
   lost runner, a cancel, a time limit under twice the usual time, a limit Muxxy cannot judge), no fix starts at any
-  level. The goal's operator is asked, with running the checks again first. The sentence says which check stopped,
+  level. A time limit under twice the usual time is the repo's limit, listed apart (A check's time limit that is too
+  low): the base's own need leaves it out, and a base with nothing else is not asked about. For the rest the goal's
+  operator is asked, with running the checks again first. The sentence says which check stopped,
   how often and why, in GitHub's words when it gave some (`actions.base_said`). It offers a fix task only beside a
   failure of the code, and so does an operator's rerun that GitHub refuses (`base_repair.rerun`).
+- **A check's time limit that is too low:** it is the repo's limit, so one need lists it for the repo, however many
+  tasks wait on it (`planner/check_limits.py`). `check_limits.of_repos` works it out from records, with no table of
+  its own: the open tasks of goals the reader may see whose loop ended `check_limit_low`, and the base's repair rows
+  that still fail on one. The same check at the same limit is one line. The need goes under the goal of the task that
+  waited longest, among goals whose needs are listed, else under the goal that holds the base's repair. Its sentence
+  names the repo, each check, its limit and usual time, and how many tasks wait (`said.limit_too_low`, the one
+  wording, which the task's card, its Task Manager's wait and the issue also use). Every level of autonomy lists it.
+  Its button, Raise the time limit (`POST /v1/goals/{id}/check-limit`), files one issue in the goal's tracker
+  (`planner/goal_issue.py`, as a base fix does), once for the repo, check and limit (`filings.once`), with no goal in
+  its filing key. Its acceptance checks are commands that find the job that runs each check in `.github/workflows`
+  and pass once its `timeout-minutes` is at least twice the usual time. Its change to the workflow file is approved
+  as any other workflow change is. While the issue is open under a goal that has not ended, no need lists that limit,
+  and each waiting task's wait names the issue (Who acts on a task). The `check_limit_raise_started` event says it
+  started.
 - **If a code-host fix fails:** Chill and Standard ask the operator. Assertive and YOLO try once more on the strongest
   tier, for a failure of the code only, then report the failure. No more fixes for it start unasked. If the tracker
   refuses the first fix for good, every level asks. If the tracker did not answer, nobody is asked and the next sweep
@@ -3218,13 +3237,26 @@ third-party app's check:
 
 - `checks_stopped_outside` waits for `github_actions`. Once Actions is back, `retry_after_outside_review` sends the
   task back to its review.
-- The rules decide `check_stopped`, `check_limit_unknown` and `check_limit_low` from the cause, before any rule about
-  a review's findings: a conflict, `fix_again` or a start-over. Muxxy asks a person at every level and sends no model.
-  The decision's situation and kind are the cause, and its ask is the cause's next step in `said.py`, so the run's
-  record and the decision say one sentence. Each says what stopped, and offers Retry, which starts the checks again
-  and goes on to the review, then the pull request and Cancel. For a low limit the ask is to raise the check's time
-  limit in the repo's workflow file, then retry. `failures.check_stop` says which of these causes stopped a task, for
-  the needs list, the plan board, the issue's tracker and the Task Manager.
+- The rules decide `check_stopped` and `check_limit_unknown` from the cause, before any rule about a review's
+  findings: a conflict, `fix_again` or a start-over. Muxxy asks a person at every level and sends no model. The
+  decision's situation and kind are the cause, and its ask is the cause's next step in `said.py`, so the run's record
+  and the decision say one sentence. Each says what stopped, and offers Retry, which starts the checks again and goes
+  on to the review, then the pull request and Cancel. `failures.check_stop` says which of these causes stopped a task,
+  for the needs list, the plan board, the issue's tracker and the Task Manager.
+- `check_limit_low` is the repo's limit, so nobody is asked about the task, at any level (`rules._limit_low`). The
+  planner holds it, and its wait says what it waits for: the repo's limit (`check_limit_low`), or the open issue that
+  raises it (`check_limit_raising`). The task's card still offers Retry (`explain._check_stop`). Once the default branch has workflow commits the pull request does not stand on
+  and its checks have not run with, `check_limit_raised` sends it back with `review`, once for those commits: the
+  ledger keeps them as the send-back's finding, and the send-back is none of the task's tries. The Task Manager asks
+  `checks_again.workflows_behind` only when the default branch's newest commit or the pull request's head moved
+  since its last answer for the task, and reads the branch's workflow commits once a pass for all its tasks. With no
+  review standing at the head, the loop brings the base in, and the check runs at the new head. With one standing,
+  the wait restarts the check at the same head (Restarting the checks). A check that stops again at a limit still too
+  low waits again. So does one the wait did not restart: the Restart a pull request's checks setting is off, a
+  reopen starts none of its stopped checks, or the code host did not answer. It then waits at that head, sent back
+  once for those commits already, until a new commit on its branch, such as the base brought in, and a person's
+  Retry run its checks again: a Retry at the same head, while the review stands, starts the old run again. A goal on
+  Chill is asked before the send-back, as before every move the Task Manager makes.
 
 Every operator's situation offers a move, a button that does the whole step, unless the task's page holds the control
 (`rules.ON_THE_PAGE`). No ask tells a person to open something.
@@ -4377,6 +4409,7 @@ name used more than once in the code has its module beside it.
 |---|---|---|
 | `Answered` | none (dataclass) | Returns an Overview answer, its suggested steps and cost. |
 | `Cache` | none | Briefly keeps the last successful reading of goal costs. |
+| `Check` (`planner/check_limits.py`) | none (dataclass) | Names a check whose time limit is too low, with its limit and its usual time. |
 | `Draft` | none (dataclass) | Suggests a goal from issues that share a label. |
 | `GoalsClient` | none | Calls the planner's goal endpoints. |
 | `Known` | none (dataclass) | Gives the enrichment model what is known about a goal. |
@@ -4401,6 +4434,7 @@ name used more than once in the code has its module beside it.
 | `SweepResult` | none (dataclass) | Reports what a sweep did with a goal's issues and tasks. |
 | `Title` | none (dataclass) | Returns a model-written goal title and its cost. |
 | `Told` | none (dataclass) | Describes the status and comment to send to an issue. |
+| `TooLow` | none (dataclass) | A repo's time limits that are too low: each check once, the tasks that wait on them, the goal its need is under and the open issue that raises each. |
 | `Tool` | none (dataclass) | Names one thing Muxxy can find out in a conversation: its schema and what answers a call. |
 | `Who` | none (dataclass) | Identifies an issue's assignee and where the name came from. |
 | `Written` (`planner/overview.py`) | none (dataclass) | Returns an Overview report and its cost. |

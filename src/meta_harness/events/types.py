@@ -1401,6 +1401,21 @@ REGISTRY: list[EventType] = [
             ["goal_id", "repo", "ref"],
         ),
     ),
+    # The issue that raises a repo's time limits that are too low, which the planner filed (planner/check_limits.py),
+    # with the checks it names. The actor is the operator who pressed Raise the time limit.
+    EventType(
+        "check_limit_raise_started",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "repo": {"type": "string"},
+                "ref": {"type": "string"},
+                "checks": {"type": "array", "items": {"type": "string"}},
+            },
+            ["goal_id", "repo", "ref", "checks"],
+        ),
+    ),
     # The issue the planner filed for a merged pull request's follow-up findings (planner/follow_ups.py).
     EventType(
         "follow_ups_filed",
@@ -1874,6 +1889,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "base_fix_started": ("repo", "needs"),
     "budget_decision": ("task", "needs"),
     "budget_hold": ("task", "needs"),
+    "check_limit_raise_started": ("repo", "needs"),
     "compacted": (),
     "config_changed": ("config",),
     "debug_ping": (),

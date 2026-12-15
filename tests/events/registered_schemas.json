@@ -4114,5 +4114,32 @@
       "spent_usd"
     ],
     "additionalProperties": true
+  },
+  "check_limit_raise_started v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "repo": {
+        "type": "string"
+      },
+      "ref": {
+        "type": "string"
+      },
+      "checks": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "goal_id",
+      "repo",
+      "ref",
+      "checks"
+    ],
+    "additionalProperties": true
   }
 }

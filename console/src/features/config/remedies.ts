@@ -84,7 +84,7 @@ export const REMEDIES: Remedy[] = [
     tip: "Whether Muxxy closes and reopens a pull request to start its checks again.",
     onOrOff: true,
     off: "When a pull request's required checks never start, the task waits for you. A check that runs again uses the workflow files it started with.",
-    on: () => "When a pull request's required checks never start, Muxxy closes and reopens it to start them. It does the same when a check must run again and the base branch has a workflow change the pull request lacks. The check then runs with the base branch's workflow files. It does this once for each commit.",
+    on: () => "When a pull request's required checks never start, Muxxy closes and reopens it to start them. It does the same when a check must run again and the base branch has a workflow change the pull request lacks. The check then runs with the base branch's workflow files. It does this once for each commit, and again only after the base branch's workflow files change.",
   },
 ];
 

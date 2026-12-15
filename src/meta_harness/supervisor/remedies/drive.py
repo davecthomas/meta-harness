@@ -12,9 +12,11 @@ from meta_harness.tasks.store import MAX_DRIVES
 
 
 # Situations whose send-back is none of the task's tries: nothing the task did failed.
-# A try after the outside system the task waited on came back is one of them (rules, retry_after_outside). Nor
-# is any a restart retry: only a retry after the worker's own restart is (Drive.after_restart).
-UNCOUNTED_SITUATIONS = ("merge_due", "retry_after_outside")
+# A try after the outside system the task waited on came back is one of them (rules, retry_after_outside), and so is
+# a send-back once the default branch changed a workflow file a task waited for (rules, check_limit_raised), which
+# is made once for those commits. Nor is any a restart retry: only a retry after the worker's own restart is
+# (Drive.after_restart).
+UNCOUNTED_SITUATIONS = ("merge_due", "retry_after_outside", "check_limit_raised")
 
 
 class Drive(Remedy):

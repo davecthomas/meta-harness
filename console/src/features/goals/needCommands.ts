@@ -75,6 +75,7 @@ export const NEED = {
   raise_budget: forNeed("raise_budget", "Raise the budget", "Opens the goal's spend, where you raise its budget.", opens(atNeed("raise_budget"))),
   rerun_base: forGoal("rerun_base", GOAL.rerun_base),
   fix_base: forGoal("fix_base", GOAL.fix_base),
+  raise_check_limit: forGoal("raise_check_limit", GOAL.raise_check_limit),
   open_logs: forNeed(
     "open_logs",
     "Open the logs",
@@ -142,6 +143,8 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.raise_budget);
     case "fix_base":
       return named(asked.rerun ? NEED.rerun_base : NEED.fix_base);
+    case "raise_check_limit":
+      return named(NEED.raise_check_limit);
     case "fix_setting":
     case "check_events":
     case "fix_problem":

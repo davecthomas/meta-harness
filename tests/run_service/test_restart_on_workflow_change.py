@@ -399,3 +399,100 @@ def test_the_task_manager_counts_a_restart_whoever_made_it_once_per_head(monkeyp
     assert loop._restarted_at({"id": "t-1"}, HEAD)
     rows[0]["outcome"] = "failed"
     assert not loop._restarted_at({"id": "t-1"}, HEAD), "a restart that could not be made counts for nothing"
+
+
+# --- A check whose time limit is too low, once the base changed a workflow file ---
+
+
+async def test_a_check_whose_limit_is_too_low_is_restarted_once_for_each_change_to_the_bases_workflow_files(
+    monkeypatch,
+):
+    """A task waits for its repo's time limit (planner/check_limits.py), and the Task Manager sends it back once the
+    base changed a workflow file (supervisor/rules.py check_limit_raised). Its review may still stand at the head, so
+    no base comes in and no commit is made: the wait restarts the check, which reads the base's files, even though a
+    restart was made at this head before. One restart for each set of workflow commits: a further stop at a limit
+    still too low waits again."""
+    seen = _checks(monkeypatch, [[AT_LIMIT], [AT_LIMIT], [RUNNING], [PASS]], {7: 1})
+    seen["usual"] = {WEB: 480}
+    # Its start at this head was the restart for the base's workflow files of then.
+    finding = {"commit": HEAD, "rerun": [], "started": [WEB], "retries": 0, "workflows": "w1w1w1w"}
+    seen["ledger"].rows.append({"remedy": checks_again.RESTART, "finding": json.dumps(finding), "outcome": "started"})
+    _behind(seen)
+
+    result = await _wait()
+
+    assert result.state == "passed" and seen["restarted"] == [9] and seen["rerun"] == []
+    restart = json.loads(seen["ledger"].rows[-1]["finding"])
+    assert restart["workflows"] == checks_again.workflow_key(["w2w2w2w"]) and restart["started"] == [WEB]
+
+    # It stops again at a limit still too low: no second restart for the same workflow commits.
+    seen.update(reads=0, restarted=[], rerun=[], emitted=[])
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(_answers(seen, [[AT_LIMIT]])))
+    again = await _wait()
+    assert again.state == "stopped" and again.cause == "check_limit_low"
+    assert seen["restarted"] == [] and seen["rerun"] == [] and _remedies(seen) == []
+
+    # A later change to the base's workflow files gets its own restart.
+    seen.update(reads=0, workflows=["w3w3w3w"])
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(_answers(seen, [[AT_LIMIT], [RUNNING], [PASS]])))
+    assert (await _wait()).state == "passed" and seen["restarted"] == [9]
+
+
+async def test_a_check_whose_limit_is_too_low_on_a_branch_that_has_the_bases_workflow_files_is_not_restarted(
+    monkeypatch,
+):
+    seen = _checks(monkeypatch, [[AT_LIMIT]], {7: 1})
+    seen["usual"] = {WEB: 480}
+    seen["ledger"].started(HEAD, WEB)
+    seen.update(workflows=["w1w1w1w"], holds={"w1w1w1w"}, head=HEAD)
+
+    result = await _wait()
+
+    assert result.state == "stopped" and result.cause == "check_limit_low"
+    assert seen["restarted"] == [] and seen["rerun"] == []
+
+
+def test_a_restart_names_the_workflow_commits_it_ran_with_and_the_task_manager_reads_them(monkeypatch):
+    """The Task Manager sends a waiting task back only for workflow commits its checks have not run with
+    (supervisor/loop.py _ran_with): the wait's restart at the head for them counts, and so does its own send-back."""
+    key = checks_again.workflow_key(["w2w2w2w", "a1a1a1a"])
+    assert key == checks_again.workflow_key(["a1a1a1a", "w2w2w2w", "w2w2w2w"]), "one value for one set of commits"
+    finding = json.dumps({"commit": HEAD, "rerun": [], "started": [WEB], "retries": 0, "workflows": key})
+    rows = [{"remedy": "restart_checks", "outcome": "started", "finding": finding, "situation": "checks_stopped"}]
+    monkeypatch.setattr(loop.ledger, "read", lambda **_: rows)
+
+    assert loop._ran_with("t-1", HEAD, key)
+    assert not loop._ran_with("t-1", "c1c1c1c", key), "at another head the checks ran with other files"
+    assert not loop._ran_with("t-1", HEAD, checks_again.workflow_key(["w3w3w3w"]))
+    rows[:] = [{"remedy": "review", "outcome": "started", "finding": key, "situation": "check_limit_raised"}]
+    assert loop._ran_with("t-1", "c1c1c1c", key), "sent back for them once, at any head"
+    # The Task Manager's and a person's restarts name no workflow commits.
+    assert checks_again.restarted_for(HEAD) == "" and checks_again.restarted_for(None) == ""
+
+
+async def test_with_restarts_off_a_task_sent_back_for_a_workflow_change_waits_again_and_is_not_sent_back_twice(
+    monkeypatch,
+):
+    """With its review standing at the head, no base comes in (test_resume.py), so the check runs again only through
+    the wait's restart. With the Restart a pull request's checks setting off, the wait restarts nothing: the check
+    stops at its old limit again, and the task ends on the same cause at the same head. The Task Manager sent it back
+    once for those workflow commits, so it does not send it back a second time (supervisor/loop.py _ran_with)."""
+    monkeypatch.setattr(activities.routing, "task_policy", lambda: {"remedies": {"restart_checks": 0}})
+    seen = _checks(monkeypatch, [[AT_LIMIT]], {7: 1})
+    seen["usual"] = {WEB: 480}
+    seen["ledger"].started(HEAD, WEB)
+    _behind(seen)
+    key = checks_again.workflow_key(["w2w2w2w"])
+    # The Task Manager's send-back for those commits (supervisor/rules.py check_limit_raised).
+    sent = {"remedy": "review", "situation": "check_limit_raised", "finding": key, "outcome": "started"}
+
+    result = await _wait()
+
+    assert result.state == "stopped" and result.cause == "check_limit_low"
+    assert seen["restarted"] == [] and seen["rerun"] == [] and _remedies(seen) == []
+    # The ledger's rows as supervisor/ledger.py reads them, with every column.
+    rows = [{"situation": "checks_stopped", "outcome": "started", **row} for row in seen["ledger"].rows]
+    monkeypatch.setattr(loop.ledger, "read", lambda **_: rows)
+    assert not loop._ran_with("t-1", HEAD, key), "the wait made no restart with those commits"
+    monkeypatch.setattr(loop.ledger, "read", lambda **_: [*rows, sent])
+    assert loop._ran_with("t-1", HEAD, key), "not sent back a second time for the same workflow commits"

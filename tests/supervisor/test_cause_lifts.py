@@ -41,9 +41,18 @@ def test_every_cause_says_what_lifts_it_by_what_it_comes_to():
             assert cause.lift == failures.WAIT, f"{name}: Muxxy waits for {cause.system}"
         elif cause.decision == "ask":
             assert cause.lift == failures.PERMISSION_LIFTS[cause.permission], name
+        elif _planners(name):
+            assert cause.lift == failures.WAIT, f"{name}: the planner holds the task, and Muxxy asks nobody about it"
         else:
             assert cause.lift != failures.WAIT, f"{name}: the task's own stop names no system to wait for"
         assert cause.lift in (failures.RUN, failures.WAIT, failures.PERSON) or cause.lift in moves.MOVES, name
+
+
+def _planners(name: str) -> bool:
+    """Whether the Task Manager hands a task stopped by this cause to the planner (rules.RULES), as a check whose time
+    limit is too low is: the planner lists the repo's limit once, and the task waits for it (planner/check_limits.py)."""
+    rule = rules.RULES.get(name)
+    return rule is not None and rule.owners == ("planner",)
 
 
 def test_a_cause_and_its_reasons_words_say_the_same_lift():
@@ -81,7 +90,11 @@ def test_muxxy_never_runs_a_task_again_while_its_cause_holds():
         # The situation in which a person would be asked: the system's failure once Muxxy has stopped retrying it.
         situation = "failed_long_ago" if facts.failure == failures.TRANSIENT else "failed"
         taken = moves.taken_at_yolo(situation, facts)
-        if cause.lift == failures.RUN:
+        if _planners(name):
+            # Only a review loop records it, and the Task Manager hands that task to the planner, with no move.
+            parked = Facts("review_unresolved", pull="open", goal="active", autonomy="yolo", check_cause=name)
+            assert decide(parked).owner == "planner" and not decide(parked).action, name
+        elif cause.lift == failures.RUN:
             assert taken == "retry", name
         elif cause.lift in moves.TAKEN_AT_YOLO:
             assert taken == cause.lift, f"{name}: Muxxy takes the move that lifts it"

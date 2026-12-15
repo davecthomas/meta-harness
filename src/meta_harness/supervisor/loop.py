@@ -16,7 +16,9 @@ Temporal, its pull request on the code host, its goal), asks rules.decide who ha
                           step resolves a conflict in a fix run first
     review                one whose checks failed after its review goes back through its review loop, and so
                           does a ready task one of whose checks stopped, whoever merges it: its loop's wait
-                          starts the check again, and the review that passed stands at the same commit
+                          starts the check again, and the review that passed stands at the same commit. So does
+                          a task that waits for its repo's time limit, once the default branch changed a
+                          workflow file its pull request does not stand on, once for those commits
     wait                  one whose checks have not reported is looked at again next pass, and so is one that
                           waits on an outside system that is down (meta_harness/outside.py): GitHub Actions, the
                           code host, a model provider, the tracker, Temporal. Nothing is retried into an outage
@@ -46,7 +48,7 @@ from typing import Any, Protocol
 
 from meta_harness import spend
 from meta_harness import acting, db, errors, fallback, outside, owners, said, shown, user_keys
-from meta_harness.planner import cost_facts, store as goal_store
+from meta_harness.planner import check_limits, cost_facts, store as goal_store
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing, stops, too_large
@@ -215,11 +217,23 @@ class Supervisor:
         self._mergeable: dict[str, _Mergeable] = {}
         # Each repo's default branch head, for the tasks that wait for a change to merge (_base_moved).
         self._bases: dict[str, tuple[float, str]] = {}
+        # For each task that waits for its repo's time limit: the default branch head and the pull request head its
+        # last answer of checks_again.workflows_behind was for, that answer, and the default branch's workflow commits
+        # it was read against (_limit_facts). Asked again only once either head moves.
+        self._behind: dict[str, tuple[str, str, bool, str]] = {}
+        # Each default branch's workflow commits, read once in a pass for every task that waits on it.
+        self._workflow_reads: dict[tuple[str, str], list[str]] = {}
+        # The open issue that raises each repo's time limit for a check, by (repo, check key), read once in a pass.
+        self._raising: dict[tuple[str, tuple[str, int]], str] = {}
+        # The issue each waiting task waited for at its last look: once it is no longer open, the default branch is
+        # read fresh, so the task goes back to its checks as soon as the change is on it.
+        self._raised: dict[str, str] = {}
 
     async def pass_once(self, now: datetime | None = None) -> PassResult:
         """Look at every open task once. Raises only when the tasks cannot be listed at all."""
         now = now or datetime.now(UTC)
         result = PassResult()
+        self._workflow_reads, self._raising = {}, {}
         self._health = await self._read_health()
         found = await asyncio.to_thread(cost_facts.every_task, self.tasks, None, list(OPEN_STATUSES))
         before = await asyncio.to_thread(_standings)
@@ -448,6 +462,8 @@ class Supervisor:
             waits_on = "github_actions"
         # What stopped it, as its card says it: a stop said.py has no sentence for is said in the card's words.
         diagnosed = (explain.diagnose(task) or {}) if stopped else {}
+        # A check whose time limit is too low: the task waits for its repo's limit (rules._limit_low).
+        limit = check_limits.of_task(task) if pull_state == "open" else None
         return (
             Facts(
                 status=status,
@@ -513,6 +529,7 @@ class Supervisor:
                 number=int(getattr(pull, "number", 0) or 0),
                 **missing,
                 **(_check_facts(task) or self._stopped_facts(task, how)),
+                **(await self._limit_facts(task, pull, limit) if limit is not None else {}),
             ),
             pull,
         )
@@ -668,7 +685,7 @@ class Supervisor:
         how = pulls.mergeable(raw, state)
         stopped = [run for run in checks.unpassed if run.name in checks.stopped]
         self._mergeable[task["id"]] = _Mergeable(
-            time.monotonic(), how, tuple(checks.missing), _named_facts(said.stopped_facts(stopped))
+            time.monotonic(), how, tuple(checks.missing), _named_facts(said.stopped_facts(stopped)), base
         )
         return how
 
@@ -691,11 +708,11 @@ class Supervisor:
         head = await self._base_head(repo)
         return bool(head) and head != started
 
-    async def _base_head(self, repo: str) -> str:
-        """The newest commit of the repo's default branch, read at most once every BASE_SECONDS for all its tasks.
-        Empty when the code host does not answer: the next pass asks again."""
+    async def _base_head(self, repo: str, fresh: bool = False) -> str:
+        """The newest commit of the repo's default branch, read at most once every BASE_SECONDS for all its tasks, or
+        now when fresh. Empty when the code host does not answer: the next pass asks again."""
         cached = self._bases.get(repo)
-        if cached and time.monotonic() - cached[0] < BASE_SECONDS:
+        if cached and not fresh and time.monotonic() - cached[0] < BASE_SECONDS:
             return cached[1]
         try:
             head = await self.host.base_head(repo)
@@ -703,6 +720,45 @@ class Supervisor:
             return ""
         self._bases[repo] = (time.monotonic(), head)
         return head
+
+    async def _limit_facts(self, task: dict, pull: Any, check: check_limits.Check) -> dict[str, Any]:
+        """For a task whose check stopped at a time limit that is too low (check_limits.of_task): the open issue that
+        raises that limit, by its name (rules.Facts limit_issue), and the default branch's workflow commits its pull
+        request does not stand on, when its checks have not run with them yet (workflows_behind, _ran_with).
+
+        The code host is asked (checks_again.workflows_behind) only once the default branch's newest commit or the
+        pull request's head moved since the answer held for the task, and the branch's workflow commits are read once
+        in a pass for all its tasks: a pass with nothing new on the default branch asks nothing. An answer the code
+        host could not give is asked again next pass, and the task waits meanwhile."""
+        repo = str(task.get("repo") or getattr(pull, "repo", "") or "")
+        key = (repo.lower(), check.key)
+        if key not in self._raising:
+            found = await asyncio.to_thread(check_limits.raising, {repo: [check]})
+            self._raising[key] = found.get(repo, {}).get(check.key, "")
+        ref = self._raising[key]
+        # Named as a blocked task names the issue it waits on (dependency).
+        named = {"limit_issue": ref.removeprefix("github:")} if ref else {}
+        was = self._raised.get(task["id"], "")
+        self._raised[task["id"]] = ref
+        head = str(getattr(pull, "head_sha", "") or "")
+        read = self._mergeable.get(task["id"])
+        base_head = await self._base_head(repo, fresh=bool(was) and not ref)
+        if not head or not base_head or read is None or not read.base:
+            return named
+        held = self._behind.get(task["id"])
+        if held is not None and held[:2] == (base_head, head):
+            behind, commits = held[2], held[3]
+        else:
+            answer, err = await checks_again.workflows_behind(repo, read.base, head, self._workflow_reads, self.host)
+            if answer is None:
+                log.info("task %s: whether %s has a workflow change its branch lacks could not be read: %s",
+                         task["id"], read.base, err)  # fmt: skip
+                return named
+            behind, commits = answer, checks_again.workflow_key(self._workflow_reads.get((repo, read.base)) or [])
+            self._behind[task["id"]] = (base_head, head, behind, commits)
+        if not behind or not commits or await asyncio.to_thread(_ran_with, task["id"], head, commits):
+            return named
+        return {**named, "workflows_behind": commits}
 
     def forget_reads(self, task_id: str) -> None:
         """Drop what was read of the task's pull request, so the next pass reads it fresh after a remedy."""
@@ -773,7 +829,7 @@ class Supervisor:
                 "did": outcome.did,
                 "next": outcome.next,
                 "error": None,
-                **({"finding": outcome.finding} if outcome.finding else {}),
+                **({"finding": outcome.finding or decision.finding} if (outcome.finding or decision.finding) else {}),
             }
         )
         # What the supervisor did for one task: that task's own state, which is no System health problem.
@@ -842,13 +898,14 @@ def _named_facts(recorded: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
 @dataclass(frozen=True)
 class _Mergeable:
     """What the Task Manager read of a task's pull request for a merge (_how_mergeable): when, how it stands
-    (pulls.MERGEABLE), the required checks its head has no run of, and the data of the checks that stopped there,
-    for a sentence (_named_facts)."""
+    (pulls.MERGEABLE), the required checks its head has no run of, the data of the checks that stopped there, for a
+    sentence (_named_facts), and the branch it merges into."""
 
     at: float
     how: str
     missing: tuple[str, ...]
     stopped: tuple[tuple[str, Any], ...]
+    base: str = ""
 
 
 def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.Standing]) -> tuple[str, str]:
@@ -990,6 +1047,18 @@ def _checks_never_ran(task: dict, head: str) -> bool:
         if row["remedy"] == "merge" and row["situation"] == "merge_due" and head[:12] in (row["because"] or ""):
             asked += 1
     return asked >= MERGE_ASKS_PER_HEAD
+
+
+def _ran_with(task_id: str, head: str, commits: str) -> bool:
+    """Whether the task's checks already ran with the default branch's workflow files of these commits
+    (checks_again.workflow_key): the Task Manager sent it back for them (rules check_limit_raised), or the wait for its
+    checks restarted them at this head with them (checks_again.restarted_for). Then a send-back runs nothing new."""
+    for row in ledger.read(task_id=task_id, limit=50):
+        if row["situation"] == "check_limit_raised" and row.get("finding") == commits and row["outcome"] != "failed":
+            return True
+        if checks_again.restarted_at(row, head) and checks_again.restarted_for(row.get("finding")) == commits:
+            return True
+    return False
 
 
 def _restarted_at(task: dict, head: str) -> bool:

@@ -86,7 +86,9 @@ def test_every_cause_it_records_is_one_the_task_manager_knows():
     for cause in failures.CHECK_CAUSES:
         assert cause in failures.CAUSES, cause
     assert failures.CAUSES[failures.CHECKS_STOPPED_OUTSIDE].system == "github_actions"
-    assert set(failures.CHECK_ASKS) == set(failures.CHECK_CAUSES) - {failures.CHECKS_STOPPED_OUTSIDE}
+    # A stop during an outage waits for GitHub Actions, and a limit that is too low waits for the repo's limit.
+    waited = {failures.CHECKS_STOPPED_OUTSIDE, failures.CHECK_LIMIT_LOW}
+    assert set(failures.CHECK_ASKS) == set(failures.CHECK_CAUSES) - waited
 
 
 def test_a_limit_and_a_usual_time_are_said_in_minutes():
@@ -198,10 +200,9 @@ def test_each_cause_says_what_stopped_and_the_step_that_lets_it_go_on():
 
     low = dataclasses.replace(_parked(failures.CHECK_LIMIT_LOW), check_facts=LOW_NAMED)
     assert words(low) == (
-        "Console web app stopped twice at its 10-minute time limit, and it usually takes 8 minutes, so the limit is too "
-        "low."
+        "Console web app stopped at its 10-minute time limit, and it usually takes 8 minutes, so the limit is too low."
     )
-    assert decide(low).ask == "Raise the check's time limit in the repo's workflow file, then retry the task."
+    assert (decide(low).owner, decide(low).ask) == ("planner", ""), "the repo's limit is asked about once, for the repo"
     unknown = dataclasses.replace(_parked(failures.CHECK_LIMIT_UNKNOWN), check_facts=(*NAMED, ("step", "Run tests")))
     assert words(unknown) == (
         'Console web app stopped twice at its 10-minute time limit, in the step "Run tests", and Muxxy has no usual '

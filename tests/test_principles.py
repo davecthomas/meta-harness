@@ -58,6 +58,10 @@ FLIPS: dict[str, tuple] = {
     "head": ("", "0123456789abcdef"),
     # A review loop that ended on a pull request's check that stopped, where no failure was the work's.
     "check_cause": ("", *failures.CHECK_CAUSES),
+    # For one whose check's time limit is too low: the open issue that raises the repo's limit, and the default
+    # branch's workflow commits its pull request does not stand on.
+    "limit_issue": ("", "o/r#9"),
+    "workflows_behind": ("", "0123abc"),
     **{
         name: FLAGS
         for name in (
