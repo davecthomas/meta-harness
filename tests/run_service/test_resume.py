@@ -52,6 +52,8 @@ async def _resume(
     record: str = "",
     extra=(),
     resume_by: str = "",
+    floor: str = "",
+    ceiling: str = "",
 ):
     statuses: list[TaskStatusRequest] = []
 
@@ -65,8 +67,8 @@ async def _resume(
             description="The bug is in app.py.",
             checks=["pytest -q"],
             pin="",
-            floor="",
-            ceiling="",
+            floor=floor,
+            ceiling=ceiling,
             spend_limit_usd="10.00",
             closes="owner/repo#1",
             goal_id=goal_id,

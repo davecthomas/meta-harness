@@ -488,6 +488,13 @@ def needs_person(text: str | None) -> bool:
     return (text or "").strip().lower().startswith(NEEDS_PERSON_REASON.lower())
 
 
+# What a fix round was asked to fix: failed checks, or a review's findings. The record of a round that changed nothing
+# names it with these, beside "security" (a security review's) and "conflict" (with the base), and said.py ASKED_FOR
+# words each. A fix run is told the earlier rounds of both kinds, in one list (earlier_rounds.py).
+ASKED_CHECKS = "checks"
+ASKED_FINDINGS = "findings"
+
+
 @dataclass
 class LoopPromptRequest:
     """What a review or fix run's prompt is built from. kind: review, fix, or already_done (a check of the base

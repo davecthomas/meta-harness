@@ -22,6 +22,8 @@
  "draft-goal-label": ["label"],
  "draft-goal-labels": ["labels"],
  "draft-goal": [],
+ "earlier-rounds-changed-nothing": [],
+ "earlier-rounds-checks": [],
  "earlier-rounds-fixed": [],
  "earlier-rounds-left-out": [],
  "earlier-rounds-round": ["round"],

@@ -183,6 +183,8 @@ class Script:
     posted: list[PostReviewRequest] = field(default_factory=list)
     publishes: int = 0
     policy_asked_for: list[str] = field(default_factory=list)
+    # The loop's fix author each policy read named, when it was not the pair that wrote the pull request.
+    policy_fixers: list[str] = field(default_factory=list)
     merge_requests: list[MergeRequest] = field(default_factory=list)
     merge_checked: list[MergeChecksRequest] = field(default_factory=list)
     publish_requests: list[PublishRequest] = field(default_factory=list)
@@ -360,9 +362,13 @@ class Script:
             return ChecksResult(state=state, failed=failed)
 
         @activity.defn(name="review_policy")
-        async def review_policy(author_model: str) -> ReviewPolicy:
+        async def review_policy(author_model: str, fixer_model: str = "") -> ReviewPolicy:
             self.policy_asked_for.append(author_model)
+            if fixer_model:
+                self.policy_fixers.append(fixer_model)
             reviewers = [r for r in self.reviewers if f"{r.engine}:{r.model}" != author_model]
+            # The loop's own fix author reviews only when no other model can, as the activity says.
+            reviewers = [r for r in reviewers if f"{r.engine}:{r.model}" != fixer_model] or reviewers
             return ReviewPolicy(
                 reviewers=reviewers,
                 max_rounds=self.max_rounds,

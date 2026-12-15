@@ -2571,18 +2571,21 @@ def _committers(task_id: str) -> set[str]:
 
 
 @activity.defn
-async def review_policy(author_model: str) -> ReviewPolicy:
+async def review_policy(author_model: str, fixer_model: str = "") -> ReviewPolicy:
     """The task policy's reviewer pairs, resolved against the active harness profiles, without any pair
     whose model wrote the pull request, so a different model always reviews. When the goal's owner pays with
-    their own keys, a pair whose provider they have no key for is left out too: its run could not start."""
+    their own keys, a pair whose provider they have no key for is left out too: its run could not start.
+    fixer_model: the model that makes the review loop's fix runs, when it is not the one that wrote the pull
+    request (a stronger model's, after fix_again). Its fixes land during the loop, after the reviewers are read."""
     policy = routing.task_policy()["review"]
     # The workflow's id is its task's, as goal_parallel_budget reads it.
     task_id = activity.info().workflow_id or ""
     providers = (await _who_pays(task_id) or {}).get("providers")
-    # Every model that committed to the task's branch wrote part of what is reviewed: after a fix run on the
-    # complex tier (fix_again), that is more than the first author.
+    # Every model that committed to the task's branch wrote part of what is reviewed, and so does the loop's own fix
+    # author: after fix_again, that is more than the first author.
     author = author_model.partition(":")[2]
-    authors = {author, *await asyncio.to_thread(_committers, task_id)}
+    fixer = fixer_model.partition(":")[2]
+    authors = {author, *([fixer] if fixer else []), *await asyncio.to_thread(_committers, task_id)}
     reviewers, unresolved, by_others = [], [], []
     for pair in policy["reviewers"]:
         try:
@@ -2701,7 +2704,8 @@ def _closing() -> str:
 @activity.defn
 async def loop_prompt(request: LoopPromptRequest) -> str:
     """A review, fix or already-done check's prompt (config/prompts, loop_template). A fix run is told what
-    the pull request's earlier rounds asked for and what their fix runs changed (earlier_rounds.py), and the repo's
+    the pull request's earlier rounds asked for, a review's findings or failed checks, and what their fix runs said,
+    the first fix run after a send-back too (earlier_rounds.py), and the repo's
     own checks, to which it leaves the rest (own_checks.py). It closes with the
     charter (charter.py), so the reviewer and the fix are held to the same bar, then the writing rules. A review's shows the pull
     request's description as it stands, since the reviewer judges what it explains (why a file outside the
@@ -2736,7 +2740,7 @@ async def loop_prompt(request: LoopPromptRequest) -> str:
             "round_no": str(request.round_no),
             "requested": _requested(request, on_base),
             "paths": issue_text.paths_rule(request.description, request.kind),
-            "earlier": await asyncio.to_thread(earlier_rounds.read, events.client(), request.task_id, request.round_no),
+            "earlier": await asyncio.to_thread(earlier_rounds.read, events.client(), request.task_id),
             **own_checks.values(own_checks.FIX, request.repo, own, request.checks),
         }
     return prompts.render(name, **values).text
