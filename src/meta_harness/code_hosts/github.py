@@ -1789,7 +1789,8 @@ class GitHub:
         found = await self.check_details(repo, "HEAD") if found is None else found
         names = {check["name"] for check in found if not _is_template(check["name"])}
         skipped = {check["name"] for check in found if _is_template(check["name"])}
-        names |= {check["name"] for check in await self.ran_before_merging(repo, skipped)}
+        if skipped:
+            names |= {check["name"] for check in await self.ran_before_merging(repo, skipped)}
         return sorted(names, key=str.lower)
 
     async def required_checks(self, repo: str, branch: str) -> list[str]:
