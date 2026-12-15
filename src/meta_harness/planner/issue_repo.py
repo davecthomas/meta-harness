@@ -20,6 +20,12 @@ of that hold a plan finds, and what a person's change to the goal's repos does f
   a change of repos does not place it (`ruled_out`).
 - The sweep runs an issue in the repo Muxxy gave it, and a planning run plans it there (`given`).
 
+- A plan can leave an issue for a person (`person_steps.HOLD`) under one set of repos, and that step can depend on
+  them. When a person changes the goal's repos, `lift_person_holds` lifts the hold of each such open issue with no
+  task that is not dropped or split and is in a repo the goal still has. The next plan or intake decides on the
+  issue again, and holds it again if it still finds a person's step (planning.py). An issue in a removed repo
+  that the person chose to keep stays held. `lift_person_hold` lifts one issue, for a card's button.
+
 Muxxy never guesses where work runs: `place` moves an issue only when one repo is left.
 """
 
@@ -28,7 +34,7 @@ from typing import Any
 import psycopg
 
 from meta_harness import goal_repos
-from meta_harness.planner import plans, splits, store
+from meta_harness.planner import person_steps, plans, splits, store
 
 # What the recorded reason of an issue a plan found in another repo starts with (actions._HELD reads it).
 FOUND = "a plan found its code is not in the goal's repos"
@@ -122,7 +128,39 @@ def place(conn: psycopg.Connection, goal: dict[str, Any]) -> list[tuple[str, str
     return placed
 
 
-def note(placed: list[tuple[str, str]]) -> str:
-    """The change a plan is asked to take in once issues were placed (goal_changes.add): where each one's work is
-    done now. The planning run reads it, and the plan's page shows it as what was asked for."""
-    return f"The goal's repos changed: plan {plans.listed([f'{splits.short(ref)} in {repo}' for ref, repo in placed])}."
+def lift_person_hold(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
+    """Lift the hold of one issue the goal holds for a person, so the next plan or intake decides on it again.
+    Clears the hold's kind, reason and place. Returns False, changing nothing, unless the goal holds the issue
+    open, with no task, not dropped and not split, held for a person."""
+    with conn.transaction():
+        done = conn.execute(
+            "UPDATE planner.issue_link SET held_kind = NULL, held_reason = NULL, held_fix_at = NULL "
+            "WHERE ref = %s AND goal_id = %s AND state = 'open' AND task_id IS NULL AND NOT dropped "
+            "AND held_kind = %s AND split_into IS NULL",
+            (ref, goal_id, person_steps.HOLD),
+        )
+        return done.rowcount > 0
+
+
+def lift_person_holds(conn: psycopg.Connection, goal: dict[str, Any]) -> list[str]:
+    """Lift the hold of each issue the goal holds for a person whose repo the goal still has: a step a plan
+    found under the old repos may not stand under the new ones. One in a removed repo, which the person chose
+    to keep, stays held. Returns the refs lifted."""
+    repos = {name.lower() for name in goal.get("repos") or []}
+    return [
+        link["ref"]
+        for link in store.links(conn, goal["id"])
+        if link.get("held_kind") == person_steps.HOLD
+        and (link["repo"] or "").lower() in repos
+        and lift_person_hold(conn, goal["id"], link["ref"])
+    ]
+
+
+def note(placed: list[tuple[str, str]], lifted: list[str] | None = None) -> str:
+    """The change a plan is asked to take in once issues were placed or had a hold lifted (goal_changes.add):
+    where each placed one's work is done now, and which ones are free to plan again. The planning run reads it,
+    and the plan's page shows it as what was asked for."""
+    parts = [f"plan {plans.listed([f'{splits.short(ref)} in {repo}' for ref, repo in placed])}"] if placed else []
+    if lifted:
+        parts.append(f"plan again {plans.listed([splits.short(ref) for ref in lifted])}, which waited for a person")
+    return f"The goal's repos changed: {'; '.join(parts)}."

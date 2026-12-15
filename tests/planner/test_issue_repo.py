@@ -10,7 +10,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness.planner import actions, issue_repo, plans, store
+from meta_harness.planner import actions, goal_edits, issue_repo, plans, store
 from meta_harness.planner.service import create_app
 from meta_harness.trackers import Trackers
 from meta_harness.trackers import registry as tracker_registry
@@ -323,3 +323,98 @@ def test_a_jira_issue_whose_code_is_in_another_repo_waits_for_its_repo_and_a_cha
     [task] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["task_type"] != "plan"]
     assert (task["external_ref"], task["repo"]) == (ref, OTHER)
     assert mine() == []
+
+
+def _person_held(conn, goal: dict, repo: str = A) -> str:
+    ref = _issue(conn, goal, repo)
+    assert store.plan_for_person(conn, goal["id"], ref, repo, "Needs a person: grant access", "config:github")
+    return ref
+
+
+@pytest.mark.db
+def test_a_change_of_repos_lifts_a_persons_hold_and_clears_what_it_set(conn, real_plans):
+    goal = _goal(conn, [A])
+    ref = _person_held(conn, goal)
+
+    changed, _ = store.update(conn, goal["id"], repos=[A, B])
+
+    assert store.link(conn, ref)["held_kind"] == "person"
+    assert issue_repo.lift_person_holds(conn, changed) == [ref]
+    lifted = store.link(conn, ref)
+    assert (lifted["held_kind"], lifted["held_reason"], lifted["held_fix_at"]) == (None, None, None)
+    assert issue_repo.lift_person_holds(conn, changed) == [], "lifted once"
+    assert issue_repo.note([], [ref]).startswith("The goal's repos changed: plan again ")
+
+
+@pytest.mark.db
+def test_a_plan_that_still_leaves_the_issue_for_a_person_holds_it_again(conn, real_plans):
+    goal = _goal(conn, [A])
+    ref = _person_held(conn, goal)
+    issue_repo.lift_person_holds(conn, goal)
+
+    assert store.plan_for_person(conn, goal["id"], ref, A, "Needs a person: grant access", None), "newly held"
+    assert store.link(conn, ref)["held_kind"] == "person"
+
+
+@pytest.mark.db
+def test_a_persons_hold_in_a_removed_repo_stays_held_and_the_save_lists_the_issue(conn, real_plans):
+    goal = _goal(conn, [A])
+    ref = _person_held(conn, goal)
+    gone = {**goal, "repos": [B]}
+
+    what = goal_edits.what_happens(conn, goal, goal_edits.Change([B]))
+
+    assert [i["ref"] for i in what["not_started"]] == [ref]
+    assert issue_repo.lift_person_holds(conn, gone) == []
+    assert store.link(conn, ref)["held_kind"] == "person"
+
+
+@pytest.mark.db
+def test_a_persons_hold_with_a_task_or_dropped_is_left_alone(conn, real_plans):
+    goal = _goal(conn, [A])
+    tasked, dropped = _person_held(conn, goal), _person_held(conn, goal)
+    conn.execute("UPDATE planner.issue_link SET task_id = 't-1' WHERE ref = %s", (tasked,))
+    conn.execute("UPDATE planner.issue_link SET dropped = true WHERE ref = %s", (dropped,))
+
+    assert issue_repo.lift_person_holds(conn, goal) == []
+    assert not issue_repo.lift_person_hold(conn, goal["id"], tasked)
+    assert not issue_repo.lift_person_hold(conn, goal["id"], dropped)
+    assert {store.link(conn, r)["held_kind"] for r in (tasked, dropped)} == {"person"}
+
+
+@pytest.mark.db
+def test_a_change_of_repos_lifts_a_persons_hold_and_the_goal_plans_the_issue_again(jira_world):
+    """A plan left the issue for a person under one set of repos. Adding a repo lifts the hold, the next plan
+    is given the issue (`issues_found`), and a plan that leaves it for a person again holds it again."""
+    client, events, jira, tasks = jira_world
+    label = f"mh:{uuid.uuid4().hex[:8]}"
+    ref = jira.add_key(f"VL-{1_000_000 + uuid.uuid4().int % 10**12}", [label], title="Grant access")
+    made = client.post(
+        "/v1/goals",
+        json={"statement": "Alert", "repos": [REPO], "label": label, "tracker_settings": {"project": "VL"}},
+        headers=OPERATOR,
+    )
+    assert made.status_code == 201, made.text
+    goal = made.json()
+    step = "Needs a person: grant the app access to the DevFlow repository."
+
+    def held() -> str | None:
+        issues = client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]
+        return next(i for i in issues if i["ref"] == ref)["held_kind"]
+
+    _plan(client, events, tasks, goal, [("issue_planned", {"ref": ref, "decision": "leave_out", "reason": step})])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    assert held() == "person"
+
+    before = set(tasks.tasks)
+    changed = client.patch(f"/v1/goals/{goal['id']}", json={"repos": [REPO, OTHER]}, headers=OPERATOR)
+    assert changed.status_code == 200, changed.text
+
+    assert held() is None
+    [again] = [tasks.tasks[t] for t in set(tasks.tasks) - before]
+    assert again["task_type"] == "plan" and f"## {ref}" in again["description"]
+    assert "plan again" in again["description"]
+
+    _plan(client, events, tasks, goal, [("issue_planned", {"ref": ref, "decision": "leave_out", "reason": step})])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    assert held() == "person"

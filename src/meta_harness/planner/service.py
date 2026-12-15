@@ -642,7 +642,8 @@ def create_app(
         # its issues.
         tasked = {link["ref"] for link in links if link["task_id"]} if goal.get("plan_approved_at") else set()
         under_way = removed | tasked | {link["ref"] for link in links if link.get("split_into") is not None}
-        # Nor one an earlier plan left for a person: its step stands until a person does it or removes the issue.
+        # Nor one an earlier plan left for a person: its step stands until a person does it, removes the issue or
+        # changes the goal's repos (issue_repo.lift_person_holds).
         under_way |= {link["ref"] for link in links if link.get("held_kind") == person_steps.HOLD}
         # Nor one a plan found in none of the goal's repos: a plan over the same repos would find the same.
         under_way |= {link["ref"] for link in links if issue_repo.elsewhere(link, goal["repos"])}
@@ -3178,22 +3179,23 @@ def create_app(
 
     async def repos_changed(goal: dict, who: str) -> None:
         """A person changed the goal's repos. Each issue held for its repo that has one of the goal's repos left
-        to be in goes there (issue_repo.place), and the goal is planned again to take those issues in, the way
+        to be in goes there (issue_repo.place), and each issue held for a person in a repo the goal still has is
+        lifted (issue_repo.lift_person_holds). The goal is planned again to take those issues in, the way
         a described change plans it again (goal_changes_apply). A watching goal's next intake plans them
         (intake.refs). When the planning run does not start, the change stays saved and the issues wait for
         Plan again, which their need offers (actions.LIFTS, after_plan)."""
         if goal["status"] in goal_changes.CLOSED:
             return
 
-        def place() -> list[tuple[str, str]]:
+        def place() -> tuple[list[tuple[str, str]], list[str]]:
             with app.state.pool.connection() as conn:
-                return issue_repo.place(conn, goal)
+                return issue_repo.place(conn, goal), issue_repo.lift_person_holds(conn, goal)
 
-        placed = await asyncio.to_thread(place)
-        if not placed or intake.takes_in(goal):
+        placed, lifted = await asyncio.to_thread(place)
+        if not (placed or lifted) or intake.takes_in(goal):
             return
         try:
-            asked = await asyncio.to_thread(goal_changes.add, goal["id"], issue_repo.note(placed), who, events)
+            asked = await asyncio.to_thread(goal_changes.add, goal["id"], issue_repo.note(placed, lifted), who, events)
             refused = await apply_change(goal["id"], who, asked["text"])
         except Exception as err:  # noqa: BLE001 - the repos are saved and the issues placed
             refused = [str(err)]
@@ -3202,7 +3204,7 @@ def create_app(
                 "goal %s: its repos changed and %d of its issues have a repo now, but the planner could not plan "
                 "it again: %s. The change stays saved; Plan again on the goal's page takes the issues in",
                 goal["id"],
-                len(placed),
+                len(placed) + len(lifted),
                 " ".join(refused),
                 extra={"problem": "work"},
             )
