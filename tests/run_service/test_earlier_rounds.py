@@ -83,7 +83,7 @@ def test_a_start_over_is_told_what_ended_the_last_try():
 def test_the_checks_re_run_for_a_task_count_until_a_person_retries_it(monkeypatch):
     import json
 
-    from meta_harness.run_service import activities
+    from meta_harness.run_service import checks_again
 
     class Conn:
         def __init__(self, retries):
@@ -110,15 +110,18 @@ def test_the_checks_re_run_for_a_task_count_until_a_person_retries_it(monkeypatc
                 return Rows([(self.retries,)])
             return Rows(
                 [
-                    (json.dumps({"checks": ["tests"], "retries": 0}),),
-                    (json.dumps({"checks": ["lint"], "retries": 1}),),
-                    (None,),
-                    ("not json",),
+                    ("rerun_checks", json.dumps({"checks": ["tests"], "retries": 0})),
+                    ("rerun_checks", json.dumps({"checks": ["lint"], "retries": 1})),
+                    ("rerun_checks", None),
+                    ("rerun_checks", "not json"),
                 ]
             )
 
-    monkeypatch.setattr(activities.db, "session", lambda *_, **k: Conn(0))
-    assert activities._rerun_before("t-1") == ({"tests"}, 0)
-    monkeypatch.setattr(activities.db, "session", lambda *_, **k: Conn(1))
-    assert activities._rerun_before("t-1") == ({"lint"}, 1), "a person's retry starts a new count"
-    assert activities._rerun_before("") == (set(), 0)
+    def rerun(retries: int, task_id: str = "t-1") -> tuple[set[str], int]:
+        monkeypatch.setattr(checks_again.db, "session", lambda *_, **k: Conn(retries))
+        found = checks_again.earlier(task_id, "h1")
+        return found.rerun, found.retries
+
+    assert rerun(0) == ({"tests"}, 0)
+    assert rerun(1) == ({"lint"}, 1), "a person's retry starts a new count"
+    assert rerun(1, task_id="") == (set(), 0)

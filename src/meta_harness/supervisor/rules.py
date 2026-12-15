@@ -363,6 +363,11 @@ class Facts:
     actions_down: bool = False
     missing_long: bool = False
     checks_restarted: bool = False
+    # For a review_unresolved task whose review loop ended on a pull request check that stopped, where no failure was
+    # the work's (failures.check_stop): the cause, and the checks' data as the run recorded it (loop.CHECK_FACTS),
+    # which said.py words.
+    check_cause: str = ""
+    check_facts: tuple[tuple[str, Any], ...] = ()
 
 
 # How long after a failure on the system's side the supervisor retries the task: by how often it has already
@@ -1193,6 +1198,10 @@ def _parked(facts: Facts) -> Decision:
                 kind="retry_waiting_review",
                 facts={**_named(facts), **_at(facts)},
             )
+    if facts.status == "review_unresolved" and facts.check_cause in failures.CHECK_CAUSES:
+        # Its review loop ended on a check that stopped, and no review has findings: decided from that cause, before
+        # any rule that speaks of a review. An outage that is over sent it back above, when its goal runs.
+        return _check_stopped(facts)
     if facts.status == "review_unresolved" and facts.clean_review:
         # The review passed: what is left is the conflict, which a fresh set of fix rounds resolves first. A
         # goal that merges by itself has it merged once a review is clean again; any other gets it back ready.
@@ -1339,6 +1348,22 @@ def _parked(facts: Facts) -> Decision:
         kind="ready",
         facts=_named(facts),
     )
+
+
+def _check_stopped(facts: Facts) -> Decision:
+    """A review loop that ended on a pull request's check that stopped, where no failure was the work's
+    (failures.of_check): a person is asked at every level of autonomy, and no model is sent. The decision is the
+    cause's own: its situation and kind are the cause, and its ask is the cause's next step (said.py), whose first move
+    sends the task back through its review loop as a person's retry, which starts its checks again. A stop during a
+    GitHub Actions outage is asked about only when nothing sent the task back once Actions was back: as a check that
+    stopped, with the outage as why."""
+    from meta_harness import said
+
+    cause = facts.check_cause if facts.check_cause in failures.CHECK_ASKS else failures.CHECK_STOPPED
+    named = {**dict(facts.check_facts), **_named(facts)}
+    if facts.check_cause == failures.CHECKS_STOPPED_OUTSIDE:
+        named["reason"] = "GitHub Actions was down"
+    return Decision("operator", cause, said.happened(cause, named), ask=said.KINDS[cause].next, kind=cause, facts=named)
 
 
 def _start_over(situation: str, why: str, kind: str, facts: Facts) -> Decision:
@@ -1610,4 +1635,6 @@ RULES: dict[str, Rule] = {
     "checks_missing_waiting": Rule(("checks_missing_waiting",), _SUP),
     "checks_missing": Rule(("checks_missing",), _SUP, "flaky_check", "checks_restarted"),
     "checks_missing_restarted": Rule(("checks_missing_restarted",), _OP),
+    # A pull request's check that stopped, where no failure was the work's: a person is asked, and no model is sent.
+    **{cause: Rule((cause,), _OP) for cause in failures.CHECK_ASKS},
 }

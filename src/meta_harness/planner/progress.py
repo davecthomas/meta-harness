@@ -71,13 +71,16 @@ def pull_request_view(task: dict | None, events: list[dict]) -> dict[str, Any]:
         kind = event["event_type"]
         if kind == "pull_request_opened":
             state = state or "open"
-        elif kind == "pull_request_checks":
+        elif kind == "pull_request_checks" and payload.get("state") != "replaced":
+            # A newer commit held the checks of a "replaced" one: the event at that commit says how they ended.
             checks = {
                 "head_sha": payload.get("head_sha"),
                 "state": payload.get("state"),
                 "failed": list(payload.get("failed") or []),
                 # The failed checks the base fails too, recorded beside the change's (run_service/base_failures.py).
                 "inherited": list(payload.get("inherited") or []),
+                # The checks that stopped where no failure was the change's, which went to their owner (v2's stopped).
+                "stopped": [str(c.get("name") or "") for c in payload.get("stopped") or [] if isinstance(c, dict)],
             }
         elif kind == "pull_request_summary":
             if not payload.get("fix_round"):
@@ -92,7 +95,13 @@ def pull_request_view(task: dict | None, events: list[dict]) -> dict[str, Any]:
     if pr_url and state is None:
         state = "open"
     if state == "open" and checks is None:
-        checks = {"head_sha": (task or {}).get("head_sha"), "state": "pending", "failed": [], "inherited": []}
+        checks = {
+            "head_sha": (task or {}).get("head_sha"),
+            "state": "pending",
+            "failed": [],
+            "inherited": [],
+            "stopped": [],
+        }
     return {
         "pr_url": pr_url,
         "pr_state": state,

@@ -27,7 +27,7 @@ from meta_harness import errors
 from fastapi.exception_handlers import http_exception_handler
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from meta_harness import outside
+from meta_harness import check_endings, outside
 from meta_harness.planner import voice as voice_settings
 
 # How many words a reason may run to at each level of detail. High keeps every clause, cleaned.
@@ -468,6 +468,22 @@ KINDS: dict[str, Kind] = {
         "GitHub has not run {checks} on {pr}, even after Muxxy closed and reopened it.",
         "Press Restart checks to try again, or start the task over.",
     ),
+    # A review loop that ended on a pull request's check that stopped, where no failure was the work's, and a person
+    # is asked (supervisor/failures.py CHECK_ASKS). The run records the cause as its kind, and the Task Manager decides
+    # by it, so each has one sentence. The words come from the check's data (_Facts): {times} is "twice" when Muxxy
+    # started it again at that commit.
+    "check_stopped": Kind(
+        "{check} stopped {times} before it finished: {why}.",
+        "Retry the task to start the check again and go on to its review, or cancel it.",
+    ),
+    "check_limit_unknown": Kind(
+        "{check} stopped {times} at its {limit} time limit{in_step}, and Muxxy has no usual time to judge the limit by.",
+        "Retry the task to start the check again and go on to its review, or cancel it.",
+    ),
+    "check_limit_low": Kind(
+        "{check} stopped {times} at its {limit} time limit, and it usually takes {usual}, so the limit is too low.",
+        "Raise the check's time limit in the repo's workflow file, then retry the task.",
+    ),
     # --- What a task's run says as it moves (run_service/workflows.py) ---
     "run_started": Kind("The task's run started.", "Muxxy says when it needs anything.", "This is try {retries}."),
     "paused_with_goal": Kind("Its goal is paused.", "This task keeps its work and goes on when the goal resumes."),
@@ -602,6 +618,12 @@ KINDS: dict[str, Kind] = {
     "review_loop_stopped": Kind(
         "The review of {pr} stopped on an error.",
         "The Task Manager sends it back to review if the cause was outside the task.",
+    ),
+    # The review loop ended on a pull request's check that stopped while GitHub Actions was down (supervisor/
+    # failures.py of_check): no review ran, and no fix run started.
+    "checks_stopped_outside": Kind(
+        "{check} stopped while GitHub Actions was down.",
+        "The Task Manager sends it back to review once Actions is back.",
     ),
     "unreviewed": Kind("No model could review {pr}.", "Press Merge if the change is what you want."),
     "ready_for_merge": Kind("The review of {pr} passed, and its goal leaves merging to you.", "Press Merge."),
@@ -977,6 +999,62 @@ _FOUND = {
 }
 
 
+# Why a check stopped, in a person's words, for a stop whose host gave no words of its own (check_endings.py).
+STOP_WORDS = {
+    check_endings.TIME_LIMIT: "it reached its time limit",
+    check_endings.REPLACED: "a newer run took its place",
+    check_endings.CANCELED: "it was canceled",
+    check_endings.LOST_RUNNER: "the machine running it stopped answering",
+    check_endings.STALE: "GitHub gave up on it",
+    check_endings.NOT_STARTED: "it never started",
+    check_endings.NEEDS_ACTION: "it waits for a person to act on GitHub",
+}
+
+
+def stop_said(stop: str, reason: str = "") -> str:
+    """Why a check stopped, as a clause inside a sentence: the host's own words when it gave some, else STOP_WORDS.
+    "" for a stop Muxxy does not know that came with no words."""
+    words = " ".join(reason.split()).rstrip(".!?")
+    if not words:
+        return STOP_WORDS.get(stop, "")
+    first, _, rest = words.partition(" ")
+    # "The operation was canceled" reads "the operation was canceled" inside a sentence. A name keeps its capitals.
+    if len(first) == 1 or first[1:].islower():
+        first = first.lower()
+    return f"{first} {rest}" if rest else first
+
+
+def duration(seconds: int, before_noun: bool = False) -> str:
+    """A check's time limit or usual time in words: whole minutes from a minute up, else seconds. before_noun: the
+    form that goes before a noun, as in "its 10-minute time limit"."""
+    unit, count = ("minute", max(1, round(seconds / 60))) if seconds >= 60 else ("second", max(0, int(seconds)))
+    if before_noun:
+        return f"{count}-{unit}"
+    return f"{count} {unit}{'' if count == 1 else 's'}"
+
+
+def _seconds(facts: dict[str, Any], key: str) -> int:
+    """A number of seconds a record holds, as a sentence's facts carry it (a string); 0 when it holds none."""
+    try:
+        return int(float(facts.get(key) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+# The words a sentence about a pull request's check that stopped names, from the data the run recorded
+# (run_service/workflows.py _stop_facts): how it stopped and the host's words, its limit and usual time in seconds,
+# the step that was running, and whether Muxxy had started it again at that commit.
+CHECK_WORDS: dict[str, Callable[[dict[str, Any]], str]] = {
+    "why": lambda f: stop_said(str(f.get("check_stop") or ""), str(f.get("reason") or "")) or "GitHub did not say why",
+    "limit": lambda f: duration(_seconds(f, "limit_seconds"), before_noun=True) if _seconds(f, "limit_seconds") else "",
+    "usual": lambda f: (
+        duration(_seconds(f, "usual_seconds")) if _seconds(f, "usual_seconds") else "more than half that long"
+    ),
+    "times": lambda f: "twice" if f.get("started") else "",
+    "in_step": lambda f: f', in the step "{f["step"]}"' if f.get("step") else "",
+}
+
+
 class _Facts(dict):
     """A record's facts as a sentence names them, with plain words for any the record lacks."""
 
@@ -995,6 +1073,8 @@ class _Facts(dict):
             return _FOUND.get(str(self.get("found") or "passed"), "passed")
         if key == "on_words":
             return _ON.get(str(self.get("on") or ""), "its checks")
+        if key in CHECK_WORDS:
+            return CHECK_WORDS[key](self)
         defaults = {
             "checks": "its checks",
             "files": "a workflow file",
@@ -1019,6 +1099,7 @@ class _Facts(dict):
             "system_name": "an outside system",
             "at": "the end of its wait",
             "sweep": "its next check for new issues",
+            "check": "a check",
         }
         return defaults.get(key, "")
 

@@ -126,7 +126,7 @@ from meta_harness.planner.tracker import Issue, Tracker, outside_author, task_te
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.run_service import base_failures
-from meta_harness.run_service.events import checks_id
+from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError, TaskClient
@@ -1229,32 +1229,36 @@ async def _watch_canceled_pull_requests(
 
 async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_hosts.CodeHost, events: Events) -> None:
     """Record the head commit's checks once they settle: pending checks are recorded when they end. A failure the
-    base has too is recorded beside the change's, as the run's own wait records it (run_service/base_failures.py)."""
+    base has too is recorded beside the change's, as the run's own wait records it (run_service/base_failures.py). A
+    check that stopped did not fail: it is recorded apart, and only a failure is the change's (failures.of_check)."""
     if not pull.head_sha:
         return
-    checks = code_hosts.checks_state(await host.check_runs(pull.repo, pull.head_sha))
+    runs = await host.check_runs(pull.repo, pull.head_sha)
+    checks = code_hosts.checks_state(runs)
     if checks.state not in ("passed", "failed"):
         return
-    failed, inherited = checks.failed, []
+    failed = sorted({r.name for r in runs if r.ended == code_hosts.FAILED})
+    stops = [r for r in runs if r.ended not in (code_hosts.PASSED, code_hosts.FAILED)]
+    inherited: list[str] = []
     if failed:
         # A pull request whose base the code host did not name leaves every failure the change's.
         whose = await base_failures.of_head(pull.repo, pull.base, pull.head_sha, failed, host=host)
         failed, inherited = whose.caused, whose.inherited
-    state = "failed" if failed else "passed"
+    state = "failed" if failed else "stopped" if stops else "passed"
+    stopped = [
+        {"name": r.name, "stop": r.stop, "reason": r.reason, "limit_seconds": r.limit_seconds}
+        for r in (stops if state == "stopped" else [])
+    ]
     events.emit(
         "pull_request_checks",
-        {
-            "head_sha": pull.head_sha,
-            "state": state,
-            "failed": failed,
-            **({"inherited": inherited} if inherited else {}),
-        },
+        checks_payload(pull.head_sha, state, failed, inherited, stopped=stopped),
         task_id=task["id"],
         actor="planner",
         tags={"goal_id": goal["id"]},
+        schema_version=CHECKS_VERSION,
         # The workflow's event id for the same outcome, so the event service keeps one, whoever saw it first. A
         # re-run at the same head that ends another way is a new outcome, and its event is kept.
-        event_id=checks_id(task["id"], pull.head_sha, state, failed),
+        event_id=checks_id(task["id"], pull.head_sha, state, failed + [c["name"] for c in stopped]),
     )
 
 

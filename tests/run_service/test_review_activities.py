@@ -4,6 +4,7 @@ The workflow tests stand these in; here each one runs for real, against a
 local bare repo for git and a fake code host for GitHub's API.
 """
 
+import contextlib
 import dataclasses
 import json
 import subprocess
@@ -12,10 +13,20 @@ from pathlib import Path
 import pytest
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness import outbound
-from meta_harness.run_service import activities, routing
+from meta_harness import errors, outbound, prompts
+from meta_harness.run_service import activities, checks_again, routing
 from meta_harness import code_hosts
-from meta_harness.code_hosts import FAILED, PASSED, CheckRun, CodeHostError
+from meta_harness.code_hosts import (
+    CANCELED,
+    FAILED,
+    LOST_RUNNER,
+    PASSED,
+    REPLACED,
+    STOPPED,
+    TIME_LIMIT,
+    CheckRun,
+    CodeHostError,
+)
 from meta_harness.run_service.shared import ChecksRequest, FailedCheck, LoopPromptRequest, PostReviewRequest
 
 
@@ -559,9 +570,50 @@ async def test_a_local_repos_changed_lines_between_two_commits(tmp_path):
     assert changed == {"app.py": [(7, 7)]}
 
 
+class _Ledger:
+    """The task's person_retries and the supervisor ledger's rows, as the wait reads and writes them in the database:
+    what the wait counts its re-runs and starts by (checks_again.earlier)."""
+
+    def __init__(self) -> None:
+        self.retries = 0
+        self.rows: list[dict] = []
+        self._query: tuple[str, tuple] = ("", ())
+
+    def write(self, record: dict) -> None:
+        self.rows.append(record)
+
+    @contextlib.contextmanager
+    def session(self, **_kwargs):
+        yield self
+
+    def execute(self, sql: str, params: tuple) -> "_Ledger":
+        self._query = (sql, params)
+        return self
+
+    def fetchone(self) -> tuple:
+        return (self.retries,)
+
+    def fetchall(self) -> list[tuple]:
+        _, params = self._query
+        return [(row["remedy"], row["finding"]) for row in self.rows if row["remedy"] in params[1:] and row["finding"]]
+
+    def rerun(self, *names: str, retries: int = 0) -> None:
+        """A failed check's re-run, recorded before."""
+        self.rows.append({"remedy": "rerun_checks", "finding": json.dumps({"checks": list(names), "retries": retries})})
+
+    def started(self, commit: str, *names: str, retries: int = 0) -> None:
+        """A stopped check's start at a commit, recorded before."""
+        finding = {"checks": list(names), "commit": commit, "retries": retries}
+        self.rows.append({"remedy": checks_again.START, "finding": json.dumps(finding)})
+
+
 def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]):
-    """wait_checks against a code host that answers each read with the next list, and records re-runs."""
-    seen = {"reads": 0, "rerun": [], "emitted": []}
+    """wait_checks against a code host that answers each read with the next list, and records re-runs. Its ledger
+    (seen["ledger"]) holds the task's earlier re-runs and starts."""
+    from meta_harness.supervisor import ledger as supervisor_ledger
+
+    ledger = _Ledger()
+    seen = {"reads": 0, "rerun": [], "emitted": [], "ledger": ledger, "usual": {}, "step": "", "head": ""}
 
     async def check_runs(repo, sha):
         found = answers[min(seen["reads"], len(answers) - 1)]
@@ -572,17 +624,42 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
         return attempts.get(run_id, 1)
 
     async def rerun_failed_jobs(repo, run_id):
+        if seen.get("refuses"):
+            raise CodeHostError("GitHub answered 403", retryable=False, status=403)
         seen["rerun"].append(run_id)
+        attempts[run_id] = attempts.get(run_id, 1) + 1
+
+    async def usual_seconds(repo, found=None):
+        if seen["usual"] is None:
+            raise CodeHostError("GitHub answered 502", retryable=True, status=502)
+        return seen["usual"]
+
+    async def stopped_step(repo, run_id, check):
+        return seen["step"]
+
+    async def read_pull_request(repo, number):
+        return code_hosts.PullRequest(repo, number, "", "open", seen["head"], "")
+
+    async def failed_job_log(repo, run_id, check):
+        return ""
 
     async def no_wait(seconds):
         return None
 
-    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
-    monkeypatch.setattr(code_hosts.GitHub, "run_attempt", staticmethod(run_attempt))
-    monkeypatch.setattr(code_hosts.GitHub, "rerun_failed_jobs", staticmethod(rerun_failed_jobs))
+    for name, fn in {
+        "check_runs": check_runs,
+        "run_attempt": run_attempt,
+        "rerun_failed_jobs": rerun_failed_jobs,
+        "usual_seconds": usual_seconds,
+        "stopped_step": stopped_step,
+        "read_pull_request": read_pull_request,
+        "failed_job_log": failed_job_log,
+    }.items():
+        monkeypatch.setattr(code_hosts.GitHub, name, staticmethod(fn))
     monkeypatch.setattr(activities.asyncio, "sleep", no_wait)
     monkeypatch.setattr(activities.events, "emit", lambda *a, **k: seen["emitted"].append((a, k)))
-    monkeypatch.setattr(activities, "_rerun_before", lambda task_id: (set(seen.get("before", ())), 0))
+    monkeypatch.setattr(activities.db, "session", ledger.session)
+    monkeypatch.setattr(supervisor_ledger, "write", ledger.write)
     return seen
 
 
@@ -590,7 +667,7 @@ async def test_a_check_re_run_once_for_the_task_goes_to_its_fix_run_on_a_later_c
     """On 2026-12-05 one task re-ran the same failing checks on each of its 13 runs."""
     failed = [CheckRun("tests", "completed", FAILED, "real", actions_run=9)]
     seen = _checks(monkeypatch, [failed], {9: 1})
-    seen["before"] = ["tests"]
+    seen["ledger"].rerun("tests")
     later = await ActivityEnvironment().run(
         activities.wait_checks, ChecksRequest(repo="o/r", head_sha="def", task_id="t-1")
     )
@@ -639,6 +716,266 @@ async def test_a_check_that_fails_again_or_was_re_run_already_or_is_not_actions_
         activities.wait_checks, ChecksRequest(repo="o/r", head_sha="abc", task_id="t-1")
     )
     assert other.state == "failed" and seen["rerun"] == [], "a status that is not a GitHub Actions run is not re-run"
+
+
+# --- A check that stopped (failures.of_check) ---
+
+WEB = "console web app"
+LIMIT = "The job has exceeded the maximum execution time of 10m0s"
+
+
+def _stopped(stop: str = TIME_LIMIT, limit: int | None = 600, run: int | None = 7, reason: str = LIMIT) -> CheckRun:
+    return CheckRun(WEB, "completed", STOPPED, "", actions_run=run, stop=stop, reason=reason, limit_seconds=limit)
+
+
+RUNNING = CheckRun(WEB, "in_progress", None, "", actions_run=7)
+PASS = CheckRun(WEB, "completed", PASSED, "", actions_run=7)
+FAIL = CheckRun(WEB, "completed", FAILED, "1 failed: test_strings", actions_run=7)
+
+
+def _remedies(seen: dict) -> list[dict]:
+    return [a[1] for a, _ in seen["emitted"] if a[0] == "remedy_applied"]
+
+
+async def _wait(head: str = "abc1234", pr_url: str = "") -> object:
+    request = ChecksRequest(repo="o/r", head_sha=head, task_id="t-1", pr_url=pr_url)
+    return await ActivityEnvironment().run(activities.wait_checks, request)
+
+
+async def test_a_stopped_check_is_started_again_and_a_pass_after_counts(monkeypatch):
+    seen = _checks(monkeypatch, [[_stopped()], [RUNNING], [PASS]], {7: 1})
+
+    result = await _wait()
+
+    assert seen["rerun"] == [7] and result.state == "passed", "a stop is no failure: it is started again"
+    [start] = _remedies(seen)
+    assert start["remedy"] == checks_again.START and start["situation"] == "checks_stopped"
+    assert start["because"] == "console web app stopped at its 10-minute time limit on abc1234"
+    assert start["did"] == "started console web app again"
+    assert "failed" not in start["did"] + start["because"] and "by chance" not in start["did"]
+    assert [row["remedy"] for row in seen["ledger"].rows] == [checks_again.START]
+
+
+async def test_december_14_a_stop_is_started_again_at_each_commit_and_never_sent_to_a_fix_run(monkeypatch):
+    """GitHub stopped a pull request's check at its 10-minute limit twice. Muxxy read each stop as a failure and sent
+    a fix run told the check gave no output."""
+    seen = _checks(monkeypatch, [[_stopped()], [RUNNING], [FAIL], [RUNNING], [FAIL]], {7: 1})
+    seen["usual"] = {WEB: 480}
+
+    first = await _wait("c0c0c0c")
+
+    assert seen["rerun"] == [7, 7], "started again after the stop, then re-run once after the failure"
+    assert first.state == "failed" and [f.name for f in first.failed] == [WEB]
+    assert [r["remedy"] for r in _remedies(seen)] == [checks_again.START, "rerun_checks"]
+
+    # The fix run's push: the check stops again at the new commit. It is started again, and stops again.
+    seen.update(reads=0, rerun=[], emitted=[])
+    seen["step"] = "the console's strings keep the writing rules, and its pages decide nothing"
+    answers = [[_stopped(run=8)], [CheckRun(WEB, "queued", None, "", actions_run=8)], [_stopped(run=8)]]
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(_reads(seen, answers)))
+
+    second = await _wait("c1c1c1c")
+
+    assert seen["rerun"] == [8], "a stop at a new commit gets its own start"
+    assert second.state == "stopped" and second.failed == [], "no fix run for a stop"
+    assert second.cause == "check_limit_low"
+    [check] = second.stopped
+    assert (check.name, check.stop, check.limit_seconds, check.usual_seconds) == (WEB, TIME_LIMIT, 600, 480)
+    assert check.started and check.step == seen["step"]
+
+
+def _reads(seen: dict, answers: list[list[CheckRun]]):
+    async def check_runs(repo, sha):
+        found = answers[min(seen["reads"], len(answers) - 1)]
+        seen["reads"] += 1
+        return found
+
+    return check_runs
+
+
+async def test_a_check_stopped_twice_at_twice_its_usual_time_or_more_goes_to_a_fix_run_told_the_limit(monkeypatch):
+    seen = _checks(monkeypatch, [[_stopped(limit=1200)], [RUNNING], [_stopped(limit=1200)]], {7: 1})
+    seen.update(usual={WEB: 600}, step="build the pages")
+
+    result = await _wait()
+
+    assert result.state == "failed" and result.stopped == []
+    [check] = result.failed
+    assert (check.name, check.stop, check.limit_seconds, check.usual_seconds, check.step) == (
+        WEB,
+        TIME_LIMIT,
+        1200,
+        600,
+        "build the pages",
+    )
+
+
+async def test_a_fix_prompt_for_a_check_stopped_at_its_limit_names_the_limit_the_usual_time_and_the_step():
+    check = FailedCheck(WEB, "", stop=TIME_LIMIT, limit_seconds=1200, usual_seconds=600, step="build the pages")
+
+    prompt = await ActivityEnvironment().run(
+        activities.loop_prompt, _prompt_request(kind="fix", round_no=1, failed_checks=[check])
+    )
+
+    assert "Check console web app stopped at its 20-minute time limit twice. It usually takes 10 minutes." in prompt
+    assert 'it was running the step "build the pages"' in prompt
+    assert "Do not raise the time limit." in prompt
+
+
+async def test_a_check_stopped_twice_at_its_limit_with_no_usual_time_asks_a_person(monkeypatch):
+    """No passing run of the check anywhere ({}), or a read that fails (None): no fix run starts."""
+    for usual in ({}, None):
+        seen = _checks(monkeypatch, [[_stopped()], [RUNNING], [_stopped()]], {7: 1})
+        seen.update(usual=usual, step="build the pages")
+
+        result = await _wait()
+
+        assert result.state == "stopped" and result.cause == "check_limit_unknown" and result.failed == []
+        [check] = result.stopped
+        assert (check.limit_seconds, check.usual_seconds, check.step) == (600, None, "build the pages")
+
+
+async def test_a_check_stopped_again_for_another_reason_asks_a_person_with_the_hosts_reason(monkeypatch):
+    lost = _stopped(stop=LOST_RUNNER, limit=None, reason="The runner stopped answering.")
+    seen = _checks(monkeypatch, [[lost], [RUNNING], [lost]], {7: 1})
+
+    result = await _wait()
+
+    assert seen["rerun"] == [7]
+    assert result.state == "stopped" and result.cause == "check_stopped"
+    [check] = result.stopped
+    assert (check.stop, check.reason, check.started) == (LOST_RUNNER, "The runner stopped answering.", True)
+
+
+async def test_a_check_that_cannot_be_started_goes_to_its_owner_at_once(monkeypatch):
+    seen = _checks(monkeypatch, [[_stopped(stop=CANCELED, limit=None)]], {7: 1})
+    seen["refuses"] = True
+    refused = await _wait()
+    assert refused.state == "stopped" and refused.cause == "check_stopped" and not refused.stopped[0].started
+
+    _checks(monkeypatch, [[_stopped(stop=CANCELED, limit=None, run=None)]], {})
+    other = await _wait()
+    assert other.state == "stopped" and other.cause == "check_stopped", "a check that is no Actions job"
+
+
+async def test_a_check_a_newer_commits_run_replaced_starts_nothing_and_names_the_new_head(monkeypatch):
+    seen = _checks(monkeypatch, [[_stopped(stop=REPLACED, limit=None)]], {7: 1})
+    seen["head"] = "c9c9c9c"
+
+    result = await _wait("abc1234", pr_url="https://github.com/o/r/pull/9")
+
+    assert result.state == "replaced" and result.head == "c9c9c9c"
+    assert seen["rerun"] == [] and _remedies(seen) == [], "nothing starts"
+
+
+async def test_a_replaced_check_on_a_head_that_did_not_move_is_read_as_canceled_after_the_wait(monkeypatch):
+    seen = _checks(monkeypatch, [[_stopped(stop=REPLACED, limit=None)]], {7: 1})
+    seen["head"] = "abc1234"
+
+    result = await _wait("abc1234", pr_url="https://github.com/o/r/pull/9")
+
+    assert seen["reads"] > activities.RERUN_SHOWS_SECONDS // activities.CHECKS_POLL_SECONDS, "it waited for a run"
+    assert seen["rerun"] == [7], "read as canceled, it was started again"
+    assert result.state == "stopped" and result.cause == "check_stopped"
+    assert result.stopped[0].stop == CANCELED
+
+
+async def test_a_check_stopped_while_github_actions_is_down_starts_nothing_and_waits_for_actions(monkeypatch):
+    from meta_harness import outside
+
+    async def page() -> dict[str, str]:
+        return {"Actions": "major_outage"}
+
+    monkeypatch.setattr(outside, "_status_page", page)
+    seen = _checks(monkeypatch, [[_stopped()]], {7: 1})
+
+    result = await _wait()
+
+    assert seen["rerun"] == [] and _remedies(seen) == []
+    assert result.state == "stopped" and result.cause == "checks_stopped_outside"
+    assert result.system == "github_actions"
+    assert result.stopped[0].usual_seconds is None, "during an outage the limit is not what stopped it"
+
+
+async def test_a_start_and_a_re_run_never_use_each_other_up(monkeypatch):
+    # A check started again at an earlier commit still has its one re-run for a failure.
+    seen = _checks(monkeypatch, [[FAIL], [RUNNING], [PASS]], {7: 1})
+    seen["ledger"].started("c0c0c0c", WEB)
+    assert (await _wait("c1c1c1c")).state == "passed" and seen["rerun"] == [7]
+
+    # A check re-run once for a failure is still started again when it stops.
+    seen = _checks(monkeypatch, [[_stopped()], [RUNNING], [PASS]], {7: 1})
+    seen["ledger"].rerun(WEB)
+    assert (await _wait("c1c1c1c")).state == "passed" and seen["rerun"] == [7]
+
+
+async def test_a_stop_at_a_commit_it_was_started_again_at_goes_to_its_owner_until_a_person_retries(monkeypatch):
+    seen = _checks(monkeypatch, [[_stopped(stop=CANCELED, limit=None)]], {7: 2})
+    seen["ledger"].started("abc1234", WEB)
+    held = await _wait()
+    assert held.state == "stopped" and held.cause == "check_stopped" and seen["rerun"] == []
+
+    # A person retries the task: its checks get a fresh start.
+    seen = _checks(monkeypatch, [[_stopped(stop=CANCELED, limit=None)], [RUNNING], [PASS]], {7: 2})
+    seen["ledger"].started("abc1234", WEB)
+    seen["ledger"].retries = 1
+    assert (await _wait()).state == "passed" and seen["rerun"] == [7]
+
+
+async def test_the_policy_switch_that_turns_re_runs_off_turns_starts_off(monkeypatch):
+    monkeypatch.setattr(activities.routing, "task_policy", lambda: {"remedies": {"rerun_checks": 0}})
+    seen = _checks(monkeypatch, [[_stopped()]], {7: 1})
+    seen["usual"] = {WEB: 480}
+
+    result = await _wait()
+
+    assert seen["rerun"] == [] and result.state == "stopped" and result.cause == "check_limit_low"
+
+
+@pytest.mark.parametrize("state", ["again", "pending", ""])
+async def test_a_state_the_answer_does_not_know_is_never_read_as_a_pass(state: str):
+    with pytest.raises(activities.UnknownChecksState) as raised:
+        await activities._answer(
+            ChecksRequest(repo="o/r", head_sha="abc"), activities._Wait(), [], (state, ""), [], "", lambda r: "", set()
+        )
+    assert isinstance(raised.value, errors.Fault) and f"does not know: {state}." in str(raised.value)
+    assert str(raised.value).endswith(activities.REPORT)
+
+
+async def test_the_checks_event_carries_the_stopped_checks_in_its_second_version(monkeypatch):
+    seen = _checks(monkeypatch, [[_stopped()], [RUNNING], [_stopped()]], {7: 1})
+    seen["usual"] = {WEB: 480}
+
+    await _wait()
+
+    [(args, fields)] = [(a, k) for a, k in seen["emitted"] if a[0] == "pull_request_checks"]
+    assert fields["schema_version"] == 2
+    payload = args[1]
+    assert (payload["state"], payload["cause"], payload["failed"]) == ("stopped", "check_limit_low", [])
+    assert payload["stopped"][0]["name"] == WEB and payload["stopped"][0]["limit_seconds"] == 600
+    assert payload["stopped"][0]["started"] is True, "Muxxy started it again before it stopped this time"
+    from meta_harness.events import types
+
+    [registered] = [t for t in types.REGISTRY if t.name == "pull_request_checks" and t.schema_version == 2]
+    named = registered.json_schema["properties"]["stopped"]["items"]["properties"]
+    assert set(payload["stopped"][0]) <= set(named), "every field of a stopped check is in the registered schema"
+
+
+async def test_a_failed_check_with_no_output_is_told_what_is_known():
+    prompt = await ActivityEnvironment().run(
+        activities.loop_prompt, _prompt_request(kind="fix", round_no=1, failed_checks=[FailedCheck("tests", "")])
+    )
+
+    assert "(it failed, and the code host kept no output for it)" in prompt
+    assert "gave no output" not in prompt
+
+
+def test_no_prompt_says_a_check_gave_no_output_but_the_one_the_release_before_fills():
+    """The release before still fills fix-check-no-output during a deploy, so it stays until a later one."""
+    saying = sorted(path.stem for path in prompts.FOLDER.glob("*.txt") if "gave no output" in path.read_text())
+    assert saying == ["fix-check-no-output"]
+    source = Path(activities.__file__).parents[1]
+    assert not [path.name for path in source.rglob("*.py") if '"fix-check-no-output"' in path.read_text()]
 
 
 def test_a_check_runs_actions_run_is_read_from_its_details_link():

@@ -687,7 +687,8 @@ issues](#sizing-and-splitting-issues)). The progress figure counts the parts and
 base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
 checked commit passes on the code host and in the sandbox, the fix task for a failing base, how long the checks
 usually take, the checks rerun in the last seven days, the repo's goals, tasks and pull requests, and the last change
-that went live. The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. A repeating pass, every 30 seconds, reads the checks from the code host, so a page never waits on it once a repo has been read, and an unreachable code host leaves the last answer in place. The Activity tab
+that went live. A check's usual time is its newest passing run's, as the wait for a pull request's checks reads it
+(`CodeHost.usual_seconds`). The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. A repeating pass, every 30 seconds, reads the checks from the code host, so a page never waits on it once a repo has been read, and an unreachable code host leaves the last answer in place. The Activity tab
 shows each repo's pull requests from `GET /v1/activity`, and the Settings tab holds the repositories' configuration.
 The sidebar counts the repos whose base fails. New goal and a goal's fields show the same base marker beside each
 repo (`RepoMarker.tsx`).
@@ -937,6 +938,10 @@ Each rule prevents a known way for work to stop or be wasted:
   refusal is logged once as a Muxxy defect for System health. After two hours the remedy may be tried again.
 - **Find the limits first.** An issue that changes a workflow file is held at intake unless its goal's access may push
   that change. If a run changes nothing, another model checks whether the work is already there.
+- **Send a model only a failure that is the work's.** The wait for a pull request's checks asks `failures.of_check`
+  whose each check that did not pass is ([Review loop](#review-loop)). Muxxy starts a stopped check again, and a fix
+  run starts only for a failure of the change. On 2026-12-14 GitHub stopped a check at its 10-minute limit twice, and
+  each stop got a fix run told that the check gave no output.
 - **Keep each ask small and consistent.** One action handles many stuck tasks. Each page has one sentence for a
   plan's decision (`actions.plan_decision`), and its parts update together. New goal compares a goal with the open
   ones.
@@ -2380,6 +2385,10 @@ Manager reads the same module's table (`CAUSES`), so the two agree.
   (behind the `needs-work-cause` patch). Once the default branch moves past the commit the run started from, the
   task runs again from the new base ([Every wait ends](#every-wait-ends)).
 
+The wait for a pull request's checks asks `failures.of_check`, beside `of_run`, whose each check that did not pass is
+and what comes next, and `failures.of_checks` what several come to together ([Review loop](#review-loop)). How a
+check ended is said once, in `check_endings.py`, which the code host's adapter and `failures.py` both import.
+
 If a review gives no verdict, the next reviewer tries. A fix has no second candidate. Smoke and planning tasks publish
 nothing.
 
@@ -2500,11 +2509,52 @@ A **head** is the newest commit on a pull request's branch. Each round brings in
 checks before a review. Conflicts, failed checks and blocking findings go to a fix. The candidate that wrote the pull
 request makes the fix, in a new clone.
 
-- **Checks:** failed GitHub Actions jobs rerun up to `remedies.rerun_checks` before a fix. A check reruns once for a
-  task, until a person retries it: the ledger keeps its name (`supervisor.remedy.finding`), and a check that failed
-  again goes straight to a fix on later commits. If no checks appear within
-  five minutes, the review can start (`wait_checks`). While GitHub has workflows it hasn't started, the task's page
-  says it waits for GitHub to start the checks, and shows no total.
+- **Checks:** once every check on the head has completed, `wait_checks` asks `failures.of_check` about each one that
+  did not pass (the table below). Only a failure that is the work's gets a fix run. If no checks appear within five
+  minutes, the review can start. While GitHub has workflows it hasn't started, the task's page says it waits for
+  GitHub to start the checks, and shows no total.
+- **Running a check again:** `run_service/checks_again.py` asks GitHub to run a workflow run's failed jobs again,
+  which runs its stopped jobs too, records it in the ledger and on the task's timeline (`remedy_applied`), and reads
+  in one database session what the task ran again before. A failed check is
+  re-run once for a task, until a person retries it, as `rerun_checks`: the ledger keeps its name
+  (`supervisor.remedy.finding`), and a check that failed again goes straight to a fix on later commits. Muxxy starts
+  a stopped check again once at each commit, as `start_checks`, with the commit in its finding. A person's retry
+  gives it a fresh start. Neither uses up the other. `remedies.rerun_checks` turns both on and off. While GitHub
+  Actions is down Muxxy runs nothing again. After a start or a re-run the wait goes on for the new result.
+- **Whose a check is:** the wait gives `of_check` how the check ended and why it stopped, and whether the base fails it
+  too (`base_failures`), GitHub Actions is down (`outside.health`) or a newer commit holds it. A newer commit holds it
+  when GitHub says a newer run replaced it, or when the pull request's head has moved (`ChecksRequest.pr_url`). When
+  GitHub says replaced and the head has not moved, the wait looks for the newer run for three minutes, then reads
+  the stop as a cancel. For a check stopped at its time limit, the wait reads how long it usually takes and the step
+  that was running (`GitHub.stopped_step`). A check's usual time is its newest passing run's: on the default branch's
+  newest commit, or its last passing run before a merge when that commit skipped it or its run there failed or
+  stopped (`CodeHost.usual_seconds`). Repo health reads the same function, so both show the same number. The first
+  row that applies decides:
+
+  | The check | Whose | Next step | Cause when the loop ends |
+  |---|---|---|---|
+  | Failed, and the base fails it too | the base's | base repair has it | none |
+  | Failed, its one re-run for the task left | not known | re-run it once | none |
+  | Failed, its re-run used or refused | the work's | a fix run, with the log | none |
+  | Stopped, and a newer commit holds it | nobody's | nothing starts | none |
+  | Stopped while GitHub Actions is down | GitHub Actions' | the task waits for Actions | `checks_stopped_outside` |
+  | Stopped, not yet started again at this commit | not known | start it again | none |
+  | Stopped again at a time limit under twice its usual time | a setting's | a person raises the limit | `check_limit_low` |
+  | Stopped again at twice its usual time or more | the work's | a fix run, told the limit, the usual time and the step | none |
+  | Stopped again at its time limit, with no usual time or no limit | not known | Muxxy asks a person | `check_limit_unknown` |
+  | Stopped again for another reason | the code host's | Muxxy asks a person, with its reason | `check_stopped` |
+
+  A check that cannot be started, one GitHub refuses or one that is no GitHub Actions job, goes to its row for a check
+  stopped again. `ChecksResult.state` is `failed` when any failure is the work's: the fix run goes first, and its push
+  starts every check again. Otherwise it is `stopped` (outage first, then a low limit, then an ask), with the cause
+  and each stopped check, or `replaced`, with the new head (`failures.of_checks`). The `pull_request_checks` event's version 2 holds those
+  states and the stopped checks.
+- **A stopped check's end:** for `stopped` the loop runs no fix and no review. The task ends `review_unresolved` with
+  the cause as its `reason_kind`. Its `reason_facts` hold the check's data: names, how it stopped and GitHub's words,
+  the limit and usual time in seconds, the step and whether Muxxy started it again. `said.py` words them wherever
+  they show. For `replaced` nothing starts, Muxxy asks nobody,
+  and the loop goes on at the new head, which gets its own review. Both act only on answers the wait gives now, so
+  they need no patch.
 - **Required checks:** the base branch's required checks come from its protection and rulesets
   (`GitHub.required_checks`). A required check with no run on the head isn't a pass: `checks_state` says
   `missing`. `wait_checks` waits up to 15 minutes for one to start.
@@ -2514,7 +2564,10 @@ request makes the fix, in a new clone.
   refused, which it leaves unchanged unless the task needs them. Both blocks are data between random markers.
 - **Check logs:** for a failed check that a GitHub Actions job ran, a fix run's prompt holds that job's log up to
   its last error line, cut to 4,000 characters, for at most five checks (`GitHub.failed_job_log`,
-  `activities._failed_checks`). The log is data between markers. A check with no log keeps its summary.
+  `activities._failed_checks`). The log is data between markers. A check with no log keeps its summary. One with
+  neither is told that it failed and the code host kept no output for it (`fix-check-nothing-kept`). A check stopped
+  at its time limit is told the limit, its usual time and the step that was running, and that the fix is in the
+  change, never a higher limit (`fix-check-limit`).
 - **Checks the base fails too:** a failed check that also failed on the base is the base's, not the pull request's
   (`run_service/base_failures.py`). "The base" is its newest commit and the base commit the head was built on. So a
   failure the base has fixed since stays the base's: bringing the base in clears it. `wait_checks` leaves such a
@@ -2623,8 +2676,8 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   every level asks. If the tracker did not answer, nobody is asked and the next sweep tries again.
 - **During a GitHub Actions outage:** failed checks on the base are held (`base_repair.held_by`). They are not rerun,
   not counted as failing, and no fix task starts for them. When Actions is back they run once more, and that result
-  is the first that counts. Repo health serves the hold as `held_by`. A pull request's failed checks are not rerun
-  during the outage either.
+  is the first that counts. Repo health serves the hold as `held_by`. A pull request's checks are not run again
+  during the outage either: a failure stands, and a stop waits for Actions.
 
 ### After the merge
 
@@ -3077,6 +3130,18 @@ third-party app's check:
 - `checks_missing_restarted`: still missing after the restart and another wait. The ask names the missing checks and
   offers Restart checks. A goal that asks nobody sets the task aside.
 
+**A review loop that ended on a check that stopped** (`failures.CHECK_CAUSES`), where no failure was the work's:
+
+- `checks_stopped_outside` waits for `github_actions`. Once Actions is back, `retry_after_outside_review` sends the
+  task back to its review.
+- The rules decide `check_stopped`, `check_limit_unknown` and `check_limit_low` from the cause, before any rule about
+  a review's findings: a conflict, `fix_again` or a start-over. Muxxy asks a person at every level and sends no model.
+  The decision's situation and kind are the cause, and its ask is the cause's next step in `said.py`, so the run's
+  record and the decision say one sentence. Each says what stopped, and offers Retry, which starts the checks again
+  and goes on to the review, then the pull request and Cancel. For a low limit the ask is to raise the check's time
+  limit in the repo's workflow file, then retry. `failures.check_stop` says which of these causes stopped a task, for
+  the needs list, the plan board, the issue's tracker and the Task Manager.
+
 Every operator's situation offers a move, a button that does the whole step, unless the task's page holds the control
 (`rules.ON_THE_PAGE`). No ask tells a person to open something.
 
@@ -3180,6 +3245,7 @@ paths it touches say nothing. So the test is whether the default branch moved:
 | `raise_limit`, `end_hold` | Raise a limit, or end a hold | Budget holds |
 | `auto_split` | Split an issue that's too large | Policy, per issue; failures count |
 | `rerun_checks` | Rerun failed jobs; on the base, newest commit only, so old code isn't deployed | Policy, by run attempts |
+| `start_checks` | Start a pull request's stopped checks again | Once per commit; `rerun_checks` turns it off |
 | `restart_checks` | Close and reopen a pull request whose required checks never started | Policy, per head commit |
 
 **Stuck tasks.** The Task Manager logs a stuck task once (`supervisor/stops.py`): one it sets aside, or one it
@@ -4262,6 +4328,7 @@ name used more than once in the code has its module beside it.
 |---|---|---|
 | `_Loop` | none | Carries pull request, head and spend through the review loop. |
 | `ActingInterceptor` | `Interceptor` | Sets the acting operator around each Temporal activity. |
+| `Again` | none (dataclass) | Reports the checks run again on a commit, and the workflow runs GitHub refused. |
 | `Attempt` | none (dataclass) | Records one attempted candidate and how its outcome was read. |
 | `AttemptRecord` | none (dataclass) | Records a run in the run table and an event. |
 | `Base` | none (dataclass) | Reports base-branch checks, including those this look reran. |
@@ -4274,13 +4341,14 @@ name used more than once in the code has its module beside it.
 | `BaseRequest` | none (dataclass) | Asks to bring base commits into a pull request's branch. |
 | `BudgetHold` | none (dataclass) | Marks a running task as waiting on an operator, or not. |
 | `Candidate` | none (dataclass) | Pairs a harness profile with a model for a run. |
-| `ChecksRequest` | none (dataclass) | Asks for the checks on a commit. |
-| `ChecksResult` | none (dataclass) | Reports how a commit's checks ended, or that they're pending, with the base's failures apart from the change's. |
+| `ChecksRequest` | none (dataclass) | Asks for the checks on a commit, with the pull request whose head may have moved. |
+| `ChecksResult` | none (dataclass) | Reports how a commit's checks ended, or that they're pending, with the base's failures and the stopped checks apart. |
 | `CleanupResult` | none (dataclass) | Reports a run's grant spend after its cleanup. |
 | `CommentRequest` | none (dataclass) | Asks to comment on a task's pull request. |
 | `DeliverRequest` | none (dataclass) | Carries an operator's message to a run. |
+| `Earlier` | none (dataclass) | Holds what a task ran again before: re-runs since a person's retry, and starts at a commit. |
 | `FailedBaseCheck` | none (dataclass) | Describes a failed base check and its final output. |
-| `FailedCheck` | none (dataclass) | Gives a fix run a failed check's summary and log. |
+| `FailedCheck` | none (dataclass) | Gives a fix run a failed check's summary and log, or the time limit that stopped it. |
 | `FollowUpsRequest` | none (dataclass) | Asks which findings concern code an earlier review passed. |
 | `GoalBudget` | none (dataclass) | Gives a run its goal's budget and current spend. |
 | `HarnessRequest` | none (dataclass) | Carries the inputs for a harness run. |
@@ -4313,6 +4381,7 @@ name used more than once in the code has its module beside it.
 | `SecurityRequest` | none (dataclass) | Names the workflow change or pull request to review. |
 | `SecurityResult` | none (dataclass) | Says whether a review passed, is needed or can't give a verdict. |
 | `SecurityVerdict` | none (dataclass) | Carries a security review's verdict on its exact subject. |
+| `StoppedCheck` | none (dataclass) | Names a check that stopped, why, its time limit, its usual time and the step that was running. |
 | `TaskOrigin` | none (dataclass) | Identifies a task's goal, issue and parent task. |
 | `TaskSpec` | none (dataclass) | Gives `RunTask` a task from the task service. |
 | `TaskStatusRequest` | none (dataclass) | Asks to set a task's status, reason and pull request. |
@@ -4330,6 +4399,7 @@ name used more than once in the code has its module beside it.
 
 | Class | Parent | Purpose |
 |---|---|---|
+| `CheckFailure` | none (dataclass) | Says whose a pull request's check that did not pass is, the next step, and the cause. |
 | `Decision` | none (dataclass) | Says who has a task, why, and what comes next. |
 | `Facts` | none (dataclass) | Gives `rules.decide` the state of a task. |
 | `PassResult` | none (dataclass) | Reports what a supervisor pass did. |

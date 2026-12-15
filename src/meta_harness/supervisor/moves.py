@@ -176,6 +176,10 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("restart_checks", "merge", "start_over")
     if situation == "checks_missing_restarted":
         return ("restart_checks", "start_over", "cancel")
+    if situation in failures.CHECK_ASKS:
+        # A person's retry sends it back through its review loop, which starts its checks again; for a limit that is
+        # too low, once the person has raised it in the repo's workflow file.
+        return ("retry", "open_pull_request", "cancel")
     if situation == "merge_tries_used":
         return ("resolve_and_merge", "start_over", "cancel") if conflict else ("merge", "retry", "cancel")
     if situation == "parked_no_pull_request":

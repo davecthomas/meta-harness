@@ -15,6 +15,22 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from meta_harness import errors
 
+# How a check ended (CheckRun.ended), why a stopped one stopped (CheckRun.stop), and the stops the host reports as a
+# cancel: one vocabulary, which the rules for whose a check is read too (check_endings.py).
+from meta_harness.check_endings import (
+    CANCELED as CANCELED,
+    CANCELED_STOPS as CANCELED_STOPS,
+    FAILED as FAILED,
+    LOST_RUNNER as LOST_RUNNER,
+    NEEDS_ACTION as NEEDS_ACTION,
+    NOT_STARTED as NOT_STARTED,
+    PASSED as PASSED,
+    REPLACED as REPLACED,
+    STALE as STALE,
+    STOPPED as STOPPED,
+    TIME_LIMIT as TIME_LIMIT,
+)
+
 if TYPE_CHECKING:
     import httpx
 
@@ -154,28 +170,6 @@ class ApprovalNeeded(errors.NotNow):
         self.branch, self.base = branch, base
 
 
-# How a check ended (CheckRun.ended): it finished and did not fail, one of its own steps failed, or it did not finish.
-PASSED, FAILED, STOPPED = "passed", "failed", "stopped"
-# Why a stopped check stopped (CheckRun.stop).
-# The host stopped it at its time limit.
-TIME_LIMIT = "time_limit"
-# A newer run took its place.
-REPLACED = "replaced"
-# It was canceled, by a person or for a reason the host does not give.
-CANCELED = "canceled"
-# The machine that ran it stopped answering, or was shut down.
-LOST_RUNNER = "lost_runner"
-# The host gave up on it before it finished.
-STALE = "stale"
-# It never started.
-NOT_STARTED = "not_started"
-# It waits for a person to act on the code host.
-NEEDS_ACTION = "needs_action"
-# The stops a check the code host reports canceled can have. The code host words all three the same way, so a wait
-# that treats a canceled check one way treats these alike.
-CANCELED_STOPS = (CANCELED, REPLACED, TIME_LIMIT)
-
-
 @dataclass
 class CheckRun:
     name: str
@@ -309,8 +303,13 @@ class CodeHost(Protocol):
     # Which attempt a GitHub Actions workflow run is on: 1 until its jobs are re-run.
     async def run_attempt(self, repo: str, run_id: int) -> int: ...
 
-    # Re-run a GitHub Actions workflow run's failed jobs, as Re-run failed jobs on GitHub does.
+    # Re-run a GitHub Actions workflow run's failed jobs, as Re-run failed jobs on GitHub does. It runs the jobs that
+    # stopped too, so it also starts a stopped check again.
     async def rerun_failed_jobs(self, repo: str, run_id: int) -> None: ...
+
+    # The name of the step a check's GitHub Actions job was running when the host stopped it: the step of the job's
+    # newest attempt that ended canceled. "" when the job did not stop, or no step says so.
+    async def stopped_step(self, repo: str, run_id: int, check: str) -> str: ...
 
     # Start a GitHub Actions workflow on a branch with its inputs, as Run workflow on GitHub does.
     async def start_workflow(self, repo: str, workflow: str, branch: str, inputs: dict[str, str]) -> None: ...
@@ -322,8 +321,17 @@ class CodeHost(Protocol):
 
     # The newest run of each of these checks on a merged pull request, as check_details gives it. For a check the
     # default branch skips because its pull request had passed it (deploy/main_checks.py). One that none of the
-    # last MERGED_READ ran is left out. Read only.
-    async def ran_before_merging(self, repo: str, names: Collection[str]) -> list[dict[str, Any]]: ...
+    # last MERGED_READ ran is left out. passed: only a run that passed counts. Read only.
+    async def ran_before_merging(
+        self, repo: str, names: Collection[str], passed: bool = False
+    ) -> list[dict[str, Any]]: ...
+
+    # How long each of a repo's checks usually takes, in seconds, by name: the time of its newest run that passed,
+    # on the default branch's newest commit or, when its run there ended without passing, its last passing run before
+    # a merge (ran_before_merging). A check with no passing run in what was read has no usual time. found: that commit's
+    # check_details, when the caller read them already. Repo health and the wait for a pull request's checks both
+    # read it here, so both show the same number. Read only.
+    async def usual_seconds(self, repo: str, found: list[dict[str, Any]] | None = None) -> dict[str, int]: ...
 
     # The checks a branch requires before a pull request into it merges: its branch protection's required status
     # checks, and those of the repo's rulesets that apply to it. Reading either needs only the repo's contents or
