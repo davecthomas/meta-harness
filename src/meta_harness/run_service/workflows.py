@@ -93,7 +93,7 @@ import asyncio
 import itertools
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -160,7 +160,9 @@ with workflow.unsafe.imports_passed_through():
         FollowUpsRequest,
         ALREADY_DONE,
         ASKED_CHECKS,
+        ASKED_CONFLICT,
         ASKED_FINDINGS,
+        ASKED_SECURITY,
         ALREADY_DONE_REASON,
         NEEDS_PERSON,
         needs_person,
@@ -1421,9 +1423,13 @@ class RunTask:
         fix_round: int = 0,
         fixer: "_Loop | None" = None,
         head: str = "",
+        asked: str = "",
+        checks: Sequence[str] = (),
+        review_round: int = 0,
     ) -> PublishResult:
         """Publishes a run: the task's own, or a fix round's to its open pull request. head: a fix round's, the commit
-        the branch stood at before its run, so the round's summary says whether it changed anything. Data only: the
+        the branch stood at before its run, so the round's summary says whether it changed anything. asked, checks and
+        review_round: what the fix round was asked to fix, which its summary records (PublishRequest). Data only: the
         same activity runs, so a recorded history replays as it ran."""
         info = workflow.info()
         workflow.logger.info("%s: publishing run %s to %s", info.workflow_id, harness.run_id, prepared.repo)
@@ -1442,6 +1448,9 @@ class RunTask:
                 provenance=self._provenance.get(harness.run_id),
                 goal_id=self._goal_id,
                 head=head,
+                asked=asked,
+                checks=list(checks),
+                review_round=review_round,
             ),
             fixer,
         )
@@ -1950,7 +1959,7 @@ class RunTask:
                 else:
                     fixes += 1
                 stopped = await self._fix(
-                    loop, loop.prompt_request("fix", conflict=True), fixes + resolves, asked="conflict"
+                    loop, loop.prompt_request("fix", conflict=True), fixes + resolves, asked=ASKED_CONFLICT
                 )
                 if stopped:
                     return "review_unresolved", stopped
@@ -1989,7 +1998,7 @@ class RunTask:
                             return "review_unresolved", _unresolved_conflict(clean_blocked, policy.max_rounds)
                         resolves += 1
                         stopped = await self._fix(
-                            loop, loop.prompt_request("fix", conflict=True), fixes + resolves, asked="conflict"
+                            loop, loop.prompt_request("fix", conflict=True), fixes + resolves, asked=ASKED_CONFLICT
                         )
                         if stopped:
                             return "review_unresolved", stopped
@@ -2230,15 +2239,15 @@ class RunTask:
                     )
                 # What the round is asked to fix, which a round that changes nothing records (_fix). Data only.
                 asked = (
-                    "conflict"
+                    ASKED_CONFLICT
                     if fix.conflict
                     else ASKED_CHECKS
                     if fix.failed_checks
-                    else "security"
+                    else ASKED_SECURITY
                     if insecure
                     else ASKED_FINDINGS
                 )
-                stopped = await self._fix(loop, fix, fixes + resolves, asked=asked)
+                stopped = await self._fix(loop, fix, fixes + resolves, asked=asked, review=reviews)
                 if stopped:
                     return "review_unresolved", stopped
         except ActivityError as err:
@@ -2842,14 +2851,15 @@ class RunTask:
                 self._because("base_failing" if merged.checks == "inherited" else "merge_refused_by_github")
         return merged
 
-    async def _fix(self, loop: "_Loop", fix: LoopPromptRequest, round_no: int, asked: str = "") -> str:
+    async def _fix(self, loop: "_Loop", fix: LoopPromptRequest, round_no: int, asked: str = "", review: int = 0) -> str:
         """One fix run on the pull request's branch, published to it. Returns why the loop must stop, or "".
 
-        asked: what the round was asked to fix (ASKED_CHECKS, or said.py ASKED_FOR's other keys). A round that
-        changes nothing is recorded with it. One asked
-        only for failed checks does not stop the loop: behind a patch, the loop's next wait runs those checks once
-        more at the same head (loop.again), and their result decides. A fix run that finds nothing to change has
-        usually found that the check fails for a reason outside the change. A merge's own fix loop ends as before."""
+        asked: what the round was asked to fix (shared.ASKS), and review: the review round whose findings it fixes. Its
+        summary records them, with the failed checks by name, and a round that changes nothing is recorded with asked.
+        One asked only for failed checks does not stop the loop: behind a patch, the loop's next wait runs those
+        checks once more at the same head (loop.again), and their result decides. A fix run that finds nothing to
+        change has usually found that the check fails for a reason outside the change. A merge's own fix loop ends
+        as before."""
         if loop.left() <= 0 and not self._holds():
             self._because("fix_spend_used", round=round_no)
             return f"the task spent its {usd(loop.limit)} spend limit before fix round {round_no}"
@@ -2876,13 +2886,23 @@ class RunTask:
         if harness is None or harness.status != "FINISHED":
             self._because("fix_unfinished", round=round_no, cause=self._stopped_by(harness))
             return f"fix round {round_no} on {loop.author.label} did not finish: {detail}"
+        checks = [check.name for check in fix.failed_checks] if asked == ASKED_CHECKS else []
         republished = await self._publish(
-            loop.prepared, harness, loop.author, loop.spent, fix_round=round_no, fixer=loop, head=loop.head
+            loop.prepared,
+            harness,
+            loop.author,
+            loop.spent,
+            fix_round=round_no,
+            fixer=loop,
+            head=loop.head,
+            asked=asked,
+            checks=checks,
+            review_round=review if asked == ASKED_FINDINGS else 0,
         )
         if not republished.pr_url or republished.commit == loop.head:
             checks_only = asked == ASKED_CHECKS and not loop.merge_fix
             if checks_only and workflow.patched(CHECKS_AGAIN_PATCH):
-                loop.again = [check.name for check in fix.failed_checks]
+                loop.again = checks
                 return ""
             self._because("fix_changed_nothing", round=round_no, **({"asked": asked} if asked else {}))
             return f"fix round {round_no} changed nothing"

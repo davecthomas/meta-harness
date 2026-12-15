@@ -221,6 +221,13 @@ class PublishRequest:
     # whether the run changed anything. Empty from a workflow that started before the publish took it: the summary is
     # recorded as before, saying neither.
     head: str = ""
+    # A fix round's: what it was asked to fix (ASKS), with the failed checks by name when it was asked for them and the
+    # review's round when it was asked for its findings. Its summary records them, so the next fix run is told this
+    # round even when it stored no new checks event (earlier_rounds.py). Empty from a workflow from before the publish
+    # took them: the summary is recorded as before.
+    asked: str = ""
+    checks: list[str] = field(default_factory=list)
+    review_round: int = 0
 
 
 @dataclass
@@ -488,11 +495,15 @@ def needs_person(text: str | None) -> bool:
     return (text or "").strip().lower().startswith(NEEDS_PERSON_REASON.lower())
 
 
-# What a fix round was asked to fix: failed checks, or a review's findings. The record of a round that changed nothing
-# names it with these, beside "security" (a security review's) and "conflict" (with the base), and said.py ASKED_FOR
-# words each. A fix run is told the earlier rounds of both kinds, in one list (earlier_rounds.py).
+# What a fix round was asked to fix: failed checks, a review's findings, a security review's findings, or a conflict
+# with the base. The record of a round that changed nothing names it with these, and said.py ASKED_FOR words each. A
+# fix round's summary records it too (pull_request_summary v3, whose schema lists ASKS), so a fix run is told every
+# earlier round, of every kind, in one list (earlier_rounds.py).
 ASKED_CHECKS = "checks"
 ASKED_FINDINGS = "findings"
+ASKED_SECURITY = "security"
+ASKED_CONFLICT = "conflict"
+ASKS = (ASKED_CHECKS, ASKED_FINDINGS, ASKED_SECURITY, ASKED_CONFLICT)
 
 
 @dataclass
