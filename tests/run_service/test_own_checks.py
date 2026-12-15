@@ -97,6 +97,9 @@ async def test_a_fix_round_in_a_repo_with_checks_of_its_own_runs_what_it_was_ask
     assert NAMED in prompt and "Run what this round asks you to fix" in prompt
     assert "Run the tests of the files you changed too, and every other test that uses your change" in prompt
     assert "search the test files for each name you changed: a function, class, component or route." in prompt
+    # A test that draws every page names neither the changed component nor its path (PR #1711): only the import
+    # graph finds it.
+    assert "npx vitest related --run" in prompt and "from the folder that holds its config" in prompt
     assert "Leave the rest to the repository's own checks." in prompt
     assert "Do not run the whole suite, or an acceptance check this round does not ask about." in prompt
     assert RUNS_EACH not in prompt
