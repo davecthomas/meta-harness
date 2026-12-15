@@ -1416,7 +1416,8 @@ watch first, and looks at each goal (`label_watch.look`) as `Work.for_goal` in i
 failure never stops the next. The planner service also looks at one goal at once, behind the request
 (`passes.once("label watch of one goal", ...)`): when a watching goal is created, when its watch is turned on
 again, and when it resumes. `POST /v1/goals/{id}/sweep` (Check for new issues now) waits for a look of a watching
-goal before it sweeps, and its answer's `errors` start with what the look could not do. A goal is looked at by one
+goal before it sweeps, and its answer's `errors` start with what the look could not do. Only an active goal that watches a label is offered the button
+(`goal_moves.for_goal`). A goal is looked at by one
 look at a time (`Hooks.looking`): a second that starts while one runs does nothing. A paused goal is skipped. For
 a goal that is not paused a look:
 
