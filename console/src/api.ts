@@ -270,6 +270,8 @@ export interface Task {
   review_claimed_by?: string | null;
   // The issues a blocked task waits on, as refs.
   depends_on?: string[];
+  // The issues in depends_on that are still open. Absent on a row from before the field.
+  waits_on?: string[];
   // Why the scheduler holds a queued task; null for one it does not hold, and for a task in any other status.
   held?: TaskHold | null;
   // What a queued task nothing holds waits for, as the server says it; null for any other task.
