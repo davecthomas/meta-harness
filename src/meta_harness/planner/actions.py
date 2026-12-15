@@ -1092,18 +1092,20 @@ def base_said(base: dict) -> str:
     """What the operator is told of a failing base they are asked about (planner.base_fix's row). A failure of the
     code was rerun first, and a task can fix it. A check that stopped where the code is not to blame is said as the
     pull request's own stop is (said.py KINDS, by the cause the repair row keeps): which check, how often and why, in
-    the host's words when it gave some. A task to fix it is offered only when some check is the code's to fix. A time
+    the host's words when it gave some. Which checks failed and which stopped is the one rule Repo health reads too
+    (base_repair.failed_and_stopped). A task to fix it is offered only when some check is the code's to fix. A time
     limit that is too low is not among the row's checks here: it is the repo's limit, listed apart
     (planner/base_fix.py needs_asking, planner/check_limits.py)."""
     from meta_harness.planner import base_fix
+    from meta_harness.run_service import base_repair
 
     count = len(base.get("checks") or [])
     name = str(base.get("repo") or "The repo").rsplit("/", 1)[-1]
     host = [check for check in base.get("checks") or [] if check.get("host")]
     if host:
         task = base_fix.for_a_task(base)
-        fixes = [str(check["command"]) for check in task if check.get("host")]
-        stops = [check for check in host if check not in task]
+        failed, stops = base_repair.failed_and_stopped(host)
+        fixes = [str(check["command"]) for check in failed]
         said_ = []
         if fixes:
             said_.append(
