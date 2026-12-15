@@ -331,6 +331,28 @@ REGISTRY: list[EventType] = [
             ["pr_url", "fix_round", "source"],
         ),
     ),
+    # v3 adds, for a fix round, what it was asked to fix (run_service/shared.py ASKS), with the failed checks by name
+    # when it was asked for them and the review's round when it was asked for its findings. A round that left the
+    # head where it was stores no new checks event (events.checks_id), so the next fix run's list of earlier rounds
+    # is built from these (run_service/earlier_rounds.py). Left out of a fix round of a workflow from before it.
+    EventType(
+        "pull_request_summary",
+        3,
+        _object(
+            {
+                "pr_url": {"type": "string"},
+                "fix_round": {"type": "integer"},
+                "source": {"type": "string", "enum": ["run", "recorded", "files"]},
+                "heading": {"type": "string"},
+                "text": {"type": "string"},
+                "changed": {"type": "boolean"},
+                "asked": {"type": "string", "enum": ["checks", "findings", "security", "conflict"]},
+                "checks": {"type": "array", "items": {"type": "string"}},
+                "review_round": {"type": "integer"},
+            },
+            ["pr_url", "fix_round", "source"],
+        ),
+    ),
     # The review loop on a task's pull request
     # An operator sent a task whose workflow had ended back to the queue: a retry, or a merge they asked for
     EventType(

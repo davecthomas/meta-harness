@@ -160,6 +160,90 @@ def test_the_first_fix_run_after_a_send_back_is_told_the_earlier_rounds():
     assert earlier_rounds.read(Events(CHECKS_ROUND[:2]), "t-1") == "", "the first round has no earlier one"
 
 
+# Two fix rounds asked of the same failed checks at one commit: the checks failed the same way when run again, so the
+# second stored no new checks event (events.checks_id). Each summary says what its round was asked (v3).
+SAME_HEAD = [
+    _event(10, "pull_request_opened", pr_url="u"),
+    _event(11, "pull_request_checks", head_sha="c1", state="failed", failed=["tests"]),
+    _event(
+        12,
+        "pull_request_summary",
+        fix_round=1,
+        text="Changed nothing: test_db needs a database the runner lacks.",
+        changed=False,
+        asked="checks",
+        checks=["tests"],
+    ),
+    _event(13, "task_status_changed", to="review_unresolved"),
+    _event(14, "task_status_changed", to="queued"),
+    _event(
+        15,
+        "pull_request_summary",
+        fix_round=1,
+        text="Changed nothing: the runner image has no Postgres, which only the repo's CI setup can add.",
+        changed=False,
+        asked="checks",
+        checks=["tests"],
+    ),
+]
+
+
+def test_two_fix_rounds_for_the_same_checks_at_one_commit_are_each_told_to_the_next_fix_run():
+    """The stronger model's own answer that it changed nothing was on the task's timeline but missing from the next
+    fix prompt: the round event it answered was stored once, and the first fix run's summary had answered it."""
+    found = earlier_rounds.rounds(SAME_HEAD)
+
+    assert [(r["asked"], r["checks"], r["changed"], r["answered"]) for r in found] == [
+        ("checks", ["tests"], False, True),
+        ("checks", ["tests"], False, True),
+    ], "the round event is listed once, in the first summary's place, and the second summary is a round of its own"
+    said = earlier_rounds.read(Events(SAME_HEAD), "t-1")
+    assert said.count("These checks failed, and a fix run tried to make them pass:\n- tests") == 2
+    assert said.index("test_db needs a database") < said.index(
+        "Its fix run changed nothing, and said:\nChanged nothing: the runner image has no Postgres"
+    ), "in order, the second marked as changing nothing, with its answer"
+
+
+def test_older_summaries_pair_as_before_and_a_round_already_answered_takes_no_second_answer():
+    """v1 and v2 summaries say nothing of what their round asked, so each answers the round still asking."""
+    older = [
+        {**e, "payload": {k: v for k, v in e["payload"].items() if k not in ("asked", "checks")}} for e in SAME_HEAD
+    ]
+    found = earlier_rounds.rounds(older)
+
+    assert [(r["asked"], r["fixed"]) for r in found] == [
+        ("checks", "Changed nothing: test_db needs a database the runner lacks.")
+    ], "the second summary had no round event to answer, so it is left out as before"
+    assert earlier_rounds.rounds(EVENTS)[0]["fixed"] == "Added the empty case to x.py."
+
+
+def test_a_summary_that_says_its_round_is_that_round_of_every_kind():
+    events = [
+        _event(10, "pull_request_opened", pr_url="u"),
+        _event(11, "pull_request_summary", fix_round=1, text="Merged main into the branch.", asked="conflict"),
+        _event(12, "review_submitted", verdict="changes", summary="It skips a case.", findings=[{"body": "Add it."}]),
+        _event(13, "pull_request_reviewed", round=1, verdict="changes"),
+        _event(14, "pull_request_summary", fix_round=2, text="Added the empty case.", asked="findings", review_round=1),
+        _event(15, "pull_request_summary", fix_round=3, text="Pinned the action.", asked="security", changed=True),
+        _event(16, "review_submitted", verdict="changes", summary="Still wrong.", findings=[]),
+        _event(17, "pull_request_reviewed", round=2, verdict="changes"),
+    ]
+    found = earlier_rounds.rounds(events)
+
+    assert [(r["asked"], r["round"], r["answered"]) for r in found] == [
+        ("conflict", None, True),
+        ("findings", 1, True),
+        ("security", None, True),
+        ("findings", 2, False),
+    ], "the review round is listed once, with its fix run's answer, and the round being fixed has none yet"
+    said = earlier_rounds.said(found)
+    assert "The pull request conflicted with its base branch, and a fix run tried to resolve the conflict." in said
+    assert "Round 1 asked for:\nIt skips a case.\n- the change: Add it.\nIts fix run said it changed:" in said
+    assert "A security review did not pass the change, and a fix run tried to fix what it found." in said
+    assert "Still wrong." not in said
+    assert "Its last review, round 2, asked for:\nStill wrong." in earlier_rounds.last_try(events, [])
+
+
 def test_a_start_over_is_told_what_ended_the_last_try():
     said = earlier_rounds.last_try(EVENTS[:7], ["deploy/a.sh", "deploy/a.sh"])
     assert "Its last review, round 1, asked for:\nIt skips a case.\n- x.py: Add the empty case." in said
