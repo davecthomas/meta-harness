@@ -918,7 +918,7 @@ async def test_no_run_is_started_into_a_down_system_and_each_task_is_told_in_the
     assert len(said_once) == 2 and {p["kind"] for p in said_once} == {"outside"}
 
     # GitHub Actions being down holds no start: a run needs it only at its end, and waits there.
-    state["down"] = ["github_actions", "github_webhooks"]
+    state["down"] = ["github_actions", "tracker_jira"]
     assert sorted((await admission.pass_once()).started) == sorted([first, second])
 
 
