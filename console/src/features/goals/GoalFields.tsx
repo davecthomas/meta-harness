@@ -1,6 +1,10 @@
-import { speaking } from "../speech/SpeakButton";
 import { LOCKED_SENTENCE } from "./steps/locked";
-import { Stack, Text, TextInput, Textarea } from "@mantine/core";
+import { Button, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Link } from "react-router-dom";
+import { IconSparkles } from "@tabler/icons-react";
+import { ChangePencil } from "./ChangePencil";
+import { changeLink, type ChangeStep } from "./changeLink";
+import { valuesOf } from "./steps/useGoalForm";
 import { api, goalTitle, type Goal } from "../../api";
 import { OWN, trackerTitle } from "../trackers/refs";
 import { InlineEdit, InlineSwitch } from "./InlineEdit";
@@ -36,30 +40,29 @@ export function TitleField({ goal, readOnly, save }: FieldProps) {
   );
 }
 
-export function DescriptionField({ goal, readOnly, save }: FieldProps) {
+// The step of the Change goal page that holds the description: step 3 for a goal described in words, else step 4.
+export function descriptionStep(goal: Goal): ChangeStep {
+  return valuesOf(goal).source === "describe" ? 3 : 4;
+}
+
+// The description, read-only. Its pencil opens Change goal at the step that holds it, so a new description plans
+// the goal again like any other change. An ended goal has no pencil.
+export function DescriptionField({ goal, readOnly }: Pick<FieldProps, "goal" | "readOnly">) {
   return (
-    <InlineEdit<string>
-      label="description"
-      multiline
-      readOnly={readOnly}
-      value={goal.statement}
-      display={<Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{goal.statement}</Text>}
-      same={sameText}
-      check={(v) => (v.trim() ? null : "Describe the goal.")}
-      save={(v) => save({ statement: v.trim() })}
-      input={({ value, onChange, invalid }) => (
-        <Textarea
-          aria-label="Description"
-          autosize
-          minRows={3}
-          maxLength={4000}
-          value={value}
-          error={invalid}
-          onChange={(e) => onChange(e.currentTarget.value)}
-          {...speaking(value, onChange)}
-        />
-      )}
-    />
+    <Group gap="xs" wrap="nowrap" align="flex-start" justify="space-between">
+      <Text size="sm" style={{ whiteSpace: "pre-wrap", minWidth: 0 }}>{goal.statement}</Text>
+      {!readOnly && <ChangePencil goalId={goal.id} step={descriptionStep(goal)} what="description" />}
+    </Group>
+  );
+}
+
+// Improve with AI on the goal's page: it opens Change goal at the description's step, where the rewrite is saved
+// with the rest of the change. An ended goal has none.
+export function ImproveLink({ goal }: { goal: Goal }) {
+  return (
+    <Button component={Link} to={changeLink(goal.id, descriptionStep(goal))} size="compact-sm" variant="light" leftSection={<IconSparkles size={14} />} style={{ alignSelf: "flex-start" }}>
+      Improve with AI
+    </Button>
   );
 }
 
