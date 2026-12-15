@@ -159,6 +159,8 @@ with workflow.unsafe.imports_passed_through():
     from meta_harness.run_service.shared import (
         FollowUpsRequest,
         ALREADY_DONE,
+        ASKED_CHECKS,
+        ASKED_FINDINGS,
         ALREADY_DONE_REASON,
         NEEDS_PERSON,
         needs_person,
@@ -193,6 +195,7 @@ with workflow.unsafe.imports_passed_through():
         PreparedRun,
         PublishRequest,
         PublishResult,
+        ReviewPolicy,
         RouteRequest,
         RouteResult,
         RunTaskInput,
@@ -307,12 +310,14 @@ SECURITY_ASKS = (
     "files, take it out."
 )
 
-# What a fix round was asked to fix, as the record of a round that changed nothing names it: failed checks only, or
-# "findings" (a review's), "security" (a security review's) or "conflict" (with the base). said.py ASKED_FOR words each.
-ASKED_CHECKS = "checks"
 # The patch behind which a fix round asked only for failed checks that changes nothing runs those checks once more at
 # the same head, and their result decides (RunTask._fix, _review_loop). A workflow from before it ends the loop there.
 CHECKS_AGAIN_PATCH = "fix-changed-nothing-checks-again"
+# Who makes a sent-back task's fix runs, as the status that sends it back to review records it (RunTask._fix_author):
+# a pair routed at the task's floor, above the tier its work was written at, or the pair that wrote it, when routing
+# gave none stronger. said.py FIXES_BY words each. A task whose floor is not above that tier records neither.
+FIXES_STRONGER = "stronger"
+FIXES_SAME = "same"
 
 
 @workflow.defn
@@ -931,11 +936,6 @@ class RunTask:
             else:
                 route_result = await self._route(prepared.prompt, floor, request.ceiling)
                 tier, candidates = route_result.tier, route_result.candidates
-                if self._task_id:
-                    self._route_no += 1
-                    await self._record(
-                        record_route, RouteRecord(self._task_id, self._route_no, floor, request.ceiling, route_result)
-                    )
             pending = list(candidates)
             # The paused run the next one goes on from, and whether its prompt says it was paused.
             resume_from, resumed = "", False
@@ -1259,11 +1259,6 @@ class RunTask:
         attempts: list[Attempt] = list(earlier or []) if earlier and workflow.patched("parallel-runs-number-on") else []
         first = len(attempts) + 1
         route_result = await self._route(prepared.prompt, request.floor, request.ceiling)
-        if self._task_id:
-            self._route_no += 1
-            await self._record(
-                record_route, RouteRecord(self._task_id, self._route_no, request.floor, request.ceiling, route_result)
-            )
         picked = route_result.candidates[: request.attempts]
         share = (limit / len(picked)).quantize(Decimal("0.0001"))
         if self._goal_id and self._holds() and workflow.patched("parallel-goal-budget"):
@@ -1392,6 +1387,10 @@ class RunTask:
             number = next(numbers)
 
     async def _route(self, prompt: str, floor: str, ceiling: str) -> RouteResult:
+        """The router's tier and candidates for the task, between floor and ceiling, recorded as the task's next route
+        (record_route): every route its runs take is in its record, numbered on from the routes it had, and what reads
+        the task's tier reads the newest. The run loop, parallel attempts and a sent-back task's fix runs all route
+        here (_fix_author)."""
         info = workflow.info()
         result = await self._activity(
             route,
@@ -1408,6 +1407,9 @@ class RunTask:
             confidence,
             ", ".join(c.label for c in result.candidates),
         )
+        if self._task_id:
+            self._route_no += 1
+            await self._record(record_route, RouteRecord(self._task_id, self._route_no, floor, ceiling, result))
         return result
 
     async def _publish(
@@ -1556,12 +1558,7 @@ class RunTask:
             )
             if not check.prompt:
                 return check
-            policy = await self._activity(
-                review_policy,
-                f"{loop.author.engine}:{loop.author.model}",
-                start_to_close_timeout=RECORD_TIMEOUT,
-                retry_policy=PREPARE_RETRY,
-            )
+            policy = await self._review_policy(loop)
             why = "no other model can review it. A sysadmin can add one under AI models, Review a pull request"
             cause = ""
             for reviewer in policy.reviewers:
@@ -1607,13 +1604,23 @@ class RunTask:
 
     async def _fix_rounds(self, loop: "_Loop") -> int:
         """How many fix runs the task policy allows."""
-        policy = await self._activity(
-            review_policy,
-            f"{loop.author.engine}:{loop.author.model}",
-            start_to_close_timeout=RECORD_TIMEOUT,
-            retry_policy=PREPARE_RETRY,
-        )
+        policy = await self._review_policy(loop)
         return policy.max_rounds
+
+    async def _review_policy(self, loop: "_Loop") -> ReviewPolicy:
+        """The task policy's review rules for the loop's pull request: its reviewers, its fix rounds and its waits. The
+        model that wrote the pull request never reviews it. The model that makes the loop's fix runs, when another
+        (a stronger model's, _fix_author), reviews only when no other model can, like the model of every run that
+        committed to the branch (activities.review_policy): its fixes land during the loop, and the reviewers are
+        read once for the whole loop. The one call of the activity, so every review, security review and check of
+        the work keeps that rule."""
+        writer = f"{loop.writer.engine}:{loop.writer.model}"
+        fixer = f"{loop.author.engine}:{loop.author.model}"
+        # One value, as every workflow from before the fix author could differ sent it, so its history replays.
+        args = [writer] if fixer == writer else [writer, fixer]
+        return await self._activity(
+            review_policy, args=args, start_to_close_timeout=RECORD_TIMEOUT, retry_policy=PREPARE_RETRY
+        )
 
     async def _security_fix(
         self, loop: "_Loop", from_run: str, published: PublishResult, checked: SecurityResult, round_no: int
@@ -1683,13 +1690,15 @@ class RunTask:
         info = workflow.info()
         state = await self._earlier_work()
         attempts = list(state.attempts)
+        # The route its fix runs took, when the task's floor is above the tier its work was written at (_fix_author).
+        routed: RouteResult | None = None
 
         def result(outcome: str, reason: str, published: PublishResult | None, spent: Decimal) -> RunTaskResult:
             workflow.logger.info("%s: resumed (%s), %s: %s", info.workflow_id, request.resume, outcome, reason)
             return RunTaskResult(
                 template=prepared.template,
                 prompt=prepared.prompt,
-                route=None,
+                route=routed,
                 attempts=attempts,
                 harness=None,
                 spent_usd=str(spent),
@@ -1726,11 +1735,13 @@ class RunTask:
                 self._go_on = await self._kept_work(request, prepared, state)
             return None, attempts
         loop = _Loop(request, prepared, state.author, state.published, limit, Decimal(0), attempts, None)
+        fixes_by, fixes, routed = await self._fix_author(loop, request, prepared, state)
         await self._task_status(
             "running",
-            "its pull request is open again, back to its checks and review",
+            "its pull request is open again, back to its checks and review" + fixes_by,
             loop.published.pr_url,
             kind="back_to_review",
+            facts=fixes,
         )
         if request.resume == "merge":
             asked = f"an operator asked for the merge at {loop.head[:12]}"
@@ -1805,6 +1816,85 @@ class RunTask:
         workflow.logger.info("%s: goes on from the work of run %s on %s", where, kept, state.last_by.label)
         return kept, state.last_by
 
+    async def _fix_author(
+        self, loop: "_Loop", request: RunTaskInput, prepared: PreparedRun, state: ResumeState
+    ) -> tuple[str, dict[str, Any], RouteResult | None]:
+        """Who makes a sent-back task's fix runs: the pair that wrote its work, unless the task's floor is now above the
+        tier that pair was routed at, as when the Task Manager asked for a stronger model's fix rounds (fix_again).
+        Then the router the run loop asks gives a pair at the floor (_route, which records the route), and it makes
+        every fix run of the loop, at its tier's thinking level. The model that wrote the pull request still never
+        reviews it, and the new pair reviews only when no other model can (_review_policy).
+
+        When routing gives nothing stronger (no candidate above that tier, a ceiling below the floor, no key for the
+        tier's models), the pair that wrote it goes on, and the task never fails for it. Returns what the status that
+        sends the task back to review adds of it: in words for its reason, and as facts that name the pair and whether
+        it is stronger (FIXES_STRONGER, FIXES_SAME), which said.py words. And the route, when one was asked. A pinned
+        task runs its pin. Behind a patch, since a workflow from before it never routed here."""
+        if prepared.pinned or not _above(request.floor, state.author_tier, state.tiers):
+            return "", {}, None
+        if not workflow.patched("resumed-fixes-at-floor"):
+            return "", {}, None
+        wrote = loop.author
+        try:
+            routed = await self._route(prepared.prompt, request.floor, request.ceiling)
+        except ActivityError as err:
+            if isinstance(err.cause, CancelledError):
+                raise
+            self._log_unrouted(err)
+            facts = {"fixes": FIXES_SAME, "fixer": wrote.label, "floor": request.floor}
+            return f"; routing at the {request.floor} tier failed, so {wrote.label} fixes it", facts, None
+        if routed.candidates and _above(routed.tier, state.author_tier, routed.tiers):
+            loop.author, loop.thinking = routed.candidates[0], routed.thinking
+            workflow.logger.info(
+                "%s: its fix runs go to %s, routed at tier %s above %s's tier %s",
+                self._where(),
+                loop.author.label,
+                routed.tier,
+                wrote.label,
+                state.author_tier,
+            )
+            facts = {"fixes": FIXES_STRONGER, "fixer": loop.author.label, "tier": routed.tier}
+            return f"; its fix runs are on {loop.author.label}, routed at the {routed.tier} tier", facts, routed
+        # The route is the router's answer, recorded as any other: a ceiling or the tiers gave it no higher tier.
+        workflow.logger.info(
+            "%s: routing at tier %s gave tier %s, no higher than %s's, so that pair makes the fix runs",
+            self._where(),
+            request.floor,
+            routed.tier,
+            wrote.label,
+        )
+        facts = {"fixes": FIXES_SAME, "fixer": wrote.label, "floor": request.floor, "tier": routed.tier}
+        return f"; routing at the {request.floor} tier gave {routed.tier}, so {wrote.label} fixes it", facts, routed
+
+    def _log_unrouted(self, err: ActivityError) -> None:
+        """Logs a route a sent-back task's fix runs could not get, under the mark of its cause: a setting (no key for
+        the tier's models, a candidate that does not resolve), the HTTP Gateway, or Muxxy's own code. Each has its own
+        words, so System health tells them apart."""
+        unrouted, where = getattr(err.cause, "type", None) or "", self._where()
+        if unrouted == "HarnessConfigError":
+            workflow.logger.warning(
+                "%s: a setting kept the fix runs from a stronger model, so the model that wrote the work makes them: %s",
+                where,
+                err.cause or err,
+                extra={"problem": "setup", "fix_at": "config:tiers"},
+            )
+        elif unrouted == "GatewayRouteError":
+            workflow.logger.warning(
+                "%s: the HTTP Gateway did not route the fix runs to a stronger model, so the model that wrote the work "
+                "makes them: %s",
+                where,
+                err.cause or err,
+                extra={"problem": "outside"},
+            )
+        else:
+            workflow.logger.error(
+                "%s: routing the fix runs to a stronger model failed unexpectedly, so the model that wrote the work "
+                "makes them: %s",
+                where,
+                err.cause or err,
+                extra={"problem": "defect"},
+            )
+
     async def _review_loop(
         self,
         loop: "_Loop",
@@ -1819,12 +1909,7 @@ class RunTask:
         info = workflow.info()
         log = workflow.logger
         try:
-            policy = await self._activity(
-                review_policy,
-                f"{loop.author.engine}:{loop.author.model}",
-                start_to_close_timeout=RECORD_TIMEOUT,
-                retry_policy=PREPARE_RETRY,
-            )
+            policy = await self._review_policy(loop)
             loop.max_rounds = policy.max_rounds
             loop.merge_wait_minutes = policy.merge_wait_minutes
             fixes = 0
@@ -2145,7 +2230,7 @@ class RunTask:
                     if fix.failed_checks
                     else "security"
                     if insecure
-                    else "findings"
+                    else ASKED_FINDINGS
                 )
                 stopped = await self._fix(loop, fix, fixes + resolves, asked=asked)
                 if stopped:
@@ -2930,12 +3015,7 @@ class RunTask:
         to the repository can do the work: every blocking finding is such a step, or a clean verdict's summary is
         one, which is never taken as done. (False, "", "") when no other model could be asked: the task then fails
         as one that changed nothing always has."""
-        policy = await self._activity(
-            review_policy,
-            f"{loop.author.engine}:{loop.author.model}",
-            start_to_close_timeout=RECORD_TIMEOUT,
-            retry_policy=PREPARE_RETRY,
-        )
+        policy = await self._review_policy(loop)
         if not policy.reviewers:
             return False, "", ""
         prompt = await self._loop_prompt(loop.prompt_request("already_done", answer=harness.answer or ""))
@@ -3505,6 +3585,12 @@ def _unresolved_conflict(clean_blocked: str, tries: int) -> str:
     return f"the pull request conflicts with its base, and {tried}"
 
 
+def _above(tier: str, other: str, tiers: list[str]) -> bool:
+    """Whether tier is above other among the router's tiers, lowest first. False when either is not one of them: a
+    pinned pair has no tier, and a history from before the tiers were read names none."""
+    return tier in tiers and other in tiers and tiers.index(tier) > tiers.index(other)
+
+
 def _earlier_rounds(attempts: list[Attempt]) -> int:
     """How many review rounds the task has had: its runs that reviewed the pull request and finished. A round whose first reviewer
     pair gave no verdict and whose next did counts twice, which skips a number but never repeats one."""
@@ -3527,7 +3613,10 @@ class _Loop:
     ) -> None:
         self.request = request
         self.prepared = prepared
+        # The pair that makes the loop's fix runs, and the pair that wrote the pull request, which never reviews it:
+        # the same pair, unless a sent-back task's fixes go to a stronger one (RunTask._fix_author).
         self.author = author
+        self.writer = author
         self.published = published
         self.head = published.commit
         self.limit = limit

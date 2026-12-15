@@ -552,7 +552,8 @@ KINDS: dict[str, Kind] = {
     "security_fixing": Kind(
         "A security review did not pass the change to {files}.", "A fix run is working on what it found."
     ),
-    "back_to_review": Kind("{Pr} is open again.", "Its checks and a review come next."),
+    # {fixes_by}: who makes its fixes, when its floor rose above the tier its work was written at (FIXES_BY).
+    "back_to_review": Kind("{Pr} is open again{fixes_by}.", "Its checks and a review come next."),
     "waiting_for_checks": Kind("{Pr} is open.", "Muxxy waits for its checks."),
     "reviewing": Kind("The checks of {pr} {checks_found}.", "Review {round} is running."),
     "base_in_review_stands": Kind(
@@ -1060,6 +1061,16 @@ ASKED_FOR = {
 }
 
 
+# Who makes a sent-back task's fixes, by the `fixes` fact its record keeps (run_service/workflows.py _fix_author), as a
+# clause after the pull request it names: a stronger model routed at the task's floor, or the model that wrote it when
+# routing gave none stronger. A task sent back with its floor where it was, and a record from before the fact, say
+# nothing of it.
+FIXES_BY = {
+    "stronger": ", and a stronger model makes its fixes",
+    "same": ", and the model that wrote it keeps making its fixes, since no stronger model could take them",
+}
+
+
 # Why a review or security review gave no verdict, by the cause its record names: one that never ran, since the task's
 # spend limit or its goal's budget was used before it, says so. Any other cause, and a record from before causes were
 # recorded, reads as one that gave none.
@@ -1224,6 +1235,8 @@ class _Facts(dict):
             return _NO_VERDICT.get(str(self.get("cause") or ""), "gave no verdict")
         if key == "asked_for":
             return ASKED_FOR.get(str(self.get("asked") or ""), "")
+        if key == "fixes_by":
+            return FIXES_BY.get(str(self.get("fixes") or ""), "")
         if key == "why_stopped":
             # What stopped a review loop after its review passed, as its card says it, without the card's step: a
             # clause, to follow "but".
