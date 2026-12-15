@@ -873,7 +873,9 @@ def _record_summary(request: PublishRequest, pr_url: str, part: pr_summary.Secti
     the console can say whose words they are. Once per run and round, however often the activity is retried.
     A fix round's also says whether its run changed anything (`changed`): commit, the branch's head after its push,
     against the head before the run (PublishRequest.head). A fix run that changed nothing has usually found that a
-    check fails for a reason outside the change, and its answer says why: it is kept here like any round's.
+    check fails for a reason outside the change, and its answer says why: it is kept here like any round's. And what
+    the round was asked to fix (`asked`, with its `checks` or its `review_round`), so the next fix run is told this
+    round even when a round at the same head stored no new checks event (earlier_rounds.py).
 
     It appends at once rather than through the outbox, so the event is stored before Publish returns. An
     unreachable event service raises, so Temporal retries Publish, which finds the pull request and reads the
@@ -889,6 +891,12 @@ def _record_summary(request: PublishRequest, pr_url: str, part: pr_summary.Secti
     }
     if request.fix_round and request.head and commit:
         payload["changed"] = commit != request.head
+    if request.fix_round and request.asked:
+        payload["asked"] = request.asked
+        if request.checks:
+            payload["checks"] = list(request.checks)
+        if request.review_round:
+            payload["review_round"] = request.review_round
     try:
         events.append(
             "pull_request_summary",
@@ -896,9 +904,7 @@ def _record_summary(request: PublishRequest, pr_url: str, part: pr_summary.Secti
             task_id=request.task_id,
             run_id=request.run_id,
             event_id=events.stable_id(request.task_id, "pull_request_summary", request.run_id, request.fix_round),
-            # The first version for a summary that says nothing of changed, so only a fix round's needs an event
-            # service that knows the second: one rolled back under a newer worker refuses it (422).
-            schema_version=events.SUMMARY_VERSION if "changed" in payload else 1,
+            schema_version=events.summary_version(payload),
         )
     except httpx.HTTPStatusError as err:
         if err.response.status_code == 422:

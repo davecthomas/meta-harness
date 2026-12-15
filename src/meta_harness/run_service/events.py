@@ -70,9 +70,14 @@ def _present(**fields: Any) -> dict[str, Any]:
     return {key: value for key, value in fields.items() if value}
 
 
-# The version of pull_request_summary that Publish records for a fix round's summary that says whether its run changed
-# anything (v2's changed, events/types.py). Any other summary stays v1 (activities._record_summary).
-SUMMARY_VERSION = 2
+def summary_version(payload: dict[str, Any]) -> int:
+    """The version of pull_request_summary a summary payload is recorded at (events/types.py): v3 for a fix round's
+    that says what it was asked (asked), v2 for one that says only whether its run changed anything (changed), and v1
+    for any other. The oldest that holds its fields, so an event service rolled back under a newer worker refuses
+    only the summaries it cannot hold."""
+    if "asked" in payload:
+        return 3
+    return 2 if "changed" in payload else 1
 
 
 # The version of merge_checks that the wait for a merge commit's checks records. v2 adds the checks that stopped where
