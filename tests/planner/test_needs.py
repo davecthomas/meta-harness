@@ -184,6 +184,8 @@ RAW_FIELD_RULES_ALLOWED = {
     "features/goals/api.ts": DISPLAY
     + "which list shows a served goal: the status filter its query sends, so the store moves a row as the service lists it",
     "features/goals/RunningTimer.tsx": DISPLAY + "the timer's label by whether the goal ended or paused",
+    "features/goals/WhatHappens.tsx": DISPLAY
+    + "the line under Let them finish when a task in a removed repo waits on its pull request; it asks nothing",
     "features/goals/noTasks.tsx": DISPLAY
     + "the words for a goal with no tasks, by whether it has started; it asks nothing of anyone",
     "features/goals/tabs/SettingsTab.tsx": DISPLAY + "Met or Ended beside the date the goal closed",

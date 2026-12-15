@@ -6,6 +6,7 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChangeGoalPage } from "./ChangeGoalPage";
 import { theme } from "../../theme";
+import { say } from "../../said";
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -36,9 +37,35 @@ const GOAL = {
   issues: [],
 };
 
+// What saving a change would do, worked out from the query as the planner does for a goal with one task running
+// in o/a and two issues not started there, one of them the goal's own.
+function preview(query: URLSearchParams) {
+  const repos = (query.get("repos") ?? "").split(",").filter(Boolean);
+  const removed = repos.includes("o/a") ? [] : ["o/a"];
+  const added = repos.filter((r) => r !== "o/a");
+  const same = !removed.length && !added.length && (query.get("label") ?? "") === "export";
+  const plan = same && !query.get("refs") && query.get("described") !== "true" ? "none" : "now";
+  return {
+    removed,
+    added,
+    running: removed.length ? [{ task_id: "t-1", title: "Cache the report", repo: "o/a", status: "running", pr_url: null }] : [],
+    not_started: removed.length
+      ? [
+          { ref: "github:o/a#11", title: "Page the export", repo: "o/a", created: true },
+          { ref: "github:o/a#3", title: "Export is slow", repo: "o/a", created: false },
+        ]
+      : [],
+    plan,
+    why: null,
+    planning_usd: "5.00",
+    refused: repos.length ? [] : ["a goal needs at least one repo: pick one"],
+  };
+}
+
 function stub(goal: Record<string, unknown> = GOAL, pick: Record<string, string> = {}, said?: string) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (url === "/v1/goals/g-1/repos/pick" && init?.method === "POST") return respond(said ? { repos: pick, said } : { repos: pick });
+    if (url.startsWith("/v1/goals/g-1/change")) return respond(preview(new URL(url, "http://x").searchParams));
     if (url === "/v1/needs") return respond({ needs: [], waiting: [], informs: [] });
     if (url === "/v1/goals/g-1") return respond(goal);
     if (url === "/v1/repos" || url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/a" }, { name: "o/b" }] });
@@ -80,6 +107,53 @@ test("the top of the page and every step folded, with step 1 locked", async () =
   for (const q of ["Which repositories and issue tracker?", "Which issues?", "How should it run?"]) expect(screen.getByLabelText(`Change: ${q}`)).toBeTruthy();
   expect(screen.queryByLabelText("Change: What does the goal start from?")).toBeNull();
   expect(screen.queryByText("Changed")).toBeNull();
+  expect(screen.queryByTestId("what-happens")).toBeNull();
+});
+
+test("moving the goal to another repo shows the running tasks, the issues not started and the plan", async () => {
+  stub();
+  show("/goals/g-1/change?step=2");
+  const step = await screen.findByTestId("step-2");
+  fireEvent.click(await within(step).findByRole("checkbox", { name: /o\/a/ }));
+  fireEvent.click(within(step).getByRole("checkbox", { name: /o\/b/ }));
+  const box = await screen.findByTestId("what-happens");
+  expect(await within(box).findByText("1 task is running in o/a.")).toBeTruthy();
+  expect((within(box).getByLabelText("Cancel them and close their pull requests") as HTMLInputElement).checked).toBe(false);
+  expect((within(box).getByLabelText("Let them finish in o/a") as HTMLInputElement).checked).toBe(false);
+  expect(within(box).getByText("2 issues in o/a have not started. They leave the goal.")).toBeTruthy();
+  expect((within(box).getByLabelText("Close them in GitHub Issues as not planned") as HTMLInputElement).checked).toBe(true);
+  expect(within(box).getByText("1 of them existed before the goal, so it stays open.")).toBeTruthy();
+  expect(within(box).getByTestId("plan-sentence").textContent).toBe("Muxxy plans the goal again for o/b. You approve the new plan before any task runs.");
+  expect(screen.queryByTestId("save-refused")).toBeNull();
+});
+
+test("at YOLO the plan sentence says Muxxy approves the new plan itself", async () => {
+  stub({ ...GOAL, autonomy: "yolo" });
+  show("/goals/g-1/change?step=3");
+  fireEvent.change(await screen.findByLabelText("What should change"), { target: { value: "Also cover the CSV export." } });
+  const box = await screen.findByTestId("what-happens");
+  await waitFor(() => expect(within(box).getByTestId("plan-sentence").textContent).toBe("Muxxy plans the goal again with your change. Muxxy approves the new plan itself."));
+});
+
+test("a change to step 4 alone says Muxxy doesn't plan the goal again", async () => {
+  stub();
+  show("/goals/g-1/change?step=4");
+  const step = await screen.findByTestId("step-4");
+  fireEvent.click(within(step).getByTestId("more-settings"));
+  fireEvent.change(within(step).getByLabelText("Priority"), { target: { value: "3" } });
+  const box = await screen.findByTestId("what-happens");
+  await waitFor(() => expect(within(box).getByTestId("plan-sentence").textContent).toBe("Muxxy saves the change and doesn't plan the goal again."));
+  expect(within(box).queryByTestId("running-tasks")).toBeNull();
+});
+
+test("each reason the save would be refused shows by the buttons", async () => {
+  stub();
+  show("/goals/g-1/change?step=2");
+  const step = await screen.findByTestId("step-2");
+  fireEvent.click(await within(step).findByRole("checkbox", { name: /o\/a/ }));
+  const refused = await screen.findByTestId("save-refused");
+  expect(refused.textContent).toContain(say("a goal needs at least one repo: pick one"));
+  expect(refused.nextElementSibling?.textContent).toContain("Cancel");
 });
 
 test("step 2 keeps the repo picker open to change and locks the tracker", async () => {
@@ -203,6 +277,7 @@ test("picked issues are held as the change and mark step 3 Changed", async () =>
     if (url.startsWith("/v1/trackers/issues/list")) {
       return respond({ issues: [{ ref: "github:o/a#7", number: 7, title: "Slow export", labels: [], status: "open", repo: "o/a", updated_at: "2026-01-01", held_by: null }], age_seconds: 0, error: "" });
     }
+    if (url.startsWith("/v1/goals/g-1/change")) return respond(preview(new URL(url, "http://x").searchParams));
     if (url === "/v1/needs") return respond({ needs: [], waiting: [], informs: [] });
     if (url === "/v1/goals/g-1") return respond(GOAL);
     if (url === "/v1/repos" || url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/a" }] });

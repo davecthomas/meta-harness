@@ -122,6 +122,31 @@ export interface PlanAsk {
   starts?: string;
 }
 
+// A change to a goal as the Change goal page holds it: the repos and label after it, the issues it adds, and
+// whether it edits the description or describes a change in words (planner/goal_edits.py Change).
+export interface GoalChange {
+  repos: string[];
+  label: string;
+  refs: string[];
+  described: boolean;
+}
+
+// What saving a change would do (planner/goal_edits.py what_happens). running: started tasks in a removed repo;
+// ready and review_unresolved wait on an open pull request. not_started: issues in a removed repo with no work
+// started; created says the goal made the issue, so only those can be closed. plan: a planning run starts on save
+// (now), waits for the one drafting (waits), only keeps the change, with why (kept), or does not run (none).
+// refused: each reason the save would be refused, in the save's words.
+export interface ChangePreview {
+  removed: string[];
+  added: string[];
+  running: { task_id: string; title: string | null; repo: string; status: "running" | "taken_over" | "ready" | "review_unresolved"; pr_url: string | null }[];
+  not_started: { ref: string; title: string; repo: string; created: boolean }[];
+  plan: "now" | "waits" | "kept" | "none";
+  why: string | null;
+  planning_usd: string | null;
+  refused: string[];
+}
+
 export interface PlanGlance {
   tasks: number;
   repos: string[];
@@ -539,6 +564,13 @@ export const goalsApi = {
   // goal row; the pick is a paid model call, so it changes the goal's spend.
   pickRepos: (goalId: string, statement: string) =>
     send<{ repos: Record<string, string>; said?: string }>(`/v1/goals/${goalId}/repos/pick`, { method: "POST", body: JSON.stringify({ statement }), headers: SAVES_NOTHING }, { changes: [{ kinds: ["spend"], goal: goalId }] }),
+  // What saving the change would do, with the change in the query. It is out of date when the goal, its tasks,
+  // its issues or its plan change.
+  goalChange: (goalId: string, change: GoalChange) =>
+    read<ChangePreview>(
+      `/v1/goals/${goalId}/change` + query({ repos: change.repos.join(","), label: change.label, refs: change.refs.join(","), described: change.described ? "true" : undefined }),
+      { on: ["goal", "task", "issue", "plan"], goal: goalId },
+    ),
   labelIssues: (repo: string, label: string, source?: IssueSource) =>
     read<LabelIssue[]>(`/v1/repos/${repo}/issues` + query({ label, ...sourceQuery(source) }), { on: ["issue"] }, (r: unknown) => listed(r, "issues")),
   // The issue picker's reads: a tracker's open issues to pick from, the ones whose description has the typed words,
