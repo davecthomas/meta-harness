@@ -25,6 +25,7 @@ import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle, when } from "../
 import { useInfinite } from "../../../hooks";
 import { useNow } from "../../../clock";
 import type { GoalTabProps } from "./types";
+import { changeLink } from "../changeLink";
 import { noTasksSaid } from "../noTasks";
 
 // When the board last refreshed, counted up each second, or why its latest refresh failed.
@@ -95,7 +96,7 @@ export function WorkTab(props: GoalTabProps) {
             </DataTable>
           ) : (
             <Empty>
-              No open issue has the label <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in the goal's repos yet. Add the label to an issue, or pick issues with Add issues.
+              No open issue has the label <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in the goal's repos yet. Add the label to an issue, or pick issues with {goal.ended ? "Change goal" : <Anchor component={Link} to={changeLink(goal.id, 3)}>Change goal</Anchor>}.
             </Empty>
           )}
         </>
