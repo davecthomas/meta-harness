@@ -92,13 +92,22 @@ test("resume sends the operator's own amount when they change it, and reads the 
 });
 
 test("the budget and its overage share one row, with the most one goal may spend", () => {
-  const { container } = inPage(<BudgetRow goal={goal({ budget_ceiling: "100.00" })} readOnly={false} save={async () => undefined} />);
+  const { container } = inPage(<BudgetRow goal={goal({ budget_ceiling: "100.00" })} readOnly={false} />);
   const row = container.querySelector('[data-testid="budget-row"]')!;
   expect(row.textContent).toContain("$10.00");
   expect(row.textContent).toContain("10% over, stops at $11.00");
   expect(row.textContent).toContain("The most one goal may spend is $100.00");
   // Every goal's budget stops it: there is no choice to warn and keep going.
   expect(row.textContent).not.toContain("Warn and keep going");
+  expect(screen.queryByRole("spinbutton")).toBeNull();
+});
+
+test("the budget's pencil opens Change goal at step 4, and an ended goal has none", () => {
+  const { unmount } = inPage(<BudgetRow goal={goal()} readOnly={false} />);
+  expect(screen.getByRole("link", { name: "Change budget" }).getAttribute("href")).toBe("/goals/g-1/change?step=4");
+  unmount();
+  inPage(<BudgetRow goal={goal({ status: "met" })} readOnly />);
+  expect(screen.queryByRole("link", { name: "Change budget" })).toBeNull();
 });
 
 test("under the track budget policy a goal over its budget keeps going, with nothing to resume", () => {
@@ -108,7 +117,7 @@ test("under the track budget policy a goal over its budget keeps going, with not
   const { container } = inPage(
     <>
       <BudgetAlert goal={tracked} onResumed={() => undefined} />
-      <BudgetRow goal={tracked} readOnly={false} save={async () => undefined} />
+      <BudgetRow goal={tracked} readOnly={false} />
     </>,
   );
   expect(container.textContent).toContain("The budget policy only tracks spend, so nothing is stopped.");

@@ -1,21 +1,11 @@
 import { speaking } from "../speech/SpeakButton";
 import { LOCKED_SENTENCE } from "./steps/locked";
-import { useMemo } from "react";
-import { AUTONOMY, AutonomyPicker, autonomyOf } from "./autonomy";
-import { Badge, Group, NumberInput, Stack, Text, TextInput, Textarea } from "@mantine/core";
+import { Stack, Text, TextInput, Textarea } from "@mantine/core";
 import { api, goalTitle, type Goal } from "../../api";
-import { goalSource, OWN, trackerTitle } from "../trackers/refs";
+import { OWN, trackerTitle } from "../trackers/refs";
 import { InlineEdit, InlineSwitch } from "./InlineEdit";
-import { LabelField } from "./LabelField";
-import { RepoPick } from "./RepoPick";
-import { RepoMarker } from "../repos/RepoMarker";
-import { PARALLEL_HELP, parallelLabel } from "./parallel";
 import { READS_AGAIN, useData } from "../../data";
-import { useAction } from "../../action";
-import { Failed } from "../../components/Failed";
 import { openText } from "../../components/ReadFailed";
-import { budgetUnit } from "./watch";
-import { usd } from "../../money";
 
 // Each field an operator set on a goal, edited where the goal page shows it. A save sends only that field.
 export interface FieldProps {
@@ -27,9 +17,6 @@ export interface FieldProps {
 }
 
 const sameText = (a: string, b: string) => a.trim() === b.trim();
-// A number input's value: a number, or "" when it is empty.
-type Amount = number | string;
-const sameAmount = (a: Amount, b: Amount) => String(a) === String(b);
 
 export function TitleField({ goal, readOnly, save }: FieldProps) {
   return (
@@ -73,186 +60,6 @@ export function DescriptionField({ goal, readOnly, save }: FieldProps) {
         />
       )}
     />
-  );
-}
-
-export function LabelEdit({ goal, readOnly, save }: FieldProps) {
-  // The label may be cleared only when the goal holds issues picked for it, which it then takes alone: an
-  // issue its label swept in does not count.
-  const picked = (goal.issues ?? []).some((i) => i.picked);
-  const shown = goal.label ? (
-    <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge>
-  ) : (
-    <Text size="sm" c="dimmed">None. The goal works only on the issues picked for it</Text>
-  );
-  return (
-    <InlineEdit<string>
-      label="label"
-      readOnly={readOnly}
-      value={goal.label ?? ""}
-      display={shown}
-      same={sameText}
-      check={(v) => (v.trim() || picked ? null : "The goal has no picked issues, so it needs a label.")}
-      save={(v) => save({ label: v.trim() || null })}
-      input={({ value, onChange, invalid }) => (
-        <LabelField
-          value={value}
-          onChange={onChange}
-          repos={goal.repos}
-          source={goalSource(goal)}
-          required={!picked}
-          fieldProps={{
-            label: undefined,
-            description: undefined,
-            "aria-label": "Label",
-            error: invalid,
-            placeholder: picked ? "None. The goal works only on the issues picked for it" : "muxxy:bootstrap",
-            comboboxProps: { withinPortal: false },
-          }}
-        />
-      )}
-    />
-  );
-}
-
-// The registered repos as checkboxes, with any of the goal's the registry no longer lists.
-function RepoChoice({ value, onChange }: { value: string[]; onChange: (repos: string[]) => void }) {
-  const read = useData(api.goalRepos());
-  const registered = useMemo(() => read.data?.map((x) => x.name) ?? null, [read.data]);
-  const error = read.error;
-  return (
-    <Stack gap={4}>
-      <RepoPick offered={error ? [] : registered} value={value} onChange={onChange} />
-      {error && <Text size="xs" c="red">The repos could not be loaded: {openText(error)}. {READS_AGAIN}</Text>}
-    </Stack>
-  );
-}
-
-export function ReposEdit({ goal, readOnly, save }: FieldProps) {
-  return (
-    <InlineEdit<string[]>
-      label="repos"
-      readOnly={readOnly}
-      value={goal.repos}
-      display={
-        <Stack gap={2}>
-          {goal.repos.map((r) => (
-            <Stack key={r} gap={0}>
-              <Group gap={6} wrap="wrap">
-                <Text ff="monospace" size="sm">{r}</Text>
-                <RepoMarker repo={r} />
-              </Group>
-              {goal.repo_reasons?.[r] && <Text size="xs" c="dimmed">{goal.repo_reasons[r]}</Text>}
-            </Stack>
-          ))}
-        </Stack>
-      }
-      same={(a, b) => [...a].sort().join("\n") === [...b].sort().join("\n")}
-      check={(v) => (v.length ? null : "Pick at least one repo.")}
-      save={(v) => save({ repos: v })}
-      input={({ value, onChange }) => <RepoChoice value={value} onChange={onChange} />}
-    />
-  );
-}
-
-export function BudgetEdit({ goal, readOnly, save }: FieldProps) {
-  return (
-    <InlineEdit<Amount>
-      label="budget"
-      readOnly={readOnly}
-      value={goal.max_usd ? Number(goal.max_usd) : ""}
-      display={<Text size="sm">{goal.max_usd ? `${usd(goal.max_usd)}${budgetUnit(goal)}` : "None"}</Text>}
-      same={sameAmount}
-      check={(v) => (v === "" || Number(v) > 0 ? null : "Enter an amount over $0, or leave it empty for no budget: each task still stops at its own spend limit.")}
-      // Emptied: the goal has no budget.
-      save={(v) => save({ max_usd: v === "" ? null : String(v) })}
-      input={({ value, onChange, invalid }) => (
-        <NumberInput
-          aria-label="Budget"
-          description="The most this goal may spend. Leave it empty for no budget: each task still stops at its own spend limit."
-          placeholder="None"
-          prefix="$"
-          min={0}
-          decimalScale={2}
-          value={value}
-          error={invalid}
-          onChange={onChange}
-        />
-      )}
-    />
-  );
-}
-
-export function PriorityEdit({ goal, readOnly, save }: FieldProps) {
-  return (
-    <InlineEdit<Amount>
-      label="priority"
-      readOnly={readOnly}
-      value={goal.priority}
-      display={
-        <Text size="sm">
-          {goal.priority} <Text span size="sm" c="dimmed">A goal with a higher number runs first.</Text>
-        </Text>
-      }
-      same={(a, b) => (Number(a) || 0) === (Number(b) || 0)}
-      save={(v) => save({ priority: Number(v) || 0 })}
-      input={({ value, onChange, invalid }) => (
-        <NumberInput aria-label="Priority" description="A goal with a higher number runs first." allowDecimal={false} value={value} error={invalid} onChange={onChange} />
-      )}
-    />
-  );
-}
-
-export function ParallelEdit({ goal, readOnly, save, system }: FieldProps & { system: number | null }) {
-  return (
-    <InlineEdit<Amount>
-      label="parallel tasks"
-      readOnly={readOnly}
-      value={goal.max_parallel ?? ""}
-      display={<Text size="sm">{parallelLabel(goal.max_parallel, system)}</Text>}
-      same={sameAmount}
-      check={(v) => {
-        if (v === "") return null;
-        if (!Number.isInteger(Number(v)) || Number(v) < 1) return "Enter a whole number, 1 or more.";
-        if (system && Number(v) > system) return `Enter no more than the system setting, ${system}.`;
-        return null;
-      }}
-      // Emptied: back to the system setting.
-      save={(v) => save({ max_parallel: v === "" ? null : Number(v) })}
-      input={({ value, onChange, invalid }) => (
-        <NumberInput
-          aria-label="Parallel tasks"
-          description={`${PARALLEL_HELP} The change applies the next time the goal starts tasks.`}
-          placeholder={system ? `System setting: ${system}` : "System setting"}
-          min={1}
-          max={system ?? undefined}
-          allowDecimal={false}
-          value={value}
-          error={invalid}
-          onChange={onChange}
-        />
-      )}
-    />
-  );
-}
-
-// How much is done for the goal's tasks without asking (autonomy.tsx): one choice of three, each with hover help.
-// A pick is busy from the press until the page shows the goal saved, and a failure shows under it (action.ts).
-export function AutonomyEdit({ goal, readOnly, save }: FieldProps) {
-  const { busy, failed, act } = useAction();
-  const now = autonomyOf(goal);
-  if (readOnly) return <Text size="sm">{AUTONOMY[now].label}: {AUTONOMY[now].says}</Text>;
-  return (
-    <Stack gap={4} aria-busy={busy || undefined}>
-      <AutonomyPicker
-        size="xs"
-        label="How much Muxxy does without asking"
-        disabled={busy}
-        value={now}
-        onChange={(value) => void act(() => save({ autonomy: value }))}
-      />
-      {failed && <Failed failure={failed} />}
-    </Stack>
   );
 }
 

@@ -1,16 +1,15 @@
 // Created by the meta-harness in run t-d1e597046c17:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { type ReactNode } from "react";
-import { ActionIcon, Badge, Group, Stack, Text, Title } from "@mantine/core";
-import { Link } from "react-router-dom";
-import { IconPencil } from "@tabler/icons-react";
+import { Badge, Group, Stack, Text, Title } from "@mantine/core";
 import { trackerTitle, type Goal } from "../../api";
 import { Facts, when } from "../../components/ui";
 import { usd } from "../../money";
 import { RepoMarker } from "../repos/RepoMarker";
-import { AutonomyEdit } from "./GoalFields";
+import { AUTONOMY, autonomyOf } from "./autonomy";
 import { BudgetRow, spentOf } from "./budget";
-import { changeLink, type ChangeStep } from "./changeLink";
+import { ChangePencil } from "./ChangePencil";
+import { type ChangeStep } from "./changeLink";
 import { LOCKED_SENTENCE } from "./steps/locked";
 import { offers } from "./steps/sources";
 import { valuesOf } from "./steps/useGoalForm";
@@ -27,20 +26,13 @@ function Editable({ goalId, step, what, open, children }: { goalId: string; step
   return (
     <Group gap="xs" wrap="nowrap" align="flex-start" justify="space-between">
       <div style={{ minWidth: 0 }}>{children}</div>
-      {open && (
-        <ActionIcon component={Link} to={changeLink(goalId, step)} variant="subtle" size="sm" aria-label={`Change ${what}`}>
-          <IconPencil size={14} />
-        </ActionIcon>
-      )}
+      {open && <ChangePencil goalId={goalId} step={step} what={what} />}
     </Group>
   );
 }
 
-const noSave = (): Promise<void> => Promise.resolve();
-
 // About this goal: what the goal is now, read-only. Each row's pencil opens the Change goal page at its step.
 export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
-  const fields = { goal, readOnly: true, save: noSave };
   const label = goal.label ? (
     <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge>
   ) : (
@@ -89,17 +81,15 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
           [
             "How much Muxxy does without asking",
             <Editable goalId={goal.id} step={4} what="how much Muxxy does without asking" open={open}>
-              <AutonomyEdit {...fields} />
+              <Text size="sm">{AUTONOMY[autonomyOf(goal)].label}: {AUTONOMY[autonomyOf(goal)].says}</Text>
             </Editable>,
           ],
           [
             "Budget",
-            <Editable goalId={goal.id} step={4} what="budget" open={open}>
-              <Stack gap={2}>
-                <Text size="sm">Spent {usd(spentOf(goal))}</Text>
-                <BudgetRow {...fields} />
-              </Stack>
-            </Editable>,
+            <Stack gap={2}>
+              <Text size="sm">Spent {usd(spentOf(goal))}</Text>
+              <BudgetRow goal={goal} readOnly={!open} />
+            </Stack>,
           ],
           ["Started", <Text size="sm">{goal.started_at ? when(goal.started_at) : "Not started"}</Text>],
         ]}

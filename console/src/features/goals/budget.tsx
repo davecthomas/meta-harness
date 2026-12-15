@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { Alert, Anchor, Badge, Button, Group, Modal, NumberInput, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { IconCoin, IconPlayerPlay } from "@tabler/icons-react";
@@ -6,8 +6,8 @@ import { api, type BudgetAlertServed, type Goal } from "../../api";
 import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
 import type { BudgetResume } from "./api";
-import { BudgetEdit, type FieldProps } from "./GoalFields";
-import { InlineEdit } from "./InlineEdit";
+import { ChangePencil } from "./ChangePencil";
+import { budgetUnit } from "./watch";
 import { useData } from "../../data";
 import { ReadFailed } from "../../components/ReadFailed";
 import { Failed } from "../../components/Failed";
@@ -44,53 +44,33 @@ export function BudgetMark({ goal }: { goal: Pick<Goal, "budget_alert"> }) {
   return <Badge color={budgetColor(state)} variant="light" tt="none">{MARK[state]}</Badge>;
 }
 
-export function OverageEdit({ goal, readOnly, save }: FieldProps) {
+// The goal page's Budget row: the amount, and how far past it the goal may go, read-only. Every goal's budget stops
+// it, at or below the most one goal may spend (budget_ceiling). Its pencil opens Change goal at step 4, where the
+// budget is set and the overage sits under More. A goal that has ended has no pencil.
+export function BudgetRow({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
+  const pencil = !readOnly && <ChangePencil goalId={goal.id} step={4} what="budget" />;
+  if (!goal.max_usd) {
+    return (
+      <Group gap="xs" wrap="nowrap" align="center" data-testid="budget-row">
+        <Text size="sm">None</Text>
+        {pencil}
+      </Group>
+    );
+  }
   const percent = goal.budget_overage_percent ?? 10;
   return (
-    <InlineEdit<number | string>
-      label="allowed overage"
-      readOnly={readOnly}
-      value={percent}
-      display={
+    <Group gap="md" wrap="wrap" align="center" data-testid="budget-row">
+      <Group gap="xs" wrap="nowrap" align="center">
+        <Text size="sm">{usd(goal.max_usd)}{budgetUnit(goal)}</Text>
+        {pencil}
+      </Group>
+      <Text size="sm" c="dimmed">&middot;</Text>
+      <Group gap={6} wrap="nowrap" align="center">
+        <Text size="xs" c="dimmed">Overage</Text>
         <Text size="sm">
           {percent}% over{goal.budget_block_at ? `, stops at ${usd(goal.budget_block_at)}` : ""}
         </Text>
-      }
-      same={(a, b) => String(a) === String(b)}
-      check={(v) => (v !== "" && Number.isInteger(Number(v)) && Number(v) >= 0 ? null : "Enter a whole percent, 0 or more.")}
-      save={(v) => save({ budget_overage_percent: Number(v) })}
-      input={({ value, onChange, invalid }) => (
-        <NumberInput
-          aria-label="Allowed overage"
-          description="How far over budget the goal may run before stopping. 0 stops exactly at the budget."
-          suffix="%"
-          min={0}
-          allowDecimal={false}
-          value={value}
-          error={invalid}
-          onChange={onChange}
-        />
-      )}
-    />
-  );
-}
-
-// The goal page's Budget row: the amount, and how far past it the goal may go. Every goal's budget stops it, at or
-// below the most one goal may spend (budget_ceiling). One setting, so one row.
-export function BudgetRow(props: FieldProps) {
-  const { goal } = props;
-  if (!goal.max_usd) return <BudgetEdit {...props} />;
-  const part = (label: string, field: ReactNode) => (
-    <Group gap={6} wrap="nowrap" align="center">
-      <Text size="xs" c="dimmed">{label}</Text>
-      {field}
-    </Group>
-  );
-  return (
-    <Group gap="md" wrap="wrap" align="center" data-testid="budget-row">
-      <BudgetEdit {...props} />
-      <Text size="sm" c="dimmed">·</Text>
-      {part("Overage", <OverageEdit {...props} />)}
+      </Group>
       {goal.budget_ceiling && (
         <Text size="xs" c="dimmed">The most one goal may spend is {usd(goal.budget_ceiling)}</Text>
       )}

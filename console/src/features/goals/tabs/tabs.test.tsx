@@ -248,17 +248,12 @@ test("a live update for a task changes the Work tab while Overview is selected",
   expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
 });
 
-test("text typed in a field, and the chosen view, survive a switch away and back", async () => {
+test("the chosen view survives a switch away and back", async () => {
   renderPage(goal("paused"));
   await screen.findByRole("tab", { name: "Overview" });
   fireEvent.click(screen.getByRole("tab", { name: "Work" }));
   fireEvent.click(await screen.findByText("Graph"));
   fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-  fireEvent.click(within(screen.getByRole("tabpanel")).getByRole("button", { name: /edit priority/i }));
-  fireEvent.change(within(screen.getByRole("tabpanel")).getByLabelText("Priority"), { target: { value: "7" } });
-  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
-  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-  expect((within(screen.getByRole("tabpanel")).getByLabelText("Priority") as HTMLInputElement).value).toBe("7");
   fireEvent.click(screen.getByRole("tab", { name: "Work" }));
   expect((within(screen.getByRole("tabpanel")).getByRole("radio", { name: "Graph" }) as HTMLInputElement).checked).toBe(true);
 });
@@ -307,6 +302,18 @@ test("About this goal comes first in the Overview, and the Settings tab shows no
   const settings = screen.getByTestId("goal-settings");
   for (const row of [...rows, "Where its issues come from", "Issue tracker", "Label"]) expect(within(settings).queryByText(row)).toBeNull();
   for (const row of ["Priority", "Parallel tasks", "Created"]) expect(within(settings).getAllByText(row).length).toBeGreaterThan(0);
+});
+
+test("Settings shows Priority and Parallel tasks as values with a pencil to step 4, and no input", async () => {
+  renderPage(goal("active", { plan_approved_at: "2026-11-08T21:00:00Z", planned: true }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
+  const settings = screen.getByTestId("goal-settings");
+  for (const what of ["priority", "parallel tasks"]) {
+    expect(within(settings).getByRole("link", { name: `Change ${what}` }).getAttribute("href")).toBe("/goals/g-1/change?step=4");
+  }
+  expect(within(settings).queryByLabelText("Priority")).toBeNull();
+  expect(within(settings).queryByRole("button", { name: "Edit priority" })).toBeNull();
+  expect(within(settings).queryByRole("button", { name: "Edit parallel tasks" })).toBeNull();
 });
 
 test("the no_repo_found need marks the Overview tab, not Settings", () => {
