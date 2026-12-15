@@ -200,14 +200,27 @@ class CheckRun:
         return self.ended == PASSED and not self.skipped and not self.neutral
 
 
+# How a commit's checks stand together (ChecksState.state), as code_hosts.checks_state says it: pending (a check has
+# not completed), failed (a check failed), stopped (none failed, and a check stopped before it finished), missing
+# (every check that ran passed, and a check the base branch requires has no run on the commit at all), passed, or
+# none (the commit has no checks yet).
+CHECKS_STATES = ("pending", "failed", "stopped", "missing", "passed", "none")
+
+
 @dataclass
 class ChecksState:
-    # pending (a check has not completed), passed, failed, missing (every check that ran has completed, and a
-    # check the base branch requires has no run on the commit at all), or none (the commit has no checks yet).
+    # One of CHECKS_STATES.
     state: str
+    # The checks that ended FAILED.
     failed: list[str]
     # The checks the base branch requires that have no run on the commit, in any state.
     missing: list[str] = field(default_factory=list)
+    # The checks that stopped before they finished, listed beside failed ones too.
+    stopped: list[str] = field(default_factory=list)
+    # The runs the two lists name, as failures.unpassed gives them, for a reader that says why one stopped. A check the
+    # host says a newer run replaced, whose newer run is not on the commit, is here with its stop rewritten as CANCELED
+    # and the host's own words kept as its reason.
+    unpassed: list[CheckRun] = field(default_factory=list)
 
 
 @dataclass

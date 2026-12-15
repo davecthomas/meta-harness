@@ -170,12 +170,42 @@ async def test_a_failure_waits_for_the_rest_of_its_run_and_a_new_commit_for_its_
     assert base_repair.current(repo)["commit_sha"] == "c2"
 
 
-async def test_a_deploy_a_later_run_replaced_and_a_local_repo_are_healthy(host, repo):
-    """A deploy that a later merge replaced is nobody's (failures.of_check): nothing starts, and nobody is asked."""
+async def test_a_deploy_a_newer_run_replaced_on_the_same_commit_and_a_local_repo_are_healthy(host, repo):
+    """A deploy that a newer run replaced, with that run on the same commit, is nobody's (failures.unpassed): the
+    newer run says how it stands. Nothing starts, and nobody is asked."""
     host.checks("passed", "replaced", "skipped")
+    host.runs[host.head].append(CheckRun("check-1", "completed", summary="", actions_run=8, ended=PASSED))
     assert (await base_repair.look(repo, "main")).state == "healthy" and host.reran == []
     assert (await base_repair.look(repo, "main")).state == "healthy" and host.reran == []
     assert (await base_repair.look("/tmp/origin.git", "main")).state == "healthy"
+
+
+async def test_a_replaced_check_whose_newer_run_is_not_on_the_commit_is_started_again_once(host, repo):
+    """Nothing on the base's newest commit says how the check stands: it has not run to its end there, so it counts
+    as canceled (failures.unpassed). It is started again once, then goes to a person, with the host's own words."""
+    host.checks("passed", "replaced")
+
+    found = await base_repair.look(repo, "main", "g-1")
+    assert found.state == "rerunning" and host.reran == [7], "started again once"
+    assert [(run.name, run.stop) for run in found.started] == [("check-1", CANCELED)]
+    _rerun_shown(repo)
+
+    assert (await base_repair.look(repo, "main", "g-1")).state == "failed" and host.reran == [7], "and only once"
+    [check] = base_repair.current(repo)["checks"]
+    assert (check["name"], check["next"], check["cause"]) == ("check-1", "ask_person", "check_stopped")
+    assert (check["stop"], check["reason"]) == (CANCELED, "Canceled by a higher priority waiting request.")
+
+
+async def test_a_replaced_check_is_not_started_again_once_the_base_has_a_newer_commit(host, repo, monkeypatch):
+    """Its newer run is on the newer commit, whose own checks decide at the next look."""
+    host.checks("passed", "replaced")
+
+    async def merged_meanwhile(name, run_id):
+        host.head = "c2"
+        return 1
+
+    monkeypatch.setattr(code_hosts.GitHub, "run_attempt", staticmethod(merged_meanwhile))
+    assert (await base_repair.look(repo, "main")).state == "running" and host.reran == []
 
 
 @pytest.mark.parametrize(
@@ -679,3 +709,39 @@ async def test_with_base_repair_off_a_merge_commits_stop_is_listed_and_a_failure
     assert failed.state == "failed" and [c.name for c in failed.failed] == ["check-1"], "a failure goes to a fix run"
     assert looked == [] and host.reran == [], "nothing looks at the base or runs a check again"
     assert base_repair.current(repo) is None
+
+
+async def test_a_merge_commits_replaced_check_reads_as_the_bases_repair_reads_it(host, repo, monkeypatch):
+    """The merge commit is the base's newest. A check a newer run replaced, with that run on the commit too, is left
+    to it: the merge passed and lists nothing. With no newer run there, the check has not run to its end on the
+    commit: the merge's event lists it as a stop, canceled with the host's words, which the base's repair starts again
+    (failures.unpassed). The event never calls passed what the repair then runs again."""
+
+    async def newest(name, base, sha):
+        return host.head
+
+    async def nobody(task_id):
+        return None
+
+    monkeypatch.setattr(activities, "merge_wait_minutes", lambda: 0)
+    monkeypatch.setattr(activities, "_who_pays", nobody)
+    monkeypatch.setattr(activities, "_live", lambda name, result, skipped=(): {})
+    monkeypatch.setattr(activities.events, "emit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(code_hosts.GitHub, "newest_containing", staticmethod(newest))
+    request = MergeChecksRequest(repo=repo, merge_sha="c1", base="main", task_id="t-9")
+    host.checks("passed", "replaced")
+    host.runs["c1"].append(CheckRun("check-1", "completed", summary="", actions_run=8, ended=PASSED))
+
+    left = await ActivityEnvironment().run(activities.wait_merge_checks, request)
+
+    assert (left.state, left.stopped, left.failed) == ("passed", [], [])
+    assert left.passed == ["check-0", "check-1"]
+
+    host.checks("passed", "replaced")
+    alone = await ActivityEnvironment().run(activities.wait_merge_checks, request)
+
+    assert alone.state == "passed" and alone.failed == [] and alone.cause == "check_stopped"
+    [stopped] = alone.stopped
+    assert (stopped.name, stopped.stop) == ("check-1", CANCELED)
+    assert stopped.reason == "Canceled by a higher priority waiting request."
+    assert [run.name for run in (await base_repair.look(repo, "main")).started] == ["check-1"]

@@ -52,7 +52,7 @@ class TaskClient:
     def retry(
         self, task_id: str, max_usd: str | None = None, actor: str | None = None, complexity: str | None = None
     ) -> dict:
-        """Send a review_unresolved, failed or canceled task back to the queue, against max_usd when given.
+        """Send a ready, review_unresolved, failed or canceled task back to the queue, against max_usd when given.
         complexity high: its next runs are on a stronger model."""
         body = {"max_usd": max_usd} | ({"complexity": complexity} if complexity else {})
         return self._call("POST", f"/v1/tasks/{task_id}/retry", actor=actor, json=body)

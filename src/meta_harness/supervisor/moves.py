@@ -163,6 +163,9 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
     if situation == "ready":
         if conflict:
             return ("resolve_and_merge", "open_pull_request")
+        if facts.mergeable == "checks_stopped":
+            # A retry sends it back through its review loop, whose wait starts the check that stopped again.
+            return ("retry", "merge", "open_pull_request")
         return ("merge", "open_pull_request") if facts.mergeable == "checks_failed" else ("merge",)
     if situation in ("merge_blocked", "merge_unreviewed"):
         # What GitHub wants, an approval, or a review a person gives, is given on the pull request.
@@ -181,7 +184,10 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         # too low, once the person has raised it in the repo's workflow file.
         return ("retry", "open_pull_request", "cancel")
     if situation == "merge_tries_used":
-        return ("resolve_and_merge", "start_over", "cancel") if conflict else ("merge", "retry", "cancel")
+        if conflict:
+            return ("resolve_and_merge", "start_over", "cancel")
+        # A check that stopped is no failure of the change: a retry starts it again, so it comes first.
+        return ("retry", "merge", "cancel") if facts.mergeable == "checks_stopped" else ("merge", "retry", "cancel")
     if situation == "parked_no_pull_request":
         return ("start_over", "cancel")
     if situation in ("blocked_on_stuck", "blocked_on_unheld"):

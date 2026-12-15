@@ -104,6 +104,11 @@ RECORDED = {
         "Console web app stopped twice at its 10-minute time limit, and Muxxy has no usual time to judge the limit by.",
     ),
     "check_stopped": ("check_stopped", "Console web app stopped twice before it finished: the operation was canceled."),
+    "merge_refused_check_stopped": (
+        "merge_refused_check_stopped",
+        "The review passed. GitHub would not merge pull request #12, because Console web app stopped before "
+        "finishing. Muxxy runs Console web app again.",
+    ),
 }
 DECIDED = ("kind", "restart", "permission", "outside", "unmerged", "out_of_run", "clean_blocked")
 

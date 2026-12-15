@@ -711,12 +711,15 @@ class MergeResult:
     # With insecure: what a security review found in the pull request, for a fix run.
     findings: list[dict] = field(default_factory=list)
     # With blocked: how the head's checks stood against what the base requires when GitHub refused the merge
-    # (code_hosts.checks_state): missing when a required check never started, pending while one still runs,
-    # inherited when every failed check fails on the base too (base_failures.py).
-    # Empty when they could not be read. Data only: the workflow words its reason from it.
+    # (base_failures.state_of): missing when a required check never started, pending while one still runs,
+    # stopped when a check stopped before it finished and none failed that is the change's, inherited when every
+    # failed check fails on the base too (base_failures.py). Empty when they could not be read. Data only: the
+    # workflow words its reason from it, and old code reads a value it does not know as a rule not met.
     checks: str = ""
     # With checks missing: the required checks that have no run on the head.
     missing: list[str] = field(default_factory=list)
+    # With checks stopped: the checks that stopped. Old code ignores it, and new code reads none from old code.
+    stopped: list[str] = field(default_factory=list)
 
 
 @dataclass

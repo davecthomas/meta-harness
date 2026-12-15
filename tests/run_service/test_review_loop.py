@@ -930,6 +930,28 @@ async def test_a_merge_refused_for_a_rule_a_person_meets_names_the_pull_request_
     assert "405" not in result.outcome_reason and "approving review" not in result.outcome_reason
 
 
+async def test_a_merge_refused_while_a_check_stopped_names_the_check_and_never_says_it_failed(env):
+    """The task ends ready with merge_refused_check_stopped (supervisor/failures.py CAUSES), and the Task Manager sends
+    it back through its review loop, whose wait starts the check again."""
+    refused = MergeResult(
+        state="blocked",
+        head_sha="c0",
+        detail='405: Required status check "web" is expected.',
+        checks="stopped",
+        stopped=["web"],
+    )
+    script = Script(verdicts=[CLEAN], auto_merge=True, merges=[refused])
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "clean"
+    assert result.outcome_reason == (
+        "The review passed. GitHub would not merge pull request #7, because web stopped before finishing. "
+        "Muxxy runs web again."
+    )
+    assert "fail" not in result.outcome_reason and "405" not in result.outcome_reason
+
+
 async def test_a_task_with_no_goal_never_merges_and_never_asks(env):
     script = Script(verdicts=[CLEAN], auto_merge=True)
 

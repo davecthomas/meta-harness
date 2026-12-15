@@ -12,6 +12,7 @@ from temporalio.testing import ActivityEnvironment
 from meta_harness import github_status
 from meta_harness.run_service import activities
 from meta_harness import code_hosts
+from meta_harness.check_endings import STOPPED, TIME_LIMIT
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun, CodeHostError
 from meta_harness.run_service.shared import MergeRequest
 
@@ -140,6 +141,48 @@ async def test_merge_pr_says_a_refusal_for_missing_required_checks_apart(monkeyp
     refused = await ActivityEnvironment().run(activities.merge_pr, request)
 
     assert (refused.state, refused.checks, refused.missing) == ("blocked", "missing", sorted(REQUIRED))
+
+
+async def test_merge_pr_says_a_refusal_while_a_check_stopped_apart_and_names_the_check(monkeypatch):
+    """A stop beside a failure the base has too is still a stop: the merge waits for the check to run again."""
+    web = CheckRun("web", "completed", STOPPED, "", stop=TIME_LIMIT, reason="exceeded 10m0s")
+    lint = CheckRun("lint", "completed", FAILED, "")
+    runs = {"abc": [GITGUARDIAN, web], "base": [lint]}
+
+    async def merge_pull_request(repo, number, head_sha, base, kind="", provenance=None):
+        return "blocked", "", head_sha, '405: {"message":"Required status check \\"web\\" is expected."}'
+
+    async def pull_request_files(repo, number):
+        return [{"path": "src/app.py", "previous_path": None}]
+
+    async def check_runs(repo, sha):
+        return runs.get(sha, [])
+
+    async def required_checks(repo, branch):
+        return []
+
+    async def branch_head(repo, branch):
+        return "base"
+
+    monkeypatch.setattr(code_hosts.GitHub, "merge_pull_request", staticmethod(merge_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(pull_request_files))
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
+    monkeypatch.setattr(code_hosts.GitHub, "required_checks", staticmethod(required_checks))
+    monkeypatch.setattr(code_hosts.GitHub, "branch_head", staticmethod(branch_head))
+    request = MergeRequest(
+        task_id="", repo="o/r", pr_url="https://github.com/o/r/pull/903", branch="mh/t-1", base="main", head_sha="abc"
+    )
+
+    alone = await ActivityEnvironment().run(activities.merge_pr, request)
+    assert (alone.state, alone.checks, alone.stopped) == ("blocked", "stopped", ["web"])
+
+    runs["abc"] = [GITGUARDIAN, web, lint]
+    beside = await ActivityEnvironment().run(activities.merge_pr, request)
+    assert (beside.state, beside.checks, beside.stopped) == ("blocked", "stopped", ["web"])
+
+    runs["abc"] = [GITGUARDIAN, lint]
+    inherited = await ActivityEnvironment().run(activities.merge_pr, request)
+    assert (inherited.checks, inherited.stopped) == ("inherited", []), "with no stop, as before"
 
 
 def _status(answer: object) -> httpx.MockTransport:

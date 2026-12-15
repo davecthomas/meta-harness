@@ -34,11 +34,11 @@ back, and a person's. After the work's own failure, a retry starts from the base
 
 import re
 import dataclasses
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar, Protocol, TypeVar
 
-from meta_harness.check_endings import FAILED, REPLACED, TIME_LIMIT
+from meta_harness.check_endings import CANCELED, FAILED, PASSED, REPLACED, TIME_LIMIT
 
 
 TRANSIENT = "transient"
@@ -270,6 +270,10 @@ CAUSES: dict[str, Cause] = {
     # It stopped again for a reason of the code host's, such as a cancel or a lost runner: a person's retry starts
     # it again.
     "check_stopped": Cause("none", lift=RUN),
+    # GitHub refused the merge of a reviewed pull request while a check on its head had stopped (run_service/
+    # workflows.py _merge). The task is ready again, and the Task Manager sends it back through its review loop, whose
+    # wait starts the check again (supervisor/rules.py _stopped_check). A person's retry does the same.
+    "merge_refused_check_stopped": Cause("none", lift=RUN),
 }
 
 
@@ -729,6 +733,66 @@ def newer_holds(ended: str | None, stop: str = "") -> bool:
     it stands when the newer commit ran no such check. The wait for a merge commit's checks (activities._merge_runs)
     and what a person is shown of them (planner/merge_checks.py) both ask this, so they never disagree."""
     return of_check(ended, stop, newer_commit=True).step == NOTHING
+
+
+class _Run(Protocol):
+    """A check on a commit as unpassed reads it: code_hosts.CheckRun, named here by what it has, since this module
+    imports only the standard library."""
+
+    __dataclass_fields__: ClassVar[dict[str, Any]]
+    name: str
+    status: str
+    ended: str | None
+    stop: str
+
+
+Run = TypeVar("Run", bound=_Run)
+
+
+def unpassed(runs: Collection[Run]) -> list[Run]:
+    """The completed checks on one commit that did not pass and count. The readers of a commit's own checks take them
+    from here: code_hosts.checks_state and so the Task Manager, the goal's sweep and a refused merge, the wait for a
+    pull request's checks (run_service/activities.py _settle), the wait for a merge commit's checks once they are
+    judged (wait_merge_checks, _merge_answer), the base's repair (run_service/base_repair.py) and base_failures. So
+    none counts a check another reads as nobody's. Two readers judge a merge commit's check that did not pass by the
+    same check on a newer commit of the base first, and so read every one that did not pass, a replaced one too:
+    run_service/activities.py _merge_runs and planner/merge_checks.py, which both ask newer_holds.
+
+    A check the code host says a newer run replaced is nobody's (of_check) when its newer run is among the runs: that
+    run says how the check stands. With none among them (replaced_without_newer), the check has not run to its end on
+    this commit: its newer run has not shown yet, or is on a newer commit. It counts then, as a check that was
+    canceled, which of_check starts again; its reason keeps the code host's own words. A reader that knows a newer
+    commit holds it says so to of_check (newer_commit), which then calls it nobody's whatever its stop reads."""
+    alone = replaced_without_newer(runs)
+    found = []
+    for run in runs:
+        if run.status != "completed" or run.ended == PASSED:
+            continue
+        if any(run is other for other in alone):
+            found.append(dataclasses.replace(run, stop=CANCELED))
+        elif not _nobodys(run):
+            found.append(run)
+    return found
+
+
+def replaced_without_newer(runs: Collection[Run]) -> list[Run]:
+    """The checks on one commit the code host says a newer run replaced, whose newer run is not among the runs: no
+    run of the same check stands beside them that no newer run replaced. unpassed counts them as canceled, and the
+    wait for a pull request's checks first gives their newer run a while to show (run_service/activities.py
+    _settle)."""
+    return [
+        run
+        for run in runs
+        if run.status == "completed"
+        and _nobodys(run)
+        and not any(other.name == run.name and not _nobodys(other) for other in runs if other is not run)
+    ]
+
+
+def _nobodys(run: _Run) -> bool:
+    """Whether of_check says a check is nobody's from how it ended alone: a stop the code host says a newer run
+    replaced."""
+    return of_check(run.ended, run.stop).step == NOTHING
 
 
 # What a wait does next for several checks at once (of_checks): run checks again first, so a fix run is told every

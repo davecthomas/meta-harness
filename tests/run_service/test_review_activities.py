@@ -880,6 +880,17 @@ async def test_a_replaced_check_on_a_head_that_did_not_move_is_read_as_canceled_
     assert result.stopped[0].stop == CANCELED
 
 
+async def test_a_replaced_check_whose_newer_run_passed_on_the_same_head_is_left_to_that_run(monkeypatch):
+    """failures.unpassed: the newer run on the same head counts, so nothing waits for a run or starts one."""
+    seen = _checks(monkeypatch, [[_stopped(stop=REPLACED, limit=None), PASS]], {7: 1})
+    seen["head"] = "abc1234"
+
+    result = await _wait("abc1234", pr_url="https://github.com/o/r/pull/9")
+
+    assert result.state == "passed" and result.passed == [WEB]
+    assert seen["reads"] == 1 and seen["rerun"] == [] and _remedies(seen) == [], "nothing waits or starts"
+
+
 async def test_a_check_stopped_while_github_actions_is_down_starts_nothing_and_waits_for_actions(monkeypatch):
     from meta_harness import outside
 
@@ -936,7 +947,7 @@ async def test_the_policy_switch_that_turns_re_runs_off_turns_starts_off(monkeyp
 async def test_a_state_the_answer_does_not_know_is_never_read_as_a_pass(state: str):
     with pytest.raises(activities.UnknownChecksState) as raised:
         await activities._answer(
-            ChecksRequest(repo="o/r", head_sha="abc"), activities._Wait(), [], (state, ""), [], "", lambda r: "", set()
+            ChecksRequest(repo="o/r", head_sha="abc"), activities._Wait(), [], (state, ""), [], "", set()
         )
     assert isinstance(raised.value, errors.Fault) and f"does not know: {state}." in str(raised.value)
     assert str(raised.value).endswith(activities.REPORT)

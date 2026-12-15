@@ -1,6 +1,6 @@
 """resume_state: what a task an operator sent back to the queue picks up from.
 
-A task whose workflow ended review_unresolved, failed or canceled, or ended ready and was asked to merge, gets
+A task whose workflow ended ready, review_unresolved, failed or canceled and was retried or asked to merge, gets
 a new RunTask workflow. Its pull request, when it is still open, already holds the earlier work, so the new
 workflow goes back into the review loop on it (or straight to the merge) rather than starting over. This
 activity reads what that takes: the pull request's state, branch and head from the code host, the pair that

@@ -9,7 +9,19 @@ from meta_harness.events.types import by_key
 from meta_harness.planner import progress, sweep
 from meta_harness.run_service import events as run_events
 from meta_harness import code_hosts
-from meta_harness.code_hosts import FAILED, PASSED, STOPPED, TIME_LIMIT, CheckRun, CodeHostError, PullRequest
+from meta_harness import said
+from meta_harness.code_hosts import (
+    CANCELED,
+    FAILED,
+    LOST_RUNNER,
+    PASSED,
+    REPLACED,
+    STOPPED,
+    TIME_LIMIT,
+    CheckRun,
+    CodeHostError,
+    PullRequest,
+)
 from meta_harness.tasks.client import TaskApiError
 import checks_said
 
@@ -350,6 +362,40 @@ async def test_a_failure_the_base_has_too_is_recorded_beside_the_pass_as_the_run
     assert recorded["payload"] == {"head_sha": "h4", "state": "passed", "failed": [], "inherited": ["tests"]}
 
 
+async def test_the_sweep_records_what_checks_state_says_for_every_mix():
+    """Which failed and which stopped is code_hosts.checks_state's, and whose each failure is base_failures.state_of's.
+    The payload and the event id are pull_request_checks v2's, as before."""
+    tasks = Tasks(_task("t-7", 17))
+    stopped = _run("web", ended=STOPPED, stop=TIME_LIMIT, reason="10m0s", limit_seconds=600)
+    replaced = _run("web", ended=STOPPED, stop=REPLACED, reason="Canceling since a higher priority waiting request")
+    host = Host({17: _pull(17, "open", head="h7")}, {"base": [_run("tests", ended=FAILED)]})
+    events = Events()
+
+    # Every failure the base's, and a stop beside it: stopped, with the base's failure listed apart.
+    host.runs["h7"] = [_run("tests", ended=FAILED), stopped]
+    await _watch(tasks, host, events)
+    assert events.events[-1]["payload"] == {
+        "head_sha": "h7",
+        "state": "stopped",
+        "failed": [],
+        "inherited": ["tests"],
+        "stopped": [{"name": "web", "stop": TIME_LIMIT, "reason": "10m0s", "limit_seconds": 600}],
+    }
+    assert events.events[-1]["event_id"] == run_events.checks_id("t-7", "h7", "stopped", ["web"])
+
+    # A replaced check whose newer run passed on the same commit is that run's: passed.
+    host.runs["h7"] = [replaced, _run("web"), _run("lint")]
+    await _watch(tasks, host, events)
+    assert events.events[-1]["payload"] == {"head_sha": "h7", "state": "passed", "failed": []}
+
+    # With no newer run there, it has not run to its end: a stop, canceled, in the host's own words.
+    host.runs["h7"] = [replaced, _run("lint")]
+    await _watch(tasks, host, events)
+    assert events.events[-1]["payload"]["stopped"] == [
+        {"name": "web", "stop": CANCELED, "reason": replaced.reason, "limit_seconds": None}
+    ]
+
+
 @pytest.mark.parametrize("runs", [[], [_run("tests", status="in_progress", ended=None)]])
 async def test_pending_or_missing_checks_record_nothing_yet(runs):
     tasks = Tasks(_task("t-4", 14))
@@ -416,7 +462,50 @@ def test_checks_state_says_pending_until_every_check_completes():
     assert code_hosts.github.checks_state([_run("a"), _run("b", "queued", None)]).state == "pending"
     assert code_hosts.github.checks_state([_run("a"), _run("b", skipped=True)]).state == "passed"
     failed = code_hosts.github.checks_state([_run("a", ended=FAILED), _run("b", ended=STOPPED, stop=TIME_LIMIT)])
-    assert (failed.state, failed.failed) == ("failed", ["a", "b"])
+    assert (failed.state, failed.failed, failed.stopped) == ("failed", ["a"], ["b"])
+
+
+# --- A commit's checks tell a stopped check from a failed one (code_hosts.checks_state) -------------------------
+
+
+def test_a_failure_beside_a_stop_is_failed_and_each_is_listed_apart():
+    found = code_hosts.checks_state(
+        [_run("lint", ended=FAILED), _run("test", ended=STOPPED, stop=CANCELED), _run("build")], ["lint", "test"]
+    )
+    assert (found.state, found.failed, found.stopped, found.missing) == ("failed", ["lint"], ["test"], [])
+
+
+def test_a_stop_alone_is_stopped_and_no_failure():
+    found = code_hosts.checks_state([_run("lint"), _run("test", ended=STOPPED, stop=TIME_LIMIT, limit_seconds=600)])
+    assert (found.state, found.failed, found.stopped) == ("stopped", [], ["test"])
+    assert [(run.name, run.stop) for run in found.unpassed] == [("test", TIME_LIMIT)]
+
+
+def test_a_stop_says_more_than_a_missing_required_check():
+    found = code_hosts.checks_state([_run("test", ended=STOPPED, stop=LOST_RUNNER)], ["test", "deploy"])
+    assert (found.state, found.stopped, found.missing) == ("stopped", ["test"], ["deploy"])
+
+
+def test_a_check_a_newer_run_replaced_is_left_to_that_run():
+    """The newer run of the same check on the commit says how it stands: here it passed, so nothing stopped."""
+    replaced = _run("test", ended=STOPPED, stop=REPLACED, reason="Canceling since a higher priority waiting request")
+    found = code_hosts.checks_state([replaced, _run("test"), _run("lint")])
+    assert (found.state, found.failed, found.stopped) == ("passed", [], [])
+    failed = code_hosts.checks_state([replaced, _run("test", ended=FAILED)])
+    assert (failed.state, failed.failed, failed.stopped) == ("failed", ["test"], [])
+
+
+def test_a_replaced_check_whose_newer_run_is_not_there_counts_as_canceled():
+    """Nothing on the commit says how the check stands, so it has not run to its end there: a stop, which no person
+    reads as replaced, with the host's own words kept."""
+    reason = "Canceling since a higher priority waiting request for 'CI-refs/pull/5' exists"
+    found = code_hosts.checks_state([_run("test", ended=STOPPED, stop=REPLACED, reason=reason), _run("lint")])
+    assert (found.state, found.stopped) == ("stopped", ["test"])
+    [run] = found.unpassed
+    assert (run.stop, run.reason) == (CANCELED, reason)
+    words = said.stop_said(run.stop, run.reason)
+    assert words.startswith("canceling since") and said.STOP_WORDS[REPLACED] not in words
+    assert said.stop_said(run.stop) == said.STOP_WORDS[CANCELED]
 
 
 # --- The goal's issues view --------------------------------------------------------------------------

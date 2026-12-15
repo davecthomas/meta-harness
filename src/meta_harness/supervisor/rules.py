@@ -25,8 +25,8 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from meta_harness import outside, shown
-from meta_harness.supervisor import failures, moves
+from meta_harness import errors, outside, shown
+from meta_harness.supervisor import failures, moves, pulls
 
 OWNERS = ("workflow", "scheduler", "planner", "supervisor", "operator", "outside")
 # The one situation of a task that waits on an outside system: which system is the decision's `system`.
@@ -197,17 +197,8 @@ DEPENDENCIES = ("open", "stuck", "unheld")
 FAILURES = ("transient", "permanent")
 # The goals under which a task the supervisor retries would run: a task of any other goal would only be held.
 RUNNABLE = ("none", "active", "budget_exhausted")
-# How a parked task's open pull request stands for a merge (pulls.MERGEABLE).
-MERGEABLE = (
-    "clean",
-    "conflict",
-    "checks_failed",
-    "base_failing",
-    "checks_pending",
-    "checks_missing",
-    "blocked",
-    "unknown",
-)
+# How a parked task's open pull request stands for a merge: pulls.py says each.
+MERGEABLE = pulls.MERGEABLE
 # The operator's situations whose buttons are on the task's page already, beside its status: a budget hold, a
 # review hold, a review a person took, a workflow change to approve. Every other operator's situation offers
 # moves (moves.ranked), so each ask has a button that does it.
@@ -358,14 +349,17 @@ class Facts:
     # For a pull request whose base requires checks that have no run on its head (mergeable checks_missing):
     # which they are, whether GitHub's status page says GitHub Actions is down, whether they have been missing
     # longer than the supervisor waits for them to start (loop.CHECKS_MISSING_SECONDS), and whether the
-    # supervisor already restarted them at this head (remedies/restart_checks.py).
+    # supervisor already restarted them at this head (remedies/restart_checks.py). actions_down is read for a pull
+    # request with a check that stopped too (mergeable checks_stopped).
     missing_checks: tuple[str, ...] = ()
     actions_down: bool = False
     missing_long: bool = False
     checks_restarted: bool = False
     # For a review_unresolved task whose review loop ended on a pull request check that stopped, where no failure was
     # the work's (failures.check_stop): the cause, and the checks' data as the run recorded it (loop.CHECK_FACTS),
-    # which said.py words.
+    # which said.py words. For any other task whose pull request has a check that stopped (mergeable checks_stopped):
+    # no cause, and the data the Task Manager read of those checks: their names, how the first stopped and the code
+    # host's words for it.
     check_cause: str = ""
     check_facts: tuple[tuple[str, Any], ...] = ()
 
@@ -1329,6 +1323,8 @@ def _parked(facts: Facts) -> Decision:
             kind="ready_conflict",
             facts=_named(facts),
         )
+    if facts.mergeable == "checks_stopped":
+        return _stopped_check(facts, sends=facts.goal in SWEPT)
     if facts.mergeable == "checks_failed":
         return Decision(
             "operator",
@@ -1384,6 +1380,8 @@ def _to_merge(facts: Facts) -> Decision:
     how = facts.mergeable
     if how == "checks_missing":
         return _checks_missing(facts)
+    if how == "checks_stopped":
+        return _stopped_check(facts, sends=True)
     if how == "base_failing":
         # The base's repair is separate work, with its own tries and asks (base_repair.py). Once this wait has
         # lasted a day, it goes stale as every such wait does (_went_stale).
@@ -1447,6 +1445,11 @@ def _to_merge(facts: Facts) -> Decision:
             kind="merge_due",
             facts=_named(facts),
         )
+    if how not in ("conflict", "checks_failed"):
+        raise UnknownMergeable(
+            f"The Task Manager cannot see a merge through from a state of its pull request it does not know: {how}.",
+            "Report it: this is a bug in Muxxy.",
+        )
     what = {
         "conflict": ("merge_conflict", "its pull request conflicts with the default branch", "merge"),
         "checks_failed": ("merge_checks_failed", "its pull request's checks failed after its review", "review"),
@@ -1472,6 +1475,53 @@ def _to_merge(facts: Facts) -> Decision:
         kind="merge_conflict" if how == "conflict" else "merge_checks_failed",
         facts=_named(facts),
     )
+
+
+def _stopped_check(facts: Facts, sends: bool) -> Decision:
+    """A ready task whose pull request has a check that stopped before it finished, after its review passed
+    (mergeable checks_stopped). A stop is no failure of the change, so no model fixes anything: at every level of
+    autonomy, whoever merges it, the Task Manager sends it back through its review loop (remedies/drive.py Review).
+    The loop's wait starts the check again, and the review that passed stands at the same commit, so it merges once
+    the check passes when its goal merges by itself, and is ready again when a person does. While GitHub Actions is
+    down it waits for Actions. Each send-back is one of the task's drives: once they are used, a person is asked,
+    with Retry first. sends: whether the Task Manager may send it back at all; a task whose goal does not run has a
+    person asked at once."""
+    named = {**dict(facts.check_facts), **_named(facts)}
+    checks = ", ".join(dict(facts.check_facts).get("check") or ()) or "the check"
+    if facts.actions_down:
+        return waiting_on("github_actions")
+    if sends and facts.drives_left:
+        return Decision(
+            "supervisor",
+            "merge_check_stopped",
+            f"{checks} stopped on {_pr(facts)} after its review, so the Task Manager runs it again",
+            action="review",
+            kind="merge_check_stopped",
+            facts=named,
+        )
+    if sends:
+        return Decision(
+            "operator",
+            "merge_tries_used",
+            f"{checks} stopped on {_pr(facts)} after its review, and the Task Manager has sent it back as often as it "
+            "may",
+            ask=f"Retry the task to run {checks} again, merge {_pr(facts)} as it is, or cancel the task.",
+            kind="merge_check_stopped_tries_used",
+            facts=named,
+        )
+    return Decision(
+        "operator",
+        "ready",
+        f"its review passed, and then {checks} stopped on {_pr(facts)} before finishing",
+        ask=f"Retry the task to run {checks} again, or merge {_pr(facts)} as it is.",
+        kind="ready_check_stopped",
+        facts=named,
+    )
+
+
+class UnknownMergeable(errors.Fault):
+    """The Task Manager came to a state of a pull request it has no rule for. It merges nothing on it: Muxxy's code
+    is wrong."""
 
 
 def _checks_missing(facts: Facts) -> Decision:
@@ -1623,14 +1673,17 @@ RULES: dict[str, Rule] = {
     "ready": Rule(("ready",), _OP),
     "ready_conflict": Rule(("ready",), _OP),
     "ready_checks_failed": Rule(("ready",), _OP),
+    "ready_check_stopped": Rule(("ready",), _OP),
     "merge_blocked": Rule(("merge_blocked",), _OP),
     "merge_wait_stale": Rule(("merge_wait_stale",), _OP),
     "merge_waiting": Rule(("merge_waiting",), _SUP),
     "merge_refused": Rule(("merge_refused",), _OP),
     "merge_due": Rule(("merge_due",), _SUP, "merge", "merge_refused_at_head"),
     "merge_tries_used": Rule(("merge_tries_used",), _OP),
+    "merge_check_stopped_tries_used": Rule(("merge_tries_used",), _OP),
     "merge_conflict": Rule(("merge_conflict",), _SUP, "conflict", "drives_left"),
     "merge_checks_failed": Rule(("merge_checks_failed",), _SUP, "flaky_check", "drives_left"),
+    "merge_check_stopped": Rule(("merge_check_stopped",), _SUP, "flaky_check", "drives_left"),
     "merge_waits_for_base": Rule(("merge_waits_for_base",), _SUP),
     "checks_missing_waiting": Rule(("checks_missing_waiting",), _SUP),
     "checks_missing": Rule(("checks_missing",), _SUP, "flaky_check", "checks_restarted"),
