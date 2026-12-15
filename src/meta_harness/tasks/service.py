@@ -117,6 +117,10 @@ class NameIn(BaseModel):
     name: str = Field(max_length=200)
 
 
+class WaitsOnIn(BaseModel):
+    refs: list[str] = Field(max_length=200)
+
+
 class FindingIn(BaseModel):
     body: str = Field(min_length=1, max_length=4000)
     path: str | None = Field(default=None, max_length=500)
@@ -1036,6 +1040,12 @@ def create_app(
         """Give a task its short name: the planner's, once it has written one."""
         with app.state.pool.connection() as conn:
             return store.set_name(conn, task_id, body.name)
+
+    @app.post("/v1/tasks/{task_id}/waits_on")
+    def set_waits_on(task_id: str, body: WaitsOnIn, who: Caller = Depends(service_only)) -> dict:
+        """Record the issues a blocked task still waits for: the planner's sweep writes it."""
+        with app.state.pool.connection() as conn:
+            return store.set_waits_on(conn, task_id, body.refs)
 
     @app.post("/v1/tasks/{task_id}/status")
     def set_status(task_id: str, body: StatusIn, who: Caller = Depends(service_only)) -> dict:

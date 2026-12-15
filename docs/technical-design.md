@@ -3327,6 +3327,11 @@ A goal is **swept** while `active` or `budget_exhausted`. There, a blocked task 
 needs one, is set aside or is in no goal. It also goes to one if it depends on its own issue. [How Muxxy
 decides](#how-muxxy-decides) says when work is set aside instead.
 
+Each sweep also checks the issues a blocked task depends on. While some have closed and some are open, it records the
+open ones as the task's `waits_on` through the task client (`POST /v1/tasks/{id}/waits_on`), and only when the list
+changed. `depends_on` keeps every issue the task waited for, and `waits_on` is null until one closes. When the last
+issue closes, the task is queued. The write emits no event, so a page sees `waits_on` on its next read of the task.
+
 If the code host doesn't answer, the supervisor never assumes a pull request merged or closed.
 
 **A pull request that ended outside Muxxy.** The supervisor reads the pull request of every task that holds one

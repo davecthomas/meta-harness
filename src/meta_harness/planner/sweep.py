@@ -1127,7 +1127,15 @@ async def _release_unblocked(goal: dict, tracker: Tracker, tasks: TaskClient, ev
             continue
         if task["status"] != "blocked":
             continue
-        if any([await _is_open(ref, tracker) for ref in link["depends_on"]]):
+        still_open = [ref for ref in link["depends_on"] if await _is_open(ref, tracker)]
+        if still_open:
+            # Record what it still waits for, so a closed issue stops being counted. Only a change is written.
+            known = task.get("waits_on") if task.get("waits_on") is not None else link["depends_on"]
+            if still_open != known:
+                try:
+                    await asyncio.to_thread(tasks.set_waits_on, link["task_id"], still_open)
+                except TaskApiError as err:
+                    result.errors.append(f"{link['task_id']}: {err}")
             continue
         await asyncio.to_thread(tasks.set_status, link["task_id"], "queued", "every issue it depends on is closed")
         events.emit(
