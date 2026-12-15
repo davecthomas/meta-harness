@@ -1171,6 +1171,7 @@ STOP_WORDS = {
     check_endings.STALE: "GitHub gave up on it",
     check_endings.NOT_STARTED: "it never started",
     check_endings.NEEDS_ACTION: "it waits for a person to act on GitHub",
+    check_endings.ERRORED: "the system running it reported an error",
 }
 
 
