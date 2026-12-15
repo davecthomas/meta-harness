@@ -127,3 +127,11 @@ def test_the_vm_ships_the_gateways_cost_file_as_the_log_the_page_reads():
     pipeline = agent["service"]["pipelines"]["mh_gateway_costs"]
     assert pipeline["receivers"] == ["mh_gateway_costs"]
     assert [agent["processors"][p]["type"] for p in pipeline["processors"]] == ["parse_json"]
+
+
+def test_a_records_caller_names_its_user_by_id_and_muxxys_own_work_by_none():
+    from meta_harness import user_keys
+
+    assert user_keys.recorded_user("meta-harness:u-0123") == "u-0123"
+    assert user_keys.recorded_user("meta-harness") == user_keys.recorded_user(None) == ""
+    assert user_keys.emails_by_id(["dave@example.com"]) == {user_keys.user_id("dave@example.com"): "dave@example.com"}

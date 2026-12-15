@@ -19,6 +19,7 @@ from meta_harness import errors
 from meta_harness import environment
 from meta_harness import money
 from meta_harness import remote
+from meta_harness import user_keys
 
 METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 ENTRIES_LIST = "https://logging.googleapis.com/v2/entries:list"
@@ -47,9 +48,8 @@ UNITS = (
 EDGE = "edge"
 # The HTTP Gateway's record of each model call: what it cost, the user it was for and its repo. The Ops Agent
 # ships the gateway's cost file as the log mh_gateway_costs (deploy/vm/ops-agent.yaml). Only the request's
-# record is read: it already adds up the calls inside it, which the gateway also records one by one.
+# record is read (user_keys.REQUEST_COST).
 MODEL_CALLS = "model-calls"
-REQUEST_COST = "ai_api_request_cost"
 SEVERITIES = ("DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")
 
 
@@ -90,7 +90,7 @@ def log_filter(
     vm = f'logName="projects/{project}/logs/mh_journald"'
     edge = 'resource.type="cloud_run_revision" AND resource.labels.service_name="mh-edge"'
     if unit == MODEL_CALLS:
-        source = f'logName="projects/{project}/logs/mh_gateway_costs" AND jsonPayload.event="{REQUEST_COST}"'
+        source = f'logName="projects/{project}/logs/mh_gateway_costs" AND jsonPayload.event="{user_keys.REQUEST_COST}"'
     elif unit == EDGE:
         source = edge
     elif unit:
@@ -186,8 +186,8 @@ def model_call_line(payload: dict[str, Any], people: dict[str, str]) -> str:
     ended when that was not well. "dave@example.com, acme/web, anthropic:claude-sonnet-5, $0.0123".
 
     people: each user's email by their id, the X-Caller-Id Muxxy sends (user_keys.caller_id)."""
-    _, _, user = str(payload.get("caller_id") or "").partition(":")
-    if not user or user == "none":
+    user = user_keys.recorded_user(payload.get("caller_id"))
+    if not user:
         who = "Muxxy's own work"
     else:
         who = people.get(user) or "someone who is no longer a user"
@@ -207,7 +207,7 @@ def entry_row(entry: dict[str, Any], people: dict[str, str] | None = None) -> di
     """One log entry as the page shows it: time, service, severity and message, with the whole entry. people:
     each user's email by their id, for a model call's line."""
     payload = entry.get("jsonPayload") or {}
-    if payload.get("event") == REQUEST_COST:
+    if payload.get("event") == user_keys.REQUEST_COST:
         return {
             "time": entry.get("timestamp"),
             "service": MODEL_CALLS,

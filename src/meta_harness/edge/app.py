@@ -749,7 +749,7 @@ def create_app(
             )
         try:
             since, until = time_range(minutes, start, end)
-            people = {user_keys.user_id(email): email for email in users.emails()}
+            people = user_keys.emails_by_id(users.emails())
             read = await read_logs(
                 unit,
                 severity,
