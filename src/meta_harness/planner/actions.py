@@ -238,9 +238,14 @@ def actionable(
         status = (task or {}).get("status")
         if wanted == "accept_fix" and suggestion:
             action = "accept_fix"
-        elif task and pr and failures.check_stop(task):
-            # Its review loop ended on a check that stopped, and no review has findings: the action is the one
-            # that lifts its cause, as a failed task's is. A stop Muxxy waits out asks nothing.
+        elif task and pr and failures.review_passed(task):
+            # Its review passed at its pull request's current commit, whatever its loop stopped on after: the need is
+            # the merge the Task Manager asks for. A Merge resolves a conflict first.
+            action = "merge"
+        elif task and pr and status == "review_unresolved" and not failures.left_findings(task):
+            # Its review loop stopped on a cause that left no review's findings, such as a check that stopped or a
+            # review that gave no verdict: the action is the one that lifts its cause, as a failed task's is. A stop
+            # Muxxy waits out asks nothing.
             action = after_failure(task)
             if not action:
                 continue
@@ -1178,12 +1183,21 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
         return asked and standing.get("situation") != "goal_not_active"
     status = task.get("status")
     ready = status == "ready" and bool(task.get("pr_url")) and not auto_merge
-    failed = status == "failed" and failures.of(task).lift != failures.WAIT
-    # A review loop that ended on a check that stopped during a GitHub Actions outage waits for Actions, and one that
-    # stopped at a time limit that is too low waits for the repo's limit: Muxxy waits for both (failures.Read.lift).
-    waits = bool(failures.check_stop(task)) and failures.of(task).lift == failures.WAIT
-    unresolved = status == "review_unresolved" and not waits
-    return bool(task.get("waiting_on")) or failed or unresolved or ready
+    # A failed task, and a review loop that stopped on a cause that left no review's findings, are the operator's by
+    # what lifts the cause: one Muxxy waits out is not, such as a check that stopped during a GitHub Actions outage
+    # or at a time limit that is too low (failures.Read.lift). A review that left findings always is.
+    stopped = _by_cause(task) and failures.of(task).lift != failures.WAIT
+    unresolved = failures.left_findings(task)
+    return bool(task.get("waiting_on")) or stopped or unresolved or ready
+
+
+def _by_cause(task: dict) -> bool:
+    """Whether the task's need is decided and worded by the cause it stopped on: it failed, or its review loop stopped
+    on a cause that left no review's findings (failures.left_findings) before a review passed at its pull request's
+    current commit (failures.review_passed), whose need is the merge."""
+    status = task.get("status")
+    stopped = status == "review_unresolved" and not failures.left_findings(task) and not failures.review_passed(task)
+    return status == "failed" or stopped
 
 
 def after_failure(task: dict) -> str:
@@ -1643,7 +1657,7 @@ LIFT_ASKS = {
 
 def asks(need: dict, goal: dict, task: dict | None) -> str:
     """The need in a word or three, named for what is asked, since "needs you" alone says nothing."""
-    if need["action"] == "open_task" and ((task or {}).get("status") == "failed" or failures.check_stop(task or {})):
+    if need["action"] == "open_task" and _by_cause(task or {}):
         return LIFT_ASKS.get(failures.lift_of(task or {}), ASKS["open_task"])
     waiting = (task or {}).get("waiting_on")
     if need["action"] == "open_task" and waiting == "budget":
@@ -1799,6 +1813,10 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action in ("raise_budget", WATCH_BUDGET):
         return _budget_said(goal, action == WATCH_BUDGET)
     pr = _pr(task)
+    if action == "merge" and failures.review_passed(task or {}):
+        # Its review passed, and its loop stopped on what its card says: the card's words, which ask for the merge.
+        stopped, goes_on = plain_words.failure(task or {})
+        return f"{name}: {stopped} {goes_on}"
     if action == "merge":
         if failures.of(task or {}).unreviewed:
             return f"{name}: no model could review {pr or 'its pull request'}. Review the change, then merge it."
@@ -1809,6 +1827,10 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         # A check of its pull request stopped, as its card says it. Retry sends it back through its review loop.
         stopped, _ = plain_words.failure(task or {})
         return f"{name}: {stopped} Retry starts the check again and goes on to the review."
+    if action == "retry" and (task or {}).get("status") == "review_unresolved":
+        # Its review loop stopped on a cause that left no review's findings, as its card says it.
+        stopped, _ = plain_words.failure(task or {})
+        return f"{name}: {stopped} Retry sends it back to review."
     if action == "retry":
         # What stopped it, by its diagnosis, as its card and the Task Manager say it. The button is the step.
         stopped, _ = plain_words.failure(task or {})
@@ -1839,8 +1861,9 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return f"{name} waits on your answer."
     standing = (task or {}).get("standing") or {}
     situation = str(standing.get("situation") or "")
-    if action == "open_task" and failures.check_stop(task or {}):
-        # A check of its pull request stopped, and a person's step lets it go on, as its card says them.
+    if action == "open_task" and (task or {}).get("status") == "review_unresolved" and _by_cause(task or {}):
+        # Its review loop stopped on a cause that left no review's findings, such as a check that stopped, and a
+        # person's step lets it go on, as its card says them.
         stopped, goes_on = plain_words.failure(task or {})
         return f"{name}: {stopped} {goes_on}"
     if action == "open_task" and (task or {}).get("status") == "failed" and situation in STOPPED_OWN:

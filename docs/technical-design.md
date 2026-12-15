@@ -1892,7 +1892,9 @@ serves its moves, the one recommended, and the diagnosis of a failure (`supervis
 words for the diagnosis its cause names, or for the one `failures.from_words` finds in a record with no cause. A failure
 no rule writes names its cause in the sentence `said.py` has for the record's kind. A record with no kind names its
 line as recorded, in the words a person reads (`said.inline`). Its fix is the move that lifts the cause, which the
-task's buttons offer first. For a change the run needs that has not merged, the fix says Muxxy waits for it. Each goal serves its
+task's buttons offer first. For a change a failed task's run needs that has not merged, the fix says Muxxy waits for
+it. A review loop that stopped on such a change goes back to review with the retry waits, so its fix says to retry
+once the change is on the default branch. Each goal serves its
 moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
 and its line (`planner/board.py`). The plan serves its decision, with its blocking findings and Review again. A step
 Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console
@@ -3155,10 +3157,12 @@ was down. Only such a record goes to a model, once (`supervisor/diagnose.py`).
 Every kind a run ends with is in one of three places in `supervisor/failures.py`. A stop that means the same for every
 record is a row of `CAUSES`. A stop that says where a run stopped, while the real cause differs from record to record,
 is in `RECORDS_CAUSE` and records that cause as its `cause` fact: a fix or review run that did not finish or gave no
-verdict records how its last run stopped (its end reason, its error's type, or `spend_limit_used` when it got no grant).
-A review or security review run is not the task's own work, so its end records no cause when that cause speaks of the
-work, such as a turn or time limit, a full disk or a reply cut off (`failures.reviewer_cause`): that record is read by
-its words. A fix after a merge that did not merge records the cause its own review loop ended on, unless a check stopped
+verdict records how its last run stopped: its end reason, its error's type, `spend_limit_used` when it got no grant,
+or `goal_budget_ended` when its goal had no budget left and the hold for more ended. A review or security review run
+is not the task's own work. An end that would speak of the work, such as a turn or time limit, a full disk or a reply
+cut off, and a run that finished with no verdict, record the reviewer's own cause instead (`failures.reviewer_cause`:
+`reviewer_limit`, `reviewer_disk_limit`, `reviewer_cut_off`, `reviewer_no_verdict`). Muxxy reviews again for each,
+and never splits the issue or asks for it to be edited. A fix after a merge that did not merge records the cause its own review loop ended on, unless a check stopped
 there. An ending that is no stop (parked as ready, closed or canceled) is in `NOT_STOPS`. A conflict its fix runs did
 not resolve records `clean_conflict_no_round` when it kept a clean review from merging. `tests/supervisor/test_every_ending.py`
 reads the run workflow and fails a kind in none of the three places or in two.
@@ -3268,6 +3272,44 @@ third-party app's check:
   once for those commits already, until a new commit on its branch, such as the base brought in, and a person's
   Retry run its checks again: a Retry at the same head, while the review stands, starts the old run again. A goal on
   Chill is asked before the send-back, as before every move the Task Manager makes.
+
+**A review loop that stopped on any other cause.** `failures.review_stop` says why a task's review loop stopped, and
+`failures.findings_left` whether a review's findings still stand. They stand only for a cause a fix round for findings
+records (`failures.FINDINGS`: its fix rounds were used, a security finding had no round left, a fix changed nothing),
+for a fix run that ran out of room, filled its disk or had its reply cut off (`WORK_ENDS`), and for a record whose
+cause the table lacks, read as every record was before causes. The Task Manager (`rules._parked`), the needs list
+(`actions.after_failure`), the issue's tracker (`tracker_progress`) and the plan board (`board.says`) read these two
+functions. Only a loop with findings standing is said to have findings, or is offered more fix rounds, a start-over for
+them or Merge as it is. The Task Manager decides in this order:
+
+- A problem outside the task, or a review run that gave no verdict for a reason of its own: the task goes back to
+  review with the retry waits (`review_stopped`, `review_no_verdict_again`), whatever step it stopped at and however
+  long ago. A stop read by its words, and one whose review passed at the pull request's current commit, go back only
+  within a day, as before.
+- A check that stopped: as above.
+- A review that passed at the pull request's current commit (`review_clean_conflict`): Merge is the step most likely
+  to finish it, whatever stopped the loop after, and a start-over or a split would drop work that passed. While the
+  task has tries, the Task Manager merges it or sends it back to review, except for a cause only a person lifts: a
+  conflict's fix run or a merge's security review would need a model the task cannot pay for. Otherwise a person is
+  asked for the merge, and the ask says what stopped the loop. A person's Merge starts a new count of what the task
+  spends.
+- A cause only a person lifts (`failures.PERSON_LIFTS`: the task's spend limit or its goal's budget was used, or a
+  setting is wrong): a person is asked, and Muxxy starts no run at any level. A new run would stop the same way.
+- A conflict: a fix run resolves it, whatever the code host says now when the fix runs did not resolve it before
+  (`conflict_unresolved`).
+- Findings standing: more fix rounds on a stronger model, then a start-over, then a person.
+- Anything else, and a problem outside the task with no tries left: a person, asked in `review_ended_by_cause`.
+
+That ask says the cause in the words the task's card shows, and offers first the move that lifts it: Retry when a new
+review can pass, then Start over and Cancel. At Assertive it is set aside. At YOLO Muxxy takes Retry itself while the
+task has tries and its cause does not hold. A review that never ran, because the task's spend limit or the goal's
+budget was used, says it did not run and why. One that ran says it gave no verdict. The board labels the issue
+"Review stopped", and the tracker posts the cause's sentence once.
+
+The task's standing says when the Task Manager found its review passed, in the ask, its own step or the ask set aside
+(`standing.review_passed`, read by `failures.review_passed`). Every reader then asks for the merge: the needs list
+offers Merge, the board labels the issue "Review passed", and the task's card and the tracker say what stopped the
+loop and that the review passed.
 
 Every operator's situation offers a move, a button that does the whole step, unless the task's page holds the control
 (`rules.ON_THE_PAGE`). No ask tells a person to open something.

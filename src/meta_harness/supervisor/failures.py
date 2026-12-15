@@ -273,10 +273,11 @@ CAUSES: dict[str, Cause] = {
     # The merge commit's checks did not finish, or failed with no output a fix run could act on: GitHub Actions'.
     "merge_checks_pending": Cause("wait", system="github_actions", lift=WAIT),
     "merge_checks_no_output": Cause("wait", system="github_actions", lift=WAIT),
-    # A check failed on the merge commit, and its fix changed nothing, used the fix rounds or found the spend limit used.
+    # A check failed on the merge commit, and its fix changed nothing or used the fix rounds.
     "merge_checks_fix_nothing": Cause("none", lift=RUN),
     "merge_checks_rounds_used": Cause("none", lift=RUN),
-    "merge_checks_spend_used": Cause("none", lift=RUN),
+    # Or found the task's spend limit used: a new run with the same limit stops at it again, so a person raises it.
+    "merge_checks_spend_used": Cause("none", "spend_limit", lift=PERSON),
     # Another set of fix rounds can settle the review.
     "fix_rounds_used": Cause("none", "fix_rounds", lift=RUN),
     # A security review did not pass the pull request, and no fix round was left for it.
@@ -306,15 +307,47 @@ CAUSES: dict[str, Cause] = {
     # workflows.py _merge). The task is ready again, and the Task Manager sends it back through its review loop, whose
     # wait starts the check again (supervisor/rules.py _stopped_check). A person's retry does the same.
     "merge_refused_check_stopped": Cause("none", lift=RUN),
+    # --- a review or security review run that gave no verdict, for a reason of its own (reviewer_cause) ---
+    # The reviewer is not the task's work: its turn or time limit, a full disk or a reply cut off says nothing of the
+    # change, so no issue is split or edited for it. A new review can pass, so Muxxy retries it as it retries a run
+    # that timed out: a review loop goes back to review, and a failed task runs again, each one of the task's tries,
+    # with the retry waits (supervisor/rules.py). Once those are used, a person is asked, with Retry first.
+    "reviewer_limit": Cause("retry", "no_verdict", lift=RUN),
+    "reviewer_disk_limit": Cause("retry", "no_verdict", lift=RUN),
+    "reviewer_cut_off": Cause("retry", "no_verdict", lift=RUN),
+    # Its run finished and gave no verdict.
+    "reviewer_no_verdict": Cause("retry", "no_verdict", lift=RUN),
 }
 
 # The cause a run records when it got no grant to start with: the task's spend limit is used.
 NO_GRANT = "spend_limit_used"
+# The cause a run records when its goal had no budget left for it, and the hold for more ended.
+GOAL_BUDGET_ENDED = "goal_budget_ended"
+# The causes only a person lifts: a spend limit or a goal's budget that is used, a setting. A new run stops the same
+# way until they act, so the Task Manager starts none for a task stopped on one (supervisor/rules.py).
+PERSON_LIFTS = tuple(name for name, cause in CAUSES.items() if cause.lift == PERSON)
 
 # The ends of a run that speak of the task's own work: it ran out of room (out_of_run, which splits an issue as too
 # large for one run), it filled its disk (the issue must need less), or its reply was cut off before the change. A
-# review or security review run is not that work, so its stop records none of them (reviewer_cause).
+# review or security review run is not that work, so its stop records the reviewer's own cause for each
+# (reviewer_cause).
 WORK_ENDS = (*(name for name, cause in CAUSES.items() if cause.out_of_run), "DiskLimit", "cut_off")
+# A reviewer's end, as the cause its stop records: each end that speaks of the task's own work, and a run that finished
+# with no verdict ("completed", the harness's end reason for a run that ended on its own).
+REVIEWER_CAUSES = {
+    **{end: "reviewer_limit" for end in WORK_ENDS if CAUSES[end].out_of_run},
+    "DiskLimit": "reviewer_disk_limit",
+    "cut_off": "reviewer_cut_off",
+    "completed": "reviewer_no_verdict",
+}
+# Those causes, once each.
+REVIEWER_STOPS = tuple(dict.fromkeys(REVIEWER_CAUSES.values()))
+
+# The kinds a review loop stops at in a fix round for a review's findings, each its own cause: its fix rounds were
+# used, a security review refused the change with no fix round left, or a fix round changed nothing. A fix round whose
+# run did not finish (fix_unfinished) records the run's own end as its cause instead, and a merge commit's fix whose
+# loop stopped at any of them records the same cause (wrapped_cause).
+FINDINGS = ("fix_rounds_used", "insecure_no_round", "fix_changed_nothing")
 
 # The stops that say where a run stopped while the real cause differs from record to record, such as a fix run that
 # did not finish: on its turn limit, on the model provider's error or for want of a grant. Each records that cause as
@@ -335,7 +368,7 @@ RECORDS_CAUSE = (
     # A review loop an error stopped, by the error's type.
     "review_loop_stopped",
     # A fix or review run that did not finish or gave no verdict, by its run's end. A review run's end that speaks of
-    # the task's own work is not recorded (reviewer_cause).
+    # the task's own work records the reviewer's own cause instead (reviewer_cause).
     "fix_unfinished",
     "merge_checks_fix_unfinished",
     "review_no_verdict",
@@ -517,10 +550,11 @@ def wrapped_cause(reason_kind: str, facts: dict[str, Any]) -> str:
 def reviewer_cause(end: str) -> str:
     """The cause a review or security review run's end records for the stop it leads to (review_no_verdict,
     security_no_verdict, workflow_change_no_verdict). Such a run is not the task's own work, so an end that speaks of
-    that work (WORK_ENDS) records none, and the record is read by its words, as it always was. Any other end, such as
-    a system that stopped answering, a setting or the task's spend limit, says the same of a reviewer's run as of the
+    that work (WORK_ENDS), and a run that finished with no verdict, records the reviewer's own cause (REVIEWER_CAUSES),
+    whose row says a new review can pass: no issue is split or edited for a reviewer's limit. Any other end, such as a
+    system that stopped answering, a setting or the task's spend limit, says the same of a reviewer's run as of the
     task's own."""
-    return "" if end in WORK_ENDS else end
+    return REVIEWER_CAUSES.get(end, end)
 
 
 def read(reason: str | None, reason_kind: str | None = None, facts: dict[str, Any] | None = None) -> Read:
@@ -938,13 +972,51 @@ def of_checks(answers: Iterable[CheckFailure]) -> tuple[str, str]:
     return "passed", ""
 
 
-def check_stop(task: dict[str, Any]) -> str:
-    """The cause a review_unresolved task's loop ended on when that was a pull request's check that stopped, where no
-    failure was the work's (CHECK_CAUSES): no review has findings, and the cause says what happens next. "" for any
-    other task."""
+def review_stop(task: dict[str, Any]) -> str:
+    """Why a review_unresolved task's review loop stopped: the cause its record names that the table knows (`of`). The
+    one read of it: the Task Manager (supervisor/loop.py), what needs a person (planner/actions.py), the tracker's
+    progress line and the plan board all take the cause from here, and decide and word the task from it. "" for any
+    other task, and for a record whose cause the table lacks, which is read as every record was before causes were
+    recorded (findings_left)."""
     if task.get("status") != "review_unresolved":
         return ""
-    cause = of(task).cause
+    return of(task).cause
+
+
+def findings_left(cause: str) -> bool:
+    """Whether a review loop that stopped on this cause (review_stop) left a review's findings standing, so the task is
+    decided and worded as one with findings: more fix rounds on a stronger model, a start over, Merge as it is.
+
+    That is where the loop stopped, a fix round for a review's findings, read with the cause, which says what lifts
+    it. A fix round that used the rounds, met a security refusal with none left or changed nothing records its kind as
+    its cause (FINDINGS). One whose run did not finish (fix_unfinished, or the inner loop of merge_fix_unresolved)
+    records the run's own end: a turn or time limit, a full disk or a reply cut off (WORK_ENDS) leaves the findings
+    standing, and only a fix run records such an end at a review loop, since a reviewer's records its own cause
+    (REVIEWER_CAUSES). Any other end of a fix run decides first, whatever step the loop stopped at: a cause only a
+    person lifts (a spend limit, a setting), a permission, or an outside system's or a transient error's, which the
+    Task Manager sends back to review (supervisor/rules.py _parked). More fix rounds on a stronger model help none of
+    them. A cause the table lacks ("") is read as it was before causes were recorded, as findings."""
+    return not cause or cause in FINDINGS or cause in WORK_ENDS
+
+
+def left_findings(task: dict[str, Any]) -> bool:
+    """Whether the task is a review_unresolved one whose review loop stopped with a review's findings standing
+    (findings_left of its review_stop). Only such a task is said to have findings, or is offered their steps."""
+    return task.get("status") == "review_unresolved" and findings_left(review_stop(task))
+
+
+def review_passed(task: dict[str, Any]) -> bool:
+    """Whether the Task Manager found the review_unresolved task's last review passed at its pull request's current
+    commit, whatever its loop stopped on after (its standing, supervisor/standing.py for_tasks). The needs list, the
+    tracker and the plan board then ask for the merge, as the Task Manager does (rules._parked), never for a stopped
+    review's step, such as a higher limit or a split, which would drop work that passed."""
+    return task.get("status") == "review_unresolved" and bool((task.get("standing") or {}).get("review_passed"))
+
+
+def check_stop(task: dict[str, Any]) -> str:
+    """The cause a review_unresolved task's loop ended on when that was a pull request's check that stopped, where no
+    failure was the work's (CHECK_CAUSES): review_stop, for those causes. "" for any other task."""
+    cause = review_stop(task)
     return cause if cause in CHECK_CAUSES else ""
 
 

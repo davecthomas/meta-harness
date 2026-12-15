@@ -39,8 +39,10 @@ def test_a_cause_no_rule_writes_names_its_sentence_and_its_move(cause: str):
         system = outside.get(failures.of(task).outside)
         assert found["fix"] == f"Retry the task once {system.called} answers again."
     elif lift == failures.PERSON:
-        # A person's step no button takes, and no diagnosis to name it: the card says it in general words.
-        assert found["fix"] == explain.PERSONS_STEP
+        # A person's step no button takes, and no diagnosis to name it: the cause's own sentence says it when it has
+        # one, such as raising the goal's budget, else the card says it in general words.
+        own = said.KINDS[cause].next if cause in said.KINDS else explain.PERSONS_STEP
+        assert found["fix"] == own
     elif failures.of(task).unmerged:
         # Muxxy waits for the change the run needs, as the Task Manager's standing says: no step is a person's.
         assert found["fix"] == said.KINDS["waits_for_work"].next
@@ -65,9 +67,10 @@ def test_a_missing_model_key_names_the_setting_that_adds_one():
     assert found["fix"] == "Open Settings at Model keys, to add a model key. Then retry the task."
 
 
-def test_a_cause_only_a_person_lifts_gives_the_step_said_py_names():
-    """A spend limit used up, recorded with words no rule matches: no button raises the limit, so the step is
-    the one said.py STOPS gives for its diagnosis."""
+def test_a_spend_limit_recorded_with_words_no_rule_matches_gets_the_spend_limits_card():
+    """A spend limit used up, recorded with words no rule matches: the cause names its diagnosis whatever the words
+    say (explain.WORDLESS), so the card is the one a record whose words name the spend limit gets, with Retry at a
+    higher limit as its step."""
     task = {
         "status": "failed",
         "status_reason": "the task stopped",
@@ -76,8 +79,10 @@ def test_a_cause_only_a_person_lifts_gives_the_step_said_py_names():
     }
     assert failures.of(task).lift == failures.PERSON
     found = explain.diagnose(task)
-    assert found["cause"] == "The task spent its $5.00 spend limit after 3 runs."
-    assert found["fix"] == said.STOPS["spend_limit"][1]
+    named = explain.diagnose({**task, "status_reason": "the task spent its spend limit"})
+    assert (found["kind"], found["summary"]) == ("spend_limit", "The task used up its spend limit")
+    assert (found["fix"], found["remedies"]) == (named["fix"], named["remedies"])
+    assert "retry_more" in found["remedies"]
 
 
 def test_a_failure_that_waits_on_an_outside_system_names_it():

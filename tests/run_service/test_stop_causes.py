@@ -132,24 +132,27 @@ async def test_a_review_with_no_verdict_records_why_its_last_run_stopped(env, ca
 
 
 # Each way a reviewer's run can end that speaks of the task's own work (failures.reviewer_cause): it ran out of room,
-# filled its disk, or its reply was cut off. A reviewer's run is not that work, so its stop records no cause.
+# filled its disk, or its reply was cut off. A reviewer's run is not that work, so its stop records the reviewer's own
+# cause, which Muxxy retries: no issue is split or edited for it.
 OF_THE_WORK = ["end:max_turns", "end:max_minutes", "end:cut_off", "error:DiskLimit"]
 
 
-def _by_words(ended: TaskStatusRequest) -> bool:
-    """Whether the record names no cause and reads as its words: as a stop with no cause fact always read."""
-    task = _task(ended)
-    return "cause" not in ended.reason_facts and failures.of(task) == failures.read(ended.reason, ended.reason_kind, {})
+def _reviewers(ended: TaskStatusRequest, step: str) -> bool:
+    """Whether the record names the reviewer's own cause for how its run ended, and reads as a review Muxxy retries."""
+    found = failures.of(_task(ended))
+    own = failures.reviewer_cause(step.partition(":")[2])
+    retried = (found.kind, found.lift, found.out_of_run) == (failures.TRANSIENT, failures.RUN, False)
+    return ended.reason_facts.get("cause") == own == found.cause and own in failures.REVIEWER_STOPS and retried
 
 
 @pytest.mark.parametrize("step", OF_THE_WORK)
-async def test_a_review_whose_run_ended_on_the_tasks_own_work_records_no_cause(env, step: str):  # noqa: F811
+async def test_a_review_whose_run_ended_on_the_tasks_own_work_records_the_reviewers_cause(env, step: str):  # noqa: F811
     world = Ends(Script(), {"review": [step, step]})
 
     ended = await _run(env, world, f"review-work-{step}")
 
     assert (ended.status, ended.reason_kind) == ("review_unresolved", "review_no_verdict")
-    assert _by_words(ended)
+    assert _reviewers(ended, step)
 
 
 async def test_a_review_run_that_finished_with_no_verdict_records_its_own_end_not_an_earlier_error(env):  # noqa: F811
@@ -158,7 +161,7 @@ async def test_a_review_run_that_finished_with_no_verdict_records_its_own_end_no
     ended = await _run(env, world, "review-after-error")
 
     assert ended.reason_kind == "review_no_verdict"
-    assert ended.reason_facts["cause"] == "completed", "the last reviewer's run finished: the first one's error is old"
+    assert ended.reason_facts["cause"] == "reviewer_no_verdict", "the last reviewer's run finished: the first's is old"
 
 
 async def test_a_run_with_no_grant_after_an_earlier_error_records_the_spend_limit(env):  # noqa: F811
@@ -204,16 +207,15 @@ async def test_a_fix_after_the_merge_that_did_not_merge_records_the_cause_its_ow
     assert failures.of(_task(ended)).cause == "model_error"
 
 
-async def test_a_fix_after_the_merge_whose_review_ran_out_of_room_reads_by_its_words(env):  # noqa: F811
-    """The fix's pull request gets no verdict: its reviewer's run stops at its turn limit, which names no cause."""
+async def test_a_fix_after_the_merge_whose_review_ran_out_of_room_records_the_reviewers_cause(env):  # noqa: F811
+    """The fix's pull request gets no verdict: its reviewer's run stops at its turn limit, the reviewer's own."""
     script = Script(verdicts=[CLEAN], auto_merge=True, merge_checks=["failed"], reviewers=[REVIEWER_A])
     world = Ends(script, {"review": [None, "end:max_turns"]}, goal_id="g-1")
 
     ended = await _run(env, world, "merge-fix-review-limit")
 
     assert (ended.status, ended.reason_kind) == ("review_unresolved", "merge_fix_unresolved")
-    assert ended.reason_facts["cause"] == "review_no_verdict", "the kind its loop ended on, which the table lacks"
-    assert failures.of(_task(ended)) == failures.read(ended.reason, ended.reason_kind, {})
+    assert _reviewers(ended, "end:max_turns")
 
 
 def _task(ended: TaskStatusRequest) -> dict:
@@ -226,7 +228,7 @@ def _task(ended: TaskStatusRequest) -> dict:
 
 
 # A security review that gives no verdict: its reviewers' runs end on the model provider's error, or finish with none.
-SECURITY_ENDS = [("model_error", ["end:model_error", "end:model_error"]), ("completed", [])]
+SECURITY_ENDS = [("model_error", ["end:model_error", "end:model_error"]), ("reviewer_no_verdict", [])]
 
 
 @pytest.mark.parametrize(("cause", "steps"), SECURITY_ENDS)
@@ -252,28 +254,31 @@ async def test_a_workflow_changes_security_review_with_no_verdict_records_why(en
 
 
 @pytest.mark.parametrize("step", OF_THE_WORK)
-async def test_a_merges_security_review_whose_runs_ended_on_the_tasks_own_work_records_no_cause(env, step):  # noqa: F811
+async def test_a_merges_security_review_that_ran_out_of_room_records_the_reviewers_cause(env, step):  # noqa: F811
     script = Script(verdicts=[CLEAN], auto_merge=True, security=[[None]])
     world = Ends(script, {"security": [step, step]}, goal_id="g-1")
 
     ended = await _run(env, world, f"security-merge-work-{step}")
 
     assert (ended.status, ended.reason_kind) == ("review_unresolved", "security_no_verdict")
-    assert _by_words(ended)
+    assert _reviewers(ended, step)
     # The task's row keeps the pull request an earlier status named: no split, whatever the task's size.
     pr_url = next(s.pr_url for s in reversed(world.statuses) if s.pr_url)
     assert not too_large.larger_than_a_run({**_task(ended), "pr_url": pr_url, "complexity": "high"}, [])
 
 
 @pytest.mark.parametrize("step", OF_THE_WORK)
-async def test_a_workflow_changes_security_review_whose_runs_ended_on_the_tasks_own_work_records_no_cause(env, step):  # noqa: F811
+async def test_a_workflow_change_review_that_ran_out_of_room_records_the_reviewers_cause(env, step):  # noqa: F811
     script = Script(auto_merge=True, approvals=["d1"], security=[[None]])
     world = Ends(script, {"security": [step, step]}, goal_id="g-1")
 
     ended = await _run(env, world, f"security-push-work-{step}")
 
     assert (ended.status, ended.reason_kind) == ("failed", "workflow_change_no_verdict")
-    assert _by_words(ended)
+    assert _reviewers(ended, step)
+    # A failed task with no pull request, whose reason names the reviewer's turn limit: still no split, since the
+    # limit was the reviewer's and a new review can pass.
+    assert not too_large.larger_than_a_run({**_task(ended), "complexity": "high"}, [])
 
 
 async def test_a_security_review_the_task_cannot_pay_for_records_the_spend_limit(env):  # noqa: F811

@@ -268,6 +268,13 @@ def says(
         if failures.check_stop(task or {}):
             # Its review loop ended on a check that stopped, before any review: no review is unresolved.
             return "Left with a check stopped" if ended else "A check stopped"
+        if task and failures.review_passed(task):
+            # Its review passed at its pull request's current commit, and it waits for its merge.
+            return "Left with its review passed" if ended else "Review passed"
+        if status == "review_unresolved" and task and not failures.left_findings(task):
+            # Its review loop stopped on another cause that left no review's findings, such as a review that gave no
+            # verdict: its card says which.
+            return "Left with its review stopped" if ended else "Review stopped"
         if status == "review_unresolved":
             return "Left with its review unresolved" if ended else "Review unresolved"
         if row.get("refused_reason"):

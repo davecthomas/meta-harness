@@ -172,8 +172,8 @@ def _parked(cause: str, **more) -> Facts:
         clean_review=True,
         mergeable="conflict",
         number=1680,
-        check_cause=cause,
-        check_facts=NAMED,
+        cause=cause,
+        cause_facts=NAMED,
     )
     return dataclasses.replace(facts, **more)
 
@@ -198,22 +198,22 @@ def test_each_cause_says_what_stopped_and_the_step_that_lets_it_go_on():
         decision = decide(facts)
         return said.happened(decision.kind, decision.facts)
 
-    low = dataclasses.replace(_parked(failures.CHECK_LIMIT_LOW), check_facts=LOW_NAMED)
+    low = dataclasses.replace(_parked(failures.CHECK_LIMIT_LOW), cause_facts=LOW_NAMED)
     assert words(low) == (
         "Console web app stopped at its 10-minute time limit, and it usually takes 8 minutes, so the limit is too low."
     )
     assert (decide(low).owner, decide(low).ask) == ("planner", ""), "the repo's limit is asked about once, for the repo"
-    unknown = dataclasses.replace(_parked(failures.CHECK_LIMIT_UNKNOWN), check_facts=(*NAMED, ("step", "Run tests")))
+    unknown = dataclasses.replace(_parked(failures.CHECK_LIMIT_UNKNOWN), cause_facts=(*NAMED, ("step", "Run tests")))
     assert words(unknown) == (
         'Console web app stopped twice at its 10-minute time limit, in the step "Run tests", and Muxxy has no usual '
         "time to judge the limit by."
     )
     canceled = (("check", ("console web app",)), ("check_stop", "canceled"), ("started", True))
-    assert words(dataclasses.replace(_parked(failures.CHECK_STOPPED), check_facts=canceled)) == (
+    assert words(dataclasses.replace(_parked(failures.CHECK_STOPPED), cause_facts=canceled)) == (
         "Console web app stopped twice before it finished: it was canceled."
     )
     host = (*canceled, ("reason", "The operation was canceled."))
-    assert words(dataclasses.replace(_parked(failures.CHECK_STOPPED), check_facts=host)) == (
+    assert words(dataclasses.replace(_parked(failures.CHECK_STOPPED), cause_facts=host)) == (
         "Console web app stopped twice before it finished: the operation was canceled."
     )
 
