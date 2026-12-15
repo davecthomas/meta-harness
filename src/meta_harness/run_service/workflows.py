@@ -104,7 +104,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError, TimeoutError
 
 with workflow.unsafe.imports_passed_through():
-    from meta_harness.said import capped
+    from meta_harness.said import capped, happened
     from meta_harness.run_service.activities import (
         HELD_FOR_OPERATOR,
         NOT_TAKEN,
@@ -141,6 +141,7 @@ with workflow.unsafe.imports_passed_through():
     )
     from meta_harness.run_service.pause_activities import keep_paused_work
     from meta_harness.supervisor import failures, pulls
+    from meta_harness import outside
     from meta_harness.run_service.budget_activities import (
         BudgetHold,
         ParallelRequest,
@@ -172,6 +173,7 @@ with workflow.unsafe.imports_passed_through():
         DeliverRequest,
         OperatorMessage,
         ChecksRequest,
+        ChecksResult,
         LoopPromptRequest,
         MergeChecksRequest,
         ref_for,
@@ -1856,13 +1858,33 @@ class RunTask:
                 checks = await self._activity(
                     wait_checks,
                     ChecksRequest(
-                        repo=loop.prepared.repo, head_sha=loop.head, task_id=self._task_id, base=loop.published.base
+                        repo=loop.prepared.repo,
+                        head_sha=loop.head,
+                        task_id=self._task_id,
+                        base=loop.published.base,
+                        pr_url=loop.published.pr_url,
                     ),
                     start_to_close_timeout=CHECKS_TIMEOUT,
                     heartbeat_timeout=CHECKS_HEARTBEAT_TIMEOUT,
                     retry_policy=CODE_HOST_RETRY,
                 )
                 log.info("%s: checks at %s: %s", info.workflow_id, loop.head[:12], checks.state)
+                # A check that stopped where no failure is the work's goes to its owner (failures.of_check): no fix run
+                # and no review. And a newer commit holds the checks: nothing starts, nobody is asked, and the loop goes
+                # on at the pull request's head. Data only: only the wait as it is now gives these two answers, and the
+                # same steps run for every answer it gave before, so a recorded history replays as it ran.
+                if checks.state == "stopped":
+                    # The cause is the kind (failures.CHECK_CAUSES), and the facts are the check's data: said.py words
+                    # them wherever they are read.
+                    stop_facts = _stop_facts(checks)
+                    self._because(checks.cause, **stop_facts)
+                    # A stop during an outage names the system in its reason, as the error of a run's does.
+                    return "review_unresolved", outside.mark(happened(checks.cause, stop_facts), checks.system)
+                if checks.state == "replaced":
+                    log.info("%s: a newer commit holds the checks: %s", info.workflow_id, checks.head[:12])
+                    # A new commit gets its own review: a clean verdict on the old one no longer stands.
+                    loop.head, standing, clean_blocked = checks.head, "", ""
+                    continue
                 # A check that fails on the base too is the base's, not the change's (base_failures.py): wait_checks
                 # leaves it out of failed and lists it in inherited. So a pull request whose every failure is the
                 # base's has passed: no fix run is spent on it, and it goes on to its review. Data only: the same
@@ -3254,6 +3276,24 @@ def _pr_facts(pr_url: str) -> dict:
     """The pull request's number, for the facts a person's sentence names; empty when there is none."""
     found = re.search(r"/pull/(\d+)$", pr_url or "")
     return {"number": int(found[1])} if found else {}
+
+
+def _stop_facts(checks: ChecksResult) -> dict[str, Any]:
+    """The data a record of pull request checks that stopped keeps, for said.py to word where it is read: the checks'
+    names, how the first stopped and the host's words for it, its time limit and usual time in seconds, the step that
+    was running, whether Muxxy had started them again at this commit, and the outside system."""
+    stopped = checks.stopped
+    first = next((c for c in stopped if c.reason), stopped[0] if stopped else None)
+    return {
+        "check": [c.name for c in stopped],
+        "check_stop": first.stop if first else "",
+        "reason": first.reason if first else "",
+        "limit_seconds": next((c.limit_seconds for c in stopped if c.limit_seconds), None),
+        "usual_seconds": next((c.usual_seconds for c in stopped if c.usual_seconds), None),
+        "step": next((c.step for c in stopped if c.step), ""),
+        "started": True if any(c.started for c in stopped) else None,
+        "system": checks.system,
+    }
 
 
 def _base_how(state: str) -> str:

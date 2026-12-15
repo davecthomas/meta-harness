@@ -564,6 +564,17 @@ def _ending(conclusion: str | None, notes: Collection[str] = ()) -> dict[str, An
     return _facts(STOPPED, _STOPPED_BY.get(conclusion or "", ""))
 
 
+def _passed(check: dict[str, Any]) -> bool:
+    """Whether a check as check_details gives it ran and passed: completed, ended passed, and neither skipped nor
+    neutral. Only such a run says how long the check takes (usual_seconds)."""
+    return (
+        check.get("status") == "completed"
+        and check.get("ended") == PASSED
+        and not check.get("skipped")
+        and not check.get("neutral")
+    )
+
+
 def _status_ending(state: str) -> dict[str, Any]:
     """How a commit status ended: it has no notes, and only passes, fails or is still pending."""
     if state == "pending":
@@ -1484,8 +1495,26 @@ class GitHub:
         return int(run.get("run_attempt") or 1)
 
     async def rerun_failed_jobs(self, repo: str, run_id: int) -> None:
-        """Re-run a GitHub Actions workflow run's failed jobs, as Re-run failed jobs on GitHub does."""
+        """Re-run a GitHub Actions workflow run's failed jobs, as Re-run failed jobs on GitHub does. GitHub runs the
+        canceled ones too, so this also starts a stopped check again."""
         await self._github(repo, WRITE_ACTIONS, "POST", f"/repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs")
+
+    async def stopped_step(self, repo: str, run_id: int, check: str) -> str:
+        """The name of the step a check's job was running when GitHub stopped it: the step of the job's newest
+        attempt whose conclusion is cancelled. "" when the job did not stop, or no step says so."""
+        jobs = await self._github(
+            repo, READ_ACTIONS, "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs", params={"per_page": 100}
+        )
+        job = next(
+            (
+                j
+                for j in (jobs or {}).get("jobs", [])
+                if j.get("name") == check and j.get("conclusion") in ("cancelled", "timed_out")
+            ),
+            None,
+        )
+        step = next((s for s in (job or {}).get("steps") or [] if s.get("conclusion") == "cancelled"), None)
+        return str((step or {}).get("name") or "")
 
     async def start_workflow(self, repo: str, workflow: str, branch: str, inputs: dict[str, str]) -> None:
         """Start a GitHub Actions workflow on a branch with its inputs, as Run workflow on GitHub does. The
@@ -1535,10 +1564,10 @@ class GitHub:
             )
         return sorted(found, key=lambda check: check["name"].lower())
 
-    async def ran_before_merging(self, repo: str, names: Collection[str]) -> list[dict[str, Any]]:
+    async def ran_before_merging(self, repo: str, names: Collection[str], passed: bool = False) -> list[dict[str, Any]]:
         """The newest run of each of these checks on a merged pull request, as check_details gives it. For a check
         the default branch skips because its pull request had passed it (deploy/main_checks.py). One that none of
-        the last MERGED_READ ran is left out. Read only."""
+        the last MERGED_READ ran is left out. passed: only a run that passed counts (_passed). Read only."""
         if not names:
             return []
         newest = {"state": "closed", "sort": "updated", "direction": "desc", "per_page": 30}
@@ -1547,11 +1576,27 @@ class GitHub:
         found: dict[str, dict[str, Any]] = {}
         for pull in merged[:MERGED_READ]:
             for check in await self.check_details(repo, pull["head"]["sha"]):
-                if check["name"] in names and check["status"] == "completed" and not check["skipped"]:
+                ran = check["status"] == "completed" and not check["skipped"]
+                if check["name"] in names and ran and (_passed(check) or not passed):
                     found.setdefault(check["name"], check)
             if len(found) == len(set(names)):
                 break
         return list(found.values())
+
+    async def usual_seconds(self, repo: str, found: list[dict[str, Any]] | None = None) -> dict[str, int]:
+        """How long each of a repo's checks usually takes, in seconds, by name: the time of its newest run that
+        passed. That is its run on the default branch's newest commit when it passed there. A check that commit
+        skipped, or whose run there failed or stopped, is said by its last passing run before a merge
+        (ran_before_merging). A run that failed fast or stopped at its time limit says nothing of how long the check
+        takes. A check still running there, or with no passing run in what was read, has no usual time. Repo health
+        and the wait for a pull request's checks both read this one function, so both show the same number. found:
+        that commit's check_details, when the caller read them already. Read only."""
+        found = await self.check_details(repo, "HEAD") if found is None else found
+        ran = [check for check in found if _passed(check)]
+        ended = {check["name"] for check in found if check.get("status") == "completed"}
+        rest = ended - {check["name"] for check in ran}
+        ran += await self.ran_before_merging(repo, rest, passed=True)
+        return {check["name"]: check["seconds"] for check in ran if check["seconds"] is not None}
 
     async def required_checks(self, repo: str, branch: str) -> list[str]:
         """The checks a branch requires before a pull request into it merges: its branch protection's required

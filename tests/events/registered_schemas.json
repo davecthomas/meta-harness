@@ -1177,6 +1177,86 @@
     ],
     "type": "object"
   },
+  "pull_request_checks v2": {
+    "type": "object",
+    "properties": {
+      "head_sha": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "passed",
+          "failed",
+          "none",
+          "stopped",
+          "replaced"
+        ]
+      },
+      "failed": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "inherited": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "cause": {
+        "type": "string"
+      },
+      "stopped": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "stop": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "limit_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "usual_seconds": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "step": {
+              "type": "string"
+            },
+            "started": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "head": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "head_sha",
+      "state"
+    ],
+    "additionalProperties": true
+  },
   "pull_request_closed v1": {
     "additionalProperties": true,
     "properties": {

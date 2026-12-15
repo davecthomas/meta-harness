@@ -1,0 +1,1 @@
+Check $name stopped at its $limit time limit twice. It usually takes $usual. Your change most likely makes one of its steps hang or run far longer. Find out why and fix it in the change. Do not raise the time limit.

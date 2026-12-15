@@ -1799,8 +1799,8 @@ def test_a_tasks_checks_are_listed_with_how_they_stand_and_how_long_they_usually
             check("scan", "completed", "skipped", 1),
         ]
 
-    async def ran_before_merging(repo, names):
-        assert names == {"sandbox"}
+    async def ran_before_merging(repo, names, passed=False):
+        assert names == {"sandbox"} and passed, "a usual time comes from a run that passed"
         return [check("sandbox", "completed", "success", 240)]
 
     async def newest_containing(repo, base, sha):

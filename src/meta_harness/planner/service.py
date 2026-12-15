@@ -1717,11 +1717,8 @@ def create_app(
             except Exception as err:  # noqa: BLE001 - the deploy is shown by its log, with no title
                 log.warning("could not read %s's newest commit: %s", repo, err, extra={"problem": "outside"})
                 commit = {}
-            # A check skipped there took no time: how long it takes is what its last run before a merge says.
-            skipped = {check["name"] for check in found if check.get("skipped")}
-            ran = [check for check in found if check["name"] not in skipped]
-            ran += await code_hosts.of().ran_before_merging(repo, skipped)
-            usual = {check["name"]: check["seconds"] for check in ran if check["seconds"] is not None}
+            # How long each check usually takes, worked out where the run's wait for checks reads it too.
+            usual = await code_hosts.of().usual_seconds(repo, found)
             return (usual, found, commit), True
 
         try:

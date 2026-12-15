@@ -41,6 +41,7 @@ from meta_harness.run_service.budget_activities import BudgetHold, GoalBudget
 from meta_harness.run_service.prompt_activities import RunPromptRecord
 from meta_harness.run_service.shared import (
     AttemptRecord,
+    ChecksResult,
     DeliverRequest,
     HarnessRequest,
     MergeResult,
@@ -53,7 +54,7 @@ from meta_harness.run_service.shared import (
 )
 from meta_harness.run_service.workflows import RunTask
 
-from .test_review_loop import CHANGES, CLEAN, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
+from .test_review_loop import CHANGES, CLEAN, LIMIT_LOW, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
 from .waits import beating
 
 HISTORIES = Path(__file__).with_name("histories")
@@ -387,6 +388,20 @@ SCENARIOS = {
         "merges": [
             MergeResult(state="blocked", head_sha="c0", detail="405: required check failed", checks="inherited")
         ],
+    },
+    # A check fails and gets its fix run, then stops at a time limit under twice its usual time at the fix's commit:
+    # wait_checks says stopped, and the loop ends with no fix run and no review. The workflow acts only on an answer
+    # the wait as it is now gives, so this needs no patch: it keeps the new path's answer under replay.
+    "checks-stopped-limit-low": {
+        "goal_id": "g-1",
+        "checks": {"c0": "failed", "c1": LIMIT_LOW},
+        "fix_commits": ["c1"],
+    },
+    # A newer commit holds the checks: nothing starts, and the loop goes on to review the pull request's new head.
+    "checks-replaced-reviewed": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "checks": {"c0": ChecksResult(state="replaced", head="c5")},
     },
 }
 

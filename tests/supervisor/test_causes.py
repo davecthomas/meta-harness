@@ -90,6 +90,20 @@ RECORDED = {
         "review round 2 by harness:pi-review/claude:opus came back clean at 0123456789ab, but the pull request "
         "conflicts with its base. No fix round was left to resolve it: the loop used its 3 fix rounds",
     ),
+    "checks_stopped_outside": (
+        "checks_stopped_outside",
+        "Console web app stopped while GitHub Actions was down. (outside_system github_actions)",
+    ),
+    "check_limit_low": (
+        "check_limit_low",
+        "Console web app stopped twice at its 10-minute time limit, and it usually takes 8 minutes, so the limit is "
+        "too low.",
+    ),
+    "check_limit_unknown": (
+        "check_limit_unknown",
+        "Console web app stopped twice at its 10-minute time limit, and Muxxy has no usual time to judge the limit by.",
+    ),
+    "check_stopped": ("check_stopped", "Console web app stopped twice before it finished: the operation was canceled."),
 }
 DECIDED = ("kind", "restart", "permission", "outside", "unmerged", "out_of_run", "clean_blocked")
 

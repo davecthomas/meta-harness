@@ -114,13 +114,23 @@ def test_another_stop_of_the_tasks_own_still_gets_a_stronger_model(monkeypatch: 
     assert _remedies_left(changed_nothing, monkeypatch)["stronger_left"]
 
 
-def test_module_imports_only_the_standard_library() -> None:
-    tree = ast.parse(Path(failures.__file__).read_text())
-    names = {
-        (node.module or "").split(".")[0] if isinstance(node, ast.ImportFrom) else alias.name.split(".")[0]
+def _imported(path: str) -> set[str]:
+    """The modules a file imports at its top level, as `meta_harness.x` for the package's own and by their first
+    name for the rest."""
+    tree = ast.parse(Path(path).read_text())
+    return {
+        (node.module or "") if isinstance(node, ast.ImportFrom) else alias.name
         for top in tree.body
         for node in ast.walk(top)
         if isinstance(node, ast.Import | ast.ImportFrom) and not isinstance(top, ast.FunctionDef)
         for alias in getattr(node, "names", [])[:1]
     }
-    assert names <= set(sys.stdlib_module_names)
+
+
+def test_module_imports_only_the_standard_library() -> None:
+    """The standard library, and check_endings.py, how a check ended, which imports only the standard library too."""
+    from meta_harness import check_endings
+
+    names = _imported(failures.__file__) - {"meta_harness.check_endings"}
+    assert {name.split(".")[0] for name in names} <= set(sys.stdlib_module_names)
+    assert {name.split(".")[0] for name in _imported(check_endings.__file__)} <= set(sys.stdlib_module_names)

@@ -15,6 +15,9 @@ from .test_planner import OPERATOR, migrated  # noqa: F401
 from .test_planning import _feature
 from .test_planning import world  # noqa: F401
 
+# How a check that passed ends, as check_details says it: only a passing run gives a usual time (usual_seconds).
+PASSED = checks_said.of("completed", "success")
+
 
 @pytest.fixture
 def named(monkeypatch):
@@ -27,7 +30,11 @@ def named(monkeypatch):
     monkeypatch.setattr(repos, "get", lambda name: registry.get(name.lower()) or repos.Repo(name, "github", []))
 
     async def check_details(repo, ref):
-        return [{"name": "tests", "seconds": 300}, {"name": "lint", "seconds": 20}] if repo == green else []
+        return (
+            [{"name": "tests", "seconds": 300, **PASSED}, {"name": "lint", "seconds": 20, **PASSED}]
+            if repo == green
+            else []
+        )
 
     monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
     yield red, green
@@ -166,8 +173,11 @@ def test_a_repo_that_names_no_deploy_job_shows_the_one_its_github_checks_name_as
 
     async def check_details(repo, ref):
         if repo == red:
-            return [{"name": "tests", "seconds": 300}, {"name": "deploy to Google Cloud", "seconds": 240}]
-        return [{"name": "tests", "seconds": 300}]
+            return [
+                {"name": "tests", "seconds": 300, **PASSED},
+                {"name": "deploy to Google Cloud", "seconds": 240, **PASSED},
+            ]
+        return [{"name": "tests", "seconds": 300, **PASSED}]
 
     monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
     _feature(client, repos=[red], statement="Add CSV export")
@@ -345,7 +355,7 @@ async def test_the_renew_pass_replaces_a_repos_check_times_and_a_failed_read_lea
             await client.app.state.renew_repo_health()
 
     async def slower(repo, ref):
-        return [{"name": "tests", "seconds": 420}] if repo == green else []
+        return [{"name": "tests", "seconds": 420, **PASSED}] if repo == green else []
 
     monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(slower))
     await renew()

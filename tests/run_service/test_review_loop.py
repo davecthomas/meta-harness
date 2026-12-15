@@ -50,6 +50,7 @@ from meta_harness.run_service.shared import (
     SecurityRequest,
     SecurityResult,
     SecurityVerdict,
+    StoppedCheck,
 )
 from meta_harness.run_service.workflows import RunTask
 from meta_harness import prompts
@@ -90,8 +91,8 @@ class Script:
     """The loop's world: checks per head commit, verdicts per review, commits per fix, and what was asked."""
 
     # The checks' state on each head commit; a head not listed passes. inherited: a check failed there that fails
-    # on the base too, which wait_checks leaves out of failed (base_failures.py).
-    checks: dict[str, str] = field(default_factory=dict)
+    # on the base too, which wait_checks leaves out of failed (base_failures.py). A ChecksResult is the answer itself.
+    checks: dict[str, "str | ChecksResult"] = field(default_factory=dict)
     # Each review run's verdict, in order: a dict, or None for a run that ends without one.
     verdicts: list[dict | None] = field(default_factory=list)
     # The commit each fix run's publish returns, in order. The first publish (the PR) returns "c0".
@@ -335,6 +336,8 @@ class Script:
                 self.loop_restarts -= 1
                 raise ApplicationError("Worker is shutting down", type="WorkerShutdown", non_retryable=True)
             state = self.checks.get(request.head_sha, "passed")
+            if isinstance(state, ChecksResult):
+                return state
             if state == "inherited":
                 # tests failed, and fails on the base too: wait_checks says it passed, with the base's failure beside.
                 return ChecksResult(state="passed", passed=["lint"], inherited=["tests"])
@@ -601,6 +604,83 @@ async def test_a_failure_only_the_pull_request_has_still_goes_to_a_fix(env):
     assert result.outcome == "merged"
     assert _kinds(result) == ["standard", "fix", "review"]
     assert [c.name for c in next(p for p in script.prompts if p.kind == "fix").failed_checks] == ["tests"]
+
+
+# --- A check that stopped goes to its owner (failures.of_check) ---
+
+WEB = "console web app"
+
+
+def _stopped(cause: str, system: str = "", **check) -> ChecksResult:
+    """What the wait answers for a check that stopped where no failure was the work's."""
+    return ChecksResult(state="stopped", cause=cause, stopped=[StoppedCheck(WEB, **check)], system=system)
+
+
+LIMIT_LOW = _stopped("check_limit_low", stop="time_limit", limit_seconds=600, usual_seconds=480, started=True)
+
+
+async def test_december_14_a_check_stopped_after_a_fix_run_ends_the_loop_with_no_fix_run_and_no_findings(env):
+    """GitHub stopped a pull request's check at its 10-minute limit twice. Muxxy sent a fix run for each stop, and said
+    the review still had findings when no review had run."""
+    script = Script(checks={"c0": "failed", "c1": LIMIT_LOW}, verdicts=[CLEAN], fix_commits=["c1"])
+
+    result = await _run(env, script)
+
+    assert result.outcome == "review_unresolved"
+    assert _kinds(result) == ["standard", "fix"], "a fix run for the failure, none for the stop, and no review"
+    assert script.waited_on == ["c0", "c1"] and script.posted == []
+    assert result.outcome_reason == (
+        "Console web app stopped twice at its 10-minute time limit, and it usually takes 8 minutes, so the limit is "
+        "too low."
+    )
+    assert "finding" not in result.outcome_reason and "review" not in result.outcome_reason
+
+
+async def test_a_check_stopped_twice_at_its_limit_with_no_usual_time_starts_no_fix_run(env):
+    unknown = _stopped("check_limit_unknown", stop="time_limit", limit_seconds=600, step="build", started=True)
+    script = Script(checks={"c0": unknown})
+
+    result = await _run(env, script)
+
+    assert result.outcome == "review_unresolved" and _kinds(result) == ["standard"]
+    assert result.outcome_reason == (
+        'Console web app stopped twice at its 10-minute time limit, in the step "build", and Muxxy has no usual time '
+        "to judge the limit by."
+    )
+
+
+async def test_a_check_stopped_while_github_actions_is_down_names_actions_and_starts_nothing(env):
+    down = _stopped("checks_stopped_outside", stop="time_limit", limit_seconds=600, system="github_actions")
+    script = Script(checks={"c0": down})
+
+    result = await _run(env, script)
+
+    assert result.outcome == "review_unresolved" and _kinds(result) == ["standard"]
+    assert (
+        result.outcome_reason
+        == "Console web app stopped while GitHub Actions was down. (outside_system github_actions)"
+    )
+
+
+async def test_a_check_stopped_at_twice_its_usual_time_goes_to_a_fix_run_with_the_limit(env):
+    stopped = FailedCheck(WEB, "", stop="time_limit", limit_seconds=1200, usual_seconds=600, step="build")
+    script = Script(checks={"c0": ChecksResult(state="failed", failed=[stopped])}, verdicts=[CLEAN], fix_commits=["c1"])
+
+    result = await _run(env, script)
+
+    assert result.outcome == "clean" and _kinds(result) == ["standard", "fix", "review"]
+    [told] = next(p for p in script.prompts if p.kind == "fix").failed_checks
+    assert (told.limit_seconds, told.usual_seconds, told.step) == (1200, 600, "build")
+
+
+async def test_checks_a_newer_commit_holds_start_nothing_and_the_loop_goes_on_at_the_new_head(env):
+    script = Script(checks={"c0": ChecksResult(state="replaced", head="c5")}, verdicts=[CLEAN])
+
+    result = await _run(env, script)
+
+    assert result.outcome == "clean" and _kinds(result) == ["standard", "review"], "no fix run, and nobody asked"
+    assert script.waited_on == ["c0", "c5"]
+    assert [p.head_sha for p in script.posted] == ["c5"], "the review is of the new head"
 
 
 async def test_a_merge_github_refuses_for_checks_the_base_fails_too_waits_for_the_base(env):

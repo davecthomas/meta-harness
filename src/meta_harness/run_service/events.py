@@ -8,7 +8,7 @@ where a Temporal retry would otherwise append the same fact twice: the event
 service ignores an event_id it has stored.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from functools import cache
 from typing import Any
 
@@ -42,6 +42,27 @@ def checks_id(task_id: str, head_sha: str, state: str, failed: Collection[str]) 
     outcome at a head, and both make its id here, so the event service keeps one whoever saw it first. The outcome
     is the since: a check re-run at the same head that ends another way is a new fact, and its event is kept."""
     return stable_id(task_id, "pull_request_checks", head_sha, since=f"{state}:{','.join(sorted(set(failed)))}")
+
+
+# The version of pull_request_checks that the run's wait for checks and the planner's sweep record. v2 tells a stopped
+# check from a failed one (events/types.py).
+CHECKS_VERSION = 2
+
+
+def checks_payload(
+    head_sha: str,
+    state: str,
+    failed: Collection[str],
+    inherited: Collection[str] = (),
+    cause: str = "",
+    stopped: Sequence[dict[str, Any]] = (),
+    head: str = "",
+) -> dict[str, Any]:
+    """A pull_request_checks payload at CHECKS_VERSION, with only the fields its outcome has: the base's own failures
+    beside the change's, and for a stop its cause and checks, or for a newer commit the pull request's head now."""
+    payload: dict[str, Any] = {"head_sha": head_sha, "state": state, "failed": list(failed)}
+    extra = {"inherited": list(inherited), "cause": cause, "stopped": list(stopped), "head": head}
+    return {**payload, **{key: value for key, value in extra.items() if value}}
 
 
 def close() -> None:

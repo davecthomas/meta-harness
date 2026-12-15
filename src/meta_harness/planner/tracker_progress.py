@@ -24,6 +24,7 @@ from meta_harness import outbound
 from meta_harness import db, shown
 from meta_harness.planner import assignees, closing, store
 from meta_harness.run_service import run_provenance
+from meta_harness.supervisor import failures
 from meta_harness import code_hosts
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.run_service.shared import ALREADY_DONE, ALREADY_DONE_REASON, NEEDS_PERSON_REASON
@@ -116,6 +117,11 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
         if pr_url and pr_url not in before:
             return Told(f"pr_open:{pr_url}", None, f"A pull request is open: {pr_url}. Muxxy is reviewing it.")
         return None
+    if pr_url and (stopped := failures.check_stop(task)):
+        # A check of its pull request stopped, and no review has findings: the issue is told what stopped it.
+        cause, step = plain_words.failure(task)
+        told = f"A pull request is open. {cause} {step}{_where(task)}"
+        return Told(f"in_review:{stopped}:{pr_url}", IN_REVIEW, told)
     if status in ("ready", "review_unresolved") and pr_url:
         waits = "it is ready to merge" if status == "ready" else "its review left findings for a person to settle"
         return Told(f"in_review:{status}:{pr_url}", IN_REVIEW, f"A pull request is open, and {waits}.{_where(task)}")

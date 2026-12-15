@@ -240,12 +240,36 @@ def of_reason(
     read = failures.read(recorded, kind, facts)
     diagnosis = read.diagnosis
     found = _Found(words.found, words.missing)
+    if read.cause in failures.CHECK_CAUSES:
+        return {"kind": read.cause, "detail": detail, **_check_stop(read, facts)}
     writers = dict(RULES)
     if diagnosis in writers and (words.diagnosis == diagnosis or diagnosis in WORDLESS):
         return {"kind": diagnosis, "detail": detail, **writers[diagnosis](found, detail)}
     if words.diagnosis in writers:
         return {"kind": words.diagnosis, "detail": detail, **writers[words.diagnosis](found, detail)}
     return _unmatched(detail, unresolved, read, kind, facts)
+
+
+# The summary of a review loop that ended on a pull request's check that stopped, where no failure was the work's
+# (failures.of_check), by its cause. No review has findings, so none of these speaks of one.
+CHECK_SUMMARIES = {
+    "checks_stopped_outside": "A check stopped while GitHub Actions was down",
+    "check_limit_low": "A check's time limit is too low",
+    "check_limit_unknown": "A check stopped at its time limit",
+    "check_stopped": "A check stopped before it finished",
+}
+
+
+def _check_stop(read: "Read", facts: dict[str, Any] | None) -> dict[str, Any]:
+    """What a check that stopped says on the task's card: what happened, in its cause's sentence with the check's
+    recorded data named, and the step that lets it go on: wait for GitHub Actions, raise the limit, or retry, which
+    starts the check again."""
+    from meta_harness import said
+    from meta_harness.supervisor import failures
+
+    cause = read.cause
+    fix = _lifted(read) if read.lift == failures.WAIT else said.KINDS[cause].next
+    return _said(CHECK_SUMMARIES[cause], said.happened(cause, facts), fix, ["task", "retry"])
 
 
 # What to do about a failure no rule writes when a new run can pass now (failures.RUN).

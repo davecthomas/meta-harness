@@ -392,6 +392,9 @@ class ChecksRequest:
     task_id: str = ""
     # The branch the pull request merges into, whose required checks the wait looks for. Empty: none are.
     base: str = ""
+    # The pull request, whose head tells the wait that a newer commit holds a stopped check. Empty from a workflow
+    # that started before the wait read it: the head is then not read.
+    pr_url: str = ""
 
 
 @dataclass
@@ -401,6 +404,29 @@ class FailedCheck:
     # The end of the failed job's own log, up to where it failed, when the code host has one: what a fix run
     # reads in place of the summary (docs/technical-design.md).
     log: str = ""
+    # For a check that stopped at its time limit twice, where the limit is twice its usual time or more, so the
+    # change is what to fix (failures.of_check): why it stopped, its limit and usual time in seconds, and the step
+    # its job was running. Empty for a check that failed.
+    stop: str = ""
+    limit_seconds: int | None = None
+    usual_seconds: int | None = None
+    step: str = ""
+
+
+@dataclass
+class StoppedCheck:
+    """A pull request's check that stopped where no failure was the work's, as the wait for checks found it: why it
+    stopped (code_hosts' stop), the host's own words, its time limit and usual time in seconds, and the step its job
+    was running. What the review loop records, so a person is told what happened."""
+
+    name: str
+    stop: str = ""
+    reason: str = ""
+    limit_seconds: int | None = None
+    usual_seconds: int | None = None
+    step: str = ""
+    # Whether Muxxy had started it again at this commit before this stop, so it stopped twice.
+    started: bool = False
 
 
 @dataclass
@@ -417,9 +443,10 @@ class MergeChecksRequest:
 
 @dataclass
 class ChecksResult:
-    """How the code host's checks on a commit ended: passed, failed, none (the repo runs no checks), or pending
-    (a merge commit's checks still running when the wait gave up). failed holds only the change's own failures,
-    and inherited the base's beside them, so a commit whose every failure is the base's has passed."""
+    """How the code host's checks on a commit ended: passed, failed, none (the repo runs no checks), pending (a
+    merge commit's checks still running when the wait gave up), stopped (a check stopped and no failure is the
+    work's: it goes to its owner) or replaced (a newer commit holds the checks). failed holds only the change's own
+    failures, and inherited the base's beside them, so a commit whose every failure is the base's has passed."""
 
     state: str
     failed: list[FailedCheck] = field(default_factory=list)
@@ -428,6 +455,13 @@ class ChecksResult:
     # The failed checks the base fails too, which the change did not break, so they are not this task's to fix
     # (base_failures.py). A review is told of them, and a fix run is not spent on them.
     inherited: list[str] = field(default_factory=list)
+    # For stopped: the cause the review loop records (one of failures.CHECK_CAUSES), the outside system when it is
+    # one, and the checks that stopped.
+    cause: str = ""
+    system: str = ""
+    stopped: list[StoppedCheck] = field(default_factory=list)
+    # For replaced: the pull request's head now, which the review loop goes on at.
+    head: str = ""
 
 
 # How a task ends when its run changed nothing because the base branch already has the work: its outcome, and

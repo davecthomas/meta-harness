@@ -279,7 +279,7 @@ def _remake(
     """Make the task over from what its issue says now and send it back to the queue: renew and reopen differ only in
     which tasks they take, the reason and where the next workflow goes on. Its tries, spend and fix rounds start
     from nothing, as after a person's retry. person_retries counts the new go too: a failed check is re-run once
-    for each go at the task (run_service/activities.py _rerun_before), and new work's checks are new."""
+    for each go at the task (run_service/checks_again.py earlier), and new work's checks are new."""
     resume, carries = _next_work(row, resume)
     cur.execute(
         "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, "

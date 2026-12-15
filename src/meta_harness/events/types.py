@@ -905,6 +905,40 @@ REGISTRY: list[EventType] = [
             ["head_sha", "state"],
         ),
     ),
+    # v2 tells a check that stopped from one that failed (supervisor/failures.py of_check). stopped: no failure is the
+    # work's, and the checks in `stopped` went to their owner, named by cause. replaced: a newer commit holds the
+    # checks, and head is the pull request's head now. failed still holds only the change's own failures.
+    EventType(
+        "pull_request_checks",
+        2,
+        _object(
+            {
+                "head_sha": {"type": "string"},
+                "state": {"type": "string", "enum": ["passed", "failed", "none", "stopped", "replaced"]},
+                "failed": {"type": "array", "items": {"type": "string"}},
+                "inherited": {"type": "array", "items": {"type": "string"}},
+                "cause": {"type": "string"},
+                "stopped": {
+                    "type": "array",
+                    "items": _object(
+                        {
+                            "name": {"type": "string"},
+                            "stop": {"type": "string"},
+                            "reason": {"type": "string"},
+                            "limit_seconds": {"type": ["integer", "null"]},
+                            "usual_seconds": {"type": ["integer", "null"]},
+                            "step": {"type": "string"},
+                            # Muxxy had started it again at that commit before it stopped this time.
+                            "started": {"type": "boolean"},
+                        },
+                        ["name"],
+                    ),
+                },
+                "head": {"type": "string"},
+            },
+            ["head_sha", "state"],
+        ),
+    ),
     EventType(
         "pull_request_reviewed",
         1,

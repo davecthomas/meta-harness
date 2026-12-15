@@ -315,6 +315,30 @@ async def test_settled_checks_on_a_new_head_are_recorded_once_per_outcome():
     assert events.events[-1]["payload"]["state"] == "passed" and events.events[-1]["event_id"] != first["event_id"]
 
 
+async def test_a_check_that_stopped_is_recorded_apart_and_never_as_a_failure_of_the_change():
+    tasks = Tasks(_task("t-6", 16))
+    stopped = _run("web", ended=STOPPED, stop=TIME_LIMIT, reason="10m0s", limit_seconds=600)
+    host = Host({16: _pull(16, "open", head="h6")}, {"h6": [_run("lint"), stopped]})
+    events = Events()
+    await _watch(tasks, host, events)
+
+    [recorded] = events.events
+    assert recorded["schema_version"] == run_events.CHECKS_VERSION
+    assert recorded["payload"] == {
+        "head_sha": "h6",
+        "state": "stopped",
+        "failed": [],
+        "stopped": [{"name": "web", "stop": TIME_LIMIT, "reason": "10m0s", "limit_seconds": 600}],
+    }
+    assert recorded["event_id"] == run_events.checks_id("t-6", "h6", "stopped", ["web"])
+    assert progress.pull_request_view(None, [{**recorded, "position": 1}])["checks"]["stopped"] == ["web"]
+
+    # With a failure of the change beside it, the failure decides, as the run's own wait decides.
+    host.runs["h6"] = [_run("tests", ended=FAILED), stopped]
+    await _watch(tasks, host, events)
+    assert events.events[-1]["payload"] == {"head_sha": "h6", "state": "failed", "failed": ["tests"]}
+
+
 async def test_a_failure_the_base_has_too_is_recorded_beside_the_pass_as_the_runs_wait_records_it():
     tasks = Tasks(_task("t-5", 15))
     failing = [_run("lint"), _run("tests", ended=FAILED)]
@@ -426,7 +450,7 @@ def test_each_issue_shows_its_task_status_pull_request_state_and_checks():
     first = shown["github:o/r#1"]
     assert (first["task_status"], first["pr_state"]) == ("ready", "open")
     # A check that fails on the base too is named beside the pass, as the run's wait recorded it.
-    assert first["checks"] == {"head_sha": "h1", "state": "passed", "failed": [], "inherited": ["lint"]}
+    assert first["checks"] == {"head_sha": "h1", "state": "passed", "failed": [], "inherited": ["lint"], "stopped": []}
     assert shown["github:o/r#2"]["checks"]["inherited"] == []
     assert (shown["github:o/r#2"]["pr_state"], shown["github:o/r#2"]["task_status"]) == ("merged", "closed")
     assert shown["github:o/r#3"]["pr_url"] is None and shown["github:o/r#3"]["checks"] is None
@@ -459,7 +483,7 @@ def test_each_issue_says_whose_words_its_pull_request_s_summary_is():
 
 def test_an_open_pull_request_with_no_recorded_checks_is_pending_and_a_closed_one_says_so():
     task = {"id": "t-1", "status": "ready", "pr_url": "https://github.com/o/r/pull/9", "head_sha": "h0"}
-    pending = {"head_sha": "h0", "state": "pending", "failed": [], "inherited": []}
+    pending = {"head_sha": "h0", "state": "pending", "failed": [], "inherited": [], "stopped": []}
     assert progress.pull_request_view(task, [])["checks"] == pending
     closed = progress.pull_request_view(task, [_event(1, "t-1", "pull_request_closed", pr_url=task["pr_url"])])
     assert closed["pr_state"] == "closed" and closed["checks"] is None

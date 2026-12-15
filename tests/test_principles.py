@@ -56,6 +56,8 @@ FLIPS: dict[str, tuple] = {
     "missing_checks": ((), ("lint", "test")),
     "restart_retries": (0, 2),
     "head": ("", "0123456789abcdef"),
+    # A review loop that ended on a pull request's check that stopped, where no failure was the work's.
+    "check_cause": ("", *failures.CHECK_CAUSES),
     **{
         name: FLAGS
         for name in (
@@ -204,15 +206,18 @@ def test_every_status_a_workflow_writes_and_every_decision_names_its_kind():
 def test_every_kind_recorded_has_its_sentence_and_every_sentence_is_recorded():
     from meta_harness.run_service import workflows
 
-    run = _kinds_in(WORKFLOWS, "_task_status") | set(workflows.ERROR_KINDS.values()) | {workflows.UNKNOWN_ERROR}
-    # Named by a constant rather than written out: the set-aside, the outside wait, what only a person gives, and
-    # the stop each wait becomes once it goes stale.
+    # Named by a constant rather than written out: the set-aside, the outside wait, what only a person gives, the
+    # stop each wait becomes once it goes stale, and the cause a review loop that ended on a check that stopped
+    # records, which the Task Manager decides by.
     named = {
         rules.SET_ASIDE,
         rules.WAITS_ON_OUTSIDE,
         *(p[0] for p in rules.PERMISSIONS.values()),
         *rules.GOES_STALE.values(),
+        *failures.CHECK_CAUSES,
     }
+    run = _kinds_in(WORKFLOWS, "_task_status") | set(workflows.ERROR_KINDS.values()) | {workflows.UNKNOWN_ERROR}
+    run |= set(failures.CHECK_CAUSES)
     decided = _kinds_in(RULES, "Decision") | named
     assert run - set(said.KINDS) == set(), "kinds a workflow records with no sentence"
     assert decided - set(said.KINDS) == set(), "kinds the Task Manager records with no sentence"
@@ -301,6 +306,9 @@ def test_p1_every_run_status_says_what_comes_next():
 def _obvious(facts: Facts) -> str:
     """The obvious step principle 4 names that these facts call for, with its tries left; empty for none."""
     parked = facts.status in ("ready", "review_unresolved") and facts.pull == "open"
+    # A review loop that ended on a check that stopped is decided by its cause before a conflict (rules._parked): no
+    # model is sent for a failure that is not the work's, so a person is asked.
+    parked = parked and not (facts.status == "review_unresolved" and facts.check_cause)
     clear = not (facts.permission or facts.held_for_operator or facts.unreviewed or facts.security_refused)
     if parked and clear and facts.goal in rules.SWEPT and facts.drives_left:
         merges = facts.auto_merge or facts.status == "review_unresolved"

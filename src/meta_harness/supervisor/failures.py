@@ -34,8 +34,11 @@ back, and a person's. After the work's own failure, a retry starts from the base
 
 import re
 import dataclasses
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
+
+from meta_harness.check_endings import FAILED, REPLACED, TIME_LIMIT
 
 
 TRANSIENT = "transient"
@@ -256,6 +259,17 @@ CAUSES: dict[str, Cause] = {
     # Another set of fix rounds can settle the review.
     "fix_rounds_used": Cause("none", "fix_rounds", lift=RUN),
     "clean_conflict_no_round": Cause("none", "clean_conflict", clean_blocked=True, lift="resolve_and_merge"),
+    # --- a pull request's check that stopped, where no failure was the work's (of_check, CHECK_CAUSES) ---
+    # supervisor/explain.py words each from its cause and facts, so none names a diagnosis its words choose.
+    # It stopped while GitHub Actions was down: the task waits for Actions, and goes back to its review once it is back.
+    "checks_stopped_outside": Cause("wait", system="github_actions", lift=WAIT),
+    # It stopped again at a time limit under twice its usual time: a person raises the limit, then retries.
+    "check_limit_low": Cause("none", lift=PERSON),
+    # It stopped again at its time limit, with no usual time to judge it by: a person's retry starts it again.
+    "check_limit_unknown": Cause("none", lift=RUN),
+    # It stopped again for a reason of the code host's, such as a cancel or a lost runner: a person's retry starts
+    # it again.
+    "check_stopped": Cause("none", lift=RUN),
 }
 
 
@@ -602,6 +616,148 @@ def of_run(error_type: str, end_reason: str, detail: str) -> RunFailure:
     if end_reason in PROVIDER_END_REASONS or (not end_reason and _PROVIDER_WORDS.search(detail or "")):
         return RunFailure(PROVIDER, NEXT_CANDIDATE, end_reason or detail)
     return RunFailure(WORK, FINAL, error_type or end_reason or detail)
+
+
+# --- One answer for a pull request's check that did not pass: whose it is and what comes next (of_check). ---
+# The wait for a pull request's checks asks it (run_service/activities.py wait_checks), and the review loop acts on
+# the answer (run_service/workflows.py). Standard library only, as of_run above, and check_endings.py, which is too.
+
+# How a check ended and why a stopped one stopped are check_endings.py's words (CheckRun.ended, CheckRun.stop).
+
+# Whose a check that did not pass is (CheckFailure.whose), beside WORK above: the base's, nobody's yet, nobody's at
+# all (a newer commit holds it), an outside system's, or a setting's.
+BASE = "base"
+NOT_KNOWN = "not_known"
+NOBODY = "nobody"
+OUTSIDE = "outside"
+SETTING = "setting"
+# What comes next for it (CheckFailure.step).
+# The base's repair has it, and the change goes on as if it passed (base_failures.py).
+BASE_REPAIR = "base_repair"
+# Its jobs run once more: its one re-run for the task.
+RERUN = "rerun"
+# A fix run, told what is known of it.
+FIX_RUN = "fix_run"
+# Nothing starts and nobody is asked: the newer commit's checks decide.
+NOTHING = "nothing"
+# The task waits for GitHub Actions.
+WAIT_FOR_ACTIONS = "wait_for_actions"
+# Its jobs start again: its start for this commit.
+START_AGAIN = "start_again"
+# The repo's time limit for it is too low: a person raises it.
+LIMIT_TOO_LOW = "limit_too_low"
+# A person is asked, with what is known.
+ASK_PERSON = "ask_person"
+# The causes a step records when it ends the task's review loop (CheckFailure.cause): each is in CAUSES.
+CHECKS_STOPPED_OUTSIDE = "checks_stopped_outside"
+CHECK_LIMIT_LOW = "check_limit_low"
+CHECK_LIMIT_UNKNOWN = "check_limit_unknown"
+CHECK_STOPPED = "check_stopped"
+# In the order that decides for several checks at once, after any failure of the work's: an outage first, then a
+# limit that is too low, then what a person is asked.
+CHECK_CAUSES = (CHECKS_STOPPED_OUTSIDE, CHECK_LIMIT_LOW, CHECK_LIMIT_UNKNOWN, CHECK_STOPPED)
+# The causes a person is asked about, at every level of autonomy (supervisor/rules.py): no model is sent.
+CHECK_ASKS = (CHECK_LIMIT_LOW, CHECK_LIMIT_UNKNOWN, CHECK_STOPPED)
+# A time limit this many times a check's usual time or more leaves room enough: a check that still stops at it is
+# the change's to fix. Under it, the limit is too low. Exactly twice is the change's.
+ROOM = 2
+
+
+@dataclass(frozen=True)
+class CheckFailure:
+    """What a pull request's check that did not pass comes to: whose it is, the next step, and the cause to record
+    when that step ends the task's review loop."""
+
+    # WORK, BASE, NOT_KNOWN, NOBODY, OUTSIDE or SETTING.
+    whose: str
+    # BASE_REPAIR, RERUN, FIX_RUN, NOTHING, WAIT_FOR_ACTIONS, START_AGAIN, LIMIT_TOO_LOW or ASK_PERSON.
+    step: str
+    # One of CHECK_CAUSES when the step ends the loop; empty when the loop goes on.
+    cause: str = ""
+
+
+def of_check(
+    ended: str,
+    stop: str = "",
+    *,
+    on_base: bool = False,
+    actions_down: bool = False,
+    newer_commit: bool = False,
+    rerun_left: bool = False,
+    starts: int = 0,
+    startable: bool = True,
+    limit_seconds: int | None = None,
+    usual_seconds: int | None = None,
+) -> CheckFailure:
+    """Whose a pull request's check that did not pass is, and what comes next, from what the wait knows of it.
+
+    ended and stop: how it ended and why it stopped (FAILED or STOPPED, and TIME_LIMIT, REPLACED and the rest).
+    on_base: the base fails it too. actions_down: GitHub Actions is down now. newer_commit: a newer commit holds the
+    check, as the host said (REPLACED) or because the pull request's head moved. rerun_left: for a failed check, its
+    one re-run for the task is not used and can be made. starts: for a stopped check, how often it was started again
+    at this commit; startable: whether it can be started at all. limit_seconds and usual_seconds: its time limit and
+    how long it usually takes, when known.
+
+    A model is sent only a failure that is the work's: a stop goes to its owner, and only one at a time limit of
+    twice its usual time or more is the work's."""
+    if ended == FAILED:
+        if on_base:
+            return CheckFailure(BASE, BASE_REPAIR)
+        if rerun_left:
+            return CheckFailure(NOT_KNOWN, RERUN)
+        return CheckFailure(WORK, FIX_RUN)
+    # A stop, or an ending the host gave that Muxxy does not know: the check did not finish.
+    if stop == REPLACED or newer_commit:
+        return CheckFailure(NOBODY, NOTHING)
+    if actions_down:
+        return CheckFailure(OUTSIDE, WAIT_FOR_ACTIONS, CHECKS_STOPPED_OUTSIDE)
+    if not starts and startable:
+        return CheckFailure(NOT_KNOWN, START_AGAIN)
+    if stop == TIME_LIMIT:
+        if not limit_seconds or not usual_seconds:
+            return CheckFailure(NOT_KNOWN, ASK_PERSON, CHECK_LIMIT_UNKNOWN)
+        if limit_seconds < ROOM * usual_seconds:
+            return CheckFailure(SETTING, LIMIT_TOO_LOW, CHECK_LIMIT_LOW)
+        return CheckFailure(WORK, FIX_RUN)
+    return CheckFailure(OUTSIDE, ASK_PERSON, CHECK_STOPPED)
+
+
+# What a wait does next for several checks at once (of_checks): run checks again first, so a fix run is told every
+# failure that stands; then the ChecksResult states.
+AGAIN = "again"
+
+
+def of_checks(answers: Iterable[CheckFailure]) -> tuple[str, str]:
+    """What the answers of_check gave for a commit's checks come to together: the wait's next state, and the cause
+    when that state ends the task's review loop.
+
+    Any check to run again comes first (AGAIN): what it then says joins the rest. Then any failure that is the work's
+    makes the state failed, since the fix run's push starts every check again. Otherwise the first of CHECK_CAUSES
+    that a check has makes it stopped: an outage, then a limit that is too low, then what a person is asked. Then a
+    newer commit that holds a check makes it replaced. Only the base's failures left, or none: passed."""
+    found = list(answers)
+    steps = {answer.step for answer in found}
+    if steps & {RERUN, START_AGAIN}:
+        return AGAIN, ""
+    if FIX_RUN in steps:
+        return "failed", ""
+    causes = {answer.cause for answer in found}
+    cause = next((cause for cause in CHECK_CAUSES if cause in causes), "")
+    if cause:
+        return "stopped", cause
+    if NOTHING in steps:
+        return "replaced", ""
+    return "passed", ""
+
+
+def check_stop(task: dict[str, Any]) -> str:
+    """The cause a review_unresolved task's loop ended on when that was a pull request's check that stopped, where no
+    failure was the work's (CHECK_CAUSES): no review has findings, and the cause says what happens next. "" for any
+    other task."""
+    if task.get("status") != "review_unresolved":
+        return ""
+    cause = of(task).cause
+    return cause if cause in CHECK_CAUSES else ""
 
 
 # The steps the run workflow took before it asked of_run, which its workflows from before that change still take,

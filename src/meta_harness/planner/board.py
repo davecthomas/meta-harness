@@ -265,6 +265,9 @@ def says(
             return "Left failed" if ended else "Failed"
         if status == "canceled":
             return "Canceled"
+        if failures.check_stop(task or {}):
+            # Its review loop ended on a check that stopped, before any review: no review is unresolved.
+            return "Left with a check stopped" if ended else "A check stopped"
         if status == "review_unresolved":
             return "Left with its review unresolved" if ended else "Review unresolved"
         if row.get("refused_reason"):

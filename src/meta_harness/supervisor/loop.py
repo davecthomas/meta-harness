@@ -495,6 +495,7 @@ class Supervisor:
                 findings_open=seen.findings_open,
                 number=int(getattr(pull, "number", 0) or 0),
                 **missing,
+                **_check_facts(task),
             ),
             pull,
         )
@@ -780,6 +781,29 @@ def _due(decision: Decision, earlier: standing.Standing | None, now: datetime) -
         return True
     wait = min(RETRY_FIRST * (2 ** max(earlier.attempts - 1, 0)), RETRY_LONGEST)
     return now - earlier.acted_at >= wait
+
+
+# The data the run recorded of a pull request's check that stopped (run_service/workflows.py _stop_facts), which the
+# Task Manager's sentence names in words (said.py CHECK_WORDS).
+CHECK_FACTS = ("check", "check_stop", "reason", "limit_seconds", "usual_seconds", "step", "started")
+
+
+def _check_facts(task: dict) -> dict[str, Any]:
+    """For a review_unresolved task whose review loop ended on a check that stopped, where no failure was the work's:
+    its cause and the check's data as the run recorded it (rules.Facts check_cause and check_facts). Nothing for any
+    other task."""
+    cause = failures.check_stop(task)
+    if not cause:
+        return {}
+    recorded = task.get("reason_facts") or {}
+    named = []
+    for key in CHECK_FACTS:
+        value = recorded.get(key)
+        if isinstance(value, list):
+            value = tuple(str(v) for v in value if str(v))
+        if value not in (None, "", (), False):
+            named.append((key, value))
+    return {"check_cause": cause, "check_facts": tuple(named)}
 
 
 def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.Standing]) -> tuple[str, str]:
