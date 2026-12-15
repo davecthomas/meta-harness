@@ -325,6 +325,10 @@ class Facts:
     # For an unresolved task: its last review came back clean, and only a conflict with its base kept it from
     # merging (failures.clean_blocked).
     clean_review: bool = False
+    # For a task with an open pull request, whatever its status: its last review passed at the pull request's head, so
+    # a send-back for its review keeps that verdict and runs only its checks (run_service/workflows.py _resume, by the
+    # same rule). The send-back's words say which happens (remedies/drive.py).
+    review_stands: bool = False
     # For a task held at its own spend limit: whether the supervisor may raise it once, within twice the limit
     # and what its goal's budget has left.
     raise_left: bool = False
@@ -508,6 +512,12 @@ def _at(facts: Facts) -> dict[str, Any]:
 def _named(facts: Facts) -> dict[str, Any]:
     """What a person's sentence names of the task: its pull request's number, when it has one."""
     return {"number": facts.number} if facts.number else {}
+
+
+def _conflict(conflicted: bool) -> dict[str, Any]:
+    """What a decision about a review that passed keeps of a conflict with the base, so the task's card speaks of a
+    conflict only when there is one (standing.review_conflicts, explain.diagnose)."""
+    return {"conflict": True} if conflicted else {}
 
 
 def _pr_first(facts: Facts) -> str:
@@ -1324,7 +1334,7 @@ def _parked(facts: Facts) -> Decision:
                 passed,
                 action="merge" if facts.auto_merge else "review",
                 kind="review_clean_conflict_resolve" if conflicted else "review_clean_unmerged_merge",
-                facts=_named(facts),
+                facts={**_named(facts), **_conflict(conflicted)},
             )
         # A loop that stopped after the review passed on a cause of its own says it, as the task's card does.
         why = _why_stopped(facts) if person or (transient and named) else {}
@@ -1338,7 +1348,7 @@ def _parked(facts: Facts) -> Decision:
             kind=("review_clean_conflict_stopped" if conflicted else "review_clean_unmerged_stopped")
             if why
             else ("review_clean_conflict" if conflicted else "review_clean_unmerged"),
-            facts={**_named(facts), **why},
+            facts={**_named(facts), **why, **_conflict(conflicted)},
         )
     if facts.status == "review_unresolved" and facts.cause in failures.PERSON_LIFTS:
         # Only a person lifts its cause: the task's spend limit or its goal's budget was used and a budget hold for

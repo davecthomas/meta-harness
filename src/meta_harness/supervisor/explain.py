@@ -47,6 +47,14 @@ CLEAN_CONFLICT = _said(
     "Press Merge. Muxxy resolves any conflict first, and the pull request merges once its checks and review pass.",
     ["task", "retry"],
 )
+# The same, for a review that passed at the pull request's head while nothing kept it from merging but its loop
+# stopping (supervisor/rules.py _parked, said.py review_clean_unmerged): it does not conflict.
+CLEAN_UNMERGED = _said(
+    "The review passed, and the pull request has not merged",
+    "The review passed at the pull request's current commit, and its review loop ended before the merge.",
+    "Press Merge. The pull request merges once its checks pass.",
+    ["task", "retry"],
+)
 # A running task held for budget, for its own spend limit or for its goal's budget (budget_request.held_for).
 BUDGET_HOLD = {
     "kind": "budget_hold",
@@ -409,11 +417,13 @@ def refused(reason: str) -> Diagnosis:
     }
 
 
-def diagnose(task: dict, situation: str = "") -> Diagnosis | None:
+def diagnose(task: dict, situation: str = "", conflict: bool = True) -> Diagnosis | None:
     """What went wrong with the task, or None when nothing did: a task that failed or ended its review
     unresolved, or a running task held for budget. situation: the supervisor's, whose finding that the review
-    passed and only a conflict kept it from merging (review_clean_conflict) is said as that, and whose wait for a
-    change that went stale (waits_for_work_stale) gives the person's step."""
+    passed (review_clean_conflict) is said as that, and whose wait for a change that went stale
+    (waits_for_work_stale) gives the person's step. conflict: for a review that passed, whether the Task Manager
+    found the pull request conflicting with its base (failures.review_conflicts); a card speaks of a conflict only
+    then."""
     status = str(task.get("status") or "")
     reason = task.get("status_reason")
     if status == "running" and task.get("waiting_on") == "budget":
@@ -428,7 +438,7 @@ def diagnose(task: dict, situation: str = "") -> Diagnosis | None:
     if situation == "review_clean_conflict":
         from meta_harness.supervisor import failures
 
-        clean = {**found, "kind": "clean_conflict", **CLEAN_CONFLICT}
+        clean = {**found, "kind": "clean_conflict", **(CLEAN_CONFLICT if conflict else CLEAN_UNMERGED)}
         if found["kind"] != "clean_conflict" and not failures.left_findings(task):
             # Its loop stopped after the review passed on a cause of its own, such as a spend limit or an outage: the
             # card says that cause where the used fix rounds would be, and still asks for the merge.
@@ -444,10 +454,24 @@ def diagnose(task: dict, situation: str = "") -> Diagnosis | None:
     return found
 
 
+def stop_title(task: dict) -> str | None:
+    """What titles the step a review_unresolved task stopped at, when its loop stopped on a cause that left no
+    review's findings (failures.left_findings): its card's summary, such as "A check stopped at its time limit". None
+    for any other task, and for one whose review left findings, which its status titles. The task's status event
+    carries it (tasks/service.py), so every page titles that step in the same words, for a stop long past too."""
+    from meta_harness.supervisor import failures
+
+    if task.get("status") != "review_unresolved" or failures.left_findings(task):
+        return None
+    found = diagnose(task)
+    return str(found["summary"]) if found else None
+
+
 def for_issue(link: dict, task: dict | None) -> Diagnosis | None:
     """What went wrong with a goal's issue: the planner's refusal when it made no task, else its task's."""
     if link.get("refused_reason"):
         return refused(str(link["refused_reason"]))
     if task:
-        return diagnose(task, str((task.get("standing") or {}).get("situation") or ""))
+        held = task.get("standing") or {}
+        return diagnose(task, str(held.get("situation") or ""), bool(held.get("review_conflicts")))
     return None

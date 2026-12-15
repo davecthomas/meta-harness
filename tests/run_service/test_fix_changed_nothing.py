@@ -124,11 +124,12 @@ async def test_the_wait_runs_a_named_check_once_more_although_its_re_run_is_used
     assert seen["rerun"] == [7] and result.state == "failed" and [c.name for c in result.failed] == ["tests"]
     [remedy] = _remedies(seen)
     assert remedy["situation"] == "fix_changed_nothing"
-    assert remedy["because"] == "tests failed on abc1234, and the fix run asked to fix them changed nothing"
-    assert remedy["did"] == "re-ran the failed jobs of tests once more, to see whether they fail the same way"
+    # The words come from one said.py kind, and the commit stays in the ledger's finding.
+    assert remedy["because"] == "tests failed, and the fix run asked to fix it changed nothing"
+    assert remedy["did"] == "Muxxy ran it once more, to see whether the failure repeats"
     finding = json.loads(seen["ledger"].rows[-1]["finding"])
     assert finding["commit"] == "abc1234" and finding[checks_again.ONCE_MORE] is True
-    assert remedy["because"].split(" failed on ")[0] == "tests", "repo health counts it under the check's name"
+    assert remedy["checks"] == ["tests"], "repo health counts it under the check's name, read as data"
 
 
 async def test_a_check_run_once_more_that_passes_is_a_pass(monkeypatch):

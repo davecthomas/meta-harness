@@ -148,6 +148,34 @@ REGISTRY: list[EventType] = [
             ["from", "to", "cause", "next"],
         ),
     ),
+    # The same, with the title of the step a review loop stopped at when no review's findings stand: its card's
+    # summary (supervisor/explain.py stop_title), such as "A check stopped at its time limit". Null otherwise.
+    EventType(
+        "task_status_changed",
+        5,
+        _object(
+            {
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+                "reason": {"type": ["string", "null"]},
+                "reason_kind": {"type": ["string", "null"]},
+                "reason_facts": {"type": ["object", "null"]},
+                "said": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "text": {"type": "string"},
+                        "raw": {"type": "string"},
+                        "kind": {"type": ["string", "null"]},
+                        "wordings": {"type": "object"},
+                    },
+                },
+                "cause": {"type": ["string", "null"]},
+                "next": {"type": ["string", "null"]},
+                "summary": {"type": ["string", "null"]},
+            },
+            ["from", "to", "cause", "next", "summary"],
+        ),
+    ),
     EventType("task_cancel_requested", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # Meta-harness run service: the RunTask workflow's route and run activities
     EventType(
@@ -1579,6 +1607,28 @@ REGISTRY: list[EventType] = [
                 "error": {"type": "string"},
             },
             ["situation", "remedy", "try", "of", "outcome", "because", "did", "next"],
+        ),
+    ),
+    # v2 is what a run of checks again records (run_service/checks_again.py record): the same, with the checks it ran
+    # again by name, which Repo health counts re-runs by (planner/repo_health.py). Its words come from a said.py kind,
+    # and no reader parses them. The Task Manager's own remedies record v1.
+    EventType(
+        "remedy_applied",
+        2,
+        _object(
+            {
+                "situation": {"type": "string"},
+                "remedy": {"type": "string"},
+                "try": {"type": "integer"},
+                "of": {"type": "integer"},
+                "outcome": {"type": "string", "enum": ["started", "done", "failed"]},
+                "because": {"type": "string"},
+                "did": {"type": "string"},
+                "next": {"type": "string"},
+                "error": {"type": "string"},
+                "checks": {"type": "array", "items": {"type": "string"}},
+            },
+            ["situation", "remedy", "try", "of", "outcome", "because", "did", "next", "checks"],
         ),
     ),
     # The supervisor had a model read a failure its rules could not sort (supervisor/diagnose.py): one call.

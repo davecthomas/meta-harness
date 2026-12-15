@@ -41,5 +41,10 @@ class FixAgain(Stronger):
     id = "fix_again"
     action = "review"
     did = "sent it back for another review, with its fix runs routed to the complex tier"
+    # Checks that still fail after a fix round that changed nothing, on a pull request whose last review passed there.
+    did_kept = (
+        "sent it back to run its checks again, keeping the review that passed, with its fix runs on the complex tier"
+    )
     # Said of a review that left findings and of checks that still fail after a fix round that changed nothing alike.
     next = "if it does not pass after these fix rounds, the Task Manager takes the next step its goal allows"
+    next_kept = next

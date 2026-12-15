@@ -124,6 +124,9 @@ def test_checks_rerun_by_chance_and_the_last_change_that_went_live_are_counted_f
     )
     events.emit("remedy_applied", rerun, task_id="t-1", time_utc=(now - timedelta(days=9)).isoformat())
     events.emit("remedy_applied", {"remedy": "stronger", "because": "tests failed on 0000000"}, task_id="t-1")
+    # A re-run recorded since its checks are data (remedy_applied v2): counted by its names, whatever its words say.
+    v2 = {"remedy": "rerun_checks", "because": "lint failed", "checks": ["lint"]}
+    events.emit("remedy_applied", v2, task_id="t-1", time_utc=now.isoformat())
     events.emit(
         "merge_checks",
         {"state": "passed", "deploy_check": "deploy", "live": True},
@@ -134,7 +137,7 @@ def test_checks_rerun_by_chance_and_the_last_change_that_went_live_are_counted_f
 
     found = _health(client, green)[green]
 
-    assert found["reruns"] == [{"check": "lint", "times": 1}, {"check": "tests", "times": 2}], "the last seven days"
+    assert found["reruns"] == [{"check": "lint", "times": 2}, {"check": "tests", "times": 2}], "the last seven days"
     assert (found["live"]["task_id"], found["live"]["title"], found["live"]["deploy_check"]) == (
         "t-1",
         "Add the answer field",

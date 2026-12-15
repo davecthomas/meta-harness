@@ -1736,11 +1736,17 @@ class RunTask:
             return None, attempts
         loop = _Loop(request, prepared, state.author, state.published, limit, Decimal(0), attempts, None)
         fixes_by, fixes, routed = await self._fix_author(loop, request, prepared, state)
+        # Whether the last review passed at the pull request's head, so that verdict stands and only its checks run
+        # again (`passed` below): the status says so (back_to_checks), and back_to_review is for a resume that reviews.
+        # Data only: the same status write runs with other words, so a recorded history replays as it ran.
+        keeps = request.resume != "merge" and bool(state.clean_head) and state.clean_head == loop.head
         await self._task_status(
             "running",
-            "its pull request is open again, back to its checks and review" + fixes_by,
+            "its pull request is open again, back to its checks"
+            + ("; its last review passed at this commit and stands" if keeps else " and review")
+            + fixes_by,
             loop.published.pr_url,
-            kind="back_to_review",
+            kind="back_to_checks" if keeps else "back_to_review",
             facts=fixes,
         )
         if request.resume == "merge":

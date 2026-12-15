@@ -100,13 +100,20 @@ def reruns(events: Any, repo_of: Callable[[str], str], now: datetime | None = No
         repo = repo_of(str(event.get("task_id") or ""))
         if not repo:
             continue
-        # "tests, lint failed on 1a2b3c4": the checks that were re-run, as the record says them.
-        names = str(payload.get("because") or "").split(" failed on ")[0]
-        for name in (n.strip() for n in names.split(",")):
-            if name:
-                counts = found.setdefault(repo.lower(), {})
-                counts[name] = counts.get(name, 0) + 1
+        for name in _rerun_names(payload):
+            counts = found.setdefault(repo.lower(), {})
+            counts[name] = counts.get(name, 0) + 1
     return found
+
+
+def _rerun_names(payload: dict) -> list[str]:
+    """The checks a re-run ran again: the names its event holds as data (remedy_applied v2,
+    run_service/checks_again.py record). An event from before them says them only in its words, "tests, lint failed on
+    1a2b3c4", which are read the way they were written then."""
+    if isinstance(payload.get("checks"), list):
+        return [str(name) for name in payload["checks"] if str(name)]
+    names = str(payload.get("because") or "").split(" failed on ")[0]
+    return [name for name in (n.strip() for n in names.split(",")) if name]
 
 
 def _after(event: dict, since: datetime) -> bool:

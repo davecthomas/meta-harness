@@ -734,8 +734,13 @@ async def test_a_failed_actions_check_is_re_run_once_and_a_pass_on_the_re_run_co
 
     assert seen["rerun"] == [7]
     assert result.state == "passed", "a check that passes on its re-run is no failure, and no fix run is sent"
-    [remedy] = [a for a, k in seen["emitted"] if a[0] == "remedy_applied"]
-    assert remedy[1]["did"] == "re-ran the failed jobs of tests, in case they failed by chance"
+    [(remedy, recorded)] = [(a, k) for a, k in seen["emitted"] if a[0] == "remedy_applied"]
+    assert (remedy[1]["because"], remedy[1]["did"]) == (
+        "tests failed",
+        "Muxxy ran it again, since a check can fail by chance",
+    )
+    # The checks run again are data on the event (remedy_applied v2), which Repo health counts them by.
+    assert remedy[1]["checks"] == ["tests"] and recorded["schema_version"] == 2
 
 
 async def test_a_check_that_fails_again_or_was_re_run_already_or_is_not_actions_goes_to_its_fix_run(monkeypatch):
@@ -792,9 +797,11 @@ async def test_a_stopped_check_is_started_again_and_a_pass_after_counts(monkeypa
     assert seen["rerun"] == [7] and result.state == "passed", "a stop is no failure: it is started again"
     [start] = _remedies(seen)
     assert start["remedy"] == checks_again.START and start["situation"] == "checks_stopped"
-    assert start["because"] == "console web app stopped at its 10-minute time limit on abc1234"
-    assert start["did"] == "started console web app again"
+    # Both halves come from one said.py kind (checks_started), and the commit stays in the ledger's finding.
+    assert start["because"] == "console web app stopped at its 10-minute time limit"
+    assert start["did"] == "Muxxy started it again"
     assert "failed" not in start["did"] + start["because"] and "by chance" not in start["did"]
+    assert start["checks"] == [WEB] and "abc1234" not in start["because"] + start["did"] + start["next"]
     assert [row["remedy"] for row in seen["ledger"].rows] == [checks_again.START]
 
 
