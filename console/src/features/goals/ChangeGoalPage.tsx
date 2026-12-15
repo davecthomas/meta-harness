@@ -10,7 +10,10 @@ import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { useData } from "../../data";
 import { speaking } from "../speech/SpeakButton";
-import { useAction } from "../../action";
+import { NotSent, useAction, type Run } from "../../action";
+import { Failed } from "../../components/Failed";
+import { usdShort } from "../../money";
+import { sayEach } from "./sayEach";
 import { ImproveGoal } from "./ImproveGoal";
 import { IssuesPicker } from "./IssuesPicker";
 import { MadeOfStep } from "./steps/MadeOfStep";
@@ -22,12 +25,13 @@ import { offers } from "./steps/sources";
 import { useGoalForm, valuesOf } from "./steps/useGoalForm";
 import { Refused, WhatHappens, useWhatHappens } from "./WhatHappens";
 import type { IssueSource } from "../../api";
-import type { GoalChange } from "./api";
+import type { GoalChange, GoalSave } from "./api";
 
 // What a goal keeps once it is made: its source, its tracker and its settings, and these three values.
 const LOCKED: ReadonlySet<string> = new Set(["source", "tracker", "spec", "createEpic", "planOnly", "startAfter"]);
 const NO_TRACKERS: Tracker[] = [];
 const noop = () => undefined;
+const sameSet = (a: string[], b: string[]): boolean => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 
 // The Change goal page: the four steps of New goal, filled from the goal and folded to their answers. The open step
 // is in the address, as on New goal, so Back closes it. A goal that has ended shows no steps.
@@ -122,12 +126,60 @@ function ChangeForm({ goal }: { goal: Goal }) {
   // its request read them.
   const whatHappens = useWhatHappens(goal.id, change);
   const trackerName = trackers.find((t) => t.scheme === tracker)?.title ?? tracker;
+  const saver = useAction();
+  const preview = whatHappens.preview.data;
+
+  // Sends the whole change in one request: each setting that differs from the goal, Muxxy's repo reasons, the
+  // picked issues, the described change and the choices the box asked for. A setting the goal keeps from its
+  // creation is never sent.
+  async function commit(run: Run): Promise<void> {
+    if (!change || whatHappens.saveWaits) throw new NotSent("The change is not ready to save.", "Choose what happens to the running tasks, fix what the page says is wrong, then save again.");
+    const was = valuesOf(goal);
+    const fields: Record<string, unknown> = {};
+    if (form.title.trim() && form.title.trim() !== was.title) fields.title = form.title.trim();
+    if (statement !== was.statement) fields.statement = statement;
+    if (label.trim() !== was.label.trim()) fields.label = label.trim() || null;
+    if (!sameSet(chosen, was.chosen)) {
+      fields.repos = chosen;
+      const why = Object.fromEntries(Object.entries(reasons).filter(([repo]) => chosen.includes(repo)));
+      if (Object.keys(why).length) fields.repo_reasons = why;
+    }
+    if (form.autonomy !== was.autonomy) fields.autonomy = form.autonomy;
+    if (form.reviews !== was.reviews) fields.adversarial_review = form.reviews;
+    if (String(form.budget) !== String(was.budget)) fields.max_usd = form.budget === "" ? null : String(form.budget);
+    if (String(form.overage) !== String(was.overage)) fields.budget_overage_percent = Number(form.overage) || 0;
+    if (String(form.priority) !== String(was.priority)) fields.priority = Number(form.priority) || 0;
+    if (String(form.parallel) !== String(was.parallel)) fields.max_parallel = form.parallel === "" ? null : Number(form.parallel);
+    const body: GoalSave = {
+      fields,
+      refs,
+      text: text.trim(),
+      ...(whatHappens.running ? { running: whatHappens.running } : {}),
+      close_not_started: whatHappens.closeIssues && Boolean(preview?.not_started.some((issue) => issue.created)),
+    };
+    const saved = await run(api.saveGoalChange(goal.id, body));
+    // Each line is why no planning run started, or a step another system refused: the change is saved all the same.
+    sayEach(saved.said);
+    sayEach(saved.done?.errors);
+  }
+
+  const save = () =>
+    saver.act(async (run) => {
+      await commit(run);
+      unsaved.release();
+      navigate(`/goals/${goal.id}`);
+    });
+  const planAgain = preview?.plan === "now";
+  const saveLabel = planAgain ? `Save and plan again${preview?.planning_usd ? ` (up to ${usdShort(preview.planning_usd)})` : ""}` : "Save";
+
   const unsaved = useUnsavedChanges({
     dirty: changes.any,
     describe: `the goal "${goalTitle(goal).slice(0, 60)}"`,
     ownsQuery: true,
-    // Saving comes with the Save button, in a later change. Until then leaving can only keep editing or discard.
-    save: async () => false,
+    save: async (run) => {
+      await commit(run);
+      return true;
+    },
     discard: () => form.fromGoal(goal),
   });
 
@@ -268,8 +320,15 @@ function ChangeForm({ goal }: { goal: Goal }) {
         {change && <WhatHappens state={whatHappens} repos={chosen} autonomy={form.autonomy} tracker={trackerName} />}
         {change && <Refused reasons={whatHappens.preview.data?.refused} />}
         <Group justify="flex-end" maw={960}>
-          <Button variant="default" onClick={() => unsaved.confirm(() => navigate(`/goals/${goal.id}`))}>Cancel</Button>
+          {planAgain && <Text size="sm" c="dimmed">One save, one new plan, however many steps you change.</Text>}
+          <Button loading={saver.busy} disabled={!change || whatHappens.saveWaits} onClick={() => void save()}>{saveLabel}</Button>
+          <Button variant="default" disabled={saver.busy} onClick={() => unsaved.confirm(() => navigate(`/goals/${goal.id}`))}>Cancel</Button>
         </Group>
+        {saver.failed && (
+          <Alert color="red" title="The goal was not changed" data-testid="goal-not-changed" maw={960}>
+            <Failed failure={saver.failed} />
+          </Alert>
+        )}
       </Stack>
     </>
   );

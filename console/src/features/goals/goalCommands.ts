@@ -83,6 +83,15 @@ export const GOAL_FORMS: Command[] = [
     runs: opens((given) => `/goals/${goal(given)}?tab=settings`),
   },
   {
+    id: "goals.change_page",
+    label: "Open the change goal page",
+    says: "Opens the page where you change the goal's repos, issues and settings and save them together.",
+    takes: ["goal"],
+    changes: false,
+    names: ["saveGoalChange"],
+    runs: opens((given) => `/goals/${goal(given)}/change`),
+  },
+  {
     id: "goals.issues",
     label: "Show the goal's issues",
     says: "Opens the goal at its issues, where you split an issue, fix its text or choose issues that are not ready.",

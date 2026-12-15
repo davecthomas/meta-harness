@@ -350,7 +350,7 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["Overview", "A report on your goals, the list of what needs you, and the number of goals and tasks under way. You can also see reviews in progress and today's spending. To ask about your goals and tasks, type a question and press Ask."],
-          ["Goals", "Your goals and their costs. On an open goal, Change goal lets you add issues or describe a change in words. The goal's page lists each change and the plan version that took it in. Choose Open, Met, Canceled, Ended or All. With nothing open, it shows Met. Under Canceled, check the goals to delete, or check Select all and uncheck the ones to keep. The button shows how many you checked, such as Delete 18 goals. It removes them from your lists, and Undo brings back those it deleted."],
+          ["Goals", "Your goals and their costs. On an open goal, Change goal opens a page with the steps of New goal. Change what you need, read what happens when you save, then press Save. One save makes the whole change and plans the goal at most once. The goal's page lists each change and the plan version that took it in. Choose Open, Met, Canceled, Ended or All. With nothing open, it shows Met. Under Canceled, check the goals to delete, or check Select all and uncheck the ones to keep. The button shows how many you checked, such as Delete 18 goals. It removes them from your lists, and Undo brings back those it deleted."],
           ["Tasks", "Your tasks. Choose List for a table. Auto and the numbered views, such as 4 up, show each task's output as it works."],
         ],
       },

@@ -151,9 +151,12 @@ missed. Muxxy does each of those steps itself.
 - **The planner checks its own plan.** It lists the gaps that need your decision, and
   drafts a revised plan for the gaps it can settle itself, for you to accept in one
   click.
-- **Change a running goal.** The goal page's **Change goal** button adds issues
-  or describes a change. A described change revises the plan, and the tasks
-  already running go on.
+- **Change a running goal.** The goal page's **Change goal** button opens a page
+  with the four steps of New goal, filled in from the goal. You change repos,
+  issues, a described change or settings, and one save makes the whole change.
+  A box shows what the save will do first: what happens to tasks running in a
+  removed repo, which issues leave the goal, and whether Muxxy plans again.
+  Muxxy plans once, however many steps you change.
 
 ### Model routing
 

@@ -1,12 +1,10 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { READS_AGAIN, readNow, useData, useDataEach } from "../../data";
 import { Refreshing } from "../../components/Refreshing";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ActionIcon, Button, Center, Group, Loader, Menu, Stack, Tabs, Text } from "@mantine/core";
 import { IconArrowBackUp, IconDownload, IconDots, IconListCheck, IconPlayerPause, IconPlayerPlay, IconX } from "@tabler/icons-react";
-import { ChangeGoal } from "./ChangeGoal";
 import { GoalChanges } from "./GoalChanges";
-import { IssuesPicker } from "./IssuesPicker";
 import { GOAL_TABS, openingTab, type GoalTabProps } from "./tabs";
 import { NeedMark, needTab, useTabNeeds } from "./tabs/needMarks";
 import { STEP_EVENTS } from "../tasks/path";
@@ -28,13 +26,11 @@ import { ActionMenu } from "../../components/ActionMenu";
 import { CommandButton } from "../../components/CommandButton";
 import { buttonLabel, described, type Sends } from "../../commands";
 import { GOAL } from "./goalCommands";
-import { ISSUE } from "./issueCommands";
 import { EVENT_BY_DO, NEED_KEY_PARAM, NEED_PARAM } from "./needActions";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
 import { DescriptionField, TitleField } from "./GoalFields";
 import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../../components/ui";
-import { sayEach } from "./sayEach";
 import type { Run } from "../../action";
 import { useSent } from "./useSent";
 
@@ -60,7 +56,7 @@ const TAB_BY_DO: Record<string, string> = { approve: "plan", replan: "plan", bud
 const ARRIVAL_PARAMS = ["do", NEED_PARAM, NEED_KEY_PARAM];
 
 // One of the header's action buttons. send: what its menu item sends on a phone, and doing: what the menu's button
-// says until the page shows the result. own: it has a dialog of its own, so the menu item presses the button itself.
+// says until the page shows the result. own: it has a dialog of its own, so the menu item presses the button itself (Change goal opens its page that way).
 type HeaderButton = { key: string; label: string; icon: ReactNode; node: ReactNode; send?: (run: Run) => Promise<unknown>; doing?: string; own?: boolean };
 
 // How many action buttons stay in the header's row on a phone; the rest go behind the "More" button.
@@ -70,6 +66,7 @@ export function GoalPage() {
   const phone = usePhone();
   const hidden = useRef<Record<string, HTMLDivElement | null>>({});
   const { goalId = "" } = useParams();
+  const navigate = useNavigate();
   // The goal, its tasks and its issues, read through the store. Whatever changes them (an action here, the planner,
   // a run, another operator), the store reads again, for every part of the page together: the goal's events and
   // its tasks' come in the console's one stream of changes.
@@ -204,7 +201,6 @@ export function GoalPage() {
   // For a goal no sweep covers: when its issues' states were read from GitHub, and whether every one was.
   const checked = progressRead.data;
   const states = checked?.states_checked_at ? { at: checked.states_checked_at, complete: checked.states_complete !== false } : null;
-  const [picking, setPicking] = useState(false);
 
   // Reads the goal and its tasks again, or its issues: for a tab that did something no send of its own describes.
   const load = useCallback(async () => {
@@ -235,7 +231,6 @@ export function GoalPage() {
     await saving;
   }
 
-  const issues = useMemo(() => goal?.issues ?? [], [goal]);
 
   if (!goal && missing) return <NoSuchRecord kind="goal" id={goalId} />;
   if (!goal) return goalRead.error ? <><PageHeader title="Goal" /><ErrorAlert error={`${REFRESH_FAILED}: ${goalRead.error}`} next={READS_AGAIN} /></> : <Center h={240}><Loader /></Center>;
@@ -285,11 +280,7 @@ export function GoalPage() {
       icon: <IconListCheck size={16} />,
       own: true,
       node: (
-        <ChangeGoal
-          key="change"
-          goalId={goal.id}
-          onAddIssues={() => setPicking(true)}
-        />
+        <Button key="change" variant="default" onClick={() => navigate(`/goals/${goal.id}/change`)} leftSection={<IconListCheck size={16} />}>{buttonLabel(GOAL.change)}</Button>
       ),
     });
   }
@@ -402,20 +393,6 @@ export function GoalPage() {
       <GoalStanding standing={goal.standing} explained={explained} needs={goalNeeds} />
       <HealthProblem goal={goal} />
       <GoalChanges changes={goal.changes ?? []} />
-      <IssuesPicker
-        opened={picking}
-        onClose={() => setPicking(false)}
-        repos={goal.repos}
-        chosen={issues.map((i) => i.ref)}
-        goalId={goal.id}
-        source={goalSource(goal)}
-        action={buttonLabel(ISSUE.add)}
-        onPick={async (refs, run) => {
-          const held = new Set(issues.map((i) => i.ref));
-          const added = refs.filter((r) => !held.has(r));
-          if (added.length) sayEach((await run(described(ISSUE.add, { goal: goal.id, issues: added }))).said);
-        }}
-      />
       <Tabs
         value={active}
         onChange={(v) => v && goTab(v)}

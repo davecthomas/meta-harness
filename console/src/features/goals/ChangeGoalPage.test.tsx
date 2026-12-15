@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
+import { Notifications } from "@mantine/notifications";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChangeGoalPage } from "./ChangeGoalPage";
 import { theme } from "../../theme";
@@ -62,8 +63,17 @@ function preview(query: URLSearchParams) {
   };
 }
 
+// What the save answered: the request bodies it took, and the answer to give (a status of 400 or more refuses).
+const saved: { bodies: Record<string, unknown>[]; answer: { status: number; body: unknown } } = { bodies: [], answer: { status: 200, body: { ...GOAL, said: ["No plan started."], done: { errors: [] } } } };
+
 function stub(goal: Record<string, unknown> = GOAL, pick: Record<string, string> = {}, said?: string) {
+  saved.bodies = [];
+  saved.answer = { status: 200, body: { ...GOAL, said: ["No plan started."], done: { errors: ["Jira refused to close PROJ-4."] } } };
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/goals/g-1/change" && init?.method === "POST") {
+      saved.bodies.push(JSON.parse(String(init.body)));
+      return respond(saved.answer.body, saved.answer.status);
+    }
     if (url === "/v1/goals/g-1/repos/pick" && init?.method === "POST") return respond(said ? { repos: pick, said } : { repos: pick });
     if (url.startsWith("/v1/goals/g-1/change")) return respond(preview(new URL(url, "http://x").searchParams));
     if (url === "/v1/needs") return respond({ needs: [], waiting: [], informs: [] });
@@ -79,6 +89,7 @@ function stub(goal: Record<string, unknown> = GOAL, pick: Record<string, string>
 function show(at = "/goals/g-1/change") {
   render(
     <MantineProvider theme={theme}>
+      <Notifications />
       <MemoryRouter initialEntries={[at]}>
         <Routes>
           <Route path="/goals/:goalId/change" element={<ChangeGoalPage />} />
@@ -298,4 +309,89 @@ test("picked issues are held as the change and mark step 3 Changed", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Use these issues" }));
   await waitFor(() => expect(screen.getByTestId("changed-3")).toBeTruthy());
   expect(within(step).getByText("1 picked by hand.")).toBeTruthy();
+});
+
+// Takes the goal off o/a and onto o/b, which leaves one task running in o/a.
+async function moveRepo() {
+  show("/goals/g-1/change?step=2");
+  const step = await screen.findByTestId("step-2");
+  fireEvent.click(await within(step).findByRole("checkbox", { name: /o\/a/ }));
+  fireEvent.click(within(step).getByRole("checkbox", { name: /o\/b/ }));
+  return screen.findByTestId("what-happens");
+}
+
+test("Save stays off until the person picks what happens to the running tasks", async () => {
+  stub();
+  const box = await moveRepo();
+  const button = await screen.findByRole("button", { name: "Save and plan again (up to $5)" });
+  await within(box).findByText("1 task is running in o/a.");
+  expect((button as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText("One save, one new plan, however many steps you change.")).toBeTruthy();
+  fireEvent.click(within(box).getByLabelText("Let them finish in o/a"));
+  await waitFor(() => expect((screen.getByRole("button", { name: "Save and plan again (up to $5)" }) as HTMLButtonElement).disabled).toBe(false));
+});
+
+test("Save is off while nothing changed", async () => {
+  stub();
+  show();
+  await screen.findByRole("heading", { name: "Speed up the export" });
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByText("One save, one new plan, however many steps you change.")).toBeNull();
+});
+
+test("a change to step 4 alone shows Save", async () => {
+  stub();
+  show("/goals/g-1/change?step=4");
+  const step = await screen.findByTestId("step-4");
+  fireEvent.click(within(step).getByTestId("more-settings"));
+  fireEvent.change(within(step).getByLabelText("Priority"), { target: { value: "3" } });
+  await screen.findByTestId("what-happens");
+  const button = await screen.findByRole("button", { name: "Save" });
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.queryByText("One save, one new plan, however many steps you change.")).toBeNull();
+});
+
+test("Save sends the whole change in one request, opens the goal's page and says the answer's lines", async () => {
+  stub();
+  const box = await moveRepo();
+  await within(box).findByText("1 task is running in o/a.");
+  fireEvent.click(within(box).getByLabelText("Cancel them and close their pull requests"));
+  const button = await screen.findByRole("button", { name: "Save and plan again (up to $5)" });
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(button);
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(saved.bodies).toEqual([{ fields: { repos: ["o/b"] }, refs: [], text: "", running: "cancel", close_not_started: true }]);
+  expect(await screen.findByText("No plan started.")).toBeTruthy();
+  expect(await screen.findByText("Jira refused to close PROJ-4.")).toBeTruthy();
+});
+
+test("a failed save says why beside the button and the form keeps what the person entered", async () => {
+  stub();
+  saved.answer = { status: 409, body: { detail: "The goal changed while you edited it." } };
+  show("/goals/g-1/change?step=4");
+  const step = await screen.findByTestId("step-4");
+  fireEvent.click(within(step).getByTestId("more-settings"));
+  const priority = within(step).getByLabelText("Priority") as HTMLInputElement;
+  fireEvent.change(priority, { target: { value: "3" } });
+  await screen.findByTestId("what-happens");
+  const button = await screen.findByRole("button", { name: "Save" });
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(button);
+  const alert = await screen.findByTestId("goal-not-changed");
+  expect(alert.textContent).toContain("The goal was not changed");
+  expect(alert.textContent).toContain("The goal changed while you edited it.");
+  expect(screen.queryByText("Goal page")).toBeNull();
+  expect((within(screen.getByTestId("step-4")).getByLabelText("Priority") as HTMLInputElement).value).toBe("3");
+});
+
+test("a refused save shows its reason beside the button, keeps the form and cannot be pressed", async () => {
+  stub();
+  show("/goals/g-1/change?step=2");
+  const step = await screen.findByTestId("step-2");
+  fireEvent.click(await within(step).findByRole("checkbox", { name: /o\/a/ }));
+  const refused = await screen.findByTestId("save-refused");
+  expect(refused.textContent).toContain(say("a goal needs at least one repo: pick one"));
+  expect((screen.getByRole("button", { name: /^Save/ }) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(step).getByRole("checkbox", { name: /o\/a/ }) as HTMLInputElement).checked).toBe(false);
+  expect(saved.bodies).toEqual([]);
 });

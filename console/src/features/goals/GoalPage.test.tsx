@@ -161,12 +161,20 @@ function renderGoal(status: string, after: Record<string, string> = {}) {
       <MemoryRouter initialEntries={["/goals/g-1"]}>
         <Routes>
           <Route path="/goals/:goalId" element={<GoalPage />} />
+          <Route path="/goals/:goalId/change" element={<p>Change page</p>} />
         </Routes>
       </MemoryRouter>
     </MantineProvider>,
   );
   return posted;
 }
+
+test("Change goal opens the goal's change page, with no dialog", async () => {
+  renderGoal("active");
+  fireEvent.click(await screen.findByRole("button", { name: "Change goal" }));
+  expect(await screen.findByText("Change page")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
 
 // A goal completes by itself, once its issues are closed and none of its tasks has work left. Nobody marks it
 // complete by hand: stopping its work is Cancel goal, and holding it is Pause.
