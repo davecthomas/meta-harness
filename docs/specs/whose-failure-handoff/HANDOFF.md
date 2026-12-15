@@ -1,0 +1,73 @@
+# VL-16183 handoff: where the build stands
+
+Written 2026-12-15 at 7:05 AM Central, after PR #1694 merged. Jira issue VL-16183: "Checks and fix rounds: each check runs once, and each failure goes to its owner".
+
+## The spec
+
+`docs/specs/whose-failure.md` on branch `VL-16183-whose-failure`, which is PR #1677. Read it with:
+
+    git show origin/VL-16183-whose-failure:docs/specs/whose-failure.md
+
+PR #1677 is never merged. Close it once the last part below has merged.
+
+This folder (`docs/specs/whose-failure-handoff/` on the same branch) holds this doc and the plan files. Read them with `git show origin/VL-16183-whose-failure:docs/specs/whose-failure-handoff/<file>`, or check the branch out.
+
+## The plan: 13 pull requests, merged one at a time
+
+Each part is safe to deploy alone: a merge to main deploys itself.
+
+| # | Part | PR or branch | State |
+| --- | --- | --- | --- |
+| 1 | The code host says how a check ended | PR #1678 | Merged, deployed |
+| 2 | A stopped check is started again and goes to its owner | PR #1681 | Merged, deployed |
+| 3 | Each check has one runner (prompts) | PR #1682 | Merged, deployed |
+| 4 | The base's repair and the merge-commit wait share one question | PR #1686 | Merged, deployed |
+| 5 | Every reader tells a stopped check from a failed one | PR #1689 | Merged, deployed |
+| 6 | Starting checks again picks up changed workflow files | PR #1690 | Merged, deployed |
+| 7 | A time limit that is too low is the repo's | PR #1691 | Merged, deployed |
+| 8 | Every ending has a cause | PR #1692 | Merged, deployed |
+| 9 | A stopped review is decided and worded from its cause | PR #1693 | Merged, deployed |
+| 10 | A fix round that changes nothing starts the checks again | PR #1694 | Merged as `74b26818` at 7:04 AM; deploy started then |
+| 11 | `fix_again`'s fix runs use the stronger model it promises, and are told what earlier fix runs found | none | Not started. Brief: `pr7b-brief.md` |
+| 12 | The task's path and the console say what happened to a check | none | Not started. Brief: `pr9a-brief.md` |
+| 13 | Every page tells a stopped check from a failed one | branch `VL-16183-pages-say-stopped` | Started, not finished: work-in-progress commit `6f91cb19`, pushed, not reviewed, no tests run. See `part13-wip.md`. Brief: `pr9b-brief.md` |
+
+Then close PR #1677 without merging and move VL-16183 to Done.
+
+Part 11 needs part 10's code. Parts 12 and 13 both change the console and `said.py`, so build them one at a time too.
+
+## Part 10: the coverage check is close to its limit
+
+"what this change adds unchecked" reruns the whole suite under coverage to report which changed lines no test ran. It ignores its own test results (`|| true`) and has a 25-minute limit. Passes over the last 77 runs took 11 to 18 minutes. On PR #1694 its first run was cut off at 25 minutes: its log shows six tests failing under coverage between 87% and 98%, then no progress for 8 minutes. The second run passed in 20 minutes. The suite gives each test 120 s (360 s in `tests/test_principles.py`, via pytest-timeout). The likely cause is the decision-walk tests passing that limit under coverage on CI's slower runner. Not confirmed: the cut-off run never printed its summary.
+
+## What is in this folder
+
+- `build-rules.md`: the rules every part was built under, and what the merged parts added. Read it before any brief.
+- `pr7b-brief.md`, `pr9a-brief.md`, `pr9b-brief.md`: the design decisions for parts 11, 12 and 13, already settled. Each brief says what to read first and which tests to add.
+- `scripts/verify-build.sh`: the checks run on each commit before its push. Run it from the worktree's root: lint, format, the type count against main, replay, the console's tests and build, then the whole suite.
+- `scripts/walk.py`, `compare.py`, `asknew.py`: decide every task record shape at every autonomy level, on main and on a branch, and list what changed. Used to check that a Task Manager change asks a person only where it should.
+
+## How each part went to main
+
+1. Branch from a fresh `origin/main`, named `VL-16183-<name>`.
+2. Build, commit, run `scripts/verify-build.sh` on the commit.
+3. Push and open the pull request, titled `fix/<name>: ...` (the title becomes the merge commit's subject and sets the version bump).
+4. Wait for every check. Before merging, confirm none failed and that main has not changed the branch's files since they ran.
+5. Squash-merge with `--subject "<PR title> (#N)"`, then confirm the deploy run of that commit succeeds.
+
+Other agents open pull requests in this repo. Before each push and merge, compare `gh pr list` against the branch's files.
+
+## Found and not built
+
+- The fix prompt (`config/prompts/fix-v5.txt`) never asks a fix run that changes nothing to say why. Since part 10, a person is told that answer is in the pull request's description. Part 11's brief covers this.
+- Console texts that are false for the cause `checks_still_fail`: the Merge as it is confirm, `needCommands.ts` and the help on Start over. The task's page has no mark for a fix round that changed nothing. Part 12's brief covers these.
+- `checks_still_fail` does not wait for the default branch to move. A person presses Retry.
+- `rules._failed` still offers a stronger model for a failed task whose cause only a person can lift.
+- The coverage check ("what this change adds unchecked") runs the whole suite under coverage with a 25-minute limit. Over the last 77 runs, passes took 11 to 18 minutes. See "Part 10" below.
+- `tests/tasks/test_task_service.py` leaves a held task that later tests in the same database can read. PR #1693 only made the one test that read it stop depending on it.
+
+## State of the machine
+
+- The main folder `/Users/davidthomas/code/davecthomas/meta-harness` is on `main`.
+- Part 13's work is in the worktree `.claude/worktrees/agent-aefc9153e22b2ea42`, on branch `VL-16183-pages-say-stopped`.
+- Production is Google Cloud project `stagwell-machine-meta-harne`. Pass `--project` to every `gcloud` command.
