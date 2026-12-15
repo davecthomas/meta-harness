@@ -41,6 +41,9 @@ function FixAction({ repo }: { repo: RepoHealth }) {
   return <Button component={Link} to={`/goals/${fix.goal_id}`} size="xs" color="teal">{fix.asked ? "Fix it on the goal's page" : "Open the goal"}</Button>;
 }
 
+// What the default branch's last deploy says, by how it stands. Only a failed one is red.
+const DEPLOY_WORDS: Record<string, string> = { passed: "Deployed", failed: "The deploy failed", stopped: "The deploy stopped before it finished", running: "Deploying now" };
+
 function Base({ repo }: { repo: RepoHealth }) {
   const base = repo.base;
   const system = heldBy(repo);
@@ -101,7 +104,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
               <>
                 <Text size="sm" lineClamp={2}>{repo.deployed.title || repo.deployed.sha.slice(0, 7)}</Text>
                 <Text size="xs" c={repo.deployed.state === "failed" && !held ? "red" : "dimmed"}>
-                  {repo.deployed.state === "passed" ? "Deployed" : repo.deployed.state === "failed" ? "The deploy failed" : "Deploying now"}
+                  {DEPLOY_WORDS[repo.deployed.state] ?? "Deploying now"}
                   {repo.deployed.at ? `, ${when(repo.deployed.at)}` : ""}
                   {repo.deployed.url && <> · <Anchor href={repo.deployed.url} target="_blank" rel="noreferrer" size="xs">Deploy log</Anchor></>}
                 </Text>

@@ -195,3 +195,13 @@ test("the last deploy is the deploy job's newest run on the default branch, whoe
   expect(box.getByRole("link", { name: "Deploy log" }).getAttribute("href")).toBe("https://github.com/acme/web/actions/runs/1");
   expect(box.queryByText(/cannot tell when a change goes live/)).toBeNull();
 });
+
+test("a deploy that stopped before it finished says so with no alarm, and only a failed one is red", async () => {
+  const deployed = { check: "deploy to Google Cloud", state: "stopped" as const, at: "2026-11-29T16:20:00Z", url: "https://github.com/acme/web/actions/runs/1", sha: "8eab9b4c0", title: "a change" };
+  serve([{ ...GREEN, live: null, deployed }]);
+  show();
+  const box = within(await screen.findByTestId("repo-health-acme/web"));
+  const said = box.getByText(/^The deploy stopped before it finished, /);
+  expect(said.getAttribute("style") ?? "").not.toContain("red");
+  expect(box.queryByText(/The deploy failed/)).toBeNull();
+});

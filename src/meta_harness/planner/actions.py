@@ -1191,6 +1191,30 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
     return bool(task.get("waiting_on")) or stopped or unresolved or ready
 
 
+def held_by_muxxy(task: dict) -> bool:
+    """Whether Muxxy holds a task whose review loop stopped, for something it watches, and sends it back itself with
+    nobody asked: its cause is one Muxxy waits out (failures.Read.lift WAIT) and names no outside system, and no
+    outside system holds it (needs.held_by, which says which one does). Its pull request stays open meanwhile. That is
+    a check whose time limit is too low, held until the repo's limit is raised (supervisor/rules.py _limit_low). The
+    Board places it as it places work an outside system holds, and says what it waits for (planner/board.py).
+
+    The Task Manager's word decides once it has looked since the task last changed, as for waits_on_operator: Muxxy
+    holds the task only while one of its owners has it (COUNTS_AS moving) and the task is not over, as it is once its
+    goal is canceled (rules.over)."""
+    from meta_harness.planner import needs
+
+    if task.get("status") != "review_unresolved" or needs.held_by(task):
+        return False
+    read = failures.of(task)
+    if read.lift != failures.WAIT or read.outside:
+        return False
+    standing = task.get("standing")
+    if not standing or moves.behind(standing, task):
+        return True
+    owner, situation = str(standing.get("owner") or ""), str(standing.get("situation") or "")
+    return COUNTS_AS.get(owner) == "moving" and not rules.over(owner, situation)
+
+
 def _by_cause(task: dict) -> bool:
     """Whether the task's need is decided and worded by the cause it stopped on: it failed, or its review loop stopped
     on a cause that left no review's findings (failures.left_findings) before a review passed at its pull request's

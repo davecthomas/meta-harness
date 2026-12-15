@@ -141,8 +141,11 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
     case "raise_budget":
     case "raise_or_stop_watching":
       return named(NEED.raise_budget);
+    // A fix task only when a check is the code's to fix (fixable), as the need's own buttons show it. With neither,
+    // the checks have no page to run them from either (rerun and link come from the same pages), so the need's own
+    // page settles it.
     case "fix_base":
-      return named(asked.rerun ? NEED.rerun_base : NEED.fix_base);
+      return asked.rerun ? named(NEED.rerun_base) : asked.fixable === false ? null : named(NEED.fix_base);
     case "raise_check_limit":
       return named(NEED.raise_check_limit);
     case "fix_setting":

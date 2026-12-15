@@ -29,8 +29,9 @@ export interface RepoHealth {
   tasks: number;
   pulls: number;
   live: { task_id: string; title: string; at: string; deploy_check: string } | null;
-  // The deploy job's run on the default branch's newest commit, whoever merged it: what last went live.
-  deployed?: { check: string; state: "passed" | "failed" | "running"; at: string; url: string; sha: string; title: string } | null;
+  // The deploy job's run on the default branch's newest commit, whoever merged it: what last went live. stopped: it
+  // did not finish, which is no failure of the change it deploys.
+  deployed?: { check: string; state: "passed" | "failed" | "stopped" | "running"; at: string; url: string; sha: string; title: string } | null;
   // How many of its security alerts were filed as issues.
   alerts?: number;
 }

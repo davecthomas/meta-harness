@@ -67,10 +67,11 @@ export interface Row {
 }
 
 // What a merge commit's checks say, in a few words. A repo may name the check that says a merge is live (its
-// deploy): then the step says the change is live, or that the deploy failed, which is what the operator asks.
+// deploy): then the step says the change is live, or that the deploy failed or stopped before it finished, which is
+// what the operator asks.
 export function mergeChecksTitle(p: MergeChecksPayload): string {
   if (p.live === true) return "Live";
-  if (p.live === false) return "The deploy failed";
+  if (p.live === false) return (p.stopped ?? []).some((c) => c.name === p.deploy_check) ? "The deploy stopped" : "The deploy failed";
   return `Merge commit's checks ${p.state}`;
 }
 
@@ -123,6 +124,9 @@ const CHECKS: Record<string, string> = {
   passed: "Checks passed", failed: "Checks failed", pending: "Checks running", none: "Checks haven't started", missing: "Checks haven't started",
   stopped: "Checks stopped", replaced: "A newer commit's checks took over",
 };
+// What a pull request's checks in this state say, in the words the path uses for them, for every page that names
+// them: the Board's badge says them too. A state this does not know reads as its bare name.
+export const checksTitle = (state: string): string => CHECKS[state] ?? `Checks ${state}`;
 // The tone of a commit's checks step: a failure is the work's, and a stop or a newer commit's checks are nobody's.
 const checksTone = (state: string): Tone => (state === "passed" ? "ok" : state === "failed" ? "bad" : "plain");
 

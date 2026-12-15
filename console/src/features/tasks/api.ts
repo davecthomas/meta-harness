@@ -120,20 +120,29 @@ export interface PullDiff {
   files: { path: string; status: string; additions: number; deletions: number; patch: string | null }[];
 }
 
+// How a check ended, as the code host says it in Muxxy's terms (code_hosts.CheckRun): passed, failed (one of its own
+// steps failed) or stopped (it did not finish). Null while it runs.
+export type CheckEnded = "passed" | "failed" | "stopped" | null;
+
 // One of the code host's checks on a commit. seconds: how long it ran, once done. usual_seconds: how long it
-// took on the default branch's newest commit.
+// took on the default branch's newest commit. skipped and neutral: a passed check that did not run its work.
+// said: for a check that stopped, the server's sentence for how (said.py stopped_line), such as "Stopped at its
+// 10-minute time limit.": the console keeps no words for a stop.
 export interface PullCheck {
   name: string;
   status: "queued" | "in_progress" | "completed" | string;
-  conclusion: string | null;
+  ended: CheckEnded;
+  skipped?: boolean;
+  neutral?: boolean;
+  said?: string;
   started_at: string | null;
   completed_at: string | null;
   seconds: number | null;
   usual_seconds: number | null;
   url: string | null;
   // A merged task's run that a newer merge canceled or replaced: the newer run stands in for it, as it does
-  // in the task's own wait. sha and conclusion are the replaced run's.
-  replaced?: { sha: string; conclusion: string | null } | null;
+  // in the task's own wait. sha, ended and said are the replaced run's.
+  replaced?: { sha: string; ended?: CheckEnded; said?: string } | null;
 }
 
 // The checks on the commit a task waits on, from GET /v1/pulls/{task_id}/checks: its pull request's head, or
@@ -143,9 +152,13 @@ export interface PullChecks {
   number: number;
   sha: string;
   of: "pull_request" | "merge";
-  state: "pending" | "passed" | "failed" | "none";
+  // stopped: no check failed, and one stopped before it finished. failed says so at once, while others still run.
+  state: "pending" | "passed" | "failed" | "stopped" | "none";
   passed: number;
   failed: string[];
+  // The checks that stopped before they finished, which are no failure of the change. A server from before it sent
+  // this named them among failed.
+  stopped?: string[];
   // On a pull request's head, the failed checks that fail on the default branch too: not the change's to fix, so
   // they are not in failed, and a head whose every failure is one of these has passed. A server from before it
   // sent this counts them as failed.
