@@ -114,6 +114,7 @@ def test_a_goal_whose_merged_pull_request_left_follow_ups_lists_each_ones_ref_ti
             "held_by": None,
             "can_start": True,
             "why_not": "",
+            "goal": None,
             "unread": "",
         }
     ]
@@ -201,6 +202,7 @@ def test_with_the_tracker_down_each_follow_up_shows_its_ref_pull_request_and_fin
         "held_by": None,
         "can_start": True,
         "why_not": "",
+        "goal": None,
         "unread": whats_left.UNREAD,
     }
     assert listed[read]["title"] == "Follow-ups from: Fix exports" and listed[read]["unread"] == "", "the rest show"

@@ -1,7 +1,6 @@
 """A goal's next steps: what the planner would do next if it carried the work on, each one click from a new goal.
 
     GET  /v1/goals/{id}/next-steps                 the goal's next steps, and the goals started from them
-    POST /v1/goals/{id}/next-steps/{step}/goal     start a new goal from one of them
 
 Many goals end nearly complete, with more that could be done, and some end short of what was meant: a rebrand
 met its specification and still left logos too small to read. An ended goal's page says nothing of that by
@@ -29,10 +28,10 @@ from one may spend (`planning_usd`). A problem with the suggestions never hides 
 none can be written now (turned off, over the day's limit, or failed), the read answers with no steps and says why
 and what to do (`why`).
 
-Starting a goal from a step creates one with the step's statement and the first goal's repos, tracker and
-settings, planned from its statement: nothing runs before its plan is approved. A goal with no budget hands
-on `DEFAULT_BUDGET_USD`, since a goal made in one click is not left without a limit. The new goal records the
-goal and the step it came from, so a step already started shows its goal, and starting it twice makes one goal.
+start_items.py starts a goal from a step, or from several of these items at once. What such a goal is given of this
+one is here: its repos, tracker and settings (`fields_for`), and a budget. A goal with no budget hands on
+`DEFAULT_BUDGET_USD`, since a goal made in one click is not left without a limit. A step a goal was started from
+shows that goal, and still shows once the steps are written again without it (started_items.py).
 
 Settings and spend are the narratives' (the planning configuration's `narratives`): whether they are written,
 the model, the token limit, and `max_usd` a day, which the two share. Each writing is a `next_steps_written`
@@ -54,7 +53,8 @@ from psycopg.types.json import Jsonb
 from meta_harness import spend
 from meta_harness import db, goal_repos, outbound
 from meta_harness.events.client import stable_event_id
-from meta_harness.planner import narratives, overview, plan_api, specs, store, updates, whats_left
+from meta_harness.planner import narratives, overview, plan_api, specs, started_items, store, updates, whats_left
+from meta_harness.planner.started_items import Started
 from meta_harness import errors
 from meta_harness import prompts
 from meta_harness import said
@@ -144,10 +144,6 @@ def _prompt_key() -> str:
     return hashlib.sha256(prompts.render("next-steps", max_steps=str(MAX_STEPS), voice="").text.encode()).hexdigest()
 
 
-# What starts a goal: (its fields, who asked) to the goal created.
-Starter = Callable[[dict[str, Any], str], Awaitable[dict]]
-
-
 def step_id(statement: str) -> str:
     """A step's id: a short hash of its statement, so the same step keeps its id while it is suggested."""
     return hashlib.sha256(" ".join(statement.split()).encode()).hexdigest()[:12]
@@ -201,9 +197,11 @@ def continues(goal_id: str) -> dict[str, str] | None:
     return {"id": row[0], "title": store.goal_title(row[1], row[2])} if row else None
 
 
-def _record_origin(goal_id: str, from_goal: str, step: str) -> None:
-    with db.session(autocommit=True) as conn, conn.transaction():
-        conn.execute("UPDATE planner.goal SET from_goal = %s, from_step = %s WHERE id = %s", (from_goal, step, goal_id))
+def drawn(begun: Started) -> dict[str, Any]:
+    """A step a goal was started from, as the read serves a step, from its record: the steps written since no longer
+    have it."""
+    item = begun.item
+    return {"id": item.key, "title": item.title, "why": item.reason, **item.shown, "goal": begun.goal}
 
 
 def _facts(goal: dict, tasks: Any, events: Any, begun: list[dict[str, Any]]) -> dict[str, Any]:
@@ -253,7 +251,8 @@ def budget_for(goal: dict) -> Decimal:
 
 def fields_for(goal: dict, step: dict[str, Any]) -> dict[str, Any]:
     """The fields of the goal a step starts: the step's statement, and the first goal's repos, tracker and
-    settings. It is planned from its statement, so nothing runs before its plan is approved."""
+    settings. It is planned from its statement, so nothing runs before its plan is approved. A goal started from
+    other items too takes the same, with a title and statement of its own (start_items.fields)."""
     return {
         **{name: goal[name] for name in HANDED_ON if goal.get(name) is not None},
         "tracker_settings": dict(goal.get("tracker_settings") or {}),
@@ -327,15 +326,18 @@ class NextSteps:
             # The error is in the log; a person reads what happened and what to do.
             self._failed.keep(goal_id, digest, "they couldn't be written just now. Open this again in a minute")
 
-    def _shown(self, kept: dict[str, Any] | None, begun: list[dict[str, Any]], goal: dict) -> dict[str, Any]:
+    def _shown(
+        self, kept: dict[str, Any] | None, begun: list[dict[str, Any]], items: dict[str, Started], goal: dict
+    ) -> dict[str, Any]:
         """What a read answers with from storage: the stored steps as they were stored (one written before `repos`
-        and `done` has neither), each with the goal started from it, if one was, and what a goal started here is
-        given."""
-        by_step = {g["step"]: g for g in begun}
+        and `done` has neither), each with the goal started from it, if one was, then the started steps no longer
+        among them, and what a goal started here is given. items: the goal's started items."""
         steps = [
-            {**step, "goal": ({k: g[k] for k in ("id", "title", "status")} if (g := by_step.get(step["id"])) else None)}
+            {**step, "goal": items[step["id"]].goal if step["id"] in items else None}
             for step in (kept or {}).get("steps") or []
         ]
+        still = {step["id"] for step in steps}
+        steps += [drawn(one) for key, one in items.items() if one.item.kind == started_items.STEP and key not in still]
         return {
             "goal_id": goal["id"],
             "steps": steps,
@@ -359,10 +361,11 @@ class NextSteps:
         goal_id = goal["id"]
         seen = self._writing.seen(goal_id)
         begun = await asyncio.to_thread(started, goal_id)
+        items = await asyncio.to_thread(started_items.of, goal_id)
         kept = await asyncio.to_thread(stored, goal_id)
-        shown = await asyncio.to_thread(self._shown, kept, begun, goal)
+        shown = await asyncio.to_thread(self._shown, kept, begun, items, goal)
         # What Muxxy's records say is left, read beside the facts the steps are written from.
-        groups = whats_left.of_goal(goal, self.tracker, self.tasks, self.events)
+        groups = whats_left.of_goal(goal, self.tracker, self.tasks, self.events, items)
         if not write_new:
             return shown | await groups
         gathered, found = await asyncio.gather(groups, asyncio.to_thread(_facts, goal, self.tasks, self.events, begun))
@@ -406,13 +409,8 @@ class NextSteps:
         return shown | {"stale": bool(kept), "why": why}
 
 
-def register(
-    app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], next_steps: NextSteps, start: Starter
-) -> None:
-    """Adds the routes. load(goal_id) reads the goal or answers 404. start(fields, who) creates a goal as
-    POST /v1/goals does."""
-    # One start per step at a time: two clicks make one goal.
-    starting: dict[tuple[str, str], asyncio.Lock] = {}
+def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], next_steps: NextSteps) -> None:
+    """Adds the route. load(goal_id) reads the goal or answers 404."""
 
     @app.get("/v1/goals/{goal_id}/next-steps")
     async def read(goal_id: str, write: bool = Query(True), who: str = Depends(operator)) -> dict:
@@ -420,23 +418,3 @@ def register(
         and the issues it left. write=false reads what is stored and writes nothing."""
         goal = await asyncio.to_thread(load, goal_id)
         return await next_steps.for_goal(goal, write)
-
-    @app.post("/v1/goals/{goal_id}/next-steps/{step}/goal", status_code=201)
-    async def start_goal(goal_id: str, step: str, who: str = Depends(operator)) -> dict:
-        """Start a new goal from one of the goal's next steps: its statement, and this goal's repos, tracker
-        and settings. It is planned first. A step already started answers with its goal, and makes no other."""
-        goal = await asyncio.to_thread(load, goal_id)
-        async with starting.setdefault((goal_id, step), asyncio.Lock()):
-            begun = next((g for g in await asyncio.to_thread(started, goal_id) if g["step"] == step), None)
-            if begun:
-                return {"goal_id": begun["id"], "already": True}
-            kept = await asyncio.to_thread(stored, goal_id)
-            chosen = next((s for s in (kept or {}).get("steps") or [] if s["id"] == step), None)
-            if chosen is None:
-                raise errors.NotNow(
-                    "that next step is no longer suggested: the goal has changed since. Reload the page "
-                    "to see the steps suggested now"
-                )
-            made = await start(fields_for(goal, chosen), who)
-            await asyncio.to_thread(_record_origin, made["id"], goal_id, step)
-        return {"goal_id": made["id"], "already": False}

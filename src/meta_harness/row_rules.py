@@ -51,6 +51,7 @@ BY_GOAL = (
     "planner.plan_review",
     "planner.plan_suggestion",
     "planner.repo_rule",
+    "planner.started_item",
     "planner.yolo_step",
     "run_service.base_repair",
     "run_service.goal_grant",

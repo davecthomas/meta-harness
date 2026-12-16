@@ -133,3 +133,35 @@ def test_every_users_table_has_a_rule() -> None:
     assert len(tables) == (
         len(row_rules.BY_GOAL) + len(row_rules.BY_TASK) + len(row_rules.BY_OWNER) + len(row_rules.BY_STORE) + 2
     )
+
+
+@pytest.mark.db
+def test_a_step_as_another_work_reads_its_rows_and_is_part_of_the_callers_transaction(migrated) -> None:
+    """One user's save looks at every user's rows for one step (db.step_as), then reads as that user again."""
+    everyone = Work.for_deployment("a look at every user's goals")
+    ana, bo = (f"{name}-{uuid.uuid4().hex[:6]}@example.com" for name in ("ana", "bo"))
+    with db.connect(autocommit=True) as conn:
+        hers = _goal(conn, ana)
+
+    def seen(conn) -> int:
+        return conn.execute("SELECT count(*) FROM planner.goal WHERE id = %s", (hers,)).fetchone()[0]
+
+    with db.session(Work.from_request(bo, "user"), autocommit=True) as conn:
+        assert seen(conn) == 0
+        with pytest.raises(RuntimeError, match="the save failed"), conn.transaction():
+            with db.step_as(conn, everyone):
+                assert seen(conn) == 1 and _said(conn) == (db.APP_ROLE, "", "")
+                conn.execute("UPDATE planner.goal SET statement = 'changed' WHERE id = %s", (hers,))
+            assert seen(conn) == 0 and _said(conn) == (db.APP_ROLE, bo, "")
+            raise RuntimeError("the save failed")
+        # What the step changed went with the transaction, and a step that fails leaves the reader as it was.
+        with pytest.raises(RuntimeError), conn.transaction():
+            with pytest.raises(RuntimeError), db.step_as(conn, everyone):
+                raise RuntimeError("the step failed")
+            assert _said(conn) == (db.APP_ROLE, bo, "") and seen(conn) == 0
+            raise RuntimeError
+        with db.step_as(conn, everyone):
+            assert seen(conn) == 1
+        assert _said(conn) == (db.APP_ROLE, bo, "") and seen(conn) == 0
+    with db.connect(autocommit=True) as conn:
+        assert conn.execute("SELECT statement FROM planner.goal WHERE id = %s", (hers,)).fetchone()[0] != "changed"

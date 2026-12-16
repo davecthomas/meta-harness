@@ -185,7 +185,8 @@ def register(
                 "status": issue.status,
                 "updated_at": issue.updated_at,
                 "repo": _repo_of(issue.ref),
-                "held_by": holders.get(issue.ref),
+                # Another person's goal has no name here: the goal that picks the issue is told it was left out.
+                "held_by": holders.get(issue.ref) or None,
             }
             for issue in issues
             # Not the epics Muxxy made: none of them is work for a goal to pick.

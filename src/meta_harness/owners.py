@@ -199,12 +199,13 @@ def sees_goal(conn: Any, goal_id: str | None) -> bool:
     return conn.execute(f"SELECT 1 FROM ({_my_goals()}) mine WHERE id = %s", (user, goal_id)).fetchone() is not None
 
 
-def named_goal(goal_id: str, audience: str | None) -> str:
-    """How a goal is named to whoever is asking when it holds something they reach, such as an issue: by its
-    id, or for a sysadmin goal they may not see, as the system's."""
-    if audience == SYSADMIN and asking() is not None and not _admin.get():
-        return SYSTEM
-    return goal_id
+def named_goal(goal: dict[str, Any]) -> str:
+    """How a goal is named to whoever is asking when it holds something they reach, such as an issue: by its id, or
+    for a sysadmin goal they may not see, as the system's. "" for another person's goal, which is never named to
+    them. goal: its id, audience, owner and created_by."""
+    if allowed(goal):
+        return str(goal["id"])
+    return SYSTEM if for_sysadmin(goal) else ""
 
 
 def allowed(goal: dict[str, Any]) -> bool:

@@ -70,7 +70,8 @@ def standing(conn: psycopg.Connection, goal: dict[str, Any]) -> list[dict[str, A
     it waits to take, since it waits for that goal to let the issue go too. So the owner sees why a goal whose
     awaited goals ended has not started. Each comes with its title (its statement's start when it has none), its
     status and `holds`, the pending issues it holds. A goal the asker cannot read, or that is gone, has no title
-    and the status `unknown`."""
+    and the status `unknown`. Another person's goal has no id either (owners.named_goal), and is told by whose it
+    is."""
     pending = [ref for ref, _ in goal.get("start_after_refs") or []]
     held = store.holders(conn, pending)
     ids = list(goal.get("start_after") or [])
@@ -85,7 +86,8 @@ def standing(conn: psycopg.Connection, goal: dict[str, Any]) -> list[dict[str, A
             name = other.get("title") or (other.get("statement") or "")[:120]
             found.append({"id": goal_id, "title": name, "status": other["status"], "holds": holds})
         except store.NotFound:
-            found.append({"id": goal_id, "title": "", "status": "unknown", "holds": holds})
+            whose = "" if goal_id else store.ANOTHERS
+            found.append({"id": goal_id, "title": whose, "status": "unknown", "holds": holds})
     return found
 
 
