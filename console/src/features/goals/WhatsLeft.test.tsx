@@ -112,7 +112,7 @@ test("an ended goal shows its suggestions by itself, each one click from a new g
   expect(how.checked).toBe(true);
   expect(how.compareDocumentPosition(within(first).getByRole("button", { name: "Start a goal from this" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByTestId("whats-left-cost").textContent).toBe(
-    "Once you approve the plan, the goal pauses, and Muxxy builds nothing until you press Build this plan. The new goal's budget is $40.00, and planning may spend up to $5.00.",
+    "Once you approve the plan, the goal pauses, and Muxxy builds nothing until you press Build this plan. The new goal's budget is $40.00, and its planning run may spend up to $5.00.",
   );
 
   const button = within(first).getByRole("button", { name: "Start a goal from this" });
@@ -129,22 +129,26 @@ test("an ended goal shows its suggestions by itself, each one click from a new g
   expect(asked.slice(started + 1)).toContainEqual({ url: "/v1/needs", method: "GET" });
 });
 
-test("with no planning limit set, the cost says planning has none", async () => {
+test("when the planner could not read the planning limit, the cost names the budget alone", async () => {
   show(() => read({ steps: [STEP], written_at: "2026-11-23T10:00:00Z", planning_usd: null }), { ended: true });
 
-  expect((await screen.findByTestId("whats-left-cost")).textContent).toContain("The new goal's budget is $40.00, and planning has no spend limit.");
+  const says = (await screen.findByTestId("whats-left-cost")).textContent ?? "";
+  // Every planning run has a limit: null is one the planner could not read, so no figure is named for it.
+  expect(says).toMatch(/ The new goal's budget is \$40\.00\.$/);
+  expect(says).not.toMatch(/planning run/);
 });
 
 test("what each way to start does and costs, at Standard and at YOLO", () => {
   expect(startSays("first", "standard", "40.00", "5.00")).toBe(
-    "Once you approve the plan, the goal pauses, and Muxxy builds nothing until you press Build this plan. The new goal's budget is $40.00, and planning may spend up to $5.00.",
+    "Once you approve the plan, the goal pauses, and Muxxy builds nothing until you press Build this plan. The new goal's budget is $40.00, and its planning run may spend up to $5.00.",
   );
-  expect(startSays("build", "standard", "40.00", "5.00")).toBe("Muxxy starts the tasks once you approve the plan. The new goal's budget is $40.00, and planning may spend up to $5.00.");
+  expect(startSays("build", "standard", "40.00", "5.00")).toBe("Muxxy starts the tasks once you approve the plan. The new goal's budget is $40.00, and its planning run may spend up to $5.00.");
   // At YOLO Muxxy approves the plan itself; planned first, the goal still pauses until Build this plan.
   expect(startSays("first", "yolo", "40.00", "5.00")).toBe(
-    "At YOLO, Muxxy approves the plan itself. Then the goal pauses, and Muxxy builds nothing until you press Build this plan. The new goal's budget is $40.00, and planning may spend up to $5.00.",
+    "At YOLO, Muxxy approves the plan itself. Then the goal pauses, and Muxxy builds nothing until you press Build this plan. The new goal's budget is $40.00, and its planning run may spend up to $5.00.",
   );
-  expect(startSays("build", "yolo", "40.00", null)).toBe("At YOLO, Muxxy approves the plan itself and starts the tasks. The new goal's budget is $40.00, and planning has no spend limit.");
+  expect(startSays("build", "yolo", "40.00", "5.00")).toBe("At YOLO, Muxxy approves the plan itself and starts the tasks. The new goal's budget is $40.00, and its planning run may spend up to $5.00.");
+  expect(startSays("build", "yolo", "40.00", null)).toBe("At YOLO, Muxxy approves the plan itself and starts the tasks. The new goal's budget is $40.00.");
   // Only YOLO approves its own plan.
   for (const level of ["ask", "standard", "full"] as const) expect(startSays("first", level, "40.00", "5.00")).toMatch(/^Once you approve the plan/);
 });
@@ -154,7 +158,7 @@ test("Plan and build says what it does in place of Plan it first, and its start 
 
   await screen.findByTestId("suggestion");
   fireEvent.click(screen.getByRole("radio", { name: "Plan and build" }));
-  expect(screen.getByTestId("whats-left-cost").textContent).toBe("Muxxy starts the tasks once you approve the plan. The new goal's budget is $40.00, and planning may spend up to $5.00.");
+  expect(screen.getByTestId("whats-left-cost").textContent).toBe("Muxxy starts the tasks once you approve the plan. The new goal's budget is $40.00, and its planning run may spend up to $5.00.");
   fireEvent.click(screen.getByRole("button", { name: "Start a goal from this" }));
 
   expect(await screen.findByText("the new goal's page")).toBeTruthy();
@@ -485,12 +489,11 @@ test("items checked in different groups start one goal in one request, and the b
   const asked = show(() => read({ follow_ups: [FOLLOW], left: [LEFT], steps: [STEP], written_at: WRITTEN }), { ended: true });
 
   await screen.findByTestId("suggestion");
-  // With nothing checked, the button keeps its room out of sight, so nothing moves when an item is checked.
+  // With nothing checked, the button waits, as Clear selected does on Tasks.
   const room = screen.getByTestId("whats-left-start-checked");
-  expect(room.style.visibility).toBe("hidden");
+  expect(within(room).getByRole("button", { name: "Start a goal from these" }).hasAttribute("disabled")).toBe(true);
   fireEvent.click(screen.getByRole("checkbox", { name: "Select Cite D363 in the quartile ranking" }));
-  expect(room.style.visibility).toBe("visible");
-  expect(within(room).getByRole("button").textContent).toBe("Start a goal from the one checked");
+  expect(within(room).getByRole("button", { name: "Start a goal from the one checked" }).hasAttribute("disabled")).toBe(false);
   fireEvent.click(screen.getByRole("checkbox", { name: "Select Make the header logo readable" }));
   const button = within(room).getByRole("button", { name: "Start a goal from these 2" });
   // The start bar, with how to start, is above every item.

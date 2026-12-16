@@ -35,8 +35,7 @@ const HOW: { value: How; label: string }[] = [
 ];
 
 // What a goal started here does and costs, for the way chosen and this goal's level of autonomy, which the new
-// goal takes: who approves its plan, whether it then builds, its budget, and what planning may spend (planning:
-// null when no limit is set).
+// goal takes: who approves its plan, whether it then builds, its budget, and what its planning run may spend.
 export function startSays(how: How, autonomy: Autonomy, budget: string, planning: string | null): string {
   const itself = approvesItself(autonomy) ? `At ${AUTONOMY[autonomy].label}, Muxxy approves the plan itself` : "";
   const waits = "the goal pauses, and Muxxy builds nothing until you press Build this plan.";
@@ -48,7 +47,9 @@ export function startSays(how: How, autonomy: Autonomy, budget: string, planning
       : itself
         ? `${itself} and starts the tasks.`
         : "Muxxy starts the tasks once you approve the plan.";
-  const costs = `The new goal's budget is ${usd(budget)}, and planning ${planning ? `may spend up to ${usd(planning)}` : "has no spend limit"}.`;
+  // A planning run always has a spend limit (config/kinds.py check_planning): null is one the planner could not
+  // read, so no figure is named.
+  const costs = planning ? `The new goal's budget is ${usd(budget)}, and its planning run may spend up to ${usd(planning)}.` : `The new goal's budget is ${usd(budget)}.`;
   return `${does} ${costs}`;
 }
 
@@ -58,8 +59,9 @@ const WRAPS = {
   label: { whiteSpace: "normal", textAlign: "left", lineHeight: 1.35 },
 } as const;
 
-// The widest a start button's column gets: a refusal under the button wraps in it, and the button stays put.
-const SLOT = 260;
+// The column every start button stands in, the same width whether a refusal shows under it or not: the refusal
+// wraps in it, so the button, the choice and the words beside it stay put. On a phone it takes the whole width.
+const SLOT = { base: "100%", xs: 260 } as const;
 
 // What every start button and checkbox in the panel shares: the goal, how a goal starts, the one action they all
 // run through (one start at a time, and a refusal beside the control pressed), the items checked, and where a
@@ -167,7 +169,7 @@ function Item({ testId, itemKey, name, can, starts, children }: { testId: string
           {can && (
             // Busy until every page counting what needs the operator shows the new goal, then on to the goal. A
             // refusal shows under it, in its own column, so the button stays where it was pressed.
-            <Box maw={SLOT}>
+            <Box w={SLOT} style={{ flexShrink: 0 }}>
               <CommandButton
                 command={GOAL.start_from_whats_left}
                 given={{ goal: starts.goalId, items: [itemKey], plan_only: starts.planOnly }}
@@ -321,26 +323,27 @@ function Suggestion({ step, starts }: { step: NextStep; starts: Starts }) {
 }
 
 // How a goal started here begins, chosen once for the panel above every start button, with what that does and
-// costs; and the button that starts one goal from every item checked, whose room is kept when none is, so nothing
-// moves as items are checked.
+// costs; and the button that starts one goal from every item checked, which waits until one is, as Clear selected
+// does on Tasks.
 function StartBar({ read, autonomy, how, onHow, starts, chosen }: { read: NextStepsRead; autonomy: Autonomy; how: How; onHow: (how: How) => void; starts: Starts; chosen: string[] }) {
   const count = chosen.length;
   return (
     <Paper withBorder p="sm" radius="md" data-testid="whats-left-start">
       <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
-        <Stack gap={6} style={{ flex: "1 1 360px", minWidth: 0 }}>
+        <Stack gap={6} style={{ flex: "1 1 320px", minWidth: 0 }}>
           <Group gap="sm" wrap="wrap">
             <Text size="sm" fw={650}>Start a goal</Text>
             <SegmentedControl size="xs" aria-label="How to start a goal" data={HOW} value={how} disabled={starts.action.busy} onChange={(value) => onHow(value as How)} />
           </Group>
           <Text size="sm" data-testid="whats-left-cost">{startSays(how, autonomy, read.budget_usd, read.planning_usd)}</Text>
         </Stack>
-        <Box maw={SLOT} style={{ visibility: count ? "visible" : "hidden" }} data-testid="whats-left-start-checked">
+        <Box w={SLOT} style={{ flexShrink: 0 }} data-testid="whats-left-start-checked">
           <CommandButton
             command={GOAL.start_from_whats_left}
             given={{ goal: starts.goalId, items: chosen, plan_only: starts.planOnly }}
             label={count === 1 ? "Start a goal from the one checked" : count ? `Start a goal from these ${count}` : "Start a goal from these"}
             action={starts.action}
+            disabled={!count}
             size="sm"
             styles={WRAPS}
             doing="Starting…"

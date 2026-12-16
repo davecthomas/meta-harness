@@ -564,7 +564,8 @@ export interface NextStepsRead {
   started: { id: string; title: string; status: string }[];
   // The goal this one was started from, when it came from that goal's What's left.
   continues: { id: string; title: string } | null;
-  // The budget a goal started here is given, and what planning it may spend (null when no limit is set).
+  // The budget a goal started here is given, and what one planning run may spend (null when the planner could not
+  // read the limit: every planning run has one).
   budget_usd: string;
   planning_usd: string | null;
   enabled: boolean;
