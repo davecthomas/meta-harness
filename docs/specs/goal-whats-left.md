@@ -35,12 +35,16 @@ from an item.
     shows the issue's key and title, its status in the tracker, and the pull request and the findings it came
     from. A closed follow-up shows as done. A follow-up another goal holds names that goal, with a link, in place
     of a start button.
-  - **Issues the goal left:** each issue open, held, set aside, failed or refused at the end, with the reason
-    Muxxy recorded.
+  - **Issues the goal left:** on an ended goal only, each issue open, held, set aside, failed or refused at the
+    end, with the reason Muxxy recorded. A running goal still holds these issues, and `store.add_refs` refuses an
+    issue an open goal holds, so a start button on one would fail until the goal ends.
+    The issues the goal created that are still open keep their **Close as not planned** button. That list moves
+    here from `LeftOpenIssues`, which goes, so the ended goal's page lists those issues once.
   - **Suggestions:** the planner's, written as today from the plan's gaps, the spec and the goal's records. The
     planner gets the two groups above and suggests no work they already cover.
-- **The first two groups come from records.** They show as soon as the page loads, with no model call, on a
-  running goal too. Only Suggestions waits for the model, under its own heading. Its waiting line says that the
+- **The first two groups come from records.** They show as soon as the page loads, with no model call.
+  Follow-ups show on a running goal too, since no goal holds them. Only Suggestions waits for the model, under
+  its own heading. Its waiting line says that the
   planner is writing suggestions and promises no time.
 - **Each item says more than one sentence:**
   - what it covers: the issues by key, or a suggestion's work in a few lines, shown without a click;
@@ -55,9 +59,10 @@ from an item.
 - **Several items can start one goal.** Each item has a checkbox, and "Start a goal from these" makes one goal
   from every item checked. The two DevFlow follow-ups above could have shipped in one pull request this way.
 - **"Plan it first" is the default way to start.** Muxxy creates the new goal with Plan only on (`plan_only`). The
-  planner drafts the plan and creates any new issues, then the goal pauses until the person reads the plan and
-  presses **Build this plan**. The other choice, "Plan and build", starts the way a step starts today. Next to the
-  button, the page says what each choice does and costs.
+  planner drafts the plan. Approving the plan creates its new issues: the person approves it, or Muxxy does at
+  the autonomy levels that approve their own plans. The goal then pauses, and Muxxy builds nothing until the
+  person presses **Build this plan**. The other choice, "Plan and build", starts the way a step starts today.
+  Next to the button, the page says what each choice does and costs.
 - **What's already started shows its goal.** An item someone started a goal from shows that goal, as a step does
   now, and starting the same item twice makes one goal. A suggestion is known by its step id; a follow-up or a left
   issue by its issue key.
@@ -77,10 +82,14 @@ No test calls a model or a tracker.
 - A goal whose merged pull request left follow-ups lists each follow-up's key, title, status and pull request.
 - A closed follow-up shows as done. A follow-up another goal holds names that goal and has no start button.
 - The follow-ups and the left issues are in the read while the planner is still writing the suggestions.
+- A running goal's read has its follow-ups and no left issues.
+- On an ended goal, Close as not planned works from the left issues, and `LeftOpenIssues` is gone.
 - The facts the planner writes the suggestions from include the follow-ups and the left issues.
 - Starting from a follow-up creates a goal with that issue in its `refs`, Plan only on, and the first goal's
   repos, tracker and settings. Its plan creates no issue for that work.
 - Starting from two items makes one goal that holds both.
 - Starting the same item twice makes one goal.
+- A goal started with "Plan it first" pauses once its plan is approved and its new issues exist. It starts
+  no task until Build this plan.
 - "Plan and build" creates a goal with Plan only off.
 - The waiting line names no time.
