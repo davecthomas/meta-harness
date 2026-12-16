@@ -267,7 +267,7 @@ test("an open Split window keeps its edited drafts when a refresh says Muxxy is 
   // Muxxy's split went first: Create is refused, says so, and the drafts stay.
   fireEvent.click(within(still).getByRole("button", { name: "Create 1 issue" }));
   const failed = await within(still).findByTestId("split-failed");
-  expect(failed.textContent).toContain(`${LARGE.ref} was split already ${NOTHING_CHANGED}`);
+  expect(failed.textContent).toContain(`${LARGE.ref} was split already. ${NOTHING_CHANGED}`);
   expect(failed.textContent).toContain(NOT_SAVED);
   expect((within(still).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("My own title");
 
@@ -344,7 +344,7 @@ test("a refused split says nothing changed and keeps the drafts", async () => {
     Promise.resolve(new Response(JSON.stringify({ detail: "the goal is met: reopen it to split its issues" }), { status: 409, headers: { "Content-Type": "application/json" } })),
   );
   const failed = await within(dialog).findByTestId("split-failed");
-  expect(failed.textContent).toContain(`the goal is met: reopen it to split its issues ${NOTHING_CHANGED}`);
+  expect(failed.textContent).toContain(`the goal is met: reopen it to split its issues. ${NOTHING_CHANGED}`);
   expect(failed.textContent).toContain(NOT_SAVED);
   expect((within(dialog).getByLabelText("Issue 1") as HTMLInputElement).value).toBe("Edit titles");
   expect(changed).toEqual([]);
@@ -365,7 +365,7 @@ test("Run anyway refused says nothing changed beside the button", async () => {
   );
   renderIn(<HeldActions goalId="g-1" label={LABEL} issue={LARGE} onChanged={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: "Run anyway" }));
-  expect((await screen.findByTestId("action-failed")).textContent).toBe(`the goal is met ${NOTHING_CHANGED}`);
+  expect((await screen.findByTestId("action-failed")).textContent).toBe(`the goal is met. ${NOTHING_CHANGED}`);
 });
 
 test("an issue with no suggested split starts from one draft of itself", () => {

@@ -1,7 +1,7 @@
 import { type FocusEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ActionIcon, Badge, Box, Checkbox, Code, Group, Loader, NumberInput, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea } from "@mantine/core";
 import { IconPencil } from "@tabler/icons-react";
-import { useAction, type Run } from "../action";
+import { failureText, useAction, type Run } from "../action";
 import { Details } from "./Said";
 
 // What a commit answers: nothing when the value is taken, or the reasons it is refused. A thrown error refuses too.
@@ -109,7 +109,7 @@ export function InlineField(props: InlineFieldProps) {
   const [refused, setRefused] = useState<string[]>([]);
   // A commit that failed: the service's reason, and what to do next when no answer came back.
   const failed = action.failed;
-  const errors = failed ? [...refused, failed.answered ? failed.said : `${failed.said} ${failed.next}`] : refused;
+  const errors = failed ? [...refused, failed.answered ? failed.said : failureText(failed)] : refused;
   // What an error that was no API answer said of itself, shown under Details.
   const more = failed?.more ?? "";
   const setErrors = (next: string[]) => {

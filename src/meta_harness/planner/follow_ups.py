@@ -3,9 +3,9 @@
 A review marks each finding blocking or not (docs/technical-design.md, Review loop). A finding that does not
 block is a follow-up: it is posted on the pull request and does not hold the merge. A comment on a merged pull
 request is where work goes to be forgotten, so once the pull request has merged the sweep files its follow-ups in
-the goal's tracker. A met or canceled goal is never swept again, so for a week after it ended its hourly look
-(sweep.follow_up_goal) files those not filed yet. The issue has no goal label: the goal that made the pull request
-still finishes, and a person takes the issue into a later goal.
+the goal's tracker. A met or canceled goal is never swept again, so its follow-up look files those not filed yet
+(sweep.follow_up_goal): every hour for a week after it ended, then once a day until each is filed. The issue has
+no goal label: the goal that made the pull request still finishes, and a person takes the issue into a later goal.
 
 - Every round's follow-ups are kept (`left`), not only the last round's: a fix run fixes the blocking findings
   and leaves the follow-ups, and a later round does not always raise them again. One an operator dismissed, one a
@@ -419,8 +419,8 @@ async def _file_pull(
 async def file(goal: dict, tracker: Any, events: Any, errors: list[str]) -> list[str]:
     """Files the follow-ups of each merged pull request of the goal: one issue for each theme they touch, and a
     comment on the open issue of each finding filed before. Returns the refs of the issues filed. A tracker or
-    event service that does not answer is reported, and the goal's next sweep looks again, or for a goal met or
-    canceled in the last week its next hourly look."""
+    event service that does not answer is reported, and the goal's next sweep looks again, or for a met or canceled
+    goal its next look that files follow-ups (sweep.follow_up_goal)."""
     filed: list[str] = []
     if not hasattr(events, "read"):
         return filed

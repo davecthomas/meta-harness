@@ -75,7 +75,7 @@ test("the terms have their own tab, and a failed save says what to do", async ()
   fireEvent.change(text, { target: { value: "x" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-  expect((await screen.findByTestId("action-failed")).textContent).toContain("the page is empty: write its text Nothing changed.");
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("the page is empty: write its text. Nothing changed.");
   expect((screen.getByLabelText("Text of the terms of service") as HTMLTextAreaElement).value).toBe("x");
 });
 

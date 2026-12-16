@@ -1,14 +1,15 @@
-"""A met goal is never swept again, so for a week after it ended its hourly look files the follow-ups its last
-sweep could not (sweep.follow_up_goal, planner/follow_ups.py). A paused goal's sweep files them once it resumes. No
-model, tracker or code host is called."""
+"""A met goal is never swept again, so its follow-up look files the follow-ups its last sweep could not, every hour for
+a week after it ended and then once a day until each is filed (sweep.follow_up_goal, planner/follow_ups.py). A paused
+goal's sweep files them once it resumes. No model, tracker or code host is called."""
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, outbound
-from meta_harness.planner import follow_ups, sweep, themes
+from meta_harness.planner import follow_ups, service, sweep, themes
 from meta_harness.planner.service import create_app
 from meta_harness.trackers.base import TrackerError
 
@@ -136,20 +137,74 @@ async def test_a_met_goal_files_the_follow_ups_the_tracker_refused_at_its_last_s
     assert again.follow_ups == [] and len(tracker.created) == 1, "a second look files nothing again"
 
 
-async def test_a_goal_that_ended_more_than_a_week_ago_files_no_follow_ups_on_its_hourly_look(api, parts):
-    """Its follow-ups would come weeks late. Without the bound, the first hourly look would file them for every goal
-    that ended before Muxxy filed follow-ups at all."""
+def _ended(api, goal: dict, when: datetime) -> dict:
+    """The goal as it reads once it ended at WHEN."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET closed_at = %s WHERE id = %s", (when, goal["id"]))
+    ended = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert ended["status"] == "met"
+    return ended
+
+
+async def test_a_goal_that_ended_weeks_ago_files_its_follow_ups_once_the_tracker_takes_them(api, parts, monkeypatch):
+    """However long the tracker failed to take them. Its days' looks try, and its other hourly looks pay for no writing."""
     events, tracker, tasks = parts
     met, ref, _ = _met_refused(api, parts)
-    with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.goal SET closed_at = now() - interval '8 days' WHERE id = %s", (met["id"],))
-    ended = api.get(f"/v1/goals/{met['id']}", headers=OPERATOR).json()
+    now = datetime.now(UTC)
+    monkeypatch.setattr(sweep, "FOLLOW_UPS_FROM", now - timedelta(days=60))
+    ended = _ended(api, met, now - timedelta(days=30))
 
-    looked = await sweep.follow_up_goal(ended, tracker, tasks, events)
+    tracker.refuses = True
+    refused = await sweep.follow_up_goal(ended, tracker, tasks, events, late=True)
+    assert any("its follow-ups could not be filed" in e for e in refused.errors) and _follow_ups_ref(ref) is None
+    tracker.refuses = False
 
-    assert ended["status"] == "met" and looked.follow_ups == [] and tracker.created == []
+    hourly = await sweep.follow_up_goal(ended, tracker, tasks, events)
+    assert hourly.follow_ups == [] and tracker.created == []
+
+    daily = await sweep.follow_up_goal(ended, tracker, tasks, events, late=True)
+    assert daily.follow_ups == tracker.created and len(tracker.created) == 1 and not daily.errors
+    assert _follow_ups_ref(ref) == tracker.created[0]
+
+
+def test_one_look_a_day_files_the_follow_ups_of_goals_that_ended_longer_ago(parts, monkeypatch):
+    """Each turn here has an hourly look due, and only the first has the day's."""
+    events, tracker, tasks = parts
+    turns, looks = {}, []
+
+    async def looked(goal, tracker, tasks, events, host=None, late=False):
+        looks.append((goal["id"], late))
+        return sweep.SweepResult(goal["id"])
+
+    monkeypatch.setattr(service.passes, "every", lambda name, seconds, turn: turns.update({name: turn}))
+    monkeypatch.setattr(tasks, "unnamed", lambda: [], raising=False)
+    monkeypatch.setattr(tasks, "unnamed", lambda: [], raising=False)
+    monkeypatch.setattr(service, "follow_up_goal", looked)
+    monkeypatch.setattr(service, "followed_up_goals", lambda: [{"id": "g-ended", "status": "met"}])
+    app = create_app(
+        events, tracker, tasks, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=1, titler=_no_title
+    )
+    with TestClient(app) as client:
+        with db.connect(autocommit=True) as conn:
+            conn.execute("DELETE FROM planner.pass_due WHERE name = 'late follow-ups'")
+        for _ in range(2):
+            with db.connect(autocommit=True) as conn:
+                conn.execute("DELETE FROM planner.pass_due WHERE name = 'follow-up'")
+            client.portal.call(turns["sweep"])
+
+    assert looks == [("g-ended", True), ("g-ended", False)]
+
+
+async def test_a_goal_that_ended_before_muxxy_filed_an_ended_goals_follow_ups_files_none(api, parts):
+    """Those of every older goal would come weeks late, all at once."""
+    events, tracker, tasks = parts
+    met, ref, _ = _met_refused(api, parts)
+    ended = _ended(api, met, sweep.FOLLOW_UPS_FROM - timedelta(hours=1))
+
+    looked = await sweep.follow_up_goal(ended, tracker, tasks, events, late=True)
+
+    assert looked.follow_ups == [] and tracker.created == []
     assert _follow_ups_ref(ref) is None and "follow_ups_filed" not in events.types()
-    assert sweep.FOLLOW_UPS_AFTER_END.days == 7
 
 
 async def test_a_paused_goals_look_leaves_its_follow_ups_to_its_sweep_once_it_resumes(api, parts):

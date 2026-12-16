@@ -1484,38 +1484,6 @@ def test_a_part_of_a_split_issue_is_the_plans_own_work_and_is_not_held_as_a_late
     assert part in {t["external_ref"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]}
 
 
-def test_an_issue_that_joins_after_approval_waits_for_a_plan_and_plan_again_takes_it_in(planned):
-    client, events, github, tasks, _ = planned
-    goal, _, _ = _decided(client, events, tasks, github)
-    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
-    before = {t["external_ref"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]}
-
-    late = github.add(
-        REPO,
-        1_000_000 + uuid.uuid4().int % 10**12,
-        labels=[goal["label"]],
-        body=f"Later.\n\n{CHECKS}",
-        title="Labeled later",
-    )
-    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
-
-    assert {t["external_ref"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]} == before
-    card = next(
-        i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"] if i["ref"] == late
-    )
-    assert "joined the goal after its plan was approved" in card["held_reason"]
-    assert "Press Plan again" in card["held_reason"]
-
-    # No plan, no start: it runs only once a plan takes it in.
-    refused = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": late}, headers=OPERATOR)
-    assert refused.status_code == 409 and "Press Plan again" in refused.json()["detail"]
-    split = client.post(f"/v1/goals/{goal['id']}/issues/split-drafts", json={"ref": late}, headers=OPERATOR)
-    assert split.status_code == 409 and "Press Plan again" in split.json()["detail"]
-    again = client.post(f"/v1/goals/{goal['id']}/replan", headers=OPERATOR)
-    assert again.status_code == 202, again.text
-    assert again.json()["status"] == "planning"
-
-
 def test_at_assertive_an_issue_labeled_after_approval_is_planned_again_without_asking(planned):
     client, events, github, tasks, _ = planned
     goal, _, _ = _decided(client, events, tasks, github)

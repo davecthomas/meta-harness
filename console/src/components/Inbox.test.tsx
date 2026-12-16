@@ -147,7 +147,7 @@ test("an item whose read mark failed stays listed, says why under it, and is not
   fireEvent.click(await screen.findByRole("link", { name: "could not write the update" }));
   // The write failed: the item stays, with why under it, and no second notification is shown.
   const failed = await screen.findByTestId("action-failed");
-  expect(failed.textContent).toContain("the planner is restarting Nothing changed.");
+  expect(failed.textContent).toContain("the planner is restarting. Nothing changed.");
   expect(screen.getByTestId("inbox-informs-health_issue_filed:7").contains(failed)).toBe(true);
   expect(screen.getByRole("link", { name: "could not write the update" })).toBeTruthy();
   await act(() => changed({ kinds: ["needs"] }));
@@ -183,7 +183,7 @@ test("Mark all read is busy until the list drops the items, and a refusal shows 
   await waitFor(() => expect(marks).toHaveLength(1));
   marks[0].give({ detail: "only a sysadmin may mark these read" }, 403);
   const failed = await screen.findByTestId("action-failed");
-  expect(failed.textContent).toContain("only a sysadmin may mark these read Nothing changed.");
+  expect(failed.textContent).toContain("only a sysadmin may mark these read. Nothing changed.");
   expect(button.parentElement?.contains(failed)).toBe(true);
   expect(screen.getByRole("link", { name: "the sweep stopped" })).toBeTruthy();
 

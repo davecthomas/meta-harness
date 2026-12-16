@@ -85,13 +85,13 @@ tasks' pull requests watched for their end, so costs by label and by outcome
 stay true after the goal ends. It also records each issue the goal holds as
 open that has closed (refresh_states), which the planner does too when the
 goal's page is read, so the goal's record of its issues does not stop at its
-last sweep. A goal met or canceled in the last FOLLOW_UPS_AFTER_END (7 days)
-also files the follow-ups of its merged pull requests that are not filed yet
-(follow_ups.py): the tracker may have refused them at its last sweep, and a
-canceled task's pull request may merge after the goal ended. It takes in
-nothing and changes no task. The
-canceled tasks of no goal, which no goal's sweep lists, have their pull
-requests watched as often (follow_up_goalless).
+last sweep. A met or canceled goal also files the follow-ups of its merged
+pull requests until each is filed (follow_ups.py): the tracker may not have
+taken them at its last sweep, and a canceled task's pull request may merge
+after the goal ended. It tries at each look for FOLLOW_UPS_EACH_LOOK (7 days)
+after the goal ended, then once a day (LATE_FOLLOW_UPS_SECONDS). It takes in
+nothing and changes no task. The canceled tasks of no goal, which no goal's
+sweep lists, have their pull requests watched as often (follow_up_goalless).
 """
 
 import asyncio
@@ -258,30 +258,38 @@ async def sweep_goal(
     return result
 
 
-# How long after a goal ends its hourly look still files the follow-ups of its merged pull requests. A week covers
-# a refusal at its last sweep, which the look tries again each hour, and a canceled task's pull request merged by
-# hand soon after the goal ended. A goal that ended earlier files none: its follow-ups would come weeks late, cost
-# writing passes and leave stale issues in the tracker. Without the bound, the first look would file them for every
-# goal that ended before Muxxy filed follow-ups at all.
-FOLLOW_UPS_AFTER_END = timedelta(days=7)
+# An ended goal files its follow-ups until each is filed, however long its tracker fails to take them. Each try pays for the
+# writing pass again, so a goal tries at every hourly look for a week after it ended, and then once a day.
+FOLLOW_UPS_EACH_LOOK = timedelta(days=7)
+LATE_FOLLOW_UPS_SECONDS = 86400.0
+# A goal that ended before this day files none. Muxxy began filing an ended goal's follow-ups on Dec 16, 2026, for the
+# goals of the week before: those of every older goal would come weeks late, all at once, as stale issues.
+FOLLOW_UPS_FROM = datetime(2026, 12, 9, tzinfo=UTC)
 
 
-def _ended_lately(goal: dict) -> bool:
-    """Whether the goal ended, met or canceled, within FOLLOW_UPS_AFTER_END. One with no end time did not."""
+def _files_follow_ups(goal: dict, late: bool) -> bool:
+    """Whether this look files the goal's follow-ups: it ended, met or canceled, on or after FOLLOW_UPS_FROM, and
+    within FOLLOW_UPS_EACH_LOOK or this is the day's look for the others (late). One with no end time does not."""
     closed_at = goal.get("closed_at")
     if goal["status"] not in goal_moves.ENDED or not closed_at:
         return False
-    return datetime.now(UTC) - datetime.fromisoformat(str(closed_at)) <= FOLLOW_UPS_AFTER_END
+    ended = datetime.fromisoformat(str(closed_at))
+    return ended >= FOLLOW_UPS_FROM and (late or datetime.now(UTC) - ended <= FOLLOW_UPS_EACH_LOOK)
 
 
 async def follow_up_goal(
-    goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, host: code_hosts.CodeHost | None = None
+    goal: dict,
+    tracker: Tracker,
+    tasks: TaskClient,
+    events: Events,
+    host: code_hosts.CodeHost | None = None,
+    late: bool = False,
 ) -> SweepResult:
     """For a goal no sweep covers any more: refresh the title and labels of each issue it holds that has a
     task, record each open one that has closed, and record the end of each pull request its canceled tasks
-    left open. A tracker that is told how tasks go is told what changed. A goal that ended in the last
-    FOLLOW_UPS_AFTER_END files the follow-ups of its merged pull requests that are not filed yet. Nothing is
-    taken in, and no task or goal changes status."""
+    left open. A tracker that is told how tasks go is told what changed. An ended goal files the follow-ups of
+    its merged pull requests that are not filed yet (_files_follow_ups). late: this is the day's look that files
+    those of the goals that ended longer ago too. Nothing is taken in, and no task or goal changes status."""
     work.current().acting(goal.get("acts_as")).begin()
     # Every connected tracker: a finding raised again goes on the open follow-up that holds it, in any tracker.
     connected = tracker
@@ -309,9 +317,9 @@ async def follow_up_goal(
     result.errors.extend(await refresh_states(goal, tracker, events, result))
     await _watch_canceled_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
     await epics.close(goal, tracker, result.errors)
-    if _ended_lately(goal):
-        # An ended goal is never swept again. So for a week this look files the follow-ups its last sweep could not,
-        # and those of a pull request merged after the goal ended. A paused goal's sweep files them once it resumes.
+    if _files_follow_ups(goal, late):
+        # An ended goal is never swept again. So this look files the follow-ups its last sweep could not, and those
+        # of a pull request merged after the goal ended. A paused goal's sweep files them once it resumes.
         from meta_harness.planner import follow_ups  # not at module level: it reads goal_tracker from here
 
         result.follow_ups = await follow_ups.file(goal, connected, events, result.errors)
