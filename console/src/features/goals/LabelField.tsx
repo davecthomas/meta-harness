@@ -46,7 +46,7 @@ export function LabelOption({ row }: { row: LabelSuggestion }) {
   );
 }
 
-export function LabelField({ value, onChange, repos, required = true, fieldProps, source }: { value: string; onChange: (label: string) => void; repos: string[]; required?: boolean; fieldProps?: Partial<AutocompleteProps>; source?: IssueSource | null }) {
+export function LabelField({ value, onChange, repos, required = true, fieldProps, source, description = "An open issue with this label, in any of the goal's repos, becomes one of its tasks." }: { description?: string; value: string; onChange: (label: string) => void; repos: string[]; required?: boolean; fieldProps?: Partial<AutocompleteProps>; source?: IssueSource | null }) {
   const { options, byName, error, loaded, loading } = useLabelSuggestions(repos, source);
 
   const typed = value.trim();
@@ -58,7 +58,7 @@ export function LabelField({ value, onChange, repos, required = true, fieldProps
     <Stack gap={4}>
       <Autocomplete
         label="Label"
-        description="An open issue with this label, in any of the goal's repos, becomes one of its tasks."
+        description={description}
         required={required}
         placeholder="muxxy:bootstrap"
         value={value}

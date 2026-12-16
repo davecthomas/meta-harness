@@ -1,31 +1,47 @@
-// Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
-
-import { Stack, Text } from "@mantine/core";
-import { IssueLink } from "../../../components/ui";
+import { Anchor, Table, Text } from "@mantine/core";
+import { Link } from "react-router-dom";
+import { goalTitle, api } from "../../../api";
+import { DataTable, IssueLink } from "../../../components/ui";
+import { useData } from "../../../data";
+import { holderName, isSystemHolder } from "../holder";
 import type { LabeledIssue } from "./useGoalForm";
 
 const SHOWN = 8;
 
-// What the goal's label brings in: its open issues in the goal's repos, by title. Issues another goal holds
-// are listed apart, since this goal will not get them.
+// What the goal's label brings in: its open issues in the goal's repos, key first. Issues another goal holds
+// follow, dimmed, with that goal named, since this goal will not get them.
 export function LabelIssues({ label, issues }: { label: string; issues: LabeledIssue[] | null }) {
+  const goals = useData(api.openGoals());
   if (!label.trim() || issues === null) return null;
   const free = issues.filter((i) => !i.held_by);
-  const held = issues.length - free.length;
+  const held = issues.filter((i) => i.held_by);
   // The label field already says no open issue has it; this says only what then happens.
   if (!issues.length) return <Text size="sm" c="dimmed">Issues given this label later join the goal.</Text>;
+  const names = new Map((goals.data?.items ?? []).map((g) => [g.id, goalTitle(g)]));
+  const holder = (id: string) => {
+    if (isSystemHolder(id)) return holderName(id);
+    const name = names.get(id);
+    return name ? <Anchor component={Link} to={`/goals/${id}`} size="sm">{name}</Anchor> : <Anchor component={Link} to={`/goals/${id}`} size="sm" ff="monospace">{id}</Anchor>;
+  };
   return (
-    <Stack gap={4} data-testid="label-issues">
-      <Text size="sm" fw={600}>
-        {free.length} open {free.length === 1 ? "issue" : "issues"} with this label{held ? `, and ${held} more that another goal already has` : ""}
-      </Text>
-      {free.slice(0, SHOWN).map((i) => (
-        <Text key={i.ref} size="sm">
-          {i.title} <IssueLink issueRef={i.ref} mono />
-        </Text>
-      ))}
+    <div data-testid="label-issues">
+      <DataTable head={["Issue", "Title", held.length ? "Already in" : ""]} minWidth={400}>
+        {free.slice(0, SHOWN).map((i) => (
+          <Table.Tr key={i.ref}>
+            <Table.Td><IssueLink issueRef={i.ref} mono /></Table.Td>
+            <Table.Td><Text size="sm">{i.title}</Text></Table.Td>
+            <Table.Td />
+          </Table.Tr>
+        ))}
+        {held.map((i) => (
+          <Table.Tr key={i.ref} opacity={0.55} data-testid="label-issue-held">
+            <Table.Td><IssueLink issueRef={i.ref} mono /></Table.Td>
+            <Table.Td><Text size="sm">{i.title}</Text></Table.Td>
+            <Table.Td>{holder(i.held_by ?? "")}</Table.Td>
+          </Table.Tr>
+        ))}
+      </DataTable>
       {free.length > SHOWN && <Text size="xs" c="dimmed">and {free.length - SHOWN} more</Text>}
-      <Text size="sm" c="dimmed">The goal works on every open issue with this label, including issues labeled later. Use Pick issues to add others.</Text>
-    </Stack>
+    </div>
   );
 }

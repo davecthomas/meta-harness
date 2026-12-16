@@ -80,9 +80,8 @@ export function MadeOfStep(props: {
             <LockedValue lead="Label.">{label}</LockedValue>
           ) : (
             <>
-              <LabelField value={label} onChange={form.setLabel} repos={chosen} source={props.readable ? props.issueSource : null} />
+              <LabelField value={label} onChange={form.setLabel} repos={chosen} source={props.readable ? props.issueSource : null} description="Muxxy plans and fixes each open issue with this label, now and later." />
               <LabelIssues label={label} issues={labeled} />
-              <Text size="sm" c="dimmed">Muxxy takes in each open issue with this label, and each one labeled later. It plans and fixes each issue. The goal ends when you stop watching.</Text>
             </>
           )}
         </Stack>
