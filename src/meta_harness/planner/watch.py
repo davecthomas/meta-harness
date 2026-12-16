@@ -5,7 +5,8 @@ that watches the same label, and turning the watch off and on.
 
     POST /v1/goals/{goal_id}/watch    {"on": false} stops watching; {"on": true} watches again
 
-A goal's `watch` is null when it watches nothing, else {"repos": [...], "since": "<time>", "stopped_at": null}.
+A goal's `watch` is null when it watches nothing, else {"repos": [...], "since": "<time>", "stopped_at": null}, and `read_at` once a look of the label
+has read it (label_watch._read).
 `repos` limits the watch, and empty means every repo. A watching goal starts active with an empty plan that
 the person who started it approved, so no planning run spends on a goal with no issue yet. Its sweep reads no
 label, and it is never met while it watches. Once it stops watching it is met when its work ends.
@@ -241,7 +242,7 @@ def served(goal: dict[str, Any], read: Callable[..., dict[str, Any]]) -> dict[st
     except Exception as err:  # noqa: BLE001 - a goal's page does not fail for want of what it took in last
         log.warning("goal %s: could not read what it took in last: %s", goal["id"], err, extra={"problem": "outside"})
         last = None
-    return {**goal["watch"], "last": last}
+    return {**goal["watch"], "read_at": goal["watch"].get("read_at"), "last": last}
 
 
 def register(

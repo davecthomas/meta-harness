@@ -4,13 +4,16 @@ import type { ReactNode } from "react";
 import { Badge } from "@mantine/core";
 import type { Goal } from "../../api";
 import { Said } from "../../components/Said";
-import { planningOf, watching } from "./watch";
+import { labelRead, planningOf, watching } from "./watch";
 
 // What to tell the operator about a goal that has no tasks, so its Work tab and its row in the left pane say the
 // same thing. status: the goal's status as the operator sees it (goalStatus), which tells not started from the rest.
 export function noTasksSaid(goal: Goal, status: string): ReactNode {
   if (status === "not_started") return "No tasks yet. They appear when the goal starts.";
-  if (watching(goal) && goal.status === "active" && !planningOf(goal)) return `Watching ${goal.label ?? "its label"}. No open issues.`;
+  if (watching(goal) && goal.status === "active" && !planningOf(goal)) {
+    const label = goal.label ?? "its label";
+    return labelRead(goal) ? `Watching ${label}. No open issues.` : `Watching ${label}. Reading its issues.`;
+  }
   // What comes once the plan is approved, as the planner says it (said.awaited).
   if (planningOf(goal)) return goal.awaited ? <Said served={goal.awaited.tasks} /> : "Muxxy is planning this goal.";
   if (goal.ended) return "The goal ended before it had any tasks.";
