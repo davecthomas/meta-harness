@@ -1,4 +1,5 @@
-"""What a goal leaves for later, gathered from Muxxy's own records with no model call (docs/specs/goal-whats-left.md).
+"""What a goal leaves for later, gathered from Muxxy's own records with no model call
+(docs/technical-design.md, "What's left").
 
 A goal's next-steps read (next_steps.py) answers with two groups beside the planner's suggestions:
 

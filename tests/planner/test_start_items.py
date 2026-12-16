@@ -1,5 +1,5 @@
 """Starting a goal from items of another goal's What's left: follow-ups, left issues and suggestions, in any mix
-(planner/start_items.py, docs/specs/goal-whats-left.md)."""
+(planner/start_items.py; docs/technical-design.md, "What's left")."""
 
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
