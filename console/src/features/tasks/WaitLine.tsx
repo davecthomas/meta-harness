@@ -9,6 +9,10 @@ import { HolderLine } from "./HolderLine";
 // row of the task table. Waiting so two tasks never change the same files at once is a reason to wait, and
 // says which tasks it waits for. Nothing for a task that does not wait. Any other reason is cut at three lines, so
 // a long one keeps a card or a row short; the button to the reason as written stays after the cut words.
+export function drawsWaitLine(task: Pick<Task, "status" | "held">): boolean {
+  return task.status === "blocked" || (task.status === "queued" && !!task.held);
+}
+
 export function WaitLine({ task }: { task: Pick<Task, "status" | "held" | "goal_id" | "depends_on" | "waits_on"> }) {
   if (task.status === "blocked") {
     return (

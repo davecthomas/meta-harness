@@ -12,7 +12,7 @@ import { DataTable, IssueLink, NameCell, PrLink, StatusBadge, TitleLink, when } 
 import { formatRunning } from "../goals/RunningTimer";
 import { statusOf } from "./shownStatus";
 import { waitReason } from "./WaitingToStart";
-import { WaitLine } from "./WaitLine";
+import { WaitLine, drawsWaitLine } from "./WaitLine";
 
 // One row of a list of tasks: a task, or an issue that has no task yet.
 export type TaskRow = {
@@ -106,7 +106,7 @@ export function TaskList(props: {
           {r.refusedReason && <Text size="sm" c="dimmed" mt={4} component="div"><Said raw={r.refusedReason} /></Text>}
         </>
       ),
-      waits: t ? (t.status === "queued" && t.held) || t.status === "blocked" ? <WaitLine task={t} /> : <Text size="sm">{waitReason(t)}</Text> : null,
+      waits: t ? drawsWaitLine(t) ? <WaitLine task={t} /> : <Text size="sm">{waitReason(t)}</Text> : null,
       repo: t ? <Text ff="monospace" size="xs">{t.repo}</Text> : null,
       issueState: <Text size="sm">{r.issueState}</Text>,
       pr: t?.pr_url ? <PrLink url={t.pr_url} /> : null,
