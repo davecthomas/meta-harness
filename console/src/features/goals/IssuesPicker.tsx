@@ -278,6 +278,7 @@ export function IssuesPicker(props: {
       <Stack gap="sm">
         <ErrorAlert error={error && `The repos could not be read: ${openText(error)}.`} next={READS_AGAIN} />
         <MultiSelect
+          data-autofocus
           label="Find issues by key, link or text"
           data={[...choices.values()]}
           // What matches is worked out above, best first.
