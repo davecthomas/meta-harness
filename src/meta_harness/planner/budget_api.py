@@ -1,5 +1,6 @@
 """A goal's budget at work: the sweep's look at what the goal has spent, and the one-step resume.
 
+    GET  /v1/goals/budget-ceiling       the most one goal may spend, for a form that has no goal yet
     POST /v1/goals/{id}/resume-budget   raise a goal's budget so it can go on, by a worked-out amount or add_usd
 
 Each sweep of a goal with a budget adds up what its tasks' runs spent (`attempt_finished`), saves it on the goal
@@ -162,6 +163,17 @@ def register(
 ) -> None:
     """Adds the resume route. change_with(goal_id, who, event_extra, **fields) changes a goal and records
     goal_changed, as the service's other routes do."""
+
+    @app.get("/v1/goals/budget-ceiling")
+    async def budget_ceiling(who: str = Depends(operator)) -> dict:
+        """The most one goal may spend (the task policy's max_goal_usd), so New goal and Change goal can hold a
+        budget to it before Save. The same amount a saved goal's `budget_ceiling` says."""
+        ceiling = await asyncio.to_thread(config_store.goal_spend_ceiling)
+        return {"ceiling_usd": str(Decimal(ceiling).quantize(budget.CENT))}
+
+    # The goal's own read, GET /v1/goals/{goal_id}, is added earlier and would take "budget-ceiling" for a goal's
+    # id: this route goes in front of it.
+    app.router.routes.insert(0, app.router.routes.pop())
 
     @app.post("/v1/goals/{goal_id}/resume-budget")
     async def resume_budget(goal_id: str, body: ResumeIn | None = None, who: str = Depends(operator)) -> dict:

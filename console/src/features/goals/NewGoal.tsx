@@ -47,6 +47,7 @@ import { fresh, useData, useDataEach, useFirst } from "../../data";
 import { useLatestAction } from "./useLatestAction";
 import { useSent } from "./useSent";
 import { useAction, type Run } from "../../action";
+import { CeilingRefused } from "./budget";
 import { Failed } from "../../components/Failed";
 import { usdShort } from "../../money";
 
@@ -774,6 +775,7 @@ export function NewGoal() {
                   {saver.failed ? <Failed failure={saver.failed} /> : <Text size="sm">{shownError}</Text>}
                   {/* A goal works on GitHub as its creator: the ask comes with the button that connects. */}
                   {notSaved.includes("connect your GitHub account") && <ConnectButton />}
+                  <CeilingRefused said={notSaved} />
                   {notSaved.includes("add a model key first") && <Button component={Link} to="/settings" size="xs" mt={6}>Open Settings</Button>}
                   {!saver.failed && <Text size="sm" mt={4}>Nothing was created. Fix the problem above, then save again.</Text>}
                 </Alert>

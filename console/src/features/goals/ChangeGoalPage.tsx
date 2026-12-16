@@ -11,6 +11,7 @@ import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { useData } from "../../data";
 import { speaking } from "../speech/SpeakButton";
 import { NotSent, useAction, type Run } from "../../action";
+import { CeilingRefused } from "./budget";
 import { Failed } from "../../components/Failed";
 import { usdShort } from "../../money";
 import { sayEach } from "./sayEach";
@@ -334,6 +335,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
         {saver.failed && (
           <Alert color="red" title="The goal was not changed" data-testid="goal-not-changed" maw={960}>
             <Failed failure={saver.failed} />
+            <CeilingRefused said={saver.failed.said} />
           </Alert>
         )}
       </Stack>
