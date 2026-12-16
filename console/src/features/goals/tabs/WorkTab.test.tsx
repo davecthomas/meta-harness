@@ -72,7 +72,7 @@ test("a running issue's row has no Remove button", async () => {
 test("an active watching goal with no issue says what it watches and that none is open", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
   const props = {
-    goal: { id: "g-1", status: "active", ended: false, tracker: "github", label: "mh:fix", planning: false, watch: { repos: [], since: "2026-11-01T10:00:00Z", stopped_at: null, last: null }, issues: [] },
+    goal: { id: "g-1", status: "active", ended: false, tracker: "github", label: "mh:fix", planning: false, watch: { repos: [], since: "2026-11-01T10:00:00Z", stopped_at: null, read_at: "2026-11-01T10:00:10Z", last: null }, issues: [] },
     tasks: {}, open: true, status: "active", progress: [], spend: {}, taskSteps: {}, waiting: null, states: null,
     refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
   } as unknown as GoalTabProps;

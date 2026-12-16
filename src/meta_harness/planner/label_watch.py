@@ -22,7 +22,7 @@ now. A goal is looked at by one look at a time. A look:
    `store.add_refs` with an `issue_added` event, and the goal is swept at once. The sweep works in the repo
    the link holds (sweep._take_in_added).
 
-A read that still fails after the transport's retries goes into the goal's errors under the watch's own name
+A look that reads the label records when, as `read_at` in the goal's `watch`. A read that still fails after the transport's retries goes into the goal's errors under the watch's own name
 (SOURCE, service.swept), beside the sweep's, so neither clears or keeps the other's. Nobody is asked, and the next
 turn reads again. The next read that succeeds replaces them, and a goal the watch no longer reads loses them at
 the next turn.
@@ -31,6 +31,7 @@ the next turn.
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -151,10 +152,22 @@ async def _watch_goal(hooks: Hooks, goal: dict) -> Looked:
             changed = True
             # Its repos may have grown.
             goal = await asyncio.to_thread(_reload, goal)
+    await asyncio.to_thread(_read, goal["id"])
     result = await hooks.sweep_one(goal) if changed else None
     # The read succeeded, so this replaces what an earlier look could not do, even with nothing to take in.
     hooks.swept(goal["id"], [*problems, *(result.errors if result is not None else [])], source=SOURCE)
     return Looked(result, problems)
+
+
+def _read(goal_id: str) -> None:
+    """Record that a look read the label, as `read_at` in the goal's watch, so its page stops saying it is reading.
+    One UPDATE merges the key into the stored JSON, so a Stop watching saved at the same time is kept."""
+    with db.session(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.goal SET watch = watch || jsonb_build_object('read_at', %s::text) "
+            "WHERE id = %s AND watch IS NOT NULL",
+            (datetime.now(UTC).isoformat(), goal_id),
+        )
 
 
 def _reload(goal: dict) -> dict:

@@ -22,3 +22,15 @@ export function planningOf(goal: Pick<Goal, "planning">): boolean {
 export function budgetUnit(goal: Pick<Goal, "budget_period">): string {
   return perMonth(goal) ? " per month" : "";
 }
+
+// One label watch turn, in milliseconds: a watch older than this has been read, whatever it recorded.
+const WATCH_TURN_MS = 300_000;
+
+// Whether a look has read the goal's label. A goal from before `read_at` has none: it counts as read when it took
+// issues in, or its watch began more than one turn ago.
+export function labelRead(goal: Pick<Goal, "watch">): boolean {
+  const watch = goal.watch;
+  if (!watch) return false;
+  if (watch.read_at || watch.last) return true;
+  return Date.now() - new Date(watch.since).getTime() > WATCH_TURN_MS;
+}

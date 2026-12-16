@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-cef73ca97377:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -13,7 +13,7 @@ afterEach(() => vi.unstubAllGlobals());
 const watched = (watch: Partial<NonNullable<Goal["watch"]>> = {}, fields: Partial<Goal> = {}) =>
   ({
     id: "g-1", status: "active", label: "mh:fix", repos: [],
-    watch: { repos: [], since: "2026-11-01T10:00:00Z", stopped_at: null, last: null, ...watch },
+    watch: { repos: [], since: "2026-11-01T10:00:00Z", stopped_at: null, read_at: "2026-11-01T10:00:10Z", last: null, ...watch },
     ...fields,
   }) as Goal;
 
@@ -40,6 +40,17 @@ test("the line says what is watched, in every repo you can push to, and what it 
   expect(line).toContain("Watching mh:fix.");
   expect(line).toContain("Every repo you can push to");
   expect(line).toContain("Took in 2 issues");
+});
+
+test("a watch no look has read yet says it is reading the label, and an old goal with no read_at does not", () => {
+  const now = new Date().toISOString();
+  show(watched({ read_at: null, since: now }));
+  const line = screen.getByTestId("watch-line").textContent ?? "";
+  expect(line).toContain("It is reading the label's issues.");
+  expect(line).not.toContain("no issues yet");
+  cleanup();
+  show(watched({ read_at: undefined }));
+  expect(screen.getByTestId("watch-line").textContent).toContain("It has taken in no issues yet.");
 });
 
 test("the line names the repos a watch is limited to", () => {
