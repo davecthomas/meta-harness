@@ -1,9 +1,14 @@
-import { blockedWait } from "./waitWords";
+import { blockedWait, waitedOn } from "./waitWords";
 import { HoldLine } from "./HoldLine";
 import { Group, Text } from "@mantine/core";
 import { IconHourglass, IconLock } from "@tabler/icons-react";
 import type { Task } from "../../api";
-import { HolderLine } from "./HolderLine";
+import { joined, HolderLine } from "./HolderLine";
+import { Anchor } from "@mantine/core";
+import { Link } from "react-router-dom";
+import { api, refLabel } from "../../api";
+import { TaskName } from "../../components/TaskName";
+import { useData } from "../../data";
 
 // Why a queued or blocked task waits, in one line, wherever a task is listed: a card on a goal's board, a
 // row of the task table. Waiting so two tasks never change the same files at once is a reason to wait, and
@@ -13,12 +18,39 @@ export function drawsWaitLine(task: Pick<Task, "status" | "held">): boolean {
   return task.status === "blocked" || (task.status === "queued" && !!task.held);
 }
 
+// A blocked task's wait, naming each issue. An issue with a task in Muxxy is that task's name, linked to its page,
+// as the file wait names its tasks. One with no task yet is its issue name, linked to the goal that shows it.
+function BlockedLine({ task }: { task: Pick<Task, "goal_id" | "depends_on" | "waits_on"> }) {
+  const found = useData(task.goal_id ? api.goalIssuesChecked(task.goal_id) : null).data;
+  const refs = waitedOn(task);
+  if (!refs.length) return <Text size="xs" c="dimmed">{blockedWait(task)}</Text>;
+  const taskOf = (ref: string) => found?.issues.find((i) => i.ref === ref)?.task_id;
+  return (
+    <Text size="xs" c="dimmed" component="div" onClick={(e) => e.stopPropagation()}>
+      Waiting for{" "}
+      {joined(
+        refs.map((ref) => {
+          const id = taskOf(ref);
+          if (id) return <TaskName key={ref} id={id} size="xs" />;
+          const label = refLabel(ref);
+          return task.goal_id ? (
+            <Anchor key={ref} component={Link} to={`/goals/${task.goal_id}`} size="xs">{label}</Anchor>
+          ) : (
+            <span key={ref}>{label}</span>
+          );
+        }),
+      )}{" "}
+      to finish
+    </Text>
+  );
+}
+
 export function WaitLine({ task }: { task: Pick<Task, "status" | "held" | "goal_id" | "depends_on" | "waits_on"> }) {
   if (task.status === "blocked") {
     return (
       <Group gap={4} wrap="nowrap" data-testid="wait-line">
         <IconLock size={12} color="var(--mantine-color-yellow-6)" style={{ flex: "none" }} />
-        <Text size="xs" c="dimmed">{blockedWait(task)}</Text>
+        <BlockedLine task={task} />
       </Group>
     );
   }
