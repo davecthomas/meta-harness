@@ -30,22 +30,36 @@ from an item.
 
 - **Next steps becomes "What's left".** It sits where Next steps is now. Every place in the console that names
   Next steps uses the new name: Help, the goal's commands, the Overview's work report and the Performance page.
+  So do the AI models description (`config/ai_models.py`) and the spend limit's message (`narratives.py`).
 - **Its items come in three groups, in this order:**
   - **Follow-ups from reviews:** each issue Muxxy filed for the goal, from its `follow_ups_filed` events. Each
     shows the issue's key and title, its status in the tracker, and the pull request and the findings it came
     from. A closed follow-up shows as done. A follow-up another goal holds names that goal, with a link, in place
-    of a start button.
+    of a start button. When Muxxy adds a finding raised again to an open follow-up as a comment, it records
+    an event for that too, so the goal lists that issue. Today it records none.
   - **Issues the goal left:** on an ended goal only, each issue open, held, set aside, failed or refused at the
     end, with the reason Muxxy recorded. A running goal still holds these issues, and `store.add_refs` refuses an
     issue an open goal holds, so a start button on one would fail until the goal ends.
+    A left issue whose pull request is still open has no start button, since the new goal would get the old
+    goal's task. The `left-open` list leaves these out the same way.
     The issues the goal created that are still open keep their **Close as not planned** button. That list moves
     here from `LeftOpenIssues`, which goes, so the ended goal's page lists those issues once.
   - **Suggestions:** the planner's, written as today from the plan's gaps, the spec and the goal's records. The
-    planner gets the two groups above and suggests no work they already cover.
-- **The first two groups come from records.** They show as soon as the page loads, with no model call.
-  Follow-ups show on a running goal too, since no goal holds them. Only Suggestions waits for the model, under
-  its own heading. Its waiting line says that the
-  planner is writing suggestions and promises no time.
+    planner gets the two groups above and suggests no work they already cover. The follow-ups' keys are part of
+    what makes the planner write the suggestions again, and `follow_ups_filed` counts as a change to the goal
+    (`events/types.py`), so the page reads again when one arrives. This matters because a sweep marks a goal
+    met before it files the last pull request's follow-ups, so suggestions can be written in between.
+- **A met goal's follow-ups are always filed.** A met goal's hourly look (`sweep.follow_up_goal`) also files
+  the follow-ups not filed yet. Today, if the tracker refuses the last follow-ups, a met goal is never swept
+  again, so they are never filed.
+- **The first two groups need no model call.** A follow-up's key, pull request and number of findings come
+  from its event. Its title, status and acceptance checks come from a tracker read. When the tracker doesn't
+  answer, the item shows what the event holds and says the tracker couldn't be read. Follow-ups show on a running
+  goal too, since no goal holds them. Only Suggestions waits for the model, under its own heading. Its waiting
+  line says that the planner is writing suggestions and promises no time.
+- **A problem with suggestions never hides the other groups.** Today the whole read fails when Muxxy has stored
+  no suggestions and can't write them: they're off, over their daily limit, or failed (`NextStepsError`). Instead,
+  the first two groups show, and Suggestions says why it has none and what to do.
 - **Each item says more than one sentence:**
   - what it covers: the issues by key, or a suggestion's work in a few lines, shown without a click;
   - which repos it touches;
@@ -57,15 +71,21 @@ from an item.
   issues (`refs`), with the first goal's repos, tracker and settings. Its statement names the issues and the goal
   they came from. Its planner plans those issues and doesn't write them up again.
 - **Several items can start one goal.** Each item has a checkbox, and "Start a goal from these" makes one goal
-  from every item checked. The two DevFlow follow-ups above could have shipped in one pull request this way.
+  from every item checked. A goal's page lists only its own items, so the items come from one goal.
 - **"Plan it first" is the default way to start.** Muxxy creates the new goal with Plan only on (`plan_only`). The
   planner drafts the plan. Approving the plan creates its new issues: the person approves it, or Muxxy does at
   the autonomy levels that approve their own plans. The goal then pauses, and Muxxy builds nothing until the
   person presses **Build this plan**. The other choice, "Plan and build", starts the way a step starts today.
   Next to the button, the page says what each choice does and costs.
-- **What's already started shows its goal.** An item someone started a goal from shows that goal, as a step does
-  now, and starting the same item twice makes one goal. A suggestion is known by its step id; a follow-up or a left
-  issue by its issue key.
+- **What's already started shows its goal.** Muxxy stores each item someone started a goal from: its key (a
+  suggestion's step id, or the issue key), its title and reason, and the goal it started. The list draws started
+  items from that record, because they would otherwise disappear:
+  - a new goal that takes a left issue deletes the ended goal's record of it (`store.add_refs`);
+  - starting a suggestion changes the key Muxxy keeps the suggestions under (`next_steps.py`), so the next read
+    writes the list again without it;
+  - `from_step` holds one value, so it can't record several items.
+
+  Starting the same item twice makes one goal.
 - **The new goal says where it came from**, as "This goal continues ..." does now.
 - **Add follow-on goal stays**, for a goal the person writes from scratch.
 - **One read and one start.** `GET /v1/goals/{id}/next-steps` also answers with the follow-ups and the left
@@ -86,9 +106,19 @@ No test calls a model or a tracker.
 - On an ended goal, Close as not planned works from the left issues, and `LeftOpenIssues` is gone.
 - The facts the planner writes the suggestions from include the follow-ups and the left issues.
 - Starting from a follow-up creates a goal with that issue in its `refs`, Plan only on, and the first goal's
-  repos, tracker and settings. Its plan creates no issue for that work.
+  repos, tracker and settings. The test checks what the planning run receives: the issue, as one the goal
+  already holds.
 - Starting from two items makes one goal that holds both.
 - Starting the same item twice makes one goal.
+- A started left issue, a started suggestion and a goal started from two items each still show with their goal
+  after the next read.
+- A follow-up filed after the planner wrote the suggestions makes it write them again.
+- A met goal whose last follow-ups the tracker refused files them on its next hourly look.
+- With the tracker down, each follow-up shows its key, pull request and number of findings, and says why the rest
+  is missing.
+- With suggestions off, over their limit or failed, the read still has the follow-ups and the left issues.
+- A left issue whose pull request is open has no start button.
+- A finding added to an open follow-up as a comment lists that follow-up on the goal.
 - A goal started with "Plan it first" pauses once its plan is approved and its new issues exist. It starts
   no task until Build this plan.
 - "Plan and build" creates a goal with Plan only off.
