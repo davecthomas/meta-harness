@@ -82,6 +82,7 @@ FAILED_ONLY = {
     "run_cleanup_failed",
     "nothing_changed",
     "sandbox_blocked",
+    "sandbox_broke",
     "workflow_change_insecure",
     "workflow_change_not_approved",
     "merge_checks_pending",

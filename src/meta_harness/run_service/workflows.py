@@ -1172,13 +1172,22 @@ class RunTask:
             limit, spent = first.limit, first.spent
         if published is not None and not published.pr_url:
             nothing = f"run {attempt} finished, but pi changed nothing in {prepared.repo}"
-            # The agent said the sandbox, its profile or a missing permission stopped it. Another model, a
-            # stronger one or a split meets the same wall, so the task records the cause and asks a person.
-            # Behind a patch: it skips the already-done check's activities.
+            # The agent said the sandbox stopped it, and which wall it met (failures.CAUSES): the sandbox, its profile
+            # or a missing permission refuses what the work needs, which another model, a stronger one or a split
+            # meets the same way, so a person is asked; or a tool or the sandbox broke, which a new run in a new
+            # sandbox would likely not meet, so Muxxy retries it. A harness image from before the tool said which
+            # leaves the kind out, and the record is read once by a model (failures.UNSETTLED). Behind a patch: it
+            # skips the already-done check's activities. Which cause and words it records changes no activity.
             if harness.end_reason == "blocked" and workflow.patched("sandbox-blocked"):
                 wall = harness.blocked or {}
                 what, needs = str(wall.get("what") or ""), str(wall.get("needs") or "")
-                self._because("sandbox_blocked", run=attempt, what=what, needs=needs)
+                block = str(wall.get("kind") or "")
+                if block == failures.BROKEN:
+                    self._because("sandbox_broke", run=attempt, what=what, needs=needs)
+                    said = f"run {attempt} stopped because its sandbox stopped working: {what}; it needs {needs}"
+                    raise _failed(said[:500], attempts)
+                kept = block if block == failures.REFUSED else ""
+                self._because("sandbox_blocked", run=attempt, what=what, needs=needs, block=kept)
                 raise _failed(f"run {attempt} ended blocked: {what}; it needs {needs}"[:500], attempts)
             # A run changes nothing when it could not do the work, and also when the base branch has the work
             # already: another task, or a person, merged it first. Failing the second sends the task round its

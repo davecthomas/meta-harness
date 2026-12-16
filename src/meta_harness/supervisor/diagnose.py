@@ -3,9 +3,12 @@
 failures.kind knows the failures it names. Any other reason used to read as the task's own, so it waited for
 a person even when the system was to blame. For a reason that names neither kind, the supervisor asks a model
 once which it is, with a one-line why, and records the answer in the ledger (remedy `diagnose`, its kind as
-the row's `finding`), keyed by the reason, so the same failure is not read again. The answer only feeds the
-rules' `failure` fact: the model classifies, and never picks an action. A call that fails leaves the failure
-the task's own, as before. Each call is a `failure_diagnosed` event, whose cost counts as planning.
+the row's `finding`), keyed by the reason, so the same failure is not read again. So it does for a record whose
+cause alone cannot say whose failure it is (failures.UNSETTLED), such as a run the agent's blocked tool ended
+before the tool said whether the sandbox refused the work or broke. The answer settles the record in
+failures.read (failures.MODEL_READ), which every reader of the task reads: the model classifies, and never picks
+an action. A call that fails leaves the failure unread, and it is read again next pass. Each call is a
+`failure_diagnosed` event, whose cost counts as planning.
 """
 
 import json
@@ -28,9 +31,10 @@ SCHEMA = {
         "kind": {
             "type": "string",
             "enum": [TRANSIENT, PERMANENT],
-            "description": "transient: the system failed (an outage, a timeout, a service that did not answer), "
-            "and the same task would likely pass if run again. permanent: the task itself could not be done as "
-            "asked (it changed nothing, its checks fail, it ran out of turns or money, a setting is wrong).",
+            "description": "transient: the system failed (an outage, a timeout, a service that did not answer, a "
+            'sandbox whose commands returned nothing or only "..."), and the same task would likely pass if run '
+            "again. permanent: the task itself could not be done as asked (it changed nothing, its checks fail, it "
+            "ran out of turns or money, a setting is wrong, the sandbox refuses a host or a tool the work needs).",
         },
         "why": {"type": "string", "description": "Why, in one short plain sentence."},
     },

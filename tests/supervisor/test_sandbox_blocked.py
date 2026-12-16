@@ -1,6 +1,7 @@
 # Created by the meta-harness in run t-9244f03ac458:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""A run the agent ended with its blocked tool is asked of a person once: no stronger model, no split."""
+"""A run the agent ended with its blocked tool because the sandbox refused what the work needs is asked of a person
+once: no stronger model, no split. One whose sandbox broke is retried as any failure outside the task is."""
 
 import pytest
 
@@ -15,7 +16,7 @@ BLOCKED = {
     "status": "failed",
     "status_reason": f"run 1 ended blocked: {WHAT}; it needs {NEEDS}",
     "reason_kind": "sandbox_blocked",
-    "reason_facts": {"run": 1, "what": WHAT, "needs": NEEDS},
+    "reason_facts": {"run": 1, "what": WHAT, "needs": NEEDS, "block": failures.REFUSED},
 }
 NOTHING = {
     "status": "failed",
@@ -88,3 +89,33 @@ def test_a_run_that_changed_nothing_without_blocked_is_still_permanent_and_not_a
     assert (read.kind, read.cause, read.permission) == (failures.PERMANENT, "nothing_changed", None)
     decision = decide(_facts(NOTHING, level))
     assert decision.situation != "needs_sandbox_change"
+
+
+BROKE = {
+    "status": "failed",
+    "status_reason": 'run 1 stopped because its sandbox stopped working: every call returns only "..."; it needs a '
+    "sandbox whose tools answer",
+    "reason_kind": "sandbox_broke",
+    "reason_facts": {"run": 1, "what": 'every call returns only "..."', "needs": "a sandbox whose tools answer"},
+}
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_a_sandbox_that_broke_is_retried_without_asking_at_standard_and_above_and_offered_first_at_chill(level):
+    read = failures.of(BROKE)
+    assert (read.cause, read.kind, read.lift, read.permission) == ("sandbox_broke", failures.TRANSIENT, "retry", None)
+    decision = decide(_facts(BROKE, level))
+    if level == "ask":
+        assert (decision.owner, decision.kind, decision.moves[0]) == ("operator", "asked_first", "retry")
+    else:
+        assert (decision.owner, decision.action, decision.situation) == ("supervisor", "retry", "retry_due")
+
+
+def test_a_sandbox_that_broke_is_worded_as_its_own_stop_with_the_agents_words():
+    from meta_harness.supervisor import explain
+
+    card = explain.diagnose(BROKE)
+    assert card["kind"] == "sandbox_broke"
+    assert "its sandbox stopped working" in card["cause"] and 'returns only "..."' in card["cause"]
+    assert card["fix"] == explain.RETRY
+    assert said.stop(card) == (card["cause"], card["fix"])

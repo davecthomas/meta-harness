@@ -109,7 +109,8 @@ def test_a_failed_tasks_page_loads_when_the_retry_check_cannot_read_what_it_need
     caplog: pytest.LogCaptureFixture,
     unread: str,
 ) -> None:
-    """A read that fails answers 200 with nothing coming, so Retry shows. System health hears of it."""
+    """A read that fails answers 200 with nothing coming, so Retry shows. System health hears of it. The ledger is
+    where the model's reading of a failure no rule reads is kept: unread, the failure reads as the task's own."""
     from meta_harness.config import store as config_store
     from meta_harness.planner import store as goal_store
     from meta_harness.supervisor import ledger
@@ -128,7 +129,48 @@ def test_a_failed_tasks_page_loads_when_the_retry_check_cannot_read_what_it_need
     assert answer.status_code == 200, answer.text
     assert answer.json()["retry"] == NOTHING_COMING
     said = _warned(caplog).getMessage()
-    assert said == f"task {task_id}: whether the Task Manager retries it could not be read"
+    if unread == "ledger":
+        assert said == f"task {task_id}: Muxxy could not look up how a model read its failure"
+    else:
+        assert said == f"task {task_id}: whether the Task Manager retries it could not be read"
+
+
+def test_a_failure_a_model_read_as_the_systems_is_served_with_that_reading_and_its_retry_is_coming(api):  # noqa: F811
+    """t-84f739f8995d's kind of record: a run the blocked tool ended, from a harness image that named no wall. Once
+    the model that reads failures read it as the system's, every read of the task serves that reading: its card, its
+    moves and the retry the Task Manager claims all follow it."""
+    from meta_harness import said
+    from meta_harness.supervisor import explain, failures, ledger
+
+    reason = 'run 1 ended blocked: every bash call returns only "..."; it needs a sandbox whose tools answer'
+    task_id = _running_in(api, _goal())
+    body = {"status": "failed", "reason": reason, "reason_kind": "sandbox_blocked", "reason_facts": {"run": 1}}
+    assert api.post(f"/v1/tasks/{task_id}/status", json=body, headers=_as(SERVICE_KEY)).status_code == 200
+    _failed_since(task_id, timedelta(minutes=6))
+    unread = _read(api, task_id).json()
+    assert failures.MODEL_READ not in unread and unread["retry"] == NOTHING_COMING
+    ledger.write(
+        {
+            "task_id": task_id,
+            "goal_id": unread["goal_id"],
+            "situation": "failure_unclear",
+            "remedy": ledger.DIAGNOSE,
+            "try": 1,
+            "of": 1,
+            "because": said.capped(reason),
+            "outcome": "done",
+            "did": "read its failure as a problem outside it",
+            "next": "it is retried like any other failure from outside it",
+            "error": None,
+            "finding": failures.TRANSIENT,
+        }
+    )
+
+    read = _read(api, task_id).json()
+
+    assert read[failures.MODEL_READ] == failures.TRANSIENT
+    assert read["retry"]["coming"] is True
+    assert failures.of(read).cause == "sandbox_broke" and explain.diagnose(read)["kind"] == "sandbox_broke"
 
 
 def test_a_budget_hold_keeps_its_buttons_when_its_goal_cannot_be_read(

@@ -271,7 +271,8 @@ class HarnessResult:
     error: str | None = None
     # A review run's verdict, from submit_review: {"verdict", "summary", "findings"}. None for any other run.
     review: dict[str, Any] | None = None
-    # What the agent's blocked tool reported when the run ended `blocked`: {"what", "needs"}. None for any other run.
+    # What the agent's blocked tool reported when the run ended `blocked`: {"kind", "what", "needs"}, its kind refused or
+    # broken (failures.REFUSED, BROKEN), and absent from a harness image older than it. None for any other run.
     blocked: dict[str, Any] | None = None
     # What the agent's needs_work tool reported when the run ended `needs_work`: {"what"}, the change the work needs
     # that is not on the base branch yet. None for any other run.
