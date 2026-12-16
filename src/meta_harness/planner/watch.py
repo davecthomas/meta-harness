@@ -79,10 +79,7 @@ class WatchSet(BaseModel):
     on: bool
 
 
-def watching(goal: dict[str, Any]) -> bool:
-    """Whether the goal watches its label now: it has a watch, and the watch has not stopped."""
-    watch = goal.get("watch")
-    return bool(watch) and not watch.get("stopped_at")
+watching = goal_moves.watching
 
 
 def new(repos: list[str]) -> dict[str, Any]:
