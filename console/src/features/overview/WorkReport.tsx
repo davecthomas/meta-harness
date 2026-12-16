@@ -79,7 +79,7 @@ function Items({ title, items, actions, shown, onDone, waits }: { title: string;
   );
 }
 
-const OPENS = { plan: "Open the plan", goal: "Open the goal", next_steps: "See its next steps" };
+const OPENS = { plan: "Open the plan", goal: "Open the goal", next_steps: "See what's left" };
 
 // The steps an answer suggests, each with the goal it is about and the button that takes it. A step that only
 // looks opens the goal's page; the others are the goal's own buttons.

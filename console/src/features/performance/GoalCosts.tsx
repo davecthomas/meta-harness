@@ -29,7 +29,7 @@ const STAGE_HELP: Record<string, string> = {
   review: "Review runs on each pull request",
   fix: "Fix runs after a review or a failed check",
   writing: "Rewriting text before Muxxy posts it",
-  narratives: "The goal's narratives and next steps",
+  narratives: "The goal's narratives and the suggestions in What's left",
 };
 
 type Goal = Found["goals"][number];

@@ -183,11 +183,11 @@ def _before(since: datetime) -> Decimal:
     return Decimal(row[0]) if row else Decimal(0)
 
 
-# What narratives and next steps may cost in a day (UTC): `narratives.max_usd`.
+# What narratives and the suggestions in What's left (next_steps.py) may cost in a day (UTC): `narratives.max_usd`.
 spend.limit(
     spend.Limit(
         name="narratives",
-        says="narratives and next steps",
+        says="narratives and the suggestions in What's left",
         window_says="today (UTC)",
         raise_it="Raise it in Configuration, Planning, or read this again tomorrow.",
         purposes=(SPEND,),

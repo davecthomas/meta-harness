@@ -387,11 +387,12 @@ class NextSteps:
             return shown
         config = narratives.settings()
         if not config["enabled"]:
-            why = "next steps are turned off. Turn on narratives in Configuration, Planning"
+            why = "suggestions are turned off. Turn on narratives in Configuration, Planning"
         elif await asyncio.to_thread(narratives.over_limit):
             why = (
-                f"narratives and next steps have used today's ${Decimal(str(config['max_usd'])):.2f} limit. "
-                "Raise it in Configuration, Planning, or look again tomorrow"
+                "narratives and the suggestions in What's left have used today's "
+                f"${Decimal(str(config['max_usd'])):.2f} limit. Raise it in Configuration, Planning, or look again "
+                "tomorrow"
             )
         elif failed := self._failed.why(goal_id, digest):
             why = failed

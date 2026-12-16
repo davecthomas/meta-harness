@@ -8,7 +8,7 @@ import { SupervisorHealth } from "../features/overview/SupervisorHealth";
 import { Overview, TodaySpend } from "../features/overview/Overview";
 import { Activity } from "../features/repos/Activity";
 import { SimilarShown } from "../features/performance/SimilarShown";
-import { LeftOpenIssues } from "../features/goals/LeftOpenIssues";
+import { WhatsLeft } from "../features/goals/WhatsLeft";
 import { SetAsideIssues } from "../features/goals/SetAside";
 import { Checks, useChecks } from "../features/tasks/Checks";
 import { TaskPage } from "../features/tasks/TaskPage";
@@ -115,7 +115,7 @@ test.each<[string, () => Promise<HTMLElement>]>([
   ["the pull requests", () => (failReads(), draw(<Activity />), screen.findByTestId("read-failed"))],
   ["today's spend", () => (failReads(), draw(<TodaySpend />), screen.findByTestId("read-failed"))],
   ["the similar goals shown", () => (failReads(), draw(<SimilarShown />), screen.findByTestId("read-failed"))],
-  ["the issues a goal left open", () => (failReads(), draw(<LeftOpenIssues goalId="g-1" tracker="GitHub" onClosed={() => undefined} />), screen.findByTestId("read-failed"))],
+  ["what an ended goal leaves", () => (failReads(), draw(<WhatsLeft goalId="g-1" ended tracker="GitHub" />), screen.findByTestId("read-failed"))],
   ["what a goal set aside", () => (failReads(), draw(<SetAsideIssues goalId="g-1" issues={[]} onChanged={() => undefined} />), screen.findByTestId("read-failed"))],
   [
     "the rest of what a goal set aside",

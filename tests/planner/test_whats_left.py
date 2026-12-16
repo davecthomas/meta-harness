@@ -245,7 +245,7 @@ def test_with_suggestions_failed_over_their_limit_or_off_the_read_still_has_the_
     real = planning.settings
     monkeypatch.setattr(planning, "settings", lambda: {**real(), "narratives": {"enabled": False}})
     off = _shown(client, goal, write=True)
-    assert has_both(off) and off["why"].startswith("next steps are turned off") and off["enabled"] is False
+    assert has_both(off) and off["why"].startswith("suggestions are turned off") and off["enabled"] is False
     assert writer.calls == []
 
 
