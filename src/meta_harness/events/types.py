@@ -1931,6 +1931,21 @@ REGISTRY: list[EventType] = [
             ("run_finished", "long"),
         )
     ],
+    # v2 of a planning run's decision on an issue: a kept issue may also carry the acceptance checks (commands) and
+    # the paths the run worked out for it (planner/plans.py clean_item). v1 stays for events already stored.
+    EventType(
+        "issue_planned",
+        2,
+        _object(
+            {
+                "ref": {"type": "string"},
+                "decision": {"type": "string"},
+                "reason": {"type": "string"},
+                "checks": {"type": "array", "items": {"type": "string"}},
+                "paths": {"type": "array", "items": {"type": "string"}},
+            }
+        ),
+    ),
 ]
 
 # The harness server Run API event types the run activity forwards to the event service.

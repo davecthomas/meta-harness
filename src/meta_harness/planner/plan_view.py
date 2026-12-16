@@ -99,3 +99,14 @@ def glance(goal: dict, plan: dict, by_size: dict[str, str], parallel: int | None
         "open_questions": len(plan.get("gaps") or []),
         "unsized": unsized,
     }
+
+
+def added(plan: dict) -> list[dict[str, Any]]:
+    """What the planning run added for each kept issue: its ref with the `checks` and `paths` it worked out,
+    for each issue that has either. The Plan page shows them as "Muxxy added", and approving the plan writes
+    them to the issue."""
+    return [
+        {"ref": item["ref"], "checks": item.get("checks") or [], "paths": item.get("paths") or []}
+        for item in plan.get("items") or []
+        if item.get("decision") == plans.KEEP and (item.get("checks") or item.get("paths"))
+    ]

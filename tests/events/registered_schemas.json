@@ -573,6 +573,34 @@
     "required": [],
     "type": "object"
   },
+  "issue_planned v2": {
+    "additionalProperties": true,
+    "properties": {
+      "checks": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "decision": {
+        "type": "string"
+      },
+      "paths": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "reason": {
+        "type": "string"
+      },
+      "ref": {
+        "type": "string"
+      }
+    },
+    "required": [],
+    "type": "object"
+  },
   "issue_refused v1": {
     "additionalProperties": true,
     "properties": {

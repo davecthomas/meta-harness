@@ -90,6 +90,10 @@ export interface PlanItem {
   reason: string;
   depends_on: string[];
   replaced_by: string[];
+  // What the planning run worked out for a kept issue: commands that prove it done and the files it touches.
+  // Approving the plan writes them to the ticket (planner/plans.py clean_item).
+  checks?: string[];
+  paths?: string[];
 }
 
 // What a plan asks of the operator now: its state, a sentence or two, and its buttons. waiting: the planner task

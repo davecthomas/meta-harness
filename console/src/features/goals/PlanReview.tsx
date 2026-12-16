@@ -143,6 +143,15 @@ export function IssueDecisions(props: {
                   onChange={(replaced_by) => set(issue.ref, { replaced_by })}
                 />
               )}
+              {item.decision === "keep" && ((item.checks?.length ?? 0) > 0 || (item.paths?.length ?? 0) > 0) && (
+                <Stack gap={2} data-testid={`plan-added-${issue.ref}`}>
+                  <Text size="xs" fw={600}>Muxxy added</Text>
+                  {(item.checks?.length ?? 0) > 0 && (
+                    <Text size="xs" c="dimmed">Acceptance checks: {item.checks?.join("; ")}</Text>
+                  )}
+                  {(item.paths?.length ?? 0) > 0 && <Text size="xs" c="dimmed">Paths: {item.paths?.join(", ")}</Text>}
+                </Stack>
+              )}
               {item.decision === "keep" && (onChange || item.depends_on.length > 0) && (
                 <MultiSelect
                   size="xs"

@@ -8,6 +8,8 @@ A planning task reads the goal and the issues it already has, and records a plan
   reason code acts on also has that reason's kind (a person's step, work already done, the same work as
   another issue, or work in a repo the goal lacks). The kind is read once from the reason's fixed opening, so
   the writing pass may reword the rest.
+  A kept issue may also carry the `checks` and `paths` the planning run worked out for it (issue_planned v2).
+  Approving the plan writes them to the issue (fix_issue.py, Fixer.add_planned).
 - summary and gaps: how the plan reaches the goal, and what it does not cover (plan_summary).
 - later: the work it leaves for a plan made once its tasks have ended, one line each (later_work.py).
 - issues: the issues it was made over, as they were then, so the plan reads the same later.
@@ -127,13 +129,26 @@ def clean_item(item: dict[str, Any]) -> dict[str, Any]:
     given = str(item.get("kind") or "")
     reason = str(item.get("reason") or "").strip()
     kind, reason = (given, reason) if given in OPENINGS else opening(reason)
+    decision = str(item.get("decision") or KEEP).strip()
+    # What a v2 issue_planned adds for a kept issue: the commands that prove it done and the files it touches.
+    # An event of v1, and a decision that is not a keep, has neither, so it reads as it always did.
+    added = (
+        {
+            key: found
+            for key in ("checks", "paths")
+            if (found := [v.strip("` ") for v in _names(item.get(key)) if v.strip("` ")])
+        }
+        if decision == KEEP
+        else {}
+    )
     return {
         "ref": str(item.get("ref") or "").strip(),
-        "decision": str(item.get("decision") or KEEP).strip(),
+        "decision": decision,
         "kind": kind,
         "reason": reason,
         "depends_on": _names(item.get("depends_on")),
         "replaced_by": _names(item.get("replaced_by")),
+        **added,
     }
 
 
