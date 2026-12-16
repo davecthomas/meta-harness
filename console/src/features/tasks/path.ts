@@ -16,6 +16,9 @@ export const COLUMNS = ["Waiting", "Run", "Pull request", "Review", "Outcome"] a
 // planning: a planning task's own work, in its run (reading, each task drafted, the summary) and after it (sizing,
 // the writing pass, the plan saved).
 export type StepKind = "wait" | "run" | "review" | "pull_request" | "checks" | "merged" | "merge_checks" | "shipped" | "parked" | "end" | "outside" | "planning";
+export type CheckOutcome = "passed" | "failed" | "stopped";
+export const checkOutcome = (state: string): CheckOutcome | undefined =>
+  state === "passed" || state === "failed" || state === "stopped" ? state : undefined;
 export type Tone = "ok" | "bad" | "warn" | "plain";
 
 // One step of a task's path: what it was, how it ended, how long it took and what it cost.
@@ -45,6 +48,10 @@ export interface Step {
   chosen?: boolean;
   // What an operator, the supervisor or the writing pass did during the step.
   notes: string[];
+  // A checks step: how its round ended, which picks the box's icon (kinds.ts boxIcon).
+  outcome?: CheckOutcome;
+  // A checks step: the commit its checks ran on, so the Checks tab opens on it and not on the newest.
+  sha?: string;
   // What the step's box has no room for, shown on its hover: a review's summary and findings, a run's plan.
   more?: string[];
   // A step that came again the same way, folded into this one: how many times, when the first began, and how
@@ -557,6 +564,7 @@ export function steps(events: MhEvent[]): Step[] {
         const step = add({
           key: `p${e.position}`, kind: "checks", column: 2, title: CHECKS[state] ?? "Checks", detail: withBaseFailures(named.join(", "), checks.inherited),
           tone: checksTone(state), start: lastEnd(time), end: time, url: pull ? `${pull}/checks` : undefined,
+          outcome: checkOutcome(state), sha: checks.head_sha || undefined,
         });
         stoppedChecks = state === "stopped" ? step : null;
         break;
@@ -695,6 +703,7 @@ export function steps(events: MhEvent[]): Step[] {
         const step = add({
           key: `p${e.position}`, kind: "merge_checks", column: 4, title: mergeChecksTitle(merge), detail: withBaseFailures(merge.live === true ? `${merge.deploy_check} passed` : (merge.failed ?? []).join(", "), merge.inherited),
           tone: stops && merge.state !== "failed" ? "plain" : checksTone(String(merge.state)), start: lastEnd(time), end: time,
+          outcome: stops && merge.state !== "failed" ? "stopped" : checkOutcome(String(merge.state)),
         });
         checked.set(String(merge.merge_sha ?? ""), step);
         stoppedMerge = stops ? step : null;

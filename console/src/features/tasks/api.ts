@@ -152,6 +152,8 @@ export interface PullChecks {
   number: number;
   sha: string;
   of: "pull_request" | "merge";
+  // The commit the task waits on now. A read that named an earlier commit has a sha that differs from it.
+  newest?: string;
   // stopped: no check failed, and one stopped before it finished. failed says so at once, while others still run.
   state: "pending" | "passed" | "failed" | "stopped" | "none";
   passed: number;
@@ -319,8 +321,9 @@ export const tasksApi = {
   reviews: (id: string) => read<ReviewRound[]>(`/v1/tasks/${id}/reviews`, { on: ["task"], task: id }, (r: unknown) => listed(r, "rounds")),
   pullDiff: (taskId: string) => read<PullDiff>(`/v1/pulls/${taskId}/diff`, { on: ["task"], task: taskId }),
   // going: whether a check still runs, which sets how often the checks are read again.
-  pullChecks: (taskId: string, going = true) =>
-    read<PullChecks>(`/v1/pulls/${taskId}/checks`, {
+  // sha: an earlier commit of the pull request, or its merge commit; none reads the newest.
+  pullChecks: (taskId: string, going = true, sha?: string | null) =>
+    read<PullChecks>(`/v1/pulls/${taskId}/checks${sha ? query({ sha }) : ""}`, {
       on: ["task"],
       task: taskId,
       every: { ms: going ? CHECKS_GOING_MS : CHECKS_ENDED_MS, why: "the checks run on GitHub, and this read is how the page follows them" },

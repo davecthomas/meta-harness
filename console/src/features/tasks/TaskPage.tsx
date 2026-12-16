@@ -233,7 +233,7 @@ export function TaskPage() {
   // The code host's checks, read while someone can see them: on the Checks tab, and while the task waits for
   // them, when the timeline's step and the line above the terminal say how they stand. Read again at each step.
   const newestStep = useMemo(() => steps(events).at(-1), [events]);
-  const checksRead = useChecks(taskId, !!task?.pr_url && (tab === "checks" || waitsForChecks(newestStep)), events.length);
+  const checksRead = useChecks(taskId, !!task?.pr_url && (tab === "checks" || waitsForChecks(newestStep)), events.length, tab === "checks" ? params.get("sha") : null);
   const checks = checksRead.checks;
 
   // Whether the task's facts are unfolded: closed unless this browser last left them open.
@@ -429,7 +429,7 @@ export function TaskPage() {
           />
         ) : <Center h={120}><Loader /></Center>
       ) : tab === "checks" && task.pr_url ? (
-        <Checks {...checksRead} system={system} />
+        <Checks {...checksRead} system={system} onNewest={() => setParams({ tab: "checks" })} />
       ) : tab === "spend" ? (
         <SpendReport taskId={task.id} />
       ) : tab === "attempts" ? (
@@ -452,7 +452,7 @@ export function TaskPage() {
           system={system}
           onOpenRun={(run) => setParams({ tab: "terminal", run })}
           onOpenReviews={(round) => setParams(round !== undefined ? { tab: "reviews", round: String(round) } : { tab: "reviews" })}
-          onOpenTab={(tab) => setParams({ tab })}
+          onOpenTab={(tab, sha) => setParams(sha ? { tab, sha } : { tab })}
           onPickRun={(run) => void fresh(api.runEvents(run)).then((found) => setEvents((current) => merge(current, found)), () => undefined)}
         />
       ) : (
