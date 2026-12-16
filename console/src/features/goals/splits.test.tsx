@@ -137,3 +137,11 @@ test("the graph puts a new issue to the right of its originals at every level, a
   expect([ref(1), ref(11), ref(21), ref(12)].map((r) => depth.get(r))).toEqual([0, 1, 2, 3]);
   expect(layout([issue(1, { ...SPLIT, split_into: [ref(2)] }), issue(2, { ...SPLIT, split_into: [ref(1)] })]).depth.size).toBe(2);
 });
+
+test("a split issue draws no card, and Done counts only the tasks", () => {
+  const issues = [{ ...FIRST, card: false, column: "done" }, { ...closed(11), column: "done" }, { ...part(12, "running"), column: "running" }] as IssueProgress[];
+  renderIn(<GoalBoard issues={issues} tasks={{}} spend={{}} />);
+  expect(screen.queryByText("Issue 1")).toBeNull();
+  expect(within(screen.getByTestId("column-done")).getAllByTestId("issue-card")).toHaveLength(1);
+  expect(within(screen.getByTestId("column-done")).getByText("1")).toBeTruthy();
+});

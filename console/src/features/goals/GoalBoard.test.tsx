@@ -313,7 +313,7 @@ test("no part of a card stops a click: the title's link covers the card and cont
 
 test("a split issue offers the need the planner names for it, and the progress figure counts its parts, not it", () => {
   const need = { key: "retry:t-12", ref: "github:o/r#12", task_id: "t-12", action: "retry" } as unknown as ServerNeed;
-  const split = { ref: "github:o/r#1", task_id: null, split_in_place: true, need_ref: "github:o/r#12", need_key: "retry:t-12" } as unknown as IssueProgress;
+  const split = { ref: "github:o/r#1", task_id: null, split_in_place: true, card: false, need_ref: "github:o/r#12", need_key: "retry:t-12" } as unknown as IssueProgress;
   expect(servedNeed([need])(split)).toBe(need);
   expect(servedNeed([need])({ ...split, need_key: null } as IssueProgress)).toBeUndefined();
   const part = (n: number, column: string) => ({ ref: `github:o/r#${n}`, column }) as unknown as IssueProgress;

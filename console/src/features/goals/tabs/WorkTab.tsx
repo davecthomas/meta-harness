@@ -8,7 +8,7 @@ import { Link } from "react-router-dom";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
 import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
 import { UnstickGoal } from "../Unstick";
-import { GoalBoard, GoalGraph, GoalProgress, servedNeed } from "../GoalBoard";
+import { GoalBoard, GoalGraph, GoalProgress, hasCard, servedNeed } from "../GoalBoard";
 import { NeedButton } from "../needActions";
 import { heldBy, useOutside } from "../../../components/Outside";
 import { holderLabel, isSystemHolder } from "../holder";
@@ -143,7 +143,7 @@ export function WorkTab(props: GoalTabProps) {
       {progress && <GoalFailures issues={progress} tasks={tasks} need={servedNeed(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
       {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
-      <ListBox count={issues.length} split={(progress ?? []).filter((i) => i.split_in_place).length}>
+      <ListBox count={issues.length} split={(progress ?? []).filter((i) => !hasCard(i)).length}>
       {issues.length > 0 && progress && shownView === "board" ? (
         <GoalBoard
           issues={onBoard}
@@ -183,7 +183,7 @@ export function WorkTab(props: GoalTabProps) {
               title: read?.title || waiting?.find((w) => w.ref === i.ref)?.title,
               issueRef: i.ref,
               issueState: i.state,
-              shown: read?.shown ?? undefined,
+              shown: read && !hasCard(read) ? undefined : (read?.shown ?? undefined),
               refusedReason: i.refused_reason,
               dependsOn: i.depends_on,
               wasSplit: !!read?.was_split,

@@ -703,9 +703,16 @@ done, in Needs attention while a part needs a person, Stopped when a part stoppe
 Running while a part runs, In review while a part is in review, and Queued while its parts that are left only wait. In a paused goal its line says those parts are
 paused with the goal, and a task that holds for the pause is Queued, never Running. A paused goal's Board names its
 Running column Paused: it holds only runs finishing their step. Every unfinished card in a paused goal is labeled
-Paused, or Pausing while its run finishes its step (`shown_of` in `planner/board.py`). Its card says how its parts stand and names each that needs you. It offers that part's
-need (`need_ref`), and Undo split while none of its parts is at work ([Sizing and splitting
+Paused, or Pausing while its run finishes its step (`shown_of` in `planner/board.py`). The Board draws no card for it, and its parts' cards name what needs you and offer that part's
+need (`need_ref`). The Graph and Table rows offer Undo split while none of its parts is at work ([Sizing and splitting
 issues](#sizing-and-splitting-issues)). The progress figure counts the parts and leaves the split issue out.
+
+**What an issue's box is.** One function in `planner/board.py` (`opens`) serves each issue two fields. `card` is false for
+a split issue whose parts run in its place (`split_in_place`), and true otherwise. `opens` says what its box opens: a
+`task` (`task_id`), the `parts` of a split issue (each with its `ref` and `task_id`), or `waiting` for any other issue
+with no task, with `why` (the card's own line) and `waits_for` (the open issues it depends on). The Board draws no card
+for an issue whose `card` is false, so no column and no "N of M tasks done" counts it. Its parts keep their "Split from"
+line. The Graph draws it as a node marked split into its parts, in no column, and the Table lists it as split into its parts.
 
 **The Repos page** (`console/src/features/repos`) lists each repo with an open goal or a registry entry, a failing
 base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
