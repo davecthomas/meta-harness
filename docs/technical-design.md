@@ -609,9 +609,9 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
 
 - **Sign-in.** Users sign in with Google. The edge checks Google's token and Muxxy's user list, then starts a 36-hour
   session. It checks the user's access on every API request. After an admin invites someone, changes a role or
-  removes access, the edge that handled the change reads the list again on the next request. Other instances
-  can use their previous list for up to ten seconds while the planner answers. If a read fails, the edge
-  keeps the last list it read, even after an edit, and retries after ten seconds.
+  removes access, the next request on that edge waits for a fresh list. Other instances check on the first
+  request after ten seconds. Concurrent requests can use the previous list during a routine refresh.
+  If a read fails, the edge keeps the last list it read, even after an edit, and retries after ten seconds.
 - **Trusted identity.** The edge adds the user, their role and a service key to each request. The browser never gets
   that key. A change must come from the console's own address, and some actions need an admin.
 - **Live events.** The stream connects straight to Cloud Run, because Firebase Hosting ends a request after 60 seconds.
@@ -643,6 +643,9 @@ settings. It is built with React and TypeScript, and the edge serves it.
 
 **What it adds.** One list, `GET /v1/needs`, says what needs the operator, and each item has an action. Live events keep
 pages up to date. The console uses the REST API that other callers use.
+
+When the planner records a sign-in, it tells admin consoles to read the users list again. The Users page
+shows an invited user as active and updates the last sign-in time without a reload.
 
 **Live region.** The app shell draws one polite live region (`console/src/components/Announcer.tsx`, `role="status"`).
 It compares each reading of the needs list (`features/overview/needsYou.ts`), the tasks and the goals (`useData`, read

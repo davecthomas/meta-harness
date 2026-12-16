@@ -229,16 +229,17 @@ def seed(conn: psycopg.Connection, users: list[tuple[str, str]], by: str) -> int
         return len(users)
 
 
-def signed_in(conn: psycopg.Connection, email: str, first_name: str | None = None) -> None:
-    """A user signed in: an invited one is active from now. The first name Google gave keeps the one known
-    before when Google gave none, since the invite email signs off with it."""
+def signed_in(conn: psycopg.Connection, email: str, first_name: str | None = None) -> bool:
+    """Record a sign-in and say whether a user was updated. A late report cannot restore access.
+    Keep the name used to sign invitations when Google supplies none."""
     name = (first_name or "").strip() or None
     with conn.transaction():
-        conn.execute(
+        updated = conn.execute(
             "UPDATE planner.console_user SET status = 'active', last_sign_in_at = now(), updated_at = now(), "
             "first_name = COALESCE(%s, first_name) WHERE email = %s AND status <> 'deprovisioned'",
             (name, email.strip().lower()),
         )
+        return updated.rowcount > 0
 
 
 def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
@@ -289,7 +290,9 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
     @app.post("/v1/admin/users/{email}/signed-in")
     def user_signed_in(email: str, body: SignedInIn | None = None, who: str = Depends(operator)) -> dict:
         with app.state.pool.connection() as conn:
-            signed_in(conn, email, body.first_name if body else None)
+            updated = signed_in(conn, email, body.first_name if body else None)
+        if updated:
+            events.emit("user_signed_in", actor=who)
         return {"email": email.lower()}
 
     @app.patch("/v1/admin/users/{email}", dependencies=[Depends(auth.admin_only)])
