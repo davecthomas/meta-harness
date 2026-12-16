@@ -657,3 +657,9 @@ test("the registered repos that cannot be read say the page tries again", async 
   expect(alert.textContent).toContain("The repos could not be read: The planner is restarting.");
   expect(alert.textContent).toContain(READS_AGAIN);
 });
+
+test("the search field has the focus when the dialog opens", async () => {
+  serve({ list: { issues: [], age_seconds: 0, error: "" } });
+  const field = open();
+  await waitFor(() => expect(document.activeElement).toBe(field));
+});
