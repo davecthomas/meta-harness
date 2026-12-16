@@ -1,5 +1,5 @@
 """What a goal leaves for later: its follow-ups and the issues it left, in its next-steps read, with no model call,
-and whatever the tracker or the suggestions do (docs/specs/goal-whats-left.md)."""
+and whatever the tracker or the suggestions do (docs/technical-design.md, "What's left")."""
 
 import threading
 

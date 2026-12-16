@@ -209,9 +209,12 @@ the plan or raising the budget.
   new issues every 5 minutes. The goal's budget is per month, and the goal ends once you press
   **Stop watching** and its work is done.
 - **Goals in order:** a goal saved with **Start after** waits for the goals it names. It starts
-  by itself once each one is met or canceled, so its plan starts from main as they left it. An
-  ended goal's Next steps panel offers **Add follow-on goal**. It fills in New goal from the
-  earlier goal, and the new goal's planner gets that goal's outcome and merged pull requests.
+  by itself once each one is met or canceled, so its plan starts from main as they left it.
+- **What's left:** a goal's page lists the follow-ups from its reviews, the issues it left and
+  what the planner suggests next. Start one goal from any of them, or from several at once.
+  **Plan it first** writes the plan and stops until you press **Build this plan**. On an ended
+  goal, **Add follow-on goal** fills in New goal from that goal, for work you describe yourself.
+  Either way, the new goal's planner gets the earlier goal's outcome and merged pull requests.
 - **Parallel work:** tasks that touch the same files run one at a time, and a task waits for the issues it
   depends on. A task holds its files until its pull request merges or closes. A run that needs a change
   that has not merged yet ends early, and its task runs again once the default branch moves.

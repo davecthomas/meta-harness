@@ -2020,8 +2020,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "finding_dismissed": ("task",),
     "finding_resolved": ("task",),
     # Each names the goal whose findings the follow-up holds, and a goal's follow-ups are part of what its page
-    # shows (docs/specs/goal-whats-left.md). A sweep marks a goal met before it files its last pull request's
-    # follow-ups, so one can arrive after the page last read the goal.
+    # shows (docs/technical-design.md, "What's left"). A sweep marks a goal met before it files its last pull
+    # request's follow-ups, so one can arrive after the page last read the goal.
     "follow_ups_added": ("goal",),
     "follow_ups_filed": ("goal",),
     "github_connected": ("account", "needs"),

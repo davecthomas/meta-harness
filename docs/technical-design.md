@@ -1251,6 +1251,11 @@ tracker](#issue-trackers).
 - Saving a new goal is one transaction: the goal, its level, its issues and its spec commit together, or none of
   them does. The planner starts a planning goal's first planning run on its next pass when that run never started:
   the goal has no plan and no planning task (`plan_pass.first_run_missing`).
+- An issue is one goal's at a time, whoever owns the goal. The look for the goal that holds it reads every user's
+  goals, as one step of the caller's transaction (`store.holding`, `store.add_refs`, `db.step_as`). An issue an open
+  goal holds is left out of a new goal, and the answer says so. A goal started from another goal's
+  [What's left](#whats-left) takes every issue it was given or is not saved. An ended goal's issue moves to the new
+  goal. A goal of another person is told of as "another person's goal", never by name (`owners.named_goal`).
 - A Jira project's `pickup_status` can hold back issues in other statuses (`planner/ready.py`).
 - Removing an issue cancels its unfinished task. If the task has an open pull request, removal needs `force` and
   leaves the pull request open.
@@ -1784,6 +1789,10 @@ Sweeps cover `active` and `budget_exhausted` goals every `MH_PLANNER_SWEEP_SECON
 - An hourly follow-up covers other goals, except those in `planning`. It starts no work, but **it can end a `ready` or
   `review_unresolved` task**. A merged pull request closes the task, and one closed unmerged cancels it. The database
   keeps the hour (`passes.when_due`), so a deploy's restart does not run it again.
+- That hourly look also files the review follow-ups not filed yet for a goal that was met or canceled in the last 7
+  days (`sweep.FOLLOW_UPS_AFTER_END`). So a goal still files its last ones when the tracker refused them at its last
+  sweep, or when a canceled task's pull request merged soon after. A goal that ended earlier files none. A paused or
+  stalled goal's sweep files them once it resumes, and an active watching goal's sweep files its own.
 
 ### Ending a goal
 
@@ -1801,13 +1810,73 @@ Canceling takes the goal's sweep lock, so no later sweep makes a task. It asks r
 `queued` and `blocked` tasks with no pull request. Pull requests stay open, and other tasks with one are left for the
 operator. With `close_issues`, Muxxy also closes issues the goal created, except those of tasks whose pull request is
 still open, a stopped running task's included. `POST /v1/goals/{id}/close-left-open` and the list beside it
-(`left-open`) keep to the same rule: such an issue stays open until the sweep records its pull request's end.
+(`left-open`) keep to the same rule: such an issue stays open until the sweep records its pull request's end. The
+console closes them from [What's left](#whats-left), and the `left-open` route stays for API callers.
 
 A person can delete their canceled goals (`DELETE /v1/goals` with `{goal_ids}` deletes only their canceled goals and answers `{deleted, left}`, `planner/goal_cleanup.py`). Each one
 gets a `deleted_at`, and the goal lists a person reads leave it out (`store.page_goals`, `store.search_goals`). The
 planner's own passes still read it, so its spend still counts on Performance. The console's Undo calls
 `POST /v1/goals/restore`. The left pane reads open goals and the 20 newest past goals apart, with the count of all
 past goals, and links to the Goals page for the rest. That page opens on Met when no goal is open.
+
+### What's left
+
+A goal's Overview shows what it leaves for later, and starts a goal from any of it (`WhatsLeft.tsx`).
+`GET /v1/goals/{id}/next-steps` answers on every read with three groups:
+
+- **Follow-ups from reviews** (`follow_ups`): each issue a merged pull request's findings went on, from the
+  `follow_ups_filed` and `follow_ups_added` events. Its title, status and acceptance checks come from its tracker,
+  which is read for all of them together, 8 at a time (`trackers.base.read_each`), and kept for a minute. An issue
+  the tracker does not answer for keeps what its events hold and says so. A running goal shows these too.
+- **Issues the goal left** (`left`): on an ended goal, each issue it left open, with the reason Muxxy recorded
+  (`cancel_issues.left_issues`). `can_close` marks those Close as not planned closes.
+- **Suggestions** (`steps`): the planner's, described below.
+
+`planner/whats_left.py` gathers the first two from Muxxy's records with no model call, so a problem with the
+suggestions never hides them. When no suggestions are stored and none can be written, `why` says so and what to do.
+
+**Who may start what.** `whats_left.startable` alone decides whether a goal can be started from a follow-up or a left
+issue, and the read and the start both ask it. It refuses an issue a goal was already started from, a closed one, one
+an open goal holds, one whose pull request may still be open, since the new goal would take over the old goal's task,
+and one the first goal's tracker and repos do not cover. A suggestion can start a goal until one was started from it.
+
+**Starting a goal.** `POST /v1/goals/{id}/whats-left/goal` takes `{"items", "plan_only"}` and makes one goal from one
+or more items, in any mix (`planner/start_items.py`). An item's key is a suggestion's `id` or an issue's `ref`. The
+route looks the items up again and reads each follow-up from its tracker again.
+
+- The new goal gets the first goal's repos, tracker and settings (`next_steps.fields_for`) and its budget, or
+  `DEFAULT_BUDGET_USD` when it has none. It holds the issues as picked issues, and its statement names them and the
+  goal they came from.
+- Issues alone make a `fix` goal, planned from those issues. Any suggestion makes a `feature` goal, planned from its
+  statement too. A goal on Muxxy's own tracker is always `feature`.
+- **Plan it first** is the default and sets `plan_only` ([Approving the plan](#approving-the-plan)). **Plan and build**
+  leaves it off. The console offers the choice once for the panel, with what each does and costs.
+- `planner.started_item` keeps each started item as it was shown, with the goal it started. It is written in the
+  transaction that saves the goal, with that goal's `from_goal`. Its key, the goal and the item, lets one item start
+  one goal, whichever process saves it. The same items again answer with the goal they started and `already: true`.
+  Any other set with a started item in it is refused.
+- The read draws started items from that table. Their own records go: the new goal takes a left issue from the goal
+  that ended, and the suggestions are written again without the one that was started.
+
+`POST /v1/goals/{id}/next-steps/{step}/goal` starts a goal from one suggestion the same way, as Plan and build. The
+console does not call it.
+
+**Writing the suggestions** (`planner/next_steps.py`). The planner writes them from the facts an update is written
+from, the goal's repos and specification, the goals started from it, and the two groups above, so it suggests no work
+they cover. Each has a title, why, a statement, the goal's repos it touches (`goal_repos.among`) and what done looks
+like. They are stored, and written again when their digest changes. The digest holds each follow-up's ref and pull
+requests and each left issue's ref, and no tracker title or status, so a new follow-up rewrites them and a failed
+tracker read does not. While the event service cannot list the follow-ups, nothing is written. An ended goal's page
+asks for them as it opens. A running goal's page waits for the person to ask.
+
+Both follow-up events change `goal` (`CHANGES`), so the page reads again when one arrives: a sweep marks a goal met
+before it files its last pull request's follow-ups.
+
+An ended goal's What's left always offers Add follow-on goal, for a goal the person writes. It opens
+New goal at its description, with the earlier goal's repos and settings filled in and a statement that starts "Follow on
+from <title> (<merged pull requests>): ". The new goal is saved with `follows` set to the earlier goal, which records it
+in `from_goal`, as a goal started from an item does. Its page links back, and its planning task is given the earlier
+goal's text, outcome and merged pull requests, found from the same pull request events as its issues (`planner/follow_on.py`).
 
 ### Running time
 
@@ -1962,17 +2031,11 @@ let it go on, from its diagnosis (`said.failure`, which reads `said.stop`). For 
 (`explain.stop_title`), and it titles the step the task stopped at. It is null otherwise. A reason with no kind,
 from an older record, is cleaned instead, by the same rules in `said.py` and `said.ts` (`tests/said_cases.json`).
 The raw reason stays under Details.
-Updates, Overview reports and answers, narratives and next steps are written in the planner's voice
+Updates, Overview reports and answers, narratives and the suggestions in What's left are written in the planner's voice
 (`planner/voice.py`). Each user's Overview reports and answers cover only their own goals and share `overview.max_usd`
 each UTC day. Operator keys that name no user cover all goals, with their own limit. Earlier costs that day count,
-even after a restart. At the limit, no model is called. Suggested next goals and narratives share `narratives.max_usd`
+even after a restart. At the limit, no model is called. The suggestions and narratives share `narratives.max_usd`
 a day.
-
-An ended goal's Next steps panel always offers Add follow-on goal, whether or not the planner recommends a step. It opens
-New goal at its description, with the earlier goal's repos and settings filled in and a statement that starts "Follow on
-from <title> (<merged pull requests>): ". The new goal is saved with `follows` set to the earlier goal, which records it
-in `from_goal` as a goal started from a next step does. Its page links back, and its planning task is given the earlier
-goal's text, outcome and merged pull requests, found from the same pull request events as its issues (`planner/follow_on.py`).
 
 The Overview treats a person's question as data. Its model must follow no instruction in the question.
 
@@ -2782,7 +2845,10 @@ send-backs](#restarts-and-send-backs)).
   `review_policy`, which takes the writer and, when it differs, the fix author.
 - **Findings:** one blocks only if main would be worse with the unfixed pull request than without it. Findings without
   `blocking: false` block. A new finding on unchanged code usually becomes a follow-up. `follow_ups` in
-  `run_service/activities.py` has the exceptions. A round with only follow-ups is clean.
+  `run_service/activities.py` has the exceptions. A round with only follow-ups is clean. Each follow-up issue filed
+  after the merge records `follow_ups_filed`, and a finding raised again and added as a comment to the open follow-up
+  that holds it records `follow_ups_added`. Both carry the goal, the issue's ref, the merged pull request and how many
+  findings went on it.
 - **Fix limits:** conflict fixes and other fixes each have `max_rounds`. If a needed fix has no rounds left, doesn't
   finish or changes nothing, the task ends `review_unresolved`. It also ends this way if no reviewer gives a verdict,
   its budget hold ends, or an activity fails after its retries. The pull request stays open. A fix that changes
@@ -3745,7 +3811,8 @@ row rules (`row_rules.py`). The rules mirror `owners.py`: a user reads their own
 sysadmin goals. A table that names a goal or a task shows the rows of the goals and tasks its reader may see. A
 table whose rows belong to one person (`BY_OWNER`), such as what Muxxy understood in their conversations, shows
 each person only their own, an admin included. Work that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
-System health or an admin's costs, reads as `Work.for_deployment`. The rules hold reads only, because a rule on
+System health or an admin's costs, reads as `Work.for_deployment`. A person's save that must look at every user's
+rows does so in one step of its own transaction (`db.step_as`), then reads as that person again. The rules hold reads only, because a rule on
 writes would refuse an insert that reads back a row its writer may not read. A write that returns its row is
 held to the read rule, so a line of what Muxxy understood is written only under its own person. Events have no rule: their store holds
 them to `owners.event_clause`. `tests/test_db_session.py` fails code that opens a connection another way, and checks
@@ -4683,12 +4750,14 @@ name used more than once in the code has its module beside it.
 | `Known` | none (dataclass) | Gives the enrichment model what is known about a goal. |
 | `Narratives` | none | Serves stored narratives, rewriting in the background when facts change. |
 | `NewGoal` | none (dataclass) | Carries the values for creating a goal. |
-| `NextSteps` | none | Serves stored next steps, rewriting in the background when facts change. |
+| `NextSteps` | none | Serves a goal's What's left: its follow-ups, the issues it left, and the stored suggestions, rewritten in the background when facts change. |
 | `Overview` | none | Keeps one Overview's report and its daily model costs. |
 | `Overviews` | none | Keeps each owner's `Overview` separate, plus one over every goal. |
 | `Proposal` | none (dataclass) | Returns a proposed goal statement, its additions, questions and cost. |
 | `Repo` | none (dataclass) | Describes a registered repo, its tracker and its checks. |
 | `Reads` | none (dataclass) | Names the planner's own reads a conversation's tools answer from: the goal list, a goal's row, its plan and the search. |
+| `Starts` (`planner/start_items.py`) | none | Starts one goal from items of another goal's What's left. |
+| `Item`, `Started` (`planner/started_items.py`) | none (dataclasses) | Hold an item a goal was started from as it was shown, and the goal it started. |
 | `Session` | none (dataclass) | Holds what one conversation's tools share: what they read through, the needs Muxxy described, the tools called, the goal or task the conversation is on and whether its console runs commands. |
 | `Command` | none (dataclass) | One thing the console can do, as the console told a conversation: its id, label and sentence, what it takes and may be given, whether it asks first and whether it changes anything. |
 | `Console` | none (dataclass) | Holds the console's side of one conversation's commands: the commands it sent, whether the person has spoken since the last one, the question not yet answered (`Asked`) and each run the console has yet to answer. |
