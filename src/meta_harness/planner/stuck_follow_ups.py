@@ -60,7 +60,7 @@ async def stuck(tracker: Any) -> dict:
             try:
                 issue = await tracker.read(row["ref"])
             except (TrackerError, ValueError, KeyError) as err:
-                log.warning("could not read the follow-up issue %s: %s", row["ref"], err)
+                log.warning("could not read the follow-up issue %s: %s", row["ref"], err, extra={"problem": "outside"})
                 unread.append(row["ref"])
                 return None
         # `awaits_status` is empty for an issue in its pick-up status, and for a project that names none.
