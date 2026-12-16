@@ -152,22 +152,34 @@ async def _watch_goal(hooks: Hooks, goal: dict) -> Looked:
             changed = True
             # Its repos may have grown.
             goal = await asyncio.to_thread(_reload, goal)
-    await asyncio.to_thread(_read, goal["id"])
+    first = await asyncio.to_thread(_read, goal["id"])
+    if first is not None:
+        # Tells an open goal page that the first look ended, so it stops saying it is reading.
+        hooks.events.emit(
+            "goal_changed",
+            {"goal_id": goal["id"], "changes": {"watch": {"read_at": first}}},
+            actor="planner",
+            tags={"goal_id": goal["id"]},
+        )
     result = await hooks.sweep_one(goal) if changed else None
     # The read succeeded, so this replaces what an earlier look could not do, even with nothing to take in.
     hooks.swept(goal["id"], [*problems, *(result.errors if result is not None else [])], source=SOURCE)
     return Looked(result, problems)
 
 
-def _read(goal_id: str) -> None:
+def _read(goal_id: str) -> str | None:
     """Record that a look read the label, as `read_at` in the goal's watch, so its page stops saying it is reading.
-    One UPDATE merges the key into the stored JSON, so a Stop watching saved at the same time is kept."""
+    One UPDATE merges the key into the stored JSON, so a Stop watching saved at the same time is kept. Returns
+    the time when this look set it for the first time, else None."""
+    when = datetime.now(UTC).isoformat()
     with db.session(autocommit=True) as conn:
-        conn.execute(
-            "UPDATE planner.goal SET watch = watch || jsonb_build_object('read_at', %s::text) "
-            "WHERE id = %s AND watch IS NOT NULL",
-            (datetime.now(UTC).isoformat(), goal_id),
-        )
+        row = conn.execute(
+            "WITH old AS (SELECT id, watch->>'read_at' AS before FROM planner.goal WHERE id = %s FOR UPDATE) "
+            "UPDATE planner.goal g SET watch = g.watch || jsonb_build_object('read_at', %s::text) "
+            "FROM old WHERE g.id = old.id AND g.watch IS NOT NULL RETURNING old.before",
+            (goal_id, when),
+        ).fetchone()
+    return when if row is not None and not row[0] else None
 
 
 def _reload(goal: dict) -> dict:

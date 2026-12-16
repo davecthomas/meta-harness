@@ -1457,7 +1457,7 @@ a goal that is not paused a look:
    Muxxy's own tracker reads its table. A read that still fails after the transport's retries goes into the goal's
    sweep errors (`service.swept`), nobody is asked, and the next turn reads again. A read that succeeds records
    when, as `read_at` in the goal's `watch`, with one UPDATE that merges the key so a concurrent Stop watching is
-   kept; a failed read records nothing. `watch.served` passes `read_at` through. The console says the goal is
+   kept; a failed read records nothing. `watch.served` passes `read_at` through. The first time a look sets it, it emits `goal_changed` with `changes.watch.read_at`, so an open goal page reads the goal again. The console says the goal is
    reading the label's issues until `read_at` is set, and shows "No open issues" only after. A goal from before
    `read_at` counts as read when its `last` is set or its `since` is older than one watch turn (300 seconds).
 2. Routes each issue by `store.link`. No link, or a link to a goal that has ended, joins this goal. A link to

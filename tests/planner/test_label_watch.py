@@ -620,11 +620,19 @@ def test_a_look_records_when_it_read_the_label_and_a_failed_read_records_nothing
     assert "read_at" not in _goal(goal["id"])["watch"]
     assert api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["watch"]["read_at"] is None
 
+    events, _, _ = parts
     tracker.unreadable = False
     _turn(app)
 
     read_at = _goal(goal["id"])["watch"]["read_at"]
     assert read_at and api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["watch"]["read_at"] == read_at
+
+    def told() -> list:
+        return [p for t, p in events.events if t == "goal_changed" and p["changes"].get("watch", {}).get("read_at")]
+
+    assert len(told()) == 1 and told()[0]["goal_id"] == goal["id"]
+    _turn(app)
+    assert len(told()) == 1
 
 
 def test_the_minute_sweep_keeps_a_read_error_until_a_read_succeeds(api, app, parts, swept, caplog):
