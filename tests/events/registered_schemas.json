@@ -4416,5 +4416,25 @@
       "findings"
     ],
     "additionalProperties": true
+  },
+  "filed_issue_pickup v1": {
+    "type": "object",
+    "properties": {
+      "ref": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "ref",
+      "state",
+      "reason"
+    ],
+    "additionalProperties": true
   }
 }

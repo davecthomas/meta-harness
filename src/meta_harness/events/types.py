@@ -1604,6 +1604,17 @@ REGISTRY: list[EventType] = [
             ["goal_id", "ref", "reason"],
         ),
     ),
+    # What became of an issue Muxxy filed on its own and could not move to its project's pick-up status
+    # (planner/filings.py): state is refused, untried or unset while it waits, then ready or closed. Needs you lists
+    # the refused and untried ones.
+    EventType(
+        "filed_issue_pickup",
+        1,
+        _object(
+            {"ref": {"type": "string"}, "state": {"type": "string"}, "reason": {"type": "string"}},
+            ["ref", "state", "reason"],
+        ),
+    ),
     # A feature goal's plan: a planning task asked for, a plan version saved, and the plan approved
     EventType(
         "plan_requested",
@@ -2022,6 +2033,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     # Each names the goal whose findings the follow-up holds, and a goal's follow-ups are part of what its page
     # shows (docs/technical-design.md, "What's left"). A sweep marks a goal met before it files its last pull
     # request's follow-ups, so one can arrive after the page last read the goal.
+    "filed_issue_pickup": ("issue", "needs"),
     "follow_ups_added": ("goal",),
     "follow_ups_filed": ("goal",),
     "github_connected": ("account", "needs"),

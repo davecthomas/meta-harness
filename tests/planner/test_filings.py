@@ -10,7 +10,7 @@ from meta_harness import fallback, outbound
 from meta_harness.planner import filings
 from meta_harness.run_service import provenance
 from meta_harness.trackers import TrackerError
-from meta_harness.trackers.base import MOVED, NO_STATUS, THERE, UNSET, Ready
+from meta_harness.trackers.base import MOVED, NO_STATUS, THERE, UNSET, Issue, Ready
 
 from .test_planner import OPERATOR, api, migrated, parts, registry  # noqa: F401
 from .test_planning import WritingTracker
@@ -282,6 +282,109 @@ def test_a_trackers_save_that_names_a_projects_pickup_status_drops_it_from_needs
     listed = _unset_listed(reported)
     assert UNSET_VL.setting not in listed, "the project the save filled leaves Needs you"
     assert UNSET_OPS.setting in listed, "the project the save left empty stays"
+
+
+class Moving:
+    """A tracker of open issues in the Jira project VL, whose workflow refuses the move to the pick-up status while
+    `refusal` is set, and whose project names no pick-up status while `pickup` is empty."""
+
+    REFUSAL = "VL-1 is 'Draft' and its workflow has no move to 'Ready', the project's pick-up status, from there."
+
+    def __init__(self, *refs: str) -> None:
+        self.refusal, self.pickup = self.REFUSAL, "Ready"
+        self.issues = {
+            ref: Issue(ref=ref, repo="", number=1, title="Follow-ups", body="", labels=[], state="open") for ref in refs
+        }
+        self.status = dict.fromkeys(refs, "Draft")
+
+    async def read(self, ref: str) -> Issue:
+        return self.issues[ref]
+
+    async def make_ready(self, ref: str) -> Ready:
+        if not self.pickup:
+            return UNSET_VL
+        if self.refusal:
+            raise TrackerError(self.refusal, status=400)
+        moved, self.status[ref] = self.status[ref] != self.pickup, self.pickup
+        return Ready(MOVED if moved else THERE, UNSET_VL.setting)
+
+
+@pytest.fixture
+def recording(reported, parts):  # noqa: F811
+    """The planner with filings.settle recording into its events, as it does once it serves."""
+    filings.install(parts[0])
+    yield reported, parts[0]
+    filings.install(None)
+
+
+def _asked(client) -> dict[str, dict]:
+    """The issues Needs you asks to move, by ref."""
+    needs = client.get("/v1/needs", headers=OPERATOR).json()["needs"]
+    return {n["ref"]: n for n in needs if n["action"] == "move_filed_issue"}
+
+
+def test_a_refused_move_shows_on_needs_you_and_leaves_once_the_issue_moves(recording):
+    client, events = recording
+    ref = f"jira:VL-{uuid.uuid4().int % 10**6}"
+    tracker = Moving(ref)
+
+    settled = asyncio.run(filings.settle(tracker, ref))
+
+    assert isinstance(settled.moved, TrackerError)
+    need = _asked(client)[ref]
+    assert need["asks"] == "Move the issue" and need["goal_id"] == ""
+    assert Moving.REFUSAL.rstrip(".") in need["what"], "the tracker's reason"
+    assert "the issue's workflow, or the pick-up status under Configuration, Issue trackers" in need["what"]
+
+    asyncio.run(filings.recheck(tracker, events))
+    assert ref in _asked(client), "still refused: still asked"
+
+    tracker.refusal = ""
+    assert asyncio.run(filings.recheck(tracker, events)) == [ref]
+    assert tracker.status[ref] == "Ready" and ref not in _asked(client)
+
+
+def test_a_refused_move_leaves_needs_you_once_the_issue_closes(recording):
+    client, events = recording
+    ref = f"jira:VL-{uuid.uuid4().int % 10**6}"
+    tracker = Moving(ref)
+    asyncio.run(filings.settle(tracker, ref))
+    assert ref in _asked(client)
+
+    tracker.issues[ref] = replace(tracker.issues[ref], state="closed")
+    asyncio.run(filings.recheck(tracker, events))
+
+    assert ref not in _asked(client) and tracker.status[ref] == "Draft"
+
+
+def test_a_project_with_no_pickup_status_shows_on_needs_you_and_its_issue_moves_once_it_names_one(recording):
+    client, events = recording
+    ref = f"jira:VL-{uuid.uuid4().int % 10**6}"
+    tracker = Moving(ref)
+    tracker.pickup = tracker.refusal = ""
+
+    asyncio.run(filings.settle(tracker, ref))
+
+    assert UNSET_VL.setting in _unset_listed(client), "one need for the project, under its setting"
+    assert ref not in _asked(client), "not one for each issue"
+
+    tracker.pickup = "Ready"
+    asyncio.run(filings.recheck(tracker, events))
+    assert tracker.status[ref] == "Ready" and UNSET_VL.setting not in _unset_listed(client)
+
+
+def test_a_move_muxxy_could_not_ask_for_shows_on_needs_you_with_what_failed(recording):
+    client, _ = recording
+    ref = f"jira:VL-{uuid.uuid4().int % 10**6}"
+
+    class Broken(Moving):
+        async def make_ready(self, ref: str) -> Ready:
+            raise KeyError("fields")
+
+    settled = asyncio.run(filings.settle(Broken(ref), ref))
+
+    assert isinstance(settled.moved, KeyError), "returned for the filer to log, never raised"
+    assert "Muxxy could not ask the tracker to move it: KeyError: 'fields'." in _asked(client)[ref]["what"]
 
 
 def test_a_rollback_to_a_version_that_names_a_projects_pickup_status_drops_it_from_needs_you(reported):

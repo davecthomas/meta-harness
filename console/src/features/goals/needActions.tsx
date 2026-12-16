@@ -228,6 +228,9 @@ export type NeedAction =
   // A waiting goal whose start would find nothing to plan, while a goal it waits for has stopped (AWAITED): its
   // button opens that goal.
   | "awaited_stopped"
+  // An issue Muxxy filed on its own that its tracker would not move to its project's pick-up status
+  // (planner/actions.py MOVE_ISSUE).
+  | "move_filed_issue"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
   | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step" | "choose_repo";
 // The needs that ask to raise a goal's budget: a goal its budget stopped, and a watching goal its month's budget
@@ -412,6 +415,17 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     // The task policy keeps no task slot for System health's goals: set system_parallel there.
     case "fix_task_policy":
       return <Button size="xs" variant="default" component={Link} to="/config?kind=task_policy">Open the task policy</Button>;
+    // An issue Muxxy filed that did not reach its project's pick-up status: Issue trackers, where the pick-up
+    // status is chosen, then the issue itself, whose workflow may lack the move.
+    case "move_filed_issue": {
+      const url = need.ref ? issueUrl(need.ref) : null;
+      return (
+        <Group gap="xs">
+          <Button size="xs" variant="default" component={Link} to="/config?kind=trackers">Open Issue trackers</Button>
+          {url && <Button size="xs" variant="default" component="a" href={url} target="_blank" rel="noreferrer">Open the issue</Button>}
+        </Group>
+      );
+    }
     // The event service could not be read, so what the services reported is not known: the logs, at the planner's
     // warning. fix_problem is no longer served (a logged problem is on the Health page) and goes once no planner
     // that serves it is running.

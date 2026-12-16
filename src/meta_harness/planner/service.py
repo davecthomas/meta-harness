@@ -1117,6 +1117,9 @@ def create_app(
         await passes.when_due(
             "security alerts", security_alerts.EVERY_SECONDS, lambda: security_alerts.file_all(tracker, events)
         )
+        # Each issue filed above that did not reach its pick-up status is tried again, so a workflow fixed or a
+        # pick-up status chosen since moves it, and Needs you drops it once it moved or closed (filings.recheck).
+        await passes.when_due("pick-up recheck", filings.RECHECK_SECONDS, lambda: filings.recheck(tracker, events))
 
         await plans_turn()
         await update_goals()
@@ -1214,6 +1217,8 @@ def create_app(
         # recorded and logged under its name while the next still runs (meta_harness/passes.py).
         started: list[asyncio.Task | None] = []
         if interval > 0:
+            # Where each filer's issue that did not reach its pick-up status is recorded (filings.settle).
+            filings.install(events)
             started.append(passes.every("sweep", interval, sweep_turn))
             started.append(passes.once("titling of goals", title_untitled()))
             if label_watch.every_seconds() > 0:
@@ -1255,6 +1260,7 @@ def create_app(
             yield
         finally:
             passes.stop(*started)
+            filings.install(None)
             # Before the database goes: a running approval keeps its claim, and the next planner carries it on.
             app.state.stop_approvals()
             app.state.pool.close()

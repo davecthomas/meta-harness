@@ -61,6 +61,8 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   file_health_issue: { needs: [about("file_health_issue", { signature: "s-1" })] },
   start_health_goal: { needs: [about("start_health_goal", { signature: "s-1", label: "File and fix it" }), about("start_health_goal", { signature: "s-1" })] },
   fix_task_policy: { needs: [about("fix_task_policy")] },
+  // With no ref: one with a ref reads the goal's issues in the check below, and this need is about no goal.
+  move_filed_issue: { needs: [about("move_filed_issue")] },
   check_events: { needs: [about("check_events", { search: "could not read" }), about("check_events")] },
   fix_problem: { needs: [about("fix_problem", { search: "could not read" })] },
   stuck_goal: { needs: [about("stuck_goal"), about("stuck_goal", { ref: ISSUE })] },

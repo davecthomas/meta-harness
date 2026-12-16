@@ -13,6 +13,12 @@ A project that names no pick-up status leaves such an issue where the tracker pu
 project once in what needs the operator (fallback.unset) until an issue filed there moves again, or a trackers save
 or rollback names the project's pick-up status (`pickup_saved`).
 
+`settle` tries the move once, as the issue is filed. Each issue it could not move is recorded in the planner's
+events (PICKUP_EVENT): the tracker refused, Muxxy could not ask, or the project named no pick-up status. `recheck`
+looks at each again on a pace and tries the move again, so a fixed workflow or a pick-up status chosen later moves
+the issue. Needs you lists each one the tracker refused or Muxxy could not ask (`unmoved`,
+actions.for_unmoved) until it reaches its pick-up status or closes.
+
 A key can also name a part of what an issue holds, such as one finding of a review's follow-ups. `hold` records
 the keys against the issue, and `holding` finds the open issue that holds each one, so the same thing raised again
 goes on that issue and is not filed twice. These records name no goal: a finding is the repo's, whichever goal's
@@ -114,10 +120,121 @@ async def still_open(writer: Any, ref: str) -> Any:
     return filed if filed.state == "open" else None
 
 
+# What became of an issue `settle` could not move to its project's pick-up status, one event each time that changes.
+PICKUP_EVENT = "filed_issue_pickup"
+# The tracker refused the move; Muxxy could not ask for it; the project names no pick-up status; the issue is in its
+# pick-up status now; it is closed or gone.
+REFUSED, UNTRIED, NO_PICKUP, READY, CLOSED = "refused", "untried", "unset", "ready", "closed"
+# The ones Needs you asks a person about. A project with no pick-up status is one setting, listed once (`_listed`).
+ASKED = (REFUSED, UNTRIED)
+# The ones `recheck` looks at again.
+WAITING = (REFUSED, UNTRIED, NO_PICKUP)
+# How often `recheck` runs, and how many of the newest PICKUP_EVENT events it reads.
+RECHECK_SECONDS = 600.0
+EVENTS_READ, LAST = 500, 2**62
+
+# Where `settle` records an issue it could not move: the planner's events, once it serves (`install`). None
+# records nothing, as in a test that does not ask for it.
+_events: Any = None
+
+
+def install(events: Any) -> None:
+    """Sets where `settle` records what it could not move, so every filer's issues reach Needs you without each
+    one passing its events: System health's, the security alerts' and a review's follow-ups alike."""
+    global _events
+    _events = events
+
+
+@dataclass(frozen=True)
+class Tried:
+    """One try to move an issue to its project's pick-up status. state: one of the states above, "" for a tracker
+    with no statuses to move through. reason: the tracker's words, or what kept Muxxy from asking. error: what
+    was raised. ready: what the tracker answered."""
+
+    state: str
+    reason: str = ""
+    error: Exception | None = None
+    ready: Ready | None = None
+
+
+async def _try(writer: Any, ref: str) -> Tried:
+    """Asks the tracker to move the issue to its project's pick-up status. Never raises: an error that is not the
+    tracker's refusal is what kept Muxxy from asking, said with its kind."""
+    move = getattr(writer, "make_ready", None)
+    if move is None:
+        return Tried(UNTRIED, "this tracker gives Muxxy no way to move an issue")
+    try:
+        ready = await move(ref)
+    except (TrackerError, ValueError) as err:
+        return Tried(REFUSED, str(err).rstrip("."), err)
+    except Exception as err:  # noqa: BLE001 - the issue is filed: said and tried again, never raised to the filer
+        return Tried(UNTRIED, f"{type(err).__name__}: {err}".rstrip("."), err)
+    if ready.outcome == UNSET:
+        return Tried(NO_PICKUP, ready.said, ready=ready)
+    return Tried(READY if ready.outcome in (MOVED, THERE) else "", ready=ready)
+
+
+def _record(events: Any, ref: str, state: str, reason: str) -> None:
+    """Records what became of the issue's move. It names no goal: the issue is the deployment's, and only a
+    sysadmin reads it."""
+    if events is not None:
+        events.emit(PICKUP_EVENT, {"ref": ref, "state": state, "reason": reason}, actor="planner")
+
+
+def unmoved(events: Any, states: Sequence[str] = ASKED) -> list[dict[str, str]]:
+    """Each issue whose last recorded state is one of STATES, newest first, with its state and reason.
+
+    Raises:
+        Exception: The events could not be read.
+    """
+    found = events.read(0, EVENTS_READ, before_position=LAST, event_type=PICKUP_EVENT)["events"]
+    last: dict[str, dict[str, str]] = {}
+    for event in sorted(found, key=lambda e: int(e.get("position") or 0)):
+        payload = event.get("payload") or {}
+        if ref := str(payload.get("ref") or ""):
+            last.pop(ref, None)
+            last[ref] = {
+                "ref": ref,
+                "state": str(payload.get("state") or ""),
+                "reason": str(payload.get("reason") or ""),
+            }
+    return [item for item in reversed(last.values()) if item["state"] in states]
+
+
+async def recheck(tracker: Any, events: Any) -> list[str]:
+    """Looks again at each issue `settle` could not move, and tries the move again: the workflow or the pick-up
+    status may have been fixed since. Records each one whose state changed, so Needs you drops one that reached
+    its pick-up status or closed. TRACKER reads and moves any issue by its ref. Returns the refs recorded.
+
+    Raises:
+        Exception: The events could not be read. The next turn tries again.
+    """
+    changed = []
+    for item in await asyncio.to_thread(unmoved, events, WAITING):
+        ref = item["ref"]
+        try:
+            issue = await still_open(tracker, ref)
+        except (TrackerError, ValueError):
+            # Not read now; the next turn asks again.
+            continue
+        if issue is None:
+            state, reason = CLOSED, ""
+        else:
+            tried = await _try(tracker, ref)
+            if tried.ready is not None:
+                _listed(tried.ready)
+            state, reason = tried.state or READY, tried.reason
+        if (state, reason) != (item["state"], item["reason"]):
+            _record(events, ref, state, reason)
+            changed.append(ref)
+    return changed
+
+
 @dataclass(frozen=True)
 class Settled:
     """What the tracker refused when a new issue was settled: None for each step it took."""
 
+    # What the tracker refused, or what kept Muxxy from asking it, for the move.
     moved: Exception | None = None
     assigned: Exception | None = None
     # The issue's project names no pick-up status, so the issue stays where the tracker put it: what that leaves
@@ -130,21 +247,19 @@ async def settle(writer: Any, ref: str, assignee: str = "") -> Settled:
     """Moves an issue Muxxy filed on its own to its project's pick-up status (the tracker's `make_ready`), and
     assigns it when an assignee is named. Never raises: the issue is filed, and a person can do the rest in the
     tracker, so each refusal is returned for the caller to log in its own words, and so is a project with no
-    pick-up status, the first time."""
-    moved = assigned = None
-    unset = ""
-    move = getattr(writer, "make_ready", None)
-    if move is not None:
-        try:
-            unset = _listed(await move(ref))
-        except (TrackerError, ValueError) as err:
-            moved = err
+    pick-up status, the first time. An issue it could not move is recorded (`install`), for Needs you and for
+    `recheck` to try again."""
+    assigned = None
+    tried = await _try(writer, ref)
+    unset = _listed(tried.ready) if tried.ready is not None else ""
+    if tried.state in WAITING:
+        _record(_events, ref, tried.state, tried.reason)
     if assignee:
         try:
             await writer.assign(ref, assignee)
         except (TrackerError, ValueError) as err:
             assigned = err
-    return Settled(moved, assigned, unset)
+    return Settled(tried.error, assigned, unset)
 
 
 def _listed(ready: Ready) -> str:

@@ -22,6 +22,7 @@ from meta_harness.health import destination
 from meta_harness.planner import (
     aside,
     check_limits,
+    filings,
     goal_moves,
     intake,
     issue_repo,
@@ -50,6 +51,9 @@ REOPEN = "reopen_pull_request"
 # A watching goal's budget is per month: its owner raises it, or stops watching so no more issues join. Only a raise
 # or the month's first check lifts the hold, so a goal that stopped watching is asked only to raise it.
 WATCH_BUDGET = "raise_or_stop_watching"
+# An issue Muxxy filed on its own that the tracker would not move to its project's pick-up status, or that Muxxy
+# could not ask it to move (filings.settle). No goal takes it in while it waits there (for_unmoved).
+MOVE_ISSUE = "move_filed_issue"
 # The actions a task's or an issue's own state decides, whatever the model wrote: a review no fix settled is
 # settled on the spot (merge as is, try another fix), a failed task gets what lifts its cause (after_failure), an
 # issue held for its size is split or run as one, and a plan that cannot be approved is planned again, never
@@ -1308,13 +1312,46 @@ def for_settings(reports: list[dict]) -> list[dict]:
     return found
 
 
+def for_unmoved(items: list[dict]) -> list[dict]:
+    """What each issue Muxxy filed and could not move to its project's pick-up status needs (filings.unmoved):
+    the tracker's reason, and what to change. It is gone once the issue moves there or closes (filings.recheck)."""
+    found = []
+    for item in items:
+        ref, reason = item["ref"], item["reason"].rstrip(".")
+        refused = item["state"] == filings.REFUSED
+        if refused:
+            why = f"The tracker would not move it: {reason}."
+        else:
+            why = f"Muxxy could not ask the tracker to move it: {reason}."
+        what = (
+            f"Muxxy filed {ref}, but it is not in its project's pick-up status, so no goal will pick it up. {why} "
+            "Change the issue's workflow, or the pick-up status under Configuration, Issue trackers. Muxxy then tries again."
+        )
+        found.append(
+            {
+                "what": what,
+                "ref": ref,
+                "action": MOVE_ISSUE,
+                "task_id": "",
+                "pr_url": "",
+                "asks": ASKS[MOVE_ISSUE],
+                "title": ref,
+                "goal_id": "",
+                # The tracker's own words, shown as written under the sentence (said_of).
+                "outside_error": reason if refused else "",
+                "signature": f"{MOVE_ISSUE}:{ref}",
+            }
+        )
+    return found
+
+
 def said_of(need: dict) -> dict:
     """A need's sentence in `served`'s shape (said.stated), so a page draws it once and keeps under Details only
     what it leaves out: an outside system's error that the sentence names (a tracker that refused a filing), shown
     as written. Every other need's text is Muxxy's own, and the page hides the raw."""
     what = str(need.get("what") or "")
     error = str(need.get("outside_error") or "")
-    if error and f" Muxxy could not file it: {error}." in what:
+    if error and (f" Muxxy could not file it: {error}." in what or f" move it: {error}." in what):
         return plain_words.stated(what.replace(f": {error}.", ".", 1), error, "outside")
     return plain_words.stated(what)
 
@@ -1661,6 +1698,8 @@ ASKS = {
     "open_task": "Open the task",
     # A setting with a safe default that was set badly, so its service runs on the default (fallback.py).
     "fix_setting": "Fix a setting",
+    # An issue Muxxy filed on its own that waits before its project's pick-up status (for_unmoved).
+    MOVE_ISSUE: "Move the issue",
     # System health's high problems, and problems with Muxxy's own systems, on the Health page (for_health).
     "check_health": "Decide on system problems",
     # A high defect System health suggests, filed by its button when file_issues is ask (for_health).
@@ -1824,6 +1863,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         )
     if action == "check_health":
         return need.get("what") or "System health has problems that wait on a sysadmin."
+    if action == MOVE_ISSUE:
+        return need.get("what") or "Muxxy filed an issue it could not move to its project's pick-up status."
     if action == "file_health_issue":
         return need.get("what") or "System health has a high-priority problem to file as an issue."
     if action == "fix_task_policy":
