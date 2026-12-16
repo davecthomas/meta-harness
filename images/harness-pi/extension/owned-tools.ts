@@ -350,6 +350,10 @@ export interface IssueDecision {
 	depends_on: string[];
 	/** For a split: the ids of the drafts that replace the issue. */
 	replaced_by: string[];
+	/** For keep, when the issue lacks them: the commands that prove it done. Left out when none are given. */
+	checks?: string[];
+	/** For keep, when the issue lacks them: the files or narrowest folders it changes. Left out when none are given. */
+	paths?: string[];
 }
 
 const IssueDecisionSchema = Type.Object({
@@ -365,6 +369,16 @@ const IssueDecisionSchema = Type.Object({
 	),
 	replaced_by: Type.Optional(
 		Type.Array(Type.String({ pattern: DRAFT_ID }), { description: "For split: the draft_id of each draft that replaces the issue." }),
+	),
+	checks: Type.Optional(
+		Type.Array(Type.String({ minLength: 1 }), {
+			description: "For keep: the commands that prove the issue done, when it states no acceptance checks.",
+		}),
+	),
+	paths: Type.Optional(
+		Type.Array(Type.String({ minLength: 1 }), {
+			description: "For keep: the files, or the narrowest folders, the issue changes, when it has no Paths line.",
+		}),
 	),
 });
 
@@ -391,6 +405,13 @@ export function planIssueTool(onDecision: (decision: IssueDecision) => void): To
 				depends_on: [...new Set(params.depends_on ?? [])],
 				replaced_by: [...new Set(params.replaced_by ?? [])],
 			};
+			if (decision.decision === "keep") {
+				const clean = (values: string[] | undefined) => [...new Set((values ?? []).map((value) => value.trim()).filter(Boolean))];
+				const checks = clean(params.checks);
+				const paths = clean(params.paths);
+				if (checks.length > 0) decision.checks = checks;
+				if (paths.length > 0) decision.paths = paths;
+			}
 			const refuse = (text: string) => ({ content: [{ type: "text" as const, text }], details: undefined, isError: true });
 			if (decision.decision === "split" && decision.replaced_by.length === 0) {
 				return refuse(`A split names the drafts that replace ${decision.ref} in replaced_by. Write them with create_issue, then call plan_issue again.`);
