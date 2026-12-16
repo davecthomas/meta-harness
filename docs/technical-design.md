@@ -1789,10 +1789,12 @@ Sweeps cover `active` and `budget_exhausted` goals every `MH_PLANNER_SWEEP_SECON
 - An hourly follow-up covers other goals, except those in `planning`. It starts no work, but **it can end a `ready` or
   `review_unresolved` task**. A merged pull request closes the task, and one closed unmerged cancels it. The database
   keeps the hour (`passes.when_due`), so a deploy's restart does not run it again.
-- That hourly look also files the review follow-ups not filed yet for a goal that was met or canceled in the last 7
-  days (`sweep.FOLLOW_UPS_AFTER_END`). So a goal still files its last ones when the tracker refused them at its last
-  sweep, or when a canceled task's pull request merged soon after. A goal that ended earlier files none. A paused or
-  stalled goal's sweep files them once it resumes, and an active watching goal's sweep files its own.
+- That hourly look also files the review follow-ups not filed yet for a goal that was met or canceled, until the
+  tracker takes them. It tries at every look for 7 days after the goal ended (`sweep.FOLLOW_UPS_EACH_LOOK`), then once
+  a day (`sweep.LATE_FOLLOW_UPS_SECONDS`). So a goal still files its last ones when the tracker was down at its last
+  sweep, or when a canceled task's pull request merged after it ended. A goal that ended before Dec 9, 2026 files none
+  (`sweep.FOLLOW_UPS_FROM`): Muxxy began filing an ended goal's follow-ups a week later. A paused or stalled goal's
+  sweep files them once it resumes, and an active watching goal's sweep files its own.
 
 ### Ending a goal
 
@@ -1836,13 +1838,15 @@ A goal's Overview shows what it leaves for later, and starts a goal from any of 
 suggestions never hides them. When no suggestions are stored and none can be written, `why` says so and what to do.
 
 **Who may start what.** `whats_left.startable` alone decides whether a goal can be started from a follow-up or a left
-issue, and the read and the start both ask it. It refuses an issue a goal was already started from, a closed one, one
-an open goal holds, one whose pull request may still be open, since the new goal would take over the old goal's task,
-and one the first goal's tracker and repos do not cover. A suggestion can start a goal until one was started from it.
+issue, and the read and the start both ask it. It says no to an issue a goal was already started from, a closed one,
+one an open goal holds, and one whose pull request may still be open, since the new goal would take over the old
+goal's task. It also says no to one the first goal's tracker and repos do not cover, and one its tracker did not
+answer for, which may be closed or gone. A suggestion can start a goal until someone starts one from it.
 
 **Starting a goal.** `POST /v1/goals/{id}/whats-left/goal` takes `{"items", "plan_only"}` and makes one goal from one
 or more items, in any mix (`planner/start_items.py`). An item's key is a suggestion's `id` or an issue's `ref`. The
-route looks the items up again and reads each follow-up from its tracker again.
+route looks the items up again and reads each issue from its tracker again, so one that closed since the page read it
+starts no goal.
 
 - The new goal gets the first goal's repos, tracker and settings (`next_steps.fields_for`) and its budget, or
   `DEFAULT_BUDGET_USD` when it has none. It holds the issues as picked issues, and its statement names them and the
