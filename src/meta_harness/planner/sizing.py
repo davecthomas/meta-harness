@@ -9,7 +9,7 @@ engine is one the gateway serves completions on; the router classifier's own
 medium or large), its reasons, what it is missing (acceptance checks, paths, a
 testable outcome) and, for a large one, the smaller issues it would split
 into. Whether an issue lacks acceptance checks or paths is the planner's own
-reading, `known_missing`: no `## Acceptance checks` or no `Paths:` line. A
+reading, `known_missing`: no list under an acceptance checks heading (`issue_text.CHECK_HEADINGS`) or no `Paths:` line. A
 testable outcome is the model's call. When the model calls checks or paths
 missing that the planner reads in the issue, it most likely means they do not
 prove or cover the change: the sizing records that as a doubt, with the
@@ -254,7 +254,8 @@ def size_prompt(issue: Issue, body_chars: int) -> prompts.Prompt:
 
 
 def known_missing(issue: Issue) -> list[str]:
-    """What the planner sees an issue lacks without a model: no `## Acceptance checks`, no `Paths:` line."""
+    """What the planner sees an issue lacks without a model: no list under an acceptance checks heading
+    (`issue_text.CHECK_HEADINGS`), no `Paths:` line."""
     return [name for name, has in (("acceptance_checks", issue.checks), ("paths", issue.paths)) if not has]
 
 

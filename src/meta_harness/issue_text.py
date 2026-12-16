@@ -43,15 +43,27 @@ def paths_rule(description: str, kind: str) -> str:
 RUNNERS = ("uv", "npm", "pnpm", "npx", "make", "pytest", "cargo", "go")
 
 
+# The headings whose list items are a ticket's checks, compared in lowercase without a trailing colon.
+CHECK_HEADINGS = (
+    "acceptance checks",  # the heading Muxxy writes and asks for
+    "more acceptance checks",  # where the planner adds checks to an issue whose own checks it doubted
+    "acceptance criteria",  # the usual name in other trackers' templates
+    "tests",  # people list the tests that prove the work under this
+    "checks",  # the short form of the first
+    "done when",  # a list of outcomes that end the work
+    "definition of done",  # the same, in agile teams' words
+)
+
+
 def checks_as_written(body: str) -> list[str]:
-    """The list items under a `## Acceptance checks` or `## More acceptance checks` heading, backticks kept. The
-    second heading is where the planner adds checks to an issue whose own checks it doubted. Whether a check is a
-    command is read from these (is_command), since the backticks are what mark one."""
+    """The list items under a heading in CHECK_HEADINGS, backticks kept, in any case and with or without a
+    trailing colon. Whether a check is a command is read from these (is_command), since the backticks are what
+    mark one."""
     checks: list[str] = []
     in_section = False
     for line in body.splitlines():
         if line.startswith("#"):
-            in_section = line.lstrip("#").strip().lower() in ("acceptance checks", "more acceptance checks")
+            in_section = line.lstrip("#").strip().rstrip(":").strip().lower() in CHECK_HEADINGS
             continue
         item = re.match(r"^\s*[-*]\s+(?:\[[ xX]\]\s+)?(.+)$", line)
         if in_section and item:
