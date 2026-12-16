@@ -560,16 +560,19 @@ class Supervisor:
 
     @spend.records("failure_diagnosed")
     async def _failure(self, task: dict) -> str:
-        """Whether the task's failure was the system's or its own: by the rules (failures.kind) when its reason
-        names a failure they know, else as a model read it once (diagnose.py), recorded in the ledger."""
+        """Whether the task's failure was the system's or its own: by the rules (failures.of) when they can tell, else
+        as a model read it once (diagnose.py), recorded in the ledger. A reading is put on the task
+        (failures.MODEL_READ), as the Task API serves it, so every later read of the task's failure in this pass,
+        its cause, permission and what lifts it included, follows it (failures.of)."""
         reason = str(task.get("status_reason") or "")
         found = failures.of(task)
         if not reason or found.known:
             return found.kind
+        kept = await asyncio.to_thread(ledger.reading, task)
+        if kept:
+            task[failures.MODEL_READ] = kept
+            return kept
         because = said.capped(reason)
-        found = await asyncio.to_thread(ledger.finding, task["id"], "diagnose", because)
-        if found:
-            return found
         try:
             # The task's goal's owner's keys pay for the model that reads its failure.
             owner = await asyncio.to_thread(owners.owner_of_goal, task.get("goal_id"))
@@ -598,7 +601,7 @@ class Supervisor:
                 "task_id": task["id"],
                 "goal_id": task.get("goal_id"),
                 "situation": "failure_unclear",
-                "remedy": "diagnose",
+                "remedy": ledger.DIAGNOSE,
                 "try": 1,
                 "of": 1,
                 "because": because,
@@ -611,6 +614,7 @@ class Supervisor:
                 "finding": kind,
             }
         )
+        task[failures.MODEL_READ] = kind
         return kind
 
     def _may_raise(self, task: dict, goal: dict | None) -> bool:

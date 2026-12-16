@@ -17,10 +17,15 @@ REASONS = {
 }
 
 
+# The facts a record keeps beside a cause that does not settle it alone (failures.UNSETTLED).
+KEPT = {"sandbox_blocked": {"block": failures.REFUSED}}
+
+
 def _task(cause: str) -> dict:
     """A task that failed with this cause, recorded as a workflow records it: the cause beside the reason."""
     reason = REASONS.get(cause, f"{cause}: the run stopped")
-    return {"status": "failed", "status_reason": reason, "reason_kind": "run_error", "reason_facts": {"cause": cause}}
+    facts = {"cause": cause, **KEPT.get(cause, {})}
+    return {"status": "failed", "status_reason": reason, "reason_kind": "run_error", "reason_facts": facts}
 
 
 GOAL = {"id": "g-1", "label": "mh:x", "status": "active", "autonomy": "standard"}

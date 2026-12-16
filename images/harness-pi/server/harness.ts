@@ -151,7 +151,7 @@ export interface RunState {
 	turns: number;
 	/** A review run's verdict and findings, from submit_review. Null until it is called. */
 	review: Review | null;
-	/** What the agent said stopped it, from the blocked tool. Null unless the run ended blocked. */
+	/** What the agent said stopped it, from the blocked tool: which wall (refused or broken), what and what it needs. Null unless the run ended blocked. */
 	blocked: Blocked | null;
 	/** The change the agent said the work needs, from the needs_work tool. Null unless the run ended needs_work. */
 	needs_work: NeedsWork | null;
@@ -660,7 +660,7 @@ export class Harness {
 		if (!run) return;
 		run.blocked = blocked;
 		this.emit("run_blocked", run, { ...blocked });
-		this.config.log(`run ${run.run_id}: blocked, ${blocked.what}; needs ${blocked.needs}`);
+		this.config.log(`run ${run.run_id}: blocked (${blocked.kind}), ${blocked.what}; needs ${blocked.needs}`);
 	}
 
 	/** The needs_work tool's report, for the run in progress. */

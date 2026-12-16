@@ -8,8 +8,11 @@
  * code host after the run (technical design, principle 9). Its result asks pi
  * to stop, so the review run ends once the verdict is in.
  *
- * `blocked` ends a run that the sandbox, the run profile or a missing permission stops. It records what stopped
- * the work and what would let it go on, and the harness server ends the run with the outcome `blocked`.
+ * `blocked` ends a run that the sandbox stops. It records which wall the agent met: the sandbox, the run profile or
+ * a missing permission refuses what the work needs (`refused`), which only a person can allow, or a tool or the
+ * sandbox itself stopped working (`broken`), which a new run in a new sandbox would likely not meet. With it go
+ * what stopped the work and what would let it go on, and the harness server ends the run with the outcome
+ * `blocked`. The control plane asks a person about a refusal and retries a broken sandbox by itself.
  *
  * `needs_work` ends a run whose work needs a change that is not on the base branch yet, such as another task's
  * change that has not merged. It records what is missing, and the harness server ends the run with the outcome
@@ -71,19 +74,35 @@ export function updatePlanTool(onPlan: (steps: PlanStep[]) => void): ToolDefinit
 	});
 }
 
+/**
+ * Which wall stopped the work. `refused`: the sandbox, the run profile or a missing permission refuses what the work
+ * needs, and only a person can allow it. `broken`: a tool or the sandbox stopped working, and a new run would likely
+ * not meet it.
+ */
+export const BLOCK_KINDS = ["refused", "broken"] as const;
+export type BlockKind = (typeof BLOCK_KINDS)[number];
+
 export interface Blocked {
+	kind: BlockKind;
 	what: string;
 	needs: string;
 }
 
 const BlockedSchema = Type.Object({
-	what: Type.String({ minLength: 1, description: "What stopped the work: the command or step that failed, and the error you saw." }),
-	needs: Type.String({ minLength: 1, description: "What would let the work go on, such as a permission, an allowed host or a different run profile." }),
+	kind: Type.Union([Type.Literal("refused"), Type.Literal("broken")], {
+		description:
+			"refused: the sandbox, the run profile or a missing permission refuses what the work needs. A host the " +
+			"egress proxy refuses and a tool the profile lacks are examples. Only a person can allow it. " +
+			"broken: a tool or the sandbox stopped working. Commands return nothing, only \"...\", or garbled or " +
+			"impossible output, or a service in the sandbox stopped answering. A new run would likely not meet it.",
+	}),
+	what: Type.String({ minLength: 1, description: "What stopped the work: the command or step that failed, and the error or output you saw." }),
+	needs: Type.String({ minLength: 1, description: "What would let the work go on, such as a permission, an allowed host, a different run profile or a sandbox that works." }),
 });
 
 /**
- * The blocked tool: the agent says the sandbox, the run profile or a missing permission stops the work. `onBlocked`
- * receives it once, and the result asks pi to stop, so the run ends. It changes nothing in the workspace.
+ * The blocked tool: the agent says the sandbox refuses what the work needs, or stopped working. `onBlocked` receives
+ * it once, and the result asks pi to stop, so the run ends. It changes nothing in the workspace.
  * `withNeedsWork`: the run also offers needs_work, so blocked's text sends a missing change there.
  */
 export function blockedTool(onBlocked: (blocked: Blocked) => void, withNeedsWork = false): ToolDefinition {
@@ -95,15 +114,17 @@ export function blockedTool(onBlocked: (blocked: Blocked) => void, withNeedsWork
 		name: "blocked",
 		label: "Blocked",
 		description:
-			"End the run because the sandbox, the run profile or a missing permission stops the work. A host the egress " +
-			"proxy refuses and a tool the profile lacks are such walls. Say what stopped you and what you need. Use it " +
+			"End the run because the sandbox stops the work. Say which wall you met. refused: the sandbox, the run " +
+			"profile or a missing permission refuses what the work needs. A host the egress proxy refuses and a tool " +
+			"the profile lacks are such walls. broken: a tool or the sandbox stopped working. Commands that return " +
+			"nothing, only \"...\", or garbled output are such walls. Say what stopped you and what you need. Use it " +
 			"only for these walls, and fix any other problem yourself." +
 			elsewhere,
-		promptSnippet: "blocked: end the run when the sandbox, the run profile or a missing permission stops the work",
+		promptSnippet: "blocked: end the run when the sandbox refuses what the work needs, or stops working",
 		promptGuidelines: [
-			"Use blocked(what, needs) only when the sandbox, the run profile or a missing permission stops the work. It ends the run." +
+			"Use blocked(kind, what, needs) only when the sandbox stops the work. Kind refused: the sandbox, the run profile or a missing permission refuses what the work needs. Kind broken: a tool or the sandbox stopped working. It ends the run." +
 				elsewhere,
-			"Never invent what you could not read: if a file, page or output was out of reach, say so with blocked or in your answer, and do not guess its content.",
+			"Never invent what you could not read. If a file, page or output was out of reach, say so in your answer or with blocked, and do not guess its content. Use kind broken when your tools stopped working, and kind refused when the sandbox refused it.",
 		],
 		parameters: BlockedSchema,
 		async execute(_toolCallId, params) {
@@ -111,7 +132,7 @@ export function blockedTool(onBlocked: (blocked: Blocked) => void, withNeedsWork
 				return { content: [{ type: "text", text: "The run is already blocked. Stop now." }], details: undefined, isError: true, terminate: true };
 			}
 			called = true;
-			onBlocked({ what: params.what.trim(), needs: params.needs.trim() });
+			onBlocked({ kind: params.kind, what: params.what.trim(), needs: params.needs.trim() });
 			return { content: [{ type: "text", text: "Blocked recorded. Stop now." }], details: undefined, terminate: true };
 		},
 	});
@@ -142,7 +163,7 @@ export function needsWorkTool(onNeedsWork: (needsWork: NeedsWork) => void): Tool
 		description:
 			"End the run because the work needs a change that is not on the base branch yet. Another task's change that " +
 			"has not merged is one. Check the base branch first. Say what is missing. For a sandbox, run profile or " +
-			"permission wall, use blocked.",
+			"permission wall, or a sandbox that stopped working, use blocked.",
 		promptSnippet: "needs_work: end the run when the work needs a change that is not on the base branch yet",
 		promptGuidelines: [
 			"Use needs_work(what) when the work needs a change that is not on the base branch yet. Name what is missing. It ends the run.",

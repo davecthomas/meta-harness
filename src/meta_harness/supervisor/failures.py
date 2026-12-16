@@ -11,7 +11,9 @@ reason a run ended, or the kind of stop the workflow decided (run_service/workfl
 `reason_facts`, else its `reason_kind`). `CAUSES` says what each cause comes to, and `of` reads a task by it. A
 record with no cause in the table is read by its words (`from_words`), as every record was before causes were
 recorded: one from before the change, one the earlier code writes while a deploy restarts the services, or a
-cause the table does not know yet. Only such a record is sent to the model that reads failures (diagnose.py).
+cause the table does not know yet. Only such a record is sent to the model that reads failures (diagnose.py), and
+so is one whose cause alone cannot say whose failure it is (UNSETTLED). What the model read it as (MODEL_READ,
+kept in the ledger and served with the task) settles it in `read`, so every reader reads it the same way.
 
 Every kind a run ends with is in one of three places. A stop that means the same for every record is a row of
 `CAUSES`. A stop that says where a run stopped, while the real cause differs from record to record, records that
@@ -59,6 +61,8 @@ _TRANSIENT = re.compile(
             r"worker shutdown",
             # The per-run sandbox, the harness server in it, or the HTTP Gateway did not answer.
             r"SandboxUnavailable",
+            # The agent's blocked tool said a tool or its sandbox stopped working (run_service/workflows.py).
+            r"\bits sandbox stopped working: ",
             r"HarnessUnavailable",
             r"GatewayUnavailable",
             r"PlannerUnavailable",
@@ -144,7 +148,8 @@ _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     ("model_key", re.compile(r"NoModelKey|has set no model key|Add a model key|NoKeys", re.IGNORECASE)),
-    # The agent's blocked tool ended the run (run_service/workflows.py: "run N ended blocked: ...").
+    # The agent's blocked tool ended the run because the sandbox refused what the work needs (run_service/workflows.py:
+    # "run N ended blocked: ..."). One whose sandbox broke has words of its own (_TRANSIENT).
     ("sandbox", re.compile(r"\bended blocked: ")),
     (
         "github_app",
@@ -195,7 +200,8 @@ class Cause:
     """What one recorded cause comes to: the decision, and what a page says of it."""
 
     decision: str
-    # The diagnosis kind supervisor/explain.py writes for it; empty where the words still choose it.
+    # The diagnosis kind supervisor/explain.py writes for it; empty where the cause's own sentence (said.py KINDS)
+    # words its card. A record's words never choose the diagnosis of a cause the table knows.
     diagnosis: str = ""
     # The outside system a `wait` names (meta_harness/outside.py).
     system: str = ""
@@ -230,8 +236,9 @@ CAUSES: dict[str, Cause] = {
     # issue is changed to need less.
     "DiskLimit": Cause("none", lift="edit_issue"),
     "GatewayUnavailable": Cause("wait", "infrastructure", system="model_gateway", lift=WAIT),
-    "PlannerUnavailable": Cause("retry", lift=RUN),
-    "BudgetUnavailable": Cause("retry", lift=RUN),
+    # Muxxy's own planner or budget did not answer: a system the run needs, on Muxxy's side.
+    "PlannerUnavailable": Cause("retry", "infrastructure", lift=RUN),
+    "BudgetUnavailable": Cause("retry", "infrastructure", lift=RUN),
     "NoModelKey": Cause("ask", permission="model_key", lift=PERMISSION_LIFTS["model_key"]),
     # A person fixes the setting, then retries: a profile's tier or model, or an image the machine lacks.
     "HarnessConfigError": Cause("none", "config", lift=PERSON),
@@ -251,16 +258,24 @@ CAUSES: dict[str, Cause] = {
     "every_candidate_failed": Cause("wait", "model", system="model_provider", lift=WAIT),
     "no_attempt_finished": Cause("wait", "model", system="model_provider", lift=WAIT),
     # A run failed and its cleanup failed too, so it counts its whole spend limit (run_service/workflows.py
-    # _unclosed_end). A person retries it, and Muxxy does not: its retry would start into a limit the guess used up.
+    # _unclosed_end). A person retries it, and Muxxy does not: its retry carries what the task spent, the guess with it
+    # (remedies/drive.py, loop.spent_so_far), so its run would hold for budget at once. A person's Retry starts that
+    # count again (task_retried), so the task gets its full spend limit.
     "run_cleanup_failed": Cause("none", "infrastructure", lift=PERSON, guessed=True),
     # A person says in the issue what to change, and a new run can make the change. Muxxy tries a stronger model first.
     "nothing_changed": Cause("none", "no_change", lift="edit_issue", stronger_helps=True),
     # The model's replies hit the output limit before it made the change. Another try may do the same, so Muxxy
     # does not retry it by itself, but a new run a person starts can pass.
     "cut_off": Cause("none", "cut_off", lift=RUN),
-    # The agent's blocked tool ended the run: the sandbox, its profile or a missing permission stopped the work.
-    # A stronger model or a split meets the same wall, so a person is asked at every level of autonomy.
+    # The agent's blocked tool ended the run because the sandbox, its profile or a missing permission refuses what the
+    # work needs (its `block` fact, REFUSED). A stronger model or a split meets the same wall, so a person is asked at
+    # every level of autonomy. A record without the fact may be a sandbox that broke too (UNSETTLED).
     "sandbox_blocked": Cause("ask", permission="sandbox", lift=PERMISSION_LIFTS["sandbox"]),
+    # The agent's blocked tool ended the run because a tool or its sandbox stopped working: commands answered nothing,
+    # only "...", or garbled output. That is one run's sandbox, not the machine that runs them (a sandbox that does not
+    # start waits on that machine, as SandboxUnavailable does), and each run gets a new one. So Muxxy retries it as it
+    # retries a lost heartbeat, with the retry waits, and holds the retry while a system a run needs is down.
+    "sandbox_broke": Cause("retry", lift=RUN),
     # The agent's needs_work tool ended the run: the work needs a change that has not merged yet. A new run stops the
     # same way until it merges, and a person has nothing to give, so Muxxy waits for it and asks nobody.
     "needs_work": Cause("wait", unmerged=True, lift=WAIT),
@@ -338,6 +353,35 @@ CAUSES: dict[str, Cause] = {
 NO_GRANT = "spend_limit_used"
 # The cause a run records when its goal had no budget left for it, and the hold for more ended.
 GOAL_BUDGET_ENDED = "goal_budget_ended"
+# The causes a run the agent's blocked tool ended records (run_service/workflows.py), by the wall the tool says it met:
+# the sandbox refused what the work needs, which a sandbox_blocked record keeps as its `block` fact, or the sandbox
+# broke, which records its own cause.
+SANDBOX_BLOCKED = "sandbox_blocked"
+SANDBOX_BROKE = "sandbox_broke"
+REFUSED = "refused"
+BROKEN = "broken"
+
+
+@dataclass(frozen=True)
+class Unsettled:
+    """A cause whose record alone may not say whose failure it is: the fact and its value that settle it, and the causes
+    the model that reads failures (diagnose.py) settles it as, for a transient reading and for a permanent one."""
+
+    fact: str
+    value: str
+    transient: str
+    permanent: str
+
+
+# Each such cause. A sandbox_blocked record from a harness image older than the blocked tool's kind, or from before the
+# run service kept it, says the agent was blocked, and not whether the sandbox refused the work or broke under it. Until
+# the model has read it, it is unread (rules: failure_unread).
+UNSETTLED = {SANDBOX_BLOCKED: Unsettled("block", REFUSED, transient=SANDBOX_BROKE, permanent=SANDBOX_BLOCKED)}
+# Where a task carries what the model that reads failures read its record as: TRANSIENT or PERMANENT, as the ledger
+# keeps it (supervisor/ledger.py reading). The Task API puts it on every task it serves (tasks/service.py with_reading),
+# and the Task Manager on a task it has just read (supervisor/loop.py _failure). Absent for a record the rules read
+# alone, and for one not read yet.
+MODEL_READ = "model_read"
 # The causes only a person lifts: a spend limit or a goal's budget that is used, a setting. A new run stops the same
 # way until they act, so the Task Manager starts none for a task stopped on one, on any model (supervisor/rules.py).
 PERSON_LIFTS = tuple(name for name, cause in CAUSES.items() if cause.lift == PERSON)
@@ -583,11 +627,35 @@ def reviewer_cause(end: str) -> str:
     return REVIEWER_CAUSES.get(end, end)
 
 
-def read(reason: str | None, reason_kind: str | None = None, facts: dict[str, Any] | None = None) -> Read:
-    """What a failure comes to: by its recorded cause when the table knows it, else by its reason's words."""
-    name = cause_of(reason_kind, facts)
+def settled(name: str, facts: dict[str, Any] | None, model_read: str = "") -> str:
+    """The cause a record of this cause comes to: the cause itself, unless its record alone cannot say whose failure it
+    is (UNSETTLED), when the fact that settles it decides, else what the model that reads failures read it as. Empty for
+    such a record the model has not read yet."""
+    found = UNSETTLED.get(name)
+    if found is None or (facts or {}).get(found.fact) == found.value:
+        return name
+    return {TRANSIENT: found.transient, PERMANENT: found.permanent}.get(model_read, "")
+
+
+def read(
+    reason: str | None,
+    reason_kind: str | None = None,
+    facts: dict[str, Any] | None = None,
+    model_read: str = "",
+) -> Read:
+    """What a failure comes to: by its recorded cause when the table knows it, else by its reason's words.
+    model_read: what the model that reads failures read the record as (MODEL_READ), or empty. It settles what the rules
+    cannot: the kind of a record no rule reads, and the cause of one whose cause alone cannot say whose failure it is
+    (settled). Such a record the model has not read is unread: not known, so the model reads it, and no cause, no
+    permission and no system decides for it until then."""
+    recorded = cause_of(reason_kind, facts)
+    name = settled(recorded, facts, model_read)
+    if recorded and not name:
+        return Read(kind=PERMANENT, known=False)
     if not name:
         found = from_words(reason)
+        if not found.known and model_read in (TRANSIENT, PERMANENT):
+            found = dataclasses.replace(found, kind=model_read, known=True)
         if not reason_kind:
             return found
         return dataclasses.replace(
@@ -621,8 +689,11 @@ def waits_for_base(task: dict[str, Any]) -> bool:
 
 
 def of(task: dict[str, Any]) -> Read:
-    """What a task's failure comes to, from its recorded reason, kind and facts."""
-    return read(task.get("status_reason"), task.get("reason_kind"), task.get("reason_facts"))
+    """What a task's failure comes to, from its recorded reason, kind and facts, and what the model that reads failures
+    read it as when it has (MODEL_READ). Every reader of a task's failure reads it here."""
+    return read(
+        task.get("status_reason"), task.get("reason_kind"), task.get("reason_facts"), str(task.get(MODEL_READ) or "")
+    )
 
 
 # The `resume` of a task sent back after a failure that was not its work's (goes_on): its next workflow goes on from

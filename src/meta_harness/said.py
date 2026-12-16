@@ -689,6 +689,11 @@ KINDS: dict[str, Kind] = {
         "It needs {needs}, so edit the issue to do without it, or ask a sysadmin to allow it in the sandbox, then retry "
         "the task.",
     ),
+    # The agent's blocked tool said a tool or its sandbox stopped working: each run gets a new sandbox.
+    "sandbox_broke": Kind(
+        "The task's run stopped because its sandbox stopped working: {what}",
+        "Each run gets a new sandbox, so a retry can pass.",
+    ),
     "needs_work": Kind("The task needs another change merged first: {change}", "Muxxy waits for that change to merge."),
     "no_attempt_finished": Kind(
         "None of the task's {count} attempts finished.", "The Task Manager takes the next step."

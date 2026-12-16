@@ -243,18 +243,25 @@ WORDLESS = (
 
 
 def of_reason(
-    reason: str | None, unresolved: bool = False, kind: str | None = None, facts: dict[str, Any] | None = None
+    reason: str | None,
+    unresolved: bool = False,
+    kind: str | None = None,
+    facts: dict[str, Any] | None = None,
+    model_read: str = "",
 ) -> Diagnosis:
     """What a recorded failure says. kind and facts: what was recorded beside the line. When they name a cause
-    (failures.CAUSES), the diagnosis that cause names is the one written. Without one, the first rule the line
-    matches. With no rule, the record's own sentence and the move that lifts its cause (`_unmatched`).
-    unresolved: the line ended a review loop, not a run."""
+    (failures.CAUSES), the card is that cause's: the diagnosis it names, else its own sentence and the move that lifts it
+    (`_unmatched`). The line's words choose a diagnosis only for a record with no cause the table knows: the first rule
+    they match, else the record's own sentence. A record's words once chose one for a cause that names none, so a
+    sandbox that refused a host was said as a system that stopped answering while a person was asked to allow it.
+    unresolved: the line ended a review loop, not a run. model_read: what the model that reads failures read the record
+    as (failures.MODEL_READ), which settles a cause its record alone cannot (failures.UNSETTLED)."""
     from meta_harness.supervisor import failures
 
     recorded = reason or ""
     detail = _unwrap(recorded)
     words = failures.from_words(recorded)
-    read = failures.read(recorded, kind, facts)
+    read = failures.read(recorded, kind, facts, model_read)
     diagnosis = read.diagnosis
     found = _Found(words.found, words.missing)
     if read.cause in failures.CHECK_CAUSES:
@@ -264,7 +271,7 @@ def of_reason(
     writers = dict(RULES)
     if diagnosis in writers and (words.diagnosis == diagnosis or diagnosis in WORDLESS):
         return {"kind": diagnosis, "detail": detail, **writers[diagnosis](found, detail)}
-    if words.diagnosis in writers:
+    if not failures.cause_of(kind, facts) and words.diagnosis in writers:
         return {"kind": words.diagnosis, "detail": detail, **writers[words.diagnosis](found, detail)}
     return _unmatched(detail, unresolved, read, kind, facts)
 
@@ -327,7 +334,8 @@ def _unmatched(
     cause too (said.stop), so it holds no internals. Its fix is the move that lifts the cause
     (failures.Read.lift), which a failed task's moves offer first (moves.ranked), so the card and the buttons
     agree. A review loop that stopped with a review's findings standing (failures.findings_left) has the review's
-    own fix; one that stopped on any other cause has its cause's."""
+    own fix; one that stopped on any other cause has its cause's. Its kind is the cause the table knows for it, the
+    one it settled as when it is unsettled (failures.settled), else the line."""
     from meta_harness import said
     from meta_harness.supervisor import failures
 
@@ -343,7 +351,7 @@ def _unmatched(
         fix = _lifted(read, unresolved)
     issue = not findings and read.lift == "edit_issue"
     return {
-        "kind": f"other:{detail}",
+        "kind": read.cause or failures.cause_of(kind, facts) or f"other:{detail}",
         "summary": "The review loop ended without a clean review" if unresolved else "The task failed",
         "cause": cause,
         "fix": fix,
@@ -432,12 +440,16 @@ def diagnose(task: dict, situation: str = "", conflict: bool = True) -> Diagnosi
         return {**held, "detail": reason or ""}
     if status not in FAILED:
         return None
+    from meta_harness.supervisor import failures
+
     found = of_reason(
-        reason, unresolved=status == "review_unresolved", kind=task.get("reason_kind"), facts=task.get("reason_facts")
+        reason,
+        unresolved=status == "review_unresolved",
+        kind=task.get("reason_kind"),
+        facts=task.get("reason_facts"),
+        model_read=str(task.get(failures.MODEL_READ) or ""),
     )
     if situation == "review_clean_conflict":
-        from meta_harness.supervisor import failures
-
         clean = {**found, "kind": "clean_conflict", **(CLEAN_CONFLICT if conflict else CLEAN_UNMERGED)}
         if found["kind"] != "clean_conflict" and not failures.left_findings(task):
             # Its loop stopped after the review passed on a cause of its own, such as a spend limit or an outage: the

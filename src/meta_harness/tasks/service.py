@@ -34,7 +34,7 @@ from meta_harness import said, shown
 from meta_harness import auth, budget_request, db, local_repos, owners, prompts
 from meta_harness import code_hosts
 from meta_harness.scheduler import holds
-from meta_harness.supervisor import explain, moves, pulls, standing
+from meta_harness.supervisor import explain, failures, ledger, moves, pulls, standing
 from meta_harness.tasks import (
     leaderboard,
     performance,
@@ -47,7 +47,6 @@ from meta_harness.tasks import (
     store,
     workflow_changes,
 )
-from meta_harness.said import capped
 from meta_harness.events import pages
 from meta_harness.events.client import Events
 
@@ -253,10 +252,25 @@ def retry_coming(task: dict, standing: dict | None, now: datetime | None = None)
     )
 
 
+def with_reading(task: dict) -> dict:
+    """The task with what the model that reads failures read its failure as, when the rules cannot read it alone and
+    the model has (ledger.reading, failures.MODEL_READ). Every list and read of a task serves it, so its moves, its
+    card, the retry the Task Manager claims and the needs list read its failure as the Task Manager does
+    (failures.of). A read that fails leaves the failure unread, as the Task Manager reads it again."""
+    found = _page_read(
+        task, "task %s: Muxxy could not look up how a model read its failure", lambda: ledger.reading(task), ""
+    )
+    if found:
+        task[failures.MODEL_READ] = found
+    return task
+
+
 def with_claims(task: dict, record: dict | None) -> dict:
     """The task with what the Task Manager says it is about to do for it: raise its limit (`budget_request`) or
-    retry it (`retry`). Once such a step is 2 minutes late, the task's standing reads these and gives the step to a
-    person (moves.claim_passed). record: the Task Manager's record of the task, as stored."""
+    retry it (`retry`), the second as the model's reading of its failure decides (with_reading). Once such a step is
+    2 minutes late, the task's standing reads these and gives the step to a person (moves.claim_passed). record: the
+    Task Manager's record of the task, as stored."""
+    with_reading(task)
     task["budget_request"] = requested(task)
     task["retry"] = retry_coming(task, record)
     return task
@@ -277,25 +291,22 @@ def claims_passed(conn: psycopg.Connection) -> list[str]:
 
 
 def _retry_coming(task: dict, now: datetime) -> dict:
-    """retry_coming's answer from the reads the rule needs: the ledger, the task's goal and the task policy."""
+    """retry_coming's answer from the reads the rule needs: the task's goal and the task policy."""
     from meta_harness.config import store as config_store
     from meta_harness.planner import store as goal_store
-    from meta_harness.supervisor import failures, ledger, rules
+    from meta_harness.supervisor import rules
     from meta_harness.supervisor.remedies.drive import Retry
 
-    reason = str(task.get("status_reason") or "")
-    # A reason the rules cannot read was read once by a model, which the ledger kept (supervisor.loop._failure).
-    found = failures.of(task)
-    failure = found.kind if found.known else ledger.finding(task["id"], "diagnose", capped(reason))
+    # A reason the rules cannot read was read once by a model, which the task carries (with_reading): an unread one
+    # reads as the work's own, so no retry is coming.
+    failure = failures.of(task).kind
     try:
         goal = _goal_of(task)
     except goal_store.NotFound:
         goal = None
     status, autonomy = (goal["status"], str(goal.get("autonomy") or "standard")) if goal else ("none", "standard")
     enabled = Retry().enabled(config_store.current_document("task_policy"))
-    return rules.retry_coming(
-        task, now, enabled=enabled, failure=failure or failures.PERMANENT, goal=status, autonomy=autonomy
-    )
+    return rules.retry_coming(task, now, enabled=enabled, failure=failure, goal=status, autonomy=autonomy)
 
 
 def _at_level(task: dict, autonomy: str | None) -> None:

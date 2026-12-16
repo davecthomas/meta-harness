@@ -571,7 +571,8 @@ def test_a_failure_no_rule_writes_has_its_cards_cause_and_fix():
     from meta_harness.supervisor import explain
 
     found = explain.diagnose(DISK_LIMIT)
-    assert found["kind"].startswith("other:"), "a rule writes the disk limit now: pick another failure"
+    # The card names its cause, the disk limit, which no rule writes.
+    assert found["kind"] == "DiskLimit" and "DiskLimit" not in said.STOPS, "a rule writes it now: pick another failure"
     assert said.failure(DISK_LIMIT) == (found["cause"], found["fix"])
     assert said.failure(DISK_LIMIT)[0] == DISK_CAUSE
     # A kind STOPS has keeps its own sentence, and only a task with no diagnosis gets STOPS[""].
