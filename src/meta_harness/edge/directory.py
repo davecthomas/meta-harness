@@ -72,7 +72,8 @@ class Directory:
         )
         # The users last read, by email; None until a read has found some.
         self.users: dict[str, dict[str, Any]] | None = None
-        self.read_at = 0.0
+        self.read_at = float("-inf")
+        self.version = self.read_version = 0
         # Whether a read has ever reached the planner. Until one has, nothing is known of who may come in.
         self.known = self.http is None
         self.lock = threading.Lock()
@@ -81,17 +82,19 @@ class Directory:
         # First names Google gave at sign-in, sent again with a sign-in told late.
         self.first_names: dict[str, str] = {}
 
-    def _read(self) -> None:
-        if self.http is None:
-            return
-        # Before the first read that succeeds, the planner is asked again soon: the edge serves nobody until then.
+    def _fresh(self) -> bool:
+        # Until the first read succeeds the edge serves nobody, so ask again soon.
         wait = self.refresh_seconds if self.known else min(self.refresh_seconds, FIRST_READ_SECONDS)
-        if time.monotonic() - self.read_at < wait:
+        return self.read_version == self.version and time.monotonic() - self.read_at < wait
+
+    def _read(self) -> None:
+        if self.http is None or self._fresh():
             return
         with self.lock:
-            if time.monotonic() - self.read_at < wait:
+            if self._fresh():
                 return
-            # Whatever comes of it, do not ask again for a while: a planner that is down is not asked per request.
+            # Requests may use the last list during a routine read. After an edit they wait for its version.
+            version = self.version
             self.read_at = time.monotonic()
             try:
                 found = self.http.get("/v1/admin/users")["users"]
@@ -105,7 +108,12 @@ class Directory:
                 self.known = True
             except Exception as err:  # noqa: BLE001 - the list last read goes on deciding
                 log.warning("could not read the console's users: %s", err, extra={"problem": "outside"})
+                # Back off from the failure, even when the retries outlasted the refresh interval.
+                self.read_at = time.monotonic()
                 return
+            finally:
+                # An edit during the read still needs another read.
+                self.read_version = version
             for who in sorted(self.unrecorded):
                 self._record(who)
 
@@ -179,4 +187,4 @@ class Directory:
 
     def changed(self) -> None:
         """An admin changed the users through this edge: read them again at the next request."""
-        self.read_at = 0.0
+        self.version += 1
