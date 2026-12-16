@@ -6,6 +6,7 @@ import { ApiError, call, listed, query, read, send, shows, type Kind } from "./c
 import { adminApi } from "./features/admin/api";
 import { performanceApi } from "./features/performance/api";
 import { trackersApi } from "./features/trackers/api";
+import { stuckFollowUpsApi } from "./features/trackers/stuckFollowUps/api";
 import { configApi } from "./features/config/api";
 import { goalsApi } from "./features/goals/api";
 import { overviewApi } from "./features/overview/api";
@@ -504,6 +505,7 @@ export const api = {
   ...adminApi,
   ...performanceApi,
   ...trackersApi,
+  ...stuckFollowUpsApi,
   ...configApi,
   ...goalsApi,
   ...overviewApi,

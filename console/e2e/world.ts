@@ -396,6 +396,7 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/admin/deploys") return DEPLOYED;
   if (path === "/v1/admin/logs") return LOGS;
   if (path === "/v1/sysadmin/health") return HEALTH;
+  if (path === "/v1/trackers/stuck-follow-ups") return { issues: [], unread: 0 };
   if (path === "/v1/reviewers") return { since: "2026-11-02", until: NOW.slice(0, 10), reviewers: REVIEWERS };
   if (path === "/v1/goals/g-1/left-out") return { issues: [] };
   if (path === "/v1/limits") return { max_parallel: 4, max_sandboxes: 8 };

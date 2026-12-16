@@ -64,14 +64,16 @@ function show(document: Record<string, any>, reasons: string[] = [], statuses: s
   });
   render(
     <MantineProvider theme={theme}>
-      <TrackersView
-        staging={{
-          document,
-          original: document,
-          stage: (path, value) => staged.push([path as string[], value]),
-          reasons: (target) => reasons.filter((r) => reasonTarget("trackers", document, r) === target),
-        }}
-      />
+      <MemoryRouter>
+        <TrackersView
+          staging={{
+            document,
+            original: document,
+            stage: (path, value) => staged.push([path as string[], value]),
+            reasons: (target) => reasons.filter((r) => reasonTarget("trackers", document, r) === target),
+          }}
+        />
+      </MemoryRouter>
     </MantineProvider>,
   );
   return staged;
@@ -448,7 +450,7 @@ test("the choice of no tracker can be the default, and has nothing to set up or 
   const document = { default: "github", trackers: { github: {} } };
   render(
     <MantineProvider theme={theme}>
-      <TrackersView staging={{ document, original: document, stage: (path, value) => staged.push([path as string[], value]), reasons: () => [] }} />
+      <MemoryRouter><TrackersView staging={{ document, original: document, stage: (path, value) => staged.push([path as string[], value]), reasons: () => [] }} /></MemoryRouter>
     </MantineProvider>,
   );
 
@@ -479,4 +481,15 @@ test("every setting name on Issue trackers has an i tip with text", async () => 
     expect((tip.textContent ?? "").trim().length, name).toBeGreaterThan(0);
     fireEvent.mouseLeave(tips[0]);
   }
+});
+
+test("the page links to the stuck follow-up issues", async () => {
+  vi.stubGlobal("fetch", (url: string) => (url === "/v1/trackers" ? respond({ default: "github", trackers: [GITHUB] }) : respond({})));
+  const document = { default: "github", trackers: { github: {} } };
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter><TrackersView staging={{ document, original: document, stage: () => undefined, reasons: () => [] }} /></MemoryRouter>
+    </MantineProvider>,
+  );
+  expect((await screen.findByRole("link", { name: "Stuck follow-ups" })).getAttribute("href")).toBe("/trackers/stuck-follow-ups");
 });
