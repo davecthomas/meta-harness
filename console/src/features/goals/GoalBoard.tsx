@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { WaitLine } from "../tasks/WaitLine";
 import { Anchor, Badge, Group, Paper, Progress, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
 import { Link } from "react-router-dom";
-import { issueUrl, refLabel, type Goal, type IssueProgress, type MhEvent, type Task } from "../../api";
+import { refLabel, type Goal, type IssueProgress, type MhEvent, type Task } from "../../api";
 import { budgetColor, budgetOf, spentOf } from "./budget";
 import { budgetUnit, perMonth } from "./watch";
 import { PrLink, StatusBadge, IssueLink } from "../../components/ui";
@@ -22,6 +22,7 @@ import { Said } from "../../components/Said";
 import { SetAsideWhy } from "./SetAside";
 import { SetAsideButton } from "./SetAsideButton";
 import { usd } from "../../money";
+import { IssueOpensProvider, opensPanel, opensTask, useIssueOpens } from "./IssueOpens";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -121,12 +122,12 @@ function IssueCard(props: {
   setAside?: { goalId: string; onDone: () => void };
 }) {
   const { issue, task } = props;
-  const url = issueUrl(issue.ref);
-  const to = issue.task_id ? `/tasks/${issue.task_id}` : null;
-  // A card with no task of its own, such as a split issue whose parts run in its place, opens its issue in its
-  // tracker, which lists the parts. Every card opens something.
-  const away = !to && url ? url : null;
-  const opens = Boolean(to || away);
+  const opener = useIssueOpens();
+  // What a card opens is the planner's rule (issue.opens): its task, or a panel in Muxxy that lists its parts or
+  // says why it has no task yet. The key under the title stays a link to the tracker.
+  const to = opensTask(issue);
+  const panel = opensPanel(issue);
+  const opens = Boolean(to || panel);
   const title = task?.name || task?.title || issue.title || refLabel(issue.ref);
   const checks = issue.checks?.state;
   const split = Boolean(issue.was_split);
@@ -165,8 +166,8 @@ function IssueCard(props: {
             <Anchor component={Link} to={to} className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open task ${task?.title ?? issue.title ?? issue.ref}`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
               {title}
             </Anchor>
-          ) : away ? (
-            <Anchor href={away} target="_blank" rel="noreferrer" className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open issue ${title} in its tracker`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+          ) : panel ? (
+            <Anchor component="button" type="button" ta="left" onClick={() => opener.show(issue.ref)} className="mh-card-link-target" c="inherit" underline="never" aria-label={`${issue.opens?.kind === "parts" ? "Show the parts of" : "Show why there is no task for"} ${title}`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
               {title}
             </Anchor>
           ) : (
@@ -323,6 +324,7 @@ export function GoalBoard(props: {
   const goalId = props.goalId;
   return (
     // Split windows live above the columns: a card that changes column keeps its open window and drafts.
+    <IssueOpensProvider issues={props.all ?? props.issues}>
     <SplitWindows issues={props.all ?? props.issues}>
       <SimpleGrid cols={{ base: 1, sm: 3, lg: 5 }} spacing="sm" mb="lg">
         {COLUMNS.map((c) => {
@@ -361,6 +363,7 @@ export function GoalBoard(props: {
         })}
       </SimpleGrid>
     </SplitWindows>
+    </IssueOpensProvider>
   );
 }
 
@@ -406,7 +409,16 @@ export function standing(issue: IssueProgress, waits = ""): string {
 // The goal's issues in the order they can be worked, and what was split into what. An issue sits to the right
 // of every issue it waits on, with a solid arrow from each, and of every issue it was split from, with a dashed
 // one. An issue with several originals is drawn once. A goal with neither has nothing to draw, and says so.
-export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean; needs?: readonly ServerNeed[]; onNeedDone?: () => void }) {
+type GraphProps = { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean; needs?: readonly ServerNeed[]; onNeedDone?: () => void };
+export function GoalGraph(props: GraphProps) {
+  return (
+    <IssueOpensProvider issues={props.all ?? props.issues}>
+      <Graph {...props} />
+    </IssueOpensProvider>
+  );
+}
+
+function Graph(props: GraphProps) {
   const need = servedNeed(props.needs ?? []);
   const down = useOutside();
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
@@ -419,6 +431,7 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
   const colors = useBoxBorder();
   // The node under the pointer or holding the keyboard.
   const [lit, setLit] = useState<string | null>(null);
+  const opener = useIssueOpens();
   if (!waits && !splits) {
     return (
       <Paper withBorder p="md" mb="lg" data-testid="graph-no-order">
@@ -498,6 +511,8 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
             const title = task?.name || task?.title || i.title || refLabel(i.ref);
             // Under the pointer or holding the keyboard: a light fill, and a neutral node's border turns strong.
             const on = lit === i.ref;
+            const task_path = opensTask(i);
+            const panel = opensPanel(i);
             const face = (
               <>
                 <title>{`${title} (${refLabel(i.ref)}): ${standing(i, waitsOn(i))}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
@@ -506,7 +521,7 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
                   fill={on ? "var(--mantine-color-default-hover)" : "var(--mantine-color-body)"}
                   stroke={split || (on && NODE_COLORS[where] === "neutral") ? colors.strong : colors[NODE_COLORS[where]]} strokeWidth={BOX_BORDER_WIDTH} />
                 {/* The focus ring, inside the border, shown only while the keyboard is on the node (styles.css). */}
-                {i.task_id && (
+                {(task_path || panel) && (
                   <rect className="mh-graph-ring" x={RING} y={RING} width={NODE_W - 2 * RING} height={NODE_H - 2 * RING} rx={4}
                     fill="none" stroke="var(--mantine-primary-color-filled)" strokeWidth={2} />
                 )}
@@ -520,11 +535,18 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
               <g key={i.ref} transform={`translate(${p.x},${p.y})`} data-testid={`node-${i.ref}`} data-column={split ? "split" : where}>
                 {/* A node with a task is a link to it, as a Board card's title is: Enter or a click opens the task, and
                     Cmd-click or a middle click opens it in a new tab. */}
-                {i.task_id ? (
-                  <Link to={`/tasks/${i.task_id}`} className="mh-graph-node" aria-label={`Open task ${title}`}
+                {task_path ? (
+                  <Link to={task_path} className="mh-graph-node" aria-label={`Open task ${title}`}
                     onMouseEnter={() => setLit(i.ref)} onMouseLeave={() => setLit(null)} onFocus={() => setLit(i.ref)} onBlur={() => setLit(null)}>
                     {face}
                   </Link>
+                ) : panel ? (
+                  // A node with no task opens the panel in Muxxy: a click or Enter, as a link does.
+                  <g role="button" tabIndex={0} className="mh-graph-node" aria-label={`${i.opens?.kind === "parts" ? "Show the parts of" : "Show why there is no task for"} ${title}`}
+                    onClick={() => opener.show(i.ref)} onKeyDown={(e) => { if (e.key === "Enter") opener.show(i.ref); }}
+                    onMouseEnter={() => setLit(i.ref)} onMouseLeave={() => setLit(null)} onFocus={() => setLit(i.ref)} onBlur={() => setLit(null)}>
+                    {face}
+                  </g>
                 ) : (
                   face
                 )}

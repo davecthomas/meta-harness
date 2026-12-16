@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-e507d448f926:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -113,4 +113,24 @@ test("a goal with no issue yet links its Change goal words to the Change goal pa
   );
   const link = await screen.findByRole("link", { name: "Change goal" });
   expect(link.getAttribute("href")).toBe("/goals/g-1/change?step=3");
+});
+
+test("in the Table an issue with no task opens the waiting panel with its reason", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const issue = { ref: "github:o/r#8", task_id: null, state: "open", depends_on: [], refused_reason: null };
+  const props = {
+    goal: { id: "g-1", status: "met", ended: false, tracker: "github", issues: [issue] },
+    tasks: {}, open: true, status: "met", spend: {}, taskSteps: {}, waiting: null, states: null,
+    progress: [{ ...issue, repo: "o/r", title: "Queued one", opens: { kind: "waiting", why: "It waits for the Wednesday window.", waits_for: [] } }],
+    refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
+  } as unknown as GoalTabProps;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WorkTab {...props} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click((await screen.findAllByRole("button", { name: "Show why there is no task for Queued one" }))[0]);
+  expect(within(screen.getByRole("dialog")).getByText("It waits for the Wednesday window.")).toBeTruthy();
 });
