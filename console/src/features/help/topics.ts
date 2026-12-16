@@ -368,7 +368,7 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
-          ["Check for new issues now", "Looks for new issues right away. An active goal also looks by itself."],
+          ["Check for new issues now", "Looks for new issues right away. Only an active goal that watches a label has it. Any active goal also looks by itself."],
           ["Add issues", "Lets you choose issues by hand for this goal."],
           ["Remove from goal", "In the Work tab's Table, and on a held issue's card. The issue leaves the goal, and the goal's label does not add it again. Turn on Close it as won't do to close it in the tracker too. To bring it back, use Add issues."],
           ["Pause", "Stops new tasks from starting. A coding or fix run stops after its current turn and keeps its work. Reviews, checks and merges go on. While the goal is paused, its Board names the Running column Paused. Press Resume to go on from where the work stopped."],
