@@ -77,3 +77,7 @@ def test_a_planning_run_works_in_the_first_repo_and_reads_the_rest():
     assert goal_repos.where_others(["o/web"]) == ""
     assert "o/api is read-only at /repos/o/api." in goal_repos.where_others(["o/web", "o/api"])
     assert goal_repos.run_repos([]) == ("", [])
+
+
+def test_among_keeps_the_goals_repos_a_piece_of_work_names_as_the_goal_spells_them():
+    assert goal_repos.among(["o/A", "o/b"], ["O/a", "x/y", "o/b", "o/A"]) == ["o/A", "o/b"]

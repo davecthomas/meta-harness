@@ -1,7 +1,7 @@
 """Which of a goal's repos a piece of work uses. Every such choice is made here, so a goal's repos are read one way
 (docs/technical-design.md, "Picking repos"); tests/test_goal_repos.py fails code elsewhere that indexes them."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 
 def item_repo(repos: Sequence[str], named: str | None = None) -> str:
@@ -11,6 +11,13 @@ def item_repo(repos: Sequence[str], named: str | None = None) -> str:
     if named:
         return named
     return repos[0] if repos else ""
+
+
+def among(repos: Sequence[str], named: Iterable[str]) -> list[str]:
+    """The goal's repos a piece of work names, in the order named and spelled as the goal has them. A name that is
+    none of the goal's repos is dropped, so what a model wrote names no repo the goal lacks."""
+    spelled = {repo.lower(): repo for repo in repos}
+    return list(dict.fromkeys(spelled[name.lower()] for name in named if name.lower() in spelled))
 
 
 def run_repos(repos: Sequence[str]) -> tuple[str, list[str]]:
