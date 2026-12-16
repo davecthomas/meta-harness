@@ -484,6 +484,17 @@ const OVER_ISSUES = () =>
   planned({ drafts: [draft("store"), draft("api", ["store"])], items: DECIDED, issues: ISSUES, summary: "Store first, then the API, then the crash.", gaps: ["Nothing covers export."] });
 const JIRA_GOAL = { ...GOAL, tracker: "jira" } as Goal;
 
+test("a kept issue shows the checks and paths Muxxy added, and an issue with none shows nothing", async () => {
+  const added = item("jira:VL-1", "keep", { checks: ["make test"], paths: ["src/a", "src/b"] });
+  show(planned({ drafts: [], items: [added, item("jira:VL-3", "keep")], issues: ISSUES, gaps: [] }), JIRA_GOAL);
+
+  const card = await screen.findByTestId("plan-added-jira:VL-1");
+  expect(card.textContent).toContain("Muxxy added");
+  expect(card.textContent).toContain("Acceptance checks: make test");
+  expect(card.textContent).toContain("Paths: src/a, src/b");
+  expect(screen.queryByTestId("plan-added-jira:VL-3")).toBeNull();
+});
+
 test("the plan shows the order across issues and new tasks, then each decision; the planner speaks only in its panel", async () => {
   show(OVER_ISSUES(), JIRA_GOAL);
 

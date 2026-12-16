@@ -268,6 +268,151 @@ def known_paths(goal_id: str, repo: str, ref: str) -> list[str]:
     return found[:MAX_KNOWN_PATHS]
 
 
+def written(added: list[str]) -> str:
+    return f"; added before it stopped: {', '.join(added)}" if added else "; nothing was added"
+
+
+class Fixer:
+    """What Fix with AI and an approved plan share to change an issue: read it, leave it when its task has not
+    ended, write sections to it, and size it again so its card shows what it lacks now."""
+
+    def __init__(self, tracker: Any, tasks: Any, events: Any, sizer: sizing.Sizer | None) -> None:
+        self.tracker, self.tasks, self.events, self.sizer = tracker, tasks, events, sizer
+
+    async def running(self, link: dict) -> str | None:
+        """Why the issue is left as it is when its task has not ended (its run read the issue already), else
+        None. 502 when the task cannot be read."""
+        task_id = link.get("task_id")
+        if not task_id:
+            return None
+        try:
+            task = await asyncio.to_thread(self.tasks.get, task_id)
+        except TaskApiError as err:
+            if err.status == 404:
+                return None
+            raise errors.OutsideError(f"could not read task {task_id}: {err}. Try again") from err
+        if task.get("status") in shown.OVER:
+            return None
+        return (
+            f"{link['ref']}'s task {task_id} is {task.get('status')}, and its run has the issue's text already, "
+            "so the issue is left as it is"
+        )
+
+    async def open_issue(self, goal: dict, ref: str) -> Issue:
+        """The issue as the tracker has it now. 502 when it cannot be read, 409 when it is closed."""
+        with inbound.reading(ref, "Try again"):
+            issue = await goal_tracker(self.tracker, goal).read(ref)
+        if issue.state != "open":
+            raise errors.NotNow(
+                f"{ref} is closed, and only an open issue can be changed. Reopen it in its tracker first"
+            )
+        return issue
+
+    async def write(
+        self, goal: dict, ref: str, sections: list[tuple[str, str]], source: str, signed: Provenance
+    ) -> list[str]:
+        """Add each (heading, text) section to the issue, then label it as the meta-harness's. Returns the
+        headings added. Raises YoursToFix when the writing pass blocks one and OutsideError when the tracker
+        refuses; each says what was added before it stopped."""
+        writer = goal_tracker(self.tracker, goal)
+        added: list[str] = []
+        try:
+            for heading, text in sections:
+                title = await outbound.for_tracker(heading, ref, outbound.TITLE, outbound.FIXED)
+                said = await outbound.for_tracker(text, ref, outbound.BODY, source, provenance=signed)
+                await writer.add_section(ref, title, said)
+                added.append(heading)
+            await writer.mark(ref)
+        except outbound.Blocked as err:
+            raise errors.YoursToFix(f"{err}{written(added)}") from err
+        except TrackerError as err:
+            raise errors.OutsideError(f"the tracker refused the change: {err}{written(added)}") from err
+        return added
+
+    async def add_planned(self, goal: dict, item: dict[str, Any]) -> list[str]:
+        """Write the checks and paths a plan's kept issue carries to the issue, as Muxxy's words with the goal as
+        provenance, then size it again. Returns the headings added; empty when the issue is left as it is: its
+        task has not ended, it is closed or gone from the goal, or it holds what the plan adds already."""
+        ref = item["ref"]
+
+        def read() -> dict | None:
+            with db.session(autocommit=True) as conn:
+                return store.link(conn, ref)
+
+        link = await asyncio.to_thread(read)
+        if link is None or link["goal_id"] != goal["id"] or link.get("dropped") or link["state"] != "open":
+            return []
+        if await self.running(link):
+            return []
+        issue = await self.open_issue(goal, ref)
+        body = issue.body or ""
+        checks = [c for c in item.get("checks") or [] if f"`{c}`" not in body and c not in body]
+        paths = [p for p in item.get("paths") or [] if p not in issue.paths and p not in body]
+        sections: list[tuple[str, str]] = []
+        try:
+            for part, data in (("acceptance_checks", {"acceptance_checks": checks}), ("paths", {"paths": paths})):
+                if text := draft_text(part, data):
+                    heading = heading_for(part, issue)
+                    check_section(ref, issue.body, heading)
+                    sections.append((heading, section_text(part, text)))
+        except (ValueError, TrackerError) as err:
+            log.warning("could not add the plan's parts to %s: %s", ref, err, extra={"problem": "outside"})
+            return []
+        if not sections:
+            return []
+        added = await self.write(goal, ref, sections, outbound.GENERATED, Provenance(ISSUE, goal=goal["id"]))
+        await self.size_again(goal, link, ref)
+        return added
+
+    async def size_again(self, goal: dict, link: dict, ref: str) -> tuple[dict | None, str | None]:
+        """Size the changed issue and record it on its link, with `issue_sized`. Returns the new sizing, or
+        None with why; a sizing that fails leaves the one the link had. A sizing of an issue that left the goal
+        meanwhile is not saved, and its `issue_sized` is recorded all the same, since it was paid for."""
+        if self.sizer is None:
+            return None, None
+        try:
+            issue = await goal_tracker(self.tracker, goal).read(ref)
+            sized = await self.sizer(issue)
+        except Exception as err:  # noqa: BLE001 - the sections are written; the old sizing stays, saying so
+            # Most often the tracker read or the sizer's model call failed.
+            log.warning("could not size %s again after its fix: %s", ref, err, extra={"problem": "outside"})
+            return None, f"the sections were added, but Muxxy could not check the issue's size again: {err}"
+        if sized is None:
+            return None, None
+        record = {
+            **sized.record(issue),
+            "updated_at": issue.updated_at,
+            "text_hash": copies.text_hash(issue.title, issue.body),
+        }
+
+        def save() -> bool:
+            with db.session(autocommit=True) as conn:
+                return store.save_sizing(
+                    conn,
+                    ref,
+                    goal["id"],
+                    link["repo"],
+                    issue.depends_on,
+                    sized.size,
+                    record,
+                    issue.title[:300],
+                    list(dict.fromkeys(issue.labels)),
+                )
+
+        try:
+            saved = await asyncio.to_thread(save)
+        finally:
+            # The goal paid for the sizing whether or not it still holds the issue, or the save failed, so its
+            # cost is recorded either way. After the save, so a page the event sends to read again finds the size.
+            sizing.emit_sized(self.events, ref, goal["id"], sized)
+        if not saved:
+            return (
+                None,
+                "the sections were added, but the issue is no longer in the goal, so its earlier size check stays",
+            )
+        return record, None
+
+
 class FixDraftIn(BaseModel):
     ref: str = Field(min_length=1, max_length=300)
     # True: draft again with the model, past a draft kept while the issue's task ran.
@@ -297,6 +442,9 @@ def register(
     """Adds the Fix with AI routes. sizer sizes the issue again once it is changed; swept(goal) sweeps an active
     goal at once, so an issue a strict goal held for what it lacked can run now."""
 
+    fixer = Fixer(tracker, tasks, events, sizer)
+    running, open_issue, size_again = fixer.running, fixer.open_issue, fixer.size_again
+
     def held_link(goal_id: str, ref: str) -> tuple[dict, dict]:
         """The open goal and its link for ref. 404 when the goal does not hold it, 409 when it is not open."""
         goal = load(goal_id)
@@ -311,35 +459,6 @@ def register(
                 f"{ref} is {link['state']}, and only an open issue can be changed. Reopen it in its tracker first"
             )
         return goal, link
-
-    async def running(link: dict) -> str | None:
-        """Why the issue is left as it is when its task has not ended (its run read the issue already), else
-        None. 502 when the task cannot be read."""
-        task_id = link.get("task_id")
-        if not task_id:
-            return None
-        try:
-            task = await asyncio.to_thread(tasks.get, task_id)
-        except TaskApiError as err:
-            if err.status == 404:
-                return None
-            raise errors.OutsideError(f"could not read task {task_id}: {err}. Try again") from err
-        if task.get("status") in shown.OVER:
-            return None
-        return (
-            f"{link['ref']}'s task {task_id} is {task.get('status')}, and its run has the issue's text already, "
-            "so the issue is left as it is"
-        )
-
-    async def open_issue(goal: dict, ref: str) -> Issue:
-        """The issue as the tracker has it now. 502 when it cannot be read, 409 when it is closed."""
-        with inbound.reading(ref, "Try again"):
-            issue = await goal_tracker(tracker, goal).read(ref)
-        if issue.state != "open":
-            raise errors.NotNow(
-                f"{ref} is closed, and only an open issue can be changed. Reopen it in its tracker first"
-            )
-        return issue
 
     @app.post("/v1/goals/{goal_id}/issues/fix-draft")
     @spend.records("issue_fix_drafted")
@@ -425,73 +544,9 @@ def register(
             raise errors.YoursToFix(str(err)) from err
         except TrackerError as err:
             raise errors.NotNow(str(err)) from err
-        writer = goal_tracker(tracker, goal)
-        signed = Provenance(ISSUE, goal=goal_id, by=who)
-        added: list[str] = []
-        try:
-            for heading, text in sections:
-                title = await outbound.for_tracker(heading, body.ref, outbound.TITLE, outbound.FIXED)
-                said = await outbound.for_tracker(text, body.ref, outbound.BODY, outbound.PERSON, provenance=signed)
-                await writer.add_section(body.ref, title, said)
-                added.append(heading)
-            await writer.mark(body.ref)
-        except outbound.Blocked as err:
-            raise errors.YoursToFix(f"{err}{written(added)}") from err
-        except TrackerError as err:
-            raise errors.OutsideError(f"the tracker refused the change: {err}{written(added)}") from err
+        added = await fixer.write(goal, body.ref, sections, outbound.PERSON, Provenance(ISSUE, goal=goal_id, by=who))
         await asyncio.to_thread(issue_fix.clear, goal_id, body.ref)
         sized, error = await size_again(goal, link, body.ref)
         if goal["status"] == "active":
             passes.once("sweep of one goal", swept(goal))
         return {"goal_id": goal_id, "ref": body.ref, "added": added, "sizing": sized, "sizing_error": error}
-
-    def written(added: list[str]) -> str:
-        return f"; added before it stopped: {', '.join(added)}" if added else "; nothing was added"
-
-    async def size_again(goal: dict, link: dict, ref: str) -> tuple[dict | None, str | None]:
-        """Size the changed issue and record it on its link, with `issue_sized`. Returns the new sizing, or
-        None with why; a sizing that fails leaves the one the link had. A sizing of an issue that left the goal
-        meanwhile is not saved, and its `issue_sized` is recorded all the same, since it was paid for."""
-        if sizer is None:
-            return None, None
-        try:
-            issue = await goal_tracker(tracker, goal).read(ref)
-            sized = await sizer(issue)
-        except Exception as err:  # noqa: BLE001 - the sections are written; the old sizing stays, saying so
-            # Most often the tracker read or the sizer's model call failed.
-            log.warning("could not size %s again after its fix: %s", ref, err, extra={"problem": "outside"})
-            return None, f"the sections were added, but Muxxy could not check the issue's size again: {err}"
-        if sized is None:
-            return None, None
-        record = {
-            **sized.record(issue),
-            "updated_at": issue.updated_at,
-            "text_hash": copies.text_hash(issue.title, issue.body),
-        }
-
-        def save() -> bool:
-            with db.session(autocommit=True) as conn:
-                return store.save_sizing(
-                    conn,
-                    ref,
-                    goal["id"],
-                    link["repo"],
-                    issue.depends_on,
-                    sized.size,
-                    record,
-                    issue.title[:300],
-                    list(dict.fromkeys(issue.labels)),
-                )
-
-        try:
-            saved = await asyncio.to_thread(save)
-        finally:
-            # The goal paid for the sizing whether or not it still holds the issue, or the save failed, so its
-            # cost is recorded either way. After the save, so a page the event sends to read again finds the size.
-            sizing.emit_sized(events, ref, goal["id"], sized)
-        if not saved:
-            return (
-                None,
-                "the sections were added, but the issue is no longer in the goal, so its earlier size check stays",
-            )
-        return record, None
