@@ -23,16 +23,17 @@ const Opens = createContext<Opener>(NONE);
 function Panel({ issue, by, onClose }: { issue: IssueProgress; by: (ref: string) => IssueProgress | undefined; onClose: () => void }) {
   const opens = issue.opens;
   const name = (ref: string) => by(ref)?.title || refLabel(ref);
+  const inPlace = `Muxxy works on these parts in place of ${refLabel(issue.ref)}.`;
   return (
     <Modal
       opened
       onClose={onClose}
       transitionProps={{ duration: 0 }}
-      title={opens?.kind === "parts" ? `${refLabel(issue.ref)} was split into parts` : `${refLabel(issue.ref)} has no task yet`}
+      title={opens?.kind === "parts" ? `The parts of ${refLabel(issue.ref)}` : `${refLabel(issue.ref)} has no task yet`}
     >
       {opens?.kind === "parts" ? (
         <Stack gap="xs" data-testid="opens-parts">
-          <Text size="sm">Muxxy works on these parts in its place. Each part has its own task.</Text>
+          <Text size="sm">{inPlace}</Text>
           {opens.parts.map((part) => (
             <Text key={part.ref} size="sm" component="div">
               {part.task_id ? (
