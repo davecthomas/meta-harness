@@ -383,8 +383,9 @@ export interface IssueProgress {
 
 // A button a held issue's card may draw: the planner lists the ones its hold allows (actions.LIFT_BUTTONS).
 // open_fix: the place a step only a person can take is done in (held_fix). step_done: closes that issue as done.
+// plan_again_issue: frees that issue and plans the goal again, so a plan decides on it.
 // goal_repos: the goal's Repos field, for an issue held for its repo: a change there places the issue.
-export type HeldButton = "split" | "run_anyway" | "open_issue" | "remove_issue" | "replan" | "open_fix" | "step_done" | "goal_repos";
+export type HeldButton = "split" | "run_anyway" | "open_issue" | "remove_issue" | "replan" | "open_fix" | "step_done" | "plan_again_issue" | "goal_repos";
 
 export type BoardColumn = "queued" | "running" | "review" | "done" | "attention" | "stopped";
 
@@ -559,6 +560,10 @@ export const goalsApi = {
   // Remove an issue from its goal. force: also when its task has a pull request open, which is left open.
   removeIssue: (goalId: string, ref: string, force = false) =>
     send<{ dropped: string; task_canceled: string | null }>(`/v1/goals/${goalId}/issues/${refInPath(ref)}${force ? "?force=true" : ""}`, { method: "DELETE" }, { changes: [{ kinds: ["issue", "task", "goal", "plan", "needs"], goal: goalId }] }),
+  // Frees an issue held for a person and plans its goal again (planner/person_hold_api.py): the goal goes back to
+  // planning, or a watching goal's intake runs again. It changes the goal, its plan, its issues and the needs list.
+  planIssueAgain: (goalId: string, ref: string) =>
+    send<{ ref: string; lifted: boolean; said?: string[] }>(`/v1/goals/${goalId}/issues/${refInPath(ref)}/plan-again`, { method: "POST" }, { changes: [{ kinds: ["goal", "plan", "issue", "needs"], goal: goalId }] }),
   // Close an issue the goal removed, as won't do, the way its tracker closes one (planner/close_removed.py).
   closeRemovedIssue: (goalId: string, ref: string) =>
     send<{ ref: string; closed: boolean }>(`/v1/goals/${goalId}/issues/${refInPath(ref)}/close`, { method: "POST" }, { changes: [{ kinds: ["issue"], goal: goalId }] }),

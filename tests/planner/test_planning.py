@@ -1193,7 +1193,7 @@ def test_an_issue_only_a_person_can_do_is_held_for_them_with_a_one_click_fix_and
         i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"] if i["ref"] == grant
     )
     assert card["held_kind"] == "person" and card["lifted_by"] == "do_step"
-    assert card["held_buttons"] == ["open_fix", "step_done", "open_issue"]
+    assert card["held_buttons"] == ["open_fix", "step_done", "plan_again_issue", "open_issue"]
     assert card["held_fix"] == {"label": "Open the GitHub App", "href": "https://github.com/settings/apps"}
     assert card["held_reason"].startswith('Needs a person: grant the GitHub App "Code scanning alerts: Read-only"')
     assert any(ref == grant and "No code change can do this" in body for ref, body in getattr(github, "comments", []))

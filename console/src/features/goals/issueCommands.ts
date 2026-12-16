@@ -12,13 +12,21 @@ const removeAsks = (says: string): Asks => ({ title: "Remove the issue from the 
 // Closes an issue in its tracker by where it stands in the goal (planner/close_removed.py): one the goal
 // removed, as work that will not be done, and one the plan left for a person, as done.
 const close_removed = sending("goals.close_removed", { label: "Close the removed issue as won't do", short: "Close it as won't do" }, "Closes an issue the goal removed, as work that will not be done.", ["goal", "issue"], sends("closeRemovedIssue", (given) => [goal(given), issue(given)]));
-const step_done: Sends<"closeRemovedIssue"> = {
+const step_done: Sends<"closeRemovedIssue"> & { asks: Asks } = {
   ...close_removed,
   id: "goals.step_done",
   label: "Mark a person's step done",
   short: "Done",
   says: "Closes the issue of a step only a person can take, as done, so the goal goes on.",
+  asks: {
+    title: "Close the issue as done?",
+    says: "Done closes the issue as done in its tracker, even when nothing was built. Press it only when the step is finished.",
+    confirm: "Close as done",
+  },
 };
+
+// Frees an issue the plan left for a person and plans its goal again (planner/person_hold_api.py).
+const plan_again_issue = sending("goals.plan_again_issue", { label: "Plan the issue again", short: "Plan again" }, "Frees an issue left for a person, and plans the goal again so the new plan decides on it.", ["goal", "issue"], sends("planIssueAgain", (given) => [goal(given), issue(given)]));
 
 export const ISSUE = {
   run_anyway: sending("goals.run_anyway", { label: "Run the held issue anyway", short: "Run anyway" }, "Makes the held issue a task, whatever its size and gaps.", ["goal", "issue"], sends("runAnyway", (given) => [goal(given), issue(given)])),
@@ -41,5 +49,6 @@ export const ISSUE = {
   ),
   close_removed,
   step_done,
+  plan_again_issue,
   add: sending("goals.add_issues", { label: "Add issues to the goal", short: "Add to goal" }, "Adds the issues picked to the goal.", ["goal", "issues"], sends("addIssues", (given) => [goal(given), taken(given, "issues")])),
 };

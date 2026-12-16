@@ -1139,7 +1139,12 @@ person's step holds the issue again. An issue in a repo the save removed stays h
 the goal lacks is not a person's step: it is held for its repo ("Picking repos").
 Needs you offers `do_step`: its first button opens the place (`health/destination.button`, the System health setup
 card's), its second, Done, closes the issue as done (`close_removed.py`), and the goal is met once nothing else is
-left. A plan whose every issue is left for a person is valid. The System health problem the goal was started on
+left. Done asks first: it closes the issue as done in its tracker, even when nothing was built. The third, Plan
+again (`plan_again_issue`), lifts that one hold (`issue_repo.lift_person_hold`, which also clears the plan's
+decision on the issue) and plans the goal again (`planner/person_hold_api.py`, `POST
+/v1/goals/{id}/issues/{ref}/plan-again`): a goal that plans its own issues goes back to planning, and a watching
+goal runs its intake again. The route refuses an issue not held for a person in the goal, and a goal that has
+ended. The fourth button opens the issue (`actions.LIFT_BUTTONS`). A plan whose every issue is left for a person is valid. The System health problem the goal was started on
 becomes `setup`, chosen by `planner` unless a sysadmin chose its kind, so no fix starts on it again
 (`health/store.left_for_person`).
 A coding run can find the same: its prompt (`repo-task-v7`) tells it to change no file and end with "Needs a

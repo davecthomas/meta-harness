@@ -78,6 +78,7 @@ from meta_harness.planner import (
     label_watch,
     later_work,
     branch_checks,
+    person_hold_api,
     person_steps,
     aside,
     goals,
@@ -3290,6 +3291,7 @@ def create_app(
         ),
     )
     close_removed.register(app, operator, load, tracker)
+    person_hold_api.register(app, operator, load, events, plan_again, apply_change)
     goal_cleanup.register(app, operator)
     spec_files.register(app, operator, readable)
     issue_finder.register(app, operator, readable, tracker, bound_tracker, goal_settings)

@@ -107,7 +107,7 @@ LIFT_BUTTONS = {
     # No plan, no start: an issue the approved plan does not cover runs only once a plan takes it in.
     "plan_or_run": ("replan",),
     # The place the step is done in first, when the plan named one: one click does it (person_steps.py).
-    "do_step": ("open_fix", "step_done", "open_issue"),
+    "do_step": ("open_fix", "step_done", "plan_again_issue", "open_issue"),
     # The goal's Repos field first: a change there places the issue and plans the goal again (issue_repo.py).
     "choose_repo": ("goal_repos", "remove_issue", "open_issue"),
     "grant_github": (),
