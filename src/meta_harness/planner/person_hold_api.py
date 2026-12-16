@@ -100,6 +100,10 @@ def register(
             said = await apply_change(goal_id, who, asked["text"])
         if said:
             log.warning(
-                "goal %s: %s was freed to plan again, but no planning run started: %s", goal_id, ref, " ".join(said)
+                "goal %s: %s was freed to plan again, but no planning run started: %s",
+                goal_id,
+                ref,
+                " ".join(said),
+                extra={"problem": "work"},
             )
         return {"ref": ref, "lifted": True, **({"said": said} if said else {})}
