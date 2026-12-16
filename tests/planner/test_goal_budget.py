@@ -179,7 +179,7 @@ def test_no_goal_spends_without_a_hard_cap(world):
     above = client.post(
         "/v1/goals", json={"statement": "Fix", "repos": [REPO], "label": "x", "max_usd": "150"}, headers=OPERATOR
     )
-    assert above.status_code == 422 and "raise max_goal_usd in the task policy" in above.json()["detail"]
+    assert above.status_code == 422 and "under Configuration, Task policy." in above.json()["detail"]
 
     # No budget given: none. Nothing stops the goal for what it spends in all, and each task keeps its own limit
     # (the owner, 2026-11-29). The ceiling is still said, for a budget set later.
