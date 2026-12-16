@@ -26,6 +26,7 @@ from meta_harness.planner import (
     intake,
     issue_repo,
     person_steps,
+    plan_view,
     plan_pass,
     plans,
     ready,
@@ -561,7 +562,9 @@ def _decision(
             "says": "Muxxy is starting the planner task for the new issues. Their plan shows here once the planner writes it.",
             "buttons": [],
         }
-    tasks = len(plan.get("drafts") or [])
+    tasks = (glance or {}).get("tasks")
+    if tasks is None:
+        tasks = len(plan_view.tasks_of(plan))
     if not plan_pass.planning(goal):
         # A goal canceled or paused while it was planning never had its plan approved, and the page said it had.
         if goal["status"] in ("canceled", "paused") and not goal.get("plan_approved_at"):
@@ -696,6 +699,8 @@ def _decision(
         else:
             of_budget = f" of your {_usd(budget)} budget" if budget is not None else ""
             says += f" Running them may spend up to {_usd(spend)}{of_budget}."
+    if goal.get("autonomy") != "yolo" and tasks:
+        says += f" Approve the plan to start its {_count(tasks, 'task')}."
     return {
         "state": "ready",
         "says": says,
