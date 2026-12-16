@@ -1694,6 +1694,11 @@ A large issue can spend a task's whole limit without finishing. So one model cal
 (`planner/sizing.py`). The planner or an operator can split a large issue into parts that replace it. Once any part is
 recorded, the issue can't be split again, even if the tracker refused the others (`planner/split_issue.py`).
 
+The planner reads an issue's acceptance checks as the list items under a heading named Acceptance checks, More
+acceptance checks, Acceptance criteria, Tests, Checks, Done when or Definition of done, in any case and with or without
+a trailing colon (`issue_text.checks_as_written`). With none, `known_missing` marks the checks missing. A part the
+planner writes into an issue goes under `Acceptance checks`.
+
 An issue whose task stopped at a turn or time limit, with no pull request, is split the same way when the task is
 larger than one run (`supervisor/too_large.py`, `larger_than_a_run`). Muxxy splits it itself while it has an
 `auto_split` try left on the issue. After that, the issue's card offers Split (`auto_split.offers_split`), and the

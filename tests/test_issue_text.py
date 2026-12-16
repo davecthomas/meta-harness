@@ -52,3 +52,10 @@ def test_the_checks_as_written_keep_their_backticks_and_acceptance_checks_drop_t
     ]
     assert issue_text.acceptance_checks(BODY) == [check.strip("`") for check in written]
     assert [issue_text.is_command(check) for check in written] == [True, True, False]
+
+
+def test_checks_are_read_under_the_headings_people_use():
+    assert issue_text.checks_as_written("## Tests\n\n- a\n- b\n") == ["a", "b"]
+    assert issue_text.checks_as_written("### Acceptance criteria:\n- a\n") == ["a"]
+    assert issue_text.checks_as_written("Why.\n\n## Done when\n\n- [ ] a\n") == ["a"]
+    assert issue_text.checks_as_written("## Notes\n\n- a\n") == []
