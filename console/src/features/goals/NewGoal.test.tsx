@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { NewGoal } from "./NewGoal";
 import { changed } from "../../data";
 import { holdSends, isBusy } from "../../pressTest";
-import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
+import { CHECK_FIRST } from "../../action";
 import { theme } from "../../theme";
 
 // The New goal page, one decision at a time (docs/technical-design.md).
@@ -341,11 +341,11 @@ test("stepping between panels is not leaving: nothing asks, under the router the
   await next(2);
 
   expect(router.state.location.search).toContain("step=3");
-  expect(screen.queryByText("Save your changes?")).toBeNull();
+  expect(screen.queryByText("Discard your changes?")).toBeNull();
   expect(screen.getByTestId("step-3").getAttribute("data-open")).toBe("true");
   fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
   await next(3);
-  expect(screen.queryByText("Save your changes?")).toBeNull();
+  expect(screen.queryByText("Discard your changes?")).toBeNull();
   expect(await screen.findByText("How much Muxxy does without asking")).toBeTruthy();
 });
 
@@ -354,9 +354,10 @@ test("leaving a started New goal asks first: keep editing stays, discard leaves"
   await pick("describe");
 
   await act(() => router.navigate("/goals"));
-  expect(await screen.findByText("Save your changes?")).toBeTruthy();
+  expect(await screen.findByText("Discard your changes?")).toBeTruthy();
+  expect(within(screen.getByRole("dialog")).queryByRole("button", { name: "Save" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
-  await waitFor(() => expect(screen.queryByText("Save your changes?")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Discard your changes?")).toBeNull());
 
   await act(() => router.navigate("/goals"));
   fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
@@ -374,29 +375,6 @@ async function describedUnder(create: () => Promise<Response>) {
   await screen.findByRole("heading", { name: "Add a CSV export" });
   return router;
 }
-
-test("Save in the leave prompt that gets no answer says Muxxy may have made the goal, and stays", async () => {
-  const router = await describedUnder(() => Promise.reject(new TypeError("Failed to fetch")));
-  await act(() => router.navigate("/goals"));
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-
-  const failed = await within(dialog).findByTestId("action-failed");
-  expect(failed.textContent).toContain(CHECK_FIRST);
-  expect(failed.textContent).not.toContain("saved nothing");
-  expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
-  expect(screen.queryByText("Goals list")).toBeNull();
-});
-
-test("Save in the leave prompt that is refused says why and that nothing changed", async () => {
-  const router = await describedUnder(() => respond({ detail: "connect your GitHub account first" }, 409));
-  await act(() => router.navigate("/goals"));
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-
-  expect((await within(dialog).findByTestId("action-failed")).textContent).toBe(`connect your GitHub account first ${NOTHING_CHANGED}`);
-  expect(screen.queryByText("Goals list")).toBeNull();
-});
 
 test("Save that gets no answer says Muxxy may have saved the goal, never that nothing was created", async () => {
   await describedUnder(() => Promise.reject(new TypeError("Failed to fetch")));
@@ -1003,21 +981,6 @@ test("with goals picked, Save is disabled with its note and creates nothing", as
   expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(created).toEqual([]);
-});
-
-test("the leave-page save with goals picked keeps the person here, with the note and the goals chosen", async () => {
-  const created: Record<string, unknown>[] = [];
-  const router = editorRouter(created, [], goalsPages([OPEN("g-late", "Late goal in o/a", ["o/a"])]));
-  await toLastPanel();
-  await choose("Late goal");
-
-  await act(() => router.navigate("/goals"));
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(created).toEqual([]));
-  expect(router.state.location.pathname).toBe("/goals/new");
-  expect(screen.getByTestId("save-cannot-wait")).toBeTruthy();
-  expect(screen.getByTestId("starts-when").textContent).toBe("Starts when Late goal in o/a end.");
 });
 
 test("when the open goals cannot be read, Start after says why and takes a typed id", async () => {
