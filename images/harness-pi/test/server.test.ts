@@ -648,6 +648,43 @@ test("a planning profile drafts issues with create_issue, which records them and
 	await gateway.close();
 });
 
+test("plan_issue keep records the checks and paths it is given, and nothing extra when it has none", async () => {
+	const call = (id: string, input: Record<string, unknown>) =>
+		turn({ finish_reason: "tool_use", tool_calls: [{ id: `toolu_${id}`, name: "plan_issue", input }], token: `tok-${id}` });
+	const steps = [
+		call("a", {
+			ref: "jira:VL-1",
+			decision: "keep",
+			reason: "Ready after checks.",
+			checks: [" npm test ", "npm test", "npm run typecheck"],
+			paths: ["src/api"],
+		}),
+		call("b", { ref: "jira:VL-2", decision: "keep", reason: "Ready as it is." }),
+	];
+	const gateway = await startGateway((n) => ({ body: steps[n - 1] ?? DONE_TURN }));
+	const server = await startServer(gateway.url);
+	const profile = { name: "pi-plan", tools: ["read", "create_issue"], max_turns: 10, max_minutes: 5 };
+	await api(server, "POST", "/run", runBody({ profile }));
+	const events = await eventsUntilFinished(server, "task-1:0");
+	assert.deepEqual(
+		events.filter((e) => e.type === "issue_planned").map((e) => e.data),
+		[
+			{
+				ref: "jira:VL-1",
+				decision: "keep",
+				reason: "Ready after checks.",
+				depends_on: [],
+				replaced_by: [],
+				checks: ["npm test", "npm run typecheck"],
+				paths: ["src/api"],
+			},
+			{ ref: "jira:VL-2", decision: "keep", reason: "Ready as it is.", depends_on: [], replaced_by: [] },
+		],
+	);
+	await server.stop();
+	await gateway.close();
+});
+
 test("a planning profile decides on existing issues and summarizes its plan, with the tools create_issue brings", async () => {
 	const call = (id: string, name: string, input: Record<string, unknown>) =>
 		turn({ finish_reason: "tool_use", tool_calls: [{ id: `toolu_${id}`, name, input }], token: `tok-${id}` });
