@@ -9,6 +9,7 @@ import pytest
 
 from meta_harness.costs import model_source
 from meta_harness.events.types import CHANGED, CHANGES, EVERYONES, OWN, REGISTRY, naming
+from meta_harness.planner import follow_ups
 from meta_harness.tasks import run_times, spend
 
 pytestmark = pytest.mark.console_source
@@ -62,6 +63,13 @@ def test_a_cost_counted_at_the_harvest_changes_no_page_by_itself():
     assert counted_later, "the harvest counts more than a task's own runs"
     for name in counted_later:
         assert "spend" not in CHANGES[name], name
+
+
+def test_a_follow_up_filed_or_added_to_changes_its_goal():
+    """The goal's page shows the follow-ups that hold its findings. A sweep marks a goal met before it files its
+    last pull request's follow-ups, so the page reads the goal again when Muxxy records one."""
+    for name in (follow_ups.FILED, follow_ups.ADDED):
+        assert "goal" in CHANGES[name], name
 
 
 def test_a_persons_own_events_and_everyones_name_no_goal():

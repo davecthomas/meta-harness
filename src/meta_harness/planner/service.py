@@ -35,7 +35,9 @@ tasks are done, and reports the merge or close of a `ready` or
 covers, met, canceled, paused or stalled, is followed up hourly instead: its
 issues' labels refreshed and its canceled tasks' pull requests watched for
 their end (sweep.follow_up_goal), and so are the canceled tasks of no goal
-(sweep.follow_up_goalless).
+(sweep.follow_up_goalless). The look of a goal met or canceled in the last
+week also files the follow-ups of its merged pull requests that are not filed
+yet.
 """
 
 from meta_harness import errors
@@ -1101,7 +1103,8 @@ def create_app(
         # Then what System health files on its own, and what each filed issue is told (health/filing.py).
         await health_filing.sweep(tracker, events)
         # A goal no sweep covers, a met one most of all, keeps its issues' labels and its canceled tasks'
-        # pull request ends true for costs by label and by outcome, less often. When each last ran is kept in
+        # pull request ends true for costs by label and by outcome, less often. One that ended in the last week
+        # also files the follow-ups its sweep could not. When each last ran is kept in
         # the database, so a deploy's restart runs neither again before its time (passes.when_due).
         await passes.when_due("follow-up", FOLLOW_UP_SECONDS, follow_up)
         # Each registered repo's open security alerts become issues, once a day. The deployment's own work: the
