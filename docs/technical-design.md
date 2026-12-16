@@ -1387,6 +1387,8 @@ the chain: the planner sends the goal back to work without asking, and the next 
 named become gaps that start `Not planned:`. A goal that only plans and a watching goal are planned whole
 (`planner/later_work.py`). The Plan page compares a plan with no version from before the last one whose tasks became
 issues (`plan_view.baseline`), so a later plan never shows the built plan's tasks as removed.
+The plan's figures (`plan_view.glance`) count every task it runs: its new drafts and each picked issue it keeps
+to run as it is. A plan waiting for approval below YOLO ends its sentence with "Approve the plan to start its N tasks."
 
 Each later run counts against the goal's budget and the 20 runs an hour one goal may start. For a goal with a budget,
 a later run also starts the count of what planning spends unasked again (`planning_spend.refusal`). A goal with no
