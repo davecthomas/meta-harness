@@ -707,6 +707,13 @@ Paused, or Pausing while its run finishes its step (`shown_of` in `planner/board
 need (`need_ref`), and Undo split while none of its parts is at work ([Sizing and splitting
 issues](#sizing-and-splitting-issues)). The progress figure counts the parts and leaves the split issue out.
 
+**What an issue's box is.** One function in `planner/board.py` (`opens`) serves each issue two fields. `card` is false for
+a split issue whose parts run in its place (`split_in_place`), and true otherwise. `opens` says what its box opens: a
+`task` (`task_id`), the `parts` of a split issue (each with its `ref` and `task_id`), or `waiting` for any other issue
+with no task, with `why` (the card's own line) and `waits_for` (the open issues it depends on). The Board draws no card
+for an issue whose `card` is false, so no column and no "N of M tasks done" counts it. Its parts keep their "Split from"
+line. The Graph draws it as a node marked split into its parts, in no column, and the Table lists it as split into its parts.
+
 **The Repos page** (`console/src/features/repos`) lists each repo with an open goal or a registry entry, a failing
 base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
 checked commit passes on the code host and in the sandbox, the fix task for a failing base, how long the checks

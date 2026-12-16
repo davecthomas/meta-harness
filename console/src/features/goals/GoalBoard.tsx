@@ -55,6 +55,12 @@ export function columnOf(issue: Pick<IssueProgress, "column">): Column {
   return issue.column ?? "queued";
 }
 
+// Whether an issue gets a card: the planner serves it (planner/board.py). A split issue whose parts run in its place
+// gets none, so no column or count holds it.
+export function hasCard(issue: Pick<IssueProgress, "card">): boolean {
+  return issue.card !== false;
+}
+
 // Each issue's column, and how far right the graph draws it: past every issue it waits on and every issue it
 // was split from. 0 for an issue with none of either among those shown.
 export function layout(issues: IssueProgress[]): { column: Map<string, Column>; depth: Map<string, number> } {
@@ -253,8 +259,8 @@ function IssueCard(props: {
 // a split issue's parts are its tasks, and the split issue itself is not counted.
 // goal: the goal, for how it stands against its budget: past it, the spend line says so and the bar changes color.
 export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgress[]; spend: Record<string, number>; budget: string | null; onSpend?: () => void; goal?: Goal }) {
-  // The parts of a split issue are counted, never the split issue itself: its parts did its work.
-  const counted = props.issues.filter((i) => !i.split_in_place);
+  // An issue with no card (a split issue) is never counted: its parts did its work.
+  const counted = props.issues.filter(hasCard);
   const done = counted.filter((i) => columnOf(i) === "done").length;
   const spent = props.goal && perMonth(props.goal) ? spentOf(props.goal) : Object.values(props.spend).reduce((a, b) => a + b, 0);
   const budget = props.budget ? Number(props.budget) : null;
@@ -311,7 +317,8 @@ export function GoalBoard(props: {
 }) {
   const need = servedNeed(props.needs ?? []);
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
-  const { column } = layout(props.issues);
+  const withCards = props.issues.filter(hasCard);
+  const { column } = layout(withCards);
   const from = originals(props.all ?? props.issues);
   const goalId = props.goalId;
   return (
@@ -319,7 +326,7 @@ export function GoalBoard(props: {
     <SplitWindows issues={props.all ?? props.issues}>
       <SimpleGrid cols={{ base: 1, sm: 3, lg: 5 }} spacing="sm" mb="lg">
         {COLUMNS.map((c) => {
-          const cards = props.issues.filter((i) => column.get(i.ref) === c.key);
+          const cards = withCards.filter((i) => column.get(i.ref) === c.key);
           if (c.key === "stopped" && !cards.length) return null;
           return (
             <Stack key={c.key} gap="xs" data-testid={`column-${c.key}`}>
@@ -485,6 +492,8 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
             const came = (from.get(i.ref) ?? []).map(refLabel).join(" and ");
             const why = i.was_split ? i.split_why || (i.split_into?.length ? null : i.held_reason) : null;
             const task = i.task_id ? props.tasks[i.task_id] : undefined;
+            // A split issue is drawn as split into its parts, in no column: its parts hold its work.
+            const split = !hasCard(i);
             const where = column.get(i.ref)!;
             const title = task?.name || task?.title || i.title || refLabel(i.ref);
             // Under the pointer or holding the keyboard: a light fill, and a neutral node's border turns strong.
@@ -495,7 +504,7 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
                 {/* Done and needs-you keep their border's color and width under the pointer and the keyboard. */}
                 <rect x={INSET} y={INSET} width={NODE_W - BOX_BORDER_WIDTH} height={NODE_H - BOX_BORDER_WIDTH} rx={6}
                   fill={on ? "var(--mantine-color-default-hover)" : "var(--mantine-color-body)"}
-                  stroke={on && NODE_COLORS[where] === "neutral" ? colors.strong : colors[NODE_COLORS[where]]} strokeWidth={BOX_BORDER_WIDTH} />
+                  stroke={split || (on && NODE_COLORS[where] === "neutral") ? colors.strong : colors[NODE_COLORS[where]]} strokeWidth={BOX_BORDER_WIDTH} />
                 {/* The focus ring, inside the border, shown only while the keyboard is on the node (styles.css). */}
                 {i.task_id && (
                   <rect className="mh-graph-ring" x={RING} y={RING} width={NODE_W - 2 * RING} height={NODE_H - 2 * RING} rx={4}
@@ -508,7 +517,7 @@ export function GoalGraph(props: { issues: IssueProgress[]; all?: IssueProgress[
               </>
             );
             return (
-              <g key={i.ref} transform={`translate(${p.x},${p.y})`} data-testid={`node-${i.ref}`} data-column={where}>
+              <g key={i.ref} transform={`translate(${p.x},${p.y})`} data-testid={`node-${i.ref}`} data-column={split ? "split" : where}>
                 {/* A node with a task is a link to it, as a Board card's title is: Enter or a click opens the task, and
                     Cmd-click or a middle click opens it in a new tab. */}
                 {i.task_id ? (

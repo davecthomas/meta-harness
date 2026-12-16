@@ -545,3 +545,31 @@ def test_an_issue_the_approved_plan_does_not_cover_offers_no_run_button():
     row = {"set_aside": "why", "held_reason": "it joined the goal after its plan was approved"}
     assert not board.set_aside_retry(row, "active", None)
     assert board.set_aside_retry({**row, "held_reason": "it is a copy of #2"}, "active", None)
+
+
+def test_a_split_issue_has_no_card_and_opens_its_parts_tasks():
+    parent = _row("github:o/r#1", split_into=["github:o/r#2", "github:o/r#3"], replaced=True)
+    parts = [_row("github:o/r#2", task_id="t2", task_status="running"), _row("github:o/r#3")]
+    found = _place([parent, *parts], [_task("t2", "running")])
+    assert found["github:o/r#1"]["card"] is False
+    assert found["github:o/r#1"]["opens"] == {
+        "kind": "parts",
+        "parts": [{"ref": "github:o/r#2", "task_id": "t2"}, {"ref": "github:o/r#3", "task_id": None}],
+    }
+    assert found["github:o/r#2"]["card"] is True
+
+
+def test_an_issue_with_a_task_opens_its_task():
+    found = _place([_row(task_id="t1", task_status="running")], [_task("t1", "running")])
+    assert found["github:o/r#1"]["opens"] == {"kind": "task", "task_id": "t1"}
+
+
+def test_a_queued_issue_with_no_task_opens_why_it_waits():
+    first = _row("github:o/r#1")
+    second = _row("github:o/r#2", depends_on=["github:o/r#1"])
+    found = _place([first, second])
+    opens = found["github:o/r#2"]["opens"]
+    assert opens["kind"] == "waiting"
+    assert opens["why"] == found["github:o/r#2"]["says"] != ""
+    assert opens["waits_for"] == ["github:o/r#1"]
+    assert found["github:o/r#2"]["card"] is True

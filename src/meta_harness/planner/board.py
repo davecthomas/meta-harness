@@ -496,9 +496,26 @@ def already_done(row: dict, task: dict | None) -> str | None:
     return reason[len(ALREADY_DONE_REASON) :].strip() or None
 
 
+def opens(row: dict, by_ref: dict[str, dict], why: str) -> dict[str, Any]:
+    """What an issue's box opens, the one rule every view uses: its task; for a split issue whose parts run in its
+    place, those parts and their tasks; else why it has no task yet (why: the card's own line) and the open issues
+    it waits for."""
+    if replaced(row):
+        return {
+            "kind": "parts",
+            "parts": [
+                {"ref": ref, "task_id": (by_ref.get(ref) or {}).get("task_id")} for ref in row.get("split_into") or []
+            ],
+        }
+    if row.get("task_id"):
+        return {"kind": "task", "task_id": row["task_id"]}
+    waits_for = [d for d in row.get("depends_on") or [] if d in by_ref and by_ref[d].get("state") != "closed"]
+    return {"kind": "waiting", "why": why, "waits_for": waits_for}
+
+
 def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) -> list[dict]:
     """Give each of the goal's issue rows (progress.issues_progress) its decisions: column, says, says_shown, need_ref,
-    need_key, at_work, split_in_place, held_by_system, fixable, fix_note, remove_effect, set_aside_retry,
+    need_key, at_work, split_in_place, card, opens, held_by_system, fixable, fix_note, remove_effect, set_aside_retry,
     set_aside_button, already_done and undo_split. needs:
     the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same. A row
     in Needs attention loses its `set_aside`, so no page lists it as set aside too."""
@@ -582,6 +599,9 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                 # column its stage puts it. Its card shows the live line, and the goal page streams it.
                 "at_work": shown.working(task_facts(row, task)) if (task or row.get("task_status")) else False,
                 "split_in_place": replaced(row),
+                # Whether the issue gets a card: a split issue's parts run in its place, so it gets none.
+                "card": not replaced(row),
+                "opens": opens(row, by_ref, said.text),
                 "held_by_system": system,
                 "fixable": fixable,
                 "fix_note": note,
