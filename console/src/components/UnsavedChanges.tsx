@@ -14,7 +14,9 @@ export interface UnsavedChangesOptions {
   // when saved. A send that failed throws its error: the dialog stays open and says what the failure means
   // beside Save, such as that nothing changed after a refusal, or to check the page after a lost answer.
   // Resolves false only when it sent nothing (the person closed the editor's own review): the dialog says so.
-  save: (run: Run) => Promise<boolean>;
+  // Omit it when saving would make something the person didn't choose to make: the dialog then offers only
+  // Keep editing and Discard.
+  save?: (run: Run) => Promise<boolean>;
   // Drops the changes.
   discard: () => void;
   // Whether save opens the editor's own dialog (such as a review with a note): the prompt steps aside while
@@ -98,7 +100,9 @@ export function useUnsavedChanges(options: UnsavedChangesOptions): UnsavedChange
   // Saves, then leaves. A save that failed or sent nothing keeps the dialog open, with why beside Save.
   async function save(run: Run) {
     if (!pending) return;
-    if (!(await latest.current.save(run))) throw new NotSent("Muxxy sent nothing, so it saved nothing.", "Keep editing, or press Save again.");
+    const saveIt = latest.current.save;
+    if (!saveIt) return;
+    if (!(await saveIt(run))) throw new NotSent("Muxxy sent nothing, so it saved nothing.", "Keep editing, or press Save again.");
     released.current = true;
     const { go } = pending;
     setPending(null);
@@ -119,6 +123,7 @@ export function useUnsavedChanges(options: UnsavedChangesOptions): UnsavedChange
     setPending(null);
   }
 
+  const canSave = !!options.save;
   const element = (
     <>
       <RouteGuard shouldBlock={shouldBlock} ask={ask} ownsQuery={!!options.ownsQuery} />
@@ -127,17 +132,21 @@ export function useUnsavedChanges(options: UnsavedChangesOptions): UnsavedChange
       <Modal
         opened={pending !== null && !(saving.busy && options.saveOpensDialog)}
         onClose={() => !saving.busy && keepEditing()}
-        title="Save your changes?"
+        title={canSave ? "Save your changes?" : "Discard your changes?"}
         centered
         zIndex={getDefaultZIndex("modal") + 1}
       >
-        <Text size="sm" mb="lg">You have unsaved changes to {options.describe}.</Text>
+        <Text size="sm" mb="lg">
+          {canSave ? `You have unsaved changes to ${options.describe}.` : `You have unsaved changes to ${options.describe}. Leaving discards them.`}
+        </Text>
         <Group justify="flex-end" align="flex-start" gap="sm">
           <Button variant="default" disabled={saving.busy} onClick={keepEditing}>Keep editing</Button>
           <Button color="red" variant="light" leftSection={<IconTrash size={16} />} disabled={saving.busy} onClick={discard}>Discard</Button>
-          <ActionButton action={saving} doing="Saving…" leftSection={<IconDeviceFloppy size={16} />} run={save}>
-            Save
-          </ActionButton>
+          {canSave && (
+            <ActionButton action={saving} doing="Saving…" leftSection={<IconDeviceFloppy size={16} />} run={save}>
+              Save
+            </ActionButton>
+          )}
         </Group>
       </Modal>
     </>
