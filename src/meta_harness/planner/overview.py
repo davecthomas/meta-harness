@@ -323,6 +323,20 @@ def needs(goal: dict, links: list[dict], tasks: list[dict]) -> list[dict[str, st
     return [{"need": need["action"], "about": need["title"], "why": need["what"]} for need in found]
 
 
+def counted(links: list[dict], tasks: list[dict]) -> list[dict]:
+    """The goal's tasks that count as its work: not the task of a split issue whose parts run in its place, since
+    the parts' tasks do that work. It is the Board's rule (board.counts), so the report agrees with every page."""
+    from meta_harness.planner import board
+
+    by_id = {t["id"]: t for t in tasks}
+    left_out = {
+        link["task_id"]
+        for link in links
+        if link.get("task_id") in by_id and not board.counts(link, by_id[link["task_id"]])
+    }
+    return [t for t in tasks if t["id"] not in left_out]
+
+
 def goal_facts(
     goal: dict,
     links: list[dict],
@@ -333,6 +347,7 @@ def goal_facts(
     latest_remedy: dict | None = None,
 ) -> dict[str, Any]:
     """What the records say of one running goal now, for a report."""
+    tasks = counted(links, tasks)
     moved = [_when(t.get("status_changed_at")) for t in tasks] + [_when((update or {}).get("created_at"))]
     return {
         "goal_id": goal["id"],
@@ -516,7 +531,7 @@ def gather(tasks: Any, events: Any, before: dict | None, since: datetime | None)
     for goal in running_goals():
         with db.session(autocommit=True) as conn:
             links = store.links(conn, goal["id"])
-        of_goal = tasks.list(None, goal["id"], None)
+        of_goal = counted(links, tasks.list(None, goal["id"], None))
         update = next(iter(updates.latest(goal["id"], 1)), None)
         changes, read_to = _changes(events, of_goal, position)
         newest = max(newest, read_to)
@@ -588,7 +603,8 @@ def named_records(tasks: Any, events: Any, question: str, found: dict[str, Any])
         except store.NotFound:
             goals.append({"goal_id": goal_id, "in_record": False})
             continue
-        of_goal = tasks.list(None, goal_id, None)
+        with db.session(autocommit=True) as conn:
+            of_goal = counted(store.links(conn, goal_id), tasks.list(None, goal_id, None))
         goals.append(
             {
                 "goal_id": goal_id,
