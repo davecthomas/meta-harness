@@ -218,6 +218,8 @@ class Tracker:
 class Events:
     def __init__(self, found: list[dict]) -> None:
         self.found, self.emitted = found, []
+        # Each emitted event's envelope fields, such as its task and tags, in the order emitted.
+        self.fields: list[dict] = []
 
     def read(self, from_position, limit, **filters):
         assert filters["task_id"] == "t-1"
@@ -225,6 +227,7 @@ class Events:
 
     def emit(self, event_type, payload=None, **fields):
         self.emitted.append((event_type, payload))
+        self.fields.append(fields)
 
 
 @pytest.fixture
@@ -276,6 +279,28 @@ def test_a_merged_pull_request_with_follow_ups_gets_one_issue_ready_to_pick_up_w
         "follow_ups_filed",
         {"ref": "github:o/r#50", "from_ref": "github:o/r#1", "goal_id": "g-1", "pr_url": PR, "findings": 2},
     )
+
+
+class Outbox(Events):
+    """An event client whose last events wait in its outbox, unread, until it is flushed."""
+
+    def __init__(self, found: list[dict], waiting: list[dict]) -> None:
+        super().__init__(found)
+        self.waiting = waiting
+
+    def flush(self, timeout=10.0):
+        self.found, self.waiting = [*self.found, *self.waiting], []
+        return True
+
+
+def test_a_merge_the_same_pass_recorded_is_read_before_the_link_is_looked_at(world):
+    """The hourly look records a canceled task's late merge, then files at once. Read before the merge reached the
+    event service, the link would be remembered as leaving nothing and never looked at again."""
+    tracker, recorded = Tracker(), _events([2])
+
+    filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Outbox(recorded[:-1], recorded[-1:]), []))
+
+    assert filed == ["github:o/r#50"] and world == [("github:o/r#1", "github:o/r#50")]
 
 
 def test_a_pull_request_with_no_follow_ups_files_nothing_and_is_not_looked_at_again(world):
@@ -370,6 +395,32 @@ def test_a_finding_open_in_another_follow_up_is_added_to_it_once_and_not_filed_a
     ((ref, comment),) = tracker.comments
     assert ref == "github:o/r#50" and "raised this finding again" in comment and PR in comment
     assert "The rule misses one more case." in comment, "once, though the sweep ran twice"
+
+
+def test_a_finding_added_to_an_open_follow_up_records_it_for_the_goal(world, monkeypatch):
+    """The goal's page lists every follow-up that holds its findings. Muxxy used to record nothing when it only
+    added a goal's findings to an open follow-up as a comment, so the page could never list that issue."""
+    tracker = Tracker()
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2])), []))
+    other = {"ref": "github:o/r#2", "repo": "o/r", "task_id": "t-1", "title": "Another fix"}
+    monkeypatch.setattr(follow_ups, "_unfiled", lambda goal_id: [other])
+    events = Events(_rounds(([{"path": "app.py", "line": 9, "body": "The rule misses one more case."}], [1])))
+
+    asyncio.run(follow_ups.file({"id": "g-2"}, tracker, events, []))
+    asyncio.run(follow_ups.file({"id": "g-2"}, tracker, events, []))
+
+    assert [ref for ref, _ in tracker.comments] == ["github:o/r#50"]
+    added = [(event, fields) for event, fields in zip(events.emitted, events.fields) if event[0] == follow_ups.ADDED]
+    assert added == [
+        (
+            (
+                "follow_ups_added",
+                {"ref": "github:o/r#50", "from_ref": "github:o/r#2", "goal_id": "g-2", "pr_url": PR, "findings": 1},
+            ),
+            {"task_id": "t-1", "actor": "planner", "tags": {"goal_id": "g-2"}},
+        )
+    ], "once, though the sweep ran twice, and named by its goal as the console's reads need"
+    assert not [event for event in events.emitted if event[0] == follow_ups.FILED], "Muxxy filed no new issue"
 
 
 def test_a_pull_request_whose_every_finding_is_open_files_nothing_and_remembers_the_issue(world, monkeypatch):

@@ -4388,5 +4388,33 @@
       "checks"
     ],
     "additionalProperties": true
+  },
+  "follow_ups_added v1": {
+    "type": "object",
+    "properties": {
+      "ref": {
+        "type": "string"
+      },
+      "from_ref": {
+        "type": "string"
+      },
+      "goal_id": {
+        "type": "string"
+      },
+      "pr_url": {
+        "type": "string"
+      },
+      "findings": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "ref",
+      "from_ref",
+      "goal_id",
+      "pr_url",
+      "findings"
+    ],
+    "additionalProperties": true
   }
 }

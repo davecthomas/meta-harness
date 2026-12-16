@@ -1499,6 +1499,23 @@ REGISTRY: list[EventType] = [
             ["ref", "from_ref", "goal_id", "findings"],
         ),
     ),
+    # A merged pull request's follow-up findings raised again, added as a comment to the open follow-up issue that
+    # already holds them (planner/follow_ups.py). Its own type: a reader that counts the issues Muxxy filed reads
+    # follow_ups_filed alone, and one that lists every follow-up of a goal reads both.
+    EventType(
+        "follow_ups_added",
+        1,
+        _object(
+            {
+                "ref": {"type": "string"},
+                "from_ref": {"type": "string"},
+                "goal_id": {"type": "string"},
+                "pr_url": {"type": "string"},
+                "findings": {"type": "integer"},
+            },
+            ["ref", "from_ref", "goal_id", "pr_url", "findings"],
+        ),
+    ),
     EventType(
         "pull_request_commented",
         1,
@@ -2002,7 +2019,11 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "file_changed": (),
     "finding_dismissed": ("task",),
     "finding_resolved": ("task",),
-    "follow_ups_filed": (),
+    # Each names the goal whose findings the follow-up holds, and a goal's follow-ups are part of what its page
+    # shows (docs/specs/goal-whats-left.md). A sweep marks a goal met before it files its last pull request's
+    # follow-ups, so one can arrive after the page last read the goal.
+    "follow_ups_added": ("goal",),
+    "follow_ups_filed": ("goal",),
     "github_connected": ("account", "needs"),
     "github_disconnected": ("account", "needs"),
     # Whose GitHub connection a goal acts as decides whether it asks for a missing permission (actions.for_scopes).

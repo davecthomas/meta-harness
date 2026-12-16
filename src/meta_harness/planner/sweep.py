@@ -85,7 +85,11 @@ tasks' pull requests watched for their end, so costs by label and by outcome
 stay true after the goal ends. It also records each issue the goal holds as
 open that has closed (refresh_states), which the planner does too when the
 goal's page is read, so the goal's record of its issues does not stop at its
-last sweep. It takes in nothing and changes no task. The
+last sweep. A goal met or canceled in the last FOLLOW_UPS_AFTER_END (7 days)
+also files the follow-ups of its merged pull requests that are not filed yet
+(follow_ups.py): the tracker may have refused them at its last sweep, and a
+canceled task's pull request may merge after the goal ended. It takes in
+nothing and changes no task. The
 canceled tasks of no goal, which no goal's sweep lists, have their pull
 requests watched as often (follow_up_goalless).
 """
@@ -93,6 +97,7 @@ requests watched as often (follow_up_goalless).
 import asyncio
 import logging
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from meta_harness import db, errors, goal_repos, outside
@@ -253,14 +258,33 @@ async def sweep_goal(
     return result
 
 
+# How long after a goal ends its hourly look still files the follow-ups of its merged pull requests. A week covers
+# a refusal at its last sweep, which the look tries again each hour, and a canceled task's pull request merged by
+# hand soon after the goal ended. A goal that ended earlier files none: its follow-ups would come weeks late, cost
+# writing passes and leave stale issues in the tracker. Without the bound, the first look would file them for every
+# goal that ended before Muxxy filed follow-ups at all.
+FOLLOW_UPS_AFTER_END = timedelta(days=7)
+
+
+def _ended_lately(goal: dict) -> bool:
+    """Whether the goal ended, met or canceled, within FOLLOW_UPS_AFTER_END. One with no end time did not."""
+    closed_at = goal.get("closed_at")
+    if goal["status"] not in goal_moves.ENDED or not closed_at:
+        return False
+    return datetime.now(UTC) - datetime.fromisoformat(str(closed_at)) <= FOLLOW_UPS_AFTER_END
+
+
 async def follow_up_goal(
     goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, host: code_hosts.CodeHost | None = None
 ) -> SweepResult:
     """For a goal no sweep covers any more: refresh the title and labels of each issue it holds that has a
     task, record each open one that has closed, and record the end of each pull request its canceled tasks
-    left open. A tracker that is told how tasks go is told what changed. Nothing is taken in, and no task or
-    goal changes status."""
+    left open. A tracker that is told how tasks go is told what changed. A goal that ended in the last
+    FOLLOW_UPS_AFTER_END files the follow-ups of its merged pull requests that are not filed yet. Nothing is
+    taken in, and no task or goal changes status."""
     work.current().acting(goal.get("acts_as")).begin()
+    # Every connected tracker: a finding raised again goes on the open follow-up that holds it, in any tracker.
+    connected = tracker
     tracker = goal_tracker(tracker, goal)
     result = SweepResult(goal["id"])
     if watch.watching(goal) and goal["status"] in SWEPT_WATCHING_STATUSES:
@@ -285,6 +309,12 @@ async def follow_up_goal(
     result.errors.extend(await refresh_states(goal, tracker, events, result))
     await _watch_canceled_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
     await epics.close(goal, tracker, result.errors)
+    if _ended_lately(goal):
+        # An ended goal is never swept again. So for a week this look files the follow-ups its last sweep could not,
+        # and those of a pull request merged after the goal ended. A paused goal's sweep files them once it resumes.
+        from meta_harness.planner import follow_ups  # not at module level: it reads goal_tracker from here
+
+        result.follow_ups = await follow_ups.file(goal, connected, events, result.errors)
     return result
 
 

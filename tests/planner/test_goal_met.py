@@ -2,7 +2,7 @@
 
 import pytest
 
-from meta_harness.planner import sweep
+from meta_harness.planner import follow_ups, sweep
 from meta_harness.planner.tracker import Issue
 
 GOAL = "g-test"
@@ -67,6 +67,10 @@ def store(monkeypatch):
     # on the same worker had migrated it, so the sandbox's order failed it.
     monkeypatch.setattr(sweep.epics, "close", close)
     monkeypatch.setattr(sweep.epics, "without", without)
+    # The hourly look of a goal that ended in the last week files its follow-ups, which reads the closed links from
+    # the database too. No link here waits for its follow-ups: test_follow_ups.py and test_follow_ups_hourly.py
+    # file them.
+    monkeypatch.setattr(follow_ups, "_unfiled", lambda goal_id: [])
     return state
 
 

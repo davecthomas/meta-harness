@@ -3,8 +3,9 @@
 A review marks each finding blocking or not (docs/technical-design.md, Review loop). A finding that does not
 block is a follow-up: it is posted on the pull request and does not hold the merge. A comment on a merged pull
 request is where work goes to be forgotten, so once the pull request has merged the sweep files its follow-ups in
-the goal's tracker. The issue has no goal label: the goal that made the pull request still finishes, and a person
-takes the issue into a later goal.
+the goal's tracker. A met or canceled goal is never swept again, so for a week after it ended its hourly look
+(sweep.follow_up_goal) files those not filed yet. The issue has no goal label: the goal that made the pull request
+still finishes, and a person takes the issue into a later goal.
 
 - Every round's follow-ups are kept (`left`), not only the last round's: a fix run fixes the blocking findings
   and leaves the follow-ups, and a later round does not always raise them again. One an operator dismissed, one a
@@ -13,7 +14,7 @@ takes the issue into a later goal.
   file, or one no theme covers, takes the theme that covers most of the pull request's changed files. A pull
   request whose findings span themes files one issue for each.
 - A finding already open in another follow-up issue is added to that issue as a comment, not filed again
-  (`key`, `filings.holding`).
+  (`key`, `filings.holding`). An event records each issue the findings went on, filed or added to (`_record`).
 - A new issue moves to its project's pick-up status (`filings.settle`), as System health's and the security
   alerts' do. It ends with acceptance checks and a `Paths:` line, so a goal can size it and take it in.
 
@@ -49,6 +50,10 @@ EVENT_TYPES = (
 )
 # A pull request's end, as its events record it.
 END_TYPES = ("pull_request_merged", "pull_request_closed")
+# The events that say where a merged pull request's findings went: a new issue Muxxy filed for them, or the open
+# follow-up that already held them, where Muxxy added them as a comment (`_record`).
+FILED = "follow_ups_filed"
+ADDED = "follow_ups_added"
 # A finding's code spans: the names it is about.
 SPAN = re.compile(r"`([^`\n]+)`")
 
@@ -267,6 +272,19 @@ async def _add(
     await _by_ref(tracker, writer, ref).comment(ref, text)
 
 
+def _record(events: Any, kind: str, goal: dict, link: dict, ref: str, pr_url: str, findings: int) -> None:
+    """Records that PR_URL's follow-up findings, FINDINGS of them, went on the issue at REF: filed there (FILED)
+    or added to it (ADDED). Both name the goal, in the tags too. So the goal's page can list every follow-up that
+    holds its findings, and the console reads the goal again when Muxxy records one (events/types.py CHANGES)."""
+    events.emit(
+        kind,
+        {"ref": ref, "from_ref": link["ref"], "goal_id": goal["id"], "pr_url": pr_url, "findings": findings},
+        task_id=link["task_id"],
+        actor="planner",
+        tags={"goal_id": goal["id"]},
+    )
+
+
 def _which(link: dict, pr_url: str, first: str) -> str:
     """What names a merged pull request in the keys of its follow-ups: the issue for the task's first merged pull
     request (FIRST), as before a task had a second one, and the issue with the pull request for a later one. So a
@@ -380,6 +398,7 @@ async def _file_pull(
     for ref, picked in again_on.items():
         await _add(goal, link, ref, pr_url, [findings[n] for n in picked], tracker, writer, events)
         await filings.hold([marks[n] for n in picked], repo, ref)
+        _record(events, ADDED, goal, link, ref, pr_url, len(picked))
         touched.append(ref)
         log.info("goal %s: added %d follow-ups of %s to %s", goal["id"], len(picked), pr_url, splits.short(ref))
     grouped = await by_theme(repo, pr_url, [findings[n] for n in fresh])
@@ -389,13 +408,7 @@ async def _file_pull(
         ids = {id(finding) for finding in group}
         picked = [n for n in fresh if id(findings[n]) in ids]
         await filings.hold([keys[n] for n in picked] + [marks[n] for n in picked], repo, made.ref)
-        events.emit(
-            "follow_ups_filed",
-            {"ref": made.ref, "from_ref": link["ref"], "goal_id": goal["id"], "pr_url": pr_url, "findings": len(group)},
-            task_id=link["task_id"],
-            actor="planner",
-            tags={"goal_id": goal["id"]},
-        )
+        _record(events, FILED, goal, link, made.ref, pr_url, len(group))
         log.info(
             "goal %s: filed %s for the %d follow-ups of %s", goal["id"], splits.short(made.ref), len(group), pr_url
         )
@@ -406,12 +419,18 @@ async def _file_pull(
 async def file(goal: dict, tracker: Any, events: Any, errors: list[str]) -> list[str]:
     """Files the follow-ups of each merged pull request of the goal: one issue for each theme they touch, and a
     comment on the open issue of each finding filed before. Returns the refs of the issues filed. A tracker or
-    event service that does not answer is reported, and the next sweep looks again."""
+    event service that does not answer is reported, and the goal's next sweep looks again, or for a goal met or
+    canceled in the last week its next hourly look."""
     filed: list[str] = []
     if not hasattr(events, "read"):
         return filed
     writer = goal_tracker(tracker, goal)
-    for link in await asyncio.to_thread(_unfiled, goal["id"]):
+    links = await asyncio.to_thread(_unfiled, goal["id"])
+    if links and hasattr(events, "flush"):
+        # The same pass may have just recorded a merge, which waits in this process's outbox. Read before it lands,
+        # the link would seem to leave nothing, and no later look would come back to it.
+        await asyncio.to_thread(events.flush)
+    for link in links:
         try:
             first, made = await _file_link(goal, link, tracker, writer, events)
         except (TrackerError, ValueError) as err:
