@@ -91,7 +91,8 @@ JOBS: tuple[Job, ...] = (
     Job(
         "report",
         "Report on work",
-        "Writes status updates, the Overview report, narratives, next steps, task names and why a task failed",
+        "Writes status updates, the Overview report, narratives, the suggestions in What's left, task names and why "
+        "a task failed",
         many=True,
     ),
     Job("clean_up", "Clean up text", "Rewrites model-written text before Muxxy posts it", many=True),

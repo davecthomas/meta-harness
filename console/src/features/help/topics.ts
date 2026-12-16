@@ -375,7 +375,8 @@ export const TOPICS: Topic[] = [
           ["Cancel goal", "Cancels tasks that have not started and stops those that are running. Open pull requests stay open. If you approved a plan, this also closes the open issues it created. An issue whose task has a pull request open stays open, even when canceling stops that task. To keep them all open, clear Also close the open issues this goal's plan created before you confirm. To start the goal again, press Reopen goal."],
         ],
       },
-      { kind: "text", text: "When a goal ends, Next steps may suggest more work." },
+      { kind: "text", text: "What's left, on a goal's Overview, lists the follow-ups Muxxy filed from the goal's reviews. Each shows its status, its pull request and its acceptance checks. When the goal ends, What's left also lists the issues the goal left open, with why. A button there closes the ones the goal created, as not planned." },
+      { kind: "text", text: "The planner's suggestions come last. The planner writes them when the goal ends, or on a running goal when you press Get suggestions now. To start a goal from one, press Start a goal from this. To write your own, press Add follow-on goal." },
       { kind: "heading", text: "A task's page" },
       { kind: "text", text: "Timeline starts with what Muxxy is doing now and what comes next. Steps lists what happened, oldest first, and marks the current step Now. A step that happened again says why. Earlier tries are closed: press one to open it. Press a step to see its times, notes and run." },
       { kind: "text", text: "Diagram shows the same steps in the columns Waiting, Run, Pull request, Review and Outcome. If the task returns to an earlier column, a new row starts. The page remembers which view you chose." },
@@ -419,7 +420,7 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
-          ["Overview", "What the goal is: its repos, where its issues come from, how much Muxxy does without asking, and its budget. When it started. Where it was planned, the Goal Planner's updates, the Narrative so far and what comes next."],
+          ["Overview", "What the goal is: its repos, where its issues come from, how much Muxxy does without asking, and its budget. When it started. Where it was planned, the Goal Planner's updates, the Narrative so far and What's left."],
           ["Plan", "The plan. While the goal is Planning, you decide on the plan here. After you approve it, the tab shows the approved plan."],
           ["Work", "What is stuck, failed or set aside, how far the goal has come, and its issues as a Board, Graph or Table."],
           ["Spend", "The goal's budget and what its runs have spent."],

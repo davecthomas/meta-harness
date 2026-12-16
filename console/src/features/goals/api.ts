@@ -12,15 +12,6 @@ import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 import type { DescriptionsFound, FoundKey, IssueList } from "./issueFinder";
 import type { SimilarAnswer, SimilarGoal } from "./SimilarGoals";
 
-// An issue an ended goal created and left open: why the goal did not finish it, served for Said, and the choice
-// that fits it, where one does (planner/cancel_issues.py left_why).
-export interface LeftOpen {
-  ref: string;
-  title: string;
-  why?: Served | null;
-  suggested?: "close" | null;
-}
-
 export interface LabelCount {
   label: string;
   total: number;
@@ -514,28 +505,71 @@ const planShown = (id: string) =>
 // The repos and tracker an issue-picker read asks of (planner/issue_finder.py).
 const pickFrom = (repos: string[], source?: IssueSource) => ({ repos: repos.join(","), ...sourceQuery(source) });
 
-// A goal's next steps as the planner serves them (planner/next_steps.py): what it would do next if it carried
-// the work on, each with the statement of a new goal, and the goal started from it when one was.
+// One of the planner's suggestions on a goal's What's left (planner/next_steps.py): what it would do next if it
+// carried the work on, with the statement of a new goal, and the goal started from it when one was. repos and
+// done: the repos it touches and how someone would know it is done, which suggestions written before they were
+// asked for lack.
 export interface NextStep {
   id: string;
   title: string;
   why: string;
   statement: string;
   goal: { id: string; title: string; status: string } | null;
+  repos?: string[];
+  done?: string;
 }
 
+// Whether a goal can be started from an item of What's left, and why not (planner/whats_left.py `startable`).
+interface Startable {
+  can_start: boolean;
+  why_not: string;
+}
+
+// An issue a merged pull request's review findings went on (planner/whats_left.py). Its title, status, closed and
+// checks come from its tracker: when the tracker did not answer, they are empty, closed is null and `unread` says
+// why. held_by: the open goal that has it, named "system" with no title for a System health goal.
+export interface FollowUp extends Startable {
+  ref: string;
+  title: string;
+  status: string;
+  closed: boolean | null;
+  pull_requests: { url: string; findings: number }[];
+  repos: string[];
+  checks: string[];
+  held_by: { id: string; title: string } | null;
+  unread: string;
+}
+
+// An issue an ended goal left open: why the goal did not finish it, served for Said, the choice that fits it where
+// one does (planner/cancel_issues.py left_why), and whether Close as not planned closes it.
+export interface LeftIssue extends Startable {
+  ref: string;
+  title: string;
+  why?: Served | null;
+  suggested?: "close" | null;
+  can_close: boolean;
+}
+
+// A goal's What's left, as GET /v1/goals/{id}/next-steps serves it: its follow-ups, the issues it left (an ended
+// goal's only) and the planner's suggestions.
 export interface NextStepsRead {
   steps: NextStep[];
   written_at: string | null;
   started: { id: string; title: string; status: string }[];
-  // The goal this one was started from, when it came from a next step.
+  // The goal this one was started from, when it came from a suggestion.
   continues: { id: string; title: string } | null;
-  // The budget a goal started here is given.
+  // The budget a goal started here is given, and what planning it may spend (null when no limit is set).
   budget_usd: string;
+  planning_usd: string | null;
   enabled: boolean;
   stale: boolean;
+  // Why there are no suggestions, or why the ones shown are old, and what to do.
   why: string;
   writing: boolean;
+  follow_ups: FollowUp[];
+  left: LeftIssue[];
+  // Why the follow-ups may be missing some, and what to do.
+  unread: string;
 }
 
 export const goalsApi = {
@@ -655,9 +689,14 @@ export const goalsApi = {
     }, { changes: [{ kinds: ["goal", "task", "issue", "needs"], goal: id }] }),
   // What canceling the goal would do to its tasks, by the rule the cancel applies.
   cancelEffects: (id: string) => read<CancelEffects>(`/v1/goals/${id}/cancel-effects`, { on: ["task", "goal"], goal: id }),
-  // What an ended goal left open: the open issues it created, and closing them as not planned.
-  leftOpen: (id: string) => read<{ issues: LeftOpen[] }>(`/v1/goals/${id}/left-open`, { on: ["issue", "goal"], goal: id }),
-  closeLeftOpen: (id: string) => send<{ closed: string[]; errors: string[] }>(`/v1/goals/${id}/close-left-open`, { method: "POST" }, { changes: [{ kinds: ["issue"], goal: id }] }),
+  // Close, as not planned, the open issues an ended goal created (each of its What's left issues with can_close).
+  // What's left drops each one closed at once, as its next read would: an ended goal's read writes, so its path is
+  // the one with no ?write=false.
+  closeLeftOpen: (id: string) =>
+    send<{ closed: string[]; errors: string[] }>(`/v1/goals/${id}/close-left-open`, { method: "POST" }, {
+      changes: [{ kinds: ["issue"], goal: id }],
+      shows: shows(goalsApi.nextSteps(id, true), (answer: { closed: string[] }, shown) => shown && { ...shown, left: (shown.left ?? []).filter((issue) => !answer.closed.includes(issue.ref)) }),
+    }),
   goalAction: (id: string, action: "pause" | "resume" | "cancel" | "complete" | "reopen" | "sweep") =>
     send<unknown>(`/v1/goals/${id}/${action}`, { method: "POST" }, { changes: [{ kinds: ["goal", "task", "plan", "needs"], goal: id }] }),
   // A proposed statement for a goal, saved nowhere; and saving the one the operator accepted on a goal.
@@ -771,12 +810,15 @@ export const goalsApi = {
     send<FixAccepted>(`/v1/goals/${id}/issues/fix-accept`, { method: "POST", body: JSON.stringify({ ref, parts }) }, { changes: [{ kinds: ["issue", "plan", "goal", "task", "needs"], goal: id }] }),
   // Each of a goal's issues with its task's status and its pull request's state and checks, with the goal's
   // status and when its issues' states were read from GitHub.
-  // A goal's next steps. write: the planner writes them now if it has not (an ended goal, or one the operator asked
-  // for); a running goal's page shows what is stored. A writing ends with next_steps_written, a change of the goal.
-  // One that fails sends no event. paced: they are being written (beingWritten, narratives/api.ts), so read on a pace.
+  // A goal's What's left: its follow-ups and the issues it left, read from Muxxy's records on every read, and the
+  // planner's suggestions. write: the planner writes the suggestions now if it has not (an ended goal, or one the
+  // operator asked for); a running goal's page shows what is stored. A writing ends with next_steps_written, and a
+  // follow-up filed or added to with follow_ups_filed or follow_ups_added: each a change of the goal. A writing
+  // that fails sends no event. paced: suggestions are being written (beingWritten, narratives/api.ts), so read on a
+  // pace.
   nextSteps: (id: string, write: boolean, paced = false) =>
     read<NextStepsRead>(`/v1/goals/${id}/next-steps${write ? "" : "?write=false"}`, { on: ["goal"], goal: id, every: paced ? WRITING : undefined }),
-  // Starts a goal from one of a goal's next steps. Its plan then waits for the operator, or approves itself.
+  // Starts a goal from one of a goal's suggestions. Its plan then waits for the operator, or approves itself.
   startNextStep: (id: string, step: string) => send<{ goal_id: string }>(`/v1/goals/${id}/next-steps/${encodeURIComponent(step)}/goal`, { method: "POST" }, { changes: [{ kinds: ["goal", "needs"] }] }),
   goalIssuesChecked: (id: string) => read<GoalIssues>(`/v1/goals/${id}/issues`, { on: ["issue", "task", "goal"], goal: id }),
 };

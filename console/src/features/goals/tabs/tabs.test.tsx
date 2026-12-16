@@ -13,21 +13,20 @@ import { theme } from "../../../theme";
 // Each part of the page is stood in for by an element that names it, so a test counts where it is shown.
 vi.mock("../AlreadyDone", () => ({ AlreadyDone: () => <div data-testid="part-AlreadyDone" /> }));
 vi.mock("../SpecView", () => ({ SpecView: () => <div data-testid="part-SpecView" /> }));
-// Narrative and NextSteps fetch when they mount, so the times each mounts stand for their fetches.
-const mounts = vi.hoisted(() => ({ Narrative: 0, NextSteps: 0 }));
+// Narrative and WhatsLeft fetch when they mount, so the times each mounts stand for their fetches.
+const mounts = vi.hoisted(() => ({ Narrative: 0, WhatsLeft: 0 }));
 vi.mock("../../narratives/Narrative", () => ({
   Narrative: () => {
     useEffect(() => { mounts.Narrative += 1; }, []);
     return <div data-testid="part-Narrative" />;
   },
 }));
-vi.mock("../NextSteps", () => ({
-  NextSteps: () => {
-    useEffect(() => { mounts.NextSteps += 1; }, []);
-    return <div data-testid="part-NextSteps" />;
+vi.mock("../WhatsLeft", () => ({
+  WhatsLeft: () => {
+    useEffect(() => { mounts.WhatsLeft += 1; }, []);
+    return <div data-testid="part-WhatsLeft" />;
   },
 }));
-vi.mock("../LeftOpenIssues", () => ({ LeftOpenIssues: () => <div data-testid="part-LeftOpenIssues" /> }));
 vi.mock("../Unstick", () => ({ UnstickGoal: () => <div data-testid="part-UnstickGoal" /> }));
 vi.mock("../NotReady", () => ({ NotReadyIssues: () => <div data-testid="part-NotReadyIssues" /> }));
 vi.mock("../SetAside", () => ({ SetAsideIssues: () => <div data-testid="part-SetAsideIssues" /> }));
@@ -57,7 +56,7 @@ let tasksNow: Record<string, unknown>[] = [];
 afterEach(() => {
   vi.unstubAllGlobals();
   mounts.Narrative = 0;
-  mounts.NextSteps = 0;
+  mounts.WhatsLeft = 0;
   tasksNow = [];
 });
 
@@ -137,7 +136,7 @@ async function partsByTab() {
   return found;
 }
 
-const BASE = ["part-SpecView", "part-NextSteps", "part-AlreadyDone", "part-GoalFailures", "part-NotReadyIssues", "part-SetAsideIssues", "part-GoalSpend", "goal-budget-line", "goal-settings"];
+const BASE = ["part-SpecView", "part-WhatsLeft", "part-AlreadyDone", "part-GoalFailures", "part-NotReadyIssues", "part-SetAsideIssues", "part-GoalSpend", "goal-budget-line", "goal-settings"];
 
 function expected(status: string, more: { started?: boolean; approved?: boolean } = {}) {
   const open = !["met", "canceled"].includes(status);
@@ -145,7 +144,8 @@ function expected(status: string, more: { started?: boolean; approved?: boolean 
   if (status !== "planning") parts.push("part-Narrative", "part-PlannerUpdates");
   if (status === "planning") parts.push("part-PlanBody");
   if (more.approved) parts.push("part-ApprovedPlan");
-  parts.push(open ? "part-UnstickGoal" : "part-LeftOpenIssues");
+  // An ended goal's issues left open are in What's left, with the button that closes them.
+  if (open) parts.push("part-UnstickGoal");
   return parts.sort();
 }
 
@@ -258,11 +258,11 @@ test("the chosen view survives a switch away and back", async () => {
   expect((within(screen.getByRole("tabpanel")).getByRole("radio", { name: "Graph" }) as HTMLInputElement).checked).toBe(true);
 });
 
-test("Narrative and NextSteps mount, and so fetch, once across several tab changes", async () => {
+test("Narrative and WhatsLeft mount, and so fetch, once across several tab changes", async () => {
   renderPage(goal("paused"));
   await screen.findByRole("tab", { name: "Overview" });
   for (const name of ["Work", "Overview", "Spend", "Overview", "Plan", "Overview"]) fireEvent.click(screen.getByRole("tab", { name }));
-  expect(mounts).toEqual({ Narrative: 1, NextSteps: 1 });
+  expect(mounts).toEqual({ Narrative: 1, WhatsLeft: 1 });
 });
 
 test("arrow keys move focus between tabs, and the roles and labels are present", async () => {

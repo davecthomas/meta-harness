@@ -47,7 +47,7 @@ export const GOAL = {
   fix_base: sending("goals.fix_base", { label: "Fix the default branch", short: "Fix it" }, "Starts a task that fixes the default branch.", ["goal"], sends("fixBase", (given) => [goal(given)])),
   raise_check_limit: sending("goals.raise_check_limit", { label: "Raise the time limit", short: "Raise the limit" }, "Starts a task that raises a check's time limit in the repo's workflow file.", ["goal"], sends("raiseCheckLimit", (given) => [goal(given)])),
   rerun_base: sending("goals.rerun_base", { label: "Rerun the default branch's checks", short: "Rerun checks" }, "Runs the default branch's failed checks again.", ["goal"], sends("rerunBase", (given) => [goal(given)])),
-  next_step: sending("goals.next_step", { label: "Start a goal from a next step", short: "Start a goal from this" }, "Starts a new goal from one of the goal's next steps.", ["goal", "step"], sends("startNextStep", (given) => [goal(given), taken(given, "step")])),
+  next_step: sending("goals.next_step", { label: "Start a goal from a suggestion", short: "Start a goal from this" }, "Starts a new goal from one of the planner's suggestions in the goal's What's left.", ["goal", "step"], sends("startNextStep", (given) => [goal(given), taken(given, "step")])),
   act_as_me: sending("goals.act_as_me", { label: "Act as me on the goal", short: "Act as me" }, "Makes the goal use your GitHub connection from now on.", ["goal"], sends("goalActAsMe", (given) => [goal(given)])),
   close_left_open: sending("goals.close_left_open", "Close the goal's open issues as not planned", "Closes each open issue the ended goal created, as not planned.", ["goal"], sends("closeLeftOpen", (given) => [goal(given)]), {
     title: "Close the goal's open issues?",
