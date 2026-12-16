@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { StateLabel } from "../../components/StateLabel";
-import { Alert, Autocomplete, Badge, Button, Group, Paper, Stack, Text, Tooltip } from "@mantine/core";
+import { Alert, Anchor, Autocomplete, Badge, Button, Group, Paper, Stack, Text, Tooltip } from "@mantine/core";
 import { getIn } from "../config/staging";
 import { api, type Tracker, type TrackerSetting } from "../../api";
 import { InlineField } from "../../components/InlineField";
@@ -35,6 +36,9 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
   return (
     <Stack gap="md">
       <Reasons reasons={s.reasons("default")} />
+      <Text size="sm">
+        <Anchor component={Link} to="/trackers/stuck-follow-ups">Stuck follow-ups</Anchor>: follow-up issues Muxxy filed that wait before their pick-up status. You move or close each one.
+      </Text>
       <Paper p="md" data-testid="tracker-label">
         <Stack gap={4}>
           <Text fw={600} component="div"><LabelTip label="Label on Muxxy's issues" info="The label Muxxy puts on every issue it creates or changes." /></Text>

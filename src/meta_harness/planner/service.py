@@ -134,6 +134,7 @@ from meta_harness.planner import (
     progress,
     ready,
     ready_api,
+    stuck_follow_ups,
     repos,
     running_time,
     settings,
@@ -3264,6 +3265,7 @@ def create_app(
     size_now = sizer or functools.partial(sizing.size_issue, policy=retrying.DEFAULT)
     sizing_api.register(app, operator, load, events, tracker, sweep_one, tasks=tasks, sizer=size_now)
     ready_api.register(app, operator, load, events, plan_one, sweep_one)
+    stuck_follow_ups.register(app, operator, tracker)
     unstick_api.register(app, operator, load, tasks)
     aside_api.register(app, operator, load, move, tasks, events, sweep_one)
     specs.register(app, operator, load)

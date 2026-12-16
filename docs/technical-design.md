@@ -513,6 +513,13 @@ and works for a goal with no outside tracker.
 creates planned ones. In Jira and Muxxy's tracker, it also updates status, links pull requests and adds comments.
 GitHub closes an issue through the pull request's `Closes` line.
 
+**Stuck follow-ups.** A follow-up issue Muxxy filed (a `follow-ups:` row in `planner.filing`) can stay before its
+project's pick-up status when the move failed or a person moved it back. `planner/stuck_follow_ups.py` lists the open
+ones that are outside that status, skipping a project with no pick-up status, at `GET /v1/trackers/stuck-follow-ups`.
+Two sends act on one issue: move it to the pick-up status (`make_ready`) or close it as not to be done
+(`close_unplanned`). A tracker refusal comes back with its reason. Nothing moves until a person presses a button on
+the console's Stuck follow-ups page, which the Issue trackers configuration links to.
+
 While a task works, `planner/tracker_progress.py` tells its Jira issue each change once, keyed on the issue's saved
 progress. Started, a pull request opened, in review, done, failed and canceled each post one comment. A comment names
 the task's branch and its pull request once it has them. The first sweep after a task's pull request opens links it
