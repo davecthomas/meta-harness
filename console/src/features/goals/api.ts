@@ -562,6 +562,8 @@ export const goalsApi = {
       (r: unknown) => listed<MhEvent>(r, "events"),
     ),
   // The system's parallel limit, which a goal inherits and may lower.
+  // The most one goal may spend (the task policy's max_goal_usd), read with no goal so New goal can hold a budget to it.
+  budgetCeiling: () => read<{ ceiling_usd: string }>("/v1/goals/budget-ceiling", { on: ["config"] }),
   limits: () => read<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits", { on: ["config"] }),
   createGoal: (body: Record<string, unknown>) => send<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }, { changes: [{ kinds: ["goal", "needs"] }] }),
   // Goals from labels: every label on the registered repos' open issues, a label's issues, and a drafted goal.

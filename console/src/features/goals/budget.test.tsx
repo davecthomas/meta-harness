@@ -203,3 +203,15 @@ test("the dialog given only the goal's id shows what a failed read of the goal s
   const failed = await screen.findByTestId("read-failed");
   expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
 });
+
+test("the raise field takes no more than the most one goal may spend and links a sysadmin at it", async () => {
+  vi.stubGlobal("fetch", (url: string) => {
+    const u = String(url);
+    const body = u.includes("budget-ceiling") ? { ceiling_usd: "100.00" } : u.includes("/v1/me") ? { identity: "dave", roles: ["admin"] } : goal({ max_usd: "90", budget_resume_to: "100" });
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  inPage(<RaiseGoalBudget goalId="g-1" />);
+  const link = await screen.findByRole("link", { name: "Raise the most one goal may spend" });
+  expect(link.getAttribute("href")).toBe("/config?kind=task_policy");
+  expect(screen.getByText(/Now \$90\.00/)).toBeTruthy();
+});
