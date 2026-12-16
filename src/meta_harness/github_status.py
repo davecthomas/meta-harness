@@ -2,7 +2,7 @@
 
 A pull request whose required checks never started is not something a person can fix while GitHub Actions
 itself is down: GitHub starts no workflow then, and a restart of the checks only starts none again. The same
-holds for every part of GitHub Muxxy works through: its API, pull requests, Git, webhooks and issues. The
+holds for every part of GitHub Muxxy works through: its API, pull requests, Git and issues. Muxxy polls GitHub and uses no webhooks. The
 registry of outside systems (outside.py) reads each part here, and the Task Manager, the planner and the
 scheduler wait out an outage instead of retrying into it or asking a person about it.
 
@@ -22,7 +22,7 @@ log = logging.getLogger("meta_harness.github_status")
 COMPONENTS_URL = "https://www.githubstatus.com/api/v2/components.json"
 ACTIONS = "Actions"
 # The parts of GitHub the status page lists that Muxxy works through.
-COMPONENTS = ("Actions", "Pull Requests", "API Requests", "Webhooks", "Git Operations", "Issues")
+COMPONENTS = ("Actions", "Pull Requests", "API Requests", "Git Operations", "Issues")
 OPERATIONAL = "operational"
 # How long one reading of the status page stands, so a pass over many tasks reads it once.
 FRESH_SECONDS = 60.0

@@ -3292,7 +3292,7 @@ its reason's words. A task's own `reason_kind` says, in the same way, that no mo
 request, that its merge was held for an operator, or that the default branch already had its work.
 
 **Outside systems.** `outside.py` is the one registry: `github_actions`, `github_api`, `github_pulls`, `github_git`,
-`github_webhooks`, `tracker_github_issues`, `tracker_jira`, `model_provider`, `model_gateway`, `sandbox_host`, and
+`tracker_github_issues`, `tracker_jira`, `model_provider`, `model_gateway`, `sandbox_host`, and
 Muxxy's own `temporal`, `database` and `event_service`. `classify` reads an exception or a recorded reason to the
 system it names. It reads the exception's type and facts first (`retryable`, an HTTP status), then a mark the
 recording code left (`outside.mark`), then the words. A refusal for good, such as a 404, names no system. So does a

@@ -91,3 +91,37 @@ test("a save that sent nothing keeps the dialog open and says so, until the dial
   await screen.findByText("Save your changes?");
   expect(screen.queryByTestId("action-failed")).toBeNull();
 });
+
+test("an editor with no save asks only to discard or keep editing", async () => {
+  const left = vi.fn();
+  const discard = vi.fn();
+  function Bare() {
+    const unsaved = useUnsavedChanges({ dirty: true, describe: "the draft", discard });
+    return (
+      <>
+        {unsaved.element}
+        <button onClick={() => unsaved.confirm(left)}>Leave</button>
+      </>
+    );
+  }
+  render(
+    <MantineProvider theme={theme} env="test">
+      <MemoryRouter>
+        <Bare />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+  expect(await screen.findByText("Discard your changes?")).toBeTruthy();
+  expect(screen.getByText("You have unsaved changes to the draft. Leaving discards them.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+  await waitFor(() => expect(screen.queryByText("Discard your changes?")).toBeNull());
+  expect(left).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Leave" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+  expect(discard).toHaveBeenCalledTimes(1);
+  expect(left).toHaveBeenCalledTimes(1);
+});
