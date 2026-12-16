@@ -168,20 +168,20 @@ def test_steps_that_cannot_be_written_say_why_and_what_to_do(world, monkeypatch)
     client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
     refused = _read(client, goal["id"])
 
-    assert refused.status_code == 503
-    # The error is in the log: a person reads what happened and what to do.
-    assert refused.json()["detail"] == (
-        "there are no next steps to show yet: they couldn't be written just now. Open this again in a minute"
-    )
-    # The console tries a refused read again at once: that try is told the same, and starts no second write.
+    # No steps, and why: the rest of the read still shows (test_whats_left.py). The error is in the log: a person
+    # reads what happened and what to do.
+    assert refused.status_code == 200
+    assert (refused.json()["steps"], refused.json()["stale"]) == ([], False)
+    assert refused.json()["why"] == "they couldn't be written just now. Open this again in a minute"
+    # A read again at once is told the same, and starts no second write.
     writer.fails = False
     again = client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
-    assert again.status_code == 503 and again.json()["detail"] == refused.json()["detail"]
+    assert (again.json()["why"], again.json()["writing"]) == (refused.json()["why"], False)
 
     # Past the day's limit, which narratives and next steps share, the reason names the setting.
     spend.record(work.Work.for_deployment("a test"), "narratives", "5")
     over = client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
-    assert over.status_code == 503 and "Raise it in Configuration, Planning" in over.json()["detail"]
+    assert over.status_code == 200 and "Raise it in Configuration, Planning" in over.json()["why"]
     assert writer.calls == []
 
 

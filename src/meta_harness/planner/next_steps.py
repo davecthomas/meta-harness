@@ -18,6 +18,12 @@ answers with what is stored and `writing: true`, and the page reads again. `?wri
 stored and writes nothing: a running goal's page asks that way until the operator asks for suggestions, so an
 ended goal gets them by itself and a running one only when asked.
 
+Every read, `?write=false` too, also answers with what Muxxy's records say is left, which needs no model: the
+goal's follow-ups and, on an ended goal, the issues it left open (whats_left.py), and what planning a goal started
+from one may spend (`planning_usd`). A problem with the suggestions never hides those. When none are stored and
+none can be written now (turned off, over the day's limit, or failed), the read answers with no steps and says why
+and what to do (`why`).
+
 Starting a goal from a step creates one with the step's statement and the first goal's repos, tracker and
 settings, planned from its statement: nothing runs before its plan is approved. A goal with no budget hands
 on `DEFAULT_BUDGET_USD`, since a goal made in one click is not left without a limit. The new goal records the
@@ -43,10 +49,9 @@ from psycopg.types.json import Jsonb
 from meta_harness import spend
 from meta_harness import db, outbound
 from meta_harness.events.client import stable_event_id
-from meta_harness.planner import narratives, overview, specs, updates
+from meta_harness.planner import narratives, overview, plan_api, specs, store, updates, whats_left
 from meta_harness import errors
 from meta_harness import prompts
-from meta_harness import inbound
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -68,7 +73,6 @@ HANDED_ON = (
     "strict_issues",
     "provenance",
 )
-ENDED = ("met", "canceled")
 # No maxItems on the array: the model provider refuses a schema that has one. The prompt asks for at most
 # MAX_STEPS, and `write` keeps no more.
 SCHEMA = {
@@ -102,7 +106,7 @@ SCHEMA = {
 
 
 class NextStepsError(errors.OutsideError, RuntimeError):
-    """The next steps could not be written, and none are stored to serve in their place."""
+    """The next steps could not be written: the model call failed. A read says why in its answer (`why`)."""
 
 
 # What writes the steps: (system prompt, prompt) to (steps, model, cost).
@@ -163,7 +167,8 @@ def started(goal_id: str) -> list[dict[str, Any]]:
             (goal_id,),
         ).fetchall()
     return [
-        {"id": r[0], "title": r[1] or r[2][:80], "statement": r[2], "status": r[3], "step": r[4] or ""} for r in rows
+        {"id": r[0], "title": store.goal_title(r[1], r[2]), "statement": r[2], "status": r[3], "step": r[4] or ""}
+        for r in rows
     ]
 
 
@@ -175,7 +180,7 @@ def continues(goal_id: str) -> dict[str, str] | None:
             "ON first.id = g.from_goal WHERE g.id = %s",
             (goal_id,),
         ).fetchone()
-    return {"id": row[0], "title": row[1] or row[2][:80]} if row else None
+    return {"id": row[0], "title": store.goal_title(row[1], row[2])} if row else None
 
 
 def _record_origin(goal_id: str, from_goal: str, step: str) -> None:
@@ -233,10 +238,11 @@ async def write(
 
 class NextSteps:
     """Serves a goal's next steps from storage, and writes them, in the background, only when its facts have
-    changed. A read never waits for the model (see narratives.Narratives, which this follows)."""
+    changed. A read never waits for the model (see narratives.Narratives, which this follows). Each read also
+    answers with what the goal's records say is left (whats_left.py), read from the tracker."""
 
-    def __init__(self, tasks: Any, events: Any, writer: Writer | None = None) -> None:
-        self.tasks, self.events, self.writer = tasks, events, writer or write
+    def __init__(self, tasks: Any, events: Any, writer: Writer | None = None, tracker: Any = None) -> None:
+        self.tasks, self.events, self.writer, self.tracker = tasks, events, writer or write, tracker
         # The writing under way for each goal: two readers of one page share the one call.
         self._writing = narratives.Writing()
         # Why the last writing for a goal failed, with the facts it was for: told to the reads of the next minute.
@@ -267,7 +273,8 @@ class NextSteps:
             self._failed.keep(goal_id, digest, "they couldn't be written just now. Open this again in a minute")
 
     def _shown(self, kept: dict[str, Any] | None, begun: list[dict[str, Any]], goal: dict) -> dict[str, Any]:
-        """What a read answers with: the stored steps, each with the goal started from it, if one was."""
+        """What a read answers with from storage: the stored steps, each with the goal started from it, if one
+        was, and what a goal started here is given."""
         by_step = {g["step"]: g for g in begun}
         steps = [
             {**step, "goal": ({k: g[k] for k in ("id", "title", "status")} if (g := by_step.get(step["id"])) else None)}
@@ -282,6 +289,8 @@ class NextSteps:
             "continues": continues(goal["id"]),
             # What a goal started here is given, for the page to say before the button is pressed.
             "budget_usd": f"{Decimal(str(budget)) if budget is not None else DEFAULT_BUDGET_USD:.2f}",
+            # What planning it may spend: the figure the Change goal page names (goal_edits.what_happens).
+            "planning_usd": plan_api._planning_usd(),
             "enabled": bool(narratives.settings()["enabled"]),
             "stale": False,
             "why": "",
@@ -289,19 +298,20 @@ class NextSteps:
         }
 
     async def for_goal(self, goal: dict, write_new: bool = True) -> dict[str, Any]:
-        """The goal's next steps. write_new False: what is stored, with nothing written.
-
-        Raises:
-            NextStepsError: None are stored and none can be written now. The message says why and what to do.
-        """
+        """The goal's next steps, with its follow-ups and the issues it left (whats_left.of_goal). write_new False:
+        what is stored, with nothing written. With none stored and none to be written now, no steps, and `why`
+        says why and what to do."""
         goal_id = goal["id"]
         seen = self._writing.seen(goal_id)
         begun = await asyncio.to_thread(started, goal_id)
         kept = await asyncio.to_thread(stored, goal_id)
         shown = await asyncio.to_thread(self._shown, kept, begun, goal)
+        # What Muxxy's records say is left, read beside the facts the steps are written from.
+        groups = whats_left.of_goal(goal, self.tracker, self.tasks, self.events)
         if not write_new:
-            return shown
-        found = await asyncio.to_thread(_facts, goal, self.tasks, self.events, begun)
+            return shown | await groups
+        gathered, found = await asyncio.gather(groups, asyncio.to_thread(_facts, goal, self.tasks, self.events, begun))
+        shown |= gathered
         digest = narratives._key(
             # The prompt too: steps written under an earlier prompt are written again under this one.
             _prompt_key(),
@@ -327,9 +337,8 @@ class NextSteps:
             prompt = prompts.render("goal-facts", facts=json.dumps(found, indent=1, default=str))
             self._writing.start(goal_id, seen, "writing of next steps", lambda: self._write(goal_id, digest, prompt))
             return shown | {"stale": bool(kept), "writing": True}
-        if kept:
-            return shown | {"stale": True, "why": why}
-        raise NextStepsError(why)
+        # Stored steps show as from before the goal's latest changes; with none, the read still has the rest.
+        return shown | {"stale": bool(kept), "why": why}
 
 
 def register(
@@ -342,15 +351,10 @@ def register(
 
     @app.get("/v1/goals/{goal_id}/next-steps")
     async def read(goal_id: str, write: bool = Query(True), who: str = Depends(operator)) -> dict:
-        """The goal's next steps, from storage, written again only when the goal has changed. write=false
-        reads what is stored and writes nothing."""
+        """The goal's next steps, from storage, written again only when the goal has changed, with its follow-ups
+        and the issues it left. write=false reads what is stored and writes nothing."""
         goal = await asyncio.to_thread(load, goal_id)
-        try:
-            return await next_steps.for_goal(goal, write)
-        except NextStepsError as err:
-            # Its reason says what to do when it knows; else the refusal does.
-            then = "" if "again" in str(err) else ". Try again in a minute"
-            raise inbound.NotReady(f"there are no next steps to show yet: {err}{then}") from err
+        return await next_steps.for_goal(goal, write)
 
     @app.post("/v1/goals/{goal_id}/next-steps/{step}/goal", status_code=201)
     async def start_goal(goal_id: str, step: str, who: str = Depends(operator)) -> dict:

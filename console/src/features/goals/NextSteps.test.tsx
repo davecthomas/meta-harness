@@ -93,6 +93,16 @@ test("a running goal writes none until asked, then says it is working and shows 
   await waitFor(() => expect(screen.getByTestId("next-step")).toBeTruthy());
 });
 
+test("a running goal asked for steps it cannot have says why, and offers no button that would ask again", async () => {
+  const over = "narratives and next steps have used today's $1.00 limit. Raise it in Configuration, Planning, or look again tomorrow";
+  show((url) => (url.endsWith("write=false") ? read() : read({ why: over })), { ended: false });
+
+  fireEvent.click(await screen.findByRole("button", { name: "Suggest next steps now" }));
+
+  expect((await screen.findByTestId("next-steps-why")).textContent).toContain("Raise it in Configuration, Planning");
+  expect(screen.queryByRole("button", { name: "Suggest next steps now" })).toBeNull();
+});
+
 // A write that fails records no event, so no goal change follows it: only the next read says why.
 const FAILED = "they couldn't be written just now. Open this again in a minute";
 const nextStepReads = (asked: { url: string }[]) => asked.filter((a) => a.url.startsWith("/v1/goals/g-1/next-steps")).length;
@@ -117,12 +127,14 @@ test("steps whose write failed say why on the next read, with no change to the g
 
 test("with no steps stored, a write that failed says why in place of the spinner, and no read starts another write on a pace", async () => {
   fakeTime();
-  const asked = show((_url, n) => (n === 0 ? read({ writing: true }) : new Error(FAILED)), { ended: true });
+  // The read still answers, with what Muxxy's records say is left, and says why it has no steps.
+  const asked = show((_url, n) => (n === 0 ? read({ writing: true }) : read({ why: FAILED })), { ended: true });
 
   await screen.findByTestId("next-steps-writing");
   await pass(WRITING_MS);
 
-  expect((await screen.findByRole("alert")).textContent).toContain("Open this again in a minute");
+  expect((await screen.findByTestId("next-steps-why")).textContent).toBe(`No next steps to show yet: ${FAILED[0].toUpperCase()}${FAILED.slice(1)}.`);
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByTestId("next-steps-writing")).toBeNull();
   // A read on the pace would ask for a new write, a model call: the store's own read again, later, is the only one.
   const told = nextStepReads(asked);

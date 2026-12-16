@@ -8,8 +8,9 @@ An issue's ref names its tracker by its first part, the scheme: `github:<owner>/
 outside an adapter treats the rest of a ref as opaque: it is stored, compared and passed back, never parsed.
 """
 
+import asyncio
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from meta_harness import errors
@@ -356,6 +357,29 @@ async def post_decision(tracker: Tracker, ref: str, body: str) -> bool:
         await tracker.comment(ref, body)
         return True
     return bool(await post(ref, body, progress=False))
+
+
+# How many issues one caller reads from a tracker at once (read_each).
+READS_AT_ONCE = 8
+
+
+async def read_each(
+    read: Callable[[str], Awaitable[Issue]], refs: Sequence[str], at_once: int = READS_AT_ONCE
+) -> dict[str, Issue | str]:
+    """Reads each issue together, AT_ONCE at a time, with READ: a tracker's read, or one that keeps its answers.
+    Returns each ref's issue, or for one the tracker did not answer for, its reason. So a caller that shows many
+    issues shows the rest, and one failed read never fails its answer."""
+    gate = asyncio.Semaphore(at_once)
+
+    async def one(ref: str) -> Issue | str:
+        async with gate:
+            try:
+                return await read(ref)
+            except (TrackerError, ValueError, KeyError) as err:
+                return str(err)
+
+    found = await asyncio.gather(*(one(ref) for ref in refs))
+    return dict(zip(refs, found))
 
 
 @dataclass(frozen=True)
