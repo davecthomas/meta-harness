@@ -1341,6 +1341,17 @@ sizing them, the writing pass), and the Plan tab's decision says it in place of 
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
+**What a kept issue gains.** A planning run may add to a kept issue the commands that prove it done and the files it
+touches: `issue_planned` v2 carries `checks` and `paths` beside v1's fields, and `plans.clean_item` keeps them for a
+`keep` only. A v1 event reads as before. `plan_view.added` lists them for each kept issue, and every page that draws a
+plan's issues (`IssueDecisions`) shows them under the issue as "Muxxy added". Approving the plan, by a person or by
+a YOLO goal's own decision, writes them to the ticket before it becomes a task (`plan_api.add_planned_parts`). The
+writer is the one Fix with AI uses (`fix_issue.Fixer`): `Tracker.add_section` through `outbound.prepare`, as Muxxy's
+words with the goal as provenance. Checks go under `Acceptance checks`, or `More acceptance checks` when the ticket
+has that heading, and paths under `Paths` or `More paths`. A check or path the ticket holds already is not written
+twice. The issue is then sized again so its card updates. A ticket whose task has not ended is left as it is, as
+Fix with AI leaves it (`IssueInRun`). A ticket the tracker refuses is logged and left as it was: the approval goes on.
+
 **Later work.** A plan holds at most `max_new_tasks` new tasks (planning configuration, 5 by default): the ones that
 come first. The planning run names the rest among its gaps, one line each, starting `Later:`. `planning.gather` moves
 those lines to the nullable column `planner.plan.later`, so they ask the operator nothing, and

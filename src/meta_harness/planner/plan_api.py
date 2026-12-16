@@ -27,6 +27,7 @@ from meta_harness.config import store as config_store
 from meta_harness.planner import (
     actions,
     enrich,
+    fix_issue,
     goal_changes,
     goal_changes_apply,
     goal_moves,
@@ -79,6 +80,9 @@ class ItemIn(BaseModel):
     reason: str = Field(default="", max_length=2000)
     depends_on: list[str] = []
     replaced_by: list[str] = []
+    # What the planning run added for a kept issue, sent back as it was read.
+    checks: list[str] = Field(default=[], max_length=20)
+    paths: list[str] = Field(default=[], max_length=40)
 
 
 class PlanIn(BaseModel):
@@ -621,7 +625,7 @@ def register(
             # second press, a plan that cannot be approved) used to end the review all the same.
             if await asyncio.to_thread(approvable):
                 await asyncio.to_thread(stop_review, goal_id, who, "the operator approved the plan")
-            await planning.approve(
+            plan = await planning.approve(
                 goal,
                 writer if tracked or kept is None else kept,
                 events,
@@ -636,6 +640,7 @@ def register(
                     plans.set_approved(conn, goal_id)
 
             await asyncio.to_thread(approved)
+            await add_planned_parts(goal, plan)
             await activate(goal_id, who)
         except planning.PlanError as err:
             await asyncio.to_thread(end, str(err))
@@ -670,6 +675,22 @@ def register(
             renewing.cancel()
         await asyncio.to_thread(end)
         return await asyncio.to_thread(shown_now, goal_id)
+
+    async def add_planned_parts(goal: dict, plan: dict) -> None:
+        """Writes the checks and paths the planning run worked out for each kept issue to its ticket, before the
+        issue becomes a task (a YOLO goal's approval comes here too). An issue that cannot take them is left as
+        it is: the plan is approved all the same, and the ticket keeps what it had."""
+        fixer = fix_issue.Fixer(tracker, tasks, events, sizer)
+        for item in plan_view.added(plan):
+            try:
+                await fixer.add_planned(goal, item)
+            except Exception as err:  # noqa: BLE001 - a ticket that stays as it was never stops an approval
+                log.warning(
+                    "could not add the plan's checks and paths to %s: %s",
+                    item["ref"],
+                    err,
+                    extra={"problem": "outside"},
+                )
 
     async def resume_approvals() -> list[str]:
         """Carries on each approval a stopped planner left, as the person who approved it: a deploy restarts the
