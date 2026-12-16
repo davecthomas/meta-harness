@@ -143,3 +143,46 @@ the console stops calling it. A mistake there loses a record or pays for a secon
 
 Tests go with the pull request that builds what they check. Suggestions and Start route both change
 `next_steps.py`, so they run one after the other. The panel can run beside either.
+
+## Built so far, for the start route
+
+Rows 1, 2, 3 and 5 of the build plan are merged and deployed:
+
+| Row | Pull request | Merge commit |
+|---|---|---|
+| Follow-ups always filed | PR #1745 | f977219b |
+| What's left read | PR #1746 | 928798d0 |
+| Suggestions | PR #1747 | 22a008d1 |
+| What's left panel | PR #1748 | eb4b72eb |
+
+The start route (Fable) comes next, then Starting from the console. What the start route builds on:
+
+- **The read.** `GET /v1/goals/{id}/next-steps` (`planner/next_steps.py`, `planner/whats_left.py`) answers on
+  every read with:
+  - `follow_ups`: `ref`, `title`, `status`, `closed`, `pull_requests` (`url`, `findings`), `repos`, `checks`,
+    `held_by` (`id`, `title`, or null), `can_start`, `why_not`, `unread`;
+  - `left`, on an ended goal only: `ref`, `title`, `why`, `suggested`, `can_start`, `why_not`, `can_close`;
+  - `steps`: `id`, `title`, `why`, `statement`, `goal` (the goal started from it, or null), and `repos` and
+    `done` on steps written since PR #1747;
+  - `budget_usd`, `planning_usd`, `started`, `continues`, `unread`, and `why` when there are no suggestions.
+- **Who may start what.** `whats_left.startable` decides `can_start` and `why_not` once: closed, held by an open
+  goal, or a left issue whose pull request may be open (`cancel_issues.pull_open`). The start route refuses by
+  the same function, so the page and the server can't disagree.
+- **Whose holds count.** `store.holding` and `store.holders` read under the person's row rules, as
+  `store.add_refs` does. So a follow-up held by another user's open goal shows as startable, and `add_refs`
+  reads with the same rules. The start route decides which reading it uses and says so.
+- **Why started items need their own table.** A new goal that takes a left issue deletes the ended goal's
+  record of it (`store.add_refs`). Starting a suggestion changes the digest Muxxy keeps the steps under, so the
+  next read writes them again without it. `from_step` (`next_steps._record_origin`) holds one value. The
+  started-items table holds each item's key (a step's `id`, or the issue's ref), title and reason, and the goal
+  it started.
+- **What a started goal gets.** `next_steps.fields_for` gives the first goal's repos, tracker and settings
+  (`HANDED_ON`), and `next_steps.budget_for` its budget. A goal started from issues also needs `refs` and, for
+  "Plan it first", `plan_only` (`GoalIn` in `planner/service.py`). Build this plan turns `plan_only` off.
+- **The old start route stays.** `POST /v1/goals/{id}/next-steps/{step}/goal` (`start_goal`, one lock per goal
+  and step) is what the console calls today, through `startNextStep` in `console/src/features/goals/api.ts`.
+  It keeps working until Starting from the console stops calling it.
+- **The console.** `console/src/features/goals/WhatsLeft.tsx` draws the three groups. Follow-ups and left
+  issues have no start button yet. Their types (`FollowUp`, `LeftIssue`, `Startable`) are in `api.ts`.
+- **Design notes.** Each pull request so far left `docs/technical-design.md` alone and put its design notes in
+  its description, by the owner's rule. One docs pull request applies them later. Do the same.
