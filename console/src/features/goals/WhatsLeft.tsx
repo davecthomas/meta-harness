@@ -269,7 +269,7 @@ function LeftIssues({ goalId, issues, tracker, starts }: { goalId: string; issue
   // What a person can do with them: start a goal from those that can start one, close those it created.
   const starting = issues.filter((issue) => issue.can_start).length;
   const choices = [
-    starting > 0 && `start a goal from ${starting === issues.length ? them : `${starting} of them`}`,
+    starting > 0 && `start a goal from ${starting === issues.length ? them : `${starting === 1 ? "one" : starting} of them`}`,
     count > 0 && `close ${which} as not planned`,
     starting === 0 && count > 0 && `leave ${them} open`,
   ].filter((choice): choice is string => !!choice);

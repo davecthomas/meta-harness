@@ -550,7 +550,7 @@ test("an item no goal can start from has no button or checkbox, and says why onc
   }
   // The others still can, and the left group says so of one of its two.
   expect(screen.getAllByRole("button", { name: "Start a goal from this" })).toHaveLength(2);
-  expect(screen.getByTestId("left-issues-choices").textContent).toBe("Start a goal from 1 of them, or close the one it created as not planned.");
+  expect(screen.getByTestId("left-issues-choices").textContent).toBe("Start a goal from one of them, or close the one it created as not planned.");
 });
 
 test("an item checked that a new read says can no longer start a goal leaves the picks and is not sent", async () => {
