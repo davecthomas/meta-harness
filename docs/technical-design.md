@@ -662,8 +662,10 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
 **What they add:**
 
 - **Sign-in.** Users sign in with Google. The edge checks Google's token and Muxxy's user list, then starts a 36-hour
-  session. It checks the user's access on every API request. Its copy of the list is at most ten seconds old while the
-  planner answers.
+  session. It checks the user's access on every API request. After an admin invites someone, changes a role or
+  removes access, the next request on that edge waits for a fresh list. Other instances check on the first
+  request after ten seconds. Concurrent requests can use the previous list during a routine refresh.
+  If a read fails, the edge keeps the last list it read, even after an edit, and retries after ten seconds.
 - **Trusted identity.** The edge adds the user, their role and a service key to each request. The browser never gets
   that key. A change must come from the console's own address, and some actions need an admin.
 - **Live events.** The stream connects straight to Cloud Run, because Firebase Hosting ends a request after 60 seconds.
@@ -709,6 +711,10 @@ appears after the page's data loads. The first load moves no focus.
 
 **Connections.** Every request goes through the edge. The browser never connects to Temporal, Postgres, a tracker or a
 sandbox, and holds no service key.
+
+**When a session ends.** The console closes the event stream and asks the person to sign in again. It keeps the
+page address. After sign-in the page reloads with an empty store and a new stream. If the goal belongs to
+someone else, the page says "No such goal".
 
 **When it fails.** It tries an API request up to four times, and repeats a change only after a 503 the edge marks with `X-MH-Not-Sent: 1`. If it cannot
 tell whether a change worked, it says so and asks the user to check. A dropped stream resumes from the last event.

@@ -196,14 +196,18 @@ export function App() {
   }, []);
   // The sign-in's send has the store read who signed in before it calls this.
   const signedIn = useCallback(() => {
+    // After expiry a different person may sign in. Reopen the same URL with an empty store.
+    if (expired) {
+      window.location.reload();
+      return;
+    }
     setSignIn(false);
-    setExpired(false);
-  }, []);
+  }, [expired]);
 
   // On a phone, following a link closes the menu: a tab's link changes only the address's query.
   useEffect(close, [location.pathname, location.search, close]);
   // One stream of everything that changes what a page shows, while someone is signed in.
-  useChanges(who !== null);
+  useChanges(who !== null && !signIn);
 
   // After every hook: React needs the same hooks on every render.
   if (signIn) return <SignIn onSignedIn={signedIn} expired={expired} />;
