@@ -15,8 +15,9 @@ import { changeLink } from "./changeLink";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
 import { errorText } from "../../components/ReadFailed";
+import { ConfirmButton } from "../../components/ConfirmButton";
 import { Failed } from "../../components/Failed";
-import { useAction } from "../../action";
+import { useAction, type Run } from "../../action";
 import { buttonLabel, described } from "../../commands";
 import { ISSUE } from "./issueCommands";
 import { useLatestAction } from "./useLatestAction";
@@ -260,9 +261,15 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
   const url = issueUrl(props.issue.ref);
 
   // A step only a person can take, done: its issue closes as done, and the goal goes on.
-  const stepDone = () =>
+  const stepDone = async (run: Run) => {
+    await run(described(ISSUE.step_done, { goal: props.goalId, issue: props.issue.ref }));
+    props.onChanged();
+  };
+
+  // The plan left the issue for a person, and the person asks for a plan again: the issue is freed and the goal plans.
+  const planAgain = () =>
     actOn(async (run) => {
-      await run(described(ISSUE.step_done, { goal: props.goalId, issue: props.issue.ref }));
+      await run(described(ISSUE.plan_again_issue, { goal: props.goalId, issue: props.issue.ref }));
       props.onChanged();
     });
 
@@ -292,8 +299,11 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
             </Button>
           )}
           {allowed.has("step_done") && (
-            <Button size="compact-xs" variant="default" loading={running} onClick={() => void stepDone()}>
-              {buttonLabel(ISSUE.step_done)}
+            <ConfirmButton size="compact-xs" variant="default" label={buttonLabel(ISSUE.step_done)} {...ISSUE.step_done.asks} onConfirm={stepDone} />
+          )}
+          {allowed.has("plan_again_issue") && (
+            <Button size="compact-xs" variant="default" loading={running} onClick={() => void planAgain()}>
+              {buttonLabel(ISSUE.plan_again_issue)}
             </Button>
           )}
           {allowed.has("goal_repos") && (

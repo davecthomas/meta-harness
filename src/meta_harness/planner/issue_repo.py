@@ -130,11 +130,12 @@ def place(conn: psycopg.Connection, goal: dict[str, Any]) -> list[tuple[str, str
 
 def lift_person_hold(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
     """Lift the hold of one issue the goal holds for a person, so the next plan or intake decides on it again.
-    Clears the hold's kind, reason and place. Returns False, changing nothing, unless the goal holds the issue
+    Clears the hold's kind, reason and place, and the plan's decision on it (planned_at), so no earlier plan
+    covers it and runs it as a task before a new plan decides. Returns False, changing nothing, unless the goal holds the issue
     open, with no task, not dropped and not split, held for a person."""
     with conn.transaction():
         done = conn.execute(
-            "UPDATE planner.issue_link SET held_kind = NULL, held_reason = NULL, held_fix_at = NULL "
+            "UPDATE planner.issue_link SET held_kind = NULL, held_reason = NULL, held_fix_at = NULL, planned_at = NULL "
             "WHERE ref = %s AND goal_id = %s AND state = 'open' AND task_id IS NULL AND NOT dropped "
             "AND held_kind = %s AND split_into IS NULL",
             (ref, goal_id, person_steps.HOLD),

@@ -518,3 +518,39 @@ test("the run button says the label the planner names for the hold", () => {
   expect(screen.getByRole("button", { name: "Run as one task" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Run anyway" })).toBeNull();
 });
+
+// The plan left the issue for a person. Done closes it as done in its tracker, so it asks first, and Plan again
+// frees the issue and plans the goal again.
+const PERSON = issue(7, {
+  task_id: null,
+  task_status: null,
+  held_reason: "Needs a person: grant the GitHub App the permission.",
+  held_kind: "person",
+  lifted_by: "do_step",
+  held_buttons: ["open_fix", "step_done", "plan_again_issue", "open_issue"],
+});
+
+test("a person-held card offers Plan again, and Done asks before it closes the issue", async () => {
+  const asked = answering({ ref: PERSON.ref, closed: true });
+  renderIn(<HeldActions goalId="g-1" label={LABEL} issue={PERSON} onChanged={() => {}} />);
+
+  expect(screen.getByRole("button", { name: "Plan again" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText(/closes the issue as done in its tracker/)).toBeTruthy();
+  expect(asked).toHaveLength(0);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close as done" }));
+  await waitFor(() => expect(asked.map((a) => `${a.method} ${a.url}`)).toEqual(["POST /v1/goals/g-1/issues/github%3Ao/r%237/close"]));
+});
+
+test("Plan again on a person-held card sends the issue to its plan-again route", async () => {
+  const asked = answering({ ref: PERSON.ref, lifted: true });
+  renderIn(<HeldActions goalId="g-1" label={LABEL} issue={PERSON} onChanged={() => {}} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Plan again" }));
+
+  await waitFor(() => expect(asked).toHaveLength(1));
+  expect(asked[0].method).toBe("POST");
+  expect(asked[0].url).toMatch(/^\/v1\/goals\/g-1\/issues\/.+\/plan-again$/);
+});
