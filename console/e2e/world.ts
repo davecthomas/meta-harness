@@ -90,6 +90,24 @@ function repos(world: World) {
   };
 }
 
+// What the running goal leaves (planner/next_steps.py): a follow-up from a review a goal can start from, one that
+// is done, a suggestion to start from, and one a goal was started from. Each item that can start a goal has a
+// checkbox and a start button, under the choice of how to start.
+function whatsLeft(world: World) {
+  const empty = { steps: [], written_at: null, started: [], continues: null, budget_usd: "40.00", planning_usd: "5.00", enabled: true, stale: false, why: "", writing: false, follow_ups: [], left: [], unread: "" };
+  if (world === "empty") return empty;
+  const follow = { ref: "github:o/r#11", title: "Name the export's columns", status: "open", closed: false, pull_requests: [{ url: PR, findings: 2 }], repos: ["o/r"], checks: ["The export names each column."], held_by: null, can_start: true, why_not: "", goal: null, unread: "" };
+  return {
+    ...empty,
+    written_at: NOW,
+    follow_ups: [follow, { ...follow, ref: "github:o/r#12", title: "Log the export's size", status: "closed", closed: true, checks: [], can_start: false, why_not: "It's closed in the tracker. Reopen it there to work on it again." }],
+    steps: [
+      { id: "abc123abc123", title: "Stream exports of more than ten thousand rows", why: "The plan left large exports out.", statement: "Stream an export of more than ten thousand rows.", goal: null, repos: ["o/r"], done: "An export of twenty thousand rows finishes." },
+      { id: "def456def456", title: "Show how far an export has got", why: "The specification asked for it.", statement: "Show how far an export has got.", goal: { id: "g-3", title: "Export progress", status: "planning" } },
+    ],
+  };
+}
+
 const DOWN = { id: SYSTEM, name: "GitHub Actions", since: NOW, says: "GitHub Actions is down, so checks on pull requests are not starting.", url: "https://www.githubstatus.com", held: 3 };
 
 // The days from one date to another, both included, as a cost or performance read lists them.
@@ -355,7 +373,7 @@ export function answer(world: World, url: URL): unknown {
     const update = { number: 3, headline: "Two tasks wait on you, and the plan has a fix to accept.", body: "The export task failed because its checks never started. Its review loop used its three fix rounds.", needs_you: [], next: "Once you decide, the next task starts.", created_at: NOW, plan_version: null };
     return { enabled: true, updates: world === "empty" ? [] : [update], needs: world === "outage" ? [] : needs(world), stale: false };
   }
-  if (path === "/v1/goals/g-1/next-steps") return { steps: [], written_at: null, started: [], continues: null, budget_usd: "40.00", enabled: true, stale: false, why: "", writing: false };
+  if (path === "/v1/goals/g-1/next-steps") return whatsLeft(world);
   if (path === "/v1/goals/g-1/plan") return { goal_id: "g-1", status: "stalled", planning_task_id: null, approved_at: null, plan: null };
   if (path === "/v1/goals/g-1/plan/versions") return { versions: [] };
   // What saving a change to the goal would do: taking o/r away leaves its unresolved task running there.

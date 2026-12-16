@@ -22,8 +22,9 @@ export function OverviewTab({ goal, open, progress }: GoalTabProps) {
       {!planning && <Narrative title="Narrative so far" goalId={goal.id} />}
       {!planning && <PlannerUpdates goalId={goal.id} open={open} label={goal.label ?? null} />}
       {/* What the goal leaves: its follow-ups, the issues an ended goal left with the button that closes them, and
-          the planner's suggestions, by themselves once the goal has ended and when asked while it runs. */}
-      <WhatsLeft goalId={goal.id} ended={!open} planning={planning} autonomy={autonomyOf(goal)} tracker={trackerTitle(goal.tracker ?? "github")} />
+          the planner's suggestions, by themselves once the goal has ended and when asked while it runs. Keyed by the
+          goal, so the page of a goal started from it opens on Plan it first, with nothing checked. */}
+      <WhatsLeft key={goal.id} goalId={goal.id} ended={!open} planning={planning} autonomy={autonomyOf(goal)} tracker={trackerTitle(goal.tracker ?? "github")} />
       <AlreadyDone goalId={goal.id} issues={progress ?? []} />
     </>
   );

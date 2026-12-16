@@ -1,27 +1,90 @@
-import { useState, type ReactNode } from "react";
-import { Anchor, Badge, Button, Group, List, Loader, Paper, Stack, Text, Title } from "@mantine/core";
+import { useEffect, useState, type ReactNode } from "react";
+import { Anchor, Badge, Box, Button, Checkbox, Group, List, Loader, Paper, SegmentedControl, Stack, Text, Title } from "@mantine/core";
 import { IconArrowRight, IconBulb, IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
-import { api } from "../../api";
+import { api, refLabel } from "../../api";
+import { useAction, type Action } from "../../action";
 import { described } from "../../commands";
 import { CommandButton } from "../../components/CommandButton";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ReadFailed } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
-import { IssueLink, PrLink } from "../../components/ui";
+import { IssueLink, PrLink, StatusBadge } from "../../components/ui";
 import { VoiceMark } from "../../components/Voice";
 import { useData } from "../../data";
 import { usd } from "../../money";
 import { beingWritten } from "../narratives/api";
 import { joined } from "../tasks/HolderLine";
 import { AUTONOMY, approvesItself, type Autonomy } from "./autonomy";
-import type { FollowUp, LeftIssue, NextStep, NextStepsRead } from "./api";
+import type { FollowUp, LeftIssue, NextStep, NextStepsRead, StartedGoal } from "./api";
 import { GOAL } from "./goalCommands";
 import { HolderLink } from "./HolderLink";
 
 // New goal at its description, filled in from the goal it follows on from (NewGoal reads `follow`).
 export function followOnAddress(goalId: string): string {
   return `/goals/new?step=3&from=describe&follow=${encodeURIComponent(goalId)}`;
+}
+
+// How a goal started here begins. "Plan it first" is the goal's plan_only: once its plan is approved the goal
+// pauses, and nothing is built until Build this plan. "Plan and build" builds once the plan is approved. The
+// panel opens on "Plan it first".
+export type How = "first" | "build";
+const HOW: { value: How; label: string }[] = [
+  { value: "first", label: "Plan it first" },
+  { value: "build", label: "Plan and build" },
+];
+
+// What a goal started here does and costs, for the way chosen and this goal's level of autonomy, which the new
+// goal takes: who approves its plan, whether it then builds, its budget, and what its planning run may spend.
+export function startSays(how: How, autonomy: Autonomy, budget: string, planning: string | null): string {
+  const itself = approvesItself(autonomy) ? `At ${AUTONOMY[autonomy].label}, Muxxy approves the plan itself` : "";
+  const waits = "the goal pauses, and Muxxy builds nothing until you press Build this plan.";
+  const does =
+    how === "first"
+      ? itself
+        ? `${itself}. Then ${waits}`
+        : `Once you approve the plan, ${waits}`
+      : itself
+        ? `${itself} and starts the tasks.`
+        : "Muxxy starts the tasks once you approve the plan.";
+  // A planning run always has a spend limit (config/kinds.py check_planning): null is one the planner could not
+  // read, so no figure is named.
+  const costs = planning ? `The new goal's budget is ${usd(budget)}, and its planning run may spend up to ${usd(planning)}.` : `The new goal's budget is ${usd(budget)}.`;
+  return `${does} ${costs}`;
+}
+
+// A button whose words wrap on a narrow screen, so none is cut off; with room, it keeps one line.
+const WRAPS = {
+  root: { height: "auto", minHeight: 36, paddingBlock: 6, maxWidth: "100%" },
+  label: { whiteSpace: "normal", textAlign: "left", lineHeight: 1.35 },
+} as const;
+
+// The column every start button stands in, the same width whether a refusal shows under it or not: the refusal
+// wraps in it, so the button, the choice and the words beside it stay put. On a phone it takes the whole width.
+const SLOT = { base: "100%", xs: 260 } as const;
+
+// What every start button and checkbox in the panel shares: the goal, how a goal starts, the one action they all
+// run through (one start at a time, and a refusal beside the control pressed), the items checked, and where a
+// start goes next. any: some item can start a goal, so every item keeps the checkbox's room and titles line up.
+interface Starts {
+  goalId: string;
+  planOnly: boolean;
+  action: Action;
+  any: boolean;
+  checked: readonly string[];
+  check: (key: string, on: boolean) => void;
+  started: (goalId: string) => void;
+}
+
+// The keys of the items a goal can start from now, by the read: each follow-up and left issue the read says can
+// start one, and each suggestion with no goal started from it. A goal being planned shows no suggestions.
+function startable(read: NextStepsRead | null | undefined, planning: boolean): Set<string> {
+  if (!read || !Array.isArray(read.steps)) return new Set();
+  return new Set([
+    ...(read.follow_ups ?? []).filter((item) => item.can_start).map((item) => item.ref),
+    ...(read.left ?? []).filter((issue) => issue.can_start).map((issue) => issue.ref),
+    ...(planning ? [] : read.steps.filter((step) => !step.goal).map((step) => step.id)),
+  ]);
 }
 
 // A group's heading inside the panel.
@@ -65,51 +128,135 @@ function Pulls({ pulls }: { pulls: FollowUp["pull_requests"] }) {
   return <Text size="sm" c="dimmed" data-testid="follow-up-from">From {pulls.length === 1 ? "pull request" : "pull requests"} {joined(each)}.</Text>;
 }
 
-// One follow-up: its key and status, what it says, where it came from and what done looks like. One the tracker
-// did not answer for says so in place of what is missing. One another goal has names that goal.
-function FollowUpItem({ item }: { item: FollowUp }) {
+// The goal started from an item, where it stands and a link to it: drawn the same in every group.
+function GoalStarted({ goal }: { goal: NonNullable<StartedGoal> }) {
   return (
-    <Paper withBorder p="sm" radius="md" data-testid="follow-up">
-      <Stack gap={4}>
-        <Group gap="xs" wrap="wrap">
-          <IssueLink issueRef={item.ref} mono />
-          {item.closed ? (
-            <Badge color="green" variant="light" tt="none" data-testid="follow-up-status">Done</Badge>
-          ) : (
-            item.status && <Badge color="gray" variant="light" tt="none" data-testid="follow-up-status">{item.status}</Badge>
+    <Group gap={6} wrap="wrap" data-testid="item-started">
+      <Text size="sm">Goal started from this:</Text>
+      <Anchor component={Link} to={`/goals/${goal.id}`} size="sm">{goal.title || goal.id}</Anchor>
+      <StatusBadge status={goal.status} />
+    </Group>
+  );
+}
+
+// What an item says when no goal can start from it: the goal started from it, or why not. why: "" where the item
+// says it another way. A goal started from it that this person may not see is null, and the why says one was.
+function CannotStart({ goal, why }: { goal?: StartedGoal; why: string }) {
+  if (goal) return <GoalStarted goal={goal} />;
+  return why ? <Text size="sm" c="dimmed" data-testid="item-why-not">{why}</Text> : null;
+}
+
+// One item of What's left, drawn the same in every group: its checkbox, what it says, and its button that starts
+// a goal from it alone. Only an item the read says can start a goal (can) has the two.
+function Item({ testId, itemKey, name, can, starts, children }: { testId: string; itemKey: string; name: string; can: boolean; starts: Starts; children: ReactNode }) {
+  return (
+    <Paper withBorder p="sm" radius="md" data-testid={testId}>
+      <Group align="flex-start" wrap="nowrap" gap="sm">
+        {starts.any && (
+          <Box w={20} pt={2} style={{ flexShrink: 0 }}>
+            {can && (
+              <Checkbox
+                aria-label={`Select ${name}`}
+                checked={starts.checked.includes(itemKey)}
+                disabled={starts.action.busy}
+                onChange={(event) => starts.check(itemKey, event.currentTarget.checked)}
+              />
+            )}
+          </Box>
+        )}
+        <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm" style={{ flex: 1, minWidth: 0 }}>
+          <Stack gap={4} style={{ flex: "1 1 320px", minWidth: 0 }}>{children}</Stack>
+          {can && (
+            // Busy until every page counting what needs the operator shows the new goal, then on to the goal. A
+            // refusal shows under it, in its own column, so the button stays where it was pressed.
+            <Box w={SLOT} style={{ flexShrink: 0 }}>
+              <CommandButton
+                command={GOAL.start_from_whats_left}
+                given={{ goal: starts.goalId, items: [itemKey], plan_only: starts.planOnly }}
+                action={starts.action}
+                size="sm"
+                variant="default"
+                styles={WRAPS}
+                doing="Starting…"
+                rightSection={<IconArrowRight size={16} />}
+                onDone={(answer) => starts.started(answer.goal_id)}
+              />
+            </Box>
           )}
         </Group>
-        {item.title && <Text fw={650}>{item.title}</Text>}
-        {item.unread && <div data-testid="follow-up-unread"><Said raw={item.unread} /></div>}
-        <Pulls pulls={item.pull_requests} />
-        <Repos repos={item.repos} />
-        <DoneLooks checks={item.checks} />
-        {item.held_by && (
-          <Text size="sm" data-testid="follow-up-held">
-            Already in <HolderLink id={item.held_by.id} title={item.held_by.title} />.
-          </Text>
-        )}
-      </Stack>
+      </Group>
     </Paper>
+  );
+}
+
+// One follow-up: its key and status, what it says, where it came from and what done looks like. One the tracker
+// did not answer for says so in place of what is missing. One another goal has names that goal. A closed one
+// reads Done, a held one names its goal, and an unread one says Muxxy couldn't read it, so none says why no goal can
+// start from it again.
+function FollowUpItem({ item, starts }: { item: FollowUp; starts: Starts }) {
+  // The goal started from it holds it: it is named once, as the goal started from it.
+  const holder = item.held_by && item.held_by.id !== item.goal?.id ? item.held_by : null;
+  const why = item.can_start || item.closed || item.held_by || item.unread ? "" : item.why_not;
+  return (
+    <Item testId="follow-up" itemKey={item.ref} name={item.title || refLabel(item.ref)} can={item.can_start} starts={starts}>
+      <Group gap="xs" wrap="wrap">
+        <IssueLink issueRef={item.ref} mono />
+        {item.closed ? (
+          <Badge color="green" variant="light" tt="none" data-testid="follow-up-status">Done</Badge>
+        ) : (
+          item.status && <Badge color="gray" variant="light" tt="none" data-testid="follow-up-status">{item.status}</Badge>
+        )}
+      </Group>
+      {item.title && <Text fw={650}>{item.title}</Text>}
+      {item.unread && <div data-testid="follow-up-unread"><Said raw={item.unread} /></div>}
+      <Pulls pulls={item.pull_requests} />
+      <Repos repos={item.repos} />
+      <DoneLooks checks={item.checks} />
+      {holder && (
+        <Text size="sm" data-testid="follow-up-held">
+          Already in <HolderLink id={holder.id} title={holder.title} />.
+        </Text>
+      )}
+      <CannotStart goal={item.goal} why={why} />
+    </Item>
   );
 }
 
 // The issues each merged pull request's review findings went on. When the follow-ups could not be read, that is
 // said in their place.
-function FollowUps({ items, unread }: { items: FollowUp[]; unread: string }) {
+function FollowUps({ items, unread, starts }: { items: FollowUp[]; unread: string; starts: Starts }) {
   return (
     <Stack gap="xs" data-testid="whats-left-follow-ups">
       <Heading>Follow-ups from reviews</Heading>
       {unread && <div data-testid="follow-ups-unread"><Said raw={unread} /></div>}
-      {items.map((item) => <FollowUpItem key={item.ref} item={item} />)}
+      {items.map((item) => <FollowUpItem key={item.ref} item={item} starts={starts} />)}
       {!items.length && !unread && <Text size="sm" c="dimmed">Muxxy has filed no follow-ups from this goal's reviews.</Text>}
     </Stack>
   );
 }
 
+// One issue an ended goal left: its key and title, and why the goal did not finish it.
+function LeftItem({ issue, starts }: { issue: LeftIssue; starts: Starts }) {
+  return (
+    <Item testId="left-issue" itemKey={issue.ref} name={issue.title || refLabel(issue.ref)} can={issue.can_start} starts={starts}>
+      <Group gap="xs" wrap="wrap">
+        <IssueLink issueRef={issue.ref} mono />
+      </Group>
+      {issue.title && <Text fw={650}>{issue.title}</Text>}
+      {issue.why && (
+        <Text size="sm" c="dimmed" data-testid="left-issue-why">
+          <Said served={issue.why} inline />
+          {issue.suggested === "close" && issue.can_close && " Muxxy suggests closing it."}
+        </Text>
+      )}
+      <CannotStart goal={issue.goal} why={issue.can_start ? "" : issue.why_not} />
+    </Item>
+  );
+}
+
 // The issues an ended goal left open, each with why, and the button that closes, as not planned, those it created
 // with no pull request open (can_close).
-function LeftIssues({ goalId, issues, tracker }: { goalId: string; issues: LeftIssue[]; tracker: string }) {
+function LeftIssues({ goalId, issues, tracker, starts }: { goalId: string; issues: LeftIssue[]; tracker: string; starts: Starts }) {
   // Each issue the last close could not close, with why, as the close answered.
   const [kept, setKept] = useState<string[]>([]);
   const closable = issues.filter((issue) => issue.can_close);
@@ -120,25 +267,19 @@ function LeftIssues({ goalId, issues, tracker }: { goalId: string; issues: LeftI
   // Which of them the button closes, in the sentence and on the button.
   const which = every ? them : many ? `the ${count} it created` : "the one it created";
   const label = every ? (many ? `all ${count}` : "it") : which;
+  // What a person can do with them: start a goal from those that can start one, close those it created.
+  const starting = issues.filter((issue) => issue.can_start).length;
+  const choices = [
+    starting > 0 && `start a goal from ${starting === issues.length ? them : `${starting === 1 ? "one" : starting} of them`}`,
+    count > 0 && `close ${which} as not planned`,
+    starting === 0 && count > 0 && `leave ${them} open`,
+  ].filter((choice): choice is string => !!choice);
+  const says = choices.join(", or ");
   return (
     <Stack gap="xs" data-testid="whats-left-left">
       <Heading>Issues the goal left</Heading>
-      <Text size="sm">
-        The goal has ended, so nothing will work on {them}. Leave {them} for another goal to take{count > 0 && `, or close ${which} as not planned`}.
-      </Text>
-      <List size="sm" spacing={4}>
-        {issues.map((issue) => (
-          <List.Item key={issue.ref} data-testid="left-issue">
-            {issue.title} <IssueLink issueRef={issue.ref} mono />
-            {issue.why && (
-              <Text size="xs" c="dimmed" data-testid="left-issue-why">
-                <Said served={issue.why} inline />
-                {issue.suggested === "close" && issue.can_close && " Muxxy suggests closing it."}
-              </Text>
-            )}
-          </List.Item>
-        ))}
-      </List>
+      {says && <Text size="sm" data-testid="left-issues-choices">{says[0].toUpperCase()}{says.slice(1)}.</Text>}
+      {issues.map((issue) => <LeftItem key={issue.ref} issue={issue} starts={starts} />)}
       {kept.length > 0 && (
         <Text size="sm" c="red" role="alert" data-testid="left-issues-kept">
           {kept.length === 1 ? "One could not be closed" : `${kept.length} could not be closed`}: {kept.join("; ")}
@@ -150,6 +291,7 @@ function LeftIssues({ goalId, issues, tracker }: { goalId: string; issues: LeftI
             color="yellow"
             variant="filled"
             size="sm"
+            styles={WRAPS}
             label={`Close ${label} as not planned`}
             title={`Close ${count} ${many ? "issues" : "issue"} in ${tracker}?`}
             says={<>{joined(closable.map((issue) => <IssueLink key={issue.ref} issueRef={issue.ref} />))} {many ? "close" : "closes"} in {tracker} as work that will not be done, each with a note that its goal ended. An issue with a pull request still open is left as it is. You can reopen any of them in {tracker}.</>}
@@ -167,48 +309,51 @@ function LeftIssues({ goalId, issues, tracker }: { goalId: string; issues: LeftI
 }
 
 // One suggestion: what it is, why, the goal it would start and, when the planner said, its repos and what done
-// looks like. The button starts the goal; one already started shows its goal.
-function Suggestion({ step, goalId, onStarted }: { step: NextStep; goalId: string; onStarted: (goalId: string) => void }) {
+// looks like. One already started shows its goal in place of its button.
+function Suggestion({ step, starts }: { step: NextStep; starts: Starts }) {
   return (
-    <Paper withBorder p="sm" radius="md" data-testid="suggestion">
-      <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
-        <Stack gap={4} style={{ flex: "1 1 320px" }}>
-          <Text fw={650}>{step.title}</Text>
-          <div><Said raw={step.why} /></div>
-          <Text size="sm" c="dimmed" style={{ whiteSpace: "pre-wrap" }} data-testid="suggestion-statement">{step.statement}</Text>
-          <Repos repos={step.repos} />
-          <DoneLooks checks={step.done ? [step.done] : []} />
-        </Stack>
-        {step.goal ? (
-          <Group gap="xs" wrap="nowrap">
-            <Badge variant="light" color="gray">{step.goal.status}</Badge>
-            <Anchor component={Link} to={`/goals/${step.goal.id}`} size="sm">Open the goal started from this</Anchor>
-          </Group>
-        ) : (
-          // Busy until every page counting what needs the operator shows the new goal's plan, then on to the goal.
-          <CommandButton
-            command={GOAL.next_step}
-            given={{ goal: goalId, step: step.id }}
-            size="sm"
-            color="teal"
-            doing="Starting…"
-            rightSection={<IconArrowRight size={16} />}
-            onDone={(started) => onStarted(started.goal_id)}
-          />
-        )}
-      </Group>
-    </Paper>
+    <Item testId="suggestion" itemKey={step.id} name={step.title} can={!step.goal} starts={starts}>
+      <Text fw={650}>{step.title}</Text>
+      <div><Said raw={step.why} /></div>
+      <Text size="sm" c="dimmed" style={{ whiteSpace: "pre-wrap" }} data-testid="suggestion-statement">{step.statement}</Text>
+      <Repos repos={step.repos} />
+      <DoneLooks checks={step.done ? [step.done] : []} />
+      <CannotStart goal={step.goal} why="" />
+    </Item>
   );
 }
 
-// What a goal started here is given and may spend, said once for the panel before any button is pressed.
-function StartCost({ read, autonomy }: { read: NextStepsRead; autonomy: Autonomy }) {
-  const planning = read.planning_usd ? `Muxxy plans it first, and planning may spend up to ${usd(read.planning_usd)}.` : "Muxxy plans it first, which costs money.";
-  const after = approvesItself(autonomy) ? `At ${AUTONOMY[autonomy].label} it approves the plan itself and starts the tasks.` : "No task runs until you approve the plan.";
+// How a goal started here begins, chosen once for the panel above every start button, with what that does and
+// costs; and the button that starts one goal from every item checked, which waits until one is, as Clear selected
+// does on Tasks.
+function StartBar({ read, autonomy, how, onHow, starts, chosen }: { read: NextStepsRead; autonomy: Autonomy; how: How; onHow: (how: How) => void; starts: Starts; chosen: string[] }) {
+  const count = chosen.length;
   return (
-    <Text size="sm" c="dimmed" data-testid="whats-left-cost">
-      A goal you start here uses this goal's repos and settings, with a budget of {usd(read.budget_usd)}. {planning} {after}
-    </Text>
+    <Paper withBorder p="sm" radius="md" data-testid="whats-left-start">
+      <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
+        <Stack gap={6} style={{ flex: "1 1 320px", minWidth: 0 }}>
+          <Group gap="sm" wrap="wrap">
+            <Text size="sm" fw={650}>Start a goal</Text>
+            <SegmentedControl size="xs" aria-label="How to start a goal" data={HOW} value={how} disabled={starts.action.busy} onChange={(value) => onHow(value as How)} />
+          </Group>
+          <Text size="sm" data-testid="whats-left-cost">{startSays(how, autonomy, read.budget_usd, read.planning_usd)}</Text>
+        </Stack>
+        <Box w={SLOT} style={{ flexShrink: 0 }} data-testid="whats-left-start-checked">
+          <CommandButton
+            command={GOAL.start_from_whats_left}
+            given={{ goal: starts.goalId, items: chosen, plan_only: starts.planOnly }}
+            label={count === 1 ? "Start a goal from the one checked" : count ? `Start a goal from these ${count}` : "Start a goal from these"}
+            action={starts.action}
+            disabled={!count}
+            size="sm"
+            styles={WRAPS}
+            doing="Starting…"
+            rightSection={<IconArrowRight size={16} />}
+            onDone={(answer) => starts.started(answer.goal_id)}
+          />
+        </Box>
+      </Group>
+    </Paper>
   );
 }
 
@@ -219,8 +364,15 @@ function StartCost({ read, autonomy }: { read: NextStepsRead; autonomy: Autonomy
 // its work is not done, and each writing is a model call. planning: the goal's plan is not approved yet, so there
 // is nothing to suggest: only where the goal came from and its follow-ups are said. autonomy: this goal's level,
 // which a goal started here takes with its other settings. tracker: the goal's tracker, by name.
+//
+// A person starts one goal from any item the read says can start one, or from every item checked, in any mix of
+// the three groups. How it starts is chosen once, above them all.
 export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standard", tracker }: { goalId: string; ended: boolean; planning?: boolean; autonomy?: Autonomy; tracker: string }) {
   const [asked, setAsked] = useState(false);
+  const [how, setHow] = useState<How>("first");
+  const [checked, setChecked] = useState<string[]>([]);
+  // Every start goes through this one action: while one runs, no other control starts a second.
+  const action = useAction();
   const navigate = useNavigate();
   const writes = ended || asked;
   // Read through the store, again whenever the goal changes, its suggestions' writing and its follow-ups included.
@@ -229,6 +381,21 @@ export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standar
   const writing = beingWritten(stored);
   useData(writing ? api.nextSteps(goalId, writes, true) : null);
   const read = stored.data;
+  // An item checked that a later read says can no longer start a goal leaves the picks, and is not sent.
+  const open = startable(read, planning);
+  const chosen = checked.filter((key) => open.has(key));
+  useEffect(() => {
+    if (chosen.length < checked.length) setChecked(chosen);
+  }, [chosen, checked]);
+  const starts: Starts = {
+    goalId,
+    planOnly: how === "first",
+    action,
+    any: open.size > 0,
+    checked: chosen,
+    check: (key, on) => setChecked((was) => (on ? [...was.filter((other) => other !== key), key] : was.filter((other) => other !== key))),
+    started: (id) => navigate(`/goals/${id}`),
+  };
   // A running goal's page asked for nothing: a read that fails there is not worth a red line.
   const error = writes ? stored.error : null;
 
@@ -273,12 +440,11 @@ export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standar
   }
   // Suggestions show unless the goal is being planned, or is running with them turned off and none kept.
   const suggests = !planning && (ended || !!read?.enabled || steps.length > 0 || writing || !!none);
-  const startable = !planning && (steps.some((step) => !step.goal) || followUps.some((item) => item.can_start) || left.some((issue) => issue.can_start));
 
   return (
-    <Paper withBorder p="lg" mb="md" radius="md" data-testid="whats-left" style={{ borderLeft: "5px solid var(--mantine-color-teal-6)" }}>
-      <Group justify="space-between" align="flex-start" wrap="nowrap">
-        <Group gap="sm" wrap="nowrap" align="flex-start">
+    <Paper withBorder p={{ base: "sm", sm: "lg" }} mb="md" radius="md" data-testid="whats-left" style={{ borderLeft: "5px solid var(--mantine-color-teal-6)" }}>
+      <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
+        <Group gap="sm" wrap="nowrap" align="flex-start" style={{ flex: "1 1 280px", minWidth: 0 }}>
           <VoiceMark who="planner" size={38} />
           <Stack gap={2}>
             <Text size="xs" tt="uppercase" fw={700} c="teal" style={{ letterSpacing: 0.4 }}>What's left</Text>
@@ -291,11 +457,13 @@ export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standar
           </Button>
         )}
       </Group>
-      <Stack gap="md" pl={50} mt="xs">
+      {/* Under the planner's mark on a wide screen; on a phone, the whole width. */}
+      <Stack gap="md" pl={{ base: 0, sm: 50 }} mt="xs">
         {continues}
         {error && <ReadFailed what="what this goal leaves" error={error} more={stored.more} />}
-        {read && <FollowUps items={followUps} unread={unread} />}
-        {left.length > 0 && <LeftIssues goalId={goalId} issues={left} tracker={tracker} />}
+        {read && starts.any && <StartBar read={read} autonomy={autonomy} how={how} onHow={setHow} starts={starts} chosen={chosen} />}
+        {read && <FollowUps items={followUps} unread={unread} starts={starts} />}
+        {left.length > 0 && <LeftIssues goalId={goalId} issues={left} tracker={tracker} starts={starts} />}
         {read && suggests && (
           <Stack gap="xs" data-testid="whats-left-suggestions">
             <Group justify="space-between" wrap="wrap" gap="sm">
@@ -310,7 +478,7 @@ export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standar
             )}
             {read.stale && read.why && <div data-testid="suggestions-stale"><Text size="sm" c="dimmed" span>These are from before the goal's latest changes: </Text><Said raw={read.why} /></div>}
             {none && <div data-testid="suggestions-why"><Text size="sm" c="dimmed" span>No suggestions to show yet: </Text><Said raw={none} /></div>}
-            {steps.map((step) => <Suggestion key={step.id} step={step} goalId={goalId} onStarted={(id) => navigate(`/goals/${id}`)} />)}
+            {steps.map((step) => <Suggestion key={step.id} step={step} starts={starts} />)}
             {!steps.length && !writing && !none && (written || !ended) && (
               <Text size="sm" data-testid="suggestions-none">
                 {written ? "I found nothing more to suggest from this goal's records." : "When this goal ends, I'll suggest what to do next."}
@@ -318,7 +486,6 @@ export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standar
             )}
           </Stack>
         )}
-        {read && startable && <StartCost read={read} autonomy={autonomy} />}
       </Stack>
     </Paper>
   );

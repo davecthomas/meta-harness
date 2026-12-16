@@ -505,6 +505,10 @@ const planShown = (id: string) =>
 // The repos and tracker an issue-picker read asks of (planner/issue_finder.py).
 const pickFrom = (repos: string[], source?: IssueSource) => ({ repos: repos.join(","), ...sourceQuery(source) });
 
+// The goal started from an item of What's left, as the read names it (planner/started_items.py): null when none
+// was, or when the person reading may not see it, and then the item's why_not says one was.
+export type StartedGoal = { id: string; title: string; status: string } | null;
+
 // One of the planner's suggestions on a goal's What's left (planner/next_steps.py): what it would do next if it
 // carried the work on, with the statement of a new goal, and the goal started from it when one was. repos and
 // done: the repos it touches and how someone would know it is done, which suggestions written before they were
@@ -514,15 +518,17 @@ export interface NextStep {
   title: string;
   why: string;
   statement: string;
-  goal: { id: string; title: string; status: string } | null;
+  goal: StartedGoal;
   repos?: string[];
   done?: string;
 }
 
-// Whether a goal can be started from an item of What's left, and why not (planner/whats_left.py `startable`).
+// Whether a goal can be started from an item of What's left, and why not (planner/whats_left.py `startable`), and
+// the goal started from it when one was.
 interface Startable {
   can_start: boolean;
   why_not: string;
+  goal: StartedGoal;
 }
 
 // An issue a merged pull request's review findings went on (planner/whats_left.py). Its title, status, closed and
@@ -556,9 +562,10 @@ export interface NextStepsRead {
   steps: NextStep[];
   written_at: string | null;
   started: { id: string; title: string; status: string }[];
-  // The goal this one was started from, when it came from a suggestion.
+  // The goal this one was started from, when it came from that goal's What's left.
   continues: { id: string; title: string } | null;
-  // The budget a goal started here is given, and what planning it may spend (null when no limit is set).
+  // The budget a goal started here is given, and what one planning run may spend (null when the planner could not
+  // read the limit: every planning run has one).
   budget_usd: string;
   planning_usd: string | null;
   enabled: boolean;
@@ -818,8 +825,11 @@ export const goalsApi = {
   // pace.
   nextSteps: (id: string, write: boolean, paced = false) =>
     read<NextStepsRead>(`/v1/goals/${id}/next-steps${write ? "" : "?write=false"}`, { on: ["goal"], goal: id, every: paced ? WRITING : undefined }),
-  // Starts a goal from one of a goal's suggestions. Its plan then waits for the operator, or approves itself.
-  startNextStep: (id: string, step: string) => send<{ goal_id: string }>(`/v1/goals/${id}/next-steps/${encodeURIComponent(step)}/goal`, { method: "POST" }, { changes: [{ kinds: ["goal", "needs"] }] }),
+  // Starts one goal from items of a goal's What's left (planner/start_items.py), each by its key: a suggestion's
+  // id, or an issue's ref. planOnly: "Plan it first", so the goal stops once its plan is approved, until Build
+  // this plan. Its plan then waits for the operator, or approves itself. already: the same items had started it.
+  startFromItems: (id: string, items: string[], planOnly: boolean) =>
+    send<{ goal_id: string; already: boolean }>(`/v1/goals/${id}/whats-left/goal`, { method: "POST", body: JSON.stringify({ items, plan_only: planOnly }) }, { changes: [{ kinds: ["goal", "needs"] }] }),
   goalIssuesChecked: (id: string) => read<GoalIssues>(`/v1/goals/${id}/issues`, { on: ["issue", "task", "goal"], goal: id }),
 };
 

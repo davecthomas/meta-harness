@@ -13,15 +13,17 @@ import type { Feature } from "./features/types";
 // sends are named by the command that opens its page (`names`), and the form runs them itself.
 
 // What a command takes before it can run: the goal or the task it is about, an amount in dollars, words, an
-// item of the needs list, an issue of the goal or several, canceled goals, one of a goal's next steps, a count,
-// one of a task's attempts, a round of a task's review, or a System health problem. The open page gives a goal
-// or a task (givenBy); the needs list gives a need; a row gives the rest.
-export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "step" | "count" | "attempt" | "round" | "problem";
+// item of the needs list, an issue of the goal or several, canceled goals, items of a goal's What's left and how
+// a goal started from them begins, a count, one of a task's attempts, a round of a task's review, or a System
+// health problem. The open page gives a goal or a task (givenBy); the needs list gives a need; a row gives the
+// rest.
+export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "items" | "plan_only" | "count" | "attempt" | "round" | "problem";
 
-// What a caller gives a command. goal, task, step: an id. amount: dollars. need: the need as the planner serves
-// it, with the goal it is about. issue: an issue's ref, such as github:owner/repo#7; issues: several. goals: ids.
-// count: how many, such as attempts at once. attempt, round: their numbers. problem: a System health problem's
-// signature.
+// What a caller gives a command. goal, task: an id. amount: dollars. need: the need as the planner serves it, with
+// the goal it is about. issue: an issue's ref, such as github:owner/repo#7; issues: several. goals: ids. items:
+// the keys of items of a goal's What's left, each a suggestion's id or an issue's ref. plan_only: a goal started
+// from them stops once its plan is approved ("Plan it first"). count: how many, such as attempts at once.
+// attempt, round: their numbers. problem: a System health problem's signature.
 export interface Given {
   goal?: string;
   task?: string;
@@ -31,7 +33,8 @@ export interface Given {
   issue?: string;
   issues?: string[];
   goals?: string[];
-  step?: string;
+  items?: string[];
+  plan_only?: boolean;
   count?: number;
   attempt?: number;
   round?: number;
