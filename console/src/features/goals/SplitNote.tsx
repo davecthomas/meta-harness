@@ -2,17 +2,29 @@ import { useState, type SyntheticEvent } from "react";
 import { Anchor, Stack, Text } from "@mantine/core";
 import type { IssueProgress } from "../../api";
 import { IssueLink } from "../../components/ui";
+import { refLabel } from "../../api";
+import { useIssueOpens } from "./IssueOpens";
 
 // The issues named, each a link to it in its tracker: "A", "A and B", "A, B and C".
-function Named({ refs }: { refs: string[] }) {
+// panel: a split issue the panel knows opens it, as its box does; any other is a link to its tracker.
+function Named({ refs, panel = false }: { refs: string[]; panel?: boolean }) {
+  const opener = useIssueOpens();
+  // The button opens the panel, so its words are the issue's short name and no link to the tracker.
+  const labels = new Map(refs.map((ref) => [ref, refLabel(ref)]));
   return (
     <>
-      {refs.map((ref, n) => (
+      {refs.map((ref, n) => {
+        return (
         <span key={ref}>
           {n === 0 ? "" : n === refs.length - 1 ? " and " : ", "}
-          <IssueLink issueRef={ref} />
+          {panel && opener.of(ref)?.opens?.kind === "parts" ? (
+            <Anchor component="button" type="button" size="sm" onClick={() => opener.show(ref)}>{labels.get(ref)}</Anchor>
+          ) : (
+            <IssueLink issueRef={ref} />
+          )}
         </span>
-      ))}
+        );
+      })}
     </>
   );
 }
@@ -44,7 +56,7 @@ export function SplitNote({ issue, from = [] }: { issue: IssueProgress; from?: s
       )}
       {only && <Text size="sm">{only.charAt(0).toUpperCase() + only.slice(1)}</Text>}
       {open && why && <Text size="sm">{why}</Text>}
-      {from.length > 0 && <Text size="sm">Split from <Named refs={from} /></Text>}
+      {from.length > 0 && <Text size="sm">Split from <Named refs={from} panel /></Text>}
     </Stack>
   );
 }

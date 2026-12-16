@@ -14,7 +14,7 @@ import { BOX_BORDER_WIDTH, boxBackgrounds, boxBorderColors, contrast } from "../
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
 
 function issue(n: number, fields: Partial<IssueProgress> = {}): IssueProgress {
-  return {
+  const row = {
     ref: `github:o/r#${n}`,
     repo: "o/r",
     state: "open",
@@ -28,6 +28,8 @@ function issue(n: number, fields: Partial<IssueProgress> = {}): IssueProgress {
     checks: null,
     ...fields,
   };
+  // What its box opens, as the planner serves it (planner/board.py opens): its task, else why it waits.
+  return { opens: row.task_id ? { kind: "task", task_id: row.task_id } : { kind: "waiting", why: "Not started", waits_for: [] }, ...row } as IssueProgress;
 }
 
 function task(n: number, title: string): Task {
@@ -229,10 +231,10 @@ test("a node with a task is a link to it that takes the keyboard, and a node wit
   expect(link.querySelector(".mh-graph-ring")).not.toBeNull();
   (link as unknown as HTMLElement).focus();
   expect(document.activeElement).toBe(link);
-  // #8 has no task, so its node opens nothing and takes no focus.
+  // #8 has no task: its box opens the panel in Muxxy (IssueOpens.test.tsx), so it is no link to a task.
   const untasked = screen.getByTestId("node-github:o/r#8");
   expect(untasked.querySelector("a")).toBeNull();
-  expect(untasked.querySelector(".mh-graph-ring")).toBeNull();
+  expect(within(untasked).getByRole("button").getAttribute("tabindex")).toBe("0");
   // A plain click goes through the router, as the Board card's link does.
   fireEvent.click(link);
   expect(await screen.findByText("task page")).toBeTruthy();
@@ -294,13 +296,11 @@ test("a card's title is a real link to its task, the card is no link itself, and
   expect(title.className).toContain("mh-card-link-target");
   expect(card.getAttribute("role")).toBeNull();
   for (const link of document.querySelectorAll("a, button")) expect(link.parentElement?.closest("a, button")).toBeNull();
-  // A card with no task of its own, such as a split issue, opens its issue in its tracker, which lists its parts.
+  // A card with no task of its own opens a panel in Muxxy, and its issue key stays a link to the tracker.
   const untasked = within(screen.getByTestId("column-stopped")).getAllByTestId("issue-card").find((c) => !c.querySelector('a[href^="/tasks/"]'))!;
   expect(untasked.className).toContain("mh-card-link");
-  const away = untasked.querySelector(".mh-card-link-target")!;
-  expect(away.getAttribute("href")).toMatch(/^https:\/\/github\.com\/o\/r\/issues\/\d+$/);
-  expect(away.getAttribute("target")).toBe("_blank");
-  expect(away.getAttribute("aria-label")).toMatch(/^Open issue .+ in its tracker$/);
+  expect(untasked.querySelector(".mh-card-link-target")!.tagName).toBe("BUTTON");
+  expect(within(untasked).getAllByText("o/r#8").find((e) => e.tagName === "A")!.getAttribute("href")).toBe("https://github.com/o/r/issues/8");
 });
 
 // The covering link and the controls above it are styles.css's; jsdom draws no styles, so the Board is checked in

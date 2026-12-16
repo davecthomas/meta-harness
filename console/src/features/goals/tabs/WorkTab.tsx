@@ -19,8 +19,9 @@ import { HeldActions } from "../sizing";
 import { RemoveIssue } from "../RemoveIssue";
 import { UndoSplit, UndoSplits } from "../UndoSplit";
 import { SplitNote } from "../SplitNote";
+import { IssueOpensProvider, opensPanel } from "../IssueOpens";
 import { originals } from "../splits";
-import { trackerTitle } from "../../../api";
+import { refLabel, trackerTitle } from "../../../api";
 import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle, when } from "../../../components/ui";
 import { useInfinite } from "../../../hooks";
 import { useNow } from "../../../clock";
@@ -170,6 +171,8 @@ export function WorkTab(props: GoalTabProps) {
           {open && <UndoSplits goalId={goal.id} issues={working} onChanged={() => reload()} />}
         </>
       ) : issues.length ? (
+        <IssueOpensProvider issues={progress ?? []}>
+        {(opener) => (
         <TaskList
           needed={needed}
           columns={{ issueState: true, waitsOn: true }}
@@ -187,6 +190,10 @@ export function WorkTab(props: GoalTabProps) {
               refusedReason: i.refused_reason,
               dependsOn: i.depends_on,
               wasSplit: !!read?.was_split,
+              // The served rule for what its box opens: a task's row opens the task, any other opens the panel.
+              opens: read && opensPanel(read)
+                ? { label: `${read.opens?.kind === "parts" ? "Show the parts of" : "Show why there is no task for"} ${read.title || refLabel(i.ref)}`, open: () => opener.show(i.ref) }
+                : undefined,
               note: (read || i.repo_reason) && (
                 <>
                   {read && <SplitNote issue={read} from={splitFrom.get(i.ref)} />}
@@ -205,6 +212,8 @@ export function WorkTab(props: GoalTabProps) {
             );
           }}
         />
+        )}
+        </IssueOpensProvider>
       ) : (
         <Empty>{noTasksSaid(goal, status)}</Empty>
       )}

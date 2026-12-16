@@ -31,6 +31,8 @@ export type TaskRow = {
   note?: ReactNode;
   // An issue that was split has no task of its own, and says so in its note, not as "No task".
   wasSplit?: boolean;
+  // For an issue with no task: opens the panel in Muxxy that says what its box opens (goals/IssueOpens.tsx).
+  opens?: { label: string; open: () => void };
   testId?: string;
 };
 
@@ -86,6 +88,8 @@ export function TaskList(props: {
         <>
           {t ? (
             <TitleLink to={`/tasks/${t.id}`} title={title ?? ""} id={t.id} name={t.name} />
+          ) : r.opens ? (
+            <Anchor component="button" type="button" ta="left" fw={500} size="sm" aria-label={r.opens.label} onClick={r.opens.open}>{title || r.issueRef}</Anchor>
           ) : title ? (
             !t && r.issueRef && issueUrl(r.issueRef) ? (
               <Anchor href={issueUrl(r.issueRef)!} target="_blank" fw={500} size="sm">{title}</Anchor>
@@ -137,6 +141,7 @@ export function TaskList(props: {
           {props.rows.map((r, i) => {
             const c = cells(r);
             const path = to(r);
+            const panel = !path ? r.opens : undefined;
             return (
               <Table.Tr
                 key={r.key}
@@ -146,10 +151,10 @@ export function TaskList(props: {
                 tabIndex={path ? 0 : undefined}
                 aria-label={path ? `Open task ${r.task?.title ?? r.task?.id}` : undefined}
                 bg={props.picked === i ? "var(--mantine-color-default-hover)" : undefined}
-                onClick={path ? (e) => !own(e.target) && open(r, e.ctrlKey || e.metaKey) : undefined}
+                onClick={path ? (e) => !own(e.target) && open(r, e.ctrlKey || e.metaKey) : panel ? (e) => !own(e.target) && panel.open() : undefined}
                 onKeyDown={path ? (e) => e.key === "Enter" && !own(e.target) && open(r, e.ctrlKey || e.metaKey) : undefined}
                 style={{
-                  cursor: path ? "pointer" : "default",
+                  cursor: path || panel ? "pointer" : "default",
                   boxShadow: isRunning(r.task) ? "inset 3px 0 0 var(--mantine-color-teal-6)" : undefined,
                 }}
               >

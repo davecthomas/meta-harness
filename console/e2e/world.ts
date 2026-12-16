@@ -50,7 +50,7 @@ function goal(world: World, id = "g-1", status = "active") {
 function issues(world: World) {
   const all = tasks(world);
   return all.map((t, n) => ({
-    ref: t.external_ref, title: t.title, repo: "o/r", state: "open", depends_on: n === 1 ? [all[0].external_ref] : [], refused_reason: null, task_id: t.id, task_status: t.status, task_status_reason: t.status_reason,
+    ref: t.external_ref, title: t.title, repo: "o/r", state: "open", depends_on: n === 1 ? [all[0].external_ref] : [], refused_reason: null, task_id: t.id, task_status: t.status, task_status_reason: t.status_reason, opens: { kind: "task", task_id: t.id },
     pr_url: t.pr_url, pr_state: "open", checks: { head_sha: "abc1234", state: "failed", failed: ["ci"] }, size: null, missing: [], n,
   }));
 }
