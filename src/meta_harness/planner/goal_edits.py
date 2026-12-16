@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
 from meta_harness import db, errors, owners, shown, work
-from meta_harness.planner import actions, goal_changes, goal_moves, plan_api, plans, planning, repo_pick, store
+from meta_harness.planner import actions, board, goal_changes, goal_moves, plan_api, plans, planning, repo_pick, store
 
 # The statuses of a task that has started: it runs, a person took it over, or it waits on an open pull request.
 STARTED = (*shown.LIVE, "ready", "review_unresolved")
@@ -40,6 +40,8 @@ class Change:
     label: str = ""
     refs: list[str] = field(default_factory=list)
     described: bool = False
+    # Issues the goal holds that the save takes out of it.
+    drop: list[str] = field(default_factory=list)
 
 
 def _names(repos: list[str] | None) -> set[str]:
@@ -91,6 +93,25 @@ def _not_started(conn: psycopg.Connection, goal_id: str, removed: set[str]) -> l
     return found
 
 
+def _dropping(conn: psycopg.Connection, goal_id: str, refs: list[str]) -> list[dict]:
+    """The goal's issues the change takes out, each with what that does to its task (board.remove_effect), the
+    sentence Remove from the goal says. A ref the goal does not hold is left out: it is already gone."""
+    wanted = set(refs)
+    links = [link for link in store.links(conn, goal_id) if link["ref"] in wanted]
+    ids = [link["task_id"] for link in links if link.get("task_id")]
+    tasks = {
+        task_id: {"status": status, "pr_url": pr_url}
+        for task_id, status, pr_url in conn.execute(
+            "SELECT id, status, pr_url FROM tasks.task WHERE id = ANY(%s)", (ids,)
+        ).fetchall()
+    }
+    found = []
+    for link in links:
+        effect = board.remove_effect(link, tasks.get(link.get("task_id") or ""))
+        found.append({"ref": link["ref"], "title": link.get("title") or link["ref"], **effect})
+    return found
+
+
 def _kept(goal: dict) -> str:
     """Why a save only keeps the change for the next planning run, by the goal's state."""
     if goal["status"] == "budget_exhausted" or goal_moves.budget_state(goal) == "blocked":
@@ -105,7 +126,7 @@ def _kept(goal: dict) -> str:
 
 def plan_of(goal: dict, change: Change, same: bool) -> dict:
     """What the save does to the plan, by goal_changes_apply: a planning goal, or one replannable, takes a run."""
-    if same and not change.refs and not change.described:
+    if same and not change.refs and not change.drop and not change.described:
         return {"plan": "none", "why": None}
     if not (goal["status"] == "planning" or goal_moves.replannable(goal)):
         return {"plan": "kept", "why": _kept(goal)}
@@ -152,6 +173,7 @@ def what_happens(conn: psycopg.Connection, goal: dict, change: Change, unreachab
         "removed": _spelled(goal["repos"], removed),
         "added": sorted({name for name in change.repos if name.lower() in now - before}, key=str.lower),
         "running": _running(conn, goal["id"], removed),
+        "dropped": _dropping(conn, goal["id"], change.drop),
         "not_started": _not_started(conn, goal["id"], removed),
         **plan_of(goal, change, same),
         "planning_usd": plan_api._planning_usd(),
@@ -187,12 +209,13 @@ def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..
         refs: str = Query(""),
         label: str = Query(""),
         described: bool = Query(False),
+        drop: str = Query(""),
         who: str = Depends(operator),
     ) -> dict:
         """Say what saving this change would do: the repos it takes away and adds, the tasks that go on and the
-        issues not started in a removed repo, what happens to the plan, and why the save would refuse it. Changes
+        issues not started in a removed repo, the issues `drop` takes out with what that does to their tasks, what happens to the plan, and why the save would refuse it. Changes
         nothing. 409 for a met or canceled goal."""
-        change = Change(_list(repos), label, _list(refs), described)
+        change = Change(_list(repos), label, _list(refs), described, _list(drop))
         goal = await asyncio.to_thread(current, goal_id)
         if goal["status"] in goal_changes.CLOSED:
             raise goal_changes.GoalClosed("this goal is closed: reopen it first, then change it")

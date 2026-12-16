@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { Button, Checkbox, Group, Stack, Text, Textarea } from "@mantine/core";
+import { Anchor, Button, Checkbox, Group, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconListCheck } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 import type { IssueSource, Tracker } from "../../../api";
@@ -54,9 +54,16 @@ export function MadeOfStep(props: {
   describing: ReactNode;
   // Whether the step asks "What should change": the Change goal page, for every source but a label watch.
   asksChange?: boolean;
+  // The issues the goal holds now, on the Change goal page: listed beside the ones being added, each with a button
+  // to take it out when the goal is saved. Left out while they are not read, and on New goal.
+  existing?: { ref: string; title: string }[];
 }) {
   const { form, locked } = props;
   const { source, watching, label, refs, spec, statement, title, chosen, tracker, trackerSettings, asked, untracked, labeled, createEpic, planOnly } = form;
+  const { existing } = props;
+  const taken = new Set(form.drop);
+  // How many issues the goal has once it is saved: what it holds, less what is taken out, plus what is added.
+  const after = existing ? existing.filter((i) => !taken.has(i.ref)).length + refs.filter((r) => !existing.some((i) => i.ref === r)).length : refs.length;
   const asksChange = Boolean(props.asksChange) && !watching;
   const all = !asksChange && madeOfFields(form, props.asksEpic).every((f) => locked.has(f));
   // The tracker's switches, which a locked tracker shows as they were saved.
@@ -94,8 +101,25 @@ export function MadeOfStep(props: {
             <>
               <Group gap="sm">
                 <Button variant="default" leftSection={<IconListCheck size={16} />} disabled={!props.readable} onClick={props.onPickIssues}>Pick issues</Button>
-                <Text size="sm" c="dimmed">{refs.length ? `${refs.length} picked by hand.` : "Optional."}</Text>
+                <Text size="sm" c="dimmed">{existing ? `${after} ${after === 1 ? "issue" : "issues"} in the goal after you save.` : refs.length ? `${refs.length} picked by hand.` : "Optional."}</Text>
               </Group>
+              {(existing?.length || refs.length > 0) && (
+                <Stack gap={4} data-testid="goal-issues">
+                  {(existing ?? []).map((issue) => (
+                    <Group key={issue.ref} gap="sm" wrap="nowrap" justify="space-between">
+                      <Text size="sm" td={taken.has(issue.ref) ? "line-through" : undefined} c={taken.has(issue.ref) ? "dimmed" : undefined}>
+                        <Text span ff="monospace" size="xs">{issue.ref.replace(/^github:/, "")}</Text> {issue.title !== issue.ref && issue.title}
+                      </Text>
+                      <Anchor component="button" type="button" size="xs" aria-label={`${taken.has(issue.ref) ? "Keep" : "Remove"} ${issue.ref.replace(/^github:/, "")}`} onClick={() => form.setDrop(taken.has(issue.ref) ? form.drop.filter((r) => r !== issue.ref) : [...form.drop, issue.ref])}>
+                        {taken.has(issue.ref) ? "Keep it" : "Remove from the goal"}
+                      </Anchor>
+                    </Group>
+                  ))}
+                  {refs.filter((r) => !existing?.some((i) => i.ref === r)).map((ref) => (
+                    <Text key={ref} size="sm"><Text span ff="monospace" size="xs">{ref.replace(/^github:/, "")}</Text> <Text span c="dimmed">Added when you save.</Text></Text>
+                  ))}
+                </Stack>
+              )}
               {/* What the tracker asks besides where the issues are: who gets them, and which come in by themselves. */}
               {locked.has("tracker") ? (
                 switches.length > 0 && <LockedValue lead="Tracker settings.">{switches.map((s) => `${s.label}: ${trackerSettings[s.name] || "no"}`).join(", ")}</LockedValue>

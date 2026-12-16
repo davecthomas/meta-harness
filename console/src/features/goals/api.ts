@@ -128,6 +128,8 @@ export interface GoalChange {
   repos: string[];
   label: string;
   refs: string[];
+  // Issues the goal holds that the save takes out of it.
+  drop: string[];
   described: boolean;
 }
 
@@ -141,6 +143,8 @@ export interface ChangePreview {
   added: string[];
   running: { task_id: string; title: string | null; repo: string; status: "running" | "taken_over" | "ready" | "review_unresolved"; pr_url: string | null }[];
   not_started: { ref: string; title: string; repo: string; created: boolean }[];
+  // Each issue the change takes out of the goal, with what that does to its task (planner/board.py remove_effect).
+  dropped?: { ref: string; title: string; text: string; leaves_pull_request: boolean }[];
   plan: "now" | "waits" | "kept" | "none";
   why: string | null;
   planning_usd: string | null;
@@ -151,6 +155,7 @@ export interface ChangePreview {
 export interface GoalSave {
   fields: Record<string, unknown>;
   refs: string[];
+  drop: string[];
   text: string;
   running?: "cancel" | "finish";
   close_not_started: boolean;
@@ -577,7 +582,7 @@ export const goalsApi = {
   // its issues or its plan change.
   goalChange: (goalId: string, change: GoalChange) =>
     read<ChangePreview>(
-      `/v1/goals/${goalId}/change` + query({ repos: change.repos.join(","), label: change.label, refs: change.refs.join(","), described: change.described ? "true" : undefined }),
+      `/v1/goals/${goalId}/change` + query({ repos: change.repos.join(","), label: change.label, refs: change.refs.join(","), drop: change.drop.length ? change.drop.join(",") : undefined, described: change.described ? "true" : undefined }),
       { on: ["goal", "task", "issue", "plan"], goal: goalId },
     ),
   // Save the whole change in one request (planner/goal_save.py): the settings that changed, the issues to add, the
