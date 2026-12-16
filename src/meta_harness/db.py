@@ -157,6 +157,24 @@ def session(work: Any = None, url: str | None = None, *, autocommit: bool = Fals
     return conn
 
 
+@contextmanager
+def step_as(conn: psycopg.Connection, work: Any) -> Iterator[None]:
+    """One step of the caller's transaction, read as another work: the deployment's look at every user's rows in
+    the middle of one user's save. A second `session` reads as another work too, but it sees nothing the
+    transaction wrote, and what it changes stays when the transaction fails. This step is part of the transaction
+    and is undone with it. After it the connection reads as it did before, whether or not the step failed, and
+    throughout it works as the role the row rules hold. work: a `Work`."""
+    user = (work.for_user or "").strip().lower()
+    read_as = "SELECT COALESCE(current_setting(%s, true), ''), COALESCE(current_setting(%s, true), '')"
+    # A setting made in a transaction goes when the transaction, or the step's savepoint, is rolled back.
+    say = "SELECT set_config(%s, %s, true), set_config(%s, %s, true)"
+    with conn.transaction():
+        before = cast("tuple[str, str]", conn.execute(read_as, ASKING).fetchone())
+        conn.execute(say, (ASKING[0], user, ASKING[1], "1" if user and work.is_admin else ""))
+        yield
+        conn.execute(say, (ASKING[0], before[0], ASKING[1], before[1]))
+
+
 def now(conn: psycopg.Connection) -> datetime:
     """The database's time, which dates every column whose default is `now()`; inside a transaction, when it
     began. A time the code compares with one of those comes from here: the host's clock can run tens of

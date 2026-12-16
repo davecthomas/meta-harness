@@ -149,6 +149,7 @@ from meta_harness.planner import (
     spec_files,
     specs,
     start_after,
+    start_items,
     store,
     themes,
     unstick_api,
@@ -1340,9 +1341,10 @@ def create_app(
             return store.get(conn, goal_id)
 
     def holding(refs: list[str]) -> dict[str, str]:
-        """The open goal that holds each of the refs, for a route to read with asyncio.to_thread."""
+        """The open goal that holds each of the refs, for a route to read with asyncio.to_thread. One that another
+        person's goal holds is left out: that goal has no name here."""
         with app.state.pool.connection() as conn:
-            return store.holders(conn, refs)
+            return {ref: goal for ref, goal in store.holders(conn, refs).items() if goal}
 
     def change(goal_id: str, who: str, **fields: Any) -> dict:
         goal, _ = change_with(goal_id, who, **fields)
@@ -2335,6 +2337,12 @@ def create_app(
 
     @app.post("/v1/goals", status_code=201)
     async def create(body: GoalIn, who: str = Depends(operator)) -> dict:
+        return await make_goal(body, who)
+
+    async def make_goal(body: GoalIn, who: str, record: start_items.Record | None = None) -> dict:
+        """Makes a goal from what a person asked for, and starts it. record: for a goal started from another goal's
+        items, keeps those items in the transaction that saves it. Such a goal takes every issue it was given: one
+        an open goal holds refuses it, where any other goal is saved without that issue."""
         # The level the goal ends at, however it was named: auto_merge alone means full.
         mode_allowed(body.autonomy or ("full" if body.auto_merge else None))
 
@@ -2417,7 +2425,7 @@ def create_app(
             reasons = await picked_for(body, who)
             new = dataclasses.replace(new, repos=list(reasons))
         # An issue an open goal holds is left out, so the rest of the goal is saved; said says so.
-        said: list[str] = []
+        said: list[str] | None = [] if record is None else None
 
         def save() -> tuple[dict, list[str], tuple[int, dict] | None]:
             """Saves the goal in one transaction: the goal, its level, its issues and its spec are saved together
@@ -2432,6 +2440,8 @@ def create_app(
                     taken = {"label": body.label, "tracker": scheme, "tracker_settings": body.tracker_settings}
                     watch.refuse_taken(conn, {**taken, "watch": watched}, who)
                 goal, held = goals.make(conn, who, new, pairs, autonomy=body.autonomy, said=said)
+                if record is not None:
+                    record(conn, goal["id"])
                 if reasons:
                     goal, _ = store.update(conn, goal["id"], repo_reasons=reasons)
                 if loaded is not None:
@@ -2471,7 +2481,7 @@ def create_app(
         if not goal["title"]:
             passes.once("titling of a goal", title_one(goal))
         # What happened to the issues another goal had, for the console to say once the goal is saved.
-        return {**goal, "said": said}
+        return {**goal, "said": said or []}
 
     @app.get("/v1/goals")
     def list_goals(
@@ -3357,16 +3367,15 @@ def create_app(
     needs.register(app, operator, tasks, events)
     outside_api.register(app, operator, tasks)
 
-    async def start_goal(fields: dict, who: str) -> dict:
-        """Creates a goal as POST /v1/goals does, for one started from a next step."""
+    async def start_goal(fields: dict, who: str, record: start_items.Record) -> dict:
+        """Creates a goal as POST /v1/goals does, for one started from another goal's items."""
         try:
-            return await create(GoalIn(**fields), who)
+            return await make_goal(GoalIn(**fields), who, record)
         except ValidationError as err:
             raise errors.YoursToFix(f"the new goal could not be made: {err}. Create it from New goal instead") from err
 
-    next_steps.register(
-        app, operator, load, next_steps.NextSteps(tasks, events, next_steps_writer, tracker), start_goal
-    )
+    next_steps.register(app, operator, load, next_steps.NextSteps(tasks, events, next_steps_writer, tracker))
+    start_items.register(app, operator, load, start_items.Starts(tracker, tasks, events, start_goal))
 
     def admin(who: inbound.Caller = Depends(calling)) -> bool:
         """Whether the caller is an admin: an operator key is, and the edge names the role of who it acts for."""

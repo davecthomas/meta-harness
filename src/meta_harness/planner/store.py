@@ -4,13 +4,13 @@ import uuid
 from datetime import date, datetime
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import goal_repos, owners
+from meta_harness import db, goal_repos, owners, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import budget
 from meta_harness import errors
@@ -560,26 +560,73 @@ def goal_title(title: str | None, statement: str) -> str:
     return title or statement[:80]
 
 
+# An issue is one goal's at a time, whoever owns the goal, and the row rules hide another person's goal and its
+# issues from whoever is asking. So the look for the goal that holds an issue, and the move of an issue from a goal
+# that has ended, read every user's rows. What the person is told of that goal is `owners.named_goal`'s to say.
+HOLDS = work.Work.for_deployment("which goal holds an issue")
+
+
 def holding(conn: psycopg.Connection, refs: list[str]) -> dict[str, dict[str, str]]:
-    """For each ref an open goal holds, that goal's id and title. A sysadmin goal the asker may not see is named
-    `system`, with no title."""
+    """For each ref an open goal holds, whoever owns the goal, that goal's id and title. One the asker may not see
+    has no title, and is named as owners.named_goal names it: `system`, or "" for another person's."""
     if not refs:
         return {}
-    rows = conn.execute(
-        "SELECT l.ref, l.goal_id, g.audience, g.title, g.statement FROM planner.issue_link l "
-        "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = ANY(%s) AND g.status = ANY(%s) AND NOT l.dropped",
-        (refs, list(OPEN_GOAL_STATUSES)),
-    ).fetchall()
+    with db.step_as(conn, HOLDS):
+        rows = conn.execute(
+            "SELECT l.ref, l.goal_id, g.audience, g.owner, g.created_by, g.title, g.statement "
+            "FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
+            "WHERE l.ref = ANY(%s) AND g.status = ANY(%s) AND NOT l.dropped",
+            (refs, list(OPEN_GOAL_STATUSES)),
+        ).fetchall()
     found = {}
-    for ref, goal_id, audience, title, statement in rows:
-        named = owners.named_goal(goal_id, audience)
+    for ref, goal_id, audience, owner, created_by, title, statement in rows:
+        named = owners.named_goal({"id": goal_id, "audience": audience, "owner": owner, "created_by": created_by})
         found[ref] = {"id": named, "title": goal_title(title, statement) if named == goal_id else ""}
     return found
 
 
 def holders(conn: psycopg.Connection, refs: list[str]) -> dict[str, str]:
-    """For each ref an open goal holds, that goal's id: `system` for a sysadmin goal the asker may not see."""
+    """For each ref an open goal holds, that goal's id: `system` for a sysadmin goal the asker may not see, and ""
+    for another person's."""
     return {ref: goal["id"] for ref, goal in holding(conn, refs).items()}
+
+
+# How a sentence names a goal of a person other than the one who reads it.
+ANOTHERS = "another person's goal"
+
+
+def _holder(conn: psycopg.Connection, ref: str) -> dict[str, Any] | None:
+    """The issue's link, locked, with the goal that has it: the goal's id, status, and who may see it. None for an
+    issue no goal has. Read inside a step as HOLDS."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT g.id, g.status, g.audience, g.owner, g.created_by, l.dropped, l.task_id "
+            "FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = %s FOR UPDATE OF l",
+            (ref,),
+        )
+        return cur.fetchone()
+
+
+def _holds(row: dict[str, Any]) -> bool:
+    """Whether the goal an issue's link names still holds the issue: it is open, and has not let the issue go."""
+    return not row["dropped"] and row["status"] in OPEN_GOAL_STATUSES
+
+
+def _said_goal(row: dict[str, Any]) -> tuple[str, str]:
+    """The goal in a sentence for whoever is asking, and the clause that gives its status: `goal g-1` and `, which is
+    paused`. One they may not see is told by whose it is, with no status."""
+    named = owners.named_goal(row)
+    if named == row["id"]:
+        return f"goal {named}", f", which is {row['status']}"
+    return ("a System health goal" if named == owners.SYSTEM else ANOTHERS), ""
+
+
+def _refused(ref: str, row: dict[str, Any]) -> str:
+    """Why an issue an open goal holds is not another goal's to take, and what to do."""
+    goal, status = _said_goal(row)
+    if status:
+        return f"{ref} belongs to {goal}{status}. Remove it from that goal first, or leave it out"
+    return f"{ref} belongs to {goal}. Leave it out until that goal ends"
 
 
 def links(conn: psycopg.Connection, goal_id: str) -> list[dict]:
@@ -687,53 +734,59 @@ def add_refs(
     instead, and `said` gets a sentence for each issue left out or moved, for the person who added them.
     `picked` is False for issues a label watch takes in, so no operator is taken to have read them."""
     added = []
-    with conn.transaction():
+    # In the caller's transaction: a save that fails leaves an ended goal its record of the issue.
+    with db.step_as(conn, HOLDS):
         for ref, repo in refs:
-            row = conn.execute(
-                "SELECT l.goal_id, g.status, l.dropped, g.audience FROM planner.issue_link l "
-                "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = %s FOR UPDATE OF l",
-                (ref,),
-            ).fetchone()
-            if row and row[0] != goal_id and not row[2] and row[1] in OPEN_GOAL_STATUSES:
-                holder = owners.named_goal(row[0], row[3])
-                if said is None:
-                    raise GoalError(
-                        f"{ref} belongs to goal {holder}, which is {row[1]}. Remove it from that goal first, or leave "
-                        "it out"
-                    )
-                said.append(f"{ref} was left out: goal {holder}, which is {row[1]}, has it.")
-                continue
-            if row and row[0] != goal_id and not row[2] and said is not None:
-                said.append(f"{ref} moved here from goal {owners.named_goal(row[0], row[3])}, which is {row[1]}.")
-            if row and row[0] != goal_id:
-                # Another goal removed it or has ended: that goal's mark goes, and this goal takes the issue as new.
-                conn.execute("DELETE FROM planner.issue_link WHERE ref = %s", (ref,))
-                row = None
-            if row and row[2]:
-                # This goal removed it, and the operator has added it back: it is held again, with no task.
-                conn.execute(
-                    # The plan's decision to leave it out no longer stands: it is planned again before it runs.
-                    "UPDATE planner.issue_link SET dropped = false, picked = %s, task_id = NULL, planned_at = NULL, "
-                    "refused_reason = NULL, state = 'open', "
-                    "held_reason = CASE WHEN held_kind = 'person' THEN NULL ELSE held_reason END, "
-                    "held_fix_at = NULL, held_kind = NULLIF(held_kind, 'person') WHERE ref = %s",
-                    (picked, ref),
-                )
+            if _add_ref(conn, goal_id, ref, repo, said, picked):
                 added.append(ref)
-                continue
-            if row:
-                if not picked:
-                    continue
+    return added
+
+
+# How many times one issue is looked at and taken, when other goals' saves take it and let it go meanwhile.
+TAKE_TRIES = 5
+
+
+def _add_ref(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, said: list[str] | None, picked: bool) -> bool:
+    """Holds one issue for the goal (add_refs). Returns whether the goal now holds it and did not before."""
+    for _ in range(TAKE_TRIES):
+        row = _holder(conn, ref)
+        if row and row["id"] != goal_id:
+            if _holds(row):
+                if said is None:
+                    raise GoalError(_refused(ref, row))
+                goal, status = _said_goal(row)
+                said.append(f"{ref} was left out: {goal}{status}{',' if status else ''} has it.")
+                return False
+            if not row["dropped"] and said is not None:
+                said.append(f"{ref} moved here from {''.join(_said_goal(row))}.")
+            # Another goal removed it or has ended: that goal's mark goes, and this goal takes the issue as new.
+            conn.execute("DELETE FROM planner.issue_link WHERE ref = %s", (ref,))
+            row = None
+        if row and row["dropped"]:
+            # This goal removed it, and the operator has added it back: it is held again, with no task.
+            conn.execute(
+                # The plan's decision to leave it out no longer stands: it is planned again before it runs.
+                "UPDATE planner.issue_link SET dropped = false, picked = %s, task_id = NULL, planned_at = NULL, "
+                "refused_reason = NULL, state = 'open', "
+                "held_reason = CASE WHEN held_kind = 'person' THEN NULL ELSE held_reason END, "
+                "held_fix_at = NULL, held_kind = NULLIF(held_kind, 'person') WHERE ref = %s",
+                (picked, ref),
+            )
+            return True
+        if row:
+            if picked:
                 # Its label swept it in first; the operator has now picked it too.
                 conn.execute("UPDATE planner.issue_link SET picked = true WHERE ref = %s", (ref,))
-                continue
-            conn.execute(
-                "INSERT INTO planner.issue_link (ref, goal_id, repo, state, depends_on, picked) "
-                "VALUES (%s, %s, %s, 'open', '{}', %s)",
-                (ref, goal_id, repo, picked),
-            )
-            added.append(ref)
-    return added
+            return False
+        made = conn.execute(
+            "INSERT INTO planner.issue_link (ref, goal_id, repo, state, depends_on, picked) "
+            "VALUES (%s, %s, %s, 'open', '{}', %s) ON CONFLICT (ref) DO NOTHING",
+            (ref, goal_id, repo, picked),
+        )
+        if made.rowcount:
+            return True
+        # Another goal's save took the issue after the look above: look again, and say whose it is.
+    raise GoalError(f"{ref} is being taken by another goal just now. Try again")
 
 
 def reopen_link(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
@@ -1156,28 +1209,20 @@ def _plan_row(cur: psycopg.Cursor[Any], goal_id: str, ref: str, repo: str) -> di
     Raises:
         GoalError: Another open goal holds the issue.
     """
-    cur.execute(
-        "SELECT l.goal_id, l.task_id, l.dropped, g.status, g.audience FROM planner.issue_link l "
-        "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = %s FOR UPDATE OF l",
-        (ref,),
-    )
-    # The cursor makes dicts (dict_row), which its type does not say.
-    row = cast("dict[str, Any] | None", cur.fetchone())
-    if row and row["goal_id"] != goal_id:
-        if not row["dropped"] and row["status"] in OPEN_GOAL_STATUSES:
-            held_by = owners.named_goal(row["goal_id"], row["audience"])
-            raise GoalError(
-                f"{ref} belongs to goal {held_by}, which is {row['status']}. Remove it from that goal first, or leave "
-                "it out"
+    with db.step_as(cur.connection, HOLDS):
+        row = _holder(cur.connection, ref)
+        if row and row["id"] != goal_id:
+            if _holds(row):
+                raise GoalError(_refused(ref, row))
+            cur.execute("DELETE FROM planner.issue_link WHERE ref = %s", (ref,))
+            row = None
+        if row is None:
+            cur.execute(
+                "INSERT INTO planner.issue_link (ref, goal_id, repo, state, depends_on) "
+                "VALUES (%s, %s, %s, 'open', '{}')",
+                (ref, goal_id, repo),
             )
-        cur.execute("DELETE FROM planner.issue_link WHERE ref = %s", (ref,))
-        row = None
-    if row is None:
-        cur.execute(
-            "INSERT INTO planner.issue_link (ref, goal_id, repo, state, depends_on) VALUES (%s, %s, %s, 'open', '{}')",
-            (ref, goal_id, repo),
-        )
-        return {"task_id": None}
+            return {"task_id": None}
     return None if row["task_id"] else row
 
 
