@@ -1352,6 +1352,13 @@ has that heading, and paths under `Paths` or `More paths`. A check or path the t
 twice. The issue is then sized again so its card updates. A ticket whose task has not ended is left as it is, as
 Fix with AI leaves it (`IssueInRun`). A ticket the tracker refuses is logged and left as it was: the approval goes on.
 
+**Fix with AI drafts from the repo.** `fix_issue.fix_draft` first offers what the goal's latest plan added to the ticket
+(`plan_view.added`) and the ticket lacks, with no model call. The model drafts only the marked parts that leaves.
+For a `Paths` part, the draft's input holds the repo's files read with `code_hosts.of(work).tree(repo)`, cut to the
+ones whose names share words with the ticket and to `issue_fixing.body_chars`. They travel in the `repo` value of
+`fix-issue-input` as `files_in_repo`, so the prompt keeps its values. A drafted path that is not in the tree is dropped
+before the draft is shown. A tree that cannot be read is logged, and the draft goes without the file list or the check.
+
 **Later work.** A plan holds at most `max_new_tasks` new tasks (planning configuration, 5 by default): the ones that
 come first. The planning run names the rest among its gaps, one line each, starting `Later:`. `planning.gather` moves
 those lines to the nullable column `planner.plan.later`, so they ask the operator nothing, and

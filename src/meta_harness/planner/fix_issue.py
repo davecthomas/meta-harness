@@ -9,9 +9,14 @@ A goal's board marks an issue with what its sizing found missing or doubted (siz
     POST /v1/goals/{id}/issues/fix-accept  {ref, parts: [{part, text}]}: the operator's edited text, written
 
 The draft reads the issue's text, its sizing, the paths the goal's other issues in the same repo name and the
-repo registry's default checks, and answers each part as the text of a section. Its model and limits are
+repo registry's default checks, and the repo's files nearest the issue's words (`code_hosts.of(work).tree`, cut to
+`body_chars`), and answers each part as the text of a section. Its model and limits are
 config/planner.json's `issue_fixing`; the call is recorded as `issue_fix_drafted` with its cost, a planning
 cost of the goal (costs/model_source.py).
+
+When the goal's plan added checks or paths to the issue that it does not hold yet (`plan_view.added`), fix-draft
+offers those first with no model call, and asks the model only for the parts they leave. A path the model drafts that
+is not in the repo's tree is dropped.
 
 Accepting writes each part as a section at the end of the issue's description (`Tracker.add_section`): a
 missing part under the heading the planner reads (`Acceptance checks`, `Paths`, `Outcome`), a doubted one
@@ -33,6 +38,7 @@ from meta_harness import inbound
 import asyncio
 import json
 import logging
+import re
 from functools import cache
 from typing import Any, Callable
 
@@ -41,10 +47,10 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import passes
-from meta_harness import charter, db, outbound
+from meta_harness import charter, code_hosts, db, outbound
 from meta_harness import prompts
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import copies, issue_fix, repos, sizing, store
+from meta_harness.planner import copies, issue_fix, plan_view, plans, repos, sizing, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import ISSUE, Provenance
@@ -181,7 +187,12 @@ def draft_text(part: str, data: dict[str, Any]) -> str:
 
 
 def fix_prompt(
-    issue: Issue, parts: dict[str, str], known_paths: list[str], checks: list[str], chars: int
+    issue: Issue,
+    parts: dict[str, str],
+    known_paths: list[str],
+    checks: list[str],
+    chars: int,
+    files: list[str] | None = None,
 ) -> prompts.Prompt:
     """The prompt: what to draft and why, then the issue and the repo's known paths and checks as data
     (config/prompts/fix-issue-input.txt)."""
@@ -200,7 +211,10 @@ def fix_prompt(
             for part, reason in parts.items()
         ),
     )
-    shown = {"repo": issue.repo, "paths_known_in_repo": known_paths, "repo_default_checks": checks}
+    shown: dict[str, Any] = {"repo": issue.repo, "paths_known_in_repo": known_paths, "repo_default_checks": checks}
+    if files is not None:
+        # The repo's files near the issue's words, so the model names paths that exist.
+        shown["files_in_repo"] = files
     return prompts.render(
         "fix-issue-input",
         parts=asked,
@@ -216,9 +230,13 @@ async def draft_fix(
     known_paths: list[str],
     checks: list[str],
     transport: httpx.AsyncBaseTransport | None = None,
+    tree: list[str] | None = None,
 ) -> tuple[dict[str, str], str, str]:
     """One model call that drafts each marked part of the issue. Returns the text per part, the model and what
     it cost.
+
+    tree is every path in the repo; None when it could not be read. The model sees the files near the issue's
+    words, and a drafted path that is not in the tree is dropped.
 
     Raises:
         FixError: The gateway is not set, cannot be reached after its retries, refused, or the model left a
@@ -231,7 +249,14 @@ async def draft_fix(
             "write",
             f"{config['engine']}:{config['model']}",
             writing_rules.after(charter.after(prompts.render("fix-issue"))),
-            fix_prompt(issue, parts, known_paths, checks, int(config["body_chars"])),
+            fix_prompt(
+                issue,
+                parts,
+                known_paths,
+                checks,
+                int(config["body_chars"]),
+                None if tree is None else near_files(tree, issue, int(config["body_chars"])),
+            ),
             FIX_SCHEMA,
             max_tokens=int(config["max_response_tokens"]),
             transport=transport,
@@ -242,6 +267,8 @@ async def draft_fix(
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise FixError(f"the model did not finish ({result.get('finish_reason')}). Try Fix with AI again")
+    if tree is not None:
+        data = {**data, "paths": existing(data.get("paths") or [], tree)}
     drafts = {part: text for part in parts if (text := draft_text(part, data))}
     # The outcome is prose the operator reads and accepts; the checks and the paths are code and stay exact.
     if outcome := drafts.get("testable_outcome"):
@@ -252,6 +279,69 @@ async def draft_fix(
     if left := [part for part in parts if part not in drafts]:
         raise FixError(f"the model left {', '.join(left)} empty. Try Fix with AI again, or write them in the tracker")
     return drafts, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0")
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.split(r"[^a-z0-9]+", text.lower()) if len(w) >= 3}
+
+
+def near_files(tree: list[str], issue: Issue, chars: int) -> list[str]:
+    """The repo's paths that share the most words with the issue's title and text, as many as fit in chars."""
+    words = _words(f"{issue.title} {issue.body or ''}")
+
+    def score(path: str) -> int:
+        return len(words & _words(path))
+
+    ranked = sorted(tree, key=lambda path: (-score(path), path))
+    near: list[str] = []
+    used = 0
+    for path in ranked:
+        if score(path) == 0 or used + len(path) + 4 > chars:
+            break
+        near.append(path)
+        used += len(path) + 4
+    return near
+
+
+def existing(paths: list[Any], tree: list[str]) -> list[str]:
+    """The drafted paths that are in the repo: a file, or a folder some file lies under."""
+    have = set(tree)
+    folders = {"/".join(p.split("/")[:i]) for p in tree for i in range(1, len(p.split("/")))}
+    kept = []
+    for path in (str(p).strip().strip("`").strip().rstrip("/") for p in paths):
+        if path in have or path in folders:
+            kept.append(path)
+        else:
+            log.info("dropped drafted path %s: it is not in the repo's tree", path)
+    return kept
+
+
+async def repo_tree(repo: str) -> list[str] | None:
+    """Every path on the repo's default branch, or None when the code host cannot list them (the draft then
+    goes without the file list and keeps the paths it names)."""
+    try:
+        listed = await code_hosts.of(work.current()).tree(repo)
+    except (code_hosts.CodeHostError, errors.MuxxyError) as err:
+        log.warning("could not list %s's files for a fix draft: %s", repo, err, extra={"problem": "outside"})
+        return None
+    return [str(e["path"]) for e in (listed or {}).get("tree") or [] if e.get("path")] or None
+
+
+def planned_parts(goal_id: str, issue: Issue, parts: dict[str, str]) -> dict[str, str]:
+    """The marked parts the goal's plan already worked out for the issue and the issue lacks, as section text."""
+    with db.session(autocommit=True) as conn:
+        plan = plans.latest(conn, goal_id)
+    body = issue.body or ""
+    offered: dict[str, str] = {}
+    for item in plan_view.added(plan) if plan else []:
+        if item["ref"] != issue.ref:
+            continue
+        checks = [c for c in item["checks"] if f"`{c}`" not in body and c not in body]
+        paths = [p for p in item["paths"] if p not in issue.paths and p not in body]
+        for part, data in (("acceptance_checks", {"acceptance_checks": checks}), ("paths", {"paths": paths})):
+            if part in parts and (text := draft_text(part, data)):
+                offered[part] = text
+    return offered
 
 
 def known_paths(goal_id: str, repo: str, ref: str) -> list[str]:
@@ -492,15 +582,22 @@ def register(
                     if given.get("part") in HEADINGS
                 ],
             }
-        paths = await asyncio.to_thread(known_paths, goal_id, issue.repo or link["repo"], body.ref)
-        checks = repos.settings(issue.repo or link["repo"]).default_checks
-        drafts, model, cost = await draft_fix(issue, parts, paths, checks)
-        events.emit(
-            "issue_fix_drafted",
-            {"goal_id": goal_id, "ref": body.ref, "parts": list(drafts), "model": model, "usd_cost": cost},
-            actor=who,
-            tags={"goal_id": goal_id},
-        )
+        offered = await asyncio.to_thread(planned_parts, goal_id, issue, parts)
+        drafts = dict(offered)
+        if asked := {part: reason for part, reason in parts.items() if part not in offered}:
+            repo = issue.repo or link["repo"]
+            paths = await asyncio.to_thread(known_paths, goal_id, repo, body.ref)
+            checks = repos.settings(repo).default_checks
+            tree = await repo_tree(repo) if "paths" in asked else None
+            more, model, cost = await draft_fix(issue, asked, paths, checks, tree=tree)
+            drafts.update(more)
+            drafts = {part: drafts[part] for part in parts if part in drafts}
+            events.emit(
+                "issue_fix_drafted",
+                {"goal_id": goal_id, "ref": body.ref, "parts": list(more), "model": model, "usd_cost": cost},
+                actor=who,
+                tags={"goal_id": goal_id},
+            )
         return {
             "ref": body.ref,
             "kept": False,

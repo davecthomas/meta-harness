@@ -16,7 +16,7 @@ import pytest
 from decimal import Decimal
 from fastapi.testclient import TestClient
 
-from meta_harness import db, outbound
+from meta_harness import code_hosts, db, outbound
 from meta_harness.costs import model_source
 from meta_harness.planner import fix_issue
 from meta_harness.planner.service import create_app
@@ -319,3 +319,69 @@ def test_a_held_issue_with_no_task_shows_its_title_and_keeps_it(world):
     with db.connect(autocommit=True) as conn:
         stored = conn.execute("SELECT title FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone()
     assert stored == ("Fix the sizing card",)
+
+
+TREE = {
+    "tree": [
+        {"path": "src", "type": "tree"},
+        {"path": "src/sizing_card.py", "type": "blob"},
+        {"path": "src/unrelated.py", "type": "blob"},
+        {"path": "docs/guide.md", "type": "blob"},
+    ],
+    "truncated": False,
+}
+
+
+def _missing_paths(client, tracker, sizer) -> tuple[dict, str]:
+    goal = _goal(client, strict_issues=True)
+    ref = tracker.add(
+        REPO, _number(), body="Fix the sizing card.\n\n## Acceptance checks\n\n- make test", labels=[goal["label"]]
+    )
+    sizer.answers[ref] = {"size": "small", "reasons": [], "missing": ["paths"], "split": []}
+    _sweep(client, goal)
+    return goal, ref
+
+
+def test_the_drafts_input_names_files_from_the_tree_and_a_path_not_in_it_is_dropped(world, gateway, monkeypatch):
+    client, events, tracker, tasks, sizer = world
+    asked_for = []
+
+    async def tree(self, repo):
+        asked_for.append(repo)
+        return TREE
+
+    monkeypatch.setattr(code_hosts.GitHub, "tree", tree)
+    gateway["answer"] = {
+        "acceptance_checks": [],
+        "paths": ["src/sizing_card.py", "src/made_up.py", "docs/"],
+        "testable_outcome": "",
+    }
+    goal, ref = _missing_paths(client, tracker, sizer)
+
+    drafted = client.post(f"/v1/goals/{goal['id']}/issues/fix-draft", json={"ref": ref}, headers=OPERATOR)
+
+    assert drafted.status_code == 200, drafted.text
+    assert asked_for == [REPO]
+    [asked] = gateway["seen"]
+    assert "src/sizing_card.py" in asked["prompt"] and "src/unrelated.py" not in asked["prompt"]
+    [draft] = drafted.json()["drafts"]
+    assert draft["text"] == "Paths: src/sizing_card.py, docs"
+
+
+def test_a_ticket_with_parts_the_plan_added_gets_them_with_no_model_call(world, gateway, monkeypatch):
+    client, events, tracker, tasks, sizer = world
+
+    async def tree(self, repo):
+        raise AssertionError("the plan's parts need no file list")
+
+    monkeypatch.setattr(code_hosts.GitHub, "tree", tree)
+    goal, ref = _missing_paths(client, tracker, sizer)
+    plan = {"items": [{"ref": ref, "decision": "keep", "checks": [], "paths": ["src/sizing_card.py"]}]}
+    monkeypatch.setattr(fix_issue.plans, "latest", lambda conn, goal_id: plan)
+
+    drafted = client.post(f"/v1/goals/{goal['id']}/issues/fix-draft", json={"ref": ref}, headers=OPERATOR)
+
+    assert drafted.status_code == 200, drafted.text
+    assert gateway["seen"] == []
+    [draft] = drafted.json()["drafts"]
+    assert (draft["part"], draft["text"]) == ("paths", "Paths: src/sizing_card.py")
