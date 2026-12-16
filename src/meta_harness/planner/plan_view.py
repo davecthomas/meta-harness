@@ -74,6 +74,22 @@ def changes(conn: psycopg.Connection, goal_id: str, plan: dict) -> dict[str, Any
     return {"from_version": since, "lines": plans.diff_lines(found), "diff": found}
 
 
+def tasks_of(plan: dict) -> list[dict[str, Any]]:
+    """Every task the plan runs: its new drafts, and each picked issue it keeps and runs as it is. A kept
+    issue is given the repo and size of the issue the plan was made over, and the issues it waits on."""
+    by_ref = {str(i.get("ref")): i for i in plan.get("issues") or []}
+    kept = [
+        {
+            "repo": (by_ref.get(item["ref"]) or {}).get("repo") or "",
+            "size": (by_ref.get(item["ref"]) or {}).get("size") or "",
+            "depends_on": item.get("depends_on") or [],
+        }
+        for item in plan.get("items") or []
+        if item.get("decision") == plans.KEEP
+    ]
+    return [*(plan.get("drafts") or []), *kept]
+
+
 def glance(goal: dict, plan: dict, by_size: dict[str, str], parallel: int | None) -> dict[str, Any]:
     """The plan's figures for a glance: how many tasks, in which repos, the most they may spend against the
     goal's budget, how many can start at once, and how many questions are open.
@@ -82,7 +98,7 @@ def glance(goal: dict, plan: dict, by_size: dict[str, str], parallel: int | None
     one. It is given only when every task has a size: a guess for the ones not sized yet made a plan of sixty
     such tasks read as $1,200, twelve times its goal's budget. Until then the page says how many are not
     sized."""
-    drafts = plan.get("drafts") or []
+    drafts = tasks_of(plan)
     limits = {size: Decimal(str(usd)) for size, usd in (by_size or {}).items()}
     unsized = sum(1 for d in drafts if str(d.get("size") or "") not in limits)
     may_spend = sum((limits.get(str(d.get("size") or ""), Decimal(0)) for d in drafts), Decimal(0))

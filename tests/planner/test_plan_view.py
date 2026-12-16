@@ -61,19 +61,25 @@ def test_a_plan_ready_to_approve_asks_one_thing_and_says_what_it_may_spend():
     glance = plan_view.glance(GOAL, _plan(drafts=sized), BY_SIZE, parallel=None)
     # A plan with a task not sized yet names no figure, on its sentence or its button.
     bare = actions.plan_decision(GOAL, _plan(), plan_view.glance(GOAL, _plan(), BY_SIZE, None), planning_usd="4.00")
-    assert bare["says"] == "2 tasks in 1 repo." and bare["buttons"][0]["label"] == "Approve and start"
+    assert (
+        bare["says"] == "2 tasks in 1 repo. Approve the plan to start its 2 tasks."
+        and bare["buttons"][0]["label"] == "Approve and start"
+    )
 
     found = actions.plan_decision(GOAL, _plan(), glance, planning_usd="4.00")
 
     assert found["state"] == "ready"
-    assert found["says"] == "2 tasks in 1 repo. Running them may spend up to $40 of your $100 budget."
+    assert (
+        found["says"]
+        == "2 tasks in 1 repo. Running them may spend up to $40 of your $100 budget. Approve the plan to start its 2 tasks."
+    )
     assert found["buttons"] == [
         {"action": "approve_plan", "label": "Approve and start"},
         {"action": "replan", "label": "Plan again (up to $4)"},
     ]
     # A budget is a hard cap, and the plan says when it asks for more.
     tight = actions.plan_decision({**GOAL, "max_usd": "30.00"}, _plan(), {**glance, "budget_usd": "30.00"})
-    assert tight["says"].endswith("Running all of them may spend up to $40, more than your $30 budget.")
+    assert "Running all of them may spend up to $40, more than your $30 budget." in tight["says"]
     assert [b["label"] for b in tight["buttons"]] == [
         "Approve and start",
         "Raise the budget",
@@ -144,3 +150,22 @@ def test_the_plan_api_gives_the_decision_the_figures_the_changes_and_the_version
     assert second["changes"]["diff"]["added"] == [{"id": "tests", "title": "Build tests"}]
     history = client.get(f"/v1/goals/{goal['id']}/plan/versions", headers=OPERATOR).json()["versions"]
     assert [(v["version"], v["source"], v["tasks"]) for v in history] == [(1, "planned", 2), (2, "planned", 3)]
+
+
+def _kept(*refs: str) -> dict:
+    return {
+        "issues": [{"ref": r, "repo": REPO, "title": r} for r in refs],
+        "items": [{"ref": r, "decision": "keep", "kind": "", "reason": "", "depends_on": []} for r in refs],
+    }
+
+
+def test_picked_issues_run_as_they_are_count_as_tasks():
+    kept = _plan(drafts=[], **_kept("a#1", "a#2", "a#3"))
+
+    found = plan_view.glance(GOAL, kept, BY_SIZE, parallel=None)
+
+    assert found["tasks"] == 3 and found["repos"] == [REPO] and found["can_start"] == 3
+    mixed = plan_view.glance(GOAL, _plan(**_kept("a#1")), BY_SIZE, parallel=None)
+    assert mixed["tasks"] == 3, "two new tasks and one picked issue"
+    says = actions.plan_decision(GOAL, kept, found)["says"]
+    assert says.startswith("3 tasks in 1 repo.") and "Approve the plan to start its 3 tasks." in says

@@ -29,8 +29,8 @@ export const AUTONOMY: Record<Autonomy, { label: string; says: string; help: str
   },
   full: {
     label: "Assertive",
-    says: "Muxxy does everything in Standard, and it merges each pull request once its checks and review pass.",
-    help: "Assertive: everything Standard does, and Muxxy merges each pull request once its checks and review pass. You do not merge anything, and spending stays within the goal's budget.",
+    says: "Muxxy does everything in Standard, and it merges each pull request once its checks and review pass. You approve the plan.",
+    help: "Assertive: everything Standard does, and Muxxy merges each pull request once its checks and review pass. You approve the plan, and you do not merge anything. Spending stays within the goal's budget.",
   },
   yolo: {
     label: "YOLO",

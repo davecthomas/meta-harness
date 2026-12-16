@@ -3,7 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { changed } from "../../data";
-import { AutonomyPicker, approvesItself, mergesItself, type Autonomy } from "./autonomy";
+import { AUTONOMY, AutonomyPicker, approvesItself, mergesItself, type Autonomy } from "./autonomy";
 
 afterEach(() => {
   cleanup();
@@ -69,4 +69,8 @@ test("YOLO merges its own pull requests, as Assertive does", () => {
 
 test("only YOLO approves its own plan", () => {
   expect([approvesItself("ask"), approvesItself("standard"), approvesItself("full"), approvesItself("yolo")]).toEqual([false, false, false, true]);
+});
+
+test("Assertive says you approve the plan", () => {
+  expect(AUTONOMY.full.says).toContain("You approve the plan");
 });
