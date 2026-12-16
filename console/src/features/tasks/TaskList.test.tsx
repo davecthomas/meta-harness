@@ -3,7 +3,7 @@
 import { act, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Task } from "../../api";
 import { TaskList, type TaskColumns, type TaskRow } from "./TaskList";
 import { theme } from "../../theme";
@@ -35,6 +35,7 @@ const heads = () => within(screen.getByTestId("rows-table")).queryAllByRole("col
 const row = (task: Partial<Task> = {}, more: Partial<TaskRow> = {}): TaskRow => ({ key: "t-1", task: { ...TASK, ...task }, issueRef: "github:o/r#55", ...more });
 
 beforeEach(() => fakeTime("2026-11-08T21:00:00Z"));
+afterEach(() => vi.unstubAllGlobals());
 
 test("the shared columns always show", () => {
   show([row()]);
@@ -88,4 +89,12 @@ test("a task shows the status its read served, and a refused issue keeps its rea
 test("a split row with no task shows the status its read served", () => {
   show([{ key: "s", title: "Was split", issueRef: "github:o/r#10", wasSplit: true, shown: "closed" }]);
   expect(within(screen.getByTestId("rows-table")).getByText("Done")).toBeTruthy();
+});
+
+test("a queued task held for its paths shows the wait line in the waits column", async () => {
+  vi.stubGlobal("fetch", (url: string) => Promise.resolve(new Response(JSON.stringify({ id: String(url).split("/").pop(), title: "t", name: String(url).endsWith("t-a") ? "Picker" : "Mine", goal_id: "g-1" }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const held = { kind: "repo_area", reason: "r", since: "2026-11-08T20:00:00Z", detail: { holders: ["t-a"], paths: ["src/api/tasks.py"] } } as unknown as Task["held"];
+  show([row({ held, goal_id: "g-1" })], { why: true });
+  expect((await screen.findAllByRole("link", { name: "Picker" })).length).toBeGreaterThan(0);
+  expect(screen.getAllByTestId("wait-line")[0].textContent).toBe("Waiting for Picker to finish. Both change api/tasks.py.");
 });

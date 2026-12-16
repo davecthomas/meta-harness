@@ -46,10 +46,10 @@ test("a task waiting on another's files names that task by its title, never by I
   expect(notice?.textContent).toContain("Waiting its turn");
   expect(notice?.textContent).toContain("Another task is changing the same files. This one starts when that task finishes.");
   expect(notice?.textContent).toContain("Nothing for you to do.");
-  // The scheduler's own reason, which names the path and the ID, is under Details alone.
+  // The scheduler's own reason, which names the ID, is under Details alone.
   const outside = notice!.cloneNode(true) as Element;
   outside.querySelectorAll('[data-testid="said-details"]').forEach((fold) => fold.remove());
-  expect(outside.textContent).not.toMatch(/src\/api|t-a|scheduler/);
+  expect(outside.textContent).not.toMatch(/t-a|scheduler/);
 });
 
 test("a task whose goal is paused links to the goal, and one stopped by the kill switch points at the banner", () => {
@@ -98,4 +98,11 @@ test("waitReason counts waits_on when set, else depends_on", () => {
   expect(waitReason({ ...both, waits_on: ["jira:VL-2"] })).toBe("Waiting for another issue to close");
   expect(waitReason(both)).toBe("Waiting for 2 other issues to close");
   expect(waitReason({ status: "running", held: null, depends_on: ["jira:VL-1"] })).toBeNull();
+});
+
+test("a held task whose dependencies are all closed says they are done", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ id: "t-a", title: "Picker" }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const notice = show({ ...QUEUED, depends_on: ["github:o/r#3"], waits_on: [], held: hold("repo_area", "held by t-a", { holders: ["t-a"], paths: ["src/api/tasks.py"] }) });
+  await screen.findByRole("link", { name: "Picker" });
+  expect(notice?.textContent).toContain("The issues it depends on are done.");
 });

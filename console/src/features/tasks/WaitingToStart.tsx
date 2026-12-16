@@ -1,5 +1,6 @@
 import { blockedWait } from "./waitWords";
 import { HoldLine } from "./HoldLine";
+import { HolderLine } from "./HolderLine";
 import { Said } from "../../components/Said";
 import { Alert, Anchor, Group, Stack, Text } from "@mantine/core";
 import { IconHourglass } from "@tabler/icons-react";
@@ -69,12 +70,21 @@ function Action({ task }: { task: Task }) {
   // A sysadmin goal's task with no system health slots: the task policy keeps them.
   if (held.move === "open_task_policy") return <Anchor component={Link} to="/config?kind=task_policy" size="sm">Open the task policy</Anchor>;
   // Who holds the place it waits for, named: words, not a decision.
-  return holders.length ? (
+  if (!holders.length) return null;
+  if (held.kind === "repo_area") {
+    return (
+      <Stack gap={2}>
+        <HolderLine held={held} goalId={task.goal_id} />
+        {task.waits_on?.length === 0 && <Text size="xs" c="dimmed">The issues it depends on are done.</Text>}
+      </Stack>
+    );
+  }
+  return (
     <Group gap="xs" align="flex-start">
       <Text size="sm">Waiting for:</Text>
       <TaskLinks ids={holders} />
     </Group>
-  ) : null;
+  );
 }
 
 export function WaitingToStart({ task }: { task: Task }) {
