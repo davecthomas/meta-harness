@@ -79,7 +79,7 @@ test("a Graph box opens its place on a click and on Enter", async () => {
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   const queued = screen.getByRole("button", { name: "Show why there is no task for Issue 3" });
   fireEvent.keyDown(queued, { key: "Enter" });
-  expect((await screen.findAllByText("Waiting for its turn")).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText("Waiting for its turn.")).length).toBeGreaterThan(0);
 });
 
 test("a split note without a panel keeps its tracker links", () => {

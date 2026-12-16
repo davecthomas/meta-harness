@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 import { Anchor, Modal, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { refLabel, type IssueProgress } from "../../api";
+import { Said } from "../../components/Said";
 import { IssueLink } from "../../components/ui";
 
 // What a box opens is the planner's rule, served as `opens` on each issue (planner/board.py): its task, its
@@ -45,7 +46,7 @@ function Panel({ issue, by, onClose }: { issue: IssueProgress; by: (ref: string)
         </Stack>
       ) : opens?.kind === "waiting" ? (
         <Stack gap="xs" data-testid="opens-waiting">
-          <Text size="sm">{opens.why || "Muxxy has not made a task for this issue yet."}</Text>
+          <Text size="sm" component="div"><Said raw={opens.why || "Muxxy has not made a task for this issue yet."} /></Text>
           {opens.waits_for.length > 0 && (
             <>
               <Text size="sm" fw={600}>It waits for:</Text>

@@ -9,18 +9,22 @@ import { useIssueOpens } from "./IssueOpens";
 // panel: a split issue the panel knows opens it, as its box does; any other is a link to its tracker.
 function Named({ refs, panel = false }: { refs: string[]; panel?: boolean }) {
   const opener = useIssueOpens();
+  // The button opens the panel, so its words are the issue's short name and no link to the tracker.
+  const labels = new Map(refs.map((ref) => [ref, refLabel(ref)]));
   return (
     <>
-      {refs.map((ref, n) => (
+      {refs.map((ref, n) => {
+        return (
         <span key={ref}>
           {n === 0 ? "" : n === refs.length - 1 ? " and " : ", "}
           {panel && opener.of(ref)?.opens?.kind === "parts" ? (
-            <Anchor component="button" type="button" size="sm" onClick={() => opener.show(ref)}>{refLabel(ref)}</Anchor>
+            <Anchor component="button" type="button" size="sm" onClick={() => opener.show(ref)}>{labels.get(ref)}</Anchor>
           ) : (
             <IssueLink issueRef={ref} />
           )}
         </span>
-      ))}
+        );
+      })}
     </>
   );
 }
