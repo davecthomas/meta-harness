@@ -21,6 +21,9 @@ A goal that has already ended can have them closed too:
 
 A goal canceled before a cancel could close anything, or met with duplicates left over, would otherwise keep
 its issues open in the tracker with no way from the console to close them.
+
+An ended goal's next-steps read lists every issue it left open, created or not, from the same function as
+left-open (`left_issues`), and each says whether Close as not planned closes it (whats_left.py).
 """
 
 from meta_harness import errors
@@ -31,10 +34,10 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, outbound
-from meta_harness.planner import closing, plans, store
+from meta_harness.planner import closing, goal_moves, plans, store
 from meta_harness.run_service.provenance import COMMENT, ISSUE, Provenance
 from meta_harness.run_service.provenance import parse as parse_provenance
-from meta_harness.trackers.base import Tracker, TrackerError
+from meta_harness.trackers.base import Issue, Tracker, TrackerError, read_each
 
 
 def reason(who: str, status: str = "canceled", duplicate_of: str | None = None, moved_off: str | None = None) -> str:
@@ -57,7 +60,7 @@ def reason(who: str, status: str = "canceled", duplicate_of: str | None = None, 
 
 
 # A goal whose work is over: its issues are no longer waiting for a task of its own.
-ENDED = ("canceled", "met")
+ENDED = goal_moves.ENDED
 
 
 def _ended_pull_requests(held: dict[str, str]) -> set[str]:
@@ -83,6 +86,15 @@ async def with_open_pull_request(goal_id: str, tasks: Any) -> list[str]:
         return []
     ended = await asyncio.to_thread(_ended_pull_requests, with_pull)
     return [task_id for task_id in with_pull if task_id not in ended]
+
+
+def pull_open(link: dict, left: list[str] | None) -> bool | None:
+    """Whether the issue's task holds a pull request that may still be open, so its issue stays open and is not
+    another goal's to take. left: the tasks with_open_pull_request found, or None when the tasks could not be read,
+    which leaves an issue with a task unknown (None)."""
+    if not link.get("task_id"):
+        return False
+    return None if left is None else link["task_id"] in left
 
 
 def _open_links(goal_id: str) -> tuple[list[dict], set[str]]:
@@ -145,17 +157,39 @@ async def open_created(goal: dict, tracker: Tracker) -> list[dict]:
     when its own text says this goal's plan made it. An issue that cannot be read is left out: nothing is
     closed on a guess."""
     links, created = await asyncio.to_thread(_open_links, goal["id"])
+    read = await read_each(tracker.read, [link["ref"] for link in links if link["ref"] not in created])
+    return [
+        link
+        for link in links
+        if link["ref"] in created
+        or (isinstance(issue := read.get(link["ref"]), Issue) and signed_by(issue.body, goal["id"]))
+    ]
+
+
+async def left_issues(goal: dict, tracker: Tracker, left: list[str] | None) -> list[dict]:
+    """Each issue the goal holds open, oldest first: open, held, set aside, failed or refused when it ended. Each
+    has its title, why the goal did not finish it and the choice that fits (left_why), whether its task's pull
+    request may still be open (`pull_open`), and whether Close as not planned closes it (`closes`): the goal
+    created it (open_created) and no pull request of it may be open. The one list behind left-open and the
+    left issues of the next-steps read. left: as pull_open takes it."""
+    links = await asyncio.to_thread(_links, goal["id"])
+    created = {link["ref"] for link in await open_created(goal, tracker)}
     found = []
     for link in links:
-        if link["ref"] in created:
-            found.append(link)
+        if link["state"] != "open":
             continue
-        try:
-            issue = await tracker.read(link["ref"])
-        except (TrackerError, ValueError):
-            continue
-        if signed_by(issue.body, goal["id"]):
-            found.append(link)
+        why, suggested = left_why(link, links)
+        open_pull = pull_open(link, left)
+        found.append(
+            {
+                "ref": link["ref"],
+                "title": link.get("title") or link["ref"],
+                "why": why,
+                "suggested": suggested,
+                "pull_open": open_pull,
+                "closes": link["ref"] in created and open_pull is False,
+            }
+        )
     return found
 
 
@@ -182,7 +216,7 @@ async def close_created(
     every = await asyncio.to_thread(_links, goal["id"])
     for link in await open_created(goal, tracker):
         ref = link["ref"]
-        if link.get("task_id") in left or (only is not None and ref not in only):
+        if pull_open(link, left) or (only is not None and ref not in only):
             continue
         if close is None:
             done["errors"].append(f"{ref}: its tracker has no way to close an issue as not planned. Close it there")
@@ -202,6 +236,10 @@ async def close_created(
     return done
 
 
+# What left-open lists of each issue Close as not planned would close.
+LISTED = ("ref", "title", "why", "suggested")
+
+
 def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], tracker: Any, tasks: Any) -> None:
     """Adds the routes that list and close what an ended goal left open."""
     from meta_harness.planner.sweep import goal_tracker
@@ -219,17 +257,8 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
             raise errors.OutsideError(
                 f"the goal's tasks could not be read ({err}).", "Reload the page to try again"
             ) from err
-        found = [
-            link for link in await open_created(goal, goal_tracker(tracker, goal)) if link.get("task_id") not in kept
-        ]
-        links = await asyncio.to_thread(_links, goal_id)
-        issues = []
-        for link in found:
-            why, suggested = left_why(link, links)
-            issues.append(
-                {"ref": link["ref"], "title": link.get("title") or link["ref"], "why": why, "suggested": suggested}
-            )
-        return {"issues": issues}
+        found = await left_issues(goal, goal_tracker(tracker, goal), kept)
+        return {"issues": [{key: item[key] for key in LISTED} for item in found if item["closes"]]}
 
     @app.post("/v1/goals/{goal_id}/close-left-open")
     async def close_left_open(goal_id: str, who: str = Depends(operator)) -> dict:

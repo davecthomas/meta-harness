@@ -84,6 +84,8 @@ export function NextSteps({ goalId, ended, planning = false, autonomy = "standar
   if (read && !ended && !read.enabled && !read.continues && !read.steps.length) return null;
   const steps = read?.steps ?? [];
   const written = !!read?.written_at;
+  // With no steps kept and none written now (turned off, over the day's limit, or failed), the read says why.
+  const none = !steps.length && !writing && !read?.stale ? read?.why ?? "" : "";
   const continues = read?.continues && (
     <Text size="sm" data-testid="next-steps-continues">
       This goal continues <Anchor component={Link} to={`/goals/${read.continues.id}`}>{read.continues.title}</Anchor>.
@@ -91,7 +93,7 @@ export function NextSteps({ goalId, ended, planning = false, autonomy = "standar
   );
   if (planning) return continues ? <Paper withBorder p="sm" mb="md" data-testid="next-steps">{continues}</Paper> : null;
   // A running goal that has been given no steps keeps to one line: the offer, and the button that asks.
-  if (!ended && !steps.length && !writing && !error) {
+  if (!ended && !steps.length && !writing && !error && !none) {
     return (
       <Paper withBorder p="sm" mb="md" data-testid="next-steps">
         <Group justify="space-between" wrap="wrap" gap="sm">
@@ -142,6 +144,7 @@ export function NextSteps({ goalId, ended, planning = false, autonomy = "standar
         )}
         {error && <Alert color="red" variant="light" p="xs" role="alert">{error}</Alert>}
         {read?.stale && read.why && <div data-testid="next-steps-stale"><Text size="sm" c="dimmed" span>These are from before the goal's latest changes: </Text><Said raw={read.why} /></div>}
+        {none && <div data-testid="next-steps-why"><Text size="sm" c="dimmed" span>No next steps to show yet: </Text><Said raw={none} /></div>}
         {steps.map((step) => <Step key={step.id} step={step} goalId={goalId} onStarted={(id) => navigate(`/goals/${id}`)} />)}
         {steps.length > 0 && (
           <Text size="sm" c="dimmed" data-testid="next-steps-says">

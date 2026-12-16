@@ -3364,7 +3364,9 @@ def create_app(
         except ValidationError as err:
             raise errors.YoursToFix(f"the new goal could not be made: {err}. Create it from New goal instead") from err
 
-    next_steps.register(app, operator, load, next_steps.NextSteps(tasks, events, next_steps_writer), start_goal)
+    next_steps.register(
+        app, operator, load, next_steps.NextSteps(tasks, events, next_steps_writer, tracker), start_goal
+    )
 
     def admin(who: inbound.Caller = Depends(calling)) -> bool:
         """Whether the caller is an admin: an operator key is, and the edge names the role of who it acts for."""

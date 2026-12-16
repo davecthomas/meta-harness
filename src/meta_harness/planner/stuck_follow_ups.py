@@ -21,12 +21,9 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, errors, inbound
-from meta_harness.trackers.base import MOVED, THERE, TrackerError
+from meta_harness.trackers.base import MOVED, THERE, TrackerError, read_each
 
 log = logging.getLogger("meta_harness.planner")
-
-# How many issues are read from the tracker at once.
-READS_AT_ONCE = 8
 
 
 def _filings() -> list[dict]:
@@ -52,32 +49,30 @@ async def stuck(tracker: Any) -> dict:
     """The open follow-up issues that wait before their pick-up status. `unread` counts the issues the tracker
     would not answer for, which the list may be missing."""
     filed = await asyncio.to_thread(_filings)
-    gate = asyncio.Semaphore(READS_AT_ONCE)
-    unread: list[str] = []
-
-    async def one(row: dict) -> dict | None:
-        async with gate:
-            try:
-                issue = await tracker.read(row["ref"])
-            except (TrackerError, ValueError, KeyError) as err:
-                log.warning("could not read the follow-up issue %s: %s", row["ref"], err, extra={"problem": "outside"})
-                unread.append(row["ref"])
-                return None
+    read = await read_each(tracker.read, [row["ref"] for row in filed])
+    issues: list[dict] = []
+    unread = 0
+    for row in filed:
+        issue = read[row["ref"]]
+        if isinstance(issue, str):
+            log.warning("could not read the follow-up issue %s: %s", row["ref"], issue, extra={"problem": "outside"})
+            unread += 1
+            continue
         # `awaits_status` is empty for an issue in its pick-up status, and for a project that names none.
         if issue.state != "open" or not issue.awaits_status:
-            return None
+            continue
         url = tracker.url(issue.ref) if hasattr(tracker, "url") else None
-        return {
-            "ref": issue.ref,
-            "title": issue.title,
-            "url": url,
-            "status": issue.status,
-            "filed_at": row["filed_at"],
-            "pickup_status": issue.awaits_status,
-        }
-
-    answers = await asyncio.gather(*(one(row) for row in filed))
-    return {"issues": [answer for answer in answers if answer], "unread": len(unread)}
+        issues.append(
+            {
+                "ref": issue.ref,
+                "title": issue.title,
+                "url": url,
+                "status": issue.status,
+                "filed_at": row["filed_at"],
+                "pickup_status": issue.awaits_status,
+            }
+        )
+    return {"issues": issues, "unread": unread}
 
 
 async def _known(ref: str) -> None:

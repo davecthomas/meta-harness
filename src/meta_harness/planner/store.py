@@ -555,16 +555,31 @@ def link(conn: psycopg.Connection, ref: str) -> dict | None:
 OPEN_GOAL_STATUSES = ("planning", "active", "paused", "stalled", "budget_exhausted")
 
 
-def holders(conn: psycopg.Connection, refs: list[str]) -> dict[str, str]:
-    """For each ref an open goal holds, that goal's id: `system` for a sysadmin goal the asker may not see."""
+def goal_title(title: str | None, statement: str) -> str:
+    """How a page names a goal: its title, or the start of its statement while it has none."""
+    return title or statement[:80]
+
+
+def holding(conn: psycopg.Connection, refs: list[str]) -> dict[str, dict[str, str]]:
+    """For each ref an open goal holds, that goal's id and title. A sysadmin goal the asker may not see is named
+    `system`, with no title."""
     if not refs:
         return {}
     rows = conn.execute(
-        "SELECT l.ref, l.goal_id, g.audience FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
-        "WHERE l.ref = ANY(%s) AND g.status = ANY(%s) AND NOT l.dropped",
+        "SELECT l.ref, l.goal_id, g.audience, g.title, g.statement FROM planner.issue_link l "
+        "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = ANY(%s) AND g.status = ANY(%s) AND NOT l.dropped",
         (refs, list(OPEN_GOAL_STATUSES)),
     ).fetchall()
-    return {ref: owners.named_goal(goal_id, audience) for ref, goal_id, audience in rows}
+    found = {}
+    for ref, goal_id, audience, title, statement in rows:
+        named = owners.named_goal(goal_id, audience)
+        found[ref] = {"id": named, "title": goal_title(title, statement) if named == goal_id else ""}
+    return found
+
+
+def holders(conn: psycopg.Connection, refs: list[str]) -> dict[str, str]:
+    """For each ref an open goal holds, that goal's id: `system` for a sysadmin goal the asker may not see."""
+    return {ref: goal["id"] for ref, goal in holding(conn, refs).items()}
 
 
 def links(conn: psycopg.Connection, goal_id: str) -> list[dict]:
