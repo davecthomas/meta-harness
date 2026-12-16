@@ -193,3 +193,36 @@ test("a goal not started says in the pane when its tasks appear", async () => {
   show(<GoalHistory />, "/goals/g-1");
   expect(await screen.findByText("No tasks yet. They appear when the goal starts.")).toBeTruthy();
 });
+
+test("a split issue's own closed task is not one of the goal's tasks in the pane, as the Board counts it", async () => {
+  const t = (id: string, status: string) => ({ ...task(id, `Task ${id}`, status), name: `Task ${id}`, task_type: "bug", pr_url: null });
+  const issue = (ref: string, task_id: string, card: boolean) => ({ ref, task_id, card });
+  forgetNeeds();
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/needs") return respond({ needs: [] });
+    if (url.startsWith("/v1/goals/g-1/issues")) return respond({ goal_id: "g-1", issues: [issue("o/r#1", "t-1", false), issue("o/r#2", "t-2", true), issue("o/r#3", "t-3", true)] });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [goal("g-1", "Console UX", "active")], total: 1 });
+    if (url.includes("goal_id=g-1")) return respond({ tasks: [t("t-1", "closed"), t("t-2", "closed"), t("t-3", "running")], total: 3 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  show(<GoalHistory />, "/goals/g-1");
+
+  expect(await screen.findByText("1 of 2 done")).toBeTruthy();
+  expect(screen.queryByText("1 of 3 done")).toBeNull();
+  expect(screen.queryByText("2 of 3 done")).toBeNull();
+});
+
+test("a split issue whose own task is still running shows in the pane", async () => {
+  const t = (id: string, status: string) => ({ ...task(id, `Task ${id}`, status), name: `Task ${id}`, task_type: "bug", pr_url: null });
+  forgetNeeds();
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/needs") return respond({ needs: [] });
+    // The planner serves a card for a split issue still at work.
+    if (url.startsWith("/v1/goals/g-1/issues")) return respond({ goal_id: "g-1", issues: [{ ref: "o/r#1", task_id: "t-1", card: true }] });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [goal("g-1", "Console UX", "active")], total: 1 });
+    if (url.includes("goal_id=g-1")) return respond({ tasks: [t("t-1", "running")], total: 1 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  show(<GoalHistory />, "/goals/g-1");
+  expect(await screen.findByText("Task t-1")).toBeTruthy();
+});
