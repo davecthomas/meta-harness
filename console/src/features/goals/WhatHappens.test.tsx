@@ -19,7 +19,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const MOVED: GoalChange = { repos: ["acme/web-app"], label: "export", refs: [], described: false };
+const MOVED: GoalChange = { repos: ["acme/web-app"], label: "export", refs: [], drop: [], described: false };
 const NOTHING: ChangePreview = { removed: [], added: [], running: [], not_started: [], plan: "none", why: null, planning_usd: "5.00", refused: [] };
 const MOVED_ANSWER: ChangePreview = {
   ...NOTHING,
