@@ -79,7 +79,7 @@ test("a blocked task lists each issue it waits on with its state", async () => {
   expect(await screen.findByRole("link", { name: "Open its task" })).toBeTruthy();
   expect(screen.getByTestId("waits-on-github:o/r#5").textContent).toContain("open");
   expect(screen.getByTestId("waits-on-github:o/r#6").textContent).toContain("closed");
-  expect(waitReason(blocked)).toBe("Waiting for 2 other issues to close");
+  expect(waitReason(blocked)).toBe("Waiting for o/r#5 and o/r#6 to finish");
 });
 
 test("a blocked task whose goal ended asks nothing here: the Task Manager cancels it, and its panel says so", async () => {
@@ -95,8 +95,8 @@ test("a blocked task whose goal ended asks nothing here: the Task Manager cancel
 
 test("waitReason counts waits_on when set, else depends_on", () => {
   const both = { status: "blocked", held: null, depends_on: ["jira:VL-1", "jira:VL-2"] } satisfies Parameters<typeof waitReason>[0];
-  expect(waitReason({ ...both, waits_on: ["jira:VL-2"] })).toBe("Waiting for another issue to close");
-  expect(waitReason(both)).toBe("Waiting for 2 other issues to close");
+  expect(waitReason({ ...both, waits_on: ["jira:VL-2"] })).toBe("Waiting for VL-2 to finish");
+  expect(waitReason(both)).toBe("Waiting for VL-1 and VL-2 to finish");
   expect(waitReason({ status: "running", held: null, depends_on: ["jira:VL-1"] })).toBeNull();
 });
 

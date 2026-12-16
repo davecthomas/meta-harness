@@ -31,7 +31,7 @@ test("other waits say why in a sentence, a blocked task says what it waits on, a
   expect(screen.getByTestId("wait-line").textContent).toContain("Muxxy is running as many users' tasks as it allows");
   unmount();
   const blocked = show({ status: "blocked", depends_on: ["jira:VL-1", "jira:VL-2"] });
-  expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for 2 other issues to close");
+  expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for VL-1 and VL-2 to finish");
   blocked.unmount();
   const { container } = show({ status: "running", held: null });
   expect(container.querySelector('[data-testid="wait-line"]')).toBeNull();
@@ -39,10 +39,10 @@ test("other waits say why in a sentence, a blocked task says what it waits on, a
 
 test("a blocked task counts the issues still open, and falls back to depends_on without waits_on", () => {
   const { unmount } = show({ status: "blocked", depends_on: ["jira:VL-1", "jira:VL-2"], waits_on: ["jira:VL-2"] });
-  expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for another issue to close");
+  expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for VL-2 to finish");
   unmount();
   show({ status: "blocked", depends_on: ["jira:VL-1", "jira:VL-2"] });
-  expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for 2 other issues to close");
+  expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for VL-1 and VL-2 to finish");
 });
 
 test("a task that is not blocked shows no wait line", () => {
@@ -78,4 +78,19 @@ test("two holders read They all change, and more than three files end with and N
   show({ status: "queued", goal_id: "g-1", held: area({ holders: ["t-a", "t-b"], held_paths: ["a/1.py", "a/2.py", "a/3.py", "a/4.py", "a/5.py"] }) });
   await screen.findByRole("link", { name: "B" });
   expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for A and B to finish. They all change a/1.py, a/2.py, a/3.py and 2 more.");
+});
+
+test("a blocked task names the task it waits on and links to it, or the goal when no task exists yet", async () => {
+  const issues = [
+    { ref: "jira:VL-1", task_id: "t-a" },
+    { ref: "jira:VL-2", task_id: null },
+  ];
+  vi.stubGlobal("fetch", (url: string) => {
+    const body = String(url).includes("/issues") ? { goal_status: "active", issues } : { id: "t-a", title: "t", name: "Replan goal after repos" };
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  show({ status: "blocked", goal_id: "g-1", depends_on: ["jira:VL-1", "jira:VL-2"] });
+  expect((await screen.findByRole("link", { name: "Replan goal after repos" })).getAttribute("href")).toBe("/tasks/t-a");
+  expect(screen.getByRole("link", { name: "VL-2" }).getAttribute("href")).toBe("/goals/g-1");
+  expect(screen.getByTestId("wait-line").textContent).toBe("Waiting for Replan goal after repos and VL-2 to finish");
 });
