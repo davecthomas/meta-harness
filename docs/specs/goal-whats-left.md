@@ -123,3 +123,23 @@ No test calls a model or a tracker.
   no task until Build this plan.
 - "Plan and build" creates a goal with Plan only off.
 - The waiting line names no time.
+
+## Build plan
+
+Six pull requests, each shipping on its own. Each updates `docs/technical-design.md` for what it changes. Opus
+builds every pull request but one, at xhigh effort. Fable builds the start route, which has the most ways to go
+wrong: two clicks must make one goal, taking a left issue deletes the ended goal's record of it, one goal can
+hold both existing issues and a suggestion that has no issue yet, and the old start route must keep working until
+the console stops calling it. A mistake there loses a record or pays for a second goal.
+
+| Pull request | What it builds | Comes after | Built by |
+|---|---|---|---|
+| Follow-ups always filed | A met goal's hourly look files the follow-ups not filed yet. A finding added to an open follow-up as a comment records an event. `follow_ups_filed` and that event count as a change to the goal. | none | Opus |
+| What's left read | `GET /v1/goals/{id}/next-steps` also answers with the follow-ups and the left issues, with their tracker details. It answers when the tracker is down or suggestions fail. A left issue whose pull request is open has no start button. | Follow-ups always filed | Opus |
+| Suggestions | The planner's facts and digest include both groups, so a follow-up filed later makes it write the suggestions again. Each suggestion names its repos, what done looks like and where it came from. | What's left read | Opus |
+| Start route | A table of started items, and a start that takes one or more items and the choice of how to start. Issues join the new goal as picked issues, and Plan only is on for "Plan it first". | What's left read | Fable |
+| What's left panel | Next steps becomes "What's left" wherever Muxxy names it. The panel draws the three groups. Close as not planned moves into the left issues, and `LeftOpenIssues` goes. | What's left read | Opus |
+| Starting from the console | Checkboxes, "Start a goal from these", the two start choices with what each costs, and started items shown with their goal. | Start route, What's left panel | Opus |
+
+Tests go with the pull request that builds what they check. Suggestions and Start route both change
+`next_steps.py`, so they run one after the other. The panel can run beside either.
