@@ -186,6 +186,8 @@ export interface GoalWatch {
   repos: string[];
   since: string;
   stopped_at: string | null;
+  // When a look first read the label; empty until one has. A goal from before it has none.
+  read_at?: string | null;
   last: { at: string; refs: string[] } | null;
 }
 

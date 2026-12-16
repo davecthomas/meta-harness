@@ -101,7 +101,11 @@ def test_a_watching_goal_starts_active_with_an_empty_plan_its_starter_approved(a
     assert plan["drafts"] == [] and plan["created_by"] == "dave" and plan["source"] == plans.WATCHING
     assert tasks.tasks == {}, "no planning run starts until an issue comes"
     assert ("plan_approved", {"goal_id": goal["id"], "version": plan["version"], "issues": []}) in events.events
-    moves = [p["changes"]["status"] for t, p in events.events if t == "goal_changed" and p["goal_id"] == goal["id"]]
+    moves = [
+        p["changes"]["status"]
+        for t, p in events.events
+        if t == "goal_changed" and p["goal_id"] == goal["id"] and "status" in p["changes"]
+    ]
     assert moves == [{"from": "planning", "to": "active"}]
     assert _sweep(api, goal)["met"] is False
 

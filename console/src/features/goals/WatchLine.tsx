@@ -6,6 +6,7 @@ import { CommandButton } from "../../components/CommandButton";
 import { when } from "../../components/ui";
 import type { Goal } from "../../api";
 import { GOAL } from "./goalCommands";
+import { labelRead } from "./watch";
 
 export const EVERY_REPO = "Every repo you can push to";
 
@@ -26,7 +27,7 @@ export function WatchLine({ goal, open, onChanged }: { goal: Goal; open: boolean
       </Badge>
       <Text size="sm">
         {stopped ? `Stopped watching ${label}. The goal finishes the issues it holds.` : `Watching ${label}. Repos: ${watch.repos.length ? watch.repos.join(", ") : EVERY_REPO}.`}
-        {!stopped && (watch.last ? ` Took in ${count} ${count === 1 ? "issue" : "issues"} on ${when(watch.last.at)}.` : " It has taken in no issues yet.")}
+        {!stopped && (watch.last ? ` Took in ${count} ${count === 1 ? "issue" : "issues"} on ${when(watch.last.at)}.` : (labelRead(goal) ? " It has taken in no issues yet." : " It is reading the label's issues."))}
       </Text>
       {open && !stopped && (
         <CommandButton command={GOAL.stop_watching} given={given} size="compact-xs" variant="default" doing="Stopping…" leftSection={<IconEyeOff size={14} />} onDone={onChanged} />
