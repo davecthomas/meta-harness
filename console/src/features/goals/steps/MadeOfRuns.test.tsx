@@ -1,7 +1,7 @@
 // Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { MantineProvider } from "@mantine/core";
-import { render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { expect, test, vi } from "vitest";
 import { MadeOfStep } from "./MadeOfStep";
@@ -66,4 +66,42 @@ test("a runs step with every field locked folds to a locked panel with no pencil
   expect(screen.getByTestId("lock-4")).toBeTruthy();
   expect(screen.queryByLabelText("autonomy input")).toBeNull();
   expect(screen.queryByLabelText(/^Change:/)).toBeNull();
+});
+
+function serve(roles: string[]) {
+  vi.stubGlobal("fetch", (url: string) => {
+    const body = String(url).includes("budget-ceiling") ? { ceiling_usd: "100.00" } : { identity: "dave", roles };
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+}
+
+test("a budget field shows the most one goal may spend and links a sysadmin to raise it at the ceiling", async () => {
+  serve(["admin"]);
+  const { result } = renderHook(() => useGoalForm(undefined, { source: "describe", trackers: [] }));
+  act(() => result.current.setBudget(100));
+  wrap(<RunsStep form={result.current} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} systemParallel={null} readable issueSource={undefined} />);
+  const link = await screen.findAllByRole("link", { name: "Raise the most one goal may spend" });
+  expect(link[0].getAttribute("href")).toBe("/config?kind=task_policy");
+  expect(screen.getAllByText(/most one goal may spend/).length).toBeGreaterThan(0);
+  vi.unstubAllGlobals();
+});
+
+test("anyone else is told a sysadmin can raise it", async () => {
+  serve(["user"]);
+  const { result } = renderHook(() => useGoalForm(undefined, { source: "describe", trackers: [] }));
+  act(() => result.current.setBudget(100));
+  wrap(<RunsStep form={result.current} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} systemParallel={null} readable issueSource={undefined} />);
+  await screen.findAllByText("A sysadmin can raise it.");
+  expect(screen.queryByRole("link", { name: "Raise the most one goal may spend" })).toBeNull();
+  vi.unstubAllGlobals();
+});
+
+test("below the ceiling a field says only how much it takes", async () => {
+  serve(["admin"]);
+  const { result } = renderHook(() => useGoalForm(undefined, { source: "describe", trackers: [] }));
+  act(() => result.current.setBudget(20));
+  wrap(<RunsStep form={result.current} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} systemParallel={null} readable issueSource={undefined} />);
+  await screen.findAllByText(/Up to \$100/);
+  expect(screen.queryByRole("link", { name: "Raise the most one goal may spend" })).toBeNull();
+  vi.unstubAllGlobals();
 });

@@ -344,6 +344,7 @@ export function answer(world: World, url: URL): unknown {
   if (/^\/v1\/pulls\/t-\d\/checks$/.test(path)) return { repo: "o/r", number: 7, sha: "abc1234def", of: "pull_request", state: "failed", passed: 0, failed: ["ci"], total: 1, usual_seconds: 300, checks: [{ name: "ci", status: "completed", conclusion: "failure", started_at: NOW, completed_at: NOW, seconds: 5, usual_seconds: 300, url: null }] };
   if (path === "/v1/events") return { events: [], latest_position: 0, next_position: 0 };
   if (path === "/v1/goals") return world === "empty" ? { goals: [], total: 0 } : { goals: [goal(world), goal(world, "g-2", "stalled")], total: 2 };
+  if (path === "/v1/goals/budget-ceiling") return { ceiling_usd: "100.00" };
   if (path === "/v1/goals/g-1") return world === "empty" ? undefined : goal(world);
   if (path === "/v1/goals/g-1/issues") return { issues: issues(world), states_checked_at: NOW, states_complete: true };
   if (path === "/v1/goals/g-1/spend") return { usd: "4.00", tasks: [] };

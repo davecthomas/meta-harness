@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { CeilingNote, overageRoom, useCeiling } from "../budget";
 import { LabelTip } from "../../../components/ui";
 import { TIPS } from "../../help/tips";
 import { Collapse, Group, NumberInput, Stack, Switch, Text, UnstyledButton } from "@mantine/core";
@@ -57,6 +58,11 @@ export function RunsStep(props: {
   const { source, watching, autonomy, budget, overage, priority, parallel, reviews, startAfter, startNames, chosen, label, untracked, plansOnly, createEpic, trackerSettings, trackerTitle } = form;
   const all = runsFields(form).every((f) => locked.has(f));
   const waits = offers(source, "start_after") && startAfter.length > 0;
+  const { ceiling, sysadmin } = useCeiling();
+  const atCeiling = ceiling !== null && budget !== "" && Number(budget) >= ceiling;
+  // The overage that keeps the budget plus its overage at or below the ceiling (planner/budget.capped).
+  const room = ceiling !== null && budget !== "" ? overageRoom(budget, ceiling) : undefined;
+  const budgetNote = <CeilingNote ceiling={ceiling} reached={atCeiling} sysadmin={sysadmin} />;
   const budgetText = budget === "" ? "No budget" : usdShort(budget);
   return (
     <StepPanel n={4} question="How should it run?" answer={form.runsAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} onEdit={props.onEdit}>
@@ -82,10 +88,11 @@ export function RunsStep(props: {
         ) : (
           <NumberInput
             label="Budget per month"
-            description="The most the goal spends in a month. It stops taking in issues when it reaches this."
+            description={<>The most the goal spends in a month. It stops taking in issues when it reaches this. {budgetNote}</>}
             required
             prefix="$"
             min={0}
+            max={ceiling ?? undefined}
             decimalScale={2}
             maw={260}
             value={budget}
@@ -131,9 +138,10 @@ export function RunsStep(props: {
                 ) : (
                   <NumberInput
                     label="Budget"
-                    description="Leave empty for no budget: each task still stops at its own spend limit."
+                    description={<>Leave empty for no budget: each task still stops at its own spend limit. {budgetNote}</>}
                     prefix="$"
                     min={0}
+                    max={ceiling ?? undefined}
                     decimalScale={2}
                     maw={260}
                     value={budget}
@@ -146,9 +154,15 @@ export function RunsStep(props: {
                   ) : (
                     <NumberInput
                       label="Allowed overage"
-                      description="How far over budget the goal may run before stopping. 0 stops exactly at the budget."
+                      description={
+                        <>
+                          How far over budget the goal may run before stopping. 0 stops exactly at the budget.
+                          {room !== undefined && Number(overage) >= room && <> <CeilingNote ceiling={ceiling} reached sysadmin={sysadmin} /></>}
+                        </>
+                      }
                       suffix="%"
                       min={0}
+                      max={room}
                       allowDecimal={false}
                       maw={260}
                       value={overage}
