@@ -16,7 +16,7 @@ import { GoalFailures } from "../GoalFailures";
 import { NotReadyIssues } from "../NotReady";
 import { SetAsideIssues } from "../SetAside";
 import { HeldActions } from "../sizing";
-import { RemoveIssue } from "../RemoveIssue";
+import { RemoveIssue, canRemove } from "../RemoveIssue";
 import { UndoSplit, UndoSplits } from "../UndoSplit";
 import { SplitNote } from "../SplitNote";
 import { IssueOpensProvider, opensPanel } from "../IssueOpens";
@@ -155,6 +155,7 @@ export function WorkTab(props: GoalTabProps) {
           steps={taskSteps}
           goalId={open ? goal.id : undefined}
           onFixed={() => reload()}
+          onRemoved={() => reload()}
           needs={goalNeeds}
           goalPaused={goal.status === "paused"}
           onNeedDone={reload}
@@ -167,7 +168,7 @@ export function WorkTab(props: GoalTabProps) {
         />
       ) : issues.length > 0 && progress && shownView === "graph" ? (
         <>
-          <GoalGraph issues={onBoard} all={progress} tasks={tasks} ended={!open} needs={goalNeeds} onNeedDone={reload} />
+          <GoalGraph issues={onBoard} all={progress} tasks={tasks} ended={!open} goalId={open ? goal.id : undefined} onRemoved={() => reload()} needs={goalNeeds} onNeedDone={reload} />
           {open && <UndoSplits goalId={goal.id} issues={working} onChanged={() => reload()} />}
         </>
       ) : issues.length ? (
@@ -207,7 +208,7 @@ export function WorkTab(props: GoalTabProps) {
             return (
               <>
                 {!goal.ended && read && <UndoSplit goalId={goal.id} issue={read} onChanged={() => reload()} />}
-                {!goal.ended && <RemoveIssue goalId={goal.id} issueRef={row.key} effect={read?.remove_effect} onRemoved={() => reload()} />}
+                {!goal.ended && canRemove(row.task?.status) && <RemoveIssue goalId={goal.id} issueRef={row.key} effect={read?.remove_effect} onRemoved={() => reload()} />}
               </>
             );
           }}

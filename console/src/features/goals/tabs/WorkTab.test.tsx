@@ -13,7 +13,7 @@ afterEach(() => vi.unstubAllGlobals());
 test("the goal's Table view shows Running time, and keeps Issue state, Waits on, Undo split and Remove", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
   const task = {
-    id: "t-1", title: "Fix the crash", repo: "o/r", task_type: "code", status: "closed", external_ref: "github:o/r#8",
+    id: "t-1", title: "Fix the crash", repo: "o/r", task_type: "code", status: "queued", external_ref: "github:o/r#8",
     created_at: "2026-11-08T20:00:00Z", updated_at: "2026-11-08T20:50:00Z", run_seconds: 3720, pr_url: null,
   };
   const props = {
@@ -44,6 +44,29 @@ test("the goal's Table view shows Running time, and keeps Issue state, Waits on,
   expect(table.getByText("1h 02m 00s")).toBeTruthy();
   expect(table.getByTestId("waits-on").textContent).toContain("#7");
   expect(table.getByRole("button", { name: /Remove/ })).toBeTruthy();
+  expect(table.queryByText("Remove from goal", { selector: "a, button" })).toBeNull();
+});
+
+test("a running issue's row has no Remove button", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const task = {
+    id: "t-1", title: "Fix the crash", repo: "o/r", task_type: "code", status: "running", external_ref: "github:o/r#8",
+    created_at: "2026-11-08T20:00:00Z", updated_at: "2026-11-08T20:50:00Z", run_seconds: 60, pr_url: null,
+  };
+  const props = {
+    goal: { id: "g-1", status: "active", ended: false, tracker: "github", issues: [{ ref: "github:o/r#8", task_id: "t-1", state: "open", depends_on: [], refused_reason: null }] },
+    tasks: { "t-1": task }, open: true, status: "active", progress: null, spend: {}, taskSteps: {}, waiting: null, states: null,
+    refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
+  } as unknown as GoalTabProps;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WorkTab {...props} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await screen.findByTestId("rows-table");
+  expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
 });
 
 test("an active watching goal with no issue says what it watches and that none is open", async () => {

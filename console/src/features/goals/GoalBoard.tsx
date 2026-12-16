@@ -11,6 +11,7 @@ import { projection } from "../tasks/Spend";
 import { NowLine } from "../tasks/TaskPath";
 import { checksTitle, withBaseFailures } from "../tasks/path";
 import { SizeBadge, SizingDoubts, SplitWindows, gapText, heldButtons } from "./sizing";
+import { RemoveIssue, canRemove } from "./RemoveIssue";
 import { SummarySource } from "./SummarySource";
 import { FixIssue } from "./FixIssue";
 import { SplitNote } from "./SplitNote";
@@ -109,6 +110,8 @@ function IssueCard(props: {
   // The issues it was split from.
   from?: string[];
   fix?: { goalId: string; onFixed: () => void };
+  // The goal to remove the issue from, and what runs once it left; left out, the card has no remove button.
+  remove?: { goalId: string; onRemoved: () => void };
   // Where it stands, in the planner's words (issue.says), and whether the planner says it adds to the status badge
   // (issue.says_shown): only then does the card show it.
   said?: string;
@@ -161,6 +164,7 @@ function IssueCard(props: {
       }}
     >
       <Stack gap={4}>
+        <Group gap={6} wrap="nowrap" align="flex-start" justify="space-between">
         <Text size="sm" fw={500} lineClamp={2} title={task?.title ?? issue.title ?? undefined}>
           {to ? (
             <Anchor component={Link} to={to} className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open task ${task?.title ?? issue.title ?? issue.ref}`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
@@ -174,6 +178,10 @@ function IssueCard(props: {
             title
           )}
         </Text>
+        {props.remove && canRemove(issue.task_id ? (task?.status ?? issue.task_status) : null) && (
+          <RemoveIssue goalId={props.remove.goalId} issueRef={issue.ref} effect={issue.remove_effect} onRemoved={props.remove.onRemoved} />
+        )}
+        </Group>
         <Group gap={6}>
           <IssueLink issueRef={issue.ref} mono />
         </Group>
@@ -307,6 +315,8 @@ export function GoalBoard(props: {
   goalId?: string;
   // Called once Fix with AI changed an issue and the board shows it.
   onFixed?: () => void;
+  // Called once an issue was removed from the goal and the board shows it.
+  onRemoved?: () => void;
   // The goal's needs, from the one list (needsYou.ts): what puts an issue in Needs attention, with its button.
   needs?: readonly ServerNeed[];
   // Called once a need's button did its work.
@@ -356,6 +366,7 @@ export function GoalBoard(props: {
                   goalPaused={props.goalPaused}
                   setAside={props.setAsideGoalId ? { goalId: props.setAsideGoalId, onDone: props.onNeedDone ?? (() => undefined) } : undefined}
                   fix={goalId ? { goalId, onFixed: () => props.onFixed?.() } : undefined}
+                  remove={goalId ? { goalId, onRemoved: () => props.onRemoved?.() } : undefined}
                 />
               ))}
             </Stack>
@@ -409,7 +420,7 @@ export function standing(issue: IssueProgress, waits = ""): string {
 // The goal's issues in the order they can be worked, and what was split into what. An issue sits to the right
 // of every issue it waits on, with a solid arrow from each, and of every issue it was split from, with a dashed
 // one. An issue with several originals is drawn once. A goal with neither has nothing to draw, and says so.
-type GraphProps = { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean; needs?: readonly ServerNeed[]; onNeedDone?: () => void };
+type GraphProps = { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean; needs?: readonly ServerNeed[]; onNeedDone?: () => void; goalId?: string; onRemoved?: () => void };
 export function GoalGraph(props: GraphProps) {
   return (
     <IssueOpensProvider issues={props.all ?? props.issues}>
@@ -526,7 +537,7 @@ function Graph(props: GraphProps) {
                     fill="none" stroke="var(--mantine-primary-color-filled)" strokeWidth={2} />
                 )}
                 {/* A long title ends in "…" well before the node's right border. */}
-                <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 36 ? `${title.slice(0, 35)}…` : title}</text>
+                <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 30 ? `${title.slice(0, 29)}…` : title}</text>
                 <text x={10} y={35} fontSize={11} fill={where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, waitsOn(i))}</text>
                 <text x={10} y={50} fontSize={10} fill="var(--mantine-color-dimmed)">{refLabel(i.ref).split("/").pop()}</text>
               </>
@@ -549,6 +560,12 @@ function Graph(props: GraphProps) {
                   </g>
                 ) : (
                   face
+                )}
+                {/* Beside the link, not in it: a button inside a link is not allowed. */}
+                {props.goalId && !split && canRemove(i.task_id ? (task?.status ?? i.task_status) : null) && (
+                  <foreignObject x={NODE_W - 28} y={4} width={24} height={24}>
+                    <RemoveIssue goalId={props.goalId} issueRef={i.ref} effect={i.remove_effect} onRemoved={props.onRemoved ?? (() => undefined)} />
+                  </foreignObject>
                 )}
               </g>
             );

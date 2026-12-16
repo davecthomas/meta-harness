@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
-import type { IssueProgress, Task } from "../../api";
+import { refLabel, type IssueProgress, type Task } from "../../api";
 import { theme } from "../../theme";
 import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, servedNeed, standing, type Column } from "./GoalBoard";
 import { needsOfGoal, needsYouItems, type ServerNeed } from "../overview/needsYou";
@@ -406,4 +406,30 @@ test("a held task's card says why it waits once, in its wait line, cut at three 
   expect(within(card).getAllByText("It failed to start. Muxxy starts it again by itself.")).toHaveLength(1);
   const words = within(within(card).getByTestId("wait-line")).getByTestId("said-words");
   expect(words.style.getPropertyValue("--text-line-clamp")).toBe("3");
+});
+
+// The x button: shown for an issue with no task or a queued or failed one, hidden once its task runs or ended.
+const removable = (node: HTMLElement) => within(node).queryByRole("button", { name: /from the goal/ });
+
+test("a card and a node show the Remove from goal button for a queued, failed or taskless issue, and not for a running one", async () => {
+  const { unmount } = renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} goalId="g-1" />);
+  const card = (ref: string) => screen.getAllByTestId("issue-card").find((c) => within(c).queryAllByText(refLabel(ref)).length > 0)!;
+  expect(removable(card("github:o/r#1"))).toBeTruthy();
+  expect(removable(card("github:o/r#5"))).toBeTruthy();
+  expect(removable(card("github:o/r#8"))).toBeTruthy();
+  expect(removable(card("github:o/r#2"))).toBeNull();
+  expect(removable(card("github:o/r#4"))).toBeNull();
+  fireEvent.mouseEnter(removable(card("github:o/r#1"))!);
+  expect(await screen.findByText("Remove from goal")).toBeTruthy();
+  unmount();
+
+  renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} goalId="g-1" />);
+  expect(removable(screen.getByTestId("node-github:o/r#1"))).toBeTruthy();
+  expect(removable(screen.getByTestId("node-github:o/r#5"))).toBeTruthy();
+  expect(removable(screen.getByTestId("node-github:o/r#2"))).toBeNull();
+});
+
+test("without a goal to act on, no card or node has the button", () => {
+  renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />);
+  expect(screen.queryAllByRole("button", { name: /from the goal/ })).toHaveLength(0);
 });

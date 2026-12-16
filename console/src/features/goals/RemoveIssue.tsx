@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Anchor, Button, Checkbox, Group, Modal, Stack, Text } from "@mantine/core";
+import { ActionIcon, Button, Checkbox, Group, Modal, Stack, Text, Tooltip } from "@mantine/core";
+import { IconX } from "@tabler/icons-react";
 import type { IssueProgress } from "../../api";
 import { buttonLabel, described } from "../../commands";
 import { ISSUE } from "./issueCommands";
@@ -18,6 +19,12 @@ const UNREAD: Effect = { text: "", leaves_pull_request: false };
 
 // What to do next when the close failed after this press removed the issue.
 const LEFT_OPEN = "The issue has left the goal. If it is still open in its tracker, press Close it to try again.";
+
+// Whether an issue can still leave its goal by this button: it has no task yet, or its task is queued or failed.
+// A task that runs, or ended any other way, has work the button does not stop.
+export function canRemove(taskStatus?: string | null): boolean {
+  return !taskStatus || taskStatus === "queued" || taskStatus === "failed";
+}
 
 export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { goalId: string; issueRef: string; effect?: Effect; onRemoved: () => void }) {
   const [asking, setAsking] = useState(false);
@@ -55,9 +62,11 @@ export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { 
     });
   return (
     <span role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-      <Anchor component="button" type="button" size="xs" c="dimmed" onClick={open} aria-label={`Remove ${name} from the goal`}>
-        {buttonLabel(ISSUE.remove)}
-      </Anchor>
+      <Tooltip label={buttonLabel(ISSUE.remove)}>
+        <ActionIcon variant="default" size="sm" onClick={open} aria-label={`Remove ${name} from the goal`}>
+          <IconX size={14} />
+        </ActionIcon>
+      </Tooltip>
       <Modal opened={asking} onClose={dismiss} title={`Remove ${name} from the goal`}>
         <Stack gap="md" data-testid="remove-issue">
           <Text size="sm">{ISSUE.remove.asks.says}</Text>

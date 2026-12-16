@@ -370,7 +370,7 @@ export const TOPICS: Topic[] = [
         items: [
           ["Check for new issues now", "Looks for new issues right away. Only an active goal that watches a label has it. Any active goal also looks by itself."],
           ["Add issues", "Lets you choose issues by hand for this goal."],
-          ["Remove from goal", "In the Work tab's Table, and on a held issue's card. The issue leaves the goal, and the goal's label does not add it again. Turn on Close it as won't do to close it in the tracker too. To bring it back, use Add issues."],
+          ["Remove from goal", "The x button is on an issue's box in the Work tab's Table, Graph and Board. It shows while the issue has no task, or its task is queued or failed. The issue leaves the goal, and the goal's label does not add it again. Turn on Close it as won't do to close it in the tracker too. To bring it back, use Add issues."],
           ["Pause", "Stops new tasks from starting. A coding or fix run stops after its current turn and keeps its work. Reviews, checks and merges go on. While the goal is paused, its Board names the Running column Paused. Press Resume to go on from where the work stopped."],
           ["Cancel goal", "Cancels tasks that have not started and stops those that are running. Open pull requests stay open. If you approved a plan, this also closes the open issues it created. An issue whose task has a pull request open stays open, even when canceling stops that task. To keep them all open, clear Also close the open issues this goal's plan created before you confirm. To start the goal again, press Reopen goal."],
         ],
