@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from dataclasses import replace
+from pathlib import Path
 from decimal import Decimal
 
 import httpx
@@ -12,10 +13,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, prompts
-from meta_harness.planner import next_steps, planning
+from meta_harness.planner import narratives, next_steps, planning
 
 from .test_narratives import counted, set_status
-from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
+from .test_planner import OPERATOR, REPO, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker, _feature
 from meta_harness import spend, work
 
@@ -24,11 +25,15 @@ STEPS = [
         "title": "Make the header logo readable",
         "why": "The plan listed the logo's size as a gap.",
         "statement": "Size the header's logo so its name reads. Done when the letters are 16 pixels or taller.",
+        "repos": [REPO],
+        "done": "The header's letters measure 16 pixels or taller on a phone.",
     },
     {
         "title": "Rename the text the services write",
         "why": "The specification left pull request text out of scope.",
         "statement": "Rename the product in the text written to pull requests. Done when a test finds no old name.",
+        "repos": [REPO],
+        "done": "A test of the pull request text finds no old name.",
     },
 ]
 
@@ -73,6 +78,11 @@ def world(monkeypatch):
     )
     with TestClient(app) as client:
         yield client, events, tasks, writer
+
+
+def facts_of(prompt: str) -> dict:
+    """The facts a writing was given, from its prompt (config/prompts/goal-facts.txt)."""
+    return json.loads(prompt.split("--- facts ---", 1)[1].split("--- end of facts ---", 1)[0])
 
 
 def _read(client, goal_id: str, query: str = "") -> dict:
@@ -197,7 +207,16 @@ async def test_the_model_is_asked_with_a_schema_its_provider_takes_and_no_more_s
 
     assert not keys(next_steps.SCHEMA) & {"maxItems", "minItems", "minLength", "maxLength", "pattern"}
     sent = []
-    five = [{"title": f"Step {n}", "why": "A gap the plan listed.", "statement": f"Do thing {n}."} for n in range(5)]
+    five = [
+        {
+            "title": f"Step {n}",
+            "why": "A gap the plan listed.",
+            "statement": f"Do thing {n}.",
+            "repos": [f" {REPO} ", ""],
+            "done": f"Thing {n} works.",
+        }
+        for n in range(5)
+    ]
 
     def gateway(request: httpx.Request) -> httpx.Response:
         sent.append(json.loads(request.content))
@@ -212,6 +231,13 @@ async def test_the_model_is_asked_with_a_schema_its_provider_takes_and_no_more_s
     steps, model, cost = await next_steps.write(next_steps.system(), facts, httpx.MockTransport(gateway))
 
     assert [s["title"] for s in steps] == ["Step 0", "Step 1", "Step 2"] and cost == "0.002"
+    assert steps[0] == {
+        "title": "Step 0",
+        "why": "A gap the plan listed.",
+        "statement": "Do thing 0.",
+        "repos": [REPO],
+        "done": "Thing 0 works.",
+    }
     assert (
         sent[0]["response_schema"] == next_steps.SCHEMA
         and f"at most {next_steps.MAX_STEPS}" in sent[0]["system_prompt"]
@@ -224,8 +250,7 @@ def test_what_a_goal_left_for_later_is_where_next_steps_come_from_and_a_new_prom
     """The rebrand goal met its specification, which left the old name on GitHub and Jira and the new web
     addresses for later. The first prompt read "out of scope" as nothing to suggest, and wrote none."""
     told = next_steps.system().text
-    assert "Those are next steps, not reasons to suggest nothing" in told
-    assert "each of the plan's gaps" in told and "out of scope" in told
+    assert "Each of the plan's gaps is a next step" in told and "out of scope" in told
     client, events, tasks, writer = world
     goal = _feature(client)
     _read(client, goal["id"])
@@ -338,3 +363,35 @@ def test_next_steps_written_again_for_facts_they_had_before_record_their_event_a
     assert len(writer.calls) == 3 and len(written) == 3, "each write is recorded"
     assert written[0]["digest"] == written[2]["digest"] != written[1]["digest"]
     assert counted(events, goal["id"]) == Decimal("0.009"), "the goal's cost counts all three"
+
+
+def test_a_step_keeps_the_goals_repos_it_names_and_its_done_and_one_stored_before_them_is_served_as_it_was(world):
+    client, events, tasks, writer = world
+    other = "davecthomas/ai-api-unified"
+    goal = _feature(client, repos=[REPO, other])
+    writer.steps = [{**STEPS[0], "repos": [other.upper(), "someone/else", REPO]}]
+
+    [step] = _read(client, goal["id"]).json()["steps"]
+
+    # Only the goal's repos, as the goal spells them: the model is told them, and one the goal lacks is dropped.
+    assert (step["repos"], step["done"]) == ([other, REPO], STEPS[0]["done"])
+    assert step["id"] == next_steps.step_id(STEPS[0]["statement"]), "the id still comes from the statement"
+    assert facts_of(writer.calls[0][1])["goal"]["repos"] == [REPO, other]
+
+    # A step written before steps had repos and done is served as it was stored.
+    before = {key: STEPS[1][key] for key in ("title", "why", "statement")}
+    before["id"] = next_steps.step_id(before["statement"])
+    next_steps._save(goal["id"], "before", [before], "engine:cheap", "0.001")
+    served = client.get(f"/v1/goals/{goal['id']}/next-steps?write=false", headers=OPERATOR).json()["steps"]
+    assert served == [{**before, "goal": None}]
+
+
+def test_the_prompt_renders_with_its_values_and_the_merged_values_agree():
+    """A prompt's values never change once merged (tests/prompt_values.json): the release before fills it during a
+    deploy."""
+    told = next_steps.system()
+
+    assert f"at most {next_steps.MAX_STEPS} next steps" in told.text and "$" not in told.text
+    assert narratives.voiced().text in told.text
+    shipped = json.loads((Path(__file__).parents[1] / "prompt_values.json").read_text(encoding="utf-8"))
+    assert shipped["next-steps"] == sorted(prompts.needs("next-steps")) == ["max_steps", "voice"]

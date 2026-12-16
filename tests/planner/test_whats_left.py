@@ -12,7 +12,7 @@ from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
 
 from .test_narratives import set_status
-from .test_next_steps import Writer, _read
+from .test_next_steps import Writer, _read, facts_of
 from .test_planner import (  # noqa: F401 - the fixtures these tests run on
     OPERATOR,
     REPO,
@@ -311,3 +311,102 @@ def test_a_follow_up_list_the_event_service_cannot_read_says_so_and_the_read_sti
     shown = _shown(client, goal)
 
     assert (shown["follow_ups"], shown["unread"]) == ([], whats_left.FOLLOW_UPS_UNREAD)
+
+
+def test_the_facts_the_planner_writes_the_suggestions_from_include_the_follow_ups_and_the_left_issues(world):
+    client, events, tracker, _, writer = world
+    label = _label()
+    goal = _goal(client, label)
+    left = tracker.add(REPO, _number(), labels=[label], title="Make the export faster")
+    _sweep(client, goal)
+    follow_up = _issue(tracker, status="Ready for Development")
+    _went_on(events, follow_ups.FILED, goal, follow_up)
+    set_status(goal["id"], "canceled")
+
+    _shown(client, goal, write=True)
+
+    [(told, prompt)] = writer.calls
+    facts = facts_of(prompt)
+    assert facts["follow_ups"] == [
+        {
+            "ref": follow_up,
+            "title": "Follow-ups from: Add exports",
+            "status": "Ready for Development",
+            "closed": False,
+            "pull_requests": [PR],
+        }
+    ]
+    assert facts["left_issues"] == [
+        {"ref": left, "title": "Make the export faster", "reason": "Its task did not finish before the goal ended."}
+    ]
+    # The prompt names them as the facts do, and asks for no work they cover.
+    assert all(f"`{key}`" in told.text for key in ("follow_ups", "left_issues", "goal.repos"))
+    assert "suggest no work that a follow-up, a left issue" in told.text
+
+
+def test_a_follow_up_filed_after_the_suggestions_were_written_writes_them_again_and_a_read_again_does_not(world):
+    """A sweep marks a goal met before it files the last pull request's follow-ups, so the planner can write the
+    suggestions in between. They are written again once it files them, or adds another pull request's findings."""
+    client, events, tracker, _, writer = world
+    goal = _feature(client)
+    set_status(goal["id"], "met")
+    _shown(client, goal, write=True)
+    _shown(client, goal, write=True)
+    assert len(writer.calls) == 1
+
+    ref = _issue(tracker)
+    _went_on(events, follow_ups.FILED, goal, ref)
+    _shown(client, goal, write=True)
+    _shown(client, goal, write=True)
+
+    assert len(writer.calls) == 2 and [item["ref"] for item in facts_of(writer.calls[1][1])["follow_ups"]] == [ref]
+    _went_on(events, follow_ups.ADDED, goal, ref, LATER, 1)
+    _shown(client, goal, write=True)
+    assert len(writer.calls) == 3
+    assert facts_of(writer.calls[2][1])["follow_ups"][0]["pull_requests"] == [PR, LATER]
+
+
+def test_a_tracker_read_that_fails_for_a_follow_up_writes_no_suggestions_again(world, monkeypatch):
+    """The digest holds what Muxxy's records say of a follow-up, never what its tracker read says: a read that
+    fails, then works, changes nothing it is written from."""
+    client, events, tracker, _, writer = world
+    monkeypatch.setattr(whats_left, "ISSUE_SECONDS", 0.0)
+    goal = _feature(client)
+    set_status(goal["id"], "met")
+    ref = _issue(tracker)
+    _went_on(events, follow_ups.FILED, goal, ref)
+    written = _shown(client, goal, write=True)["steps"]
+
+    tracker.down = {ref}
+    down = _shown(client, goal, write=True)
+    tracker.down = False
+    up = _shown(client, goal, write=True)
+
+    assert down["follow_ups"][0]["unread"] == whats_left.UNREAD and up["follow_ups"][0]["unread"] == ""
+    assert down["steps"] == up["steps"] == written and (down["stale"], up["stale"]) == (False, False)
+    assert len(writer.calls) == 1
+
+
+def test_while_the_follow_ups_cannot_be_read_no_suggestions_are_written(world, monkeypatch):
+    """Facts without the follow-ups would suggest work they cover, and the next read would pay to write the
+    suggestions again."""
+    from meta_harness import remote
+
+    client, events, _, _, writer = world
+    goal = _feature(client)
+    set_status(goal["id"], "met")
+    real = events.read
+
+    def down(*args, **kwargs):
+        raise remote.Unreachable("events", "connection refused")
+
+    monkeypatch.setattr(events, "read", down)
+    none = _shown(client, goal, write=True)
+    assert (none["steps"], none["why"], writer.calls) == ([], whats_left.FOLLOW_UPS_UNREAD, [])
+
+    monkeypatch.setattr(events, "read", real)
+    written = _shown(client, goal, write=True)["steps"]
+    monkeypatch.setattr(events, "read", down)
+    kept = _shown(client, goal, write=True)
+
+    assert (kept["steps"], kept["why"], len(writer.calls)) == (written, "", 1)

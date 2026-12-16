@@ -357,8 +357,8 @@ def facts(
 def digest(found: dict[str, Any]) -> str:
     """The facts reduced to what an update is worth writing for: the goal's status, where its plan stands, and
     for each issue whether it is open, where its task is, and whether it is held or needs the operator, and what
-    was done to unstick its work since the last update. Spend,
-    and the words of a reason, change without the goal moving, and are left out."""
+    was done to unstick its work since the last update. With a goal's next steps, its follow-ups and the issues
+    it left, by ref. Spend, and the words of a reason, change without the goal moving, and are left out."""
     plan = found.get("plan") or {}
     key = {
         "status": found["goal"]["status"],
@@ -395,6 +395,12 @@ def digest(found: dict[str, Any]) -> str:
         key["not_assigned"] = sorted([i["ref"], i["person"]] for i in found["not_assigned"])
     if found.get("not_moved"):
         key["not_moved"] = sorted(i["ref"] for i in found["not_moved"])
+    if found.get("follow_ups"):
+        # A goal's next steps (next_steps._left_for_later): a follow-up filed, or added to from another pull
+        # request. Never its title or status, which a failed tracker read empties.
+        key["follow_ups"] = sorted([i["ref"], sorted(i["pull_requests"])] for i in found["follow_ups"])
+    if found.get("left_issues"):
+        key["left_issues"] = sorted(i["ref"] for i in found["left_issues"])
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
 
 
