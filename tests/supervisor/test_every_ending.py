@@ -1,6 +1,7 @@
 """Every kind a run ends with is in one of three places (supervisor/failures.py): a cause the table knows, a stop that
 records its cause as data (RECORDS_CAUSE), or an ending that is no stop (NOT_STOPS). And the model that reads
-failures (diagnose.py) is asked only about a record whose cause the table lacks."""
+failures (diagnose.py) is asked only about a record whose cause the table lacks, or one whose cause its record alone
+does not settle (failures.UNSETTLED)."""
 
 import ast
 from pathlib import Path
@@ -108,11 +109,27 @@ async def _asked(task: dict) -> bool:
     return False
 
 
+def _settling(kind: str) -> dict:
+    """The facts that settle a cause whose record alone may not (failures.UNSETTLED); none for any other."""
+    found = failures.UNSETTLED.get(kind)
+    return {found.fact: found.value} if found else {}
+
+
 @pytest.mark.parametrize("kind", [k for k in _stops() if k in failures.CAUSES])
 async def test_a_kind_with_a_row_is_never_sent_to_the_model(kind: str):
-    task = {"status": "failed", "status_reason": UNREAD, "reason_kind": kind, "reason_facts": {}}
+    task = {"status": "failed", "status_reason": UNREAD, "reason_kind": kind, "reason_facts": _settling(kind)}
     assert failures.of(task).known and failures.of(task).cause == kind
     assert not await _asked(task)
+
+
+@pytest.mark.parametrize("kind", sorted(failures.UNSETTLED))
+async def test_a_kind_its_record_alone_does_not_settle_is_sent_to_the_model_until_it_is_read(kind: str):
+    task = {"status": "failed", "status_reason": UNREAD, "reason_kind": kind, "reason_facts": {}}
+    assert await _asked(task)
+    found = failures.UNSETTLED[kind]
+    for reading, cause in ((failures.TRANSIENT, found.transient), (failures.PERMANENT, found.permanent)):
+        read = {**task, failures.MODEL_READ: reading}
+        assert failures.of(read).cause == cause and not await _asked(read), reading
 
 
 @pytest.mark.parametrize("kind", sorted(failures.RECORDS_CAUSE))

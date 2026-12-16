@@ -1,6 +1,7 @@
 """A run the agent ends with its needs_work tool: the work needs a change that is not on the base branch yet. Its
 task fails with a cause of its own, which Muxxy waits out and asks nobody about, and nothing the run changed is
-published. A run that ends blocked still records sandbox_blocked."""
+published. A run that ends blocked records the cause of the wall its blocked tool says it met: sandbox_blocked for a
+sandbox that refused what the work needs, sandbox_broke for one that stopped working."""
 
 import uuid
 
@@ -104,14 +105,50 @@ async def test_the_task_manager_waits_for_the_change_and_no_need_asks_anyone(aut
     assert actions.after_failure(task) == ""
 
 
-async def test_a_run_that_ends_blocked_still_records_sandbox_blocked(env):  # noqa: F811 - env is the fixture imported above
-    wall = {"what": "the sandbox refused api.example.com with a 403", "needs": "egress to api.example.com"}
-    script = Script(run_changes_nothing=True, run_blocked=wall, verdicts=[ALREADY])
+REFUSED = {"what": "the sandbox refused api.example.com with a 403", "needs": "egress to api.example.com"}
+BROKEN = {"what": 'every bash, read and ls call returns only "..."', "needs": "a sandbox whose tools answer"}
+
+
+async def test_a_run_the_sandbox_refused_records_sandbox_blocked_with_the_wall(env):  # noqa: F811 - env is the fixture imported above
+    script = Script(run_changes_nothing=True, run_blocked={"kind": "refused", **REFUSED}, verdicts=[ALREADY])
 
     task = await _failed_task(env, script)
 
     assert (task["status"], task["reason_kind"]) == ("failed", "sandbox_blocked")
-    assert failures.of(task).cause == "sandbox_blocked"
+    assert task["reason_facts"] == {"run": 1, **REFUSED, "block": "refused"}
+    read = failures.of(task)
+    assert (read.cause, read.permission, read.known) == ("sandbox_blocked", "sandbox", True)
+
+
+async def test_a_run_whose_sandbox_broke_records_sandbox_broke_which_muxxy_retries(env):  # noqa: F811 - env is the fixture imported above
+    script = Script(run_changes_nothing=True, run_blocked={"kind": "broken", **BROKEN}, verdicts=[ALREADY])
+
+    task = await _failed_task(env, script)
+
+    assert (task["status"], task["reason_kind"]) == ("failed", "sandbox_broke")
+    assert task["reason_facts"] == {"run": 1, **BROKEN}
+    assert "ended blocked" not in task["status_reason"] and BROKEN["what"] in task["status_reason"]
+    read = failures.of(task)
+    assert (read.cause, read.kind, read.lift, read.permission) == (
+        "sandbox_broke",
+        failures.TRANSIENT,
+        failures.RUN,
+        None,
+    )
+    assert failures.from_words(task["status_reason"]).kind == failures.TRANSIENT, "its words read the same"
+    # One run, and no check of the base branch: the wall decides.
+    assert len(script.runs) == 1 and script.prompts == []
+
+
+async def test_a_run_from_a_harness_that_names_no_wall_is_read_by_the_model(env):  # noqa: F811 - env is the fixture imported above
+    """An older harness image's blocked tool says no kind: the record keeps none, and is unread until the model that
+    reads failures says which wall it was (failures.UNSETTLED)."""
+    script = Script(run_changes_nothing=True, run_blocked=REFUSED, verdicts=[ALREADY])
+
+    task = await _failed_task(env, script)
+
+    assert (task["reason_kind"], task["reason_facts"]) == ("sandbox_blocked", {"run": 1, **REFUSED})
+    assert not failures.of(task).known
 
 
 async def test_only_the_coding_run_is_offered_needs_work(env):  # noqa: F811 - env is the fixture imported above

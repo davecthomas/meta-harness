@@ -8,9 +8,13 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from meta_harness import db, owners
+from meta_harness import db, owners, said
+from meta_harness.supervisor import failures
 
 COLUMNS = "task_id, ref, goal_id, situation, remedy, try, of, outcome, because, did, next, error, finding, created_at"
+# The remedy the model that reads failures is recorded under (supervisor/loop.py _failure, diagnose.py): its finding is
+# what it read the failure as, keyed by the failure's reason (`because`).
+DIAGNOSE = "diagnose"
 
 
 def write(record: dict[str, Any]) -> None:
@@ -128,3 +132,14 @@ def finding(task_id: str, remedy: str, because: str) -> str | None:
             (task_id, remedy, because),
         ).fetchone()
     return found[0] if found else None
+
+
+def reading(task: dict[str, Any]) -> str:
+    """What the model that reads failures read the stopped task's failure as (failures.MODEL_READ): its finding for the
+    task's current reason (supervisor/loop.py _failure records it). Empty when the rules read the failure alone, or the
+    model has not read it yet. The Task Manager and the Task API both read it here, and put it on the task, so every
+    reader of the task reads its failure the same way (failures.of)."""
+    reason = str(task.get("status_reason") or "")
+    if task.get("status") not in ("failed", "review_unresolved") or not reason or failures.of(task).known:
+        return ""
+    return finding(task["id"], DIAGNOSE, said.capped(reason)) or ""

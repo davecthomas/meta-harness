@@ -16,13 +16,23 @@ from .test_causes import _task
 VAGUE = "once the cause is fixed"
 
 
+# The causes whose card is their own and not the fallback's: a check that stopped, or checks that still fail.
+OWN_CARDS = (*failures.CHECK_CAUSES, failures.CHECKS_STILL_FAIL)
+
+
 def _unmatched_causes() -> list[str]:
-    """The causes whose recorded example no rule writes, so the fallback says them."""
-    return sorted(name for name in failures.CAUSES if explain.diagnose(_task(name))["kind"].startswith("other:"))
+    """The causes whose recorded example no rule writes, so the fallback says them, under the cause's own name."""
+    return sorted(
+        name
+        for name in failures.CAUSES
+        if name not in OWN_CARDS and explain.diagnose(_task(name))["kind"] not in dict(explain.RULES)
+    )
 
 
 def test_some_recorded_causes_reach_the_fallback():
-    assert {"DiskLimit", "NoModelKey", "PlannerUnavailable"} <= set(_unmatched_causes())
+    assert {"DiskLimit", "NoModelKey", "sandbox_blocked", "sandbox_broke"} <= set(_unmatched_causes())
+    for name in _unmatched_causes():
+        assert explain.diagnose(_task(name))["kind"] == name, "the card names the cause, not the line"
 
 
 @pytest.mark.parametrize("cause", _unmatched_causes())

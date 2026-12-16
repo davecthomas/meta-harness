@@ -513,8 +513,8 @@ test("submit_review records the verdict and ends the review run", async () => {
 	await gateway.close();
 });
 
-test("blocked ends the run with the outcome blocked, its what and its needs", async () => {
-	const input = { what: "docker pull failed: the egress proxy refused registry-1.docker.io", needs: "registry-1.docker.io on the egress allowlist" };
+test("blocked ends the run with the outcome blocked, its kind, its what and its needs", async () => {
+	const input = { kind: "refused", what: "docker pull failed: the egress proxy refused registry-1.docker.io", needs: "registry-1.docker.io on the egress allowlist" };
 	const gateway = await startGateway((n) => ({
 		body: turn({ finish_reason: "tool_use", tool_calls: [{ id: `toolu_blocked_${n}`, name: "blocked", input }], token: `tok-blocked-${n}` }),
 	}));
@@ -532,6 +532,45 @@ test("blocked ends the run with the outcome blocked, its what and its needs", as
 	assert.equal(gateway.requests.length, 1);
 	const status = await api(server, "GET", "/status");
 	assert.deepEqual(status.json.blocked, input);
+	await server.stop();
+	await gateway.close();
+});
+
+test("blocked carries a sandbox that broke, so the control plane can retry it", async () => {
+	const input = { kind: "broken", what: "every bash, read and ls call returns only \"...\"", needs: "a sandbox whose tools answer" };
+	const gateway = await startGateway((n) => ({
+		body: turn({ finish_reason: "tool_use", tool_calls: [{ id: `toolu_broken_${n}`, name: "blocked", input }], token: `tok-broken-${n}` }),
+	}));
+	const server = await startServer(gateway.url);
+	const profile = { name: "pi-lean", tools: ["read", "write"], max_turns: 10, max_minutes: 5 };
+	await api(server, "POST", "/run", runBody({ profile }));
+	const finished = (await eventsUntilFinished(server, "task-1:0")).at(-1)!;
+	assert.equal(finished.data.end_reason, "blocked");
+	assert.deepEqual(finished.data.blocked, input);
+	await server.stop();
+	await gateway.close();
+});
+
+test("blocked without a kind is refused, and the run goes on until the agent says which wall it met", async () => {
+	const missing = { what: "the sandbox refused a host", needs: "egress to it" };
+	const named = { kind: "refused", ...missing };
+	const gateway = await startGateway((n) => ({
+		body: turn({
+			finish_reason: "tool_use",
+			tool_calls: [{ id: `toolu_kindless_${n}`, name: "blocked", input: n === 1 ? missing : named }],
+			token: `tok-kindless-${n}`,
+		}),
+	}));
+	const server = await startServer(gateway.url);
+	const profile = { name: "pi-lean", tools: ["read", "write"], max_turns: 10, max_minutes: 5 };
+	await api(server, "POST", "/run", runBody({ profile }));
+	const events = await eventsUntilFinished(server, "task-1:0");
+	const refused = events.find((e) => e.type === "tool_result" && e.data.tool === "blocked");
+	assert.equal(refused?.data.is_error, true);
+	const finished = events.at(-1)!;
+	assert.equal(finished.data.end_reason, "blocked");
+	assert.deepEqual(finished.data.blocked, named);
+	assert.equal(gateway.requests.length, 2);
 	await server.stop();
 	await gateway.close();
 });

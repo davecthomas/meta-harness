@@ -88,10 +88,11 @@ PERMISSIONS = {
         "Install Muxxy's GitHub App on the repository, or give it the access it lacks, then retry the task.",
         "install_app",
     ),
-    # The agent's blocked tool ended the run: what it needed is in the task's facts (blocked_what, blocked_needs).
+    # The agent's blocked tool ended the run because the sandbox refused what the work needs: what it needed is in the
+    # task's facts (blocked_what, blocked_needs). A sandbox that broke is retried instead (failures.SANDBOX_BROKE).
     "sandbox": (
         "needs_sandbox_change",
-        "the sandbox, the run profile or a missing permission stopped the task's run",
+        "the sandbox, the run profile or a missing permission refuses what the task's run needs",
         "Edit the issue to fit what the sandbox allows, or ask a sysadmin to allow what it needs, then retry the task.",
         "open_egress_setting",
     ),

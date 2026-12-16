@@ -78,6 +78,11 @@ RECORDED = {
     ),
     "nothing_changed": ("nothing_changed", "pi changed nothing"),
     "sandbox_blocked": ("sandbox_blocked", "run 1 ended blocked: the sandbox refused a host; it needs egress to it"),
+    "sandbox_broke": (
+        "sandbox_broke",
+        'run 1 stopped because its sandbox stopped working: every bash, read and ls call returns only "..."; it needs '
+        "a sandbox whose tools answer",
+    ),
     # The agent's words after the workflow's name what is missing, and may say anything: a sandbox, a time limit.
     "needs_work": (
         "needs_work",
@@ -199,11 +204,14 @@ MEANT = {
     "pull_left_closed": "reopen_pull_request",
 }
 DECIDED = ("kind", "restart", "permission", "outside", "unmerged", "out_of_run", "clean_blocked")
+# The facts a cause's record keeps beside its kind, where the cause alone does not settle it (failures.UNSETTLED): the
+# blocked tool said the sandbox refused what the work needs.
+KEPT = {"sandbox_blocked": {"block": failures.REFUSED}}
 
 
 def _task(cause: str) -> dict:
     kind, reason = RECORDED[cause]
-    facts = {} if cause == kind else {"cause": cause}
+    facts = {**({} if cause == kind else {"cause": cause}), **KEPT.get(cause, {})}
     return {"status": "failed", "status_reason": reason, "reason_kind": kind, "reason_facts": facts}
 
 
