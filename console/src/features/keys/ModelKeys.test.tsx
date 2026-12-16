@@ -93,7 +93,7 @@ test("a refusal shows beside the row's Save with its reason and that nothing cha
   fireEvent.change(field, { target: { value: "nope" } });
   fireEvent.click(within(row).getByRole("button", { name: "Save" }));
   const failed = await within(screen.getByTestId("model-key-openai")).findByTestId("action-failed");
-  expect(failed.textContent).toBe("that does not read as an API key Nothing changed.");
+  expect(failed.textContent).toBe("that does not read as an API key. Nothing changed.");
   // Only the row that failed says so.
   expect(within(screen.getByTestId("model-key-anthropic")).queryByTestId("action-failed")).toBeNull();
   expect(field.value).toBe("nope");

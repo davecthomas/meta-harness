@@ -240,6 +240,16 @@ test("a failure from no described send says the page shows the change if Muxxy m
   expect(screen.getByTestId("failed").textContent).not.toMatch(/reload/i);
 });
 
+test.each([
+  ["leave it out of this one", "leave it out of this one. Nothing changed."],
+  ["The run has ended.", "The run has ended. Nothing changed."],
+  ["Is it still open?", "Is it still open? Nothing changed."],
+  ['it already started "Fix exports."', 'it already started "Fix exports." Nothing changed.'],
+  ['no goal can be started from "Exports"', 'no goal can be started from "Exports". Nothing changed.'],
+])("an error message and what to do next read as two sentences: %s", (said, shown) => {
+  expect(failureText({ said, more: "", next: NOTHING_CHANGED, answered: true, partly: false })).toBe(shown);
+});
+
 test("an outcome is why the press failed, as its control shows it, or null, and a press made meanwhile says it did nothing", async () => {
   const first = held<unknown>();
   answers.set("PUT /settings", () => first.promise);

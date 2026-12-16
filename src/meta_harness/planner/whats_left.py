@@ -51,6 +51,8 @@ UNREAD = (
     "Muxxy couldn't read this issue in its tracker, so its title, status and checks are missing. Reload the page "
     "to try again."
 )
+# Why no goal can start from an issue its tracker did not answer for, after "no goal can be started from ...".
+ISSUE_UNREAD = "Muxxy couldn't read it in its tracker just now. Try again in a minute."
 FOLLOW_UPS_UNREAD = "Muxxy couldn't read this goal's follow-ups just now. Reload the page to try again."
 
 
@@ -60,11 +62,14 @@ def startable(
     pull_open: bool | None = False,
     started: bool = False,
     refused: str = "",
+    unread: bool = False,
 ) -> dict[str, Any]:
     """Whether a goal can be started from an item, and why not: one was started from it already; its issue is
     closed; an open goal holds it (held_by, as store.holding names that goal); its task's pull request may still be
     open (cancel_issues.pull_open, None when the tasks could not be read), so a new goal would take over the old
-    goal's task; or it cannot be one of the goal's issues (refused, the ref rule's reason: refs.py)."""
+    goal's task; it cannot be one of the goal's issues (refused, the ref rule's reason: refs.py); or its tracker did
+    not answer for it (unread). Such an issue may be closed or gone, and a goal of it alone would stop with nothing
+    to plan."""
     if started:
         why = STARTED
     elif closed:
@@ -77,6 +82,8 @@ def startable(
         why = TASKS_UNREAD
     elif refused:
         why = f"It {refused}. Start a goal for it from New goal."
+    elif unread:
+        why = ISSUE_UNREAD
     else:
         why = ""
     return {"can_start": not why, "why_not": why}
@@ -156,7 +163,9 @@ def _follow_up(
         "repos": filed_in or own,
         # Another person's goal is not named to whoever is asking: `why_not` says whose it is.
         "held_by": holder if holder and holder["id"] else None,
-        **startable(closed=bool(closed), held_by=holder, started=begun is not None, refused=refused),
+        **startable(
+            closed=bool(closed), held_by=holder, started=begun is not None, refused=refused, unread=bool(unread)
+        ),
         "goal": begun.goal if begun else None,
         "unread": unread,
     }
@@ -209,10 +218,13 @@ def drawn(begun: Started) -> dict[str, Any]:
     }
 
 
-async def left_of(goal: dict, tracker: Any, tasks: Any, begun: Mapping[str, Started]) -> list[dict[str, Any]]:
+async def left_of(
+    goal: dict, tracker: Any, tasks: Any, begun: Mapping[str, Started], only: Collection[str] | None = None
+) -> list[dict[str, Any]]:
     """The issues the ended goal left open, each with whether a goal can be started from it (`startable`) and
     whether Close as not planned closes it (`can_close`), then those a goal was started from. [] for a goal that has
-    not ended: its issues are still its own. begun: the goal's started items."""
+    not ended: its issues are still its own. begun: the goal's started items. only: the issues a start asks for,
+    each read from its tracker now, since the goal's record can be an hour behind it."""
     if goal["status"] not in goal_moves.ENDED:
         return []
     try:
@@ -221,11 +233,22 @@ async def left_of(goal: dict, tracker: Any, tasks: Any, begun: Mapping[str, Star
         # The task client has logged the failure already. Each issue with a task then says it could not tell.
         left = None
     found = await cancel_issues.left_issues(goal, goal_tracker(tracker, goal), left)
-    refused = await asyncio.to_thread(_not_the_goals, goal, tracker, [item["ref"] for item in found])
+    refused, now = await asyncio.gather(
+        asyncio.to_thread(_not_the_goals, goal, tracker, [item["ref"] for item in found]),
+        _read(tracker, [item["ref"] for item in found if item["ref"] in (only or ())], True),
+    )
+    # An issue that was asked for and has no state did not answer.
+    states = {ref: issue.state if isinstance(issue, Issue) else "" for ref, issue in now.items()}
     held = [
         {
             **{key: item[key] for key in cancel_issues.LISTED},
-            **startable(pull_open=item["pull_open"], started=item["ref"] in begun, refused=refused[item["ref"]]),
+            **startable(
+                closed=states.get(item["ref"]) == "closed",
+                pull_open=item["pull_open"],
+                started=item["ref"] in begun,
+                refused=refused[item["ref"]],
+                unread=states.get(item["ref"]) == "",
+            ),
             "can_close": item["closes"],
             "goal": begun[item["ref"]].goal if item["ref"] in begun else None,
         }
@@ -245,9 +268,9 @@ async def of_goal(
 ) -> dict[str, Any]:
     """The goal's follow-ups and, on an ended goal, the issues it left, as the next-steps read adds them. `unread`
     says why the follow-ups may be missing some, and what to do. begun: the goal's started items. only: the
-    follow-ups a start asks for, each read from its tracker now (follow_ups_of)."""
+    issues a start asks for, each read from its tracker now (follow_ups_of, left_of)."""
     (follow, unread), left = await asyncio.gather(
-        follow_ups_of(goal, tracker, events, begun, only), left_of(goal, tracker, tasks, begun)
+        follow_ups_of(goal, tracker, events, begun, only), left_of(goal, tracker, tasks, begun, only)
     )
     # A follow-up the goal took in and left is in both groups, and what stops one stops the other.
     stopped = {item["ref"]: item["why_not"] for item in left if not item["can_start"]}

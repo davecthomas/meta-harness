@@ -164,15 +164,13 @@ def test_two_left_issues_start_one_goal_that_holds_both(world):
 
 
 def test_an_issue_whose_title_is_not_known_is_named_by_its_ref_once_and_the_planner_titles_the_goal(world):
-    """The read shows such a left issue by its ref, and a follow-up its tracker did not answer for with no title."""
-    client, events, tracker, _, _ = world
+    """The read shows such a left issue by its ref."""
+    client, _, tracker, _, _ = world
     goal, [left] = _with_left(client, tracker, "")
-    follow_up = _follow_up(events, tracker, goal)
-    tracker.down = {follow_up}
 
-    for ref in (left, follow_up):
-        new = _started(client, goal, ref)
-        assert new["statement"].count(ref) == 1 and new["statement"].endswith(f"- {ref}") and not new["title"]
+    new = _started(client, goal, left)
+
+    assert new["statement"].count(left) == 1 and new["statement"].endswith(f"- {left}") and not new["title"]
 
 
 def test_plan_and_build_starts_a_goal_with_plan_only_off(world):
@@ -321,17 +319,39 @@ def test_an_item_the_read_says_cannot_start_is_refused_with_the_reason_the_read_
     assert _continuing(goal) == []
 
 
-def test_a_follow_up_closed_since_the_page_read_it_is_refused(world):
-    """The read keeps a follow-up's state for a minute. A start reads it again."""
+@pytest.mark.parametrize("group", ["follow_ups", "left"])
+@pytest.mark.parametrize("now", ["closed", "gone", "unread"])
+def test_an_issue_closed_gone_or_unread_since_the_page_read_it_starts_no_goal(world, group, now):
+    """The read keeps a follow-up's state for a minute, and a left issue's from the goal's last look. A start reads
+    it again: a goal of a closed issue alone would stop with nothing to plan."""
     client, events, tracker, _, _ = world
-    goal = _feature(client)
-    ref = _follow_up(events, tracker, goal)
-    assert _shown(client, goal)["follow_ups"][0]["can_start"] is True
-    tracker.issues[ref].state = "closed"
+    goal, refs = _with_left(client, tracker, "One")
+    ref = refs[0] if group == "left" else _follow_up(events, tracker, goal)
+    assert _by_ref(_shown(client, goal)[group])[ref]["can_start"] is True
+    if now == "closed":
+        tracker.issues[ref].state = "closed"
+    elif now == "gone":
+        del tracker.issues[ref]
+    else:
+        tracker.down = {ref}
 
     refused = _start(client, goal, ref)
 
-    assert refused.status_code == 409 and whats_left.CLOSED in refused.json()["detail"]
+    why = whats_left.CLOSED if now == "closed" else whats_left.ISSUE_UNREAD
+    assert refused.status_code == 409 and refused.json()["detail"].endswith(why), refused.text
+    assert _continuing(goal) == []
+
+
+def test_once_its_tracker_answers_again_an_unread_follow_up_starts_a_goal(world):
+    client, events, tracker, _, _ = world
+    goal = _feature(client)
+    ref = _follow_up(events, tracker, goal)
+    tracker.down = {ref}
+    assert _shown(client, goal)["follow_ups"][0]["can_start"] is False
+    assert _start(client, goal, ref).status_code == 409
+    tracker.down = False
+
+    assert [issue["ref"] for issue in _started(client, goal, ref)["issues"]] == [ref]
 
 
 def test_an_issue_the_new_goal_could_not_hold_says_so_in_the_read_and_the_start(world):

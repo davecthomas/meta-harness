@@ -35,9 +35,9 @@ tasks are done, and reports the merge or close of a `ready` or
 covers, met, canceled, paused or stalled, is followed up hourly instead: its
 issues' labels refreshed and its canceled tasks' pull requests watched for
 their end (sweep.follow_up_goal), and so are the canceled tasks of no goal
-(sweep.follow_up_goalless). The look of a goal met or canceled in the last
-week also files the follow-ups of its merged pull requests that are not filed
-yet.
+(sweep.follow_up_goalless). The look of a met or canceled goal also files the
+follow-ups of its merged pull requests that are not filed yet, once a day when
+the goal ended more than a week ago.
 """
 
 from meta_harness import errors
@@ -174,6 +174,7 @@ from meta_harness.planner import refs as ref_rule
 from meta_harness.planner.watch import WatchIn
 from meta_harness.planner.sweep import (
     FOLLOW_UP_SECONDS,
+    LATE_FOLLOW_UPS_SECONDS,
     Events,
     SweepResult,
     cancel_goal_tasks,
@@ -953,9 +954,9 @@ def create_app(
         await each(await listed(planning_goals, "plans"), plan_turn, "turn of its plan")
         await each(await listed(paused_drafting, "paused plans"), collect_paused, "collecting of its revised plan")
 
-    async def follow_up_one(goal: dict) -> SweepResult:
+    async def follow_up_one(goal: dict, late: bool = False) -> SweepResult:
         async with locks.setdefault(goal["id"], asyncio.Lock()):
-            return await follow_up_goal(goal, tracker, tasks, events, host)
+            return await follow_up_goal(goal, tracker, tasks, events, host, late)
 
     def swept(goal_id: str, errors: list[str], source: str = SWEEP) -> None:
         """Keep what a goal's latest turn could not do, for its page and GET /v1/supervisor, and log it when it
@@ -1086,8 +1087,11 @@ def create_app(
         return [u["email"] for u in sorted(found, key=lambda u: str(u.get("invited_at") or ""))]
 
     async def follow_up() -> None:
-        """The follow-up of every goal no sweep covers, and of the tasks of no goal: once an hour."""
-        await each(await listed(followed_up_goals, "follow-up"), follow_up_one, "follow-up")
+        """The follow-up of every goal no sweep covers, and of the tasks of no goal: once an hour. Once a day it
+        also files the review follow-ups still not filed of the goals that ended more than a week ago."""
+        late = await passes.due("late follow-ups", LATE_FOLLOW_UPS_SECONDS)
+        look = functools.partial(follow_up_one, late=late)
+        await each(await listed(followed_up_goals, "follow-up"), look, "follow-up")
         # The canceled tasks of no goal, which no goal's sweep lists.
         # Tasks of no goal: the deployment's own work, which its keys pay for.
         await passes.part("follow-up of tasks of no goal", lambda: follow_up_goalless(tasks, events, host))
@@ -1104,9 +1108,9 @@ def create_app(
         # Then what System health files on its own, and what each filed issue is told (health/filing.py).
         await health_filing.sweep(tracker, events)
         # A goal no sweep covers, a met one most of all, keeps its issues' labels and its canceled tasks'
-        # pull request ends true for costs by label and by outcome, less often. One that ended in the last week
-        # also files the follow-ups its sweep could not. When each last ran is kept in
-        # the database, so a deploy's restart runs neither again before its time (passes.when_due).
+        # pull request ends true for costs by label and by outcome, less often. One that ended also files the
+        # follow-ups its sweep could not. When each last ran is kept in the database, so a deploy's restart runs
+        # neither again before its time (passes.when_due).
         await passes.when_due("follow-up", FOLLOW_UP_SECONDS, follow_up)
         # Each registered repo's open security alerts become issues, once a day. The deployment's own work: the
         # GitHub App, never a user's token.

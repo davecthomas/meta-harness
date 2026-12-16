@@ -200,12 +200,13 @@ def test_with_the_tracker_down_each_follow_up_shows_its_ref_pull_request_and_fin
         "repos": [],
         "checks": [],
         "held_by": None,
-        "can_start": True,
-        "why_not": "",
+        "can_start": False,
+        "why_not": whats_left.ISSUE_UNREAD,
         "goal": None,
         "unread": whats_left.UNREAD,
     }
     assert listed[read]["title"] == "Follow-ups from: Fix exports" and listed[read]["unread"] == "", "the rest show"
+    assert listed[read]["can_start"] is True
 
 
 def test_a_page_that_reads_again_reads_each_follow_up_from_the_tracker_once(world):

@@ -49,9 +49,11 @@ export function unsent(said: string, next: string, more = ""): Failure {
   return { said, more, next, answered: true, partly: false };
 }
 
-// A failure as one text, as it reads beside a control (components/Failed.tsx): why, then what to do next.
+// A failure as one text, as it reads beside a control (components/Failed.tsx): why, then what to do next. Muxxy's
+// error messages are written with no final period, so one that has no end of its own gets one.
 export function failureText(failure: Failure): string {
-  return `${failure.said} ${failure.next}`;
+  const said = failure.said.trimEnd();
+  return `${said}${/[.?!…]["”’')]?$/.test(said) ? "" : "."} ${failure.next}`;
 }
 
 // Thrown by a handler that stopped before it sent anything: `said` is why, and `next` what to do (unsent).
