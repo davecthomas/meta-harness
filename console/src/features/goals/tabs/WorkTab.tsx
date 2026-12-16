@@ -189,7 +189,6 @@ export function WorkTab(props: GoalTabProps) {
               wasSplit: !!read?.was_split,
               note: (read || i.repo_reason) && (
                 <>
-                  {read && !hasCard(read) && <Text size="xs" c="dimmed" data-testid="split-into-parts">{`Split into ${read.split_into?.length ?? 0} parts: ${(read.split_into ?? []).map((p) => p.split("#").pop()).join(", ")}`}</Text>}
                   {read && <SplitNote issue={read} from={splitFrom.get(i.ref)} />}
                   {i.repo_reason && <Text size="xs" c="dimmed" data-testid="repo-reason">{i.repo_reason}</Text>}
                 </>
