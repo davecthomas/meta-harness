@@ -24,6 +24,7 @@ function BlockedLine({ task }: { task: Pick<Task, "goal_id" | "depends_on" | "wa
   const found = useData(task.goal_id ? api.goalIssuesChecked(task.goal_id) : null).data;
   const refs = waitedOn(task);
   if (!refs.length) return <Text size="xs" c="dimmed">{blockedWait(task)}</Text>;
+  const names = new Map(refs.map((ref) => [ref, refLabel(ref)]));
   const taskOf = (ref: string) => found?.issues.find((i) => i.ref === ref)?.task_id;
   return (
     <Text size="xs" c="dimmed" component="div" onClick={(e) => e.stopPropagation()}>
@@ -32,11 +33,10 @@ function BlockedLine({ task }: { task: Pick<Task, "goal_id" | "depends_on" | "wa
         refs.map((ref) => {
           const id = taskOf(ref);
           if (id) return <TaskName key={ref} id={id} size="xs" />;
-          const label = refLabel(ref);
           return task.goal_id ? (
-            <Anchor key={ref} component={Link} to={`/goals/${task.goal_id}`} size="xs">{label}</Anchor>
+            <Anchor key={ref} component={Link} to={`/goals/${task.goal_id}`} size="xs">{names.get(ref)}</Anchor>
           ) : (
-            <span key={ref}>{label}</span>
+            <span key={ref}>{names.get(ref)}</span>
           );
         }),
       )}{" "}
