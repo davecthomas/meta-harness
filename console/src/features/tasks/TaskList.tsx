@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-e507d448f926:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { TIPS } from "../help/tips";
 import type { ReactNode } from "react";
 import { Anchor, Stack, Table, Text } from "@mantine/core";
 import { useNavigate } from "react-router-dom";
@@ -123,13 +124,13 @@ export function TaskList(props: {
   const head = [
     ...(props.select ? [""] : []),
     "Task",
-    ...(cols.issueState ? ["Issue state"] : []),
+    ...(cols.issueState ? [["Issue state", TIPS.issueState]] : []),
     "Status",
     ...(cols.why ? ["Why it is waiting"] : []),
     ...(cols.repo ? ["Repo"] : []),
     "Pull request",
-    "Running time",
-    ...(cols.waitsOn ? ["Waits on"] : []),
+    ["Running time", TIPS.runningTime],
+    ...(cols.waitsOn ? [["Waits on", TIPS.waitsOn]] : []),
     ...(cols.updated ? ["Updated"] : []),
     ...(props.actions ? [""] : []),
   ];

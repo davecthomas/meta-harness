@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { TIPS } from "../help/tips";
 import { DeleteCanceled } from "./DeleteCanceled";
 import { forSystemHealth } from "./GoalHistory";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -16,7 +17,7 @@ import { budgetColor, budgetOf } from "./budget";
 import { budgetLine, costOf, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";
 import { usd } from "../../money";
 import { RowCards } from "../../components/RowCards";
-import { DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
+import { type Head, DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
   open: { label: "Open", statuses: OPEN_STATUSES },
@@ -27,6 +28,9 @@ const FILTERS: Record<string, { label: string; statuses: string[] }> = {
 };
 
 const HEAD = ["Goal", "Status", "Cost", "Budget", "Issues come from", "Label", "Repos", "Created"];
+// The columns whose names a new user may not know, each with its "i".
+const COLUMN_TIPS: Record<string, string> = { Cost: TIPS.cost, Budget: TIPS.budget, "Issues come from": TIPS.issuesFrom, Label: TIPS.label, Repos: TIPS.repos };
+const HEADS: Head[] = HEAD.map((name) => (COLUMN_TIPS[name] ? [name, COLUMN_TIPS[name]] as const : name));
 
 // What each column shows for a goal, for the table's cells and the phone's cards alike.
 function goalCells(g: Goal) {
@@ -94,9 +98,9 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
           indeterminate={!!ids.length && ids.length < shown.length}
           onChange={(e) => setChecked(e.currentTarget.checked ? shown.map((g) => g.id) : [])}
         />,
-        ...HEAD,
+        ...HEADS,
       ]
-    : HEAD;
+    : HEADS;
 
   return (
     <>

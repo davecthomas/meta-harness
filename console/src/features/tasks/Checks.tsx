@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { TIPS } from "../help/tips";
 import { Anchor, Badge, Group, Stack, Table, Text } from "@mantine/core";
 import { api, type PullCheck, type PullChecks } from "../../api";
 import { ReadFailed, retriesOf } from "../../components/ReadFailed";
@@ -132,7 +133,7 @@ export function Checks({ checks, error, more, retries, system = null, onNewest }
       </Text>
       {error && <Text size="xs" c="orange">The last read failed, so this may be out of date: {error}</Text>}
       {checks.total > 0 && (
-        <DataTable head={["Check", "State", "Time", "Usual time", ""]} minWidth={560}>
+        <DataTable head={["Check", "State", "Time", ["Usual time", TIPS.usualTime], ""]} minWidth={560}>
           {checks.checks.map((check) => {
             const took = ran(check, now);
             return (

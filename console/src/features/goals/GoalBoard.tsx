@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
+import { TIPS } from "../help/tips";
 import { WaitLine } from "../tasks/WaitLine";
 import { Anchor, Badge, Group, Paper, Progress, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { refLabel, type Goal, type IssueProgress, type MhEvent, type Task } from "../../api";
 import { budgetColor, budgetOf, spentOf } from "./budget";
 import { budgetUnit, perMonth } from "./watch";
-import { PrLink, StatusBadge, IssueLink } from "../../components/ui";
+import { LabelTip, PrLink, StatusBadge, IssueLink } from "../../components/ui";
 import { BOX_BORDER_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
 import { projection } from "../tasks/Spend";
 import { NowLine } from "../tasks/TaskPath";
@@ -255,7 +256,7 @@ function IssueCard(props: {
             {props.setAside && <SetAsideButton goalId={props.setAside.goalId} issue={issue} onDone={props.setAside.onDone} />}
           </Stack>
         )}
-        {gap && <Text size="xs" c="yellow.8" data-testid="issue-gap">{gap}</Text>}
+        {gap && <Text size="xs" c="yellow.8" data-testid="issue-gap"><LabelTip label={gap} info={TIPS.missing} /></Text>}
         {!split && <SizingDoubts issue={issue} />}
         {props.fix && !split && <FixIssue goalId={props.fix.goalId} issue={issue} onAccepted={props.fix.onFixed} />}
         {props.actions}
@@ -347,6 +348,8 @@ export function GoalBoard(props: {
                 <Badge color={props.goalPaused && c.key === "running" ? "yellow" : c.color} variant="light">
                   {props.goalPaused && c.key === "running" ? "Paused" : c.label}
                 </Badge>
+                {c.key === "attention" && <LabelTip label="" info={TIPS.needsAttention} named="What Needs attention is" />}
+                {c.key === "stopped" && <LabelTip label="" info={TIPS.stopped} named="What Stopped is" />}
                 <Text size="xs" c="dimmed">{cards.length}</Text>
               </Group>
               {cards.map((i) => (

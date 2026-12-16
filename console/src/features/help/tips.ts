@@ -1,0 +1,44 @@
+// Created by the meta-harness in run t-af8b49f3ca81:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+// What a name on the everyday pages means, for the "i" beside it (LabelTip, Facts and DataTable draw it). Each
+// tip is written once here, so a label that shows on more than one page says the same thing on each. Tips are one
+// or two short sentences in plain words.
+
+export const TIPS = {
+  // A goal and its pages.
+  repos: "The repositories this goal changes. Each task works in one of them.",
+  issuesFrom: "Where the goal gets its issues: the tracker it reads, and the label it watches if it has one.",
+  autonomy: "How much Muxxy does before it asks you. Chill asks the most and YOLO asks the least.",
+  budget: "The most the goal may spend. When it gets there, its tasks stop until you raise the budget.",
+  overage: "How far over the budget the goal may go before it stops, as a percent of the budget. 0 stops at the budget.",
+  label: "Issues with this label in the tracker join the goal.",
+  cost: "What the goal has spent so far on its tasks, reviews and fixes.",
+  planOnly: "Muxxy plans the work and makes the issues, then the goal stops. Nothing is built until you press Build this plan.",
+
+  // The board and its cards.
+  needsAttention: "Issues that wait for you or have a problem. Each card has the button that fixes it.",
+  stopped: "Issues Muxxy no longer works on, because you set them aside or their task was stopped.",
+  size: "How big the planner judges this issue. A big issue is more likely to need splitting.",
+  missing: "The issue lacks something Muxxy needs to check its work. Add it in the tracker.",
+  acceptanceChecks: "Commands that must pass before the task counts as done.",
+
+  // A task's page and its tabs.
+  turns: "One turn is one step the agent takes: a model reply, then the tools it uses.",
+  turnsAndSpend: "Turns are the agent's steps. Spend is what the runs have cost so far.",
+  runs: "Each time an agent worked on this task, with the model it used.",
+  ownRuns: "Runs that did the work of the task itself.",
+  reviews: "Runs that review the task's pull request.",
+  fixes: "Runs that fix problems a review or a check found.",
+  kind: "What the run was for: the task's own work, a review or a fix.",
+  tokensIn: "Text sent to the model. It is billed by the amount.",
+  cached: "Input the model had already read. It costs less.",
+  tokensOut: "Text the model wrote back. It is billed by the amount.",
+  usualTime: "How long this check usually takes. Compare it with Time to spot a slow run.",
+  completed: "When the task reached its final status.",
+  whoWrote: "Whether a person, Muxxy or a model wrote each post it made on the tracker or the code host.",
+
+  // The Tasks list.
+  issueState: "The issue's state in the tracker, such as open or closed.",
+  runningTime: "How long the task has been running.",
+  waitsOn: "Issues that must close before this one starts.",
+} as const;

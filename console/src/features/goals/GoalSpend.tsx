@@ -1,4 +1,5 @@
 import { Anchor, Center, Group, Loader, Progress, Stack, Table, Text } from "@mantine/core";
+import { TIPS } from "../help/tips";
 import { Link } from "react-router-dom";
 import { api, type GoalSpend as Spent } from "../../api";
 import { useData } from "../../data";
@@ -38,7 +39,7 @@ export function GoalSpend({ goalId, unit = "" }: { goalId: string; unit?: string
               );
             })}
           </Group>
-          <DataTable head={["Task", "Status", "Runs", "Turns", "Own runs", "Reviews", "Fixes", "Total"]} minWidth={760}>
+          <DataTable head={["Task", "Status", ["Runs", TIPS.runs], ["Turns", TIPS.turns], ["Own runs", TIPS.ownRuns], ["Reviews", TIPS.reviews], ["Fixes", TIPS.fixes], "Total"]} minWidth={760}>
             {tasks.map((task) => (
               <Table.Tr key={task.task_id} data-testid={`goal-spend-${task.task_id}`}>
                 <Table.Td><Anchor component={Link} to={`/tasks/${task.task_id}?tab=spend`} size="sm">{task.title ?? task.task_id}</Anchor></Table.Td>

@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-d1e597046c17:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { TIPS } from "../help/tips";
 import { type ReactNode } from "react";
 import { Badge, Group, Stack, Text, Title } from "@mantine/core";
 import { trackerTitle, type Goal } from "../../api";
@@ -64,6 +65,7 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
                 </Stack>
               </Editable>
             </div>,
+            TIPS.repos,
           ],
           [
             "Issues from",
@@ -77,12 +79,14 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
                 {label}
               </Editable>
             </Stack>,
+            TIPS.issuesFrom,
           ],
           [
             "How much Muxxy does without asking",
             <Editable goalId={goal.id} step={4} what="how much Muxxy does without asking" open={open}>
               <Text size="sm">{AUTONOMY[autonomyOf(goal)].label}: {AUTONOMY[autonomyOf(goal)].says}</Text>
             </Editable>,
+            TIPS.autonomy,
           ],
           [
             "Budget",
@@ -90,6 +94,7 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
               <Text size="sm">Spent {usd(spentOf(goal))}</Text>
               <BudgetRow goal={goal} readOnly={!open} />
             </Stack>,
+            TIPS.budget,
           ],
           ["Started", <Text size="sm">{goal.started_at ? when(goal.started_at) : "Not started"}</Text>],
         ]}

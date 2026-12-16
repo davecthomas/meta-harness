@@ -4,6 +4,8 @@
 // the gap shown, unless the goal is strict. A doubt, the model's word that the checks or paths an issue has
 // fall short, is shown with its reason and holds nothing.
 
+import { LabelTip } from "../../components/ui";
+import { TIPS } from "../help/tips";
 import { AiTyping, aiWriting } from "../../components/AiWriting";
 import { createContext, useCallback, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { Alert, Badge, Button, Group, Modal, Stack, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
@@ -67,7 +69,8 @@ export function SizeBadge({ issue }: { issue: IssueProgress }) {
   if (!issue.size) return null;
   const badge = <Badge size="xs" variant="light" color={SIZE_COLORS[issue.size]}>{issue.size}</Badge>;
   const reasons = issue.size_reasons ?? [];
-  return reasons.length ? <Tooltip label={reasons.join("; ")} multiline maw={320}>{badge}</Tooltip> : badge;
+  const shown = reasons.length ? <Tooltip label={reasons.join("; ")} multiline maw={320}>{badge}</Tooltip> : badge;
+  return <LabelTip label={shown} info={TIPS.size} named="What the size is" />;
 }
 
 
