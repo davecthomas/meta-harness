@@ -179,9 +179,9 @@ def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = N
     ceiling = config_store.goal_spend_ceiling()
     if max_usd is not None and Decimal(str(max_usd)) > ceiling:
         raise Invalid(
-            f"a budget of ${Decimal(str(max_usd)):.2f} is above ${ceiling:.2f}, the most one goal may spend. Set "
-            "one at or below it, or raise max_goal_usd in the task policy (Admin, Configuration) if the goal "
-            "needs more"
+            f"A budget of ${Decimal(str(max_usd)):.2f} is above the most one goal may spend, which is "
+            f"${ceiling:.2f}. Set a budget at or below that amount. If the goal needs more, raise 'The most one "
+            "goal may spend' under Configuration, Task policy."
         )
     if overage_percent is not None and overage_percent < 0:
         raise Invalid("budget_overage_percent must be 0 or more")
