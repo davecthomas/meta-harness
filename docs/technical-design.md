@@ -1357,14 +1357,16 @@ characters), or with a note on Plan again. Both go through `goal_changes.add` (`
 first" (409). `GET /v1/goals/{id}` returns `changes`, oldest first.
 
 `GET /v1/goals/{id}/change` says what saving a change would do (`planner/goal_edits.py`), from the query `repos`,
-`refs`, `label` and `described`. It answers `removed`, `added`, `running` (started tasks in a removed repo),
+`refs`, `drop`, `label` and `described`. It answers `removed`, `added`, `dropped` (each issue in `drop` that the goal holds,
+with `text`, what removing it does to its task), `running` (started tasks in a removed repo),
 `not_started` (issues there with no task, or a queued or blocked one, with `created`), `plan` (`none`, `now`,
 `waits` or `kept`, with `why`), `planning_usd` and `refused`. It changes nothing and calls no model. A met or canceled
 goal answers 409. The save calls the same `what_happens`.
 
 `POST /v1/goals/{id}/change` saves a whole change and plans the goal once (`planner/goal_save.py`). The body is
 `fields` (the `GoalPatch` fields plus `repo_reasons`; a setting fixed at creation is refused with 422), `refs`, `text`
-(up to 4000 characters), `running` (`cancel` or `finish`) and `close_not_started`. Under the goal's sweep lock it
+(up to 4000 characters), `drop` (issues to take out of the goal), `running` (`cancel` or `finish`) and
+`close_not_started`. Under the goal's sweep lock it
 works out the change with `what_happens` and refuses any reason in `refused`, or a removed repo with started tasks
 and no `running`. With `close_not_started` it first closes the issues in `not_started` that the goal created, as not
 planned, through `cancel_issues.close_created` with a comment that says the person moved the goal off the repo. Those
@@ -1373,7 +1375,7 @@ their repo, looks at a changed budget (`budget_api.changed`), and takes each `no
 blocked task out of the goal through the function `DELETE /v1/goals/{id}/issues/{ref}` also calls, which cancels the
 task. With `running: cancel` it does the same, with `force`, for each task in `running`, and closes each of its open
 pull requests with `close_pull_request`; the comment goes through `outbound.prepare`. With `finish` those tasks go
-on and their issues stay. It then adds `refs` with no sweep and reads the goal again. When that goal plans again, it
+on and their issues stay. It also takes each issue in `drop` out through that function, with `force`. It then adds `refs` with no sweep and reads the goal again. When that goal plans again, it
 saves one note (`goal_changes.add`) with `text` and a line for each repo, label and issue change, and starts one run.
 The answer is the goal, `said` and `done` (`tasks_canceled`, `pull_requests_closed`, `issues_closed`, `errors`). A
 refusal from the task service, the code host or the tracker adds a line to `errors` and a warning that names the goal;

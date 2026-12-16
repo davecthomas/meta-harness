@@ -83,6 +83,7 @@ export function WhatHappens({ state, repos, autonomy, tracker }: { state: WhatHa
             </Group>
           )}
           {shown.running.length > 0 && <Running preview={shown} choice={running} onChoose={setRunning} autonomy={autonomy} />}
+          {(shown.dropped?.length ?? 0) > 0 && <Dropped preview={shown} />}
           {shown.not_started.length > 0 && <NotStarted preview={shown} close={closeIssues} onClose={setCloseIssues} tracker={tracker} />}
           <Text size="sm" data-testid="plan-sentence">{planSentence(shown, repos, autonomy)}</Text>
         </Stack>
@@ -114,6 +115,17 @@ function Running({ preview, choice, onChoose, autonomy }: { preview: ChangePrevi
         <Radio value="finish" label={`Let them finish in ${where}`} description={waitsOnPull ? again : undefined} />
       </Stack>
     </Radio.Group>
+  );
+}
+
+// The issues the change takes out of the goal, each with what that does to its task.
+function Dropped({ preview }: { preview: ChangePreview }) {
+  return (
+    <Stack gap={4} data-testid="dropped">
+      {(preview.dropped ?? []).map((issue) => (
+        <Text key={issue.ref} size="sm">{`${issue.ref.replace(/^github:/, "")} leaves the goal. ${issue.text}`}</Text>
+      ))}
+    </Stack>
   );
 }
 

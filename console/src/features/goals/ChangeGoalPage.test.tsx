@@ -311,6 +311,34 @@ test("picked issues are held as the change and mark step 3 Changed", async () =>
   expect(within(step).getByText("1 picked by hand.")).toBeTruthy();
 });
 
+test("step 3 lists the goal's issues, counts them and takes one out and offers it back", async () => {
+  const issues = [
+    { ref: "github:o/a#1", title: "Speed up", repo: "o/a" },
+    { ref: "github:o/a#2", title: "Page it", repo: "o/a" },
+  ];
+  stub();
+  const base = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/goals/g-1/issues") return respond({ goal_id: "g-1", issues });
+    if (url.startsWith("/v1/goals/g-1/change") && !init?.method) {
+      const query = new URL(url, "http://x").searchParams;
+      const answer = preview(query);
+      const dropped = (query.get("drop") ?? "").split(",").filter(Boolean).map((ref) => ({ ref, title: "Page it", text: "Its task is running: the run is stopped and the task canceled.", leaves_pull_request: false }));
+      return respond({ ...answer, dropped, plan: "now" });
+    }
+    return base(url, init);
+  });
+  show("/goals/g-1/change?step=3");
+  const step = await screen.findByTestId("step-3");
+  expect(await within(step).findByText("2 issues in the goal after you save.")).toBeTruthy();
+  fireEvent.click(within(step).getByRole("button", { name: "Remove o/a#2" }));
+  expect(within(step).getByText("1 issue in the goal after you save.")).toBeTruthy();
+  const box = await screen.findByTestId("what-happens");
+  expect((await within(box).findByTestId("dropped")).textContent).toContain("o/a#2 leaves the goal. Its task is running");
+  fireEvent.click(within(step).getByRole("button", { name: "Keep o/a#2" }));
+  expect(within(step).getByText("2 issues in the goal after you save.")).toBeTruthy();
+});
+
 // Takes the goal off o/a and onto o/b, which leaves one task running in o/a.
 async function moveRepo() {
   show("/goals/g-1/change?step=2");
@@ -360,7 +388,7 @@ test("Save sends the whole change in one request, opens the goal's page and says
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(button);
   expect(await screen.findByText("Goal page")).toBeTruthy();
-  expect(saved.bodies).toEqual([{ fields: { repos: ["o/b"] }, refs: [], text: "", running: "cancel", close_not_started: true }]);
+  expect(saved.bodies).toEqual([{ fields: { repos: ["o/b"] }, refs: [], drop: [], text: "", running: "cancel", close_not_started: true }]);
   expect(await screen.findByText("No plan started.")).toBeTruthy();
   expect(await screen.findByText("Jira refused to close PROJ-4.")).toBeTruthy();
 });
