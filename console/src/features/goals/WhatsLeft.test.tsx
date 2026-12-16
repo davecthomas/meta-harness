@@ -310,7 +310,7 @@ test("each follow-up shows its key, title, status, pull requests, repos and chec
   const done = { ...FOLLOW, ref: "jira:VL-16313", title: "Add the release row", status: "Done", closed: true, pull_requests: [{ url: "https://github.com/o/api/pull/20", findings: 1 }], checks: [], can_start: false, why_not: CLOSED };
   const held = { ...FOLLOW, ref: "jira:VL-16400", title: "Name the totals row", held_by: { id: "g-7", title: "Totals in every table" }, can_start: false, why_not: HELD };
   const system = { ...FOLLOW, ref: "jira:VL-16401", title: "Fix the log reader", held_by: { id: "system", title: "" }, can_start: false, why_not: HELD };
-  const unread = { ...FOLLOW, ref: "jira:VL-16402", title: "", status: "", closed: null, checks: [], repos: [], unread: "Muxxy couldn't read this issue in its tracker, so its title, status and checks are missing. Reload the page to try again." };
+  const unread = { ...FOLLOW, ref: "jira:VL-16402", title: "", status: "", closed: null, checks: [], repos: [], unread: "Muxxy couldn't read this issue in its tracker, so its title, status and checks are missing. Reload the page to try again.", can_start: false, why_not: "Muxxy couldn't read it in its tracker just now. Try again in a minute." };
   show(() => read({ follow_ups: [FOLLOW, done, held, system, unread], written_at: "2026-11-23T10:00:00Z" }), { ended: false });
 
   const [first, closed, other, health, missing] = await screen.findAllByTestId("follow-up");
@@ -329,9 +329,9 @@ test("each follow-up shows its key, title, status, pull requests, repos and chec
 
   expect(within(closed).getByTestId("follow-up-status").textContent).toBe("Done");
   expect(within(closed).getByTestId("follow-up-from").textContent).toBe("From pull request #20 (1 finding).");
-  // Done says why no goal starts from it, and Already in names the goal that has it: neither says it again, and
-  // neither has a button or a checkbox.
-  for (const item of [closed, other, health]) {
+  // Done says why no goal starts from it, Already in names the goal that has it, and an unread one says Muxxy
+  // couldn't read it: none says it again, and none has a button or a checkbox.
+  for (const item of [closed, other, health, missing]) {
     expect(within(item).queryByTestId("item-why-not")).toBeNull();
     expect(within(item).queryByRole("button")).toBeNull();
     expect(within(item).queryByRole("checkbox")).toBeNull();

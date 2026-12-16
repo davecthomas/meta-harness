@@ -191,11 +191,12 @@ function Item({ testId, itemKey, name, can, starts, children }: { testId: string
 
 // One follow-up: its key and status, what it says, where it came from and what done looks like. One the tracker
 // did not answer for says so in place of what is missing. One another goal has names that goal. A closed one
-// reads Done, and a held one names its goal, so neither says why no goal can start from it again.
+// reads Done, a held one names its goal, and an unread one says Muxxy couldn't read it, so none says why no goal can
+// start from it again.
 function FollowUpItem({ item, starts }: { item: FollowUp; starts: Starts }) {
   // The goal started from it holds it: it is named once, as the goal started from it.
   const holder = item.held_by && item.held_by.id !== item.goal?.id ? item.held_by : null;
-  const why = item.can_start || item.closed || item.held_by ? "" : item.why_not;
+  const why = item.can_start || item.closed || item.held_by || item.unread ? "" : item.why_not;
   return (
     <Item testId="follow-up" itemKey={item.ref} name={item.title || refLabel(item.ref)} can={item.can_start} starts={starts}>
       <Group gap="xs" wrap="wrap">
