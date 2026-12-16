@@ -82,6 +82,25 @@ export function OrderOfWork({ tasks }: { tasks: PlanTask[] }) {
   );
 }
 
+// The issues the plan leaves out, each with its key, title and reason, so that whoever approves sees what will
+// never run. Nothing when the plan leaves none out.
+export function LeftOut({ issues, items }: { issues: PlanIssue[]; items: PlanItem[] }) {
+  const titles = new Map(issues.map((i) => [i.ref, i.title]));
+  const out = items.filter((i) => i.decision === "leave_out");
+  if (!out.length) return null;
+  return (
+    <Stack gap={2} data-testid="plan-left-out">
+      <Text size="sm" fw={600}>Left out, and will not run:</Text>
+      {out.map((item) => (
+        <Text key={item.ref} size="sm">
+          <Code>{refLabel(item.ref)}</Code> {titles.get(item.ref) ?? item.ref}
+          {reasonShown(item) && <Text span c="dimmed"> {"\u2013"} <Said raw={reasonShown(item)} /></Text>}
+        </Text>
+      ))}
+    </Stack>
+  );
+}
+
 // The plan's decision on each issue the goal already had: run it as it is, split it into new tasks, or leave it
 // out, with the planner's reason. onChange: an operator changes one; absent, the decisions are only read.
 export function IssueDecisions(props: {
