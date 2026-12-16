@@ -157,3 +157,53 @@ test("in the Table an issue with no task opens the waiting panel with its reason
   fireEvent.click((await screen.findAllByRole("button", { name: "Show why there is no task for Queued one" }))[0]);
   expect(within(screen.getByRole("dialog")).getByText("It waits for the Wednesday window.")).toBeTruthy();
 });
+
+test("a split issue that carries its part's need counts once: the panel, Needs attention and the Graph name only the part", async () => {
+  // VL-16366 was split, and its part VL-16367 failed. The planner names the part's need on both (need_key), and
+  // serves the split issue with no card (planner/board.py card): its part does its work.
+  const need = { key: "retry-t-7", action: "retry", asks: "Retry it", what: "Its task failed.", title: "Fix the export", since: "", goal_id: "g-1", goal: "G", label: "", ref: "jira:VL-16367", task_id: "t-7" };
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [need], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const whole = { ref: "jira:VL-16366", task_id: "t-6", state: "open", depends_on: [], refused_reason: null };
+  const part = { ref: "jira:VL-16367", task_id: "t-7", state: "open", depends_on: [], refused_reason: null };
+  const task = (id: string, title: string, status: string, ref: string) => ({
+    id, title, repo: "o/r", task_type: "code", status, external_ref: ref, created_at: "2026-12-15T20:00:00Z", updated_at: "2026-12-15T20:50:00Z", run_seconds: 60, pr_url: null,
+  });
+  const props = {
+    goal: { id: "g-1", status: "active", ended: false, tracker: "jira", issues: [whole, part] },
+    // The split issue's own task closed when it was split.
+    tasks: { "t-6": task("t-6", "Rework the export", "closed", whole.ref), "t-7": task("t-7", "Fix the export", "failed", part.ref) },
+    open: true, status: "active", spend: {}, taskSteps: {}, waiting: null, states: null,
+    progress: [
+      { ...whole, repo: "o/r", title: "Rework the export", task_status: "closed", split_in_place: true, card: false, was_split: true, split_into: [part.ref], need_ref: part.ref, need_key: need.key, column: "attention", says: "VL-16367 needs you", opens: { kind: "parts", parts: [{ ref: part.ref, task_id: "t-7" }] } },
+      { ...part, repo: "o/r", title: "Fix the export", task_status: "failed", need_key: need.key, column: "attention", says: "Needs you: Retry it", opens: { kind: "task", task_id: "t-7" }, diagnosis: { kind: "fix_rounds", summary: "The task failed", cause: "Its checks failed.", fix: "Retry it.", remedies: ["retry"], detail: "" } },
+    ],
+    refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
+  } as unknown as GoalTabProps;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WorkTab {...props} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const panel = await screen.findByTestId("goal-failures");
+  expect(panel.textContent).toContain("1 issue needs you");
+  expect(screen.queryByTestId("goal-failures-rest")).toBeNull();
+  const attention = screen.getByTestId("column-attention");
+  expect(within(attention).getAllByTestId("issue-card")).toHaveLength(1);
+  expect(within(attention).getByText("1")).toBeTruthy();
+
+  // The Graph marks the split issue as split, takes no need on it, and offers the part's button once.
+  fireEvent.click(screen.getByRole("radio", { name: "Graph" }));
+  expect(screen.getByTestId("node-jira:VL-16366").getAttribute("data-column")).toBe("split");
+  expect(within(screen.getByTestId("graph-needs")).getAllByRole("button")).toHaveLength(1);
+  expect(Array.from(screen.getByTestId("graph-needs").querySelectorAll("[data-need-key]")).map((line) => line.textContent)).toEqual([expect.stringContaining("Fix the export")]);
+
+  // The Table lists it as split into its part: it opens the part, with no task, status or Remove of its own.
+  fireEvent.click(screen.getByRole("radio", { name: "Table" }));
+  const row = within((await screen.findAllByTestId("issue-row-jira:VL-16366"))[0]);
+  expect(row.getByRole("button", { name: "Show the parts of Rework the export" })).toBeTruthy();
+  expect(row.queryByRole("link", { name: /Rework the export/ })).toBeNull();
+  expect(row.queryByText("Done")).toBeNull();
+  expect(row.queryByRole("button", { name: /Remove/ })).toBeNull();
+});

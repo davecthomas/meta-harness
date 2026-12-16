@@ -181,6 +181,23 @@ def test_a_running_goals_read_has_its_follow_ups_and_no_left_issues_and_an_ended
     assert (left["can_start"], left["why_not"], left["can_close"]) == (True, "", False), "the goal did not create it"
 
 
+def test_an_ended_goal_leaves_out_a_split_issue_whose_parts_run_in_its_place_and_lists_its_parts(world):
+    """The goal's Board draws no card for the split issue, since its parts do its work (board.counts). A goal
+    started from it would take on that whole work again, beside its parts."""
+    client, _, tracker, _, _ = world
+    label = _label()
+    goal = _goal(client, label)
+    whole = tracker.add(REPO, _number(), labels=[label], title="Rework the export")
+    part = tracker.add(REPO, _number(), labels=[label], title="Rework the export: the CSV writer")
+    _sweep(client, goal)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.issue_link SET split_into = %s WHERE ref = %s", ([part], whole))
+
+    set_status(goal["id"], "canceled")
+
+    assert [item["ref"] for item in _shown(client, goal)["left"]] == [part]
+
+
 def test_with_the_tracker_down_each_follow_up_shows_its_ref_pull_request_and_findings_and_says_why(world):
     client, events, tracker, _, _ = world
     goal = _feature(client)

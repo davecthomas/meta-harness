@@ -64,6 +64,13 @@ export function hasCard(issue: Pick<IssueProgress, "card">): boolean {
   return issue.card !== false;
 }
 
+// The issues the goal's needs ask about, each with its card: what the goal's page counts as needing the person, and
+// what the Board and the Graph offer a button for. A split issue carries the need key of its part (need_key), but
+// its part has the card and the button, so only the part is counted.
+export function asked(issues: IssueProgress[], need: NeedOf): IssueProgress[] {
+  return issues.filter((i) => hasCard(i) && need(i));
+}
+
 // Each issue's column, and how far right the graph draws it: past every issue it waits on and every issue it
 // was split from. 0 for an issue with none of either among those shown.
 export function layout(issues: IssueProgress[]): { column: Map<string, Column>; depth: Map<string, number> } {
@@ -286,7 +293,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
       <Stack gap={2} w={220}>
         <Text size="sm" c="dimmed">
           {usd(spent)} spent{props.goal && perMonth(props.goal) ? " this month" : ""}{budget ? ` of ${usd(budget)}${props.goal ? budgetUnit(props.goal) : ""}` : ""}{words && `: ${words}`}
-          {projected !== null && done < props.issues.length && !props.goal?.ended && ` · about ${usd(projected)} to finish`}
+          {projected !== null && done < counted.length && !props.goal?.ended && ` · about ${usd(projected)} to finish`}
           {props.onSpend && spent > 0 && (
             <>
               {" · "}
@@ -541,7 +548,8 @@ function Graph(props: GraphProps) {
                 )}
                 {/* A long title ends in "…" well before the node's right border. */}
                 <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 30 ? `${title.slice(0, 29)}…` : title}</text>
-                <text x={10} y={35} fontSize={11} fill={where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, waitsOn(i))}</text>
+                {/* A split node's line is never red: the part that needs you is, with its button below. */}
+                <text x={10} y={35} fontSize={11} fill={!split && where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, waitsOn(i))}</text>
                 <text x={10} y={50} fontSize={10} fill="var(--mantine-color-dimmed)">{refLabel(i.ref).split("/").pop()}</text>
               </>
             );
@@ -575,25 +583,25 @@ function Graph(props: GraphProps) {
           })}
         </svg>
       </div>
-      <NeedButtons issues={props.issues.filter((i) => column.get(i.ref) === "attention")} need={need} onDone={props.onNeedDone} />
+      <NeedButtons issues={asked(props.issues, need)} need={need} onDone={props.onNeedDone} />
     </Stack>
   );
 }
 
-// Each issue that needs attention, with what it asks and the need's own button: the graph draws no buttons in
-// its boxes. Each line carries its need's key, as a Board card does, so a link to the need opens at it.
+// Each issue the goal's needs ask about (asked), with what it asks and the need's own button: the graph draws no
+// buttons in its boxes. Each line carries its need's key, as a Board card does, so a link to the need opens at it.
 function NeedButtons({ issues, need, onDone }: { issues: IssueProgress[]; need: NeedOf; onDone?: () => void }) {
   if (!issues.length) return null;
   return (
     <Stack gap="xs" data-testid="graph-needs">
       {issues.map((i) => {
-        // The list of needs is read beside the issues: one it does not hold yet gets its button once it does.
-        const asked = need(i);
-        if (!asked) return null;
+        // Each issue here has its need (asked): this only lets the code name it.
+        const ask = need(i);
+        if (!ask) return null;
         return (
-          <Group key={i.ref} gap="sm" wrap="nowrap" data-need-key={asked.key}>
-            <Text size="sm" style={{ flex: 1 }}>{i.title || <IssueLink issueRef={i.ref} />}: {asked.asks || asked.what}</Text>
-            <NeedButton need={asked} planning={false} goalId={asked.goal_id} label={asked.label} onDone={onDone ?? (() => undefined)} onIssue />
+          <Group key={i.ref} gap="sm" wrap="nowrap" data-need-key={ask.key}>
+            <Text size="sm" style={{ flex: 1 }}>{i.title || <IssueLink issueRef={i.ref} />}: {ask.asks || ask.what}</Text>
+            <NeedButton need={ask} planning={false} goalId={ask.goal_id} label={ask.label} onDone={onDone ?? (() => undefined)} onIssue />
           </Group>
         );
       })}
