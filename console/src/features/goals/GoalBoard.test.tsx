@@ -322,6 +322,14 @@ test("a split issue offers the need the planner names for it, and the progress f
   expect(screen.getByText("1 of 2 tasks done")).toBeTruthy();
 });
 
+test("once a split issue's parts are done, progress says nothing is left to finish", () => {
+  const split = issue(1, { task_id: null, task_status: null, split_in_place: true, card: false, split_into: ["github:o/r#2"], column: "done" });
+  const part = issue(2, { task_status: "closed", state: "closed", column: "done" });
+  renderIn(<GoalProgress issues={[split, part]} spend={{ "t-2": 2 }} budget="10" />);
+  expect(screen.getByText("1 of 1 tasks done")).toBeTruthy();
+  expect(screen.getByTestId("goal-progress").textContent).not.toContain("to finish");
+});
+
 test("a card offers the need whose key the planner serves on it, and nothing when it names none", () => {
   const grant = { ...asked({}, "Give a GitHub permission"), key: "grant_github:github_scope:ana:workflow", action: "grant_github", issues: ["github:o/r#1"] } as ServerNeed;
   const stuck = { ...asked({}, "Decide on stuck issues"), key: "stuck_goal:g-1", action: "stuck_goal", issues: ["github:o/r#2"] } as ServerNeed;

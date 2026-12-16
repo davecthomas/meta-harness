@@ -358,14 +358,15 @@ export interface IssueProgress {
   // A model works on its task now (shown.working): its run, a review or a fix round, in Running or In review.
   at_work?: boolean;
   split_in_place?: boolean;
-  // Decided by the planner (planner/board.py): false for a split issue whose parts run in its place, which gets no
-  // card; and what its box opens: its task, its parts' tasks, or why it has none yet.
+  // Decided by the planner (planner/board.py has_card): false for a split issue whose parts run in its place, which
+  // gets no card, takes no need and is in no count of the goal's issues (hasCard); and what its box opens: its task,
+  // its parts' tasks, or why it has none yet.
   card?: boolean;
   opens?:
     | { kind: "task"; task_id: string }
     | { kind: "parts"; parts: { ref: string; task_id: string | null }[] }
     | { kind: "waiting"; why: string; waits_for: string[] };
-  // For a split issue whose part needs a person: that part's ref, whose need its card offers.
+  // For a split issue whose part needs a person: that part's ref. The part's card offers that need.
   need_ref?: string | null;
   // The key of the need its card offers, as GET /v1/needs serves it (planner/board.py): a page finds the need by
   // it and keeps no rule of its own for which need asks about which issue. Null when no need asks about it.
