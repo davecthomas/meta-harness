@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { TIPS } from "../help/tips";
 import { Code, Stack, Text } from "@mantine/core";
 import type { MhEvent } from "../../api";
 
@@ -54,7 +55,7 @@ export function provenanceText({ what, provenance: p }: Signed): string {
 }
 
 // The Provenance row of the task's details, when a post carries one: the newest of each kind of post.
-export function provenanceFacts(events: MhEvent[]): [string, ReactNode][] {
+export function provenanceFacts(events: MhEvent[]): ([string, ReactNode] | [string, ReactNode, string])[] {
   const newest = new Map<string, Signed>();
   for (const s of provenanceOf(events)) newest.set(s.what, s);
   if (!newest.size) return [];
@@ -65,5 +66,6 @@ export function provenanceFacts(events: MhEvent[]): [string, ReactNode][] {
         <Text key={s.what} size="sm"><Code>{provenanceText(s)}</Code></Text>
       ))}
     </Stack>,
+    TIPS.whoWrote,
   ]];
 }

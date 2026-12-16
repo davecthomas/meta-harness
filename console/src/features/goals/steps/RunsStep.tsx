@@ -1,5 +1,7 @@
 // Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { LabelTip } from "../../../components/ui";
+import { TIPS } from "../../help/tips";
 import { Collapse, Group, NumberInput, Stack, Switch, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import type { ReactNode } from "react";
@@ -70,7 +72,7 @@ export function RunsStep(props: {
         <LockedValue lead="How much Muxxy does without asking.">{AUTONOMY[autonomy].label}</LockedValue>
       ) : (
         <div>
-          <Text size="sm" fw={500} mb={4}>How much Muxxy does without asking</Text>
+          <Text size="sm" fw={500} mb={4}><LabelTip label="How much Muxxy does without asking" info={TIPS.autonomy} /></Text>
           <AutonomyPicker label="How much Muxxy does without asking" value={autonomy} onChange={form.setAutonomy} />
         </div>
       )}

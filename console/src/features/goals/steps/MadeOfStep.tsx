@@ -1,5 +1,7 @@
 // Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { LabelTip } from "../../../components/ui";
+import { TIPS } from "../../help/tips";
 import { Anchor, Button, Checkbox, Group, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconListCheck } from "@tabler/icons-react";
 import type { ReactNode } from "react";
@@ -178,7 +180,7 @@ export function MadeOfStep(props: {
         (locked.has("planOnly") ? (
           <LockedValue lead="Plan only.">{planOnly ? "Plans and decomposes the work only" : "Builds after planning"}</LockedValue>
         ) : (
-          <Checkbox label="Plan and decompose the work only. Don't build yet." checked={planOnly} onChange={(e) => form.setPlanOnly(e.currentTarget.checked)} data-testid="plan-only" />
+          <Checkbox label={<LabelTip label="Plan and decompose the work only. Don't build yet." info={TIPS.planOnly} />} checked={planOnly} onChange={(e) => form.setPlanOnly(e.currentTarget.checked)} data-testid="plan-only" />
         ))}
       <Group justify="flex-end">
         <Button rightSection={<IconArrowRight size={16} />} disabled={!props.ready} onClick={props.onContinue}>Continue</Button>

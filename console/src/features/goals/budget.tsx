@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { LabelTip } from "../../components/ui";
+import { TIPS } from "../help/tips";
 import { Alert, Anchor, Badge, Button, Group, Modal, NumberInput, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { IconCoin, IconPlayerPlay } from "@tabler/icons-react";
@@ -66,7 +68,7 @@ export function BudgetRow({ goal, readOnly }: { goal: Goal; readOnly: boolean })
       </Group>
       <Text size="sm" c="dimmed">&middot;</Text>
       <Group gap={6} wrap="nowrap" align="center">
-        <Text size="xs" c="dimmed">Overage</Text>
+        <Text size="xs" c="dimmed"><LabelTip label="Overage" info={TIPS.overage} /></Text>
         <Text size="sm">
           {percent}% over{goal.budget_block_at ? `, stops at ${usd(goal.budget_block_at)}` : ""}
         </Text>

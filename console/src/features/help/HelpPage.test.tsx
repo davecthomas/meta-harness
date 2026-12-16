@@ -83,7 +83,8 @@ test("every link is drawn, with no link or code mark left in the words", () => {
 });
 
 test("every link into Help from the rest of the console leads to a topic", () => {
-  const found = Object.entries(SOURCES).flatMap(([path, text]) => [...text.matchAll(/\/help(?:#|\/)([\w-]+)/g)].map((m) => ({ path, slug: m[1] })));
+  // An import of a module under help/ is no link into Help.
+  const found = Object.entries(SOURCES).flatMap(([path, text]) => [...text.replace(/^import .*$/gm, "").matchAll(/\/help(?:#|\/)([\w-]+)/g)].map((m) => ({ path, slug: m[1] })));
   // The Task Manager's "How I decide", at least.
   expect(found.map(({ slug }) => slug)).toContain("stuck-tasks");
   expect(found.filter(({ slug }) => !SLUGS.has(slug))).toEqual([]);

@@ -1,4 +1,5 @@
 import { AsWritten } from "../../components/Said";
+import { TIPS } from "../help/tips";
 import { Anchor, Badge, Center, Group, Loader, Progress, Stack, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, type TaskSpend } from "../../api";
@@ -61,7 +62,7 @@ export function SpendReport({ taskId }: { taskId: string }) {
           {tokens(spend.totals.input_tokens)} tokens in ({cachedShare(spend.totals.input_tokens, spend.totals.cached_input_tokens) || "0%"} from the cache), {tokens(spend.totals.output_tokens)} out
         </Text>
       </Group>
-      <DataTable head={["Run", "Kind", "Model", "Turns", "Tokens in", "Cached", "Tokens out", "Cost", "Ended"]} minWidth={860}>
+      <DataTable head={["Run", ["Kind", TIPS.kind], "Model", ["Turns", TIPS.turns], ["Tokens in", TIPS.tokensIn], ["Cached", TIPS.cached], ["Tokens out", TIPS.tokensOut], "Cost", "Ended"]} minWidth={860}>
         {spend.runs.map((run) => {
           const usd = Number(run.usd);
           return (

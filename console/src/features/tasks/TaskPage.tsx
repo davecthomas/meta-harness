@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TIPS } from "../help/tips";
 import { CopyId, taskName } from "../../components/TaskName";
 import { Link } from "react-router-dom";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
@@ -382,9 +383,9 @@ export function TaskPage() {
             ...(task.goal_id ? [["Goal", <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm" ff={goalName ? undefined : "monospace"}>{goalName ?? task.goal_id}</Anchor>] as [string, React.ReactNode]] : []),
             ["Pull request", task.pr_url ? <Group gap="xs"><PrLink url={task.pr_url} /><OpeningSummaryBadge events={events} /></Group> : <Text size="sm" c="dimmed">None yet</Text>],
             ...provenanceFacts(events),
-            ["Acceptance checks", <Stack gap={2}>{task.acceptance_checks.map((c) => <Code key={c}>{c}</Code>)}</Stack>],
-            ["Runs", <RunProvenance events={events} />],
-            ["Turns and spend", <Stack gap={4}><SpendLine spend={spendOf(events)} turn={facts.turn} total={spent} running={status === "running"} model={facts.model} /></Stack>],
+            ["Acceptance checks", <Stack gap={2}>{task.acceptance_checks.map((c) => <Code key={c}>{c}</Code>)}</Stack>, TIPS.acceptanceChecks],
+            ["Runs", <RunProvenance events={events} />, TIPS.runs],
+            ["Turns and spend", <Stack gap={4}><SpendLine spend={spendOf(events)} turn={facts.turn} total={spent} running={status === "running"} model={facts.model} /></Stack>, TIPS.turnsAndSpend],
           ]}
         />
           </div>
