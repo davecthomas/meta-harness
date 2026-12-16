@@ -5,7 +5,9 @@ import { useLocation } from "react-router-dom";
 import { api, goalStatus, goalTitle, type Goal, type Task } from "../../api";
 import { goalBadge } from "../../components/Outside";
 import { LeafItem, MoreLink, PastGroup, readFailed, StatusDot, TreeItem, TreeNote, useRows } from "../../components/NavTree";
+import { hasCard } from "./GoalBoard";
 import { noTasksSaid } from "./noTasks";
+import { useData } from "../../data";
 import { statusOf, useNeededTasks } from "../tasks/shownStatus";
 
 // Every goal, current and past, under Goals in the left pane. Each one opens to show its tasks.
@@ -96,9 +98,12 @@ const waiting = (t: Task) => {
 function GoalTasks({ goal }: { goal: Goal }) {
   const { rows, error } = useRows(api.tasks({ goalId: goal.id }, 0, MOST));
   const needed = useNeededTasks();
+  // Which issues have no card (the planner's rule, hasCard): a split issue's own task is not one of the goal's tasks.
+  const { data: progress } = useData(api.goalIssuesChecked(goal.id));
+  const replacedTasks = new Set((progress?.issues ?? []).filter((i) => !hasCard(i) && i.task_id).map((i) => i.task_id));
   if (!rows) return <TreeNote error={!!error}>{error ? readFailed("its tasks", error) : "Loading…"}</TreeNote>;
   const tasks = rows
-    .filter((t) => t.task_type !== "plan")
+    .filter((t) => t.task_type !== "plan" && !replacedTasks.has(t.id))
     .map((t) => ({ task: t, status: statusOf(t, needed) }));
   const live = tasks.filter((t) => !FINISHED.has(t.status)).sort((a, b) => rank(a.status) - rank(b.status));
   const done = tasks.filter((t) => FINISHED.has(t.status));

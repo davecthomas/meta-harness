@@ -613,8 +613,8 @@ def test_an_answer_comes_with_the_buttons_for_what_it_suggests_checked_against_t
     assert all("actions" not in e[1] for e in events.events if e[0] == "overview_question_answered")
 
 
-def _goal(n: int, status: str = "open", **kw) -> dict:
-    goal = {
+def _goal_row(n: int) -> dict:
+    return {
         "id": f"g-{n:012x}",
         "title": f"Goal {n}",
         "status": "active",
@@ -623,6 +623,10 @@ def _goal(n: int, status: str = "open", **kw) -> dict:
         "budget_mode": "warn",
         "budget_overage_percent": 0,
     }
+
+
+def _goal(n: int, status: str = "open", **kw) -> dict:
+    goal = _goal_row(n)
     tasks = [{"id": f"t-{n}", "status": status}]
     remedies = [{**r, "created_at": "2025-01-01T00:00:00+00:00"} for r in kw.get("remedies", [])]
     return overview.goal_facts(
@@ -882,3 +886,26 @@ def test_spend_today_serves_the_reports_figure_and_the_five_tasks_that_cost_the_
     assert Decimal(served["spent_usd"]) == Decimal(facts["spend"]["spent_today_usd"]) == Decimal("13.25")
     assert [t["task_id"] for t in served["top"]] == ["t-6", "t-1", "t-0", "t-4", "t-2"], "most first, a tie by id"
     assert sum(Decimal(t["spent_usd"]) for t in served["top"]) <= Decimal(served["spent_usd"])
+
+
+def _split_world(parent_status: str) -> tuple[dict, list[dict], list[dict]]:
+    goal = {**_goal_row(1), "title": "Split"}
+    links = [
+        {"ref": "o/r#1", "state": "closed", "task_id": "t-1", "split_into": ["o/r#2", "o/r#3"]},
+        {"ref": "o/r#2", "state": "open", "task_id": "t-2"},
+        {"ref": "o/r#3", "state": "open", "task_id": "t-3"},
+    ]
+    tasks = [{"id": f"t-{n}", "status": s} for n, s in ((1, parent_status), (2, "running"), (3, "running"))]
+    return goal, links, tasks
+
+
+def test_the_report_leaves_out_the_closed_task_of_a_split_issue_whose_parts_run_in_its_place():
+    goal, links, tasks = _split_world("closed")
+    facts = overview.goal_facts(goal, links, tasks, None, [], [])
+    assert [row[0] for row in facts["tasks"]] == ["t-2", "t-3"]
+
+
+def test_the_report_keeps_the_task_of_a_split_issue_still_at_work():
+    goal, links, tasks = _split_world("running")
+    facts = overview.goal_facts(goal, links, tasks, None, [], [])
+    assert [row[0] for row in facts["tasks"]] == ["t-1", "t-2", "t-3"]
