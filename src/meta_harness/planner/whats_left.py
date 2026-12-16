@@ -10,9 +10,10 @@ A goal's next-steps read (next_steps.py) answers with two groups beside the plan
   kept for ISSUE_SECONDS, since a page reads again every few seconds while the planner writes suggestions. An issue
   the tracker does not answer for keeps what its events hold and says so (UNREAD).
 - The issues it left: on an ended goal only, each issue it held open when it ended, with the reason Muxxy recorded
-  (cancel_issues.left_issues, the list behind left-open too). A running goal still holds these, and a new goal
-  could not take one in (store.add_refs). One a goal was started from is that goal's now, so it is drawn from its
-  record (started_items.py).
+  (cancel_issues.left_issues, the list behind left-open too). A split issue whose parts run in its place is not one:
+  its parts are listed in its place. A running goal still holds these, and a new goal could not take one in
+  (store.add_refs). One a goal was started from is that goal's now, so it is drawn from its record
+  (started_items.py).
 
 Each item names the goal started from it, if one was (`goal`), and says whether a goal can be started from it and
 why not (`startable`), and each left issue whether Close as not planned closes it. Decided here once, so no page
@@ -233,7 +234,9 @@ async def left_of(
     except errors.OutsideError:
         # The task client has logged the failure already. Each issue with a task then says it could not tell.
         left = None
-    found = await cancel_issues.left_issues(goal, goal_tracker(tracker, goal), left)
+    # A split issue whose parts run in its place is left out: its parts are listed in its place, as the Board draws
+    # them (`card`, board.counts). A goal started from it would take on its whole work again, beside its parts.
+    found = [item for item in await cancel_issues.left_issues(goal, goal_tracker(tracker, goal), left) if item["card"]]
     refused, now = await asyncio.gather(
         asyncio.to_thread(_not_the_goals, goal, tracker, [item["ref"] for item in found]),
         _read(tracker, [item["ref"] for item in found if item["ref"] in (only or ())], True),

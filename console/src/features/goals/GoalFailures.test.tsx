@@ -119,6 +119,29 @@ test("the count is the list of needs': a failed issue it does not ask about is n
   expect(screen.getByTestId("goal-failures-rest").textContent).toBe("1 more is on the Board under Needs attention, each with its button.");
 });
 
+// VL-16366 was split, and its part VL-16367 failed. The planner names the part's need on both (need_key), and serves
+// the split issue with no card (planner/board.py card): its part does its work.
+const SPLIT = issue("jira:VL-16366", { split_in_place: true, card: false, split_into: ["jira:VL-16367"], need_ref: "jira:VL-16367", need_key: "retry-t-7", column: "attention", refused_reason: "too large for one task" });
+const PART = issue("jira:VL-16367", { task_id: "t-7", need_key: "retry-t-7", task_status: "failed", column: "attention", diagnosis: GRANT_SAID });
+
+test("a split issue that carries its part's need is not counted: one issue needs you, and the Board holds no more", () => {
+  show([SPLIT, PART], undefined, [need("retry", { task_id: "t-7" })]);
+  expect(screen.getByRole("alert").textContent).toContain("1 issue needs you");
+  expect(screen.queryByText(/2 issues need you/)).toBeNull();
+  expect(screen.queryByTestId("goal-failures-rest")).toBeNull();
+});
+
+test("an ended goal's split issue is not left unfinished: its part is", () => {
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalFailures issues={[SPLIT, PART]} tasks={{}} ended />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(screen.getByTestId("goal-left-unfinished").textContent).toContain("1 issue was left unfinished when the goal ended");
+});
+
 test("with no need in the list, failed issues raise no alert", () => {
   show(ISSUES, undefined, []);
   expect(screen.queryByRole("alert")).toBeNull();

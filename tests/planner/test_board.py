@@ -559,6 +559,24 @@ def test_a_split_issue_has_no_card_and_opens_its_parts_tasks():
     assert found["github:o/r#2"]["card"] is True
 
 
+def test_the_planner_counts_an_issue_by_the_rule_its_card_is_served_by():
+    """A goal's red panel counted a split issue beside the part whose need it carries, while the Board drew no card for
+    it. A count the planner makes from its records (board.counts) gives the answer the served `card` gives."""
+    parent = {"ref": "github:o/r#1", "state": "open", "split_into": ["github:o/r#2"], "task_id": None}
+    part = {"ref": "github:o/r#2", "state": "open", "split_into": [], "task_id": "t2"}
+    found = _place(
+        [_row(**parent, replaced=True), _row(**part, task_status="failed")], [_task("t2", "failed", "operator")]
+    )
+    assert (found["github:o/r#1"]["card"], board.counts(parent)) == (False, False)
+    assert (found["github:o/r#2"]["card"], board.counts(part, _task("t2", "failed"))) == (True, True)
+    # Run anyway does its work as one again, so it counts.
+    assert board.counts({**parent, "run_anyway": True}) is True
+    # A task of its own still at work shows as it is, as its card does, and counts until it ends.
+    own = {**parent, "task_id": "t1"}
+    assert board.counts(own, _task("t1", "running")) is True
+    assert board.counts(own, _task("t1", "closed")) is False
+
+
 def test_an_issue_with_a_task_opens_its_task():
     found = _place([_row(task_id="t1", task_status="running")], [_task("t1", "running")])
     assert found["github:o/r#1"]["opens"] == {"kind": "task", "task_id": "t1"}

@@ -1,23 +1,16 @@
 import { Alert, Text } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import type { IssueProgress, Task } from "../../api";
-import { replaced } from "./splits";
-import { NO_NEEDS, type NeedOf } from "./GoalBoard";
+import { asked, hasCard, NO_NEEDS, type NeedOf } from "./GoalBoard";
 import { FAILED_NEEDS, FailureGroups, groupFailures, type FailureGroup } from "../tasks/FailureGroups";
 
 const FAILED = ["failed", "review_unresolved"];
 
 // What an ended goal left unfinished: its issues whose task failed, ended unresolved or was held for budget, or
-// that the planner refused. Said as history, with no button. Not one the goal set aside, nor one whose parts
-// ran in its place.
+// that the planner refused. Said as history, with no button. Not one the goal set aside, nor one with no card
+// (hasCard): a split issue whose parts ran in its place.
 export function leftUnfinished(issues: IssueProgress[]): IssueProgress[] {
-  return issues.filter((i) => !i.set_aside && !replaced(i)).filter((i) => i.refused_reason || i.task_waiting_on || (i.task_status !== null && FAILED.includes(i.task_status)));
-}
-
-// The goal's issues the list of needs asks about (GET /v1/needs, through needsYou.ts). Which issues need the
-// operator is the list's to say: this page counts and draws them, so its count is the Overview's and the inbox's.
-export function asked(issues: IssueProgress[], need: NeedOf): IssueProgress[] {
-  return issues.filter((i) => need(i));
+  return issues.filter((i) => !i.set_aside && hasCard(i)).filter((i) => i.refused_reason || i.task_waiting_on || (i.task_status !== null && FAILED.includes(i.task_status)));
 }
 
 // The asked-about issues by what went wrong: those that failed the same way are one group. One with nothing
@@ -36,9 +29,10 @@ export function groups(issues: IssueProgress[], tasks: Record<string, Task> = {}
   );
 }
 
-// A goal with issues that need the operator says so above its board: how many, as the list of needs counts
-// them, and for the ones that failed, what went wrong, why, and what to do, once for those that failed the
-// same way. Nothing when the list asks about none.
+// A goal with issues that need the operator says so above its board: how many, as the list of needs (GET
+// /v1/needs, through needsYou.ts) asks about them and the Board draws them (asked), and for the ones that failed,
+// what went wrong, why, and what to do, once for those that failed the same way. Nothing when the list asks about
+// none.
 // ended: the goal is met or canceled. Its failed work is then said as what was left, with no button: an ended
 // goal asks nothing of anyone, and a retry would start work the goal no longer wants.
 export function GoalFailures({ issues, tasks, need = NO_NEEDS, onChanged, ended = false }: { issues: IssueProgress[]; tasks: Record<string, Task>; need?: NeedOf; onChanged?: () => void; ended?: boolean }) {

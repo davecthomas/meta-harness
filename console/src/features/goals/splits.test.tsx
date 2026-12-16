@@ -50,10 +50,11 @@ test("a new issue names every issue it was split from", () => {
 });
 
 test("what an ended goal left unfinished leaves out a replaced issue, whose parts did its work", () => {
-  const own = { ...FIRST, task_id: "t-1", task_status: "failed" };
+  // The planner serves it with no card (planner/board.py card), which is what the count reads.
+  const own = { ...FIRST, card: false, task_id: "t-1", task_status: "failed" };
   const bad = part(11, "failed");
   expect(leftUnfinished([own, { ...own, task_status: "running", task_waiting_on: "budget" }, bad])).toEqual([bad]);
-  const anyway = { ...own, replaced: false, split_in_place: false };
+  const anyway = { ...own, replaced: false, split_in_place: false, card: true };
   expect(leftUnfinished([anyway])).toEqual([anyway]);
 });
 

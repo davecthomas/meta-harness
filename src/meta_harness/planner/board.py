@@ -58,15 +58,29 @@ def held_by_system(row: dict, task: dict | None) -> str | None:
     return system if system and row.get("state") == "open" else None
 
 
-def replaced(row: dict) -> bool:
+def replaced(row: dict, task: dict | None = None) -> bool:
     """Whether the issue's parts run in its place and it has no work of its own going on. The planner decides the
     first (splits.view). A task of its own still at work, or whose pull request is ready, shows as it is; one
-    that waits on its budget, or was refused, does no work of its own."""
+    that waits on its budget, or was refused, does no work of its own. task: its task as the Task API serves it,
+    for a row that does not carry the task's fields (counts)."""
     if not row.get("replaced"):
         return False
-    if row.get("task_waiting_on") or row.get("refused_reason"):
+    if row.get("task_waiting_on") or (task or {}).get("waiting_on") or row.get("refused_reason"):
         return True
-    return row_stage(row) not in (shown.RUNNING, shown.REVIEW)
+    return row_stage(row, task) not in (shown.RUNNING, shown.REVIEW)
+
+
+def has_card(row: dict, task: dict | None = None) -> bool:
+    """Whether the issue is the goal's work in its own right: it gets a card, can take a need, and is counted
+    wherever the goal's issues are counted. A split issue whose parts run in its place (`replaced`) is none of
+    these, since its parts do its work. Served as each row's `card` (place), the one rule the console reads."""
+    return not replaced(row, task)
+
+
+def counts(link: dict, task: dict | None = None) -> bool:
+    """has_card for an issue as the planner's records hold it, its link and its task: for a count the planner makes
+    from those records, so it counts the issues the Board draws a card for."""
+    return has_card({**link, **splits.view(link)}, task)
 
 
 def task_facts(row: dict, task: dict | None = None) -> dict:
@@ -600,7 +614,7 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                 "at_work": shown.working(task_facts(row, task)) if (task or row.get("task_status")) else False,
                 "split_in_place": replaced(row),
                 # Whether the issue gets a card: a split issue's parts run in its place, so it gets none.
-                "card": not replaced(row),
+                "card": has_card(row),
                 "opens": opens(row, by_ref, said.text),
                 "held_by_system": system,
                 "fixable": fixable,

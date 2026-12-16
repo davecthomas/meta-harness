@@ -177,16 +177,19 @@ export function WorkTab(props: GoalTabProps) {
           columns={{ issueState: true, waitsOn: true }}
           rows={shown.items.map((i) => {
             const read = byRef.get(i.ref);
+            // A split issue whose parts run in its place has no card (hasCard): its row opens its parts, with no task
+            // or status of its own, as its Graph node does.
+            const own = !read || hasCard(read);
             return {
               key: i.ref,
               testId: `issue-row-${i.ref}`,
-              task: i.task_id ? tasks[i.task_id] : undefined,
+              task: own && i.task_id ? tasks[i.task_id] : undefined,
               // The task's title, else the progress read's, else the label queue's, which has it before progress loads.
               title: read?.title || waiting?.find((w) => w.ref === i.ref)?.title,
               issueRef: i.ref,
               issueState: i.state,
-              shown: read && !hasCard(read) ? undefined : (read?.shown ?? undefined),
-              refusedReason: i.refused_reason,
+              shown: own ? (read?.shown ?? undefined) : undefined,
+              refusedReason: own ? i.refused_reason : null,
               dependsOn: i.depends_on,
               wasSplit: !!read?.was_split,
               // The served rule for what its box opens: a task's row opens the task, any other opens the panel.
@@ -206,7 +209,7 @@ export function WorkTab(props: GoalTabProps) {
             return (
               <>
                 {!goal.ended && read && <UndoSplit goalId={goal.id} issue={read} onChanged={() => reload()} />}
-                {!goal.ended && canRemove(row.task?.status) && <RemoveIssue goalId={goal.id} issueRef={row.key} effect={read?.remove_effect} onRemoved={() => reload()} />}
+                {!goal.ended && (!read || hasCard(read)) && canRemove(row.task?.status) && <RemoveIssue goalId={goal.id} issueRef={row.key} effect={read?.remove_effect} onRemoved={() => reload()} />}
               </>
             );
           }}

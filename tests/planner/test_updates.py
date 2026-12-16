@@ -610,6 +610,25 @@ def test_an_update_that_wrongly_says_done_is_written_again_once_and_never_posted
     assert plain["headline"] == "1 issue still open."
 
 
+def test_the_facts_count_a_split_issues_parts_and_not_the_split_issue():
+    """The count of open issues is the Board's (board.counts): a split issue whose parts run in its place is not one,
+    so an update written from the facts says the count of the issues it names."""
+    links = [
+        {
+            "ref": "jira:ABC-1",
+            "title": "Whole",
+            "state": "open",
+            "task_id": None,
+            "split_into": ["jira:ABC-2", "jira:ABC-3"],
+        },
+        {"ref": "jira:ABC-2", "title": "Part one", "state": "open", "task_id": "t-2"},
+        {"ref": "jira:ABC-3", "title": "Part two", "state": "closed", "task_id": None},
+    ]
+    found = updates.facts({"status": "active"}, links, [{"id": "t-2", "status": "failed"}], None)
+    assert found["goal"]["open_issues"] == 1
+    assert updates.from_facts(found).headline == "1 issue still open."
+
+
 def test_an_update_from_the_facts_names_each_open_issue_and_where_it_stands():
     found = {
         "goal": {"open_issues": 1},

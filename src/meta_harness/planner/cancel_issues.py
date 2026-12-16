@@ -34,7 +34,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, outbound
-from meta_harness.planner import closing, goal_moves, plans, store
+from meta_harness.planner import board, closing, goal_moves, plans, store
 from meta_harness.run_service.provenance import COMMENT, ISSUE, Provenance
 from meta_harness.run_service.provenance import parse as parse_provenance
 from meta_harness.trackers.base import Issue, Tracker, TrackerError, read_each
@@ -171,7 +171,10 @@ async def left_issues(goal: dict, tracker: Tracker, left: list[str] | None) -> l
     has its title, why the goal did not finish it and the choice that fits (left_why), whether its task's pull
     request may still be open (`pull_open`), and whether Close as not planned closes it (`closes`): the goal
     created it (open_created) and no pull request of it may be open. The one list behind left-open and the
-    left issues of the next-steps read. left: as pull_open takes it."""
+    left issues of the next-steps read. Each says whether it is the goal's work in its own right (`card`,
+    board.counts): a split issue whose parts run in its place is not, so the next-steps read lists its parts in its
+    place. left-open still lists it, since Close as not planned closes it with the rest. left: as pull_open takes
+    it."""
     links = await asyncio.to_thread(_links, goal["id"])
     created = {link["ref"] for link in await open_created(goal, tracker)}
     found = []
@@ -188,6 +191,7 @@ async def left_issues(goal: dict, tracker: Tracker, left: list[str] | None) -> l
                 "suggested": suggested,
                 "pull_open": open_pull,
                 "closes": link["ref"] in created and open_pull is False,
+                "card": board.counts(link),
             }
         )
     return found

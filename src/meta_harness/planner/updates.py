@@ -36,6 +36,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import (
     actions,
     assignees,
+    board,
     drafting,
     goal_moves,
     plan_pass,
@@ -302,9 +303,14 @@ def facts(
             "statement": (goal.get("statement") or "")[:1500],
             "status": goal["status"],
             # Whether the goal is done, and how many of its issues are not: an update says done only when it is.
+            # Each is counted as the Board counts it (board.counts): a split issue's parts count in its place.
             "done": goal["status"] == "met",
             "open_issues": sum(
-                1 for link in links if link["state"] != "closed" and not splits.replaced_done(link, by_ref)
+                1
+                for link in links
+                if link["state"] != "closed"
+                and not splits.replaced_done(link, by_ref)
+                and board.counts(link, by_id.get(link.get("task_id") or ""))
             ),
             "auto_merge": bool(goal.get("auto_merge")),
             "budget_usd": None if goal.get("max_usd") is None else str(goal["max_usd"]),

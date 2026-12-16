@@ -125,7 +125,12 @@ def resume_to(spent: Decimal, finished_costs: list[Decimal], issues_left: int, d
 def worked_out(
     spent: Decimal, tasks: list[dict], costs: dict[str, Decimal], links: list[dict], default: Decimal
 ) -> dict:
-    """resume_to from the goal's tasks, what each spent, and its issue links."""
+    """resume_to from the goal's tasks, what each spent, and its issue links. An issue left is counted as the Board
+    counts it (board.counts): a split issue whose parts run in its place costs nothing of its own, and its parts are
+    counted."""
+    # Here, not at the top: board reads this module, through needs.
+    from meta_harness.planner import board
+
     by_id = {task["id"]: task for task in tasks}
     finished = [
         costs[task["id"]]
@@ -137,8 +142,7 @@ def worked_out(
     ]
     left = sum(
         1
-        for link in links
-        if link["state"] == "open"
-        and (by_id.get(link.get("task_id") or "") or {}).get("status") not in DONE_TASK_STATUSES
+        for link, task in ((link, by_id.get(link.get("task_id") or "")) for link in links)
+        if link["state"] == "open" and (task or {}).get("status") not in DONE_TASK_STATUSES and board.counts(link, task)
     )
     return resume_to(spent, finished, left, default)

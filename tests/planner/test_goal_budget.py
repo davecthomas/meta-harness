@@ -63,6 +63,17 @@ def test_the_issues_left_and_the_finished_tasks_are_read_from_the_goals_tasks_an
     assert worked["issues_left"] == 2 and worked["each_usd"] == "3.00" and worked["to"] == "22"
 
 
+def test_a_split_issue_whose_parts_run_in_its_place_is_not_an_issue_left():
+    """Its parts are counted in its place, as the Board counts them (board.counts)."""
+    links = [
+        {"ref": "a", "state": "open", "task_id": None, "split_into": ["b", "c"]},
+        {"ref": "b", "state": "open", "task_id": "t-b"},
+        {"ref": "c", "state": "open", "task_id": None},
+    ]
+    tasks = [{"id": "t-b", "status": "running", "task_type": "bug"}]
+    assert budget.worked_out(Decimal("4"), tasks, {}, links, Decimal("10"))["issues_left"] == 2
+
+
 class Tasks(FakeTasks):
     """The Task API fake, taking the answer to a budget hold too."""
 
