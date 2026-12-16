@@ -64,6 +64,7 @@ def goal_standing(
         for t in open_tasks
         if COUNTS_AS.get((t.get("standing") or {}).get("owner") or "") == "outside"
     ]
+    waits = [w for w in waits if outside.get(w)]  # a stored id since removed from the registry is no system
     system = max(set(waits), key=waits.count) if waits else None
     yours = sorted(
         (

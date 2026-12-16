@@ -20,7 +20,6 @@ REQUIRED = (
     "github_api",
     "github_pulls",
     "github_git",
-    "github_webhooks",
     "tracker_jira",
     "tracker_github_issues",
     "model_provider",
@@ -504,3 +503,15 @@ async def test_the_endpoint_lists_what_is_down_with_its_sentence_and_what_of_the
     assert found["says"] == outside.says("model_provider") and found["url"] is None and found["ours"] is False
     assert datetime.fromisoformat(found["since"]).tzinfo is not None
     assert outside_api.view([], {})["down"] == []
+
+
+def test_the_status_page_parts_and_the_systems_that_read_them_are_the_same_list():
+    """A part read from the status page with no system to hold it, or a system naming a part never read, is drift."""
+    in_systems = {system.component for system in outside.SYSTEMS if system.component}
+    assert set(github_status.COMPONENTS) == in_systems
+
+
+def test_a_stored_system_the_registry_no_longer_lists_reads_as_unknown():
+    assert outside.get("github_webhooks") is None
+    health = outside.Health({"github_webhooks": outside.State("github_webhooks", down=True, since=time.time())})
+    assert health.down() == []

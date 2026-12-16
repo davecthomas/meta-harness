@@ -727,7 +727,11 @@ def system_of(link: dict[str, Any]) -> str:
     else read from the words of a hold recorded before that. Empty when it waits on none."""
     if hold_of(link) != "outside":
         return ""
-    return str(link.get("held_system") or "") or (from_words(link.get("held_reason")).outside or "")
+    from meta_harness import outside  # not at module level: of_run runs in the workflow sandbox
+
+    system = str(link.get("held_system") or "") or (from_words(link.get("held_reason")).outside or "")
+    # A stored id the registry no longer lists (a system since removed) reads as no system.
+    return system if outside.get(system) else ""
 
 
 def kind(reason: str | None) -> str:
