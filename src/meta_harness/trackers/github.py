@@ -8,6 +8,7 @@ import logging
 import re
 from dataclasses import replace
 from typing import Any
+from urllib.parse import quote
 
 from meta_harness import outbound
 from meta_harness import acting
@@ -144,6 +145,25 @@ class GitHubTracker:
         repo, number = parse_ref(ref)
         await self._call(repo, WRITE_ISSUES, "POST", f"/repos/{repo}/issues/{number}/labels", json={"labels": [label]})
         self.marked.refs.add((ref, label))
+
+    async def add_label(self, ref: str, label: str) -> None:
+        """Adds the label to the issue. GitHub makes a label the repo lacks, and adding one the issue has changes
+        nothing."""
+        repo, number = parse_ref(ref)
+        await self.mark(ref)
+        await self._call(repo, WRITE_ISSUES, "POST", f"/repos/{repo}/issues/{number}/labels", json={"labels": [label]})
+
+    async def remove_label(self, ref: str, label: str) -> None:
+        """Takes the label off the issue. GitHub answers 404 for a label the issue lacks: nothing to take off."""
+        repo, number = parse_ref(ref)
+        await self.mark(ref)
+        try:
+            await self._call(
+                repo, WRITE_ISSUES, "DELETE", f"/repos/{repo}/issues/{number}/labels/{quote(label, safe='')}"
+            )
+        except TrackerError as err:
+            if err.status != 404:
+                raise
 
     async def _call(self, repo: str, permissions: dict[str, str], method: str, path: str, **kwargs):
         """One GitHub call, its failure as a TrackerError, so no caller needs to know the tracker is GitHub."""

@@ -480,9 +480,14 @@ def refresh(
         # A problem unseen for a week is over: one kept, then, always has a sighting in the week it is read over.
         # A sysadmin's choice outlives it: a chosen kind, or a dismissal for good, is kept for the signature.
         # So is a problem a fix is under way for, or waits on, and a verified one for the week after its verification.
+        # So is one whose issue is open and went without System health's label (labeled): no label finds that issue,
+        # so the row is the one way back to it when the problem comes back. Once the issue closes, or is gone from
+        # the tracker, the row goes.
         conn.execute(
             f"DELETE FROM planner.health_problem WHERE NOT {CURRENT} AND kind_chosen IS NULL "
-            "AND NOT (state = 'dismissed' AND dismissed_until IS NULL)",
+            "AND NOT (state = 'dismissed' AND dismissed_until IS NULL) "
+            "AND NOT (issue_labeled IS FALSE AND issue_ref IS NOT NULL AND issue_closed_at IS NULL "
+            "AND issue_missing_at IS NULL)",
             (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK),
         )
         conn.execute("DELETE FROM planner.health_sighting WHERE at < %s", (now - WEEK,))
@@ -643,7 +648,8 @@ def own(problem: dict[str, Any]) -> bool:
 
 def auto_hold(problem: dict[str, Any]) -> str | None:
     """Why this problem never starts a goal on its own, whatever the limits, saying what to do; None when it may.
-    problem: its row as kept."""
+    What it holds waits for a sysadmin, so its issue goes without System health's label too (labeled). problem: its
+    row as kept."""
     if own(problem):
         return "the health code logged it, so its fix never starts on its own. Fix its issue by hand"
     if int(problem.get("regressed_count") or 0) > 0 or _refiled(problem) == "regressed":
@@ -658,6 +664,14 @@ def auto_hold(problem: dict[str, Any]) -> str | None:
             "Press Fix it"
         )
     return None
+
+
+def labeled(problem: dict[str, Any]) -> bool:
+    """Whether the problem's issue carries System health's label (settings.LABEL), which a goal that watches it
+    fixes: a defect that is no pattern across tasks and that auto_hold does not hold. Every other one waits for a
+    sysadmin, as no fix of it starts on its own: a fix is for a defect alone, a person fixes a pattern, and a held
+    problem's next fix is a sysadmin's choice. problem: its row as kept."""
+    return problem.get("kind") == rules.DEFECT and not pattern(problem) and auto_hold(problem) is None
 
 
 def auto_start(problem: dict[str, Any]) -> dict[str, str]:
@@ -1075,8 +1089,9 @@ def held(conn: psycopg.Connection, found: list[dict[str, Any]]) -> None:
 def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = False) -> list[dict[str, Any]]:
     """Every problem seen in the last week, as the Health page shows it, in its order: by kind, defect first, then
     a dismissed one after the rest, then high before normal, the newest first. `under` is what a work problem is
-    listed under. quiet: instead, the problems kept past their quiet week for a sysadmin's choice (a kind they
-    chose, or a dismissal for good), so the choice can still be undone."""
+    listed under. quiet: instead, the problems kept past their quiet week (refresh): a sysadmin's choice (a kind
+    they chose, or a dismissal for good), so the choice can still be undone, and an open issue left without System
+    health's label."""
     now = now or datetime.now(UTC)
     with conn.cursor(row_factory=dict_row) as cur:
         found = cur.execute(

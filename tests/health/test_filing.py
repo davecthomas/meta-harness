@@ -15,7 +15,8 @@ import pytest
 
 from meta_harness import outbound, problems
 from meta_harness.health import filing, rules, store
-from meta_harness.health.settings import Settings
+from meta_harness.health.settings import LABEL, OLD_LABEL, Settings
+from meta_harness.planner import label_watch
 from meta_harness.outbound import credentials
 from meta_harness.run_service import writing
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, MOVED, UNSET, Issue, Ready, TrackerError
@@ -43,7 +44,6 @@ HEALTH = Settings(
     tracker="jira",
     project="VL",
     issue_type="Bug",
-    label="muxxy-sysadmin-system-health",
     assignee="acct-1",
     repo="o/muxxy",
     lines=rules.Lines(),
@@ -68,6 +68,8 @@ class Tracker:
         self.types = types
         self.gone: set[str] = set()
         self.reads = 0
+        # Each label added (+) or taken off (-), by issue.
+        self.relabeled: list[tuple[str, str, str]] = []
 
     def bound(self, source: Any) -> "Tracker":
         self.source = source
@@ -103,6 +105,16 @@ class Tracker:
         outbound.require(body, "a comment", outbound.JIRA)
         self.comments.append((ref, str(body)))
         return ""
+
+    async def add_label(self, ref: str, label: str) -> None:
+        self.relabeled.append((ref, "+", label))
+        issue = self.issues[ref]
+        self.issues[ref] = replace(issue, labels=list(dict.fromkeys([*issue.labels, label])))
+
+    async def remove_label(self, ref: str, label: str) -> None:
+        self.relabeled.append((ref, "-", label))
+        issue = self.issues[ref]
+        self.issues[ref] = replace(issue, labels=[name for name in issue.labels if name != label])
 
     async def set_status(self, ref: str, status: str) -> bool:
         self.reopened.append(ref)
@@ -235,13 +247,16 @@ def test_a_suggested_defect_is_filed_once_drafted_by_the_model_with_redaction_fo
     assert TOKEN not in asked["prompt"] and "[redacted]" in asked["prompt"]
     [(title, body, labels)] = tracker.created
     assert title == "The update cap logs an error on every sweep"
-    # The settings' label, issue type and project, moved to pick-up and assigned.
-    assert labels == ["muxxy-sysadmin-system-health"]
+    # System health's label, the settings' issue type and project, moved to pick-up and assigned.
+    assert labels == [LABEL] and _row(conn)["issue_labeled"] is True
     assert tracker.source.settings == {"project": "VL", "issue_type": "Bug"} and tracker.source.repos == ("o/muxxy",)
     assert tracker.ready == ["jira:VL-100"] and tracker.assigned == [("jira:VL-100", "acct-1")]
     for heading in ("## Problem", "## Fix", "## Tests", "## What the services logged"):
         assert heading in body
     assert "`sig-loud`" in body and "Paths: src/meta_harness/planner" in body
+    # It names Muxxy's own repo, so a goal that watches the label places it there with no model call.
+    assert "\nRepo: o/muxxy\n" in body
+    assert label_watch.named_repo(tracker.issues["jira:VL-100"]) == "o/muxxy"
     assert "`src/meta_harness/planner/updates.py:42`" in body and "g-073fb2a27c1c" in body
     # Redaction forced on, though the task policy has it off; the body went through the writing pass.
     assert TOKEN not in body and "[redacted]" in body
@@ -281,11 +296,13 @@ def test_an_open_issue_that_holds_the_signature_is_linked_and_commented_on_inste
     _seed(conn)
     tracker, events, model = Tracker(), Emitted(), Model()
     tracker.issues["jira:VL-7"] = Issue(
-        "jira:VL-7", "o/muxxy", 7, "Cap", "- Signature: `sig-loud`", ["muxxy-sysadmin-system-health"], "open"
+        "jira:VL-7", "o/muxxy", 7, "Cap", "- Signature: `sig-loud`", [OLD_LABEL], "open"
     )
     filed = _file(tracker, events, model)
     assert (filed["ref"], filed["linked"], filed["usd_cost"]) == ("jira:VL-7", True, "0")
     assert tracker.created == [] and model.asked == []
+    # Filed under the label it carried while the label was a setting, it keeps that one and gains System health's.
+    assert tracker.issues["jira:VL-7"].labels == [OLD_LABEL, LABEL] and _row(conn)["issue_labeled"] is True
     [(ref, said)] = tracker.comments
     assert ref == "jira:VL-7" and "30 in the last day" in said and "linked it to this issue" in said
     assert store.one(conn, "sig-loud", NOW)["state"] == rules.FILED
@@ -293,6 +310,140 @@ def test_an_open_issue_that_holds_the_signature_is_linked_and_commented_on_inste
     conn.execute("UPDATE planner.health_problem SET state = 'suggested', issue_ref = NULL WHERE signature = 'sig-loud'")
     tracker.close("jira:VL-7", CLOSED_WONT_DO)
     assert _file(tracker, events, model)["linked"] is False
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        pytest.param({"logger": "meta_harness.health"}, id="the health code logged it"),
+        pytest.param({"regressed_count": 1}, id="it came back after a deployed fix"),
+        pytest.param(
+            {"state": rules.FILED, "issue_missing_at": NOW, "fix_stale_at": NOW}, id="its merged fix never deployed"
+        ),
+        pytest.param({"first_dismissed_at": NOW}, id="a sysadmin dismissed it before"),
+        pytest.param({"auto_failed_at": NOW}, id="a fix that started on its own ended with no merged change"),
+        pytest.param({"shared_work": True}, id="a pattern across tasks, which a person fixes"),
+    ],
+)
+def test_a_problem_that_waits_for_a_sysadmin_is_filed_without_the_label(conn, held: dict[str, Any]) -> None:
+    """A goal that watches the label fixes each issue that carries it, so a problem Muxxy should not fix by
+    itself is filed without it (store.labeled)."""
+    _seed(conn)
+    for column, value in held.items():
+        conn.execute(f"UPDATE planner.health_problem SET {column} = %s WHERE signature = 'sig-loud'", (value,))
+    tracker = Tracker()
+    _file(tracker, Emitted(), Model())
+    [(_, body, labels)] = tracker.created
+    assert labels == [] and _row(conn)["issue_labeled"] is False
+    assert "\nRepo: o/muxxy\n" in body, "it still names the repo it is for"
+
+
+def test_a_held_problem_that_comes_back_after_a_quiet_week_stays_on_its_open_issue(conn) -> None:
+    """No label finds an issue filed without one. So its row outlives the quiet week while the issue is open, and
+    the problem comes back to the issue it has: nothing files a second one. A row whose issue closed goes, as
+    before."""
+    _seed(conn)
+    # Both wait for a sysadmin: the health code logged one, and a sysadmin dismissed the other before.
+    conn.execute("UPDATE planner.health_problem SET logger = 'meta_harness.health' WHERE signature = 'sig-loud'")
+    conn.execute("UPDATE planner.health_problem SET first_dismissed_at = %s WHERE signature = 'sig-quiet'", (NOW,))
+    tracker, model = Tracker(), Model()
+    _file(tracker, Emitted(), model)
+    _file(tracker, Emitted(), model, signature="sig-quiet")
+    assert [labels for _, _, labels in tracker.created] == [[], []]
+    tracker.close("jira:VL-101", CLOSED_DONE)
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2)))
+    later = NOW + timedelta(days=8)
+    store.refresh(conn, now=later)
+    kept = [row[0] for row in conn.execute("SELECT signature FROM planner.health_problem").fetchall()]
+    assert kept == ["sig-loud"], "the row whose issue closed went"
+    # It comes back: it lands on its own row, still filed on its open issue.
+    back = problem(3, -8 * 24 + 0.5, "sig-loud", level="ERROR", count=30, mark="defect")
+    store.ingest(conn, Events([back]), now=later)
+    store.refresh(conn, now=later)
+    row = _row(conn)
+    assert (row["state"], row["issue_ref"], row["issue_labeled"]) == (rules.FILED, "jira:VL-100", False)
+    assert row["applies"] and row["last_seen"] == later - timedelta(minutes=30)
+    with pytest.raises(store.Refused, match="only a suggested one is filed"):
+        _file(tracker, Emitted(), model)
+    automatic = replace(HEALTH, file_issues="automatic")
+    assert asyncio.run(filing.file_due(tracker, Emitted(), automatic, model.transport(), later)) == []
+    assert len(tracker.created) == 2
+
+
+def test_an_open_issue_filed_under_the_old_label_gains_the_new_one_once_unless_its_problem_waits(conn) -> None:
+    """When the label stopped being a setting, System health's open issues carried the one it had. The follow pass
+    gives each the fixed label once, so a goal that watches it finds them, and gives none to one whose problem
+    waits for a sysadmin. An issue that has the label already is left alone."""
+    _seed(conn)
+    tracker = Tracker()
+    _file(tracker, Emitted(), Model())
+    _file(tracker, Emitted(), Model(), signature="sig-quiet")
+    # As they were filed before: the old label alone, and nothing kept of the new one.
+    for ref in tracker.issues:
+        tracker.issues[ref] = replace(tracker.issues[ref], labels=[OLD_LABEL])
+    conn.execute("UPDATE planner.health_problem SET issue_labeled = NULL")
+    conn.execute("UPDATE planner.health_problem SET first_dismissed_at = %s WHERE signature = 'sig-quiet'", (NOW,))
+    follow = lambda at: asyncio.run(filing.follow(tracker, at))  # noqa: E731
+    follow(NOW + timedelta(hours=2))
+    assert tracker.issues["jira:VL-100"].labels == [OLD_LABEL, LABEL]
+    assert tracker.issues["jira:VL-101"].labels == [OLD_LABEL]
+    assert (_row(conn)["issue_labeled"], _row(conn, "sig-quiet")["issue_labeled"]) == (True, False)
+    # Once: the next read changes nothing, and an issue that has the label is left alone.
+    follow(NOW + timedelta(hours=4))
+    conn.execute("UPDATE planner.health_problem SET issue_labeled = NULL WHERE signature = 'sig-loud'")
+    follow(NOW + timedelta(hours=6))
+    assert tracker.relabeled == [("jira:VL-100", "+", LABEL)] and _row(conn)["issue_labeled"] is True
+
+
+def test_a_problem_that_comes_to_wait_for_a_sysadmin_loses_the_label_once_and_a_persons_label_stays(conn) -> None:
+    _seed(conn)
+    tracker = Tracker()
+    _file(tracker, Emitted(), Model())
+    # A sysadmin dismissed it, then undid that: a sysadmin decides on its fix now.
+    conn.execute("UPDATE planner.health_problem SET first_dismissed_at = %s WHERE signature = 'sig-loud'", (NOW,))
+    follow = lambda at: asyncio.run(filing.follow(tracker, at))  # noqa: E731
+    follow(NOW + timedelta(hours=2))
+    assert tracker.issues["jira:VL-100"].labels == [] and _row(conn)["issue_labeled"] is False
+    # A person gives it the label in the tracker, to have it fixed: it stays.
+    tracker.issues["jira:VL-100"] = replace(tracker.issues["jira:VL-100"], labels=[LABEL])
+    follow(NOW + timedelta(hours=4))
+    assert tracker.issues["jira:VL-100"].labels == [LABEL] and tracker.relabeled == [("jira:VL-100", "-", LABEL)]
+
+
+def test_a_closed_issue_whose_held_problem_came_back_loses_the_label_before_it_opens(conn) -> None:
+    _seed(conn)
+    tracker = Tracker()
+    _file(tracker, Emitted(), Model())
+    tracker.close("jira:VL-100", CLOSED_DONE)
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2)))
+    conn.execute("UPDATE planner.health_problem SET first_dismissed_at = %s WHERE signature = 'sig-loud'", (NOW,))
+    later = NOW + timedelta(hours=4)
+    store.ingest(conn, Events([problem(3, -3, "sig-loud", level="ERROR", count=2, mark="defect")]), now=later)
+    store.refresh(conn, now=later)
+    asyncio.run(filing.follow(tracker, later))
+    assert tracker.reopened == ["jira:VL-100"] and tracker.issues["jira:VL-100"].labels == []
+    assert _row(conn)["issue_labeled"] is False
+
+
+def test_a_label_the_tracker_refuses_is_said_and_tried_again_at_the_next_read(conn, caplog) -> None:
+    _seed(conn)
+    tracker = Tracker()
+    _file(tracker, Emitted(), Model())
+    tracker.issues["jira:VL-100"] = replace(tracker.issues["jira:VL-100"], labels=[OLD_LABEL])
+    conn.execute("UPDATE planner.health_problem SET issue_labeled = NULL")
+
+    async def refused(ref: str, label: str) -> None:
+        raise TrackerError("Jira refused the request (400): labels are locked", retryable=False, status=400)
+
+    tracker.add_label = refused  # type: ignore[method-assign]
+    with caplog.at_level("WARNING"):
+        asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2)))
+    assert _row(conn)["issue_labeled"] is None
+    [record] = [r for r in caplog.records if "could not change the label" in r.getMessage()]
+    assert "jira:VL-100" in record.getMessage() and problems.mark(record) == "outside"
+    del tracker.add_label
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4)))
+    assert _row(conn)["issue_labeled"] is True and LABEL in tracker.issues["jira:VL-100"].labels
 
 
 def test_nothing_is_filed_while_suggestions_or_system_health_are_off(conn) -> None:
@@ -316,7 +467,7 @@ def test_an_open_issue_filed_before_signatures_held_the_file_is_found_by_its_tem
     tracker.issues["jira:VL-8"] = Issue(
         "jira:VL-8", "o/muxxy", 8, "Cap",
         "- Signature: `template-sig-loud`\n- Where: `src/meta_harness/planner/updates.py:42`",
-        ["muxxy-sysadmin-system-health"], "open",
+        [OLD_LABEL], "open",
     )  # fmt: skip
     filed = _file(tracker, events, model)
     assert (filed["ref"], filed["linked"]) == ("jira:VL-8", True)
@@ -335,7 +486,7 @@ def test_another_files_problem_from_the_same_template_files_its_own_issue(conn) 
     tracker.issues["jira:VL-8"] = Issue(
         "jira:VL-8", "o/muxxy", 8, "Cap",
         "- Signature: `template-sig-loud`\n- Where: `src/meta_harness/planner/updates.py:42`",
-        ["muxxy-sysadmin-system-health"], "open",
+        [OLD_LABEL], "open",
     )  # fmt: skip
     assert _file(tracker, events, model, signature="sig-quiet")["linked"] is False
     [(_, body, _)] = tracker.created

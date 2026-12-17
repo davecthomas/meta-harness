@@ -589,6 +589,17 @@ class JiraTracker:
         await self._call("PUT", f"/issue/{parse_ref(ref)}", json={"update": {"labels": [{"add": label}]}})
         self.marked.refs.add((ref, label))
 
+    async def add_label(self, ref: str, label: str) -> None:
+        """Adds the label to the issue. Jira makes a label when an issue first carries it, and adding one the issue
+        has changes nothing."""
+        await self.mark(ref)
+        await self._call("PUT", f"/issue/{parse_ref(ref)}", json={"update": {"labels": [{"add": label}]}})
+
+    async def remove_label(self, ref: str, label: str) -> None:
+        """Takes the label off the issue. Taking off one the issue lacks changes nothing."""
+        await self.mark(ref)
+        await self._call("PUT", f"/issue/{parse_ref(ref)}", json={"update": {"labels": [{"remove": label}]}})
+
     @property
     def connected(self) -> bool:
         """Whether the Jira account's sign-in is set."""

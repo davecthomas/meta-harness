@@ -22,6 +22,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
 
 const LIST: HealthList = {
   repo: "o/muxxy",
+  label: "health-label",
   quiet: [],
   suggestions: true,
   kinds: ["outage", "setup", "work", "defect"],

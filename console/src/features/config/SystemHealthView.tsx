@@ -1,6 +1,6 @@
 import { type ReactNode } from "react";
 import { Said } from "../../components/Said";
-import { Anchor, Badge, Group, Stack, Text } from "@mantine/core";
+import { Anchor, Badge, Code, Group, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
@@ -13,12 +13,9 @@ import { setIn } from "./staging";
 import { useData } from "../../data";
 import { usd } from "../../money";
 
-// The label each System health issue gets unless the sysadmin picks another (config/system_health.json).
-export const SHIPPED_LABEL = "muxxy-sysadmin-system-health";
-
 // Settings the kind no longer has (health/settings.py's REMOVED). The planner ignores them in a stored document;
-// the next save here drops them.
-export const REMOVED = ["repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "schedule"];
+// the next save here drops them. The label is fixed now: the Muxxy Health page's read names it.
+export const REMOVED = ["repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "starts_per_day", "schedule", "label"];
 
 // The staging with every change also dropping the removed settings, so the next save leaves them out.
 function droppingRemoved(s: Staging): Staging {
@@ -149,9 +146,11 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
   // A saved level the scale lacks shows as Standard, with the refusal that names it beside the picker.
   const level: Autonomy = doc.level in AUTONOMY ? doc.level : "standard";
 
-  // The repo Muxxy runs from, as the planner reads it; empty while the registry lacks it.
-  const ownRepo = useData(adminApi.health());
-  const repo = ownRepo.data?.repo ?? "";
+  // What the Muxxy Health page reads: the repo Muxxy runs from, empty while the registry lacks it, and the label
+  // of each issue System health files, which no setting holds.
+  const health = useData(adminApi.health());
+  const repo = health.data?.repo ?? "";
+  const unread = health.error ? "Not known: the Muxxy Health page could not be read" : "Loading…";
 
   // The trackers set up, each with whether a goal on it names a project (Jira does).
   const trackerRead = useData(api.trackers());
@@ -167,8 +166,6 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
   const scope: Record<string, string> = project ? { project } : repo ? { repo } : {};
   const peopleRead = useData(Object.keys(scope).length ? api.trackerChoiceList(tracker, "assignee", scope) : null);
   const people: List = { choices: peopleRead.data?.choices ?? null, error: peopleRead.error, none: !Object.keys(scope).length };
-  const labelsRead = useData(api.labels(undefined, { tracker, settings: project ? { project } : undefined }));
-  const labels: List = { choices: labelsRead.data ? [...new Set([SHIPPED_LABEL, ...labelsRead.data.labels.map((l) => l.label)])].map((label) => ({ value: label, label })) : null, error: labelsRead.error };
   const where = project || tracker;
   // While no one is picked: the sysadmin's own account, which the planner matches by email.
   const matched = useData(adminApi.healthAssignee()).data;
@@ -262,8 +259,12 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
           : []),
         [
           "Label",
-          <ListField label="Label" what="label" where={where} path={["label"]} staging={s} list={labels} empty="Not set" />,
-          `Each System health issue gets this one label. Muxxy creates ${SHIPPED_LABEL} when the tracker lacks it.`,
+          // Shown, never set: a goal that watches the label finds System health's issues by it.
+          <Group gap="xs" data-testid="health-label">
+            {health.data ? <Code>{health.data.label}</Code> : <Text size="sm" c="dimmed">{unread}</Text>}
+            <Text size="sm" c="dimmed">Every issue System health files has this label.</Text>
+          </Group>,
+          "Muxxy leaves it off the issue of a problem a sysadmin should decide on, such as one that came back after its fix.",
         ],
         [
           "Assignee",
@@ -285,7 +286,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
         [
           "Repo",
           <Text size="sm" c={repo ? undefined : "dimmed"} data-testid="own-repo">
-            {repo || (ownRepo.error ? "Not known: the Muxxy Health page could not be read" : ownRepo.data === null ? "Loading…" : "Not registered yet")}
+            {repo || (health.error || !health.data ? unread : "Not registered yet")}
           </Text>,
           "A System health goal changes the repo Muxxy runs from. Until you register it under Repos, System health is off.",
         ],

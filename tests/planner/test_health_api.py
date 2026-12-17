@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db, kept
 from meta_harness.health import rules, store
+from meta_harness.health import settings as health_settings
 from meta_harness.health.settings import Settings
 from meta_harness.planner.service import create_app
 import goal_rows
@@ -27,7 +28,7 @@ ROOT = _as("root@example.com", "admin")
 # System health set up to file: a tracker, a project, an issue type, an assignee and a repo.
 HEALTH = Settings(
     suggestions=True, file_issues="ask", auto_start="off", tracker="jira", project="VL", issue_type="Bug",
-    label="muxxy-sysadmin-system-health", assignee="acct-1", repo="o/muxxy", lines=rules.Lines(),
+    assignee="acct-1", repo="o/muxxy", lines=rules.Lines(),
     monthly_budget=Decimal("200"), level="standard",
 )  # fmt: skip
 
@@ -109,6 +110,8 @@ def test_the_sysadmin_reads_each_problem_with_its_buttons_and_what_its_choices_a
     assert (err["kind"], err["state"], err["buttons"]) == (rules.DEFECT, rules.SUGGESTED, ["dismiss", "open_logs"])
     assert err["counts"] == {"hour": 0, "day": 2, "week": 2} and err["search"] == "could not write the update"
     assert found["kinds"] == list(rules.KINDS) and found["dismiss_for"] == ["day", "week", "good"]
+    # The label of each issue System health files, which the settings page shows: no setting holds it.
+    assert found["label"] == health_settings.LABEL
     # The message is served as it was logged, ids and all: the sysadmin reads it on the card.
     assert err["message"] == "could not write the update" and found["titles"] == {}
     # Why summaries wait, as the last sweep recorded it: nothing here.

@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import { REMOVED, SHIPPED_LABEL, SystemHealthView } from "./SystemHealthView";
+import { REMOVED, SystemHealthView } from "./SystemHealthView";
 import { reasonTarget } from "./staging";
 
 // The System health settings on the Configuration page: each value that must match a list is picked from it.
@@ -19,7 +19,6 @@ const DOC = {
   tracker: "jira",
   project: "VL",
   issue_type: "Bug",
-  label: SHIPPED_LABEL,
   assignee: "",
   high: { per_day: 20, spread: 3, hours: 6 },
   monthly_budget: "200.00",
@@ -39,22 +38,24 @@ function respond(body: unknown, status = 200) {
 
 const GITHUB = { scheme: "github", title: "GitHub Issues", configured: true, goal_settings: [] };
 
-function show(document: Record<string, any> = DOC, reasons: string[] = [], labels: "ok" | "down" = "ok", staged: [unknown[], unknown][] = [], ownRepo = "o/r", matched = "") {
+// The label the Muxxy Health page's read names: the planner's, which no setting holds.
+const LABEL = "health-label";
+
+function show(document: Record<string, any> = DOC, reasons: string[] = [], lists: "ok" | "down" = "ok", staged: [unknown[], unknown][] = [], ownRepo = "o/r", matched = "") {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     if (url === "/v1/sysadmin/health-assignee") return respond({ account: document.assignee || matched, matched: !document.assignee && !!matched });
-    if (url === "/v1/sysadmin/health") return respond({ repo: ownRepo, problems: [], quiet: [] });
+    if (url === "/v1/sysadmin/health") return respond({ repo: ownRepo, label: LABEL, problems: [], quiet: [] });
     if (url === "/v1/me/defaults") return respond({ autonomy_modes: ["ask", "standard", "full", "yolo"] });
     if (url === "/v1/trackers") return respond({ default: "jira", trackers: [JIRA, GITHUB] });
     if (url.startsWith("/v1/trackers/github/choices/assignee")) return respond({ choices: [] });
     if (url === "/v1/trackers/jira/choices/project") return respond({ choices: [{ value: "VL", label: "Voltron (VL)" }, { value: "OPS", label: "Operations (OPS)" }] });
-    if (url === "/v1/trackers/jira/choices/issue_type?project=VL") return respond({ choices: ["Bug", "Task"].map((name) => ({ value: name, label: name })) });
-    if (url === "/v1/trackers/jira/choices/assignee?project=VL") return respond({ choices: [{ value: "acc-ana", label: "Ana" }] });
-    if (url.startsWith("/v1/labels")) {
-      if (labels === "down") return respond({ detail: "Jira did not answer" }, 422);
-      return respond({ repos: [], labels: [{ label: "ops", total: 1, repos: {}, held: 0, held_by: [] }] });
+    if (url === "/v1/trackers/jira/choices/issue_type?project=VL") {
+      if (lists === "down") return respond({ detail: "Jira did not answer" }, 422);
+      return respond({ choices: ["Bug", "Task"].map((name) => ({ value: name, label: name })) });
     }
+    if (url === "/v1/trackers/jira/choices/assignee?project=VL") return respond({ choices: [{ value: "acc-ana", label: "Ana" }] });
     if (url === "/v1/repos") return respond({ repos: [{ name: "o/r" }] });
     if (url.startsWith("/v1/sysadmin/health-preview")) {
       const high = url.includes("per_day=20") ? [] : [{ signature: "s-1", service: "planner", says: "could not write its update", high_now: false }];
@@ -84,12 +85,20 @@ test("the settings show the tracker, project and person by name, and say filing 
   expect(await screen.findByText("Jira")).toBeTruthy();
   expect(await screen.findByText("Voltron (VL)")).toBeTruthy();
   expect(screen.getByText("Bug")).toBeTruthy();
-  expect(screen.getByText(SHIPPED_LABEL)).toBeTruthy();
   expect((await screen.findByTestId("assignee-unmatched")).textContent).toBe("No account on VL matches your email. Filing and starting fixes wait until you pick someone.");
   // The lists are asked of the tracker for the project picked.
   await waitFor(() => expect(asked).toContain("/v1/trackers/jira/choices/issue_type?project=VL"));
   expect(asked).toContain("/v1/trackers/jira/choices/assignee?project=VL");
-  expect(asked.some((url) => url.startsWith("/v1/labels") && url.includes("tracker=jira"))).toBe(true);
+});
+
+test("the label is shown, never set: the planner names it, and no tracker's labels are asked for", async () => {
+  const asked = show();
+  const shown = await screen.findByTestId("health-label");
+  await waitFor(() => expect(shown.textContent).toBe(`${LABEL}Every issue System health files has this label.`));
+  expect(screen.queryByRole("button", { name: "Edit Label" })).toBeNull();
+  expect(asked.some((url) => url.startsWith("/v1/labels"))).toBe(false);
+  // A saved label is a removed setting: a refused save never names it.
+  expect(reasonTarget("system_health", DOC, "label is the one label each System health issue gets")).toBeNull();
 });
 
 test("with no one picked, the settings say the issues go to the sysadmin's own account", async () => {
@@ -107,7 +116,7 @@ test("a saved person or issue type the tracker no longer lists is marked", async
 
 test("a list that cannot be read says why, and the value can still be typed", async () => {
   show(DOC, [], "down");
-  expect(await screen.findByText(/The labels could not be listed, so type each exactly/)).toBeTruthy();
+  expect(await screen.findByText(/The issue types could not be listed, so type each exactly/)).toBeTruthy();
 });
 
 test("a refused save's reasons show beside the setting each names", async () => {
@@ -192,7 +201,7 @@ test("a GitHub assignee is picked from Muxxy's own repo's people", async () => {
 test("a stored document's removed settings are dropped by the next change", async () => {
   const staged: [unknown[], unknown][] = [];
   const schedule = { timezone: "America/Chicago", off_hours: { from: 19, to: 5 }, quiet: { from: 0, to: 4 } };
-  const old = { ...DOC, repo: "o/gone", goal_budget: "25.00", goal_budget_mode: "block", autonomy: "standard", auto_merge: false, schedule };
+  const old = { ...DOC, repo: "o/gone", goal_budget: "25.00", goal_budget_mode: "block", autonomy: "standard", auto_merge: false, starts_per_day: 3, schedule, label: "fix-me" };
   show(old, [], "ok", staged);
   fireEvent.click(await screen.findByTestId("autonomy-ask"));
   const [path, value] = staged[staged.length - 1] as [unknown[], Record<string, unknown>];

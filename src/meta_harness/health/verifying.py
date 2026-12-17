@@ -19,8 +19,9 @@ problem is verified: its issue moves to done, then hears why, once (`verified_co
 won't do is left as it is. A sighting after the deploy, verified or not, is a regression: the sighting's own time
 counts, so records a reporter held from before the deploy never regress. The issue opens again with a comment saying
 when and how often, unless a person closed it as won't do (the problem is then dismissed for good, as filing does
-for such a close) or another goal holds it (it is left alone and the row says so). The problem is filed again on it,
-with its count of regressions, which keeps it from ever starting a goal on its own; a return after an assumed
+for such a close) or another goal holds it (it is left alone and the row says so). It loses System health's label
+before it opens, so a goal that watches the label leaves it to a sysadmin. The problem is filed again on it, with
+its count of regressions, which keeps it from ever starting a goal on its own; a return after an assumed
 deploy is reported the same way but not counted, since the fix may not have been live. Needs you then asks the
 sysadmin to fix it (actions.for_health).
 
@@ -413,7 +414,8 @@ class Refiled:
 
 async def _reopen(writer: Any, problem: dict[str, Any], text: str) -> Refiled:
     """Opens the issue again with the comment, unless a person closed it as won't do, another goal holds it, or the
-    tracker refused it MAX_TRIES passes in a row.
+    tracker refused it MAX_TRIES passes in a row. The issue loses System health's label first: filed again after a
+    merged fix, the problem is one store.auto_hold holds, so a goal that watches the label leaves it to a sysadmin.
 
     Raises:
         TrackerError, ValueError, outbound.Blocked: The tracker refused, or the text could not be checked.
@@ -428,6 +430,8 @@ async def _reopen(writer: Any, problem: dict[str, Any], text: str) -> Refiled:
         return Refiled(missing=True)
     if issue.state != "open" and issue.closed_as == CLOSED_WONT_DO:
         return Refiled(dismissed=True)
+    await filing._label(writer, ref, False, issue)
+    await asyncio.to_thread(filing._set, signature, issue_labeled=False)
     if issue.state != "open":
         await writer.set_status(ref, TODO)
     await filing._comment(writer, ref, text)
