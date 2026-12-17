@@ -242,6 +242,9 @@ const HEALTH = {
     }),
   ],
 };
+// The Self-healing system (planner/self_healing.py): what New goal's card sets, with no open goal watching the label, so
+// the card draws as a choice a sysadmin can pick.
+const SELF_HEALING = { label: "mh:health", title: "Self-healing system", tracker: "github", project: "", repo: "o/r", goal: null };
 const LOG_START = "2026-12-02T09:00:00Z";
 const LOGS = {
   units: ["mh-planner", "mh-worker", "mh-edge"], next: null, start: LOG_START, end: null,
@@ -414,6 +417,7 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/admin/deploys") return DEPLOYED;
   if (path === "/v1/admin/logs") return LOGS;
   if (path === "/v1/sysadmin/health") return HEALTH;
+  if (path === "/v1/sysadmin/self-healing") return SELF_HEALING;
   if (path === "/v1/trackers/stuck-follow-ups") return { issues: [], unread: 0 };
   if (path === "/v1/reviewers") return { since: "2026-11-02", until: NOW.slice(0, 10), reviewers: REVIEWERS };
   if (path === "/v1/goals/g-1/left-out") return { issues: [] };

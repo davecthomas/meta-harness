@@ -1188,8 +1188,8 @@ const HEALING = { label: HEALING_LABEL, title: "Self-healing system", tracker: "
 const SYSADMIN = { identity: "root@example.com", roles: ["operator", "admin", "sysadmin"] };
 
 // The fake API for a person, a sysadmin when me says so, and the read the card and the Fixing row share.
-function healingStub(created: Record<string, unknown>[], me: unknown, healing: unknown = HEALING) {
-  stub(created, [], (url) => {
+function healingStub(created: Record<string, unknown>[], me: unknown, healing: unknown = HEALING, asked: string[] = []) {
+  stub(created, asked, (url) => {
     if (url === "/v1/me") return respond(me);
     if (url === "/v1/sysadmin/self-healing") return respond(healing);
     return null;
@@ -1210,13 +1210,17 @@ function showAt(entry: string) {
 }
 
 test("only a sysadmin sees the Self-healing system card, and only the sysadmin's address picks it", async () => {
-  healingStub([], { identity: "ana@example.com", roles: ["operator"] });
+  const asked: string[] = [];
+  healingStub([], { identity: "ana@example.com", roles: ["operator"] }, HEALING, asked);
   showAt("/goals/new?from=self_healing&step=4");
   expect(await screen.findByTestId("source-watch")).toBeTruthy();
   expect(screen.queryByTestId("source-self_healing")).toBeNull();
   // The address names a start this person does not have: the page asks the first question.
   expect(screen.getByTestId("step-1").getAttribute("data-open")).toBe("true");
   expect(screen.queryByText("How should it run?")).toBeNull();
+  // The card's read is a sysadmin's: anyone else's New goal never asks for it.
+  await waitFor(() => expect(asked).toContain("GET /v1/me"));
+  expect(asked.filter((call) => call.includes("/v1/sysadmin/"))).toEqual([]);
   cleanup();
 
   healingStub([], SYSADMIN);
