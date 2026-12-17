@@ -39,7 +39,7 @@ from meta_harness import fallback
 from meta_harness.health import rules
 from meta_harness.planner.store import AUTONOMY
 from meta_harness.run_service.paths import REPO_ROOT
-from meta_harness.trackers.base import TrackerError
+from meta_harness.trackers.base import ASSIGNEE, TrackerError
 
 log = logging.getLogger("meta_harness.health")
 
@@ -159,6 +159,12 @@ class Settings:
     repo_missing: str = ""
     # Whether the assignee is the sysadmin's matched account, with none picked.
     assignee_matched: bool = False
+
+
+def told(health: Settings) -> dict[str, str]:
+    """What a goal that fixes System health's issues tells its tracker: the project they are in, and who they are
+    assigned to, since its owner, system, has no tracker account."""
+    return {key: value for key, value in (("project", health.project), (ASSIGNEE, health.assignee)) if value}
 
 
 def shipped() -> dict[str, Any]:

@@ -67,9 +67,10 @@ const EMPTY: Values = {
 };
 
 // What a goal was created from, as the form's source. The goal row does not say outright: a watch, a spec and a
-// prompt each leave their mark, and anything else was made of issues.
+// prompt each leave their mark, and anything else was made of issues. A watch only a sysadmin sees is the
+// Self-healing system: only its card makes a sysadmin goal that watches (planner/self_healing.py).
 function sourceOf(goal: Goal): Source {
-  if (goal.watch) return "watch";
+  if (goal.watch) return goal.audience === "sysadmin" ? "self_healing" : "watch";
   if (goal.spec) return "spec";
   if (goal.source?.includes("prompt") || (!goal.source?.length && !goal.label)) return "describe";
   return "issues";
@@ -140,7 +141,8 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const [labeled, setLabeled] = useState<LabeledIssue[] | null>(null);
 
   const trackers = options.trackers ?? [];
-  const watching = source === "watch";
+  // The Self-healing system is a watch whose card set the label, the place and the title.
+  const watching = source === "watch" || source === "self_healing";
   const current = trackers.find((t) => t.scheme === tracker);
   // What the tracker asks of a goal besides its repos, such as the Jira project its issues are in.
   const asked = current?.goal_settings ?? [];

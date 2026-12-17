@@ -442,3 +442,44 @@ test("a new description saved from Improve with AI plans the goal again", async 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(saved.bodies[0].fields).toEqual({ statement: "Make the export faster, and say why." });
 });
+
+// The Self-healing system goal (planner/self_healing.py): a watch only a sysadmin sees, whose card set everything
+// but its budget per month and its level. The label is the planner's to name: no file here spells System health's.
+const HEALING = {
+  ...GOAL,
+  title: "Self-healing system",
+  statement: "Fix each open issue as it appears.",
+  label: "mh:health-label",
+  audience: "sysadmin",
+  max_usd: "50.00",
+  watch: { repos: ["o/a"], since: "2026-12-16T00:00:00Z", stopped_at: null, last: null },
+};
+
+test("Change goal on the Self-healing system goal offers only its budget per month and its level", async () => {
+  stub(HEALING);
+  show();
+
+  expect(await screen.findByRole("heading", { name: "Self-healing system" })).toBeTruthy();
+  expect(screen.getByTestId("answer-1").textContent).toBe("Self-healing system");
+  expect(screen.getByTestId("lock-1")).toBeTruthy();
+  // The card set the rest: no step asks for the repos, the tracker or the label, and the title has no pencil.
+  expect(screen.queryByText("Which repositories and issue tracker?")).toBeNull();
+  expect(screen.queryByText("Which label?")).toBeNull();
+  expect(screen.queryByTestId("step-3")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Change the goal's title" })).toBeNull();
+
+  fireEvent.click(within(screen.getByTestId("step-2")).getByRole("button", { name: "Change: How should it run?" }));
+  const runs = screen.getByTestId("step-2");
+  expect(within(runs).getByTestId("self-healing-sets").textContent).toContain("mh:health-label");
+  expect(within(runs).getByText("How much Muxxy does without asking")).toBeTruthy();
+  expect(screen.queryByTestId("more-settings")).toBeNull();
+  expect(screen.queryByLabelText("What should change")).toBeNull();
+
+  fireEvent.change(within(runs).getByLabelText(/Budget per month/), { target: { value: "30" } });
+  const save = await screen.findByRole("button", { name: "Save" });
+  await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(save);
+  await waitFor(() => expect(saved.bodies).toHaveLength(1));
+  expect(saved.bodies[0]).toMatchObject({ refs: [], drop: [], text: "" });
+  expect(saved.bodies[0].fields).toEqual({ max_usd: "30" });
+});

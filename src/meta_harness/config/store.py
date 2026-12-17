@@ -8,6 +8,7 @@ import json
 import logging
 import time
 from decimal import Decimal
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
@@ -100,8 +101,16 @@ def save(conn: psycopg.Connection, kind: str, document: dict[str, Any], who: str
         return _insert(conn, kind, document, who, note, "edit", None)
 
 
-def rollback(conn: psycopg.Connection, kind: str, version: int, who: str, note: str | None) -> dict[str, Any]:
-    """Makes an earlier version's document active again, as a new version, after checking it still fits."""
+def rollback(
+    conn: psycopg.Connection,
+    kind: str,
+    version: int,
+    who: str,
+    note: str | None,
+    extra: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Makes an earlier version's document active again, as a new version, after checking it still fits. extra: the
+    owning service's own check, which a save runs too (api.router's extra_check)."""
     _known(kind)
     with conn.transaction():
         row = conn.execute(
@@ -110,6 +119,8 @@ def rollback(conn: psycopg.Connection, kind: str, version: int, who: str, note: 
         if row is None:
             raise LookupError(f"{kind} has no version {version}")
         check(conn, kind, row[0])
+        if extra is not None:
+            extra(row[0])
         _read_by_services(conn, kind)
         return _insert(conn, kind, row[0], who, note or f"rolled back to version {version}", "rollback", version)
 

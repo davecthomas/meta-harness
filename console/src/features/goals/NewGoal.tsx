@@ -4,7 +4,9 @@ import { MadeOfStep } from "./steps/MadeOfStep";
 import { RunsStep } from "./steps/RunsStep";
 import { LabelIssues } from "./steps/LabelIssues";
 import { useGoalForm } from "./steps/useGoalForm";
-import { offers, type Source } from "./steps/sources";
+import { SelfHealingSet } from "./steps/SelfHealingSet";
+import { isSource, offers, type Source } from "./steps/sources";
+import { adminApi } from "../admin/api";
 import { speaking } from "../speech/SpeakButton";
 import { usePageTitle } from "../../components/ui";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -70,7 +72,10 @@ export function NewGoal() {
   // Which panel is open, and the source chosen, live in the address: Back steps back one panel.
   const [params, setParams] = useSearchParams();
   const step = Math.min(4, Math.max(1, Number(params.get("step")) || 1));
-  const source = (["issues", "spec", "describe", "watch"].includes(params.get("from") ?? "") ? params.get("from") : null) as Source | null;
+  // Only a sysadmin sees the Self-healing system card, so for anyone else an address that names it names no start.
+  const sysadmin = (useData(api.me()).data?.roles ?? []).includes("admin");
+  const from = params.get("from");
+  const source = isSource(from) && (from !== "self_healing" || sysadmin) ? from : null;
   function go(next: number, from: Source | null = source) {
     const kept = new URLSearchParams(params);
     kept.set("step", String(next));
@@ -82,9 +87,7 @@ export function NewGoal() {
   const [reached, setReached] = useState(source && params.get("follow") ? 3 : source && step === 2 ? 2 : 1);
 
   // A watching goal leaves Repositories empty unless the person limits it, so no saved choice fills it.
-  const watching = source === "watch";
   const watchingNow = useRef(false);
-  watchingNow.current = watching;
   // The registered repos, read through the store. Whether they have been read: only then does "none" mean there
   // are none.
   const registered = useData(api.goalRepos());
@@ -94,6 +97,19 @@ export function NewGoal() {
   const trackers = useMemo<Tracker[]>(() => (listed.data?.trackers ?? []).filter((t) => t.configured), [listed.data]);
   // Every value the form holds, and each step's answer line.
   const form = useGoalForm(undefined, { source, trackers });
+  // A watch, the Self-healing system's included.
+  const { watching } = form;
+  watchingNow.current = watching;
+  // The Self-healing system card sets what steps 2 and 3 ask, so its page asks only how the goal runs, as step 2.
+  // Its goal starts only while no open goal watches System health's label: the card links to that one instead.
+  const selfHealing = source === "self_healing";
+  const healing = useData(sysadmin ? adminApi.selfHealing() : null);
+  const running = healing.data?.goal ?? null;
+  const canHeal = selfHealing && healing.data !== null && !running;
+  const runsAt = selfHealing ? 2 : 4;
+  useEffect(() => {
+    if (selfHealing) setReached((now) => Math.max(now, 4));
+  }, [selfHealing]);
   const { chosen, setChosen, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn, refs, setRefs, label, setLabel, tracker, setTracker, trackerSettings, setTrackerSettings, spec, setSpec, createEpic, planOnly, autonomy, setAutonomy, budget, setBudget, overage, priority, parallel, reviews, setReviews, startAfter, startNames, labeled, setLabeled } = form;
   const { asked, untracked, trackerTitle, plansOnly, viaLabel, takesAssigned, madeAnswer } = form;
   const [editingTitle, setEditingTitle] = useState(false);
@@ -414,20 +430,28 @@ export function NewGoal() {
     }
     // The repos a watch names are a limit, so a choice made for another start does not carry over.
     if (next === "watch" && source !== "watch") setChosen([]);
-    setReached((now) => Math.max(now, 2));
+    if (next === "self_healing") {
+      setReached(4);
+      go(4, next);
+      return;
+    }
+    // Leaving the Self-healing system, steps 2 and 3 are not answered yet.
+    setReached((now) => (source === "self_healing" ? 2 : Math.max(now, 2)));
     go(2, next);
   }
 
   // What the goal still needs before it can be saved; null once it has what it needs.
   const lacking: string | null = !source
     ? "Choose what the goal starts from, in step 1."
-    : !whereReady
+    : selfHealing && !canHeal
+      ? "Open the goal that step 1 links to."
+    : !selfHealing && !whereReady
       ? "Choose the goal's repositories and tracker in step 2."
-      : !madeReady
+      : !selfHealing && !madeReady
         ? source === "issues" ? "Choose the goal's issues in step 3." : source === "spec" ? "Choose the spec in step 3." : "Describe the goal in step 3."
         : watching
           ? budget === "" || !(Number(budget) > 0)
-            ? "Set a budget per month in step 4."
+            ? `Set a budget per month in step ${runsAt}.`
             : null
         : writing || specDraft.writing
           ? "Writing the description…"
@@ -481,7 +505,9 @@ export function NewGoal() {
       setFailedFor(sent);
       return null;
     }
-    const goal = await run(api.createGoal({
+    // The Self-healing system card sends its preset, the budget per month and the level: the server sets the rest
+    // (planner/self_healing.py). Its source is the preset's name.
+    const goal = await run(api.createGoal(selfHealing ? { watch: { preset: source }, max_usd: String(budget), autonomy } : {
       // A watching goal takes its title and words from its label: the server refuses any other.
       ...(title.trim() && !watching ? { title: title.trim() } : {}),
       statement: watching ? `Fix each open issue labeled ${label.trim()} as it appears.` : statement,
@@ -514,6 +540,8 @@ export function NewGoal() {
     // What happened to an issue another goal had, said once the goal page opens.
     sayEach(goal.said);
     if (started && waits) sayEach([startsWhen(startAfter.map((id) => startNames[id] ?? id))]);
+    // The Self-healing system is the system's goal, so the sysadmin's choices for their own next goal stay as they are.
+    if (selfHealing) return goal.id;
     // The choice made here is the next goal's default. Not saving it is no reason to fail the goal.
     // So are the repos it names: the next New goal starts with them chosen.
     const mine = saved.current;
@@ -580,6 +608,9 @@ export function NewGoal() {
 
   const open = (n: number) => step === n;
   const done = (n: number) => reached > n;
+  // How the goal runs, and its Save buttons, once the earlier steps are answered: for the Self-healing system, once
+  // its read says no open goal watches the label.
+  const lastStep = reached >= 4 && !!source && (!selfHealing || canHeal);
 
   // The description with what belongs to it. A described goal asks for it in step 3, as its answer. For issues
   // or a spec Muxxy writes it, so it shows in step 4.
@@ -676,7 +707,8 @@ export function NewGoal() {
           <Title order={1} size="h2">{title.trim() || "New goal"}</Title>
         )}
         {titler.busy && <Loader size="xs" aria-label="Writing a title" />}
-        {!editingTitle && (title.trim() || reached > 3) && (
+        {/* A watching goal's title is its label's, and the Self-healing system's is the card's: neither is typed. */}
+        {!editingTitle && !watching && (title.trim() || reached > 3) && (
           <ActionIcon variant="subtle" aria-label="Change the goal's title" onClick={() => setEditingTitle(true)}>
             <IconPencil size={18} />
           </ActionIcon>
@@ -685,9 +717,9 @@ export function NewGoal() {
       {unsaved.element}
       <form onSubmit={submit}>
         <Stack gap="sm">
-          <SourceStep form={form} locked={NONE_LOCKED} open={open(1)} onEdit={() => go(1)} onChoose={chooseSource} trackersRead={trackersRead} hasTracker={realTrackers.length > 0} />
+          <SourceStep form={form} locked={NONE_LOCKED} open={open(1) || !source || (selfHealing && !canHeal)} onEdit={() => go(1)} onChoose={chooseSource} trackersRead={trackersRead} hasTracker={realTrackers.length > 0} sysadmin={sysadmin} running={running} />
 
-          {reached >= 2 && source && (
+          {reached >= 2 && source && !selfHealing && (
             <WhereStep
               form={form}
               locked={NONE_LOCKED}
@@ -704,7 +736,7 @@ export function NewGoal() {
             />
           )}
 
-          {reached >= 3 && source && (
+          {reached >= 3 && source && !selfHealing && (
             <MadeOfStep
               form={form}
               locked={NONE_LOCKED}
@@ -727,10 +759,12 @@ export function NewGoal() {
             />
           )}
 
-          {reached >= 4 && source && (
+          {lastStep && (
             <RunsStep
               form={form}
               locked={NONE_LOCKED}
+              n={runsAt}
+              sets={selfHealing && healing.data ? <SelfHealingSet title={healing.data.title} label={healing.data.label} tracker={healing.data.tracker} project={healing.data.project} repo={healing.data.repo} /> : undefined}
               open={open(4)}
               done={done(4) || reached >= 4}
               onEdit={() => go(4)}
@@ -748,7 +782,7 @@ export function NewGoal() {
 
           <IssuesPicker opened={picking} onClose={() => setPicking(false)} repos={chosen} chosen={refs} viaLabel={viaLabel} action="Use these issues" onPick={setRefs} source={issueSource} />
 
-          {reached >= 4 && (
+          {lastStep && (
             <Stack gap="xs" maw={960}>
               <Text size="sm" c="dimmed" ta="right" data-testid="plan-note">
                 {watching

@@ -17,6 +17,7 @@
     GET, PUT   /v1/config/{kind}              configuration, with versions and rollback (meta_harness.config.api)
     GET, POST  /v1/admin/users                the console's users: invite, set a role, deprovision (users.py)
     GET, POST, PUT  /v1/sysadmin/health       the Health page: each problem, its dismissal and kind (health_api.py)
+    GET        /v1/sysadmin/self-healing      the goal that fixes System health's issues, and what its card sets (self_healing.py)
     GET        /v1/costs                      costs over time, by source, goal, model and more (costs/api.py)
     GET, PUT   /v1/me/settings                the signed-in user's own settings
     GET        /v1/activity                   every pull request opened lately, by repo, for the Repos page's Activity
@@ -55,7 +56,7 @@ from typing import Any, Literal, cast
 
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from meta_harness import inbound
 from meta_harness import clients, kept, passes
@@ -153,6 +154,7 @@ from meta_harness.planner import (
     store,
     themes,
     unstick_api,
+    self_healing,
     sysadmin,
     watch,
     invite_email,
@@ -280,7 +282,14 @@ class GoalIn(BaseModel):
     follows: str | None = Field(default=None, min_length=1, max_length=100)
     # Watch the label: each open issue with it joins the goal as it appears, until the watch stops (watch.py).
     # Such a goal may name no repo; its title and statement come from its label, and other words are refused.
+    # A preset sets the rest, the budget and the level aside (self_healing.py).
     watch: WatchIn | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _preset_statement(cls, data: Any) -> Any:
+        """A preset's statement is the server's, so its request may leave it out (self_healing.with_statement)."""
+        return self_healing.with_statement(data)
 
 
 class CancelIn(BaseModel):
@@ -1593,7 +1602,10 @@ def create_app(
     # The configuration API, for every kind, until the run service has an HTTP API of its own.
     def in_use(kind: str, document: dict[str, Any]) -> list[str]:
         """What an open goal names stays in the configuration, and the refusal names the goals: a repo in the
-        registry, and in the trackers what the goal told its tracker, such as its Jira project."""
+        registry, in the trackers what the goal told its tracker, such as its Jira project, and in System health
+        the tracker and project the Self-healing system goal watches."""
+        if kind == "system_health":
+            return self_healing.tracker_kept(document)
         if kind == "trackers":
             with app.state.pool.connection() as conn:
                 goals = store.list_goals(conn, list(store.OPEN_GOAL_STATUSES))
@@ -2098,8 +2110,9 @@ def create_app(
         who: str = Depends(operator),
     ) -> dict:
         """Every label on the open issues of the registered repos, or of one, with its issue counts and how many an
-        open goal holds. tracker: which tracker's issues, the default's when left out; settings: what that
-        tracker asks of a goal, as JSON (for Jira, {"project": "PROJ"})."""
+        open goal holds, but System health's, which only the Self-healing system card takes (self_healing.offered).
+        tracker: which tracker's issues, the default's when left out; settings: what that tracker asks of a goal,
+        as JSON (for Jira, {"project": "PROJ"})."""
         names = await readable([repo] if repo else [], who)
         source = bound_tracker(tracker, names, goal_settings(settings))
         if open_labels := getattr(source, "open_labels", None):
@@ -2111,10 +2124,10 @@ def create_app(
                 kept = [(ref, labels) for ref, labels in found if ref not in made]
                 return drafting.count_project_labels(kept, holding([ref for ref, _ in kept]))
 
-            return {"repos": names, "labels": await asyncio.to_thread(counted)}
+            return {"repos": names, "labels": self_healing.offered(await asyncio.to_thread(counted))}
         issues = await open_issues(names, None, tracker, goal_settings(settings))
         held = await asyncio.to_thread(holding, [i.ref for found in issues.values() for i in found])
-        return {"repos": names, "labels": drafting.count_labels(issues, held)}
+        return {"repos": names, "labels": self_healing.offered(drafting.count_labels(issues, held))}
 
     @app.get("/v1/repos/{owner}/{name}/issues")
     async def repo_issues(
@@ -2353,6 +2366,14 @@ def create_app(
         """Makes a goal from what a person asked for, and starts it. record: for a goal started from another goal's
         items, keeps those items in the transaction that saves it. Such a goal takes every issue it was given: one
         an open goal holds refuses it, where any other goal is saved without that issue."""
+        # The Self-healing system card sets the rest of its goal, and is the one way to a goal with System health's
+        # label (self_healing.py).
+        healing = self_healing.preset(body)
+        own_repo: list[str] = []
+        if healing:
+            own_repo = await asyncio.to_thread(self_healing.fill, body)
+        else:
+            self_healing.refuse_label(body.label)
         # The level the goal ends at, however it was named: auto_merge alone means full.
         mode_allowed(body.autonomy or ("full" if body.auto_merge else None))
 
@@ -2379,6 +2400,7 @@ def create_app(
         from_text = body.modality in store.PLANNED_MODALITIES or body.spec is not None
         if body.watch is not None:
             watch.refuse_new(body.label, body.max_usd, from_text, bool(body.plan_only))
+        if body.watch is not None and not healing:
             # Its words come from its label: other words the person sent are refused, never dropped.
             watch.refuse_text(str(body.label), body.title, body.statement)
         # A goal that plans its own issues needs neither: its plan's issues get a label of the goal's own. Nor
@@ -2407,14 +2429,15 @@ def create_app(
             raise errors.YoursToFix(why)
         watched: dict | None = None
         if body.watch is not None:
-            watched = watch.new(await goal_repos(body.watch.repos, who))
+            # The preset's repo is Muxxy's own as the registry spells it, which its goal works in as the GitHub App.
+            watched = watch.new(own_repo if healing else await goal_repos(body.watch.repos, who))
         # One tracker for all the goal's issues: the one it names, else the default, fixed from here on.
         scheme = getattr(tracker_named(body.tracker), "scheme", "") or None
         # What the tracker asks of a goal is checked before the goal exists: a Jira goal names its project.
         bound_tracker(scheme, names, body.tracker_settings)
         loaded = await loaded_spec(body, scheme, names)
         pairs = checked_refs(body.refs, names, scheme, body.tracker_settings)
-        if watched is not None:
+        if watched is not None and not healing:
             body.title, body.statement = watch.title(str(body.label)), watch.statement(str(body.label))
         fields = {
             **body.model_dump(exclude={"refs", "autonomy", "spec", "adversarial_review", "follows", "watch"}),
@@ -2427,6 +2450,10 @@ def create_app(
             "plan_only": bool(body.plan_only),
         }
         new = store.NewGoal(**{**fields, "repos": names})
+        if healing:
+            # Owned by the system and seen only by a sysadmin, as System health's own goals are; its creator is
+            # the sysadmin who started it.
+            new = dataclasses.replace(new, owner=owners.SYSTEM, audience=owners.SYSADMIN)
         store.check_new(new)
         # The paid pick runs last, once every check that costs nothing has passed: a refused request pays for no
         # model call. A goal whose repos Muxxy picks names no repo before it (repos_may_be_left_out).
@@ -2445,6 +2472,9 @@ def create_app(
             watching goal its plan's version and the fields its start changed."""
             with app.state.pool.connection() as conn, conn.transaction():
                 if watched is not None:
+                    if healing:
+                        # One Self-healing system goal at a time: a second press names the one that watches.
+                        self_healing.refuse_second(conn)
                     # First, so the label stays locked until the goal is saved: a second goal for it waits, then
                     # sees this.
                     taken = {"label": body.label, "tracker": scheme, "tracker_settings": body.tracker_settings}
@@ -2466,8 +2496,9 @@ def create_app(
 
         goal, held, started = await asyncio.to_thread(save)
         # A goal acts as the operator who created it, once they have connected GitHub: its work on GitHub then
-        # uses their access. With no connection it uses the GitHub App, as before.
-        if await asyncio.to_thread(acting.connected, who):
+        # uses their access. With no connection it uses the GitHub App, as before, and so does the Self-healing
+        # system goal, which is the system's.
+        if not healing and await asyncio.to_thread(acting.connected, who):
             await asyncio.to_thread(acting.set_for, goal["id"], who)
             goal["acts_as"] = who
         reviewed = body.adversarial_review
@@ -2927,6 +2958,9 @@ def create_app(
         for clearable in ("label", "max_usd", "max_parallel", "provenance"):
             if clearable in body.model_fields_set:
                 fields[clearable] = getattr(body, clearable)
+        # The Self-healing system goal changes only its budget and level, and no other goal takes its label.
+        sent = {*fields, *(["adversarial_review"] if review is not None else [])}
+        self_healing.refuse_change(await asyncio.to_thread(load, goal_id), sent, fields.get("label"))
         if "max_parallel" in fields and (why := parallel_reason(body.max_parallel)):
             raise errors.YoursToFix(why)
         # Turning merging on without naming a level moves the goal to full, so that is checked too.
@@ -3260,6 +3294,7 @@ def create_app(
     lessons_api.register(app, operator)
     acts_as_api.register(app, operator, load, events, github_transport)
     watch.register(app, operator, load, events, look_at_once, served)
+    self_healing.register(app, operator, tasks)
     similar_goals.register(app, operator, events, gateway_transport)
     speech_api.register(app, operator, gateway_transport)
 

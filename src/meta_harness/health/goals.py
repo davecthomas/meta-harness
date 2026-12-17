@@ -5,9 +5,9 @@ have, and its audience is `sysadmin`, so only a sysadmin sees it, its tasks, eve
 deployment's own keys pay for it, as they do for an admin's work (planner/user_keys_api.py). Its source names
 `system_health` and the problem's signature, which is how its page finds the problem's row.
 
-Only this code makes one: no console field or API route takes an audience from a person. What starts one, by a
-sysadmin's button or by itself, is the caller's to decide, and so is the month's budget (`monthly_budget`), which
-limits starting one, not making it (story 7).
+Only this code and the Self-healing system preset (planner/self_healing.py) make one: no console field or API
+route takes an audience from a person. What starts one, by a sysadmin's button or by itself, is the caller's to
+decide, and so is the month's budget (`monthly_budget`), which limits starting one, not making it (story 7).
 
 It takes what the system already holds. Its repo is the one the deployment runs from (settings.own_repo). Its
 budget is the task policy's `max_goal_usd`, in the mode `block`, under the task policy's `budget_policy` as any
@@ -23,13 +23,12 @@ from psycopg.rows import dict_row
 
 from meta_harness import owners
 from meta_harness.config import store as config_store
-from meta_harness.health.settings import LEVEL_NAMES, LEVELS, Settings, off_saying
+from meta_harness.health.settings import LEVEL_NAMES, LEVELS, Settings, off_saying, told
 
 # SOURCE: the first entry of a sysadmin goal's source; the second is the problem's signature.
 from meta_harness.health.store import SOURCE, WEEK
 from meta_harness.planner import budget, store
 from meta_harness.planner import goals as making
-from meta_harness.trackers.base import ASSIGNEE
 
 
 def signature_of(goal: dict[str, Any]) -> str | None:
@@ -75,9 +74,6 @@ def create(
             "Start a fix from a problem the Health page lists"
         )
     message = " ".join(str(problem["message"]).split())
-    # What a goal tells its tracker: the project its issues are in, and who they are assigned to, since the
-    # owner, system, has no tracker account. The issue type is the tracker's own setting for the project.
-    told = {key: value for key, value in (("project", settings.project), (ASSIGNEE, settings.assignee)) if value}
     new = store.NewGoal(
         statement=f"Fix the problem the {problem['service']} logged: {message[:3500]}",
         repos=[settings.repo],
@@ -89,7 +85,8 @@ def create(
         title=f"Fix: {message[:74]}" if len(message) <= 74 else f"Fix: {message[:73]}…",
         budget_mode=budget.DEFAULT_MODE,
         tracker=settings.tracker or None,
-        tracker_settings=told or None,
+        # What it tells its tracker (settings.told). The issue type is the tracker's own setting for the project.
+        tracker_settings=told(settings) or None,
         source=[SOURCE, signature],
         audience=owners.SYSADMIN,
     )

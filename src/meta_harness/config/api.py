@@ -226,7 +226,10 @@ def router(
     def rollback(kind: str, body: RollbackIn, who: str = Depends(operator)) -> dict:
         try:
             with pool().connection() as conn:
-                saved = store.rollback(conn, kind_or_404(kind), body.version, who, body.note)
+                # The owning service's own check, as a save runs it: a rollback is a save of an older document.
+                saved = store.rollback(
+                    conn, kind_or_404(kind), body.version, who, body.note, lambda document: refuse_extra(kind, document)
+                )
         except LookupError as err:
             raise errors.NotThere(str(err)) from err
         except ConfigError as err:

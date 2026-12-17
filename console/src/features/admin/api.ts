@@ -188,6 +188,19 @@ export interface HealthList {
   summaries_wait: { why: string; config: string };
 }
 
+// The Self-healing system: what New goal's card sets, and the open goal that watches System health's label
+// (GET /v1/sysadmin/self-healing, planner/self_healing.py). repo is Muxxy's own, empty while the registry lacks it.
+export interface SelfHealing {
+  label: string;
+  title: string;
+  tracker: string;
+  project: string;
+  repo: string;
+  // The open goal that watches the label, or null when none does. in_progress: its issues with a task not over,
+  // null when the tasks could not be read. spent_usd: what it spent this month; max_usd: its budget per month.
+  goal: { id: string; title: string; status: string; autonomy: "ask" | "standard" | "full" | "yolo"; in_progress: number | null; spent_usd: string | null; max_usd: string | null } | null;
+}
+
 // What the work in a range cost on Muxxy, and what the same work would have cost on each other coding harness
 // (GET /v1/costs/harnesses, costs/compare.py). Every amount is in dollars, and each daily list has one amount for
 // each of `days`. Asked with source "model", Muxxy's amounts are its AI calls alone and the days run to the day
@@ -401,6 +414,9 @@ export const adminApi = {
       `/v1/sysadmin/health-preview?per_day=${lines.per_day}&spread=${lines.spread}&hours=${lines.hours}`,
       { on: ["health"] },
     ),
+  // The goal that fixes System health's issues, for New goal's card and the System health tab's Fixing row: its status,
+  // level, tasks and spend change with it, and a save of System health's settings moves where the card watches.
+  selfHealing: () => read<SelfHealing>("/v1/sysadmin/self-healing", { on: ["goal", "task", "spend", "config"] }),
   // Who System health's issues go to: the account picked, or the sysadmin's own, matched by email.
   healthAssignee: () => read<{ account: string; matched: boolean }>("/v1/sysadmin/health-assignee", { on: ["config"] }),
   // A change to a problem can change what needs the sysadmin, so each send names the needs too.

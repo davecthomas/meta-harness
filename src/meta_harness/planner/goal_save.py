@@ -25,6 +25,7 @@ from meta_harness.planner import (
     goal_edits,
     issue_repo,
     plan_review,
+    self_healing,
     store,
     tracker_progress,
 )
@@ -125,6 +126,14 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
         for name in CLEARABLE:
             if name in sent.model_fields_set:
                 fields[name] = getattr(sent, name)
+        # The Self-healing system goal changes only its budget and level, and no other goal takes its label.
+        parts = {
+            "adversarial_review": sent.adversarial_review is not None,
+            "refs": bool(body.refs),
+            "drop": bool(body.drop),
+            "text": bool(body.text.strip()),
+        }
+        self_healing.refuse_change(goal, {*fields, *(name for name, on in parts.items() if on)}, fields.get("label"))
         if "max_parallel" in fields and (why := hooks.parallel_reason(sent.max_parallel)):
             raise errors.YoursToFix(why)
         hooks.mode_allowed(fields.get("autonomy") or ("full" if fields.get("auto_merge") else None))

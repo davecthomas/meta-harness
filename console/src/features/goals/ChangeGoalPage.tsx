@@ -20,6 +20,7 @@ import { IssuesPicker } from "./IssuesPicker";
 import { MadeOfStep } from "./steps/MadeOfStep";
 import { RunsStep } from "./steps/RunsStep";
 import { SourceStep } from "./steps/SourceStep";
+import { SelfHealingSet } from "./steps/SelfHealingSet";
 import { WhereStep } from "./steps/WhereStep";
 import { changesOf } from "./steps/changed";
 import { offers } from "./steps/sources";
@@ -88,6 +89,9 @@ function ChangeForm({ goal }: { goal: Goal }) {
   const systemParallel = useData(api.limits()).data?.max_parallel ?? null;
   const form = useGoalForm(goal, { trackers });
   const { source, chosen, tracker, trackerSettings, label, refs, drop, statement, title, asked, viaLabel, text } = form;
+  // The Self-healing system's card set everything but its budget per month and its level: its page shows what the
+  // card set and offers those two, as New goal does, in the same steps.
+  const selfHealing = source === "self_healing";
   const [editingTitle, setEditingTitle] = useState(false);
   const [more, setMore] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -253,7 +257,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
         ) : (
           <Title order={1} size="h2" style={{ overflowWrap: "anywhere", minWidth: 0 }}>{title.trim() || goalTitle(goal)}</Title>
         )}
-        {!editingTitle && (
+        {!editingTitle && !selfHealing && (
           <ActionIcon variant="subtle" aria-label="Change the goal's title" onClick={() => setEditingTitle(true)}>
             <IconPencil size={18} />
           </ActionIcon>
@@ -266,7 +270,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
       {unsaved.element}
       <Stack gap="sm">
         <SourceStep form={form} locked={LOCKED} open={step === 1} onEdit={() => go(1)} onChoose={noop} trackersRead={trackersRead} hasTracker />
-        <WhereStep
+        {!selfHealing && <WhereStep
           form={form}
           locked={LOCKED}
           open={step === 2}
@@ -283,8 +287,8 @@ function ChangeForm({ goal }: { goal: Goal }) {
           trackers={trackers}
           onTracker={noop}
           onSettings={noop}
-        />
-        <MadeOfStep
+        />}
+        {!selfHealing && <MadeOfStep
           form={form}
           locked={LOCKED}
           open={step === 3}
@@ -306,10 +310,12 @@ function ChangeForm({ goal }: { goal: Goal }) {
           describing={describing}
           asksChange
           existing={existing}
-        />
+        />}
         <RunsStep
           form={form}
           locked={LOCKED}
+          n={selfHealing ? 2 : 4}
+          sets={selfHealing ? <SelfHealingSet title={goalTitle(goal)} label={goal.label ?? ""} tracker={goal.tracker ?? "github"} project={goal.tracker_settings?.project ?? ""} repo={goal.watch?.repos[0] ?? ""} /> : undefined}
           open={step === 4}
           done
           changed={changes.runs}
