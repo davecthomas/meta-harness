@@ -385,7 +385,8 @@ const IssueDecisionSchema = Type.Object({
 	reason: Type.String({ minLength: 1, description: "Why, in a sentence an operator will read." }),
 	depends_on: Type.Optional(
 		Type.Array(Type.String({ minLength: 1 }), {
-			description: "For keep: what must be done first, as other issues' refs or drafts' draft_id. Only what the work truly needs.",
+			description: "For keep: what must be done first, as other issues' refs or drafts' draft_id. Only what the work truly needs. " +
+				"For leave_out: the issue it waits on, when it waits on one.",
 		}),
 	),
 	replaced_by: Type.Optional(
