@@ -824,3 +824,52 @@ def test_where_an_issue_stands_follows_its_tasks_stage():
     assert updates.stage(link, merged, False).startswith("its pull request merged")
     assert updates.stage(link, {"status": "taken_over"}, False).startswith("a person took over")
     assert updates.stage(link, {"status": "ready", "pr_url": pr}, True).startswith("its pull request passed review")
+
+
+_LEAVES_ONE = {
+    "version": 1,
+    "issues": [
+        {"ref": "jira:ABC-1", "title": "Build it"},
+        {"ref": "jira:ABC-3", "title": "Polish the docs"},
+    ],
+    "items": [
+        {"ref": "jira:ABC-1", "decision": "keep", "reason": "In scope."},
+        {
+            "ref": "jira:ABC-3",
+            "decision": "leave_out",
+            "reason": "The docs are another goal.",
+            "depends_on": ["jira:ABC-1"],
+        },
+    ],
+}
+
+
+def test_the_facts_of_a_goal_that_ended_say_which_issue_its_plan_left_out_and_why():
+    links = [{"ref": "jira:ABC-1", "title": "Build it", "state": "closed", "task_id": None}]
+    found = updates.facts({"status": "met"}, links, [], _LEAVES_ONE)
+
+    assert found["left_out_of_plan"] == [
+        {"title": "Polish the docs", "why": "The docs are another goal.", "waits_on": ["jira:ABC-1"]}
+    ]
+    assert "left_out_of_plan" not in updates.facts({"status": "met"}, links, [], None)
+    assert updates.digest(found) != updates.digest({**found, "left_out_of_plan": []})
+    plain = updates.from_facts(found)
+    assert "Polish the docs" in plain.body and "The docs are another goal" in plain.body
+
+
+def test_a_goals_last_update_carries_what_its_plan_left_out(world, at_once, monkeypatch):
+    from meta_harness.planner import plans
+
+    client, events, tasks, writer = world
+    goal = _feature(client)
+    monkeypatch.setattr(plans, "latest", lambda *_: {**_LEAVES_ONE, "source": "drafted", "created_by": "planner"})
+    _write(_goal(client, goal["id"]), tasks, events, writer, asked=True)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET status = 'met' WHERE id = %s", (goal["id"],))
+    _write(_goal(client, goal["id"]), tasks, events, writer, asked=True)
+
+    last_facts = writer.calls[-1][0]
+    assert last_facts["goal"]["status"] == "met"
+    assert [(i["title"], i["why"]) for i in last_facts["left_out_of_plan"]] == [
+        ("Polish the docs", "The docs are another goal.")
+    ]
