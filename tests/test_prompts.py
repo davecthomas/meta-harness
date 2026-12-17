@@ -126,24 +126,12 @@ def _named_in_code() -> set[str]:
 
 
 # Prompts the release before still renders while a deploy restarts the services. A later pull request deletes them.
-FOR_THE_RELEASE_BEFORE = {
-    "place-issue",
-    "place-issue-input",
-    "repo-task-v6",
-    "fix-v4",
-    "plan-goal",
-    # System health's issue draft, which the check of a problem's code replaced (health/assess.py).
-    "health-issue",
-    "health-issue-no-exception",
-    "health-issue-input",
-    "health-issue-exception-input",
-    "health-issue-no-code",
-}
+FOR_THE_RELEASE_BEFORE: set[str] = set()
 
 
 def test_every_prompt_in_the_folder_is_one_the_code_uses():
     used = {
-        activities.REPO_TEMPLATE,
+        *activities.REPO_TEMPLATES,
         activities.PLAN_TEMPLATE,
         activities.PLAN_REVIEW_TEMPLATE,
         security_review.TEMPLATE,
@@ -190,21 +178,10 @@ def test_every_new_prompt_is_in_the_snapshot():
     assert not missing, f"add {missing} to {VALUES.name}, so a later change to its values is caught"
 
 
-# The run service's prompts where the worker of the release before read them. A deploy checks the new code out
-# before it restarts the worker, so for those minutes the old worker reads them here. A later pull request deletes
-# them, once production runs this release.
-OLD_FOLDER = SRC / "run_service" / "prompts"
-
-
 def test_no_prompt_is_kept_beside_the_code():
-    beside = [str(p.relative_to(SRC)) for p in SRC.rglob("*.txt") if p.parent != OLD_FOLDER]
+    beside = [str(p.relative_to(SRC)) for p in SRC.rglob("*.txt")]
 
     assert not beside, f"prompts live in config/prompts: {beside}"
-
-
-def test_the_old_workers_copies_say_what_the_folder_says():
-    for old in OLD_FOLDER.glob("*.txt"):
-        assert old.read_text(encoding="utf-8") == prompts.source(old.stem), f"change config/prompts/{old.name}"
 
 
 def _ai_names(tree: ast.Module) -> tuple[set[str], set[str]]:

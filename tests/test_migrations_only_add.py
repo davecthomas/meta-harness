@@ -26,6 +26,10 @@ ALLOWED = {
     "src/meta_harness/planner/migrations/0089_goal_active_has_plan.sql": (
         "it refuses what old code did wrong: starting a goal whose plan nobody approved (no-plan-no-start.md)"
     ),
+    "src/meta_harness/planner/migrations/0114_health_dead_columns.sql": (
+        "it drops health_problem.draft, which no code reads since the check replaced the draft: the word draft "
+        "the scan finds is a plan's draft or a draft pull request"
+    ),
 }
 
 NAME = r'"?([a-z_][a-z0-9_]*)"?'

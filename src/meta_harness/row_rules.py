@@ -43,7 +43,6 @@ BY_GOAL = (
     "planner.goal_next_steps",
     "planner.goal_spec",
     "planner.goal_update",
-    "planner.health_auto_start",
     "planner.health_problem",
     "planner.issue_link",
     "planner.plan",
