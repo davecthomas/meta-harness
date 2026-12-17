@@ -1800,31 +1800,26 @@ def _pr(task: dict | None) -> str:
 
 # Why an issue is held, from the start of the reason the sweep recorded (sweep.py, sizing.hold_reason), in a
 # person's words. The recorded reason names paths, authors and errors; these name what happened.
-_HELD = (
-    ("sized large", "Muxxy judged it too large for one pull request"),
-    ("the goal is strict", "it's missing parts this goal asks every issue to have"),
-    ("opened by", "someone without write access opened it, so read it before it runs"),
-    ("it names none of the goal's repos", "it doesn't say which of the goal's repos it's for"),
-    (issue_repo.FOUND, "its code isn't in any of the goal's repos"),
-    ("it names the repo", "it names a repo Muxxy can't use for it"),
-    ("it names no repo", "Muxxy found no repo for it"),
-    ("it is the same work as", "it's a copy of work this goal already has"),
-    ("it joined the goal after", "it joined after the plan was approved, so the plan doesn't cover it"),
-    ("the issue has no ## acceptance checks", "it doesn't say how to check it's done"),
-)
+# Why the planner refused an issue, by how its recorded refusal starts: a refusal records no kind of hold. A held
+# issue is said by its hold's kind (said.HELD), the sentence its card shows.
+_REFUSED = (("the issue has no ## acceptance checks", "it doesn't say how to check it's done"),)
 
 
-def _held_said(reason: object) -> str:
-    """Why an issue has not started, said from what the recorded reason is about; "" when it has none."""
-    text = " ".join(str(reason or "").split())
+def _held_said(link: dict | None) -> str:
+    """Why an issue has not started: its hold's sentence as its card shows it (said.HELD, by the kind the hold
+    recorded), so the needs list and the card say the same; for a refusal, what its words are about. "" for none."""
+    found = link or {}
+    if found.get("held_reason") and not found.get("refused_reason"):
+        said_now = plain_words.held_text(failures.hold_of(found), None, found.get("held_reason"))
+        if said_now:
+            return said_now
+    text = " ".join(str(found.get("refused_reason") or found.get("held_reason") or "").split())
     if not text:
         return ""
     lowered = text.lower()
     if "workflow file" in lowered:
         return "it changes a workflow file, which Muxxy may not change in this repo"
-    if "changed it after an operator read it" in lowered:
-        return "its author changed it after it was read, so read it again"
-    return next((plain for start, plain in _HELD if lowered.startswith(start)), "it waits for you to decide")
+    return next((plain for start, plain in _REFUSED if lowered.startswith(start)), "it waits for you to decide")
 
 
 def _budget_said(goal: dict, watching: bool) -> str:
@@ -1939,8 +1934,12 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         action in ("split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "choose_repo")
         or held_open
     ):
-        why = _held_said((link or {}).get("held_reason"))
-        return f"{name} has not started{': ' + why if why else ''}."
+        why = _held_said(link)
+        return (
+            f"{name} has not started. {why}"
+            if why[:1].isupper()
+            else f"{name} has not started{': ' + why if why else ''}."
+        )
     waiting = (task or {}).get("waiting_on")
     if action == "open_task" and waiting == "budget":
         # The one budget the hold names, from the same request its button reads (asks).
@@ -1973,8 +1972,12 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         ask = f" {ask_said}" if ask_said else ""
         return f"{name}: {reason}.{ask}"
     if action == "open_issue":
-        why = _held_said((link or {}).get("refused_reason") or (link or {}).get("held_reason"))
-        return f"{name} is not running{': ' + why if why else ''}."
+        why = _held_said(link)
+        return (
+            f"{name} is not running. {why}"
+            if why[:1].isupper()
+            else f"{name} is not running{': ' + why if why else ''}."
+        )
     return f"{name} needs a look."
 
 

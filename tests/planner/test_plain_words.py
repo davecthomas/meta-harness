@@ -13,6 +13,8 @@ import re
 import httpx
 
 from meta_harness import prompts
+from meta_harness import said as plain_words
+from meta_harness.supervisor import failures
 from meta_harness.planner import (
     actions,
     narratives,
@@ -242,21 +244,21 @@ def test_a_tasks_sentence_is_written_from_its_facts_not_its_recorded_reason():
         assert not RAW.search(text), text
 
 
-def test_a_held_issue_is_said_from_what_held_it():
-    def said(reason: str) -> str:
+def test_a_held_issue_is_said_in_the_sentence_its_card_shows():
+    """The needs list says a hold in its card's words (said.HELD, by the kind the hold recorded), not its own."""
+
+    def said_for(reason: str) -> tuple[str, str]:
         link = {"ref": "jira:VL-5", "state": "open", "task_id": None, "title": "Search", "held_reason": reason}
         [need] = actions.for_goal({"id": "g-1", "status": "active"}, [link], [])
-        return need["what"]
+        return need["what"], plain_words.held_text(failures.hold_of(link), None, reason)
 
-    assert said("it changes .github/workflows/ci.yml, and Muxxy may not change a workflow file: ...") == (
-        "Search has not started: it changes a workflow file, which Muxxy may not change in this repo."
-    )
-    assert said("opened by mallory, who has no write access to o/r: read the issue") == (
-        "Search has not started: someone without write access opened it, so read it before it runs."
-    )
-    assert said("it is the same work as VL-3, which this goal already has") == (
-        "Search has not started: it's a copy of work this goal already has."
-    )
+    for reason in (
+        "it changes .github/workflows/ci.yml, and Muxxy may not change a workflow file: ...",
+        "opened by mallory, who has no write access to o/r: read the issue",
+        "it is the same work as VL-3, which this goal already has",
+    ):
+        what, card = said_for(reason)
+        assert card and what == f"Search has not started. {card}", reason
 
 
 class _Tasks:
