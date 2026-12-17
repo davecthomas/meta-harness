@@ -3,23 +3,20 @@ planner's own (auto_split.py).
 
 Each part must be a complete issue (splits.lacking), gets the goal's label, a `Split from` line and a
 `Depends on:` line naming the earlier parts it waits for (splits.order), and is created in the held issue's repo,
-under the held issue's parent when it has one (a Jira epic, say). A parent the tracker refuses is left off the part
+under the held issue's parent when it has one (a Jira epic, say), through the issue builder (issue_builder.py), which
+moves it to its project's pick-up status and assigns it. A parent the tracker refuses is left off the part
 and recorded as an `issue_parent_refused` event, which says to set it by hand; the split goes on. The split is claimed first, so it happens once, and what was created is
 recorded as the split even when the tracker refuses partway, so nothing is created twice. The original gets a
 comment naming its parts (splits.announce).
 """
 
 import asyncio
-import functools
 import logging
 from typing import Any
 
-from meta_harness import spend
-from meta_harness import outbound
 from meta_harness import db
-from meta_harness.planner import assignees, filings, ready, splits, store
+from meta_harness.planner import assignees, issue_builder, splits, store
 from meta_harness.planner.sweep import goal_tracker
-from meta_harness.run_service import provenance, writing
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
 from meta_harness import errors
@@ -89,46 +86,40 @@ async def split_issue(
             await writer.ensure_label(repo, label)
         where = getattr(writer, "scheme", "") or ref
         # Each part goes where the original is in the tracker's hierarchy: under its parent, if it has one.
-        parent = getattr(await writer.read(ref), "parent", None)
+        parent = getattr(await writer.read(ref), "parent", None) or ""
+
+        async def made(part: Any) -> None:
+            """Records the part as created the moment it exists, so a split cut short records it as made."""
+            created.append(part.ref)
+            if parent and part.parent != parent:
+                parent_refused(events, goal_id, ref, part.ref, parent)
+
         for index, (title, body) in enumerate(parts):
-            # Each part says it came from the goal, and who split it: an operator, or the planner itself. A
-            # split cut short and asked again with the same part finds the issue it filed (filings.py).
-            key = f"split:{goal_id}:{ref}:{index}:{title.strip()}"
-            signed = provenance.Provenance(provenance.ISSUE, goal=goal_id, by=who, filing=filings.mark(key))
             # The part's own words go through the writing pass; its Depends on: line, Split from line and
             # provenance are added after, and the whole goes out as composed. The Depends on: line names the
             # earlier parts it waits for as "part N" in the draft, written here as the issues they became, so the
             # tracker holds it until they close and the parts run in order.
             own, named = splits.take_depends(body)
-            with spend.recorded_on("writing_checked"):
-                checked = await outbound.for_tracker(own, where, outbound.BODY, outbound.GENERATED)
-            if payload := writing.record("issue", outbound.writing_outcomes([checked]), goal_id=goal_id):
-                events.emit("writing_checked", payload, actor="planner", tags={"goal_id": goal_id})
+            checked = await issue_builder.checked(own, where, goal_id, events)
             ordered = splits.with_depends(str(checked), splits.depends_names(named, created))
-            text = await outbound.for_tracker(
-                splits.with_origin(ordered, ref), where, outbound.BODY, outbound.FIXED, provenance=signed
-            )
-            # The title had its writing pass when the parts were drafted (splits.draft), and the operator may
-            # have edited it since: it is filed as it stands.
-            name = await outbound.for_tracker(title.strip(), where, outbound.TITLE, outbound.FIXED)
-            under = {"parent": parent} if parent else {}
-            made = await filings.once(
-                key,
-                writer,
+            # Each part says it came from the goal, and who split it: an operator, or the planner itself. A split cut
+            # short and asked again with the same part finds the issue it filed (filings.py). The title had its
+            # writing pass when the parts were drafted (splits.draft), and the operator may have edited it since:
+            # it is filed as it stands. Its parts are complete already: a split without checks and paths is refused
+            # above, so each moves to its project's pick-up status and is assigned to the goal's person.
+            draft = issue_builder.Draft(
+                f"split:{goal_id}:{ref}:{index}:{title.strip()}",
                 repo,
-                text,
-                functools.partial(writer.create_issue, repo, name, text, [label] if label else [], **under),
-                goal_id,
-                label or None,
-                parent=parent or "",
+                title.strip(),
+                splits.with_origin(ordered, ref),
+                (label,) if label else (),
+                parent=parent,
+                goal_id=goal_id,
+                by=who,
+                where=ref,
+                goal=goal,
             )
-            created.append(made.ref)
-            if parent and made.parent != parent:
-                parent_refused(events, goal_id, ref, made.ref, parent)
-            # A person the tracker refuses is reported, and the part stays as created.
-            await assignees.assign_new(goal, writer, made.ref, events, who)
-            # Its parts are complete already: a split without checks and paths is refused (splits.py).
-            await ready.make_ready(goal, writer, made.ref, events)
+            await issue_builder.write(draft, writer, events, made)
         # The original's own task never starts, so it is assigned here, if it has no assignee.
         if created:
             await assignees.assign_original(goal, writer, ref, events, who)

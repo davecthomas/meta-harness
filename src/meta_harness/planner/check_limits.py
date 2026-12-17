@@ -353,7 +353,9 @@ async def start(goal: dict, entry: TooLow, tracker: Any, events: Any, who: str) 
     checks = entry.unraised
     key = filing_key(entry.repo, checks)
     text = body(entry.repo, checks, len(entry.waiting(checks)))
-    ref = await goal_issue.file(goal, tracker, entry.repo, key, title(entry.repo, checks), text, who, of_repo=True)
+    ref = await goal_issue.file(
+        goal, tracker, events, entry.repo, key, title(entry.repo, checks), text, who, of_repo=True
+    )
     await filings.hold([check_key(entry.repo, check) for check in checks], entry.repo, ref)
     events.emit(
         "check_limit_raise_started",

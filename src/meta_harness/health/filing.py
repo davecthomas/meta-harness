@@ -22,11 +22,12 @@ addresses, addresses other than the code host's, and the titles of the goals and
 and the issue quotes one message as its template, with quoted text and every word holding a digit masked but a
 route or a file's path, which holds nothing private. Every text goes through `outbound.prepare` with redaction
 forced on. The issue is created in the System health settings' tracker and project, as their issue type (Jira:
-GitHub has no issue types, so it is not used there), moved to the project's pick-up status and assigned to their
-assignee. It carries System health's label (settings.LABEL), which the Self-healing system goal watches and fixes,
-unless the problem waits for a sysadmin, as store.labeled decides: such as one the health code logged, or one that
-came back after a deployed fix. A sysadmin's press of "Send to the self-healing goal" (store.send) lifts that wait,
-and `send` gives the issue the label at once.
+GitHub has no issue types, so it is not used there), through the issue builder (planner/issue_builder.py): once for
+the problem's signature (filings.once), so a try whose answer from the tracker was lost files no second issue, then
+moved to the project's pick-up status and assigned to their assignee. It carries System health's label
+(settings.LABEL), which the Self-healing system goal watches and fixes, unless the problem waits for a sysadmin, as
+store.labeled decides: such as one the health code logged, or one that came back after a deployed fix. A sysadmin's
+press of "Send to the self-healing goal" (store.send) lifts that wait, and `send` gives the issue the label at once.
 
 While a problem is filed, `follow` reads its issue and tells it what changed, whatever the settings say now:
 at most once a day, only when the problem's priority changed or its counts rose by half, and once when it goes
@@ -65,9 +66,8 @@ from meta_harness.health import assess, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import filings
+from meta_harness.planner import issue_builder
 from meta_harness.run_service.paths import REPO_ROOT
-from meta_harness.run_service.provenance import ISSUE, Provenance
 from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Issue, Source, TrackerError, scheme_of
 from meta_harness import errors
 from meta_harness import work
@@ -96,6 +96,8 @@ TITLE_CHARS = 120
 SAMPLE_CHARS = 200
 # Who filed a problem when no sysadmin pressed File issue.
 AUTOMATIC = "automatic"
+# How a problem's filing key starts (filings.once): the signature follows.
+FILING_KEY = "system-health:"
 # What dismisses a problem whose issue a person closed as work that will not be done.
 CLOSED_REASON = "closed in the tracker"
 # How filing is done for the Needs you list: by the File issue button, by the sweep, or not at all.
@@ -785,34 +787,6 @@ def _set(signature: str, **values: Any) -> None:
         )
 
 
-async def _settle(writer: Any, ref: str, health: health_settings.Settings) -> None:
-    """Moves the new issue to its project's pick-up status and assigns it (`filings.settle`, the security alerts'
-    way too). Either one refused is logged, and so is a project with no pick-up status, once: the issue is filed,
-    and a person can do the rest in the tracker."""
-    settled = await filings.settle(writer, ref, health.assignee)
-    if settled.moved is not None:
-        log.warning(
-            "system health filed %s but could not move it to its project's pick-up status: %s", ref, settled.moved,
-            extra={"problem": "setup", "fix_at": "config:system_health"},
-        )  # fmt: skip
-    if settled.unset:
-        log.warning(
-            "system health filed %s and could not move it to a pick-up status. %s",
-            ref,
-            settled.unset,
-            extra={"problem": "setup", "fix_at": "config:trackers"},
-        )
-    if settled.assigned is not None:
-        log.warning(
-            "system health filed %s but could not assign it to %s: %s. Pick another assignee under Configuration, "
-            "System health",
-            ref,
-            health.assignee,
-            settled.assigned,
-            extra={"problem": "setup", "fix_at": "config:system_health"},
-        )
-
-
 async def file(
     signature: str,
     tracker: Any,
@@ -903,25 +877,40 @@ async def _file(
         return {"ref": "", "url": "", "linked": False, "model": found.model, "usd_cost": found.usd_cost}
     # The issue opens with what the line reports, the problem's summary from now on (store._shown).
     problem["summary"] = summary = found.reports
-    where = outbound.destination_of(health.tracker)
-    title = await outbound.prepare(
+    # Filed once for its signature (filings.once): a try whose answer from the tracker was lost finds the issue by
+    # its mark, the label or none, and files no second one. The builder moves it to its project's pick-up status and
+    # assigns it to System health's assignee.
+    draft = issue_builder.Draft(
+        f"{FILING_KEY}{signature}",
+        health.repo,
         scrub(found.title or found.reports, named)[:TITLE_CHARS],
-        outbound.Context(where, outbound.TITLE, outbound.GENERATED, redact=True),
-    )
-    text = await outbound.prepare(
         scrub(body(problem, found, health.repo, named), named),
-        outbound.Context(
-            where, outbound.BODY, outbound.GENERATED, Provenance(ISSUE, model=found.model, by=by), redact=True
-        ),
+        (health_settings.LABEL,) if labeled else (),
+        by=by,
+        model=found.model,
+        written=outbound.GENERATED,
+        title_written=outbound.GENERATED,
+        redact=True,
+        where=health.tracker,
+        assignee=health.assignee,
     )
     try:
-        made = await writer.create_issue(health.repo, title, text, [health_settings.LABEL] if labeled else [])
+        written = await issue_builder.write(draft, writer, events)
     except (TrackerError, ValueError) as err:
         cost = (
             f" Its check cost ${found.usd_cost} and is kept, so filing it again pays for no new check." if paid else ""
         )
         raise FilingError(f"the tracker refused the issue: {err}.{cost}") from err
-    await _settle(writer, made.ref, health)
+    made = written.issue
+    if written.settled.assigned is not None:
+        log.warning(
+            "system health filed %s but could not assign it to %s: %s. Pick another assignee under Configuration, "
+            "System health",
+            made.ref,
+            health.assignee,
+            written.settled.assigned,
+            extra={"problem": "setup", "fix_at": "config:system_health"},
+        )
     url = _url(writer, made.ref)
     await asyncio.to_thread(_record, signature, made.ref, url, by, _noted(problem), now, labeled, summary)
     # The check's cost is recorded once, with the filing it was paid for, whichever try that was.

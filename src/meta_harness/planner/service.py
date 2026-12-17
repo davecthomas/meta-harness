@@ -1240,7 +1240,7 @@ def create_app(
         # recorded and logged under its name while the next still runs (meta_harness/passes.py).
         started: list[asyncio.Task | None] = []
         if interval > 0:
-            # Where each filer's issue that did not reach its pick-up status is recorded (filings.settle).
+            # Where each issue that did not reach its pick-up status is recorded: the retry list (filings.move).
             filings.install(events)
             started.append(passes.every("sweep", interval, sweep_turn))
             started.append(passes.once("titling of goals", title_untitled()))

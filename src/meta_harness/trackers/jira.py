@@ -1084,8 +1084,8 @@ class JiraTracker:
         wanted = self._site().pickup_status_of(project)
         if not wanted:
             said = (
-                f"The Jira project {project} has no pick-up status, so issues Muxxy files there on its own stay where "
-                f"Jira first puts them. Choose one under Configuration, Issue trackers, Jira, in the project {project}"
+                f"The Jira project {project} has no pick-up status, so issues Muxxy files there stay where Jira "
+                f"first puts them. Choose one under Configuration, Issue trackers, Jira, in the project {project}"
             )
             return Ready(UNSET, setting, said)
         await self._check_name(project, PICKUP, wanted)

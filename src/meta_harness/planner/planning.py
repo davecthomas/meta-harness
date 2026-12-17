@@ -11,14 +11,14 @@ takes any labeled issue. A goal whose tracker settings name a `parent` (a Jira e
 under it in its own tracker. A parent the tracker refuses is left off and recorded as an
 `issue_parent_refused` event that says what to do, and the approval goes on.
 
-Only the control plane writes to the code host: the planning run proposes, and this module creates.
+Only the control plane writes to the code host: the planning run proposes, and this module creates the issues
+through the issue builder (issue_builder.py), which moves each to its project's pick-up status and assigns it.
 """
 
 import asyncio
-import functools
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -31,14 +31,13 @@ from meta_harness.health import store as health_store
 from meta_harness.planner import left_out, person_steps, self_healing, voice
 from meta_harness.trackers.base import TrackerError
 from meta_harness.planner import (
-    assignees,
     branch_checks,
     draft_sizes,
     epics,
-    filings,
     goal_changes,
     follow_on,
     intake,
+    issue_builder,
     issue_repo,
     later_work,
     planning_spend,
@@ -53,7 +52,7 @@ from meta_harness.planner import (
 from meta_harness.planner.drafting import PLANNER_CONFIG_PATH
 from meta_harness.supervisor import failures
 from meta_harness.planner.tracker import Issue, ref_for, task_text
-from meta_harness.run_service import own_checks, provenance, writing
+from meta_harness.run_service import own_checks, writing
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import errors
 from meta_harness.events.client import Events
@@ -703,7 +702,8 @@ async def _collect(
     planner is still working.
 
     With complete_of (whether the goal's new issues must be complete), a goal whose project asks for a status
-    is held to what a strict goal is: Muxxy moves what it creates there to that status (ready.py).
+    is held to what a strict goal is: the issue builder moves what it creates there to that status
+    (issue_builder.py).
 
     A task that failed, or drafted nothing, saves a plan with no drafts and the reason, so the operator sees
     why and can ask for a new one.
@@ -1180,11 +1180,10 @@ async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, A
     keeps no epics. The ref is saved as the goal's epic and its parent as soon as the epic exists, so an
     approval asked again makes no second one.
 
-    The epic carries the goal's label. No goal takes it in as a task (epics.without)."""
-    create = getattr(writer, "create_epic", None)
-    if not epics.wanted(goal, spec) or create is None:
+    The epic carries the goal's label. No goal takes it in as a task (epics.without), so the issue builder neither
+    moves nor assigns it."""
+    if not epics.wanted(goal, spec) or not hasattr(writer, "create_epic"):
         return ""
-    where = getattr(writer, "scheme", "github")
     said = [
         goal["statement"].strip(),
         "",
@@ -1193,25 +1192,25 @@ async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, A
     ]
     if plan.get("summary"):
         said += ["", "## The plan", "", str(plan["summary"]).strip()]
-    key = f"epic:{goal['id']}"
-    signed = provenance.Provenance(
-        provenance.ISSUE, goal=goal["id"], task=plan.get("task_id") or "", by=who, filing=filings.mark(key)
-    )
-    body = await outbound.for_tracker("\n".join(said), where, outbound.BODY, outbound.GENERATED, provenance=signed)
-    title = await outbound.for_tracker(
+    repo = sorted({d["repo"] for d in plan["drafts"]})[0]
+    await writer.ensure_label(repo, label)
+    draft = issue_builder.Draft(
+        f"epic:{goal['id']}",
+        repo,
         # The goal's title went through the writing pass when a model wrote it (drafting.cleaned), and one a
         # person wrote, or the start of their statement, is theirs: neither is rewritten here.
         goal.get("title") or goal["statement"][:80],
-        where,
-        outbound.TITLE,
-        outbound.FIXED,
+        "\n".join(said),
+        (label,),
+        goal_id=goal["id"],
+        task=plan.get("task_id") or "",
+        by=who,
+        written=outbound.GENERATED,
+        epic=True,
+        # Searched under each of the goal's repos too: a Jira epic names no repo, and is listed under the first.
+        look_in=tuple(goal["repos"]),
     )
-    repo = sorted({d["repo"] for d in plan["drafts"]})[0]
-    await writer.ensure_label(repo, label)
-    # Searched under each of the goal's repos too: a Jira epic names no repo, and is listed under the first.
-    epic = await filings.once(
-        key, writer, repo, body, lambda: create(repo, title, body, [label]), goal["id"], label, look_in=goal["repos"]
-    )
+    epic = (await issue_builder.write(draft, writer)).issue
     ref = epic.ref or ref_for(epic.repo, epic.number)
     await asyncio.to_thread(epics.keep, goal["id"], ref)
     return ref
@@ -1264,7 +1263,6 @@ async def approve(
     if tracked and not parent and plan["drafts"]:
         # One epic for the whole, when the goal asks for it, with its tasks created under it.
         parent = await _epic(goal, plan, writer, who, spec, label)
-    under = {"parent": parent} if parent else {}
     created: dict[str, str] = dict(plan["created"])
     # Each new task that takes the place of an issue the plan split, and that issue: its body says where it came from.
     origin = {
@@ -1273,74 +1271,63 @@ async def approve(
         if item["decision"] == plans.SPLIT
         for draft_id in item["replaced_by"]
     }
+
+    def noted(draft: dict[str, Any]) -> Callable[[Any], Awaitable[None]]:
+        """What the approval records of the draft's issue as soon as it exists, before the issue builder moves it to
+        its pick-up status: the plan's record of it and the goal's hold on it."""
+
+        async def note(issue: Any) -> None:
+            ref = issue.ref or ref_for(draft["repo"], issue.number)
+            created[draft["draft_id"]] = ref
+            if parent and getattr(issue, "parent", None) != parent:
+                parent_refused(events, goal["id"], ref, parent, origin.get(draft["draft_id"], ""))
+            # What it waits on, as refs: the plan's word, kept beside the Depends on: line in its text, which a
+            # tracker reads only for its own kind of issue.
+            depends_on: list[str] = list(draft["depends_on"])
+            waits = [created.get(dep, dep) for dep in depends_on]
+
+            def keep() -> None:
+                with db.session(autocommit=True) as conn:
+                    plans.record_created(conn, goal["id"], plan["version"], draft["draft_id"], ref)
+                    store.add_refs(conn, goal["id"], [(ref, draft["repo"])])
+                    store.plan_keep(conn, goal["id"], ref, draft["repo"], [w for w in waits if ":" in w])
+
+            await asyncio.to_thread(keep)
+            events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
+
+        return note
+
     try:
         for repo in sorted({d["repo"] for d in plan["drafts"]}):
             await writer.ensure_label(repo, label)
         for draft in plans.ordered(plan["drafts"]):
             if draft["draft_id"] in created:
                 continue
-            labels = list(dict.fromkeys([label, *draft["labels"]]))
             # The draft's body goes through the writing pass before it becomes an issue. The plan keeps the
             # draft as it was approved; the pass's record says what changed.
             where = getattr(writer, "scheme", "github")
-            checked = await outbound.for_tracker(draft["body"], where, outbound.BODY, outbound.GENERATED)
-            payload = writing.record(
-                "issue", outbound.writing_outcomes([checked]), goal_id=goal["id"], draft_id=draft["draft_id"]
-            )
-            if payload:
-                events.emit("writing_checked", payload, actor="planner", tags={"goal_id": goal["id"]})
+            checked = await issue_builder.checked(draft["body"], where, goal["id"], events, draft_id=draft["draft_id"])
             text = issue_body({**draft, "body": str(checked)}, created)
             if draft["draft_id"] in origin:
                 text = splits.with_origin(text, origin[draft["draft_id"]])
-            # Last, after the writing pass: the issue says which goal's plan, drafted by which planning task and
-            # approved by whom, it came from. The lines added here are fixed, so the whole goes out as composed.
-            # Its filing's key names the plan version and the draft: an approval cut between the tracker's answer
-            # and the note below finds the issue by it, and files none twice (filings.py).
-            key = f"plan:{goal['id']}:{plan['version']}:{draft['draft_id']}"
-            signed = provenance.Provenance(
-                provenance.ISSUE, goal=goal["id"], task=plan.get("task_id") or "", by=who, filing=filings.mark(key)
-            )
-            text = await outbound.for_tracker(text, where, outbound.BODY, outbound.FIXED, provenance=signed)
-            # The title had its writing pass when the plan was saved (plain_plan), and a person may have edited
-            # it since: it is filed as it stands.
-            title = await outbound.for_tracker(draft["title"], where, outbound.TITLE, outbound.FIXED)
-            issue = await filings.once(
-                key,
-                writer,
+            # Signed after the writing pass with which goal's plan, drafted by which planning task and approved by
+            # whom, it came from. The lines added here are fixed, so the whole goes out as composed. Its filing's
+            # key names the plan version and the draft: an approval cut between the tracker's answer and its note
+            # finds the issue by it, and files none twice (filings.py). The title had its writing pass when the
+            # plan was saved (plain_plan), and a person may have edited it since: it is filed as it stands.
+            issue = issue_builder.Draft(
+                f"plan:{goal['id']}:{plan['version']}:{draft['draft_id']}",
                 draft["repo"],
+                draft["title"],
                 text,
-                functools.partial(writer.create_issue, draft["repo"], title, text, labels, **under),
-                goal["id"],
-                label,
+                tuple(dict.fromkeys([label, *draft["labels"]])),
                 parent=parent,
+                goal_id=goal["id"],
+                task=plan.get("task_id") or "",
+                by=who,
+                goal=goal,
             )
-            ref = issue.ref or ref_for(draft["repo"], issue.number)
-            created[draft["draft_id"]] = ref
-            if parent and getattr(issue, "parent", None) != parent:
-                parent_refused(events, goal["id"], ref, parent, origin.get(draft["draft_id"], ""))
-
-            # What it waits on, as refs: the plan's word, kept beside the Depends on: line in its text, which a
-            # tracker reads only for its own kind of issue.
-            waits = [created.get(dep, dep) for dep in draft["depends_on"]]
-
-            def note(
-                draft_id: str = draft["draft_id"], ref: str = ref, repo: str = draft["repo"], waits: list[str] = waits
-            ) -> None:
-                with db.session(autocommit=True) as conn:
-                    plans.record_created(conn, goal["id"], plan["version"], draft_id, ref)
-                    store.add_refs(conn, goal["id"], [(ref, repo)])
-                    store.plan_keep(conn, goal["id"], ref, repo, [w for w in waits if ":" in w])
-
-            await asyncio.to_thread(note)
-            events.emit(
-                "issue_added",
-                {"ref": ref, "goal_id": goal["id"]},
-                actor=who,
-                tags={"goal_id": goal["id"]},
-            )
-            # Assigned once it is noted, so a person the tracker refuses never costs the issue: it is reported.
-            await assignees.assign_new(goal, writer, ref, events)
-            await ready.make_ready(goal, writer, ref, events)
+            await issue_builder.write(issue, writer, events, noted(draft))
     except TrackerError as err:
         made = f" after creating {len(created)} of {len(plan['drafts'])} issues" if created else ""
         raise TrackerRefused(f"{REFUSED}{made}: {err}. Approve again to carry on") from err

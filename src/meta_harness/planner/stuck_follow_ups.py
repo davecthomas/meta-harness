@@ -4,10 +4,11 @@
 
 A review's follow-ups are filed as issues (follow_ups.py) and moved to the project's pick-up status. When that move
 failed, or a person moved the issue back, the issue stays where the tracker put it and no goal takes it in. Some of
-these are done or out of date, so nothing moves on its own: a person picks which to keep.
+these are done or out of date, so a person picks which to keep. A move that failed is on the retry list too
+(filings.recheck), and a press here goes through the same move, so the list and Needs you follow it.
 
     GET  /v1/trackers/stuck-follow-ups                  the open ones outside their project's pick-up status
-    POST /v1/trackers/stuck-follow-ups/{ref}/ready      move one to the pick-up status (`make_ready`)
+    POST /v1/trackers/stuck-follow-ups/{ref}/ready      move one to the pick-up status (filings.move)
     POST /v1/trackers/stuck-follow-ups/{ref}/close      close one as work that will not be done (`close_unplanned`)
 
 An issue in a project with no pick-up status is left out: it has no status to move to. Only an issue with a
@@ -21,6 +22,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, errors, inbound
+from meta_harness.planner import filings
 from meta_harness.trackers.base import MOVED, THERE, TrackerError, read_each
 
 log = logging.getLogger("meta_harness.planner")
@@ -80,20 +82,25 @@ async def _known(ref: str) -> None:
 
 
 async def move(tracker: Any, ref: str) -> dict:
-    """Moves the issue to its project's pick-up status.
+    """Moves the issue to its project's pick-up status, through the one move (filings.move), which records what
+    became of it on the retry list: one that moved leaves Needs you at once, and one the tracker refused is tried
+    again.
 
     Raises:
         errors.OutsideError: The tracker refused, saying why.
         errors.SettingError: The project has no pick-up status.
     """
     await _known(ref)
-    try:
-        ready = await tracker.make_ready(ref)
-    except (TrackerError, ValueError) as err:
-        raise errors.OutsideError(f"{ref} did not move: {err}") from err
-    if ready.outcome in (MOVED, THERE):
-        return {"ref": ref, "moved": ready.outcome == MOVED}
-    raise errors.SettingError(ready.said or f"{ref} has no pick-up status to move to.")
+    tried = await filings.move(tracker, ref, filings.UNKNOWN)
+    if tried.state == filings.REFUSED:
+        raise errors.OutsideError(f"{ref} did not move: {tried.error}") from tried.error
+    if tried.error is not None:
+        raise tried.error
+    if tried.ready is None:
+        raise errors.Fault(f"{ref} did not move: {tried.reason}")
+    if tried.ready.outcome in (MOVED, THERE):
+        return {"ref": ref, "moved": tried.ready.outcome == MOVED}
+    raise errors.SettingError(tried.ready.said or f"{ref} has no pick-up status to move to.")
 
 
 async def close(tracker: Any, ref: str) -> dict:

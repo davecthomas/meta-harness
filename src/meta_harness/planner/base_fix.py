@@ -356,7 +356,7 @@ async def start(goal: dict, row: dict, tracker: Any, events: Any, who: str) -> s
     # The fix before it, if any, is in the key: a stronger fix, or one the operator asks for, is a filing of its
     # own, and a try cut before the row names this one finds it.
     key = f"base-fix:{goal['id']}:{row['repo'].lower()}:{row['commit_sha']}:{row.get('ref') or ''}"
-    ref = await goal_issue.file(goal, tracker, row["repo"], key, title(row), body(row), who)
+    ref = await goal_issue.file(goal, tracker, events, row["repo"], key, title(row), body(row), who)
 
     def keep() -> None:
         with db.session(autocommit=True) as conn:

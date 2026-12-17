@@ -10,21 +10,13 @@ issue the goal split, and one that has a task. Muxxy moves an issue through its 
 nothing about work that has begun.
 """
 
-import logging
 from typing import Any
 
 from meta_harness import db, goal_repos
-from meta_harness.events.client import stable_event_id
 from meta_harness.planner import store, yolo
 from meta_harness.planner.tracker import acceptance_checks, issue_paths
-from meta_harness.trackers.base import MOVED, Issue
+from meta_harness.trackers.base import Issue
 
-log = logging.getLogger("meta_harness.planner")
-
-# An issue Muxxy created that could not be moved to the status its project asks for.
-EVENT = "issue_not_ready"
-# The most of those events a goal's page reads, newest first.
-EVENTS_READ, LAST = 500, 2**62
 INCLUDE, LEAVE_OUT = "include", "leave_out"
 # What settles an issue whatever its status: work that has begun, or someone having chosen it already.
 SETTLED = ("task_id", "picked", "run_anyway", "planned_at")
@@ -93,8 +85,8 @@ def set_aside(link: dict[str, Any], goal: dict[str, Any]) -> bool:
 
 
 async def asked_for(tracker: Any) -> str:
-    """The status the goal's project asks for, "" when any open issue will do. Muxxy moves each issue it
-    creates there to it, so each has to be complete before it is created."""
+    """The status the goal's project asks for, "" when any open issue will do. The issue builder moves each
+    issue Muxxy creates there to it, so each has to be complete before it is created."""
     read = getattr(tracker, "ready_status", None)
     return str(await read() or "") if read else ""
 
@@ -111,57 +103,9 @@ def incomplete(drafts: list[dict[str, Any]]) -> list[str]:
     return said
 
 
-async def make_ready(goal: dict[str, Any], tracker: Any, ref: str, events: Any) -> bool:
-    """Moves an issue Muxxy created to the status its project asks for. Returns whether it moved. Never raises:
-    one the tracker will not move is reported, and it stays the goal's, with its work going on.
-
-    A project that names no pick-up status is no problem here, unlike for an issue filed on its own
-    (filings.settle): the goal created the issue, and a goal whose project asks for no status takes in any open
-    issue."""
-    move = getattr(tracker, "make_ready", None)
-    if move is None:
-        return False
-    try:
-        return (await move(ref)).outcome == MOVED
-    except Exception as err:  # noqa: BLE001 - reported; the issue is made, and the goal works on it
-        # Most often the issue's workflow has no move to the project's pick-up status, a tracker setting.
-        log.warning(
-            "goal %s: %s could not be moved to its project's status: %s",
-            goal["id"],
-            ref,
-            err,
-            extra={"problem": "setup", "fix_at": "config:trackers"},
-        )
-        events.emit(
-            EVENT,
-            {"goal_id": goal["id"], "ref": ref, "reason": str(err)},
-            actor="planner",
-            tags={"goal_id": goal["id"]},
-            event_id=stable_event_id(EVENT, goal["id"], ref),
-        )
-        return False
-
-
-def not_moved(events: Any, goal_id: str, links: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """The goal's open issues that could not be moved, newest first, each with why. Empty when the events
-    cannot be read: the page shows the rest."""
-    open_refs = {link["ref"] for link in links if link.get("state") != "closed"}
-    try:
-        found = events.read(0, EVENTS_READ, before_position=LAST, event_type=EVENT)["events"]
-    except Exception as err:  # noqa: BLE001 - the page goes on without them
-        log.warning("goal %s: could not read its %s events: %s", goal_id, EVENT, err, extra={"problem": "outside"})
-        return []
-    out: dict[str, dict[str, str]] = {}
-    for event in sorted(found, key=lambda e: int(e.get("position") or 0), reverse=True):
-        payload = event.get("payload") or {}
-        if payload.get("goal_id") == goal_id and payload.get("ref") in open_refs:
-            out.setdefault(payload["ref"], {"ref": payload["ref"], "reason": str(payload.get("reason") or "")})
-    return list(out.values())
-
-
 def needs(found: list[dict[str, str]] | None, already: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """What the goal's page asks for the issues that could not be moved: one need, on the first of them that
-    no other need is about."""
+    """What the goal's page asks for its issues the issue builder could not move to their pick-up status
+    (filings.unmoved_of): one need, on the first of them that no other need is about."""
     asked = {need.get("ref") for need in already}
     left = [item for item in found or [] if item["ref"] not in asked]
     if not left:

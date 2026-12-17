@@ -62,6 +62,8 @@ def conn():
     with db.connect(autocommit=True) as conn:
         conn.execute("TRUNCATE planner.health_problem, planner.health_sighting, planner.health_deploy")
         conn.execute("UPDATE planner.health_cursor SET position = 0, deploy_position = 0")
+        # Each problem's filing key (filing.FILING_KEY): the tests use the same signatures, each with a new tracker.
+        conn.execute("DELETE FROM planner.filing WHERE key LIKE 'system-health:%'")
         yield conn
 
 
