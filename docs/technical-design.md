@@ -1752,7 +1752,8 @@ does not wait: it says to change it to do less.
 `write` returns every issue it filed (`Written`): the one issue, or the parts in order. Each creator takes the parts:
 
 - The plan's approval records each part in the plan under the part's key, and the draft's id names its last part. A
-  later task that waited for the draft waits for its last part, and the parts count as one of the plan's tasks.
+  later task that waited for the draft waits for its last part, and the parts count as one of the plan's tasks. The
+  last part waits for every earlier part, so whatever waits for it waits for the whole split.
 - A goal's own issue, a review's follow-ups, a security alert's issue and System health's problem keep the last part
   as their issue: a finding, alert or problem seen again is told there.
 - An operator's split never splits a part again. It records each part on the goal and in the split, in one step, as

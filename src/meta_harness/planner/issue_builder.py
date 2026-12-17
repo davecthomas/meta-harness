@@ -271,13 +271,19 @@ async def _write(
 async def _write_parts(draft: Draft, made: _Made, writer: Any, events: Any, filed: Filed | None) -> Written:
     """Files each part the draft was split into, in order, each under its own key (`part_key`). A part's `Depends
     on:` line names what the draft waited for and the earlier parts it waits for, as the issues they became, so the
-    tracker holds it until they close and the parts run in order."""
+    tracker holds it until they close and the parts run in order. The last part waits for every earlier one, even
+    those the split drafted to stand alone: what waited for the draft waits for its last part, so it waits for all."""
     waited = splits.take_depends(made.body)[1]
     issues: list[Any] = []
     settled: list[filings.Settled] = []
     for place, one in enumerate(made.parts):
         refs = [issue.ref for issue in issues]
         own, named = splits.take_depends(one["body"])
+        if place == len(made.parts) - 1:
+            named = [
+                *(n for n in named if not splits.PART_ITEM.match(n)),
+                *(f"{splits.PART} {n + 1}" for n in range(place)),
+            ]
         after = [
             refs[int(m[1]) - 1] for item in named if (m := splits.PART_ITEM.match(item)) and int(m[1]) <= len(refs)
         ]

@@ -94,6 +94,30 @@ def test_a_draft_too_large_is_filed_as_its_parts_each_complete_sized_and_in_orde
     assert [(filings.sizing_of(i.ref, i.title, i.body) or {}).get("size") for i in written.issues] == ["small"] * 2
 
 
+def test_the_last_part_waits_for_every_earlier_part_even_those_drafted_to_stand_alone(sizes):
+    """What waited for the draft waits for its last part, so the last part waits for all the others."""
+    three = ["Add the table", "Add the index", "Serve the table"]
+
+    async def standing_alone(issue, titles, transport=None, origin=""):
+        parts = [
+            {"title": name, "body": splits.compose(f"Do {name}.", "It shows.", ["src"], ["make test"], issue.ref, None)}
+            for name in three
+        ]
+        return parts, "test:splitter", "0.0030"
+
+    sizes.real_split = standing_alone
+    seen: dict[str, tuple[str, ...]] = {}
+
+    async def filed(issue, part):
+        seen[issue.ref] = part.after
+
+    first, second, last = _write(_draft(), WritingTracker(), Events(), filed).issues
+
+    assert seen == {first.ref: (), second.ref: (), last.ref: (first.ref, second.ref)}
+    assert "Depends on" not in first.body and "Depends on" not in second.body, "the others still run side by side"
+    assert f"Depends on: {splits.short(first.ref)}, {splits.short(second.ref)}" in last.body
+
+
 def test_a_retry_after_the_tracker_refused_a_part_files_the_rest_and_pays_for_nothing_again(sizes):
     tracker, events, draft = WritingTracker(), Events(), _draft()
     tracker.refuse_at = 2
