@@ -34,11 +34,8 @@ MAX_GOALS_REMEMBERED = 200
 SIZED_AT_ONCE = 6
 # How a planning task that resizes is told apart: the end of its external ref, with its round.
 _ROUND = re.compile(r":resize(\d+)$")
-LACKS = {
-    "acceptance_checks": "acceptance checks",
-    "paths": "a Paths: line",
-    "testable_outcome": "an outcome a test can prove",
-}
+# What a task lacks, as the sizer says it, but for the outcome, which a plan's task names by how a test proves it.
+LACKS = {**sizing.MISSING_WORDS, "testable_outcome": "an outcome a test can prove"}
 
 
 def with_sizes(goal: dict, drafts: list[dict[str, Any]]) -> list[dict[str, Any]]:

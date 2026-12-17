@@ -24,7 +24,7 @@ from typing import Any
 
 import httpx
 
-from meta_harness import shown
+from meta_harness import issue_text, shown
 from meta_harness import outbound
 from meta_harness import charter
 from meta_harness import prompts
@@ -171,10 +171,10 @@ def compose(
     """A part's body in the sections the planner reads: what to change, the outcome, Paths:, the earlier parts it
     waits for (`after`, by place from 0), the acceptance checks, and where it came from. The earlier parts have no
     issue yet, so the Depends on: line names them as "part N"; `split_issue` writes each as the issue it became."""
-    lines = [what.strip(), "", "## Outcome", "", outcome.strip(), "", f"Paths: {', '.join(paths)}", ""]
+    lines = [what.strip(), "", "## Outcome", "", outcome.strip(), "", issue_text.paths_line(paths), ""]
     if after:
         lines += [f"{DEPENDS} {', '.join(f'{PART} {place + 1}' for place in after)}", ""]
-    lines += ["## Acceptance checks", "", *[f"- `{c.strip()}`" for c in checks if c.strip()], ""]
+    lines += [*issue_text.checks_section(issue_text.check_items(c.strip() for c in checks if c.strip())), ""]
     return "\n".join(lines) + f"\nSplit from {short(original)}\n"
 
 
@@ -244,14 +244,13 @@ def with_origin(body: str, original: str) -> str:
     return body if line in body else f"{body.rstrip()}\n\n{line}\n"
 
 
+# What a part lacks (issue_text.lacking), in the words a refused split says it with (split_issue.py).
+LACKING_SAID = {"acceptance_checks": "an acceptance check under '## Acceptance checks'", "paths": "a 'Paths:' line"}
+
+
 def lacking(body: str) -> list[str]:
     """What a part's body lacks to be an issue the planner runs: acceptance checks, a Paths: line."""
-    missing = []
-    if not acceptance_checks(body):
-        missing.append("an acceptance check under '## Acceptance checks'")
-    if not issue_paths(body):
-        missing.append("a 'Paths:' line")
-    return missing
+    return [LACKING_SAID[part] for part in issue_text.lacking(acceptance_checks(body), issue_paths(body))]
 
 
 PART_LINE = re.compile(r"^\s*split from\s+\S+", re.IGNORECASE | re.MULTILINE)

@@ -51,7 +51,7 @@ from meta_harness.planner import (
 )
 from meta_harness.planner.drafting import PLANNER_CONFIG_PATH
 from meta_harness.supervisor import failures
-from meta_harness.planner.tracker import Issue, ref_for, task_text
+from meta_harness.planner.tracker import Issue, task_text
 from meta_harness.run_service import own_checks, writing
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import errors
@@ -1136,25 +1136,6 @@ def follow(goal_id: str, who: str, events: Events) -> dict | None:
     return plan
 
 
-def parent_refused(events: Events, goal_id: str, ref: str, parent: str, from_ref: str = "") -> None:
-    """Records that a plan's issue was created without the goal's parent, which the tracker refused, and what a
-    person does about it. from_ref: the issue the plan split into this one, "" for a new task."""
-    events.emit(
-        "issue_parent_refused",
-        {
-            "ref": ref,
-            "parent": parent,
-            "from_ref": from_ref,
-            "goal_id": goal_id,
-            "action": f"The tracker refused to make {parent}, the goal's parent, the parent of {ref}, so {ref} has "
-            f"no parent. Set its parent to {parent} in the tracker, and check that the goal's parent setting names "
-            "an epic of its project.",
-        },
-        actor="planner",
-        tags={"goal_id": goal_id},
-    )
-
-
 def issue_body(draft: dict[str, Any], created: dict[str, str]) -> str:
     """A draft's body as its issue's: with a Depends on: line naming the issues its dependencies became."""
     names = []
@@ -1211,7 +1192,7 @@ async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, A
         look_in=tuple(goal["repos"]),
     )
     epic = (await issue_builder.write(draft, writer)).issue
-    ref = epic.ref or ref_for(epic.repo, epic.number)
+    ref = epic.ref
     await asyncio.to_thread(epics.keep, goal["id"], ref)
     return ref
 
@@ -1277,10 +1258,19 @@ async def approve(
         its pick-up status: the plan's record of it and the goal's hold on it."""
 
         async def note(issue: Any) -> None:
-            ref = issue.ref or ref_for(draft["repo"], issue.number)
+            ref = issue.ref
             created[draft["draft_id"]] = ref
             if parent and getattr(issue, "parent", None) != parent:
-                parent_refused(events, goal["id"], ref, parent, origin.get(draft["draft_id"], ""))
+                issue_builder.parent_refused(
+                    events,
+                    goal["id"],
+                    ref,
+                    parent,
+                    origin.get(draft["draft_id"], ""),
+                    f"The tracker refused to make {parent}, the goal's parent, the parent of {ref}, so {ref} has no "
+                    f"parent. Set its parent to {parent} in the tracker, and check that the goal's parent setting "
+                    "names an epic of its project.",
+                )
             # What it waits on, as refs: the plan's word, kept beside the Depends on: line in its text, which a
             # tracker reads only for its own kind of issue.
             depends_on: list[str] = list(draft["depends_on"])

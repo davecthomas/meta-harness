@@ -35,7 +35,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from meta_harness import code_hosts, db, outbound
+from meta_harness import code_hosts, db, issue_text, outbound
 from meta_harness.planner import filings, issue_builder, splits, themes
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import provenance
@@ -201,7 +201,7 @@ def ending(findings: list[dict[str, Any]]) -> str:
             words = " ".join(str(finding.get("body") or "").split())
             checks.append(f'- The finding "{words[:80]}{"..." if len(words) > 80 else ""}" no longer applies.')
     paths = list(dict.fromkeys(str(f["path"]).strip("/") for f in findings if f.get("path")))
-    return "\n".join(["## Acceptance checks", "", *checks, *([f"\nPaths: {', '.join(paths)}"] if paths else [])])
+    return "\n".join([*issue_text.checks_section(checks), *([f"\n{issue_text.paths_line(paths)}"] if paths else [])])
 
 
 def again(pr_url: str, findings: list[dict[str, Any]]) -> str:

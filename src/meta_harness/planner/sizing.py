@@ -9,8 +9,8 @@ engine is one the gateway serves completions on; the router classifier's own
 medium or large), its reasons, what it is missing (acceptance checks, paths, a
 testable outcome) and, for a large one, the smaller issues it would split
 into. Whether an issue lacks acceptance checks or paths is the planner's own
-reading, `known_missing`: no list under an acceptance checks heading (`issue_text.CHECK_HEADINGS`) or no `Paths:` line. A
-testable outcome is the model's call. When the model calls checks or paths
+reading, `issue_text.lacking`: no list under an acceptance checks heading (`issue_text.CHECK_HEADINGS`) or no `Paths:`
+line. A testable outcome is the model's call. When the model calls checks or paths
 missing that the planner reads in the issue, it most likely means they do not
 prove or cover the change: the sizing records that as a doubt, with the
 model's reason. A doubt is shown on the card and holds nothing.
@@ -52,10 +52,10 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from meta_harness import spend
-from meta_harness import charter, outbound, retrying
+from meta_harness import charter, db, issue_text, outbound, retrying
 from meta_harness.events.client import Events, stable_event_id
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import split_rule
+from meta_harness.planner import copies, split_rule, store
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
@@ -189,6 +189,45 @@ def emit_sized(events: Events, ref: str, goal_id: str, sized: Sized, task_id: st
     )
 
 
+async def save(events: Events, goal_id: str, ref: str, repo: str, issue: Issue, sized: Sized) -> dict[str, Any] | None:
+    """Saves a sizing the model answered on the goal's link to the issue (REF, in REPO), with the issue's title and
+    labels and the hash of the text it read, and records it as `issue_sized`. Returns the record saved; None when
+    nothing was saved: another goal holds the issue, or an operator removed it or its repo. The sweep and Fix with
+    AI both size an issue and keep the answer this way.
+
+    The event is recorded whether or not the save happened or failed, since the goal paid for the sizing, and after
+    the save, so a page the event sends to read again finds the new size."""
+    record = {
+        **sized.record(issue),
+        "updated_at": issue.updated_at,
+        "text_hash": copies.text_hash(issue.title, issue.body),
+    }
+    title, labels = issue.title[:300], list(dict.fromkeys(issue.labels))
+    try:
+        saved = await asyncio.to_thread(
+            _save_sizing, ref, goal_id, repo, issue.depends_on, sized.size, record, title, labels
+        )
+    finally:
+        emit_sized(events, ref, goal_id, sized)
+    return record if saved else None
+
+
+def _save_sizing(
+    ref: str,
+    goal_id: str,
+    repo: str,
+    depends_on: list[str],
+    size: str,
+    record: dict[str, Any],
+    title: str | None,
+    labels: list[str] | None,
+) -> bool:
+    """Saves the issue's sizing on the goal's link. False when nothing was saved: another goal holds the issue,
+    or an operator removed it."""
+    with db.session(autocommit=True) as conn:
+        return store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels)
+
+
 @cache
 def _filed() -> dict[str, Any]:
     return json.loads(PLANNER_CONFIG_PATH.read_text(encoding="utf-8"))["issue_sizing"]
@@ -253,23 +292,17 @@ def size_prompt(issue: Issue, body_chars: int) -> prompts.Prompt:
     return prompts.render("size-issue-input", title=issue.title, body=body or prompts.render("no-description"))
 
 
-def known_missing(issue: Issue) -> list[str]:
-    """What the planner sees an issue lacks without a model: no list under an acceptance checks heading
-    (`issue_text.CHECK_HEADINGS`), no `Paths:` line."""
-    return [name for name, has in (("acceptance_checks", issue.checks), ("paths", issue.paths)) if not has]
-
-
 def parse(data: dict[str, Any], issue: Issue, model: str, usd_cost: str) -> Sized:
     """The model's answer as a Sized. SizingError for a bad size.
 
-    Whether checks or paths are missing is what `known_missing` reads; the model decides only a testable
+    Whether checks or paths are missing is what `issue_text.lacking` reads; the model decides only a testable
     outcome. Checks or paths the model calls missing that the issue has become doubts, with its reason.
     """
     size = data.get("size")
     if size not in SIZES:
         raise SizingError(f"the model named size {size!r}")
     said = [str(m) for m in data.get("missing") or [] if str(m) in MISSING]
-    known = known_missing(issue)
+    known = issue_text.lacking(issue.checks, issue.paths)
     missing = [m for m in MISSING if m in known or (m in said and m not in READ_BY_PLANNER)]
     reason = " ".join(str(data.get("missing_reason") or "").split())[:REASON_CHARS]
     doubts = [{"part": m, "reason": reason} for m in READ_BY_PLANNER if m in said and m not in known]

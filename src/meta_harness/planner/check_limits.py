@@ -31,7 +31,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
-from meta_harness import code_hosts, db, errors, said, work
+from meta_harness import code_hosts, db, errors, issue_text, said, work
 from meta_harness.planner import filings, goal_moves, store
 from meta_harness.supervisor import failures
 from meta_harness.trackers.base import TrackerError
@@ -297,14 +297,16 @@ def body(repo: str, checks: list[Check], waiting: int = 0) -> str:
         f"{code_hosts.WORKFLOWS_DIR} that defines it. Change only that limit. A limit of twice the usual time leaves "
         f"room for a slow runner, so a check that still stops there is the code's to fix.",
         "",
-        f"Paths: {code_hosts.WORKFLOWS_DIR}",
+        issue_text.paths_line([code_hosts.WORKFLOWS_DIR]),
         "",
-        "## Acceptance checks",
-        "",
-        "Each command finds the job that runs one check and passes when its `timeout-minutes` is at least the limit "
-        "named above. When it fails, it says which file and job to change.",
-        "",
-        *(f"- `{acceptance(check)}`" for check in checks),
+        *issue_text.checks_section(
+            [
+                "Each command finds the job that runs one check and passes when its `timeout-minutes` is at least the "
+                "limit named above. When it fails, it says which file and job to change.",
+                "",
+                *issue_text.check_items(acceptance(check) for check in checks),
+            ]
+        ),
     ]
     return "\n".join(lines)
 

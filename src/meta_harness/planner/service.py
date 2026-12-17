@@ -110,7 +110,7 @@ from meta_harness.planner import (
     cost_facts,
     drafting,
     epics,
-    fix_issue,
+    completing,
     goal_costs,
     intake,
     issue_repo,
@@ -1428,7 +1428,7 @@ def create_app(
     drafting.check_settings()
     repo_pick.check_settings()
     sizing.check_settings()
-    fix_issue.check_settings()
+    completing.check_settings()
     health_filing.check_settings()
     health_assess.check_settings()
     costs_api.check_settings()

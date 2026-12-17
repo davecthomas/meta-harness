@@ -313,3 +313,22 @@ def test_a_plan_drafted_from_an_issue_asking_for_a_chrome_check_has_no_task_for_
     assert not any("Chrome" in d["title"] or "Chrome" in d["body"] for d in found["drafts"])
     assert any("Chrome" in g for g in found["gaps"])
     assert found["invalid"] == []
+
+
+def test_a_check_changed_under_any_checks_heading_changes_the_task_and_the_same_checks_change_nothing():
+    """A plan's diff read its checks only under `## Acceptance checks`, so a check changed under `## Tests` or
+    `## Done when` read as a reworded task. It reads them under every heading the planner does (issue_text)."""
+    tests = draft("api", body="Build api.\n\n## Tests\n\n- `uv run pytest -q tests/api`\n\n## Notes\n\nSoon.")
+    done = draft("ui", body="Build ui.\n\n### Done when:\n\n- [ ] the page loads\n")
+    before = {"drafts": [tests, done]}
+    changed_tests = {**tests, "body": tests["body"].replace("tests/api", "tests/api_v2")}
+    changed_done = {**done, "body": done["body"].replace("the page loads", "the page loads fast")}
+
+    found = plans.diff(before, {"drafts": [changed_tests, changed_done]})
+
+    assert [e["id"] for e in found["changed"]] == ["api", "ui"] and found["reworded"] == []
+    # The same checks, spaced or worded around differently, are no change to them.
+    respaced = {**tests, "body": tests["body"].replace("- `uv run", "-   `uv  run").replace("Soon.", "Later.")}
+    unchanged = plans.diff(before, {"drafts": [respaced, done]})
+    assert unchanged["changed"] == [] and [e["id"] for e in unchanged["reworded"]] == ["api"]
+    assert plans.diff_lines(plans.diff(before, before)) == ["No task changes"]

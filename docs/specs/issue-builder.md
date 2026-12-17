@@ -50,28 +50,20 @@ it.
 
 | Step | Existing code | Used today by |
 |---|---|---|
-| Complete an issue | Fix with AI (`planner/fix_issue.py`): one model call drafts the missing outcome, acceptance checks and `Paths:` line. The planning prompt (`plan-goal-issues`) fills the same gaps for issues it keeps. | A person pressing Fix with AI; the planning run |
-| Check completeness | `sizing.known_missing`, `splits.lacking` | The sweep's sizing; splits |
-| Size an issue | `planner/sizing.py` `size_issue` (one model call, `Sized`: size, reasons, missing, split, doubts) | The sweep, when it takes in an issue |
+| Complete an issue | Fix with AI's drafting (`planner/completing.py`): one model call drafts the missing outcome, acceptance checks and `Paths:` line. The planning prompt (`plan-goal-issues`) fills the same gaps for issues it keeps. | A person pressing Fix with AI; the planning run |
+| Check completeness | `issue_text.lacking` | The sweep's sizing; splits; plan approval (`ready.incomplete`) |
+| Size an issue | `planner/sizing.py` `size_issue` (one model call, `Sized`: size, reasons, missing, split, doubts), and `sizing.save`, which keeps the answer on the goal's link and records `issue_sized` | The sweep, when it takes in an issue; Fix with AI |
 | Size a plan's new tasks | `planner/draft_sizes.py` (`findings`, `with_sizes`, resize rounds) | Planning |
 | The rule for too large | `planner/split_rule.py` (`max_parts`, the split prompts) | Planner, sizer, Split draft |
 | Split a too-large issue | `planner/splits.py` (draft, compose, order), `planner/split_issue.py`, `planner/auto_split.py` | A person's Split; the planner's own split of a held issue |
 | File once, move to the pick-up status, assign | The issue builder, over `filings.once` and `filings.settle` | Every creator |
+| The `Acceptance checks` section and the `Paths:` line | `issue_text.checks_section`, `check_items`, `paths_line` | Every creator |
 | Text written to a tracker | `outbound.prepare` | Every writer |
 
 ### The same step written more than once
 
-Each of these becomes one function the builder owns, and the copies go:
-
-- **What an issue lacks** is read by `sizing.known_missing`, `splits.lacking` and `ready.incomplete`, each with its own
-  words for the same two gaps. `plans.CHECKS_HEADING` knows one of the seven headings `issue_text.CHECK_HEADINGS` does.
-- **The `Acceptance checks` section and the `Paths:` line** are put together by hand in `splits.compose`,
-  `fix_issue.draft_text` and `section_text`, `follow_ups.ending`, `base_fix.body`, `check_limits` and
-  `health/filing.body`.
-- **What a plan adds to an issue** is worked out twice in `fix_issue.py`: `planned_parts` and `Fixer.add_planned`.
-- **A parent the tracker refused** is recorded by two functions named `parent_refused`, in `planning.py` and
-  `split_issue.py`.
-- **Sizing an issue and saving the answer** is in `sweep._size` and `Fixer.size_again`, nearly line for line.
+- **A plan's new task must hold its checks under `## Acceptance checks`** (`plans.CHECKS_HEADING` in `plans.problems`),
+  while `issue_text.lacking` reads checks under any of `issue_text.CHECK_HEADINGS`.
 
 ## Who creates issues today
 
@@ -94,9 +86,9 @@ body, repo, labels, where it goes, who it is for) and gets back the issue it wro
 gives back either the ready issue, or the parts it was split into, or why it could not make one ready. It runs the
 same steps for every draft:
 
-1. **Complete.** It checks what the draft lacks (`sizing.known_missing` and `splits.lacking`, one function), and
-   drafts what is missing with Fix with AI's drafting, moved into the builder (or a shared module both use). A draft
-   that comes complete (a plan's task, a split's part, System health's checked bug) skips the call.
+1. **Complete.** It checks what the draft lacks (`issue_text.lacking`), and drafts what is missing with Fix with AI's
+   drafting (`completing.draft_fix`). A draft that comes complete (a plan's task, a split's part, System health's
+   checked bug) skips the call.
 2. **Size.** It sizes the draft with `sizing.size_issue`. A plan's task that `draft_sizes` already sized carries its
    size, and is not sized again. A draft that is too large goes to step 3.
 3. **Split if too large.** It splits with `splits.py`, at most `split_rule.max_parts` parts, and sends each part
@@ -202,8 +194,8 @@ can run on each before it is moved.
 Each part is its own pull request, merged in order. Each refactors first, so behavior changes only where the part
 says.
 
-1. **Completing and sizing.** Add steps 1 and 2 to the builder, moving Fix with AI's drafting and the sizer's call
-   into it. Creators that were not completing or sizing now are.
+1. **Completing and sizing.** Add steps 1 and 2 to the builder, calling Fix with AI's drafting (`completing.py`) and
+   the sizer (`sizing.size_issue`, `sizing.save`). Creators that were not completing or sizing now are.
 2. **Splitting.** Add step 3, moving the split drafting from `splits`/`auto_split` behind the builder.
 3. **The pick-up rule.** Rules 2 and 3: a "not chosen" pick-up status means nothing is ready and nothing is written
    ("no statuses" is unchanged); the
@@ -232,7 +224,5 @@ No test calls a model or a tracker.
 
 ## Open questions
 
-- Where Fix with AI's drafting lives: in the builder, or a shared module the builder and the Fix with AI route both
-  call.
 - Where a draft the builder could not make ready shows, when no goal holds it: on the sysadmin's list beside the failed
   moves, or on each creator's page.

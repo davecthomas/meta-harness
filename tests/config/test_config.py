@@ -972,7 +972,7 @@ def test_the_planner_starts_when_the_saved_planning_names_no_embedding_model(cli
     """Production's case: a planning configuration saved before the embedding setting uses the file's model.
     The models document made from it has none for that job, and must not blank the file's: the planner
     refused to start."""
-    from meta_harness.planner import drafting, fix_issue, planning, similar_goals, sizing
+    from meta_harness.planner import completing, drafting, planning, similar_goals, sizing
 
     monkeypatch.setenv(store.SOURCE_ENV, "db")
     saved = client.get("/v1/config/planning").json()["document"]
@@ -991,7 +991,7 @@ def test_the_planner_starts_when_the_saved_planning_names_no_embedding_model(cli
         conn.execute("UPDATE config.config_version SET document = %s WHERE kind = 'ai_models'", (json.dumps(made),))
     store._cache.clear()
 
-    for module in (drafting, sizing, fix_issue, planning, similar_goals):
+    for module in (drafting, sizing, completing, planning, similar_goals):
         module.check_settings()
     assert similar_goals.settings()["model"] == "openai:text-embedding-3-small"
     # And the document can be saved as it is.

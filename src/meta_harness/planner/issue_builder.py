@@ -22,7 +22,7 @@ raises: a move or an assignment the tracker refuses is logged and recorded, and 
 tracker.
 
 `checked` is the writing pass a creator runs on a model's words before it composes a draft from them, with the
-pass's record.
+pass's record. `parent_refused` records an issue the tracker filed without the parent its draft named.
 """
 
 from __future__ import annotations
@@ -167,6 +167,18 @@ def _said(ref: str, settled: filings.Settled) -> None:
             settled.unset,
             extra={"problem": "setup", "fix_at": "config:trackers"},
         )
+
+
+def parent_refused(events: Any, goal_id: str, ref: str, parent: str, from_ref: str, action: str) -> None:
+    """Records that the tracker filed REF without PARENT, the parent its draft named, which it refused, as
+    `issue_parent_refused`. FROM_REF: the issue REF was split from, "" for none. ACTION: what a person does about
+    it, in the creator's words."""
+    events.emit(
+        "issue_parent_refused",
+        {"ref": ref, "parent": parent, "from_ref": from_ref, "goal_id": goal_id, "action": action},
+        actor="planner",
+        tags={"goal_id": goal_id},
+    )
 
 
 @spend.records("writing_checked")
