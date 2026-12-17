@@ -1377,11 +1377,14 @@ a YOLO goal's own decision, writes them to the ticket before it becomes a task (
 writer is the one Fix with AI uses (`fix_issue.Fixer`): `Tracker.add_section` through `outbound.prepare`, as Muxxy's
 words with the goal as provenance. Checks go under `Acceptance checks`, or `More acceptance checks` when the ticket
 has that heading, and paths under `Paths` or `More paths`. A check or path the ticket holds already is not written
-twice. The issue is then sized again so its card updates. A ticket whose task has not ended is left as it is, as
+twice (`completing.plan_adds`, which Fix with AI's draft uses too). The issue is then sized again so its card
+updates. A ticket whose task has not ended is left as it is, as
 Fix with AI leaves it (`IssueInRun`). A ticket the tracker refuses is logged and left as it was: the approval goes on.
 
 **Fix with AI drafts from the repo.** `fix_issue.fix_draft` first offers what the goal's latest plan added to the ticket
 (`plan_view.added`) and the ticket lacks, with no model call. The model drafts only the marked parts that leaves.
+The drafting is its own module, `planner/completing.py`, apart from the routes: the model call (`draft_fix`), its
+prompt and `issue_fixing` settings, the sections' text, and the repo's tree.
 For a `Paths` part, the draft's input holds the repo's files read with `code_hosts.of(work).tree(repo)`, cut to the
 ones whose names share words with the ticket and to `issue_fixing.body_chars`. They travel in the `repo` value of
 `fix-issue-input` as `files_in_repo`, so the prompt keeps its values. A drafted path that is not in the tree is dropped
@@ -1713,7 +1716,8 @@ assign. `write` does the same steps for each, in order:
 The builder files an epic the same way, and neither moves nor assigns it. `write` raises only when the tracker made
 no issue. Once the tracker has made it, nothing after raises but what the creator's `filed` raises: the builder logs
 and records a refused move or assignee. No other code asks a tracker to create an issue
-(`tests/test_issue_writers.py`).
+(`tests/test_issue_writers.py`). An issue the tracker filed without the parent its draft named is recorded as
+`issue_parent_refused` by `issue_builder.parent_refused`, with what to do in the creator's words.
 
 `filings.move` is the one move of an issue to its pick-up status. The builder's settle step, `filings.recheck` and a
 press on a stuck follow-up all go through it. It records each issue that did not move as `filed_issue_pickup`, the
@@ -1793,13 +1797,18 @@ raw text included, then pick it by ref or press Run as written.
 ### Sizing and splitting issues
 
 A large issue can spend a task's whole limit without finishing. So one model call sizes each issue and lists its gaps
-(`planner/sizing.py`). The planner or an operator can split a large issue into parts that replace it. Once any part is
+(`planner/sizing.py`). The sweep and Fix with AI keep a sizing the same way (`sizing.save`): on the goal's link, then
+recorded as `issue_sized`, even when the link is no longer the goal's, since the call was paid for. The planner or an
+operator can split a large issue into parts that replace it. Once any part is
 recorded, the issue can't be split again, even if the tracker refused the others (`planner/split_issue.py`).
 
 The planner reads an issue's acceptance checks as the list items under a heading named Acceptance checks, More
 acceptance checks, Acceptance criteria, Tests, Checks, Done when or Definition of done, in any case and with or without
-a trailing colon (`issue_text.checks_as_written`). With none, `known_missing` marks the checks missing. A part the
-planner writes into an issue goes under `Acceptance checks`.
+a trailing colon (`issue_text.checks_as_written`). With none, `issue_text.lacking` marks the checks missing, and with
+no `Paths:` line, the paths. It is the one reading of what an issue lacks, for the sizer, a split's parts and a plan's
+new tasks alike; each says it in its own words. A part the planner writes into an issue goes under `Acceptance
+checks`. Every creator writes that section and the `Paths:` line with the same writers (`issue_text.checks_section`,
+`check_items`, `paths_line`), so what it writes reads back as written.
 
 An issue whose task stopped at a turn or time limit, with no pull request, is split the same way when the task is
 larger than one run (`supervisor/too_large.py`, `larger_than_a_run`). Muxxy splits it itself while it has an

@@ -34,6 +34,7 @@ from meta_harness.issue_text import checks_as_written, is_command, issue_paths
 
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 EXISTING_REF = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
+# The heading a plan's new task must hold its checks under: the one the planning prompt asks for (`problems`).
 CHECKS_HEADING = re.compile(r"^##\s+acceptance checks\s*$", re.IGNORECASE | re.MULTILINE)
 PLAN_COLUMNS = (
     "goal_id, version, drafts, invalid, source, task_id, note, created, created_by, created_at, items, summary, "
@@ -346,13 +347,10 @@ _KIND_WORDS = {
 }
 
 
-def _checks(body: str) -> str:
-    """A task's acceptance checks: its body from that heading to the next, without the spacing."""
-    found = CHECKS_HEADING.search(body or "")
-    if not found:
-        return ""
-    rest = body[found.end() :]
-    return " ".join(re.split(r"^##\s", rest, maxsplit=1, flags=re.MULTILINE)[0].split())
+def _checks(body: str) -> list[str]:
+    """A task's acceptance checks as written, under any heading the planner reads them under
+    (issue_text.checks_as_written), each without its spacing."""
+    return [" ".join(check.split()) for check in checks_as_written(body or "")]
 
 
 def diff(before: dict, after: dict) -> dict[str, list[dict[str, str]]]:

@@ -92,7 +92,15 @@ async def split_issue(
             """Records the part as created the moment it exists, so a split cut short records it as made."""
             created.append(part.ref)
             if parent and part.parent != parent:
-                parent_refused(events, goal_id, ref, part.ref, parent)
+                issue_builder.parent_refused(
+                    events,
+                    goal_id,
+                    part.ref,
+                    parent,
+                    ref,
+                    f"The tracker refused to make {parent} the parent of {part.ref}, split from {ref}, so {part.ref} "
+                    f"has no parent. Set its parent to {parent} in the tracker, or move it where it belongs.",
+                )
 
         for index, (title, body) in enumerate(parts):
             # The part's own words go through the writing pass; its Depends on: line, Split from line and
@@ -158,21 +166,3 @@ async def close_replaced(tasks: Any, goal_id: str, ref: str, task_id: str, creat
             err,
             extra={"problem": "outside"},
         )
-
-
-def parent_refused(events: Any, goal_id: str, original: str, part: str, parent: str) -> None:
-    """Records that a split's part was created without its original's parent, which the tracker refused, and
-    what a person does about it."""
-    events.emit(
-        "issue_parent_refused",
-        {
-            "ref": part,
-            "parent": parent,
-            "from_ref": original,
-            "goal_id": goal_id,
-            "action": f"The tracker refused to make {parent} the parent of {part}, split from {original}, so {part} "
-            f"has no parent. Set its parent to {parent} in the tracker, or move it where it belongs.",
-        },
-        actor="planner",
-        tags={"goal_id": goal_id},
-    )

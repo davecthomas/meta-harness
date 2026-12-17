@@ -60,7 +60,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import charter, db, outbound
+from meta_harness import charter, db, issue_text, outbound
 from meta_harness import problems, prompts
 from meta_harness.health import assess, rules, store
 from meta_harness.health import settings as health_settings
@@ -434,7 +434,7 @@ def body(problem: dict[str, Any], found: "assess.Check", repo: str, named: dict[
     if frames := raised(problem):
         lines += ["", RAISED_AT, "", *_fenced("\n".join(frames))]
     if directories:
-        lines += ["", f"Paths: {', '.join(directories)}"]
+        lines += ["", issue_text.paths_line(directories)]
     return "\n".join([*lines, "", f"Repo: {repo}"])
 
 

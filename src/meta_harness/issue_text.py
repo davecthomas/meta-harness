@@ -1,9 +1,11 @@
-"""What an issue's text says about its task: the paths it names, its acceptance checks, and the rule on paths a
-run is given. Read from the text alone, with no call to a code host or a tracker, so every tracker adapter and the
-planner read an issue the same way (AGENTS.md).
+"""What an issue's text says about its task: the paths it names, its acceptance checks, what it lacks of those, and
+the rule on paths a run is given. Read from the text alone, with no call to a code host or a tracker, so every
+tracker adapter and the planner read an issue the same way (AGENTS.md). The writers here (`paths_line`,
+`checks_section`, `check_items`) put those parts into an issue's text in the form the readers take back.
 """
 
 import re
+from collections.abc import Collection, Iterable
 
 from meta_harness import prompts
 
@@ -24,6 +26,11 @@ def issue_paths(body: str) -> list[str]:
             if path and path not in found:
                 found.append(path)
     return found
+
+
+def paths_line(paths: Iterable[str]) -> str:
+    """The `Paths:` line naming PATHS, as issue_paths reads it back."""
+    return f"Paths: {', '.join(paths)}"
 
 
 def paths_rule(description: str, kind: str) -> str:
@@ -74,6 +81,25 @@ def checks_as_written(body: str) -> list[str]:
 def acceptance_checks(body: str) -> list[str]:
     """The checks under the acceptance checks headings (checks_as_written), with backticks removed."""
     return [check.strip("`") for check in checks_as_written(body)]
+
+
+def checks_section(lines: Iterable[str]) -> list[str]:
+    """The lines of an `## Acceptance checks` section, the heading Muxxy writes (CHECK_HEADINGS' first): the
+    heading, a blank line, then LINES, its checks (check_items, or checks in words) and any words before them."""
+    return ["## Acceptance checks", "", *lines]
+
+
+def check_items(commands: Iterable[str]) -> list[str]:
+    """Each command as a list item in backticks: what checks_as_written reads, and what is_command knows for one."""
+    return [f"- `{command}`" for command in commands]
+
+
+def lacking(checks: Collection[str], paths: Collection[str]) -> list[str]:
+    """What an issue lacks of the two parts its text alone shows, by the name the planner, the sizer and the
+    model give each: "acceptance_checks" with no check under a heading of CHECK_HEADINGS, "paths" with no
+    `Paths:` line. CHECKS and PATHS: what acceptance_checks and issue_paths read in its text. Each caller says
+    the names in its own words."""
+    return [part for part, has in (("acceptance_checks", checks), ("paths", paths)) if not has]
 
 
 def is_command(check: str) -> bool:
