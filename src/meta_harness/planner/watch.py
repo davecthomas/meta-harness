@@ -26,7 +26,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 import psycopg
 from fastapi import Depends, FastAPI
@@ -73,6 +73,9 @@ NOT_WATCHING = "This goal watches no label, so there is nothing to turn on or of
 class WatchIn(BaseModel):
     # The repos the watch is limited to. Empty: every repo the goal's owner can push to.
     repos: list[str] = Field(default_factory=list)
+    # A card of New goal that sets the rest of the goal, the budget and the level aside: self_healing, the
+    # Self-healing system (self_healing.py).
+    preset: Literal["self_healing"] | None = None
 
 
 class WatchSet(BaseModel):
@@ -149,21 +152,30 @@ def _label(goal: dict[str, Any]) -> str:
     return str(goal.get("label") or "").strip().lower()
 
 
+def lock(conn: psycopg.Connection, label: str) -> None:
+    """Locks the label until the caller's transaction ends, so a second request that saves a watch of it waits,
+    then sees the first one's watch. Every look for another goal that watches a label takes it first."""
+    if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
+        raise errors.Fault("The look for another goal that watches the label ran outside a transaction.")
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"watch:{label.strip().lower()}",))
+
+
+def watching_now() -> list[dict[str, Any]]:
+    """Every open goal whose watch is on, read as the deployment: the row rules hide other people's goals from the
+    person who asks. Read under `lock`, what it finds stays true until the save commits."""
+    with db.session(work.Work.for_deployment("the goals that watch a label"), autocommit=True) as read:
+        return store.watching_goals(read)
+
+
 def refuse_taken(conn: psycopg.Connection, goal: dict[str, Any], who: str) -> None:
     """Refuses a watch whose label another open goal watches in the same place. Run it in the transaction that
     saves the watch: it locks the label until that transaction ends, so a second request for the label waits,
     then sees the first one's watch. conn: that transaction's connection. goal: the goal, or the goal to be, with
     its label, tracker, tracker settings and watch. who: the person asking, who is told which goal only when it
     is their own."""
-    if conn.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
-        raise errors.Fault("The look for another goal that watches the label ran outside a transaction.")
     label = _label(goal)
-    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"watch:{label}",))
-    # On a connection of its own, as the deployment: the row rules hide other people's goals from the person who
-    # asks. The lock keeps what it reads true until the save commits, since every save of a watch takes it first.
-    with db.session(work.Work.for_deployment("the goals that watch a label"), autocommit=True) as read:
-        others = store.watching_goals(read)
-    for other in others:
+    lock(conn, label)
+    for other in watching_now():
         if other["id"] == goal.get("id") or _label(other) != label:
             continue
         yours = owners.owner_of(other) == who.strip().lower()

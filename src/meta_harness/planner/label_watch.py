@@ -15,9 +15,10 @@ now. A goal is looked at by one look at a time. A look:
    for its repo stays held (store.reopen_link); this goal's open link that is held for its repo (`no_repo`) is
    placed again when the issue now names a repo, or when the planner picked a repo for it that was never used;
 3. gives it a repo: an issue of GitHub or Muxxy's own tracker is in its own repo; any other names it (a
-   `Repo:` line or a `repo:<name>` label) among the repos its owner can push to, or goes to
-   `repo_pick.place`, whose one repo and reason are kept on the link; with no pick, or a repo the owner cannot
-   push to, it joins held (`no_repo`); one naming a repo outside the goal's limit is left alone;
+   `Repo:` line or a `repo:<name>` label) among the repos its owner can push to (the registered ones for a goal
+   the system owns, which works as the GitHub App), or goes to `repo_pick.place`, whose one repo and reason are
+   kept on the link; with no pick, or a repo the owner cannot push to, it joins held (`no_repo`); one naming a
+   repo outside the goal's limit is left alone;
 4. adds it: a new repo joins the goal's `repos` (a `goal_changed` event), the issue joins through
    `store.add_refs` with an `issue_added` event, and the goal is swept at once. The sweep works in the repo
    the link holds (sweep._take_in_added).
@@ -38,6 +39,7 @@ from typing import Any
 from meta_harness import db, environment, fallback, github_user, goal_repos, owners, passes, work
 from meta_harness.events.client import Events
 from meta_harness.planner import epics, planning, reach, repo_pick, store, watch
+from meta_harness.planner import repos as registered
 from meta_harness.planner.sweep import SweepResult, goal_tracker
 from meta_harness.planner.tracker import Issue, Tracker
 from meta_harness.trackers import jira, own
@@ -280,8 +282,13 @@ class _Writable:
         self._repos: list[dict[str, Any]] | None = None
 
     async def repos(self) -> list[dict[str, Any]]:
-        """Each with what the code host says of it: its name, description, language and last push."""
+        """Each with what the code host says of it: its name, description, language and last push. A goal owned by
+        the system, the Self-healing system, works as the GitHub App, in the registered repos: no person's
+        connection reads them."""
         if self._repos is None:
+            if owners.is_system(self.owner):
+                self._repos = [{"name": repo.name, "access": "write"} for repo in registered.registry().values()]
+                return self._repos
             found = await reach.offered(self.owner)
             self._repos = [r for r in found.get("repos") or [] if r.get("access") == "write"]
         return self._repos

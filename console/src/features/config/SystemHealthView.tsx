@@ -9,6 +9,7 @@ import { Facts } from "../../components/ui";
 import { adminApi } from "../admin/api";
 import { AUTONOMY, AutonomyPicker, type Autonomy } from "../goals/autonomy";
 import { changed, type Staging } from "./ConfigViews";
+import { FixingRow } from "./FixingRow";
 import { setIn } from "./staging";
 import { useData } from "../../data";
 import { usd } from "../../money";
@@ -289,6 +290,11 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             {repo || (health.error || !health.data ? unread : "Not registered yet")}
           </Text>,
           "A System health goal changes the repo Muxxy runs from. Until you register it under Repos, System health is off.",
+        ],
+        [
+          "Fixing",
+          <FixingRow />,
+          "The goal that watches the label and fixes each issue System health files. You set its budget per month and its level when you start it, and change them with Change goal. While it watches, Issue tracker and Project can't change.",
         ],
         [
           "When a defect is high",

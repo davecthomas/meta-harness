@@ -53,6 +53,10 @@ export function RunsStep(props: {
   systemParallel: number | null;
   readable: boolean;
   issueSource: IssueSource | undefined;
+  // The number the step shows: 4, or 2 for a card that sets what steps 2 and 3 ask (the Self-healing system).
+  n?: number;
+  // What such a card set, in one line above the fields.
+  sets?: ReactNode;
 }) {
   const { form, locked } = props;
   const { source, watching, autonomy, budget, overage, priority, parallel, reviews, startAfter, startNames, chosen, label, untracked, plansOnly, createEpic, trackerSettings, trackerTitle } = form;
@@ -65,7 +69,8 @@ export function RunsStep(props: {
   const budgetNote = <CeilingNote ceiling={ceiling} reached={atCeiling} sysadmin={sysadmin} />;
   const budgetText = budget === "" ? "No budget" : usdShort(budget);
   return (
-    <StepPanel n={4} question="How should it run?" answer={form.runsAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} onEdit={props.onEdit}>
+    <StepPanel n={props.n ?? 4} question="How should it run?" answer={form.runsAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} onEdit={props.onEdit}>
+      {props.sets}
       {/* Written by Muxxy from the issues or the spec: shown here, where the goal is looked over before it is saved. */}
       {source !== "describe" && !watching && props.describing}
       {props.asksEpic && createEpic && (

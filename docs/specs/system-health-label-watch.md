@@ -89,8 +89,8 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
 
 ## Tests
 
-- No code makes a goal owned by `system`. Only a goal that watches `muxxy:system-health` gets the `sysadmin`
-  audience.
+- Only the Self-healing system preset makes a goal owned by `system`. Only a goal that watches
+  `muxxy:system-health` gets the `sysadmin` audience.
 - System health files each kind of problem `store.auto_hold` holds without the label, and "Send to the
   self-healing goal" adds it.
 - The card's goal watches the tracker and project from System health's settings, limited to Muxxy's own repo. An

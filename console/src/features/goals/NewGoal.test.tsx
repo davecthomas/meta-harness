@@ -1180,3 +1180,105 @@ test("going back to a start that shows a choice shows it as the person left it",
   await next(2);
   expect((screen.getByRole("checkbox", { name: PLAN_ONLY }) as HTMLInputElement).checked).toBe(true);
 });
+
+// The Self-healing system card (planner/self_healing.py). The label is the planner's to name: no file here spells
+// System health's own.
+const HEALING_LABEL = "mh:health-label";
+const HEALING = { label: HEALING_LABEL, title: "Self-healing system", tracker: "github", project: "", repo: "o/a", goal: null };
+const SYSADMIN = { identity: "root@example.com", roles: ["operator", "admin", "sysadmin"] };
+
+// The fake API for a person, a sysadmin when me says so, and the read the card and the Fixing row share.
+function healingStub(created: Record<string, unknown>[], me: unknown, healing: unknown = HEALING, asked: string[] = []) {
+  stub(created, asked, (url) => {
+    if (url === "/v1/me") return respond(me);
+    if (url === "/v1/sysadmin/self-healing") return respond(healing);
+    return null;
+  });
+}
+
+function showAt(entry: string) {
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[entry]}>
+        <Routes>
+          <Route path="/goals/new" element={<NewGoal />} />
+          <Route path="/goals/:goalId" element={<p>Goal page</p>} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+test("only a sysadmin sees the Self-healing system card, and only the sysadmin's address picks it", async () => {
+  const asked: string[] = [];
+  healingStub([], { identity: "ana@example.com", roles: ["operator"] }, HEALING, asked);
+  showAt("/goals/new?from=self_healing&step=4");
+  expect(await screen.findByTestId("source-watch")).toBeTruthy();
+  expect(screen.queryByTestId("source-self_healing")).toBeNull();
+  // The address names a start this person does not have: the page asks the first question.
+  expect(screen.getByTestId("step-1").getAttribute("data-open")).toBe("true");
+  expect(screen.queryByText("How should it run?")).toBeNull();
+  // The card's read is a sysadmin's: anyone else's New goal never asks for it.
+  await waitFor(() => expect(asked).toContain("GET /v1/me"));
+  expect(asked.filter((call) => call.includes("/v1/sysadmin/"))).toEqual([]);
+  cleanup();
+
+  healingStub([], SYSADMIN);
+  showAt("/goals/new");
+  const card = await screen.findByTestId("source-self_healing");
+  expect(within(card).getByText("Self-healing system")).toBeTruthy();
+  expect(within(card).getByText("Sysadmin")).toBeTruthy();
+});
+
+test("after the Self-healing system card, New goal asks only for the budget per month and the level, and sends the preset", async () => {
+  const created: Record<string, unknown>[] = [];
+  healingStub(created, SYSADMIN);
+  showAt("/goals/new");
+  fireEvent.click(await screen.findByTestId("source-self_healing"));
+
+  // Steps 2 and 3 are the card's: How should it run? is step 2, with one line on what the card set.
+  const runs = await screen.findByTestId("step-2");
+  expect(within(runs).getByText("How should it run?")).toBeTruthy();
+  expect(screen.queryByTestId("step-3")).toBeNull();
+  expect(screen.queryByText("Which repositories and issue tracker?")).toBeNull();
+  const sets = within(runs).getByTestId("self-healing-sets").textContent ?? "";
+  for (const said of ["Self-healing system", HEALING_LABEL, "GitHub Issues", "o/a", "Only sysadmins see it"]) expect(sets).toContain(said);
+  expect(within(runs).getByText("How much Muxxy does without asking")).toBeTruthy();
+  expect(screen.queryByTestId("more-settings")).toBeNull();
+  expect(screen.queryByTestId("description")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Change the goal's title" })).toBeNull();
+  expect(screen.getByTestId("goal-lacking").textContent).toBe("Set a budget per month in step 2.");
+
+  fireEvent.change(within(runs).getByLabelText(/Budget per month/), { target: { value: "50" } });
+  fireEvent.click(screen.getByRole("button", { name: "Start watching" }));
+
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created).toEqual([{ watch: { preset: "self_healing" }, max_usd: "50", autonomy: "standard" }]);
+});
+
+test("New goal opens with the Self-healing system card picked from the System health tab's link", async () => {
+  healingStub([], SYSADMIN);
+  showAt("/goals/new?from=self_healing&step=4");
+
+  expect(await screen.findByTestId("self-healing-sets")).toBeTruthy();
+  expect(screen.getByTestId("answer-1").textContent).toBe("Self-healing system");
+  expect(screen.getByTestId("step-2").getAttribute("data-open")).toBe("true");
+});
+
+test("with an open goal watching the label, the card links to it and starts no other", async () => {
+  const created: Record<string, unknown>[] = [];
+  const goal = { id: "g-heal", title: "Self-healing system", status: "active", autonomy: "full", in_progress: 1, spent_usd: "2.00", max_usd: "50.00" };
+  healingStub(created, SYSADMIN, { ...HEALING, goal });
+  showAt("/goals/new?from=self_healing&step=4");
+
+  await screen.findByTestId("self-healing-running");
+  const card = screen.getByTestId("source-self_healing");
+  const link = within(card).getByRole("link", { name: "Self-healing system" });
+  expect(link.getAttribute("href")).toBe("/goals/g-heal");
+  // The card is no button, and the page asks nothing more of it.
+  expect(card.tagName).not.toBe("BUTTON");
+  expect(screen.queryByText("How should it run?")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start watching" })).toBeNull();
+  expect(created).toHaveLength(0);
+});

@@ -17,7 +17,7 @@ import psycopg
 from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
-from meta_harness import db, errors, owners, shown, work
+from meta_harness import db, errors, shown, work
 from meta_harness.planner import actions, board, goal_changes, goal_moves, plan_api, plans, planning, repo_pick, store
 
 # The statuses of a task that has started: it runs, a person took it over, or it waits on an open pull request.
@@ -140,11 +140,12 @@ def _refused(
 ) -> list[str]:
     """Each reason the save would refuse the change, in the save's words (store.update and the route's repos)."""
     refused = []
-    if not now:
+    # A watching goal's repos are the ones its issues are in, so it may have none yet (watch.py).
+    if not now and not goal.get("watch"):
         refused.append(NO_REPO)
     if unreachable:
         refused.append(unreachable)
-    if owners.for_sysadmin(goal) and now != _names(goal["repos"]):
+    if store.system_set(goal) and now != _names(goal["repos"]):
         refused.append(SYSADMIN_FIXED)
     label = (change.label or "").strip()
     moved = label != (goal.get("label") or "") or now != _names(goal["repos"])

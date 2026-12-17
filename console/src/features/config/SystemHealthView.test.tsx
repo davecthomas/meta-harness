@@ -10,6 +10,7 @@ import { reasonTarget } from "./staging";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  healing = { goal: null };
 });
 
 const DOC = {
@@ -40,6 +41,8 @@ const GITHUB = { scheme: "github", title: "GitHub Issues", configured: true, goa
 
 // The label the Muxxy Health page's read names: the planner's, which no setting holds.
 const LABEL = "health-label";
+// What the Self-healing system read answers (planner/self_healing.py): the open goal that watches the label, or none.
+let healing: { goal: Record<string, unknown> | null } = { goal: null };
 
 function show(document: Record<string, any> = DOC, reasons: string[] = [], lists: "ok" | "down" = "ok", staged: [unknown[], unknown][] = [], ownRepo = "o/r", matched = "") {
   const asked: string[] = [];
@@ -47,6 +50,7 @@ function show(document: Record<string, any> = DOC, reasons: string[] = [], lists
     asked.push(url);
     if (url === "/v1/sysadmin/health-assignee") return respond({ account: document.assignee || matched, matched: !document.assignee && !!matched });
     if (url === "/v1/sysadmin/health") return respond({ repo: ownRepo, label: LABEL, problems: [], quiet: [] });
+    if (url === "/v1/sysadmin/self-healing") return respond({ label: LABEL, title: "Self-healing system", tracker: "jira", project: "VL", repo: ownRepo, ...healing });
     if (url === "/v1/me/defaults") return respond({ autonomy_modes: ["ask", "standard", "full", "yolo"] });
     if (url === "/v1/trackers") return respond({ default: "jira", trackers: [JIRA, GITHUB] });
     if (url.startsWith("/v1/trackers/github/choices/assignee")) return respond({ choices: [] });
@@ -240,4 +244,21 @@ test("the settings have no schedule: fixes merge as soon as they are ready", asy
   expect(screen.queryByText("Off hours")).toBeNull();
   expect(screen.queryByText("Quiet hours")).toBeNull();
   expect(screen.queryByText("Fixes started in a day")).toBeNull();
+});
+
+test("the Fixing row links the open goal that watches the label, with its status, level, work and spend", async () => {
+  healing = { goal: { id: "g-heal", title: "Self-healing system", status: "active", autonomy: "yolo", in_progress: 3, spent_usd: "42.1", max_usd: "200" } };
+  show();
+  const row = await screen.findByTestId("fixing-goal");
+  expect(screen.getByRole("link", { name: "Self-healing system" }).getAttribute("href")).toBe("/goals/g-heal");
+  expect(row.textContent).toBe("Self-healing system watches the label and fixes each issue. Active · YOLO · 3 issues in progress · $42.10 of $200.00 this month");
+  expect(screen.queryByText("Start the self-healing goal")).toBeNull();
+});
+
+test("with no goal watching the label, the Fixing row says so and opens New goal with the card picked", async () => {
+  show();
+  const row = await screen.findByTestId("fixing-none");
+  expect(row.textContent).toContain("No goal fixes these issues yet. Muxxy files them, and they wait for a person.");
+  const start = screen.getByRole("link", { name: "Start the self-healing goal" });
+  expect(start.getAttribute("href")).toBe("/goals/new?from=self_healing&step=4");
 });
