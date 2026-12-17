@@ -23,7 +23,7 @@ from fastapi import Depends, FastAPI
 from meta_harness import db
 from meta_harness.supervisor import moves, standing
 from meta_harness.tasks.client import TaskApiError
-from meta_harness.planner import membership
+from meta_harness.planner import membership, needs
 
 # The moves this action takes, and what each does in a few words. Any other first move is the operator's own.
 STEPS = {
@@ -51,11 +51,9 @@ ALWAYS_OPEN = ("cancel",)
 
 
 def step_for(task: dict) -> tuple[str, str]:
-    """(step, "") for a stuck task this action moves, or ("", why) for one it leaves. A task that is not an
-    operator's is not stuck: ("", "")."""
+    """(step, "") for a stuck task this action moves, or ("", why) for one it leaves. Which tasks are stuck is the
+    goal's needs list's to say (stuck): this only picks each one's step, from its ranked moves."""
     stood = task.get("standing") or {}
-    if stood.get("owner") != "operator":
-        return "", ""
     request = task.get("budget_request")
     if task.get("waiting_on") == "budget":
         if not request or request.get("for") != "task":
@@ -105,8 +103,12 @@ def take(tasks: Any, task: dict, step: str, who: str) -> None:
 def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], tasks: Any) -> None:
     """Adds the two routes. load(goal_id) reads the goal or answers 404."""
 
-    def stuck(goal_id: str) -> list[dict]:
-        found = membership.current(tasks.list(None, goal_id, None))
+    def stuck(goal: dict) -> list[dict]:
+        """The goal's tasks its needs list asks about (needs.of_goal, the one list of what needs a person), each
+        with its standing as its page serves it."""
+        found = membership.current(tasks.list(None, goal["id"], None))
+        asked = {need["task_id"] for need in needs.of_goal(goal, found) if need.get("task_id")}
+        found = [task for task in found if task["id"] in asked]
         with db.session(autocommit=True) as conn:
             stood = standing.for_tasks(conn, [task["id"] for task in found])
         return [task | {"standing": moves.served(stood.get(task["id"]), task)} for task in found]
@@ -114,15 +116,13 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     @app.get("/v1/goals/{goal_id}/unstick")
     async def would_unstick(goal_id: str, who: str = Depends(operator)) -> dict:
         """What getting the goal's stuck tasks moving would do, with nothing done."""
-        load(goal_id)
-        return plan(await asyncio.to_thread(stuck, goal_id))
+        return plan(await asyncio.to_thread(stuck, load(goal_id)))
 
     @app.post("/v1/goals/{goal_id}/unstick")
     async def unstick(goal_id: str, who: str = Depends(operator)) -> dict:
         """Take the recommended step for each of the goal's tasks that waits on a person. Answers with each
         task it moved and its step, each it could not move and the Task API's reason, and each it left."""
-        load(goal_id)
-        found = await asyncio.to_thread(stuck, goal_id)
+        found = await asyncio.to_thread(stuck, load(goal_id))
         by_id = {task["id"]: task for task in found}
         planned = plan(found)
         done, failed = [], []

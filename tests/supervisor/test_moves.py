@@ -194,7 +194,9 @@ def test_unstick_takes_no_step_for_a_closed_task_with_a_stale_record():
     # The goal's Unstick reads every task's record, closed ones too, and would try a retry the Task API refuses.
     task = CLOSED | {"standing": moves.served(STALE, CLOSED)}
 
-    assert unstick_api.plan([task]) == {"moves": [], "left": []}
+    # Which tasks Unstick looks at is the needs list's to say, and a closed task is never in it. Given one anyway,
+    # it takes no step for it.
+    assert unstick_api.plan([task])["moves"] == []
 
 
 def test_the_standings_step_owner_is_the_owner_of_every_situation_the_rules_return():

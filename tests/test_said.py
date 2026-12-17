@@ -495,7 +495,6 @@ def test_the_panels_openings_are_the_ones_the_consoles_tests_draw():
         "opens": said.PANEL_OPENS,
         "over": said.PANEL_OVER,
         "set_aside": said.PANEL_SET_ASIDE,
-        "set_aside_asked": said.PANEL_SET_ASIDE_ASKED,
     }
 
 
@@ -632,19 +631,18 @@ def test_a_failed_record_no_rule_reads_names_its_line_as_its_card_does():
     assert step == explain.RETRY
 
 
-def test_a_set_aside_task_opens_by_whether_it_asks_the_person_to_act():
+def test_a_set_aside_task_asks_nobody_and_still_offers_its_button_to_bring_it_back():
     from meta_harness.supervisor import moves
 
     task = {"id": "t-1", "status": "review_unresolved"}
     standing = {"owner": "planner", "situation": "set_aside"}
-    assert moves.asks("planner", "set_aside", standing, task)
-    asked = said.panel({}, "planner", set_aside=True, asked=True)["opening"]
-    assert asked == said.PANEL_SET_ASIDE_ASKED
-    assert "needs you" in asked
+    assert moves.asks("planner", "set_aside", standing, task), "its page offers the button that brings it back"
+    opening = said.panel({}, "planner", set_aside=True)["opening"]
+    assert opening == said.PANEL_SET_ASIDE == "I set this one aside so the rest of the goal can go on."
+    assert "need" not in opening, "the goal goes on without it: nothing asks the person (first principle 5)"
     behind = {**task, "status_changed_at": "2030-01-02T00:00:00+00:00"}
     old = {**standing, "checked_at": "2030-01-01T00:00:00+00:00"}
     assert not moves.asks("planner", "set_aside", old, behind)
-    assert said.panel({}, "planner", set_aside=True)["opening"] == "The goal goes on without it."
 
 
 def test_a_set_aside_review_says_how_many_findings_are_open():

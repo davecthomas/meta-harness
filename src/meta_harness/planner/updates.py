@@ -48,7 +48,7 @@ from meta_harness.planner import (
     splits,
     store,
 )
-from meta_harness.planner import voice, yolo
+from meta_harness.planner import membership, voice, yolo
 from meta_harness.planner.actions import ACTIONS, STATE_ACTIONS, actionable  # noqa: F401 - the names an update's callers use
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
@@ -712,9 +712,12 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
         raise UpdateError("the model wrote an empty update")
     from meta_harness.planner import needs
 
+    # An issue the goal no longer holds asks nobody (membership.py): a need the model wrote about one is dropped.
+    left = {row["ref"] for row in await asyncio.to_thread(membership.removed, goal["id"])}
+    wrote = [need for need in written.needs_you if (need.get("ref") or "") not in left]
     # Through the same filter as the one list (needs.py): at YOLO, no need is kept for a step Muxxy takes itself.
     written.needs_you = needs.without_steps_muxxy_takes(
-        goal, actionable(written.needs_you, goal, links, tasks_of_goal, suggestion, plan)
+        goal, actionable(wrote, goal, links, tasks_of_goal, suggestion, plan)
     )
     written.needs_you += assignees.needs(found.get("not_assigned"), written.needs_you)
     written.needs_you += ready.needs(found.get("not_moved"), written.needs_you)

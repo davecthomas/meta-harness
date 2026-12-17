@@ -272,6 +272,7 @@ def _goal_world(monkeypatch, acting: str) -> dict:
 
     monkeypatch.setattr(needs.db, "session", lambda *_a, **_k: contextlib.nullcontext(None))
     monkeypatch.setattr(store, "links", lambda conn, goal_id: [])
+    monkeypatch.setattr(store, "removed_links", lambda conn, goal_id: [])
     monkeypatch.setattr(store, "get", lambda conn, goal_id: goal)
     monkeypatch.setattr(plans, "latest", lambda conn, goal_id: plan)
     monkeypatch.setattr(suggestions, "current", lambda goal_id: None)

@@ -68,9 +68,19 @@ def world():
 
 
 def _task(tasks: Tasks, goal_id: str, name: str, owner: str = "operator", moves: tuple = (), **fields) -> str:
-    task = tasks.create(external_ref=f"ref-{goal_id}-{name}", goal_id=goal_id, title=name, name=name)
+    """A task of the goal's issue: the goal holds the issue, so its needs list asks about the task when its standing
+    leaves it to the operator."""
+    ref = f"github:o/r#{abs(hash((goal_id, name))) % 100000}"
+    task = tasks.create(external_ref=ref, goal_id=goal_id, title=name, name=name)
+    # A task a person is asked about has stopped: it failed, unless the test says where it stopped.
+    task.update({"status": "failed" if owner == "operator" and not fields.get("waiting_on") else task["status"]})
     task.update(fields)
     with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.issue_link (ref, goal_id, repo, state, depends_on, task_id, title) "
+            "VALUES (%s, %s, 'o/r', 'open', '{}', %s, %s)",
+            (ref, goal_id, task["id"], name),
+        )
         standing.save(conn, task["id"], Decision(owner, "stuck", f"{name} is stuck", ask="Do something.", moves=moves))
     return task["id"]
 
@@ -78,14 +88,19 @@ def _task(tasks: Tasks, goal_id: str, name: str, owner: str = "operator", moves:
 def test_each_stuck_task_takes_its_first_recommended_step_and_the_rest_are_left_with_why(world):
     client, tasks = world
     goal_id = _goal(client, _label())["id"]
-    merge = _task(tasks, goal_id, "clean", moves=("merge", "cancel"))
+    pull = {"status": "ready", "pr_url": "https://github.com/o/r/pull/1"}
+    merge = _task(tasks, goal_id, "clean", moves=("merge", "cancel"), **pull)
     over = _task(tasks, goal_id, "conflicted", moves=("start_over", "retry", "cancel"))
     stronger = _task(tasks, goal_id, "unresolved", moves=("retry_stronger", "retry", "merge_as_is"))
-    person = _task(tasks, goal_id, "needs approval", moves=("open_pull_request", "merge"))
+    person = _task(tasks, goal_id, "needs approval", moves=("open_pull_request", "merge"), **pull)
     asks = {"for": "task", "to_usd": "9.00", "add_usd": "1", "over_ceiling": False}
-    raised = _task(tasks, goal_id, "short", waiting_on="budget", budget_request=asks)
-    capped = _task(tasks, goal_id, "capped", waiting_on="budget", budget_request=asks | {"over_ceiling": True})
-    for_goal = _task(tasks, goal_id, "goal budget", waiting_on="budget", budget_request={"for": "goal"})
+    raised = _task(tasks, goal_id, "short", status="running", waiting_on="budget", budget_request=asks)
+    capped = _task(
+        tasks, goal_id, "capped", status="running", waiting_on="budget", budget_request=asks | {"over_ceiling": True}
+    )
+    for_goal = _task(
+        tasks, goal_id, "goal budget", status="running", waiting_on="budget", budget_request={"for": "goal"}
+    )
     _task(tasks, goal_id, "working", owner="workflow")
     _task(tasks, goal_id, "the Task Manager has it", owner="supervisor")
 
@@ -143,4 +158,5 @@ def test_a_task_with_no_move_is_left_with_what_its_standing_asks(world):
 
     assert would == {"moves": [], "left": [{"task_id": bare, "name": "no moves", "why": "Do something."}]}
     assert client.get("/v1/goals/g-none/unstick", headers=OPERATOR).status_code == 404
-    assert unstick_api.step_for({"id": "t", "standing": None}) == ("", "")
+    # Which tasks are stuck is the needs list's to say; a task it names with no move left is left with why.
+    assert unstick_api.step_for({"id": "t", "standing": None}) == ("", "it has no step that can be taken for you")
