@@ -140,8 +140,8 @@ def register(
     @app.get("/v1/sysadmin/health", dependencies=[Depends(auth.admin_only)])
     def health(who: str = Depends(operator)) -> dict:
         """Every problem of the last week, by kind, defect first, high before normal, with the buttons its row
-        offers. repo: where its code is, for a link to the line; kinds and dismiss_for: what the row's choices are
-        picked from."""
+        offers. repo: where its code is, for a link to the line; label: the one each filed issue carries; kinds and
+        dismiss_for: what the row's choices are picked from."""
         _, suggestions, repo = _settings()
         how, off_because = _filing()
         # Read as the deployment, past each user's row rules: a problem names whichever user's goal or task it
@@ -170,6 +170,9 @@ def register(
             "problems": causes.grouped(found),
             "quiet": causes.grouped(quiet),
             "repo": repo,
+            # The label of each issue System health files, unless a sysadmin decides on its fix: no setting holds it,
+            # so the settings page shows it from here (settings.LABEL).
+            "label": health_settings.LABEL,
             "suggestions": suggestions,
             "kinds": list(rules.KINDS),
             "dismiss_for": list(rules.DISMISS_FOR),

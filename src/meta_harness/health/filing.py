@@ -5,27 +5,33 @@ sweep finds it high. `suggestions` off, or System health off (a setting that is 
 unset), files nothing: the refusal says which setting and where to fix it.
 
 Filing looks first for an open issue that already holds the signature: the one the problem was filed as, else one
-carrying the System health label whose body names the signature, or, for an issue filed before signatures included
-the file, its template signature and its file. When it finds one, it links the problem to it
-and comments with the new counts. Otherwise it checks the tracker can take the issue (its label, its issue type),
-then the `health_issue` job drafts the title and the Problem, Fix and Tests sections from the facts the services
-logged and the code around the line that logged it. Code writes the facts, one message as its template, and the
-`Paths:` line. A draft is kept on the problem until the issue is filed, so a retry never pays for another, and a
-draft that fails is not tried again for that problem for a day, nor at all once DRAFT_FAILURES_PER_DAY failed.
+carrying System health's label, or the one it carried while the label was a setting, whose body names the
+signature, or, for an issue filed before signatures included the file, its template signature and its file. When it
+finds one, it links the problem to it and comments with the new counts. Otherwise it checks the tracker can take the
+issue (its label, its issue type), then the `health_issue` job drafts the title and the Problem, Fix and Tests
+sections from the facts the services logged and the code around the line that logged it. Code writes the facts, one
+message as its template, and the `Paths:` and `Repo:` lines: the repo is Muxxy's own, so a goal that watches the
+label places the issue there without asking a model. A draft is kept on the problem until the issue is filed, so a
+retry never pays for another, and a draft that fails is not tried again for that problem for a day, nor at all once
+DRAFT_FAILURES_PER_DAY failed.
 
 What the services logged may reach a public repo, so before the model or the issue sees it, credentials, email
 addresses, addresses other than the code host's, and the titles of the goals and tasks it names are taken out,
 and the issue quotes one message as its template, with quoted text and every word holding a digit masked. Every
 text goes through `outbound.prepare` with redaction forced on. The issue is created in the System health
 settings' tracker and project, as their issue type (Jira: GitHub has no issue types, so it is not used there),
-with their label, moved to the project's pick-up status and assigned to their assignee.
+moved to the project's pick-up status and assigned to their assignee. It carries System health's label
+(settings.LABEL), which a goal that watches it fixes, unless the problem waits for a sysadmin, as store.labeled
+decides: such as one the health code logged, or one that came back after a deployed fix.
 
 While a problem is filed, `follow` reads its issue and tells it what changed, whatever the settings say now:
 at most once a day, only when the problem's priority changed or its counts rose by half, and once when it goes
 quiet. An issue closed as work that will not be done, by a person and with no goal holding it, dismisses the
 problem for good; reopened, the problem is filed again. Any other close keeps the problem filed with its issue
 marked closed, and the problem coming back reopens the issue with a comment. An issue that cannot be read is
-read once a day after that, and one that is gone is offered to be filed again.
+read once a day after that, and one that is gone is offered to be filed again. When what store.labeled decides
+changes, the open issue gains the label or loses it, once for each change, so a label a person adds or takes off by
+hand stays; an issue filed before the label was fixed gains it once, unless its problem is held.
 
 A problem's summary (health/summary.py) opens its issue's body under "In short". One written or rewritten after the
 issue was filed rides on the next comment; the first one an issue gets is posted by itself when no comment is due.
@@ -55,7 +61,7 @@ from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import filings
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.run_service.provenance import ISSUE, Provenance
-from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Source, TrackerError, scheme_of
+from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Issue, Source, TrackerError, scheme_of
 from meta_harness import errors
 from meta_harness import work
 from meta_harness import ai
@@ -479,11 +485,12 @@ async def structured(
     return answer.data, answer.model, answer.usd
 
 
-def body(problem: dict[str, Any], drafted: Draft, named: dict[str, str] | None = None) -> str:
+def body(problem: dict[str, Any], drafted: Draft, repo: str, named: dict[str, str] | None = None) -> str:
     """The issue's description: the problem's summary when it has one (health/summary.py), the Problem, Fix and
     Tests sections, then what code writes: the facts, the newest message as its template, where the exception was
-    raised when the record carried one, and the `Paths:` line, the directories of the logging file and of the
-    innermost frame in Muxxy's code, where the fault most likely is."""
+    raised when the record carried one, the `Paths:` line, the directories of the logging file and of the
+    innermost frame in Muxxy's code, where the fault most likely is, and the `Repo:` line naming Muxxy's own repo,
+    which a goal that watches the label reads as the issue's repo (jira.repos_named)."""
     places = [problem["path"], *(place[0] for place in [problems.own_frame(raised(problem))] if place)]
     directories = list(dict.fromkeys(str(PurePosixPath(path).parent) for path in places if path))
     directories = [directory for directory in directories if directory != "."]
@@ -512,7 +519,7 @@ def body(problem: dict[str, Any], drafted: Draft, named: dict[str, str] | None =
         lines += ["", RAISED_AT, "", *_fenced("\n".join(frames))]
     if directories:
         lines += ["", f"Paths: {', '.join(directories)}"]
-    return "\n".join(lines)
+    return "\n".join([*lines, "", f"Repo: {repo}"])
 
 
 def _noted(problem: dict[str, Any], quiet: bool = False) -> dict[str, Any]:
@@ -603,10 +610,60 @@ async def _comment(tracker: Any, ref: str, text: str) -> None:
     await tracker.comment(ref, said)
 
 
-async def _existing(writer: Any, health: health_settings.Settings, problem: dict[str, Any]) -> str | None:
-    """The ref of an open issue that holds the problem's signature: the one it was filed as, else one carrying the
-    label whose body names it, else one filed before signatures included the file that names its template signature
-    and its file. None when there is none.
+async def _label(writer: Any, ref: str, labeled: bool, issue: Issue | None = None) -> None:
+    """Gives the issue System health's label, or takes it off. issue: as just read, so one that has the label, or
+    lacks it, is left alone; None when it was not read, since adding a label an issue has, or taking off one it
+    lacks, changes nothing.
+
+    Raises:
+        TrackerError, ValueError: The tracker refused the change, or the ref is not one of its own.
+    """
+    if issue is not None and (health_settings.LABEL in issue.labels) is labeled:
+        return
+    if labeled:
+        await writer.add_label(ref, health_settings.LABEL)
+    else:
+        await writer.remove_label(ref, health_settings.LABEL)
+
+
+async def _try_label(writer: Any, signature: str, ref: str, labeled: bool, issue: Issue | None = None) -> bool | None:
+    """_label, saying what to keep as the label the issue was given: labeled, or None when the tracker refused,
+    so the next read of the issue tries again. A refusal is logged and never stops what called it."""
+    try:
+        await _label(writer, ref, labeled, issue)
+    except (TrackerError, ValueError) as err:
+        log.warning(
+            "system health could not change the label on %s, the issue of problem %s: %s. It tries again when it "
+            "next reads the issue",
+            ref,
+            signature,
+            err,
+            extra={"problem": "outside"},
+        )
+        return None
+    return labeled
+
+
+async def _relabel(writer: Any, row: dict[str, Any], issue: Issue | None = None) -> None:
+    """Gives the problem's issue the label, or takes it off, when what store.labeled decides differs from what the
+    issue was given last (issue_labeled). So it changes once for each change of the problem, as when it comes back
+    after its fix, and a label a person added or took off in the tracker stays. An issue filed before the label was
+    fixed was given nothing: it gains the label once, unless its problem is held. row: the problem's row as kept,
+    updated here."""
+    labeled = store.labeled(row)
+    if row.get("issue_labeled") is labeled:
+        return
+    signature = str(row["signature"])
+    given = await _try_label(writer, signature, str(row["issue_ref"]), labeled, issue)
+    if given is not None:
+        await asyncio.to_thread(_set, signature, issue_labeled=given)
+        row["issue_labeled"] = given
+
+
+async def _existing(writer: Any, health: health_settings.Settings, problem: dict[str, Any]) -> Issue | None:
+    """An open issue that holds the problem's signature: the one it was filed as, else one carrying the label, or the
+    one System health's issues carried while the label was a setting, whose body names it, else one filed before
+    signatures included the file that names its template signature and its file. None when there is none.
 
     Raises:
         FilingError: The tracker's open issues could not be read, so a second issue for the signature could be
@@ -616,20 +673,22 @@ async def _existing(writer: Any, health: health_settings.Settings, problem: dict
     kept = problem["row"].get("issue_ref")
     if kept:
         try:
-            if (await writer.read(kept)).state == "open":
-                return str(kept)
+            if (issue := await writer.read(kept)).state == "open":
+                return issue
         except (TrackerError, ValueError) as err:
             log.info("system health could not read %s, the issue %s was filed as: %s", kept, signature, err)
+    found: list[Issue] = []
     try:
-        found = await writer.list_open(health.repo, health.label)
+        for label in (health_settings.LABEL, health_settings.OLD_LABEL):
+            found += await writer.list_open(health.repo, label)
     except (TrackerError, ValueError) as err:
         raise FilingError(
             f"the tracker's open issues could not be read, so Muxxy cannot tell whether one already holds this "
             f"problem: {err}. File it again once the tracker answers"
         ) from err
-    named = next((issue.ref for issue in found if signature in (issue.body or "")), None)
+    named = next((issue for issue in found if signature in (issue.body or "")), None)
     if named is None:
-        named = next((issue.ref for issue in found if _filed_before(problem, issue.body or "")), None)
+        named = next((issue for issue in found if _filed_before(problem, issue.body or "")), None)
     return named
 
 
@@ -653,9 +712,9 @@ async def _check_tracker(writer: Any, health: health_settings.Settings) -> None:
         FilingError: The tracker refused the label, or its project lists other issue types.
     """
     try:
-        await writer.ensure_label(health.repo, health.label)
+        await writer.ensure_label(health.repo, health_settings.LABEL)
     except (TrackerError, ValueError) as err:
-        raise FilingError(f"the tracker would not take the label {health.label}: {err}") from err
+        raise FilingError(f"the tracker would not take the label {health_settings.LABEL}: {err}") from err
     choices = getattr(writer, "choices", None)
     if not health.issue_type or choices is None:
         return
@@ -737,10 +796,18 @@ def _changed(events: Any, row: dict[str, Any], reason: str, state: str | None = 
 
 
 def _record(
-    signature: str, ref: str, url: str, by: str, noted: dict[str, Any], now: datetime, told: str | None = None
+    signature: str,
+    ref: str,
+    url: str,
+    by: str,
+    noted: dict[str, Any],
+    now: datetime,
+    labeled: bool | None,
+    told: str | None = None,
 ) -> None:
-    """Keeps the issue on the problem, which is filed now, unless a sysadmin dismissed it meanwhile. told: the
-    summary the issue was given, if any."""
+    """Keeps the issue on the problem, which is filed now, unless a sysadmin dismissed it meanwhile. labeled:
+    whether the issue was given the label; None when the tracker refused the change, so the next read tries it
+    again. told: the summary the issue was given, if any."""
     with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.health_problem SET state = CASE WHEN state = %s THEN %s ELSE state END, issue_ref = %s, "
@@ -748,7 +815,7 @@ def _record(
             "filing_since = NULL, filing_tried_at = NULL, filing_error = NULL, draft = NULL, draft_failed_at = NULL, "
             "auto_seen_at = NULL, issue_closed_at = NULL, issue_closed_as = NULL, issue_missing_at = NULL, "
             "issue_read_error = NULL, summary_told = %s, summary_told_at = %s, comment_failed_at = NULL, "
-            "updated_at = now() WHERE signature = %s",
+            "issue_labeled = %s, updated_at = now() WHERE signature = %s",
             (
                 rules.SUGGESTED,
                 rules.FILED,
@@ -761,6 +828,7 @@ def _record(
                 now,
                 told,
                 now if told else None,
+                labeled,
                 signature,
             ),  # fmt: skip
         )
@@ -910,8 +978,11 @@ async def _file(
     problem = await asyncio.to_thread(read)
     writer = _writer(tracker, health)
     summary = str(problem.get("summary") or "") or None
-    if found := await _existing(writer, health, problem):
-        told = None
+    labeled = store.labeled(problem["row"])
+    if issue := await _existing(writer, health, problem):
+        found, told = issue.ref, None
+        # The issue gains the label, or loses it, as the problem it now holds decides.
+        given = await _try_label(writer, signature, found, labeled, issue)
         try:
             text = update_text(problem, problem["row"].get("noted"), LINKED, summary or "")
             await _comment(writer, found, text)
@@ -926,7 +997,7 @@ async def _file(
                 extra={"problem": "outside"},
             )
         url = _url(writer, found)
-        await asyncio.to_thread(_record, signature, found, url, by, _noted(problem), now, told)
+        await asyncio.to_thread(_record, signature, found, url, by, _noted(problem), now, given, told)
         return {"ref": found, "url": url, "linked": True, "model": "", "usd_cost": "0"}
     await _check_tracker(writer, health)
     named = await asyncio.to_thread(titles, [*problem["tasks"], *problem["goals"]])
@@ -936,14 +1007,14 @@ async def _file(
         scrub(drafted.title, named), outbound.Context(where, outbound.TITLE, outbound.GENERATED, redact=True)
     )
     text = await outbound.prepare(
-        scrub(body(problem, drafted, named), named),
+        scrub(body(problem, drafted, health.repo, named), named),
         outbound.Context(
             where, outbound.BODY, outbound.GENERATED, Provenance(ISSUE, model=drafted.model, by=by), redact=True
         ),
     )
     await asyncio.to_thread(spend.record, signature, spend.WRITING, spend.writing([title, text]), now)
     try:
-        made = await writer.create_issue(health.repo, title, text, [health.label])
+        made = await writer.create_issue(health.repo, title, text, [health_settings.LABEL] if labeled else [])
     except (TrackerError, ValueError) as err:
         cost = (
             f" Its draft cost ${drafted.usd_cost} and is kept, so filing it again pays for no new draft."
@@ -953,7 +1024,7 @@ async def _file(
         raise FilingError(f"the tracker refused the issue: {err}.{cost}") from err
     await _settle(writer, made.ref, health)
     url = _url(writer, made.ref)
-    await asyncio.to_thread(_record, signature, made.ref, url, by, _noted(problem), now, summary)
+    await asyncio.to_thread(_record, signature, made.ref, url, by, _noted(problem), now, labeled, summary)
     # The draft's cost is recorded once, with the filing it was paid for, whichever try that was.
     return {"ref": made.ref, "url": url, "linked": False, "model": drafted.model, "usd_cost": drafted.usd_cost}
 
@@ -1103,6 +1174,9 @@ async def _read(writer: Any, problem: dict[str, Any], now: datetime, events: Any
     if row.get("issue_missing_at"):
         _changed(events, row, "its issue is in the tracker again")
     row.update(issue_missing_at=None, issue_read_error=None)
+    if issue.state == "open":
+        # Read now, so the change is made only when its labels differ from what the problem decides.
+        await _relabel(writer, row, issue)
     if row["state"] == rules.DISMISSED:
         if issue.state == "open" and await asyncio.to_thread(_reopened, signature):
             _changed(events, row, "a person opened its issue again", rules.FILED)
@@ -1173,7 +1247,9 @@ async def follow(tracker: Any, now: datetime | None = None, events: Any = None) 
             if closed is not None:
                 if problem["row"]["last_seen"] <= closed or not await asyncio.to_thread(_back_since, signature, closed):
                     continue
-                # It came back after its issue closed: the issue opens again and says so.
+                # It came back after its issue closed: the issue opens again and says so, with the label its
+                # problem decides on first, so a goal that watches the label never takes up a held one.
+                await _relabel(writer, row)
                 await writer.set_status(ref, TODO)
                 await _told(writer, problem, update_text(problem, row.get("noted"), BACK, untold), untold, now)
                 await asyncio.to_thread(

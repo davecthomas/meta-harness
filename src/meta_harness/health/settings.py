@@ -7,8 +7,9 @@ tracker fitted to the deployment (`seed`).
 What the system already holds is not repeated here. A fix goes to the repo the deployment runs from (`own_repo`),
 and spends what the task policy lets any goal spend (`max_goal_usd`, under its `budget_policy`). Its level is on
 the scale every goal uses, and merging follows it as for any goal. `monthly_budget` stays: the hard cap on what
-System health spends by itself (health/starting.py). A stored document that still holds a key in REMOVED loads:
-the key is ignored, and the console drops it on the next save.
+System health spends by itself (health/starting.py). The label of its issues is no setting: it is always LABEL,
+which a goal that watches it reads. A stored document that still holds a key in REMOVED loads: the key is ignored,
+and the console drops it on the next save.
 
 `check` is the save's check: one reason for each bad value, naming the setting and what it may be. The planner
 reads the settings with `current`, at startup and at each pass. A bad value whose default is safe (`suggestions`,
@@ -54,9 +55,16 @@ LEVEL_NAMES = {"ask": "Chill", "standard": "Standard", "full": "Assertive", "yol
 # and the key is ignored. The repo is the deployment's own, the budget the task policy's, and the level replaced
 # autonomy and auto_merge.
 # starts_per_day went first, and then the schedule: the slots kept for fix goals run them at all times, and a fix
-# merges as soon as it is ready.
-REMOVED = frozenset({"repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "starts_per_day", "schedule"})
-SHIPPED_LABEL = "muxxy-sysadmin-system-health"
+# merges as soon as it is ready. The label went once it was fixed (LABEL).
+REMOVED = frozenset(
+    {"repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "starts_per_day", "schedule", "label"}
+)
+# The label of each issue System health files, unless a sysadmin decides on its fix (store.labeled): a goal that
+# watches it fixes them. The one place it is spelled: filing, the Health page's calls and the console read it here.
+LABEL = "muxxy:system-health"
+# The label System health's issues carried while it was a setting, as it shipped: filing still finds an open issue
+# that holds a problem under it, and gives it LABEL.
+OLD_LABEL = "muxxy-sysadmin-system-health"
 # The most a month of System health may spend: a hard cap, as every spend limit is.
 MAX_MONTHLY_USD = Decimal("1000")
 LINES = ("per_day", "spread", "hours")
@@ -128,7 +136,6 @@ class Settings:
     tracker: str
     project: str
     issue_type: str
-    label: str
     # The account picked, or while none is picked the sysadmin's own, matched by email (match_assignee). Empty
     # while none is picked and none matched: filing and automatic start wait for it.
     assignee: str
@@ -284,7 +291,6 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
         "tracker",
         "project",
         "issue_type",
-        "label",
         "assignee",
         "high",
         "monthly_budget",
@@ -316,12 +322,6 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
     ):
         found["issue_type"] = (
             "issue_type is the name of one of the project's issue types, such as Bug, or empty until you pick one"
-        )
-    label = document.get("label")
-    if not isinstance(label, str) or not label or len(label) > 50 or re.search(r"[\s,]", label):
-        found["label"] = (
-            "label is the one label each System health issue gets: up to 50 characters with no space or comma, "
-            f"such as {SHIPPED_LABEL}"
         )
     if why := check_assignee(document, lambda value: True, "one person the tracker lists, on one line"):
         found["assignee"] = why[0]
@@ -454,7 +454,6 @@ def read(
         tracker=str(kept("tracker") or ""),
         project=str(kept("project") or ""),
         issue_type=str(kept("issue_type") or ""),
-        label=str(kept("label") or ""),
         assignee=str(kept("assignee") or "") or ("" if "assignee" in stopping else matched),
         repo=repo,
         lines=lines,

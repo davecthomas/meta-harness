@@ -12,6 +12,7 @@ import pytest
 
 from meta_harness import db
 from meta_harness.health import rules, store, verifying
+from meta_harness.health.settings import LABEL
 from meta_harness.planner import actions, repos
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, DONE, TODO, Issue, TrackerError
@@ -35,7 +36,10 @@ class Tracker:
     def __init__(self, state: str = "closed", closed_as: str = CLOSED_DONE, gone: bool = False) -> None:
         self.state, self.closed_as, self.gone = state, closed_as, gone
         self.comments: list[tuple[str, str]] = []
+        # Each status asked for, and each label taken off ("-label"), in order.
         self.moves: list[tuple[str, str]] = []
+        # It was filed with System health's label.
+        self.labels = [LABEL]
         # What the next calls of each kind raise, in turn.
         self.fail: dict[str, list[Exception]] = {"comment": [], "set_status": []}
 
@@ -48,7 +52,13 @@ class Tracker:
 
     async def read(self, ref: str) -> Issue:
         self._gone()
-        return Issue(ref, REPO, 100, "t", "b", [], self.state, closed_as=self.closed_as if self.state != "open" else "")
+        closed_as = self.closed_as if self.state != "open" else ""
+        return Issue(ref, REPO, 100, "t", "b", list(self.labels), self.state, closed_as=closed_as)
+
+    async def remove_label(self, ref: str, label: str) -> None:
+        self._gone()
+        self.moves.append((ref, f"-{label}"))
+        self.labels = [name for name in self.labels if name != label]
 
     async def comment(self, ref: str, body: str) -> str:
         self._gone()
@@ -283,7 +293,8 @@ def test_a_sighting_after_the_deploy_reopens_the_issue_and_files_the_problem_aga
     row = _row(conn)
     assert (row["state"], row["regressed_count"], row["regressed_seen"]) == (rules.FILED, 1, 5)
     assert row["regressed_at"] == deployed + timedelta(hours=2) and row["goal_id"] is None
-    assert tracker.moves == [(REF, TODO)]
+    # The label comes off before the issue opens, so a goal that watches it never takes up the issue again.
+    assert tracker.moves == [(REF, f"-{LABEL}"), (REF, TODO)] and row["issue_labeled"] is False
     [(_, said)] = tracker.comments
     assert "came back after its fix was deployed" in said and "Logged 5 times since" in said
     assert [(p["from"], p["state"]) for _, p in events.emitted] == [
@@ -354,7 +365,7 @@ def test_a_fix_whose_deploy_never_passed_in_a_week_is_filed_again_and_asked_of_t
     _advance(tracker, Events(), Host({NEWEST: [run("Deploy", ended=FAILED)]}))
     row = _row(conn)
     assert (row["state"], row["fix_stale_at"], row["regressed_count"]) == (rules.FILED, NOW, 0)
-    assert tracker.moves == [(REF, TODO)] and "did not pass in the 7 days" in tracker.comments[0][1]
+    assert tracker.moves == [(REF, f"-{LABEL}"), (REF, TODO)] and "did not pass in the 7 days" in tracker.comments[0][1]
     shown = store.one(conn, "sig-a", NOW)
     [need] = actions.for_health([shown], "ask")
     assert need["action"] == "start_health_goal" and "did not pass within 7 days" in need["what"]

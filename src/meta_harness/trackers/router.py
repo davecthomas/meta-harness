@@ -101,6 +101,13 @@ class WithOwn:
     async def mark(self, ref: str) -> None:
         await self._of(ref).mark(ref)
 
+    async def add_label(self, ref: str, label: str) -> None:
+        # The issue's own labels, not its progress: changed whatever the tracker shows by itself.
+        await self._of(ref).add_label(ref, label)
+
+    async def remove_label(self, ref: str, label: str) -> None:
+        await self._of(ref).remove_label(ref, label)
+
     async def set_status(self, ref: str, status: str) -> bool:
         tracker = self._of(ref) if self.tells_status(ref, status) else None
         return await tracker.set_status(ref, status) if tracker else False
@@ -231,6 +238,12 @@ class Trackers:
 
     async def mark(self, ref: str) -> None:
         await self.for_ref(ref).mark(ref)
+
+    async def add_label(self, ref: str, label: str) -> None:
+        await self.for_ref(ref).add_label(ref, label)
+
+    async def remove_label(self, ref: str, label: str) -> None:
+        await self.for_ref(ref).remove_label(ref, label)
 
     async def set_status(self, ref: str, status: str) -> bool:
         return await self.for_ref(ref).set_status(ref, status)

@@ -162,6 +162,8 @@ export interface HealthList {
   quiet: HealthProblem[];
   // The repo the services' code is in, for a link to the line that logged a problem; empty while none is set.
   repo: string;
+  // The label of each issue System health files, unless a sysadmin decides on its fix. No setting holds it.
+  label: string;
   suggestions: boolean;
   // What a problem's kind and a dismissal's time are picked from.
   kinds: string[];

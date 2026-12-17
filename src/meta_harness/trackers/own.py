@@ -193,6 +193,25 @@ class OwnTracker:
         """Every issue here is the meta-harness's own: there is nothing to tell apart."""
         return None
 
+    async def add_label(self, ref: str, label: str) -> None:
+        """Adds the label to the issue, once: one it has already is left as it is."""
+        query = (
+            "UPDATE planner.own_issue SET labels = array_append(labels, %s), updated_at = now() "
+            "WHERE id = %s AND NOT (%s = ANY(labels)) RETURNING id"
+        )
+        if not await asyncio.to_thread(self._all, query, (label, self._id(ref), label)):
+            # Nothing changed: the issue has the label already, or is not kept, which read says.
+            await self.read(ref)
+
+    async def remove_label(self, ref: str, label: str) -> None:
+        """Takes the label off the issue; one it lacks changes nothing."""
+        query = (
+            "UPDATE planner.own_issue SET labels = array_remove(labels, %s), updated_at = now() "
+            "WHERE id = %s AND %s = ANY(labels) RETURNING id"
+        )
+        if not await asyncio.to_thread(self._all, query, (label, self._id(ref), label)):
+            await self.read(ref)
+
     async def ready_status(self) -> str:
         """Any open issue will do: this tracker has no status but open and closed."""
         return ""

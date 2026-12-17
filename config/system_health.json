@@ -5,7 +5,6 @@
   "tracker": "jira",
   "project": "",
   "issue_type": "Bug",
-  "label": "muxxy-sysadmin-system-health",
   "assignee": "",
   "high": {
     "per_day": 20,

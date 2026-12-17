@@ -48,6 +48,23 @@ async def test_a_task_waits_on_the_tasks_its_depends_on_line_names():
     assert (await own.read(second.ref)).depends_on == [first.ref]
 
 
+async def test_a_label_is_added_once_and_taken_off_and_an_issue_not_kept_is_refused():
+    own = OwnTracker()
+    made = await own.create_issue(REPO, "The store", BODY, ["x"])
+
+    await own.add_label(made.ref, "fix:me")
+    await own.add_label(made.ref, "fix:me")
+    assert (await own.read(made.ref)).labels == ["x", "fix:me"]
+    assert [i.ref for i in await own.list_open(REPO, "fix:me")] == [made.ref]
+    await own.remove_label(made.ref, "fix:me")
+    await own.remove_label(made.ref, "fix:me")
+    assert (await own.read(made.ref)).labels == ["x"]
+    with pytest.raises(TrackerError, match="is not a task Muxxy keeps"):
+        await own.add_label("mh:i-000000000000", "fix:me")
+    with pytest.raises(TrackerError, match="is not a task Muxxy keeps"):
+        await own.remove_label("mh:i-000000000000", "fix:me")
+
+
 async def test_done_closes_the_issue_and_its_progress_is_kept_with_it():
     own = OwnTracker()
     made = await own.create_issue(REPO, "The store", BODY, ["x"])

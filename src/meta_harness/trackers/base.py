@@ -233,6 +233,15 @@ class Tracker(Protocol):
         the issue has changes nothing."""
         ...
 
+    async def add_label(self, ref: str, label: str) -> None:
+        """Gives the issue the label, as a person would in the tracker, with the meta-harness's own. Adding a
+        label the issue has changes nothing."""
+        ...
+
+    async def remove_label(self, ref: str, label: str) -> None:
+        """Takes the label off the issue. Taking off a label the issue lacks changes nothing."""
+        ...
+
     async def set_status(self, ref: str, status: str) -> bool:
         """Moves the issue to one of STATUSES, as far as the tracker has such a state. Returns whether the
         issue changed: False when it was there already or the tracker has no state for it."""

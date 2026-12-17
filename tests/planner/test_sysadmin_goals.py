@@ -56,7 +56,7 @@ def _settings(**changed) -> Settings:
     """System health's settings as a sysadmin saved them, on, with GitHub as the tracker."""
     chosen = {
         "suggestions": True, "file_issues": "ask", "auto_start": "off", "tracker": "", "project": "",
-        "issue_type": "Bug", "label": "muxxy-sysadmin-system-health", "assignee": "", "repo": REPO,
+        "issue_type": "Bug", "assignee": "", "repo": REPO,
         "lines": rules.Lines(), "monthly_budget": Decimal("200"), "level": "standard",
     }  # fmt: skip
     return Settings(**{**chosen, **changed})

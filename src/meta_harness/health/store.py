@@ -643,7 +643,8 @@ def own(problem: dict[str, Any]) -> bool:
 
 def auto_hold(problem: dict[str, Any]) -> str | None:
     """Why this problem never starts a goal on its own, whatever the limits, saying what to do; None when it may.
-    problem: its row as kept."""
+    What it holds waits for a sysadmin, so its issue goes without System health's label too (labeled). problem: its
+    row as kept."""
     if own(problem):
         return "the health code logged it, so its fix never starts on its own. Fix its issue by hand"
     if int(problem.get("regressed_count") or 0) > 0 or _refiled(problem) == "regressed":
@@ -658,6 +659,14 @@ def auto_hold(problem: dict[str, Any]) -> str | None:
             "Press Fix it"
         )
     return None
+
+
+def labeled(problem: dict[str, Any]) -> bool:
+    """Whether the problem's issue carries System health's label (settings.LABEL), which a goal that watches it
+    fixes: a defect that is no pattern across tasks and that auto_hold does not hold. Every other one waits for a
+    sysadmin, as no fix of it starts on its own: a fix is for a defect alone, a person fixes a pattern, and a held
+    problem's next fix is a sysadmin's choice. problem: its row as kept."""
+    return problem.get("kind") == rules.DEFECT and not pattern(problem) and auto_hold(problem) is None
 
 
 def auto_start(problem: dict[str, Any]) -> dict[str, str]:

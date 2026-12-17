@@ -53,7 +53,8 @@ def test_the_shipped_file_holds_the_specs_defaults_and_passes(document):
     shipped = settings.shipped()
     assert shipped["suggestions"] is True and shipped["file_issues"] == "ask" and shipped["auto_start"] == "off"
     assert shipped["tracker"] == "jira" and shipped["issue_type"] == "Bug" and shipped["assignee"] == ""
-    assert shipped["label"] == settings.SHIPPED_LABEL == "muxxy-sysadmin-system-health"
+    # The label is no setting: every issue System health files carries the one label, unless it waits for a sysadmin.
+    assert "label" not in shipped and settings.LABEL == "muxxy:system-health"
     assert shipped["high"] == {"per_day": 20, "spread": 3, "hours": 6}
     assert rules.Lines() == rules.Lines(**shipped["high"])
     assert (shipped["monthly_budget"], shipped["level"]) == ("200.00", "standard")
@@ -143,7 +144,6 @@ def test_a_bad_value_is_logged_once_per_process(document, caplog):
         ("tracker", {"tracker": "linear"}),
         ("project", {"project": "NOPE"}),
         ("issue_type", {"issue_type": " Bug"}),
-        ("label", {"label": "has space"}),
         ("assignee", {"assignee": "two\nlines"}),
         ("monthly_budget", {"monthly_budget": "lots"}),
         ("monthly_budget", {"monthly_budget": "1000.01"}),
@@ -206,6 +206,8 @@ def test_a_stored_document_with_a_removed_key_loads_and_ignores_it(monkeypatch, 
         "auto_merge": "on",
         # The schedule went too: fixes merge as soon as they are ready, so its windows, even a bad one, say nothing.
         "schedule": {"timezone": "Mars/Base", "off_hours": {"from": 19, "to": 5}, "quiet": {"from": 0, "to": 30}},
+        # And the label, which is fixed now: even one no tracker could hold says nothing.
+        "label": "has space",
     }
     old.pop("level")
     assert settings.check(old, OTHERS) == []

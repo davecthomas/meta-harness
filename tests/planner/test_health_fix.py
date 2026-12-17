@@ -27,7 +27,7 @@ ROOT = {"Authorization": "Bearer svc", "X-MH-Actor": "root@example.com", "X-MH-R
 ANA = {"Authorization": "Bearer svc", "X-MH-Actor": "ana@example.com", "X-MH-Role": "user"}
 HEALTH = Settings(
     suggestions=True, file_issues="ask", auto_start="off", tracker="", project="", issue_type="Bug",
-    label="muxxy-sysadmin-system-health", assignee="acct-1", repo=REPO, lines=rules.Lines(),
+    assignee="acct-1", repo=REPO, lines=rules.Lines(),
     monthly_budget=Decimal("200"), level="standard",
 )  # fmt: skip
 

@@ -199,7 +199,7 @@ async def test_an_issue_is_created_as_the_type_its_source_names():
     """System health's issues are of the type its settings name, whatever the project's own type is."""
     jira = Jira({("POST", "/rest/api/2/issue"): {"key": "VL-9"}, ("GET", "/rest/api/2/issue/VL-9"): issue("VL-9")})
     adapter = tracker(jira, source=Source(repos=("o/r",), settings={"project": "VL", "issue_type": "Bug"}))
-    await adapter.create_issue("o/r", "Cap", "Body.", ["muxxy-sysadmin-system-health"])
+    await adapter.create_issue("o/r", "Cap", "Body.", ["mh"])
     assert _created(jira)[-1]["issuetype"] == {"name": "Bug"}
 
 
