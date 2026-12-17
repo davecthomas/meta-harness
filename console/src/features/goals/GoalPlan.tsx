@@ -11,7 +11,7 @@ import { api, type Goal, type GoalPlan as Plan, type PlanDraft, type PlanItem } 
 import { ApiError, refusedAs } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
-import { IssueDecisions, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
+import { IssueDecisions, LeftOut, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { AiTyping } from "../../components/AiWriting";
@@ -468,6 +468,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
         {embedded ? "Tasks" : "The plan"}
       </SectionTitle>
       {unsaved.element}
+      {!embedded && offers("approve_plan") && <LeftOut issues={issues} items={items} />}
       <ErrorAlert error={stopped ?? read.error} />
       {/* An approval in progress says so in the page, where the plan is: a popup over it asked for nothing. */}
       {approving && (
@@ -646,6 +647,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           <Text size="sm" data-testid="approve-says">
             {planSentence(base, items)} Then the goal starts, and each task produces a pull request, in the order shown.
           </Text>
+          <LeftOut issues={issues} items={items} />
           {base.length > 0 && !untracked && (
             <Switch
               data-testid="approve-track"
@@ -738,6 +740,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
         {/* The task that wrote this version: approval ends the goal's link to its planning task, and the plan keeps it. */}
         {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">Open the planner task</Anchor>}
       </Group>
+      {approved && <LeftOut issues={issues} items={items} />}
       <Modal opened={asking} onClose={() => setAsking(false)} title={PLAN.replan.asks.title}>
         <Stack gap="md">
           <Text size="sm">

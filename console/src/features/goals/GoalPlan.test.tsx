@@ -484,6 +484,28 @@ const OVER_ISSUES = () =>
   planned({ drafts: [draft("store"), draft("api", ["store"])], items: DECIDED, issues: ISSUES, summary: "Store first, then the API, then the crash.", gaps: ["Nothing covers export."] });
 const JIRA_GOAL = { ...GOAL, tracker: "jira" } as Goal;
 
+test("a plan leaving one issue out lists it with its reason in the approval view and the Approve dialog", async () => {
+  show(OVER_ISSUES(), JIRA_GOAL);
+  const list = await screen.findByTestId("plan-left-out");
+  expect(list.textContent).toContain("VL-3");
+  expect(list.textContent).toContain("Duplicate of the first");
+  expect(list.textContent).toContain("Same work as VL-1, which the plan keeps.");
+  fireEvent.click(await screen.findByRole("button", { name: "Approve the plan" }));
+  const dialog = await screen.findByRole("dialog", { name: "Approve the plan" });
+  const inDialog = within(dialog).getByTestId("plan-left-out");
+  expect(inDialog.textContent).toContain("Duplicate of the first");
+  expect(inDialog.textContent).toContain("Same work as VL-1, which the plan keeps.");
+});
+
+test("a plan leaving nothing out shows no left-out list", async () => {
+  show(planned({ drafts: [], items: [item("jira:VL-1", "keep"), item("jira:VL-2", "keep")], issues: ISSUES.slice(0, 2), gaps: [] }), JIRA_GOAL);
+  await screen.findByRole("button", { name: "Approve the plan" });
+  expect(screen.queryByTestId("plan-left-out")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Approve the plan" }));
+  await screen.findByRole("dialog", { name: "Approve the plan" });
+  expect(screen.queryByTestId("plan-left-out")).toBeNull();
+});
+
 test("a kept issue shows the checks and paths Muxxy added, and an issue with none shows nothing", async () => {
   const added = item("jira:VL-1", "keep", { checks: ["make test"], paths: ["src/a", "src/b"] });
   show(planned({ drafts: [], items: [added, item("jira:VL-3", "keep")], issues: ISSUES, gaps: [] }), JIRA_GOAL);
