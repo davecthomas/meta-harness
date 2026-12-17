@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, spend, work
-from meta_harness.planner import follow_ups, planning, store, whats_left
+from meta_harness.planner import follow_ups, plans, planning, store, whats_left
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
 
@@ -430,3 +430,46 @@ def test_while_the_follow_ups_cannot_be_read_no_suggestions_are_written(world, m
     kept = _shown(client, goal, write=True)
 
     assert (kept["steps"], kept["why"], len(writer.calls)) == (written, "", 1)
+
+
+def _plan_left_out(client: TestClient, tracker: Tracker, waits_on: str | None = None) -> tuple[dict, str, str | None]:
+    """An ended goal whose approved plan left one issue out, as (goal, that issue, the issue it waits on)."""
+    label = _label()
+    goal = _goal(client, label)
+    out = tracker.add(REPO, _number(), labels=[label], title="Old export")
+    first = tracker.add(REPO, _number(), title="Fix the writer") if waits_on else None
+    item = {"ref": out, "decision": "leave_out", "reason": "Not needed yet.", "depends_on": [first] if first else []}
+    with db.connect(autocommit=True) as conn:
+        plans.save(
+            conn, goal["id"], [], [], "planned", "dave", items=[item], issues=[{"ref": out, "title": "Old export"}]
+        )
+        plans.set_approved(conn, goal["id"])
+        store.plan_leave_out(conn, goal["id"], out, REPO)
+    set_status(goal["id"], "canceled")
+    return goal, out, first
+
+
+def test_an_ended_goal_lists_an_issue_its_plan_left_out_with_the_plans_reason(world):
+    client, _, tracker, _, _ = world
+    goal, out, _ = _plan_left_out(client, tracker)
+
+    [left] = _shown(client, goal)["left"]
+
+    assert (left["ref"], left["title"], left["group"]) == (out, "Old export", "left_out")
+    assert left["why"]["text"] == "Not needed yet."
+    assert (left["waits_on"], left["can_start"], left["can_close"]) == ([], True, False)
+
+
+def test_a_left_out_issue_that_waits_on_an_open_issue_cannot_start_until_that_issue_is_closed(world):
+    client, _, tracker, _, _ = world
+    goal, out, first = _plan_left_out(client, tracker, waits_on="yes")
+
+    [left] = _shown(client, goal)["left"]
+
+    assert left["waits_on"] == [first] and left["can_start"] is False
+    assert first in left["why_not"] and "once that issue is done" in left["why_not"]
+
+    tracker.issues[first].state = "closed"
+    whats_left._issues.clear()
+    [left] = _shown(client, goal)["left"]
+    assert left["can_start"] is True

@@ -1850,7 +1850,10 @@ A goal's Overview shows what it leaves for later, and starts a goal from any of 
   which is read for all of them together, 8 at a time (`trackers.base.read_each`), and kept for a minute. An issue
   the tracker does not answer for keeps what its events hold and says so. A running goal shows these too.
 - **Issues the goal left** (`left`): on an ended goal, each issue it left open, with the reason Muxxy recorded
-  (`cancel_issues.left_issues`). `can_close` marks those Close as not planned closes.
+  (`cancel_issues.left_issues`). `can_close` marks those Close as not planned closes. The same list also holds each issue the goal's latest
+  approved plan left out (`left_out.of_plan`), which the plan dropped from the goal and so is in no other list. It
+  skips one already held open. Each has the plan's reason as `why`, its `waits_on` and `can_close: false`. `group` is
+  `held_open` or `left_out`, so a page can tell them apart.
 - **Suggestions** (`steps`): the planner's, described below.
 
 `planner/whats_left.py` gathers the first two from Muxxy's records with no model call, so a problem with the
@@ -1860,7 +1863,10 @@ suggestions never hides them. When no suggestions are stored and none can be wri
 issue, and the read and the start both ask it. It says no to an issue a goal was already started from, a closed one,
 one an open goal holds, and one whose pull request may still be open, since the new goal would take over the old
 goal's task. It also says no to one the first goal's tracker and repos do not cover, and one its tracker did not
-answer for, which may be closed or gone. A suggestion can start a goal until someone starts one from it.
+answer for, which may be closed or gone. A left-out issue that waits on an issue still open in its tracker has no
+start either, and `why_not` names that issue. Those issues are read through the same kept read as the follow-ups, and
+one that cannot be read gives the unread answer. A start from a left-out issue is recorded as a left issue
+(`started_items.LEFT`), since no open goal holds it. A suggestion can start a goal until someone starts one from it.
 
 **Starting a goal.** `POST /v1/goals/{id}/whats-left/goal` takes `{"items", "plan_only"}` and makes one goal from one
 or more items, in any mix (`planner/start_items.py`). An item's key is a suggestion's `id` or an issue's `ref`. The
