@@ -682,7 +682,9 @@ async def _take_in_one(
     # An issue in another status than its project asks for stays where it is, until it is in that status: the goal's
     # owner's Include moves it there. After the look at who wrote it: a choice about its status never stands for that.
     part = bool(issue.awaits_status) and await asyncio.to_thread(_split_part, goal["id"], issue.ref)
-    if ready.waits(issue, existing, part):
+    # An issue Muxxy filed waits until it is moved, whatever its plan or its split recorded: the retry list says.
+    unmoved = ready.recorded_only(issue, existing, part) and await asyncio.to_thread(ready.unmoved, events, issue.ref)
+    if ready.waits(issue, existing, part, unmoved):
         if ready.unchosen(issue):
             # Its project has no pick-up status: a sysadmin is asked to choose one (ready.pickup).
             await ready.pickup(tracker)

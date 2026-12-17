@@ -6,6 +6,7 @@ other filer's: the move was never tried again, and a project with no pick-up sta
 issues (a base's fix, a raised time limit) were never moved at all, so a strict goal never took them in."""
 
 import asyncio
+import dataclasses
 import logging
 import time
 import uuid
@@ -62,8 +63,15 @@ class Pickup(AssigningTracker):
 
     async def create_issue(self, repo, title, body, labels, parent=None):
         issue = await super().create_issue(repo, title, body, labels, parent)
-        self.status[issue.ref] = "Draft"
-        return issue
+        self._at(issue.ref, "Draft")
+        return self.issues[issue.ref]
+
+    def _at(self, ref: str, status: str) -> None:
+        """Puts the issue in STATUS, and has it say what it waits for, as a Jira issue read back does."""
+        self.status[ref] = status
+        if ref in self.issues:
+            waits = self.pickup if self.pickup and status != self.pickup else ""
+            self.issues[ref] = dataclasses.replace(self.issues[ref], status=status, awaits_status=waits)
 
     async def create_epic(self, repo, title, body, labels):
         number = self.next + 500_000 + len(self.epics)
@@ -86,7 +94,8 @@ class Pickup(AssigningTracker):
         with db.connect(autocommit=True) as conn:
             found = conn.execute("SELECT 1 FROM planner.issue_link WHERE ref = %s AND NOT dropped", (ref,)).fetchone()
         self.held[ref] = found is not None
-        moved, self.status[ref] = self.status.get(ref) != self.pickup, self.pickup
+        moved = self.status.get(ref) != self.pickup
+        self._at(ref, self.pickup)
         return Ready(MOVED if moved else THERE, SETTING)
 
 
@@ -184,6 +193,24 @@ def test_a_splits_parts_are_filed_through_the_builder_moved_and_assigned(muxxy, 
     assert {ref: tracker.assigned.get(ref) for ref in created} == dict.fromkeys(created, "dave-gh")
 
 
+def test_a_split_part_the_tracker_will_not_move_starts_no_task_in_draft(muxxy, split_by_hand):
+    """A part is recorded on its goal before its move, and that record is no sign it is ready: while it is on the
+    retry list, the goal leaves it in Draft. Once a recheck moves the parts, the goal takes them in."""
+    client, events, tracker, _ = muxxy
+    goal = _goal(client)
+    tracker.refusal = REFUSAL
+
+    _, created = _split(client, goal, tracker, split_by_hand)
+    assert client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 200
+
+    assert {tracker.status[ref] for ref in created} == {"Draft"}
+    assert _tasked(created, wait=False) == set()
+    tracker.refusal = ""
+    assert set(asyncio.run(filings.recheck(tracker, events))) == set(created)
+    assert client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 200
+    assert created[0] in _tasked(created[:1]), "the first part runs; the last waits for it"
+
+
 def test_a_goals_own_issue_is_filed_through_the_builder_held_before_its_move_and_assigned(muxxy, monkeypatch):
     client, events, tracker, _ = muxxy
     goal = _goal(client)
@@ -212,22 +239,21 @@ def _sysadmin_asked(client) -> set[str]:
     return {n["ref"] for n in needs if n["action"] == "move_filed_issue"}
 
 
-def _refused_then_rechecked(client, events, tracker, tasks, goal: dict, refs: list[str], tasked: bool) -> None:
+def _refused_then_rechecked(client, events, tracker, tasks, goal: dict, refs: list[str]) -> None:
     """Each ref the tracker refused to move: on the retry list, asked about on its goal's page and not in the
-    sysadmin's list, then gone from the page once a later recheck moves it, or, once its task is made, leaves it
-    where it is (TASKED)."""
+    sysadmin's list, with no task while it is in Draft, then gone from the page once a later recheck moves it."""
     waiting = {item["ref"]: item for item in filings.unmoved(events)}
     assert set(refs) <= set(waiting) and all(waiting[r]["state"] == filings.REFUSED for r in refs)
     [need] = _asked_of(client, goal, tasks, events)
     assert need["ref"] in refs and "Move the issue in Jira" in need["what"]
     assert not set(refs) & _sysadmin_asked(client), "an open goal holds them: its owner is asked"
-    assert _tasked(refs, wait=tasked) == (set(refs) if tasked else set())
+    assert _tasked(refs, wait=False) == set()
 
     tracker.refusal = ""
     assert set(asyncio.run(filings.recheck(tracker, events))) == set(refs)
 
-    assert {tracker.status[r] for r in refs} == {"Draft" if tasked else PICKUP}
-    assert set(tracker.held) == (set() if tasked else set(refs)), "a move is asked for only with no task"
+    assert {tracker.status[r] for r in refs} == {PICKUP}
+    assert set(tracker.held) == set(refs), "each was held by its goal when it moved"
     assert _asked_of(client, goal, tasks, events) == []
     assert not set(refs) & {item["ref"] for item in filings.unmoved(events, filings.WAITING)}
     assert asyncio.run(filings.recheck(tracker, events)) == [], "nothing left to look at"
@@ -242,18 +268,23 @@ def test_a_plans_issue_the_tracker_will_not_move_is_retried_and_asked_about_on_i
 
     refs = [issue.ref for issue in tracker.created]
     assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "paused"
-    _refused_then_rechecked(client, events, tracker, tasks, goal, refs, tasked=False)
+    _refused_then_rechecked(client, events, tracker, tasks, goal, refs)
 
 
-def test_a_recheck_leaves_an_issue_whose_task_was_made_where_it_is_and_ends_its_wait(muxxy):
-    """A tracker moves an issue to its pick-up status from any status, In Progress too: Muxxy moves an issue it
-    works on through its statuses itself."""
+def test_an_issue_the_tracker_will_not_move_starts_no_task_in_draft_and_gets_one_once_moved(muxxy):
+    """The plan recorded the issue before its move, and that record is no sign it is ready: while the issue is on the
+    retry list, the goal leaves it in Draft, so the retry list goes on trying. Taken in from Draft, it would start a
+    task, and the retry list would stop. Once a recheck moves it, the goal takes it in."""
     client, events, tracker, tasks = muxxy
     tracker.refusal = REFUSAL
 
     goal = _approved(client, events, tasks)
+    refs = [issue.ref for issue in tracker.created]
+    assert client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 200
 
-    _refused_then_rechecked(client, events, tracker, tasks, goal, [i.ref for i in tracker.created], tasked=True)
+    _refused_then_rechecked(client, events, tracker, tasks, goal, refs)
+    assert client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 200
+    assert _tasked(refs) == set(refs)
 
 
 def test_a_plan_where_the_project_names_no_pickup_status_files_nothing_and_the_project_is_listed_once(
