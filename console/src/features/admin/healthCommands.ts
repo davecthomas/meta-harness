@@ -11,9 +11,10 @@ export const HEALTH = {
     ...sending("health.file_issue", { label: "File an issue for the System health problem", short: "File issue" }, "Files the System health problem as an issue in its tracker.", ["problem"], sends("fileProblem", (given) => [problem(given)])),
     admin: true,
   },
-  // Its button says File and fix it while the problem has no issue, as the planner names it (health/store.py).
-  fix: {
-    ...sending("health.fix", { label: "Start a goal that fixes the System health problem", short: "Fix it" }, "Starts a goal that fixes the System health problem, on its issue.", ["problem"], sends("fixProblem", (given) => [problem(given)])),
+  // On a filed problem that waits for a sysadmin: its issue gets System health's label, so the self-healing goal fixes
+  // it. With no goal watching the label, the page that pressed it opens New goal with the Self-healing system card.
+  send: {
+    ...sending("health.send", { label: "Send the System health problem to the self-healing goal", short: "Send to the self-healing goal" }, "Gives the System health problem's issue its label, so the self-healing goal fixes it.", ["problem"], sends("sendProblem", (given) => [problem(given)])),
     admin: true,
   },
 };

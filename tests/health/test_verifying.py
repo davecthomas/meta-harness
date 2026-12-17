@@ -305,11 +305,14 @@ def test_a_sighting_after_the_deploy_reopens_the_issue_and_files_the_problem_aga
     # Filed again on its open issue, it waits for the sysadmin in Needs you, even at normal priority.
     conn.execute("UPDATE planner.health_problem SET priority = 'normal' WHERE signature = 'sig-a'")
     shown = store.one(conn, "sig-a", NOW)
-    assert shown["buttons"][0] == "fix_it" and shown["refiled"] == "regressed" and shown["fix"] is None
+    assert shown["buttons"][0] == "send" and shown["refiled"] == "regressed" and shown["fix"] is None
     assert shown["regressed"] == {"count": 1, "at": (deployed + timedelta(hours=2)).isoformat(), "seen": 5}
     [need] = actions.for_health([shown], "ask")
-    assert need["action"] == "start_health_goal" and "5 times after its fix was deployed" in need["what"]
-    assert actions.for_health([shown], "off") == []
+    assert need["action"] == actions.SEND_TO_SELF_HEALING and "5 times after its fix was deployed" in need["what"]
+    # With filing off, no issue gets the label, so nothing is asked.
+    off = {**shown, "buttons": list(shown["buttons"])}
+    store.final(off, True)
+    assert actions.for_health([off], "off") == []
 
 
 def test_a_return_after_an_assumed_deploy_is_reported_but_not_counted(conn) -> None:
@@ -369,7 +372,7 @@ def test_a_fix_whose_deploy_never_passed_in_a_week_is_filed_again_and_asked_of_t
     assert tracker.moves == [(REF, f"-{LABEL}"), (REF, TODO)] and "did not pass in the 7 days" in tracker.comments[0][1]
     shown = store.one(conn, "sig-a", NOW)
     [need] = actions.for_health([shown], "ask")
-    assert need["action"] == "start_health_goal" and "did not pass within 7 days" in need["what"]
+    assert need["action"] == actions.SEND_TO_SELF_HEALING and "did not pass within 7 days" in need["what"]
 
 
 def test_a_fix_that_waits_or_came_back_may_be_dismissed(conn) -> None:

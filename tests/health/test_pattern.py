@@ -1,4 +1,5 @@
-"""A task's own failure that many tasks shared is a pattern: filed for a person to fix, never fixed by Muxxy."""
+"""A task's own failure that many tasks shared is a pattern: filed for a person to fix, never sent to the
+self-healing goal."""
 
 from meta_harness.health import rules, store
 
@@ -15,8 +16,9 @@ def test_a_work_line_many_tasks_shared_offers_filing_and_no_fix():
     assert store.pattern(shared)
     assert store.buttons(shared) == ["file_issue", "dismiss", "open_logs"]
     filed = _row(state=rules.FILED, issue_ref="o/r#1")
-    assert "fix_it" not in store.buttons(filed)
-    assert store.auto_start(filed) == {"state": "none", "why": ""}
+    assert "send" not in store.buttons(filed) and not store.labeled(filed)
+    with_hold = _row(state=rules.FILED, issue_ref="o/r#1", first_dismissed_at="2026-12-01")
+    assert "send" not in store.buttons(with_hold)
     said = store.next_step({**shared, "buttons": store.buttons(shared)})
     assert (
         said == "Many tasks ended this way, so it needs a person to fix it. Press File issue to file an issue for them."

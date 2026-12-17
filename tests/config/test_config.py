@@ -161,7 +161,8 @@ def test_the_system_health_settings_are_seeded_for_the_deployment_saved_and_chec
     document = seeded["document"]
     # The shipped trackers set up GitHub alone. The repo is not a setting: a fix goes to Muxxy's own.
     assert (document["tracker"], document["project"]) == ("github", "")
-    assert "repo" not in document and document["level"] == "standard"
+    # Nor are what the self-healing goal sets for itself: when to start a fix, its level and its monthly budget.
+    assert "repo" not in document and not {"auto_start", "level", "monthly_budget"} & set(document)
 
     saved = client.put("/v1/config/system_health", json={"document": {**document, "assignee": "octocat"}})
     assert saved.status_code == 200, saved.text
@@ -169,14 +170,15 @@ def test_the_system_health_settings_are_seeded_for_the_deployment_saved_and_chec
 
     assert settings.current().assignee == "octocat"
 
-    # A key the kind no longer has is ignored; a bad level or monthly budget is refused.
-    old = {**document, "assignee": "octocat", "autonomy": "yolo", "goal_budget": "500.00", "repo": "o/gone"}
+    # A key the kind no longer has is ignored, even a value it would once have refused; a bad setting is refused.
+    old = {
+        **document, "assignee": "octocat", "autonomy": "yolo", "goal_budget": "500.00", "repo": "o/gone",
+        "auto_start": "all", "level": "turbo", "monthly_budget": "0",
+    }  # fmt: skip
     assert client.put("/v1/config/system_health", json={"document": old}).status_code == 200
-    refused = client.put(
-        "/v1/config/system_health", json={"document": {**document, "level": "turbo", "monthly_budget": "0"}}
-    )
+    refused = client.put("/v1/config/system_health", json={"document": {**document, "file_issues": "never"}})
     assert refused.status_code == 422
-    assert [r.split(" ")[0] for r in refused.json()["detail"]["reasons"]] == ["monthly_budget", "level"]
+    assert [r.split(" ")[0] for r in refused.json()["detail"]["reasons"]] == ["file_issues"]
 
 
 def test_rollback_makes_an_earlier_document_active_as_a_new_version(client):

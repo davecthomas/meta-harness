@@ -100,8 +100,9 @@ export interface HealthProblem {
   pattern?: boolean;
   // Whether it needs the sysadmin's attention, as the planner decides it: the Health page's first view.
   attention: boolean;
-  // The buttons its row offers, best first, as the planner ranks them (health/moves.py).
-  buttons: ("open_fix" | "file_issue" | "fix_it" | "dismiss" | "undismiss" | "open_logs")[];
+  // The buttons its row offers, best first, as the planner ranks them (health/moves.py). send: Send to the
+  // self-healing goal, on a filed problem that waits for a sysadmin.
+  buttons: ("open_fix" | "send" | "file_issue" | "dismiss" | "undismiss" | "open_logs")[];
   // Where a setup problem is fixed, as its log call named it, and the button for it: `to` is a console path,
   // `href` a page outside Muxxy (health/destination.py). Absent while none is named.
   fix_at?: string | null;
@@ -110,32 +111,29 @@ export interface HealthProblem {
   // one move is offered alone).
   recommended?: string;
   why_first?: string;
-  // What a suggested problem's badge says, agreeing with the filled button: Fix first, Suggested for a fix,
-  // Suggested for an issue or Watching (health/moves.py). Empty in any other state, whose badge says its state.
+  // What a suggested problem's badge says, agreeing with the filled button: Fix first, Suggested for an issue or
+  // Watching (health/moves.py). Empty in any other state, whose badge says its state.
   standing?: string;
   // Its week in six-hour steps, the step its fix deployed in this week, and one word on its course with the rates
   // behind it (health/trend.py).
   trend?: { points: number[]; fix_at: number | null; word: string; tone: "attention" | "good" | "plain"; rates: string };
-  // The fix button's label: File and fix it while the problem has no issue (health/store.py, fix_label).
-  fix_label?: string;
-  // Why Fix it is off on a card that would offer it, with what to turn on; null when it is on or not offered.
-  fix_off: string | null;
+  // Why it waits for a sysadmin, so its issue goes without System health's label (health/store.py auto_hold); empty
+  // when it does not. Its row offers Send to the self-healing goal beside it.
+  held: string;
   // The issue it is filed as, once it is.
   // closed_as: how the tracker closed it ("done" or "wont_do"), empty while open. missing: the tracker no longer
   // has it, so the row offers File issue again.
-  // held_by: another goal that holds it, so Fix it waits until that goal lets it go.
+  // held_by: another open goal that holds it and works on it, so it is not sent to the self-healing goal.
   issue: { ref: string; url: string; closed_as: string; missing: boolean; held_by: string } | null;
   // Why its last filing failed, and whether an automatic pass left it unfiled.
   filing_error: string;
   filing_waits: boolean;
-  // The goal that holds its issue while a fix is under way: one that watches System health's label, a person's
-  // goal, or the one Fix it started. Empty when none does.
+  // The goal that holds its issue while a fix is under way: the one that watches System health's label, a person's
+  // goal, or one System health started before that goal. Empty when none does.
   goal_id: string;
   // The task for its issue, which the card links: the one working on it while it is fixing, the one whose merge is
   // its fix, or the last one that ended without a merged change. Empty before any.
   task_id: string;
-  // What automatic start does with it, as the planner decides: starts at the next pass, held with why, or none.
-  auto_start: { state: "starts" | "held" | "none"; why: string };
   // The last goal whose work on its issue ended without a fix, which sent it back to filed. status: how the goal
   // ended, "dropped" when it let the issue go, or how the issue's task ended when task_id names one. says: what the
   // card says of that work, after the task or the goal it names.
@@ -153,8 +151,8 @@ export interface HealthProblem {
     assumed: boolean;
     verified_at: string | null;
   } | null;
-  // How many times it came back after a deployed fix (which keeps it from starting on its own), and when and how
-  // often it last did.
+  // How many times it came back after a deployed fix (which holds it for a sysadmin until one sends it), and when
+  // and how often it last did.
   regressed: { count: number; at: string | null; seen: number };
   // Why it was filed again after a merged fix: it came back (regressed), or its deploy never passed (stale).
   refiled: "" | "regressed" | "stale";
@@ -179,8 +177,6 @@ export interface HealthList {
   // (off). off_because: the planner's one short sentence for the page, already plain words, naming what to set and
   // which settings to fix; empty while filing is on.
   filing: { mode: "ask" | "automatic" | "off"; off_because: string };
-  // high: a filed high defect starts its fix on its own, unless its row's auto_start holds it. off otherwise.
-  auto_start: "off" | "high";
   // The title of each task and goal a problem names, by its id, with a task's short name after its title: what the
   // page's search finds a problem by.
   titles: Record<string, string>;
@@ -428,9 +424,11 @@ export const adminApi = {
   // the need that asked for it.
   fileProblem: (signature: string) =>
     send<{ signature: string; state: string; ref: string; url: string; linked: boolean }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/file`, { method: "POST" }, { changes: [{ kinds: ["health", "needs"] }] }),
-  // Starts a sysadmin goal on the filed problem's issue, which settles the need that asked for it.
-  fixProblem: (signature: string) =>
-    send<{ signature: string; state: string; goal_id: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/fix`, { method: "POST" }, { changes: [{ kinds: ["health", "goal", "needs"] }] }),
+  // Sends a filed problem that waits for a sysadmin to the self-healing goal: its issue gets System health's label,
+  // and that goal's ended task on it goes back to work. This settles the need that asked for it. goal_id: the goal
+  // that watches the label, empty when none does, so the page opens New goal with the Self-healing system card.
+  sendProblem: (signature: string) =>
+    send<{ signature: string; state: string; goal_id: string; retried: string[] }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/send`, { method: "POST" }, { changes: [{ kinds: ["health", "task", "needs"] }] }),
   // kind null gives the problem's kind back to the rules.
   setProblemKind: (signature: string, kind: string | null) =>
     send<{ signature: string; kind: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/kind`, { method: "PUT", body: JSON.stringify({ kind }) }, { changes: [{ kinds: ["health", "needs"] }] }),

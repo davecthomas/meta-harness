@@ -4,8 +4,8 @@
 problem went on or how many tasks it named in a week. `ingest` reads each new event once, after the position it
 read last (`health_cursor`), into one row for the problem and one for the sighting. `refresh` works out each
 problem's kind, priority and state from its last week of sightings, and forgets sightings and problems older than
-that. `sweep` does both, and is what the planner calls at each pass. `listed`, `dismiss` and `choose_kind` are the
-Health page's: what it shows, and what a sysadmin decides on a problem's row, which every sweep keeps.
+that. `sweep` does both, and is what the planner calls at each pass. `listed`, `dismiss`, `choose_kind` and
+`send` are the Health page's: what it shows, and what a sysadmin decides on a problem's row, which every sweep keeps.
 """
 
 import logging
@@ -41,7 +41,7 @@ OWN_PATHS = ("meta_harness/health/", "meta_harness/planner/health_api.py")
 OWN_WORDS = "system health"
 # How many of a problem's different messages are kept for the issue it is filed as.
 SAMPLES = 3
-# The first entry of a sysadmin goal's source; the second is its problem's signature (health/goals.py).
+# The first entry of a System health goal's source; the second is its problem's signature (health/goals.py).
 SOURCE = "system_health"
 
 
@@ -151,7 +151,7 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
 
 
 # Every table that names a problem by its signature, besides health_problem: what resign moves with a row.
-NAMED_BY_SIGNATURE = ("planner.health_auto_start", "planner.health_spend")
+NAMED_BY_SIGNATURE = ("planner.health_spend",)
 # How far along a row's state is, for which of two rows a merge keeps: the one a sysadmin or a fix took further.
 FURTHER = {rules.SEEN: 1, rules.SUGGESTED: 2, rules.FILED: 3, rules.DISMISSED: 5}
 # What a row describes of its newest event, which a merge takes from the row the newer events reached.
@@ -161,12 +161,13 @@ NEWEST = ("service", "logger", "level", "path", "line", "message", "mark", "samp
 def _inherit(conn: psycopg.Connection, signature: str, template: str) -> None:
     """Gives a new row the lasting choices of the row moved from its template signature, which another file logged
     under the same template before signatures included the file: a kind a sysadmin chose, a dismissal for good, and
-    what keeps a fix from starting on its own (a dismissal once, a fix that came back, a fix that ended unmerged). So a
-    problem the sysadmin settled never comes back as new because it was logged from another file."""
+    what holds it for a sysadmin (a dismissal once, a fix that came back, a fix that ended unmerged) or what a
+    sysadmin decided on that (sent_at). So a problem the sysadmin settled never comes back as new because it was
+    logged from another file."""
     conn.execute(
         "UPDATE planner.health_problem n SET kind_chosen = m.kind_chosen, kind_chosen_by = m.kind_chosen_by, "
         "first_dismissed_at = m.first_dismissed_at, regressed_count = m.regressed_count, "
-        "auto_failed_at = m.auto_failed_at, "
+        "auto_failed_at = m.auto_failed_at, sent_at = m.sent_at, "
         "state = CASE WHEN m.state = 'dismissed' AND m.dismissed_until IS NULL THEN 'dismissed' ELSE n.state END, "
         "dismissed_for = CASE WHEN m.state = 'dismissed' AND m.dismissed_until IS NULL THEN m.dismissed_for END, "
         "dismissed_reason = CASE WHEN m.state = 'dismissed' AND m.dismissed_until IS NULL "
@@ -226,7 +227,7 @@ def resign(conn: psycopg.Connection) -> int:
     rows moved. Never raises: a failure is logged, and the next ingest tries again.
 
     The row moves whole, with every choice a sysadmin made on it, its issue, its goal and its fix, and so do its
-    sightings, its automatic starts, its spend and its sysadmin goal's source. Its old signature is kept as its
+    sightings, its spend and its System health goal's source. Its old signature is kept as its
     template signature, which its issue's body names, and as split_from, which a Health page call naming it and a
     new row from another file read. When a row already holds the new signature (the planner still running the old
     code ingested a version 3 event), the two are merged. A row with no path keeps its signature, as a version 1
@@ -633,9 +634,10 @@ def _spent(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, Decimal]:
 
 
 def own(problem: dict[str, Any]) -> bool:
-    """Whether the health code itself logged the problem, or it is about the health code: such a problem never starts
-    a goal, so a fault there cannot start goals to fix itself. Its logger is meta_harness.health's, the line is in
-    the health code or the Health page's calls, or the message names System health."""
+    """Whether the health code itself logged the problem, or it is about the health code: such a problem's issue
+    gets no label until a sysadmin sends it (auto_hold), so a fault there cannot start fixes of itself. Its logger is
+    meta_harness.health's, the line is in the health code or the Health page's calls, or the message names System
+    health."""
     logger = str(problem.get("logger") or "")
     path = str(problem.get("path") or "")
     return (
@@ -646,65 +648,52 @@ def own(problem: dict[str, Any]) -> bool:
     )
 
 
+# What the Health page's button says that gives a held problem's issue the label.
+SEND = "Send to the self-healing goal"
+
+
+def _since_sent(problem: dict[str, Any], at: datetime | None) -> bool:
+    """Whether a hold that began at `at` still holds: no sysadmin sent the problem since (sent_at). A hold whose start
+    is not kept (None) holds until a sysadmin sends it."""
+    sent = problem.get("sent_at")
+    return sent is None or (at is not None and at > sent)
+
+
 def auto_hold(problem: dict[str, Any]) -> str | None:
-    """Why this problem never starts a goal on its own, whatever the limits, saying what to do; None when it may.
-    What it holds waits for a sysadmin, so its issue goes without System health's label too (labeled). problem: its
-    row as kept."""
-    if own(problem):
-        return "the health code logged it, so its fix never starts on its own. Fix its issue by hand"
-    if int(problem.get("regressed_count") or 0) > 0 or _refiled(problem) == "regressed":
-        return "it came back after a fix was deployed, so a sysadmin decides on the next fix. Press Fix it"
-    if _refiled(problem) == "stale":
-        return "its merged fix was never deployed, so a sysadmin decides on the next fix. Press Fix it"
-    if problem.get("first_dismissed_at") is not None:
-        return "a sysadmin dismissed it before, so a sysadmin decides on its fix. Press Fix it"
+    """Why this problem waits for a sysadmin; None when it does not. Its issue goes without System health's label
+    (labeled), so the goal that watches the label leaves it alone until a sysadmin presses SEND, which the Health
+    page and Needs you offer beside this reason. A press (sent_at) lifts each hold that began before it; one that
+    begins after it holds again. problem: its row as kept."""
+    if own(problem) and problem.get("sent_at") is None:
+        return "the health code logged it, so a sysadmin decides on its fix"
+    if (int(problem.get("regressed_count") or 0) > 0 or _refiled(problem) == "regressed") and _since_sent(
+        problem, problem.get("regressed_at")
+    ):
+        return "it came back after a fix was deployed, so a sysadmin decides on the next fix"
+    if _refiled(problem) == "stale" and _since_sent(problem, problem.get("fix_stale_at")):
+        return "its merged fix was never deployed, so a sysadmin decides on the next fix"
+    if problem.get("first_dismissed_at") is not None and _since_sent(problem, problem.get("first_dismissed_at")):
+        return "a sysadmin dismissed it before, so a sysadmin decides on its fix"
     if problem.get("auto_failed_at") is not None:
-        # Its issue's task ended without a merged change, or a goal System health started by itself ended before
-        # any task (health/verifying.py).
-        return "its last fix ended without a merged change, so a sysadmin decides on the next one. Press Fix it"
+        # Its issue's task ended without a merged change (health/verifying.py). A press clears it, so the next task
+        # that ends so holds it again.
+        return "its last fix ended without a merged change, so a sysadmin decides on the next one"
     return None
 
 
 def labeled(problem: dict[str, Any]) -> bool:
-    """Whether the problem's issue carries System health's label (settings.LABEL), which a goal that watches it
-    fixes: a defect that is no pattern across tasks and that auto_hold does not hold. Every other one waits for a
-    sysadmin, as no fix of it starts on its own: a fix is for a defect alone, a person fixes a pattern, and a held
-    problem's next fix is a sysadmin's choice. problem: its row as kept."""
+    """Whether the problem's issue carries System health's label (settings.LABEL), which the Self-healing system goal
+    watches and fixes: a defect that is no pattern across tasks and that auto_hold does not hold. Every other one
+    waits for a sysadmin: a fix is for a defect alone, a person fixes a pattern, and a held problem's next fix is a
+    sysadmin's choice. problem: its row as kept."""
     return problem.get("kind") == rules.DEFECT and not pattern(problem) and auto_hold(problem) is None
 
 
-def auto_start(problem: dict[str, Any]) -> dict[str, str]:
-    """What automatic start does with the problem, as the Health page and Needs you show it while auto_start is
-    high: starts (at the next pass), held (with why), or none (it is not a filed high defect whose row offers Fix
-    it). problem: its row as kept, with issue_held_by."""
-    if not (
-        problem["state"] == rules.FILED
-        and problem["kind"] == rules.DEFECT
-        and problem["priority"] == rules.HIGH
-        and "fix_it" in buttons(problem)
-    ):
-        return {"state": "none", "why": ""}
-    why = auto_hold(problem) or problem.get("auto_held") or ""
-    return {"state": "held", "why": why} if why else {"state": "starts", "why": ""}
-
-
-# What a press to file or fix a pattern across tasks is refused with.
+# What a press to file or send a pattern across tasks is refused with.
 PATTERN = (
-    "many tasks ended this way, so a person fixes it and Muxxy starts no fix of it. Press File issue to file it "
+    "many tasks ended this way, so a person fixes it and its issue gets no label. Press File issue to file it "
     "for them, or choose its kind if it is a fault in Muxxy's code"
 )
-
-
-def _files_itself(problem: dict[str, Any]) -> bool:
-    """Whether the sweep files this problem's issue itself (filing._due): a suggested high defect, no pattern, whose
-    last automatic filing did not fail."""
-    return (
-        problem["state"] == rules.SUGGESTED
-        and problem["kind"] == rules.DEFECT
-        and problem["priority"] == rules.HIGH
-        and not problem.get("filing_error")
-        and applying(problem)
-    )
 
 
 def pattern(problem: dict[str, Any]) -> bool:
@@ -716,19 +705,6 @@ def pattern(problem: dict[str, Any]) -> bool:
     return bool(problem.get("shared_work")) and problem.get("kind") == rules.DEFECT and not problem.get("kind_chosen")
 
 
-# What the fix button says. It files the issue first when the problem has none, and Muxxy does no work without an
-# issue, so a button that will file says so.
-FIX_AND_FILE = "File and fix it"
-FIX = "Fix it"
-
-
-def fix_label(problem: dict[str, Any]) -> str:
-    """The fix button's label: File and fix it while the problem has no issue, else Fix it. problem: its row, or
-    the row as the Health page serves it, which holds the issue under `issue`."""
-    filed = problem.get("issue_ref") or (problem.get("issue") or {}).get("ref")
-    return FIX if filed else FIX_AND_FILE
-
-
 def applying(problem: dict[str, Any]) -> bool:
     """Whether the problem still applies, as the last sweep decided it (rules.applies). One that does not has no
     buttons, needs no sysadmin, makes no ask and starts no fix. problem: its row, or the row as served."""
@@ -737,11 +713,11 @@ def applying(problem: dict[str, Any]) -> bool:
 
 def buttons(problem: dict[str, Any]) -> list[str]:
     """What the Health page offers on a problem's row, by its state: File issue for a suggested one, or a filed one
-    whose issue is gone, Fix it for a filed one whose issue is open, Dismiss for
-    the states the diagram sends to dismissed, its undoing for a dismissed one, and the logs on every row. A
-    pattern across tasks is never offered Fix it: a person fixes it from its issue."""
+    whose issue is gone, SEND (`send`) for a filed one whose open issue waits for a sysadmin, Dismiss for the states
+    the diagram sends to dismissed, its undoing for a dismissed one, and the logs on every row. A pattern across
+    tasks is never sent: a person fixes it from its issue. problem: its row as kept, with issue_held_by (held)."""
     offered = _buttons(problem)
-    return [b for b in offered if b != "fix_it"] if pattern(problem) else offered
+    return [b for b in offered if b != "send"] if pattern(problem) else offered
 
 
 def dismissable(problem: dict[str, Any]) -> bool:
@@ -772,11 +748,11 @@ def _buttons(problem: dict[str, Any]) -> list[str]:
         and problem.get("issue_ref")
         and not problem.get("issue_closed_at")
         and not problem.get("issue_held_by")
-        and not own(problem)
+        and auto_hold(problem)
     ):
-        # Its issue is open and no other goal holds it: a sysadmin goal may start on it (health/fixing.py), unless
-        # the health code logged it.
-        return ["fix_it", "dismiss", "open_logs"]
+        # Its issue is open, no other goal holds it, and it waits for a sysadmin without the label (auto_hold). The
+        # press gives it the label (send). Any other open issue of a defect gains the label at its next read.
+        return ["send", "dismiss", "open_logs"]
     if dismissable(problem):
         return ["dismiss", "open_logs"]
     if problem["state"] == rules.DISMISSED:
@@ -794,7 +770,7 @@ def not_a_defect(kind: str, what: str) -> str:
 
 
 # The buttons that ask a sysadmin to act on a problem, rather than only read it.
-ACTING = ("file_issue", "fix_it")
+ACTING = ("file_issue", "send")
 # The states in which a fix is on its way, which wait for no one unless something in them failed.
 UNDER_WAY = (rules.FIXING, rules.FIX_MERGED, rules.VERIFIED)
 
@@ -802,16 +778,14 @@ UNDER_WAY = (rules.FIXING, rules.FIX_MERGED, rules.VERIFIED)
 def attention(problem: dict[str, Any]) -> bool:
     """Whether a problem needs a sysadmin, which the Health page opens on: nothing that needs one is left out of
     that view. One not dismissed that a sysadmin alone can fix (a setup problem, or one with Muxxy's own systems),
-    a high defect that waits for someone (suggested, filed with no goal, or back after its fix), one whose filing,
-    fix or automatic start failed or was held, or one offering File issue or Fix it. A fix on its way waits for no
-    one unless it failed, and one a deploy caused waits for no one. problem: as the page shows it, with the buttons
-    and automatic start it offers now."""
+    a high defect that waits for someone (suggested, filed with no goal, or back after its fix), one whose filing
+    or fix failed, or one offering File issue or SEND. A fix on its way waits for no one unless it failed, and one a
+    deploy caused waits for no one. problem: as the page shows it, with the buttons it offers now."""
     from meta_harness import outside
 
     if problem["state"] == rules.DISMISSED or not applying(problem):
         return False
     failed = bool(problem.get("filing_error") or problem.get("fix_error"))
-    failed = failed or (problem.get("auto_start") or {}).get("state") == "held"
     if problem["state"] in UNDER_WAY or problem["kind"] == rules.DEPLOY:
         # A deploy's restarts caused it, and it ended with them.
         return failed
@@ -824,36 +798,13 @@ def attention(problem: dict[str, Any]) -> bool:
     return failed or problem["kind"] == rules.SETUP or ours or loud or offers
 
 
-def final(problem: dict[str, Any], filing_off: bool, fixing_off: str, auto: str, filing_auto: bool = False) -> None:
-    """The problem as the Health page shows it now: the buttons and automatic start the settings leave it, and
-    whether it needs the sysadmin, which only those decide. filing_off: nothing is filed now. fixing_off: why
-    nothing is started now, or "". auto: the auto_start setting, off while nothing may start. filing_auto: the sweep
-    files suggested high defects itself, so with auto high one starts on its own too, filed first. Every problem the
-    page serves goes through here. next_step: what happens next, beside a summary (health/summary.py)."""
-    # A defect the sysadmin may file offers Fix it too: one press files it, then starts its goal. A filed one offers
-    # it by its own rule (buttons).
-    fixable = (
-        "fix_it" in problem["buttons"]
-        or ("file_issue" in problem["buttons"] and problem["kind"] == rules.DEFECT and not own(problem))
-        and not pattern(problem)
-    )
-    problem["fix_off"] = None
+def final(problem: dict[str, Any], filing_off: bool) -> None:
+    """The problem as the Health page shows it now: the buttons the settings leave it, and whether it needs the
+    sysadmin, which only those decide. filing_off: nothing is filed now, and no issue gets the label either. Every
+    problem the page serves goes through here. next_step: what happens next, beside a summary (health/summary.py)."""
     if filing_off:
-        # Nothing is filed while filing is off: the page says why, and offers no File issue.
-        problem["buttons"] = [b for b in problem["buttons"] if b != "file_issue"]
-    if auto != "high":
-        # Nothing starts on its own: no row says it does, or why it waits.
-        problem["auto_start"] = {"state": "none", "why": ""}
-    problem["buttons"] = [b for b in problem["buttons"] if b != "fix_it"]
-    if fixable and fixing_off:
-        # Nothing is started either, for the same reasons: the card shows Fix it off, with why.
-        problem["fix_off"] = fixing_off
-    elif fixable:
-        at = problem["buttons"].index("file_issue") + 1 if "file_issue" in problem["buttons"] else 0
-        problem["buttons"].insert(at, "fix_it")
-        if auto == "high" and filing_auto and _files_itself(problem):
-            why = auto_hold(problem) or ""
-            problem["auto_start"] = {"state": "held", "why": why} if why else {"state": "starts", "why": ""}
+        # Nothing is filed or sent while filing is off: the page says why, and offers neither button.
+        problem["buttons"] = [b for b in problem["buttons"] if b not in ACTING]
     problem["attention"] = attention(problem)
     problem["next_step"] = next_step(problem) if problem["summary"] else ""
 
@@ -939,7 +890,7 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
                 # Closed in the tracker (and how), or not found there.
                 "closed_as": problem.get("issue_closed_as") or "",
                 "missing": bool(problem.get("issue_missing_at")),
-                # Another goal that holds it, open or a user's, so no sysadmin goal may take it; empty when none.
+                # Another open goal that holds it and works on it, so it is not sent; empty when none (held).
                 "held_by": problem.get("issue_held_by") or "",
             }
             if problem.get("issue_ref")
@@ -957,8 +908,11 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         # Its fix once its issue's task merged one: the merge, the deploy that holds it, and its verification or how
         # many times it came back after a deploy (health/verifying.py). None before any merge.
         "fix": _fix(problem),
-        # How many times it came back after a deployed fix, which keeps it from ever starting on its own, and when
-        # and how often it last did; and why it was filed again after a merged fix, if it was.
+        # Why it waits for a sysadmin, so its issue goes without System health's label (auto_hold); "" when it does
+        # not, or is no defect.
+        "held": (auto_hold(problem) or "") if problem["kind"] == rules.DEFECT and not pattern(problem) else "",
+        # How many times it came back after a deployed fix, which holds it for a sysadmin until one sends it, and
+        # when and how often it last did; and why it was filed again after a merged fix, if it was.
         "regressed": {
             "count": int(problem.get("regressed_count") or 0),
             "at": _iso(problem.get("regressed_at")),
@@ -967,9 +921,6 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         "refiled": _refiled(problem),
         # What the tracker or the code host refused a fix's step with, or how the step went on without them.
         "fix_error": problem.get("fix_error") or "",
-        # What automatic start does with it while auto_start is high (health/starting.py): starts, held with why,
-        # or none. The Health page's call and Needs you show none while auto_start is off.
-        "auto_start": auto_start(problem),
         # The last goal whose work on its issue ended without a fix, which sent it back to filed: status is how the
         # goal ended, LET_GO when it let the issue go, or how the issue's task ended (task_id names it).
         "goal_ended": (
@@ -1029,18 +980,12 @@ def next_step(problem: dict[str, Any]) -> str:
                 "Many tasks ended this way, so it needs a person to fix it. Press File issue to file an issue for them."
             )
         return "Many tasks ended this way, so it needs a person to fix it from its issue."
-    if (problem.get("auto_start") or {}).get("state") == "starts":
-        if problem["state"] == rules.SUGGESTED:
-            return "Muxxy files its issue and starts a fix on its own at its next pass."
-        return "Muxxy starts a fix on its own at its next pass."
     if problem.get("filing_error"):
         return "Filing its issue failed. A sysadmin can file it again here."
-    if "file_issue" in problem["buttons"] and "fix_it" in problem["buttons"]:
-        return "File and fix it here files its issue and starts a fix."
     if "file_issue" in problem["buttons"]:
         return "A sysadmin can file an issue for it here, so a fix can start."
-    if "fix_it" in problem["buttons"]:
-        return "Its issue is filed. A sysadmin can start a fix here."
+    if "send" in problem["buttons"]:
+        return f"Its issue is filed and waits for a sysadmin. Press {SEND} here so the goal fixes it."
     if problem.get("fix_error"):
         return "A step of its fix failed. A sysadmin needs to look at it here."
     return "A sysadmin decides what to do about it here."
@@ -1090,20 +1035,23 @@ def _refiled(problem: dict[str, Any]) -> str:
 
 
 def held(conn: psycopg.Connection, found: list[dict[str, Any]]) -> None:
-    """Marks each problem whose issue another goal holds (`issue_held_by`): an open goal, or a user's goal in any
-    status, which a new sysadmin goal may not take it from. A sysadmin goal that ended lets it go when one starts,
-    and the problem's own goal is no other."""
+    """Marks each problem whose issue another open goal holds (`issue_held_by`): that goal works on it, so SEND is not
+    offered. The problem's own goal is no other, and nor is the Self-healing system goal (planner/self_healing.py),
+    which a press sends the issue to. A goal that ended holds nothing: the label watch takes its issue."""
+    from meta_harness.planner import self_healing
     from meta_harness.planner.store import OPEN_GOAL_STATUSES
 
     refs = [p["issue_ref"] for p in found if p.get("issue_ref")]
     holding: dict[str, str] = {}
     if refs:
-        rows = conn.execute(
-            "SELECT l.ref, l.goal_id FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
-            "WHERE l.ref = ANY(%s) AND NOT l.dropped AND (g.status = ANY(%s) OR g.audience IS DISTINCT FROM %s)",
-            (refs, list(OPEN_GOAL_STATUSES), "sysadmin"),
-        ).fetchall()
-        holding = {str(ref): str(goal_id) for ref, goal_id in rows}
+        with conn.cursor(row_factory=dict_row) as cur:
+            rows = cur.execute(
+                "SELECT l.ref, g.id, g.audience, g.watch, g.label FROM planner.issue_link l "
+                "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = ANY(%s) AND NOT l.dropped "
+                "AND g.status = ANY(%s)",
+                (refs, list(OPEN_GOAL_STATUSES)),
+            ).fetchall()
+        holding = {str(row["ref"]): str(row["id"]) for row in rows if not self_healing.is_goal(row)}
     for problem in found:
         holder = holding.get(str(problem.get("issue_ref") or ""))
         problem["issue_held_by"] = holder if holder and holder != problem.get("goal_id") else ""
@@ -1287,6 +1235,59 @@ def undismiss(
         problem.update(state=rules.SEEN, dismissed_until=None)
         _again(conn, problem, outage, lines, suggestions, now)
     return Moved(signature, rules.DISMISSED, problem["state"], problem.get("goal_id"))
+
+
+def _unsent(problem: dict[str, Any]) -> str:
+    """Why a press of SEND is refused for a problem whose row does not offer it, saying what to do. problem: its row
+    as kept, with issue_held_by."""
+    ref = problem.get("issue_ref")
+    if not applying(problem):
+        return "the problem no longer applies, so it needs no fix. Read the Muxxy Health page again"
+    if problem.get("kind") != rules.DEFECT:
+        return not_a_defect(str(problem.get("kind")), "an issue gets System health's label")
+    if pattern(problem):
+        return PATTERN
+    if problem["state"] != rules.FILED:
+        return (
+            f"the problem is {problem['state']}, and only a filed one is sent. Read the Muxxy Health page again for "
+            "its state"
+        )
+    if not ref:
+        return "no issue is filed for this problem yet. Press File issue first"
+    if problem.get("issue_missing_at"):
+        return f"{ref} is gone from the tracker. Press File issue to file the problem again"
+    if problem.get("issue_closed_at"):
+        return f"{ref} is closed in the tracker. Reopen it there, then press {SEND} again"
+    if problem.get("issue_held_by"):
+        return f"{ref} belongs to goal {problem['issue_held_by']}, which works on it. Open that goal"
+    return f"{ref} needs no press: it gets System health's label on its own"
+
+
+def send(conn: psycopg.Connection, signature: str, now: datetime | None = None) -> tuple[Moved, dict[str, Any]]:
+    """A sysadmin's SEND on a filed problem that waits for one: its issue is to get System health's label, so the
+    goal that watches the label fixes it (labeled). The row keeps when it was sent (sent_at), which lifts each hold
+    that began before it (auto_hold), and forgets a task's end without a merged change (auto_failed_at), so the next
+    such end holds it again. The caller gives the issue the label and records the press. Returns the move, which
+    leaves the state as it was, and the row as it is now.
+
+    Raises:
+        NotFound: No problem has that signature.
+        Refused: The row does not offer SEND; the message says why and what to do.
+    """
+    now = now or datetime.now(UTC)
+    signature = current(conn, signature)
+    with conn.transaction():
+        problem = _row(conn, signature)
+        held(conn, [problem])
+        if "send" not in buttons(problem):
+            raise Refused(_unsent(problem))
+        conn.execute(
+            "UPDATE planner.health_problem SET sent_at = %s, auto_failed_at = NULL, updated_at = now() "
+            "WHERE signature = %s",
+            (now, signature),
+        )
+        problem.update(sent_at=now, auto_failed_at=None)
+    return Moved(signature, problem["state"], problem["state"], problem.get("goal_id")), problem
 
 
 # Who chose a problem's kind when a plan left its issue for a person (planner/person_steps.py).

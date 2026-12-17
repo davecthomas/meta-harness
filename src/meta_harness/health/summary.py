@@ -10,13 +10,12 @@ messages as their templates, and the kind, each fenced as data. Its text is scru
 `outbound.prepare` (the writing pass, credentials redacted), and is cut at a sentence to SUMMARY_CHARS.
 
 The sweep that finds a problem writes its summary in that same pass, with every other problem still without one. No
-more than MOST_PER_DAY calls go out in a day. Summaries need the job
-to have a model and the month's spend to have room (budget_holds); System health's other settings do not hold them.
-Each call that answered is recorded in `planner.health_spend` at its cost, with its writing pass; a call sent that
-failed is recorded at FAILED_SUMMARY_USD; nothing is recorded when no call went out. A summary is written again only
-when its priority rose, its kind changed, it came back after a fix, or its newest message's template changed. One
-that fails leaves the card without a summary, is logged, and is tried again an hour later. While summaries wait, the
-Health page says why (`summary_held`), and the planner logs each new reason once.
+more than MOST_PER_DAY calls go out in a day, counted in `planner.health_spend` (health/spend.py): each call sent,
+answered or failed; nothing is counted when no call went out. Summaries need the job to have a model; System
+health's settings do not hold them. A summary is written again only when its priority rose, its kind changed, it
+came back after a fix, or its newest message's template changed. One that fails leaves the card without a summary,
+is logged, and is tried again an hour later. While summaries wait, the Health page says why (`summary_held`), and
+the planner logs each new reason once.
 """
 
 import asyncio
@@ -24,7 +23,6 @@ import hashlib
 import logging
 import re
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -34,8 +32,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import db, outbound, user_keys
 from meta_harness import prompts
 from meta_harness.config import skills as shipped_skills
-from meta_harness.health import filing, rules, spend, starting, store
-from meta_harness.health import settings as health_settings
+from meta_harness.health import filing, rules, spend, store
 
 log = logging.getLogger("meta_harness.health")
 
@@ -46,12 +43,10 @@ DAY = timedelta(days=1)
 FAILED_WAIT = timedelta(hours=1)
 # The longest summary kept: a few short sentences fit well under it.
 SUMMARY_CHARS = 600
-# How far back the cost of a summary is averaged, for the room the budget must leave for the next one.
-AVERAGED_OVER = timedelta(days=30)
 # What each failure message ends with.
 AGAIN = "It is tried again in an hour"
 # Where the Health page sends a sysadmin to lift a hold: the configuration kind, or none.
-AI_MODELS, SYSTEM_HEALTH = "ai_models", "system_health"
+AI_MODELS = "ai_models"
 
 SCHEMA = {
     "type": "object",
@@ -186,32 +181,6 @@ def _picked(now: datetime) -> list[dict[str, Any]]:
     return due
 
 
-def reserve(now: datetime) -> Decimal:
-    """What the next summary is expected to cost: the recent average of a summary's call and its writing pass,
-    and never less than FAILED_SUMMARY_USD."""
-    with db.session(autocommit=True) as conn:
-        since = now - AVERAGED_OVER
-        found = spend.average(conn, spend.SUMMARY, since) + spend.average(conn, spend.SUMMARY_WRITING, since)
-    return max(found, spend.FAILED_SUMMARY_USD)
-
-
-def budget_holds(health: health_settings.Settings, drafting: Decimal, now: datetime) -> tuple[str, str] | None:
-    """Why the budget leaves no room for another summary, and where to lift it; None when it has room. The one
-    place the spend a summary is held against is read: the model costs harvested on time, and the month's
-    System health spend, with room for the next summary, under `monthly_budget` (starting.over_monthly_budget)."""
-    with db.session(autocommit=True) as conn:
-        if starting.harvest_holds(conn, now):
-            return (
-                "Muxxy has not read the model costs on time, so the month's spend is not known. Summaries wait "
-                "until it is",
-                "",
-            )
-        over = starting.over_monthly_budget(conn, health, drafting, now, reserve(now))
-    if over:
-        return f"{over}. Raise monthly_budget under Configuration, System health", SYSTEM_HEALTH
-    return None
-
-
 def _hold(why: str, config: str = "") -> None:
     """Keeps why summaries wait, for the Health page, and logs a reason once, when it starts. Empty: none waits."""
     if why and why != _held[0]:
@@ -270,19 +239,18 @@ async def _one(problem: dict[str, Any], transport: httpx.AsyncBaseTransport | No
         )
     except Exception as err:  # noqa: BLE001 - one problem's failure never ends the pass
         await asyncio.to_thread(_failed, signature, err, now)
-        # A call refused before it left (no payer named, no key) cost nothing.
+        # A call refused before it left (no payer named, no key) is not counted.
         if getattr(err, "sent", not isinstance(err, (user_keys.NoPayer, user_keys.NoKeys))):
-            # The gateway gives no cost for a call that failed once sent: it is counted at a fixed margin.
-            await asyncio.to_thread(spend.record, signature, spend.SUMMARY_FAILED, spend.FAILED_SUMMARY_USD, now)
+            # The gateway gives no cost for a call that failed once sent.
+            await asyncio.to_thread(spend.record, signature, spend.SUMMARY_FAILED, 0, now)
         return False
-    # The call answered, so it is paid for, whatever happens to its text.
-    await asyncio.to_thread(spend.record, signature, spend.SUMMARY, usd_cost, now, True)
+    # The call answered, so it counts, whatever happens to its text.
+    await asyncio.to_thread(spend.record, signature, spend.SUMMARY, usd_cost, now)
     try:
         text = filing.scrub(" ".join(str(data.get("summary") or "").split()), named)
         if not text:
             raise filing.FilingError(f"the model left the summary empty. {AGAIN}")
         checked = await outbound.prepare(text, outbound.for_console(redact=True))
-        await asyncio.to_thread(spend.record, signature, spend.SUMMARY_WRITING, spend.writing([checked]), now)
         kept = cut(str(checked))
         if not kept:
             raise filing.FilingError(f"the summary has no sentence or word to keep. {AGAIN}")
@@ -293,14 +261,9 @@ async def _one(problem: dict[str, Any], transport: httpx.AsyncBaseTransport | No
     return True
 
 
-async def run(
-    events: Any,
-    health: health_settings.Settings,
-    transport: httpx.AsyncBaseTransport | None = None,
-    now: datetime | None = None,
-) -> list[str]:
-    """Writes the summaries due this pass, within the caps and the budget, and clears those whose problem stopped
-    qualifying. Returns the signatures written. Records why summaries wait, when they do."""
+async def run(transport: httpx.AsyncBaseTransport | None = None, now: datetime | None = None) -> list[str]:
+    """Writes the summaries due this pass, within the day's cap, and clears those whose problem stopped qualifying.
+    Returns the signatures written. Records why summaries wait, when they do."""
     now = now or datetime.now(UTC)
     due = await asyncio.to_thread(_picked, now)
     if filing.settings().get("engine") == "none":
@@ -316,16 +279,8 @@ async def run(
         why = f"{MOST_PER_DAY} summaries were tried in the last day, the most a day allows. More are written tomorrow"
         await asyncio.to_thread(_hold, why)
         return []
-    # What the drafts before health/spend.py's record cost; unreadable, nothing is written (starting logs it).
-    drafting, unread = await asyncio.to_thread(starting.month_drafting, events, now)
-    if unread:
-        await asyncio.to_thread(_hold, unread.split(", or press Fix it")[0])
-        return []
     written: list[str] = []
     for problem in due[:room]:
-        if holds := await asyncio.to_thread(budget_holds, health, drafting, now):
-            await asyncio.to_thread(_hold, *holds)
-            return written
         if await _one(problem, transport, now):
             written.append(problem["signature"])
     await asyncio.to_thread(_hold, "")

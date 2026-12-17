@@ -1,7 +1,8 @@
 """A fix's way from its issue's task to verified or regressed (docs/technical-design.md, State).
 
-Muxxy tests each fix by the work on the problem's issue, whatever goal does it: one that watches System health's
-label, a person's goal, or one of System health's own (`follow_tasks`, at each pass). The issue's link
+Muxxy tests each fix by the work on the problem's issue, whatever goal does it: the Self-healing system goal, which
+watches System health's label, a person's goal, or one of System health's own still open from before
+(`follow_tasks`, at each pass). The issue's link
 (planner.issue_link) says which goal holds it and which task works on it: its own, or, for an issue split into
 parts, each part's. A filed problem moves to fixing when an open goal takes in its issue and work on it goes on (a
 task that has not ended, or none made yet). A fixing problem moves to fix merged once every task of its issue ended
@@ -9,7 +10,7 @@ and one merged a pull request since the fix began, with the newest such merge on
 tasks' `pull_request_merged` events). Once they ended with nothing merged, the problem is filed again and held
 (`auto_failed_at`, store.auto_hold), so its issue loses System health's label at this pass's read of it and a
 sysadmin decides on the next fix. A goal that ended, or let the issue go, before any task did sends it back to
-filed, held only when System health started that goal by itself. A fix merged problem whose issue has work going on
+filed, unheld. A fix merged problem whose issue has work going on
 again (its task opened again, or its link back to open with no task, as a label watch does) goes back to fixing,
 so the next merge replaces the one kept.
 
@@ -30,9 +31,9 @@ counts, so records a reporter held from before the deploy never regress. The iss
 when and how often, unless a person closed it as won't do (the problem is then dismissed for good, as filing does
 for such a close) or a goal other than the one whose task fixed it holds it (it is left alone and the row says so).
 It loses System health's label before it opens, so a goal that watches the label leaves it to a sysadmin. The
-problem is filed again on it, with its count of regressions, which keeps it from ever starting a goal on its own; a
+problem is filed again on it, with its count of regressions, which holds it for a sysadmin (store.auto_hold); a
 return after an assumed deploy is reported the same way but not counted, since the fix may not have been live.
-Needs you then asks the sysadmin to fix it (actions.for_health).
+Needs you then asks the sysadmin to send it to the self-healing goal (actions.for_health).
 
 A step the tracker or the code host refused is tried at the next pass. An outage is logged for the outage rules
 (outside.py) and tried until it ends. A refusal for good is kept on the row (`fix_error`), logged once, and after
@@ -71,8 +72,8 @@ MAX_TRIES = 5
 READ_LIMIT = 500
 # The event that records each move.
 CHANGED = "health_problem_changed"
-# What a fix that begins forgets of the last one. regressed_count stays, so it never starts on its own. The task the
-# new fix waits on is the move's own to set (fix_task_id).
+# What a fix that begins forgets of the last one. regressed_count stays, so a return holds it for a sysadmin until
+# one sends it (store.auto_hold). The task the new fix waits on is the move's own to set (fix_task_id).
 FORGET_FIX: Final[LiteralString] = (
     "fix_sha = NULL, fix_pr_url = NULL, fix_repo = NULL, fix_merged_at = NULL, "
     "deploy_check = NULL, deployed_at = NULL, deploy_note = NULL, deploy_assumed = false, verified_at = NULL, "
@@ -189,18 +190,25 @@ def _work(conn: psycopg.Connection, refs: list[str]) -> dict[str, Work]:
     return found
 
 
+def work_on(ref: str) -> Work:
+    """The work on one issue, as follow_tasks reads it: the open goal that holds it, and its tasks with their status.
+    An issue no goal ever held has none. Read as the deployment, past each user's row rules: a person's goal may hold
+    the issue."""
+    with work.Work.for_deployment("System health's fixes").run(), db.session(autocommit=True) as conn:
+        return _work(conn, [ref]).get(ref, Work())
+
+
 def follow_tasks(events: Any, now: datetime | None = None) -> list[str]:
     """Moves each filed, fixing or fix merged problem on by the work on its issue, as this module's docstring says.
     Without events, or while a task's merges cannot be read, a problem whose tasks ended waits for a pass that reads
-    them. Returns the problems moved. The health pass calls it at each pass, and Fix it before it starts a goal."""
+    them. Returns the problems moved. The health pass calls it at each pass."""
     now = now or datetime.now(UTC)
-    # As the deployment, past each user's row rules: a person's goal may hold the issue, and Fix it runs this in the
-    # sysadmin's request.
+    # As the deployment, past each user's row rules: a person's goal may hold the issue.
     with work.Work.for_deployment("System health's fixes").run():
         with db.session(autocommit=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 rows = cur.execute(
-                    "SELECT signature, state, issue_ref, goal_id, goal_started_at, goal_started_by, fix_task_id "
+                    "SELECT signature, state, issue_ref, goal_id, goal_started_at, fix_task_id "
                     "FROM planner.health_problem WHERE issue_ref IS NOT NULL AND state = ANY(%s) ORDER BY signature",
                     ([rules.FILED, rules.FIXING, rules.FIX_MERGED],),
                 ).fetchall()
@@ -226,7 +234,7 @@ def _follow(row: dict[str, Any], work: Work, events: Any, now: datetime) -> bool
         return False
     if not work.tasks:
         # The goal ended, or let the issue go, before any task tried a change.
-        return _let_go(signature, goal, work.ended_as, row.get("goal_started_by"), now, events)
+        return _let_go(signature, goal, work.ended_as, now, events)
     if not work.ended or events is None:
         # A task still runs, though the goal let the issue go: its end decides. Or its merges cannot be read here.
         return False
@@ -248,13 +256,10 @@ def _follow(row: dict[str, Any], work: Work, events: Any, now: datetime) -> bool
 
 def _take(signature: str, was: str, work: Work, now: datetime, events: Any) -> bool:
     """Moves a filed or fix merged problem to fixing: a goal took in its issue, or works on it again. The fix begins
-    now (goal_started_at), forgetting the last one, so a merge from before it never counts. A fix merged one keeps who
-    started its goal (goal_started_by), since the same work began again. A filed one a goal took in names no one:
-    no press started that goal."""
+    now (goal_started_at), forgetting the last one, so a merge from before it never counts."""
     if not _update(
-        signature, was, f"{FORGET_FIX}, state = %s, goal_id = %s, fix_task_id = %s, goal_started_at = %s, "
-        "goal_started_by = CASE WHEN state = %s THEN goal_started_by END",
-        (rules.FIXING, work.goal, work.task_id or None, now, rules.FIX_MERGED),
+        signature, was, f"{FORGET_FIX}, state = %s, goal_id = %s, fix_task_id = %s, goal_started_at = %s",
+        (rules.FIXING, work.goal, work.task_id or None, now),
     ):  # fmt: skip
         return False
     why = f"goal {work.goal} took in its issue" if was == rules.FILED else "a goal took up its issue again"
@@ -289,17 +294,11 @@ def _held(signature: str, goal: str | None, work: Work, now: datetime, events: A
     return True
 
 
-def _let_go(
-    signature: str, goal: str | None, ended_as: str, started_by: str | None, now: datetime, events: Any
-) -> bool:
+def _let_go(signature: str, goal: str | None, ended_as: str, now: datetime, events: Any) -> bool:
     """Files a fixing problem again whose goal ended, or let its issue go, before any task tried a change, keeping
-    that goal and how it ended on the row, and no task, so the Health page names the goal. Only a goal System health
-    started by itself (started_by) holds it so (HOLD): it never starts on its own again."""
-    from meta_harness.health.fixing import AUTO_START
-
-    held = started_by == AUTO_START
-    sets = f"{ENDED}, fix_task_id = NULL, {HOLD}" if held else f"{ENDED}, fix_task_id = NULL"
-    if not _update(signature, rules.FIXING, sets, (rules.FILED, ended_as, now, *((now,) if held else ()))):
+    that goal and how it ended on the row, and no task, so the Health page names the goal. No change was tried, so
+    nothing holds it: its issue keeps the label."""
+    if not _update(signature, rules.FIXING, f"{ENDED}, fix_task_id = NULL", (rules.FILED, ended_as, now)):
         return False
     how = "let its issue go" if ended_as == health_store.LET_GO else f"ended {ended_as}"
     record(events, signature, rules.FILED, rules.FIXING, f"its goal {how} with no merged fix", goal)
@@ -307,8 +306,8 @@ def _let_go(
 
 
 def record(events: Any, signature: str, state: str, was: str, reason: str, goal_id: str | None) -> None:
-    """Records one move of a problem's state. It names the goal that worked the problem's issue only when that is a
-    sysadmin goal, which keeps the record a sysadmin's (owners.py). With a person's goal, or none, it is about no
+    """Records one move of a problem's state, or a sysadmin's press on it. It names the goal that worked the problem's
+    issue only when that is a sysadmin goal, which keeps the record a sysadmin's (owners.py). With a person's goal, or none, it is about no
     goal, which only an admin (the sysadmin) reads: a person's goal's records are no sysadmin's to read, and System
     health's moves are. A record that fails is logged: the move stands."""
     if events is None:

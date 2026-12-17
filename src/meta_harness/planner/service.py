@@ -721,7 +721,7 @@ def create_app(
         try:
             if not goal.get("repos"):
                 # Muxxy found no repo for it already: its owner is asked to choose (actions.no_repo_found). A
-                # sysadmin goal's repo is the one Muxxy runs from, which no pick may change.
+                # sysadmin goal's repos are Muxxy's own, which its watch gives it, so no pick may change them.
                 if goal.get("repo_reasons") is not None or owners.for_sysadmin(goal):
                     return True
                 # A goal with no repos cannot be planned: a model picks them from the owner's writable repos.
@@ -3388,15 +3388,7 @@ def create_app(
     public_pages.register(app, operator, events)
     sysadmin.register(app, operator)
 
-    async def health_goal_started(goal: dict, who: str) -> None:
-        """Sets a sysadmin goal Fix it started going, as POST /v1/goals does a goal a person creates."""
-        if goal["status"] == "active":
-            passes.once("sweep of one goal", sweep_one(goal))
-        elif goal["status"] == "planning":
-            # Planned as its owner's work, not the sysadmin's who pressed Fix it.
-            await plan_one(goal, owners.owner_of(goal) or "planner")
-
-    health_api.register(app, operator, tracker, events, health_goal_started, apps=apps)
+    health_api.register(app, operator, tracker, events, tasks, apps=apps)
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
     # service, since misreading it would send a user's calls out on the deployment's keys.
     user_keys.backend()

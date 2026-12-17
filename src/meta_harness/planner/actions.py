@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 from meta_harness import fallback, github_user, outside, shown
 from meta_harness import said as plain_words
 from meta_harness.health import destination
+from meta_harness.health import store as health_store
 from meta_harness.planner import (
     aside,
     check_limits,
@@ -54,6 +55,9 @@ WATCH_BUDGET = "raise_or_stop_watching"
 # An issue Muxxy filed on its own that the tracker would not move to its project's pick-up status, or that Muxxy
 # could not ask it to move (filings.settle). No goal takes it in while it waits there (for_unmoved).
 MOVE_ISSUE = "move_filed_issue"
+# A filed System health problem that waits for a sysadmin, whose button sends it to the Self-healing system goal: its
+# issue gets System health's label, which that goal watches (for_health).
+SEND_TO_SELF_HEALING = "send_to_self_healing"
 # The actions a task's or an issue's own state decides, whatever the model wrote: a review no fix settled is
 # settled on the spot (merge as is, try another fix), a failed task gets what lifts its cause (after_failure), an
 # issue held for its size is split or run as one, and a plan that cannot be approved is planned again, never
@@ -1375,13 +1379,10 @@ def waits_out(problem: dict, health: "outside.Health | None") -> bool:
     return last <= state.recovered_at
 
 
-def for_health(
-    found: list[dict], filing: str = "off", slots: str = "", auto_start: str = "off", fix_most: str = ""
-) -> list[dict]:
-    """What System health asks of the sysadmin. found: the Health page's rows (health/store.listed). filing: how
-    suggested defects are filed now (health/filing.mode): ask, automatic or off. slots: why the task policy keeps
-    no task slot for System health's goals (health/fixing.slots_refusal), empty when it keeps some. auto_start: the
-    System health setting, off or high.
+def for_health(found: list[dict], filing: str = "off") -> list[dict]:
+    """What System health asks of the sysadmin. found: the Health page's rows (health/store.listed), each with the
+    buttons the settings leave it (store.final). filing: how suggested defects are filed now (health/filing.mode):
+    ask, automatic or off.
 
     With filing by the File issue button, each high suggested defect is a `file_health_issue` action, whose button
     files it. With automatic filing the sweep files them, and only one it failed to file, or left unfiled after a
@@ -1392,15 +1393,12 @@ def for_health(
     since no outside status page will report it. A problem that no longer applies (health/rules.applies) asks
     nothing.
 
-    A high defect filed as an issue, whose row offers Fix it, is a `start_health_goal` action while filing is on (the
-    same settings start goals), and its button starts a sysadmin goal on the issue. So is a problem filed again after
-    a merged fix, at any priority: it came back after the deploy, and never starts a goal on its own, or the deploy
-    never passed. With auto_start high, a high defect is asked only when its row's
-    auto_start says it is held (health/store.auto_start: a limit of the last pass, or the problem itself, such as a
-    dismissal before), and the action says why; the rest start on their own at the next pass. While the
-    task policy keeps no
-    slot for those goals, one `fix_task_policy` action says so instead, and its button opens the task policy."""
-    own, high, to_file, to_fix = [], 0, [], []
+    A filed problem that waits for a sysadmin, at any priority, is a SEND action: its row offers "Send to the
+    self-healing goal" (health/store.auto_hold: it came back after its fix, its fix never deployed, its last fix
+    ended without a merged change, it was dismissed before, or the health code logged it), and the action says why.
+    Its button gives the issue System health's label, so the goal that watches the label fixes it. Any other filed
+    defect has the label already, and asks nothing."""
+    own, high, to_file, to_send = [], 0, [], []
     for problem in found:
         if problem.get("state") == "dismissed" or problem.get("kind") == "deploy" or _said_by_another(problem, found):
             # A deploy's restarts caused it, and it ended with them (health/deploys.py).
@@ -1411,24 +1409,13 @@ def for_health(
         system = outside.classify(str(problem.get("message") or ""))
         if system is not None and system.ours and int((problem.get("counts") or {}).get("day") or 0):
             own.append((problem, system))
-        elif _regressed(problem) and filing != "off" and "fix_it" in (problem.get("buttons") or []):
-            # Filed again after a merged fix (it came back, or its deploy never passed): the sysadmin decides,
-            # whatever its priority.
-            to_fix.append(problem)
+        elif "send" in (problem.get("buttons") or []):
+            # It waits for a sysadmin, whatever its priority: the row says why (store.auto_hold).
+            to_send.append(problem)
         elif problem.get("kind") == "defect" and problem.get("priority") == "high":
             waits = problem.get("state") == "suggested"
-            if waits and filing == "ask" and fix_most and not slots and _fixable(problem):
-                # The move most likely to end it (health/moves.py): one press files it and starts its fix.
-                to_fix.append({**problem, "fix_most": fix_most})
-            elif waits and (filing == "ask" or (filing == "automatic" and _left_unfiled(problem))):
+            if waits and (filing == "ask" or (filing == "automatic" and _left_unfiled(problem))):
                 to_file.append(problem)
-            elif filing != "off" and "fix_it" in (problem.get("buttons") or []):
-                state = problem.get("auto_start") or {}
-                if auto_start == "high" and not slots and state.get("state") == "starts":
-                    # It starts on its own at the next pass: nothing to ask.
-                    continue
-                held = str(state.get("why") or "") if auto_start == "high" and not slots else ""
-                to_fix.append({**problem, "held": held})
             elif filing == "off" and problem.get("state") in ("seen", "suggested"):
                 high += 1
     out = []
@@ -1461,12 +1448,10 @@ def for_health(
                 "signature": f"health:{min(str(p.get('signature')) for p in about)}",
             }
         )
-    if to_fix and slots:
-        return [health_need(**need) for need in out] + [file_need(p) for p in to_file] + [slots_need(slots)]
     return (
         [health_need(**need) for need in out]
         + [file_need(problem) for problem in to_file]
-        + [fix_need(problem) for problem in to_fix]
+        + [send_need(problem) for problem in to_send]
     )
 
 
@@ -1518,22 +1503,6 @@ def _problem_title(problem: dict) -> str:
     return f"A problem the {problem.get('service') or 'a service'} logged"
 
 
-def slots_need(why: str) -> dict:
-    """The task policy keeps no task slot for System health's goals, so no high defect's Fix it could start one: one
-    action, whose button opens the task policy."""
-    return {
-        "what": f"A high-priority problem waits for a fix, and no goal can start on it: {why.rstrip('.')}.",
-        "ref": "",
-        "action": "fix_task_policy",
-        "task_id": "",
-        "pr_url": "",
-        "asks": ASKS["fix_task_policy"],
-        "title": "No task slots for System health",
-        "goal_id": "",
-        "signature": "health:slots",
-    }
-
-
 def _left_unfiled(problem: dict) -> bool:
     """Whether automatic filing failed for the problem, or a pass left it unfiled."""
     return bool(problem.get("filing_error") or problem.get("filing_waits"))
@@ -1562,14 +1531,6 @@ def _what_broke(problem: dict) -> str:
     return f"The {problem.get('service') or 'a service'} logged this {times} in the last {span}: {message}."
 
 
-def _fixable(problem: dict) -> bool:
-    """Whether Fix it may start a goal for a suggested problem: a defect that is no pattern across tasks and was
-    not logged by the health code itself (health/store.py)."""
-    from meta_harness.health import store as health_store
-
-    return problem.get("kind") == "defect" and not health_store.own(problem) and not health_store.pattern(problem)
-
-
 def file_need(problem: dict) -> dict:
     """A high suggested defect as an action whose button files it as an issue. Its signature is the problem's,
     which the button files. One automatic filing failed for says why."""
@@ -1590,15 +1551,10 @@ def file_need(problem: dict) -> dict:
     }
 
 
-def _regressed(problem: dict) -> bool:
-    """Whether a problem was filed again after a merged fix (health/verifying.py): it came back after the deploy, or
-    the deploy never passed."""
-    return problem.get("state") == "filed" and bool(problem.get("refiled"))
-
-
-def fix_need(problem: dict) -> dict:
-    """A high defect filed as an issue, or one that came back after its fix was deployed, as an action whose button
-    starts a sysadmin goal on that issue. Its signature is the problem's, which the button starts the goal for."""
+def send_need(problem: dict) -> dict:
+    """A filed problem that waits for a sysadmin (health/store.auto_hold), as an action whose button sends it to the
+    Self-healing system goal. One that came back after its fix was deployed, or whose fix never deployed, says so.
+    Its signature is the problem's, which the button sends."""
     message = str(problem.get("message") or "").strip().rstrip(".")
     service = problem.get("service") or "a service"
     summary = _summary(problem)
@@ -1610,40 +1566,28 @@ def fix_need(problem: dict) -> dict:
             if summary
             else f"The {service} logged this {again} after its fix was deployed: {message}."
         )
-        what = f"{came_back} Its issue is open again. Start a goal to fix it."
+        what = f"{came_back} Its issue is open again, without System health's label."
     elif problem.get("refiled") == "stale":
         unshipped = (
             f"{summary} Its fix merged, and its deploy did not pass within 7 days."
             if summary
             else f"The fix for this problem merged, and its deploy did not pass within 7 days: {message}."
         )
-        what = f"{unshipped} Its issue is open again. Start a goal to fix it, or dismiss it."
-    elif problem.get("fix_most"):
-        what = f"{_what_broke(problem)} File and fix it files its issue and starts a goal to fix it."
-    elif held := str(problem.get("held") or "").strip().rstrip("."):
-        what = f"{_what_broke(problem)} Its issue is filed, and its fix did not start on its own: {held}."
+        what = f"{unshipped} Its issue is open again, without System health's label. Send it, or dismiss it."
     else:
-        what = f"{_what_broke(problem)} Its issue is filed. Start a goal to fix it."
+        held = str(problem.get("held") or "").strip().rstrip(".")
+        what = f"{_what_broke(problem)} Its issue is filed without System health's label: {held}."
     return {
         "what": what.strip(),
         "ref": "",
-        "action": "start_health_goal",
+        "action": SEND_TO_SELF_HEALING,
         "task_id": "",
         "pr_url": "",
-        "asks": ASKS["start_health_goal"],
-        # What its button says: File and fix it while the problem has no issue (health/store.py, fix_label).
-        "label": _fix_label(problem),
+        "asks": ASKS[SEND_TO_SELF_HEALING],
         "title": _problem_title(problem),
         "goal_id": "",
         "signature": str(problem.get("signature") or ""),
     }
-
-
-def _fix_label(problem: dict) -> str:
-    """The start_health_goal button's label, as the Health page's card says it."""
-    from meta_harness.health import store as health_store
-
-    return health_store.fix_label(problem)
 
 
 def health_need(what: str, title: str, signature: str) -> dict:
@@ -1704,10 +1648,9 @@ ASKS = {
     "check_health": "Decide on system problems",
     # A high defect System health suggests, filed by its button when file_issues is ask (for_health).
     "file_health_issue": "File an issue",
-    # A high defect filed as an issue, fixed by a sysadmin goal its button starts (for_health).
-    "start_health_goal": "Fix it",
-    # The task policy keeps no slot for System health's goals (system_parallel), so none can start (for_health).
-    "fix_task_policy": "Fix the task policy",
+    # A filed System health problem that waits for a sysadmin: its button gives its issue System health's label, so
+    # the Self-healing system goal fixes it (for_health).
+    SEND_TO_SELF_HEALING: health_store.SEND,
     # The event service could not be read, so what the services reported is not known (needs.py).
     "check_events": "Check the event service",
     # A repo's base branch fails its standing checks, and a goal that asks before it acts found it.
@@ -1867,10 +1810,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return need.get("what") or "Muxxy filed an issue it could not move to its project's pick-up status."
     if action == "file_health_issue":
         return need.get("what") or "System health has a high-priority problem to file as an issue."
-    if action == "fix_task_policy":
-        return need.get("what") or "The task policy keeps no task slot for System health's goals."
-    if action == "start_health_goal":
-        return need.get("what") or "System health has a high-priority problem filed as an issue, waiting for a fix."
+    if action == SEND_TO_SELF_HEALING:
+        return need.get("what") or "A System health problem waits for you to send it to the self-healing goal."
     if action == "fix_base":
         return need.get("what") or "The repo's default branch fails its checks in the sandbox."
     if action == check_limits.ACTION:

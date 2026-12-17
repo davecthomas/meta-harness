@@ -27,9 +27,6 @@ NOT_STARTED = ("queued", "blocked")
 
 NO_REPO = "a goal needs at least one repo: pick one"
 NO_LABEL = "a goal with no picked issues needs a label: pick its issues first"
-SYSADMIN_FIXED = (
-    "a sysadmin goal's repos come from the system: its repo is the one Muxxy runs from, so it cannot change"
-)
 
 
 @dataclass
@@ -145,8 +142,6 @@ def _refused(
         refused.append(NO_REPO)
     if unreachable:
         refused.append(unreachable)
-    if store.system_set(goal) and now != _names(goal["repos"]):
-        refused.append(SYSADMIN_FIXED)
     label = (change.label or "").strip()
     moved = label != (goal.get("label") or "") or now != _names(goal["repos"])
     if moved and not label and not change.refs:

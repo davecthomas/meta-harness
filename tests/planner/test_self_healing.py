@@ -31,8 +31,8 @@ ROOT = {"Authorization": "Bearer svc", "X-MH-Actor": "root@example.com", "X-MH-R
 ANA = {"Authorization": "Bearer svc", "X-MH-Actor": "ana@example.com", "X-MH-Role": "user"}
 CARD = {"watch": {"preset": "self_healing"}, "max_usd": "60", "autonomy": "full"}
 HEALTH = health_settings.Settings(
-    suggestions=True, file_issues="ask", auto_start="off", tracker="jira", project="VL", issue_type="Bug",
-    assignee="acct-1", repo=REPO, lines=rules.Lines(), monthly_budget=Decimal("200"), level="standard",
+    suggestions=True, file_issues="ask", tracker="jira", project="VL", issue_type="Bug",
+    assignee="acct-1", repo=REPO, lines=rules.Lines(),
 )  # fmt: skip
 
 

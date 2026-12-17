@@ -86,8 +86,7 @@ export const NEED = {
   ),
   open_health: forNeed("open_health", "Open Muxxy Health", "Opens the Muxxy Health page.", opens(() => "/sysadmin/health")),
   file_health_issue: forProblem("file_health_issue", HEALTH.file_issue, { label: "File an issue", says: "Files the System health problem as an issue." }),
-  start_health_goal: forProblem("start_health_goal", HEALTH.fix, { says: "Starts a goal that fixes the System health problem." }),
-  open_task_policy: forNeed("open_task_policy", "Open the task policy", "Opens the task policy in Configuration.", opens(() => "/config?kind=task_policy")),
+  send_to_self_healing: forProblem("send_to_self_healing", HEALTH.send),
   open_trackers: forNeed("open_trackers", "Open Issue trackers", "Opens Issue trackers in Configuration, where you choose each project's pick-up status.", opens(() => "/config?kind=trackers")),
   open_issue: forNeed("open_issue", "Open the issue", "Opens the issue in its tracker.", opens((given) => issueUrl(need(given).ref) ?? `/goals/${goal(given)}?do=issues`)),
 } satisfies Record<string, Command>;
@@ -161,11 +160,8 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.open_health);
     case "file_health_issue":
       return named(NEED.file_health_issue);
-    // The planner says the label: File and fix it while the problem has no issue.
-    case "start_health_goal":
-      return named(NEED.start_health_goal, asked.label || NEED.start_health_goal.label);
-    case "fix_task_policy":
-      return named(NEED.open_task_policy);
+    case "send_to_self_healing":
+      return named(NEED.send_to_self_healing);
     case "move_filed_issue":
       return named(NEED.open_trackers);
     // An action this console does not know: the issue in its tracker, or the goal's issues.

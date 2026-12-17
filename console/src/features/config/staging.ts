@@ -150,8 +150,7 @@ function afterLabel(reason: string, label: string): string {
 
 // The System health settings a refused save's reason can name.
 const SYSTEM_HEALTH_FIELDS = [
-  "suggestions", "file_issues", "auto_start", "tracker", "project", "issue_type", "assignee",
-  "high.per_day", "high.spread", "high.hours", "monthly_budget", "level",
+  "suggestions", "file_issues", "tracker", "project", "issue_type", "assignee", "high.per_day", "high.spread", "high.hours",
 ];
 
 // The task policy settings a refused save's reason starts with (`check_task_policy` in config/kinds.py), each with

@@ -21,8 +21,9 @@ const ENDED = new Set(["met", "canceled"]);
 // few dozen rows and its count is true however many goals have ended.
 const PAST = [...ENDED];
 
-// A goal System health started to fix one of Muxxy's own defects (the planner's sysadmin audience). The left
-// pane lists these apart, under System Health Goals, for the sysadmin, who alone is served them.
+// A goal that fixes Muxxy's own defects (the planner's sysadmin audience): the self-healing goal, or one System health
+// started for a single problem before it. The left pane lists these apart, under System Health Goals, for the
+// sysadmin, who alone is served them.
 export const SYSTEM_GOALS = "/sysadmin/health-goals";
 export const forSystemHealth = (goal: Pick<Goal, "audience">) => goal.audience === "sysadmin";
 

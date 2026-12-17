@@ -1,6 +1,7 @@
 # ruff: noqa: F811 - the conn fixture is imported from test_store
 """A filed issue says only what is known (health/filing.py): the draft names a cause only from where the exception
-was raised, code writes the Fix section of a record that carried none, File issue and Fix it are a defect's alone,
+was raised, code writes the Fix section of a record that carried none, File issue and Send to the self-healing
+goal are a defect's alone,
 and an issue is told once when the sweep gives its problem another kind."""
 
 import asyncio
@@ -9,7 +10,7 @@ from datetime import timedelta
 import pytest
 
 from meta_harness import prompts
-from meta_harness.health import filing, fixing, rules, store
+from meta_harness.health import filing, rules, store
 
 from .test_filing import HEALTH, Emitted, Model, Tracker, _file, _seed, named_work, offline  # noqa: F401
 from .test_store import NOW, Events, conn, migrated, problem  # noqa: F401
@@ -85,7 +86,8 @@ def test_a_filed_problem_the_sweep_now_calls_an_outage_offers_no_fix_and_its_iss
     _seed(conn)
     tracker = Tracker()
     _file(tracker, Emitted(), Model())
-    assert store.one(conn, "sig-loud", NOW)["buttons"] == ["fix_it", "dismiss", "open_logs"]
+    # Filed with System health's label: the goal that watches it fixes it, and nobody is asked.
+    assert store.one(conn, "sig-loud", NOW)["buttons"] == ["dismiss", "open_logs"]
     # Its newest report marks it no longer, and an outside system's outage is behind it.
     _seen_again(conn, hours_ago=0.2, named=["g-073fb2a27c1c"])
     store.refresh(conn, outage=lambda problem: True, now=NOW)
@@ -94,8 +96,10 @@ def test_a_filed_problem_the_sweep_now_calls_an_outage_offers_no_fix_and_its_iss
 
     assert (shown["kind"], shown["state"]) == (rules.OUTAGE, rules.FILED)
     assert shown["buttons"] == ["dismiss", "open_logs"]
-    with pytest.raises(store.Refused, match="now calls this problem an outage, and a goal starts only for a defect"):
-        fixing.start("sig-loud", Emitted(), "root@example.com", HEALTH, NOW)
+    with pytest.raises(
+        store.Refused, match="now calls this problem an outage, and an issue gets System health's label"
+    ):
+        store.send(conn, "sig-loud", NOW)
     follow = lambda at: asyncio.run(filing.follow(tracker, at))  # noqa: E731
     # At its next update, a day after its filing, its issue is told, and never again while the kind holds.
     assert follow(NOW + timedelta(hours=25)) == 1

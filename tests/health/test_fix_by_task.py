@@ -140,8 +140,6 @@ def test_a_problem_whose_issue_the_self_healing_goal_takes_in_moves_to_fixing_an
     assert (row["state"], row["goal_id"], row["goal_started_at"], row["fix_task_id"]) == (
         rules.FIXING, goal, TAKEN, None,
     )  # fmt: skip
-    # No one pressed Fix it: the goal took the issue in by its label.
-    assert row["goal_started_by"] is None
     # Its plan makes the issue's task: the row names it, and the Health page links it.
     task = _task(conn, goal)
     assert verifying.follow_tasks(events, TAKEN + timedelta(minutes=5)) == []
@@ -224,9 +222,7 @@ def test_a_task_that_ends_without_a_merged_change_holds_the_problem_and_its_issu
         rules.FILED, None, goal, ended, task,
     )  # fmt: skip
     assert row["auto_failed_at"] == NOW and row["issue_read_at"] is None
-    assert store.auto_hold(row) == (
-        "its last fix ended without a merged change, so a sysadmin decides on the next one. Press Fix it"
-    )
+    assert store.auto_hold(row) == ("its last fix ended without a merged change, so a sysadmin decides on the next one")
     assert _moves(events)[-1] == (rules.FIXING, rules.FILED, f"task {task} ended without a merged change")
     # This pass's follow reads the issue at once, and takes the label off: a goal that watches it leaves it alone.
     asyncio.run(filing.follow(tracker, NOW, events))
@@ -346,5 +342,5 @@ def test_a_tasks_merges_that_cannot_be_read_wait_for_the_next_pass(conn, caplog)
     task = _task(conn, goal, status="closed")
     assert verifying.follow_tasks(Down(), MERGED) == [] and _row(conn)["state"] == rules.FIXING
     assert f"could not read the merges of task {task}" in caplog.text
-    # With no events at all, as Fix it may run it, it waits too.
+    # With no events at all, it waits too.
     assert verifying.follow_tasks(None, MERGED) == [] and _row(conn)["state"] == rules.FIXING

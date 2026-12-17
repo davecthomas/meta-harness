@@ -236,8 +236,8 @@ def waiting_of_goal(goal: dict, tasks: list[dict], links: list[dict] | None = No
     return found
 
 
-# System health's needs, kept for admins alone. They read its rows, which a health event changes, and its settings
-# and the task policy, which a save changes (config_changed). A problem with one of Muxxy's own systems leaves
+# System health's needs, kept for admins alone. They read its rows, which a health event changes, and its settings,
+# which a save changes (config_changed). A problem with one of Muxxy's own systems leaves
 # them a day after it last happened, which no event says, so a kept answer also stands for this long at most.
 _health_answers = kept.Answers()
 HEALTH_KINDS = ("health", "config")
@@ -252,27 +252,19 @@ def _health_needs() -> list[dict]:
 
     with db.session(autocommit=True) as conn:
         rows = health_store.listed(conn)
-    health_now = None
     try:
-        health_now = health_settings.current()
-        how, auto = health_filing.mode(health_now), health_now.auto_start
+        how = health_filing.mode(health_settings.current())
     except Exception as err:  # noqa: BLE001 - the problems' needs still show, as with filing off
         log.warning(
             "could not read System health's settings: %s",
             err,
             extra={"problem": "setup", "fix_at": "config:system_health"},
         )
-        how, auto = health_filing.OFF, "off"
-    from meta_harness.health import fixing as health_fixing
-
-    slots = health_fixing.slots_refusal() or ""
-    # What a fix may spend, said in the ask whose button starts one; none while the settings stop a start.
-    most = ""
-    if health_now is not None and how != health_filing.OFF and not health_fixing.refusal(health_now):
-        from meta_harness.health import starting as health_starting
-
-        most = f"up to ${health_starting.ceiling():,.0f}"
-    return actions.for_health(rows, how, slots, auto, most)
+        how = health_filing.OFF
+    # The buttons the settings leave each row, as the Health page offers them: a need asks only what a row offers.
+    for row in rows:
+        health_store.final(row, how == health_filing.OFF)
+    return actions.for_health(rows, how)
 
 
 def health_part() -> list[dict]:

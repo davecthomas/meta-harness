@@ -188,7 +188,7 @@ class FakeTasks:
         self.tasks[task_id]["status"] = "canceled"
         return self.tasks[task_id]
 
-    def retry(self, task_id, max_usd=None, actor=None):
+    def retry(self, task_id, max_usd=None, actor=None, complexity=None):
         self.retried = [*getattr(self, "retried", []), (task_id, actor)]
         self.tasks[task_id]["status"] = "queued"
         return self.tasks[task_id]

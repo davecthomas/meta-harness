@@ -3,7 +3,6 @@
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -27,9 +26,8 @@ def _as(user: str, role: str = "user") -> dict:
 ROOT = _as("root@example.com", "admin")
 # System health set up to file: a tracker, a project, an issue type, an assignee and a repo.
 HEALTH = Settings(
-    suggestions=True, file_issues="ask", auto_start="off", tracker="jira", project="VL", issue_type="Bug",
+    suggestions=True, file_issues="ask", tracker="jira", project="VL", issue_type="Bug",
     assignee="acct-1", repo="o/muxxy", lines=rules.Lines(),
-    monthly_budget=Decimal("200"), level="standard",
 )  # fmt: skip
 
 
@@ -348,9 +346,8 @@ def test_with_filing_off_the_page_says_why_and_offers_no_file_issue(
         "Muxxy files no issues until an assignee is set and Muxxy's own repo is registered."
     )
     assert "file_issue" not in found["problems"][0]["buttons"]
-    # Fix it is off too, and the row says why, so the card shows it disabled.
-    assert "fix_it" not in found["problems"][0]["buttons"]
-    assert found["problems"][0]["fix_off"]
+    # No row offers Fix it: the Self-healing system goal fixes what System health files.
+    assert not [p for p in found["problems"] if "fix_it" in p["buttons"] or "fix_off" in p]
     # With File issue taken off, a normal suggested defect is no call to act: it waits in All open. A setup
     # problem is the sysadmin's alone to fix, so it needs them.
     attention = {p["signature"]: p["attention"] for p in found["problems"]}
@@ -365,18 +362,19 @@ def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> 
         conn.execute("UPDATE planner.health_sighting SET count = 30 WHERE signature = 'sig-err'")
         store.refresh(conn)
     row = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"][0]
-    assert row["buttons"] == ["fix_it", "file_issue", "dismiss", "open_logs"] and row["issue"] is None
-    # The high defect is asked of the sysadmin alone, with the move most likely to end it: one button that files
-    # it and starts its fix, saying what that may spend.
+    assert row["buttons"] == ["file_issue", "dismiss", "open_logs"] and row["issue"] is None
+    # The high defect is asked of the sysadmin alone: its button files it, with System health's label, so the goal
+    # that watches the label fixes it.
+    assert row["why_first"].endswith(
+        "Its issue gets System health's label, so the goal that watches the label fixes it."
+    )
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
-    [need] = [n for n in needs if n["action"] == "start_health_goal"]
-    assert (need["signature"], need["asks"]) == ("sig-err", "Fix it")
+    [need] = [n for n in needs if n["action"] == "file_health_issue"]
+    assert (need["signature"], need["asks"]) == ("sig-err", "File an issue")
     assert "30 times in the last day" in need["what"]
-    assert "File and fix it files its issue and starts a goal to fix it." in need["what"] and "$" not in need["what"]
-    assert not any(n["action"] == "file_health_issue" for n in needs)
     assert not any(n["action"] == "check_health" and n["signature"] == "health:high" for n in needs)
     ana = client.get("/v1/needs", headers=_as("ana@example.com")).json()["needs"]
-    assert not any(n["action"] in ("file_health_issue", "start_health_goal") for n in ana)
+    assert not any(n["action"] == "file_health_issue" for n in ana)
     done = client.post("/v1/sysadmin/health/sig-err/file", headers=ROOT)
     assert done.status_code == 200, done.text
     assert (done.json()["ref"], done.json()["state"]) == ("jira:VL-9", "filed")

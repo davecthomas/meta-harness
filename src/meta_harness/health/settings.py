@@ -1,24 +1,19 @@
 """The sysadmin's System health settings: the `system_health` configuration kind (docs/technical-design.md).
 
-They say whether Muxxy suggests fixes for its own defects, where it files their issues, when a defect is high,
-and at what level a sysadmin goal that fixes one works. The first version is config/system_health.json, with the
-tracker fitted to the deployment (`seed`).
+They say whether Muxxy suggests fixes for its own defects, where it files their issues and when a defect is
+high. The first version is config/system_health.json, with the tracker fitted to the deployment (`seed`).
 
-What the system already holds is not repeated here. A fix goes to the repo the deployment runs from (`own_repo`),
-and spends what the task policy lets any goal spend (`max_goal_usd`, under its `budget_policy`). Its level is on
-the scale every goal uses, and merging follows it as for any goal. `monthly_budget` stays: the hard cap on what
-System health spends by itself (health/starting.py). The label of its issues is no setting: it is always LABEL,
-which a goal that watches it reads. A stored document that still holds a key in REMOVED loads: the key is ignored,
-and the console drops it on the next save.
+What the system already holds is not repeated here. An issue names the repo the deployment runs from
+(`own_repo`). The label of its issues is no setting: it is always LABEL, which the Self-healing system goal watches
+(planner/self_healing.py). That goal has its own budget per month and level, so System health keeps none. A stored
+document that still holds a key in REMOVED loads: the key is ignored, and the console drops it on the next save.
 
 `check` is the save's check: one reason for each bad value, naming the setting and what it may be. The planner
 reads the settings with `current`, at startup and at each pass. A bad value whose default is safe (`suggestions`,
-`file_issues`, `high.*`) falls back to it through fallback.py. Any other bad value could spend money, file onto the
-wrong person or start the wrong work, so it turns System health off: nothing is filed or started. Both are logged
-once and listed in Needs you. Neither stops the planner, which serves the page that fixes them, except a bad
-`level`: it could merge work nobody chose to merge, so it stops the planner at startup, naming it (AGENTS.md). An
-empty project or assignee keeps System health off too, until a sysadmin picks one, and so does a deployment whose
-own repo is not registered.
+`file_issues`, `high.*`) falls back to it through fallback.py. Any other bad value could spend money or file onto
+the wrong person, so it turns System health off: nothing is filed. Both are logged once and listed in Needs you.
+Neither stops the planner, which serves the page that fixes them. An empty project or assignee keeps System health
+off too, until a sysadmin picks one, and so does a deployment whose own repo is not registered.
 
 `check_lists` asks the tracker, in the background after startup, for the issue types and people it lists. A name
 it lacks turns System health off the same way. A list it cannot give is checked again at first use.
@@ -32,12 +27,10 @@ import subprocess
 import time
 from dataclasses import dataclass
 from functools import cache
-from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
 from meta_harness import fallback
 from meta_harness.health import rules
-from meta_harness.planner.store import AUTONOMY
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.trackers.base import ASSIGNEE, TrackerError
 
@@ -46,27 +39,34 @@ log = logging.getLogger("meta_harness.health")
 KIND = "system_health"
 PATH = REPO_ROOT / "config" / "system_health.json"
 FILE_ISSUES = ("ask", "automatic")
-AUTO_START = ("off", "high")
-# The level a sysadmin goal works at, on the scale every goal uses: Chill, Standard, Assertive and YOLO. At full
-# and yolo its pull requests merge by themselves (planner/store.py's MERGES_ITSELF), as any goal's do.
-LEVELS = AUTONOMY
-LEVEL_NAMES = {"ask": "Chill", "standard": "Standard", "full": "Assertive", "yolo": "YOLO"}
 # Settings this kind no longer has, since the system holds them already: a document that names one still loads,
 # and the key is ignored. The repo is the deployment's own, the budget the task policy's, and the level replaced
 # autonomy and auto_merge.
 # starts_per_day went first, and then the schedule: the slots kept for fix goals run them at all times, and a fix
-# merges as soon as it is ready. The label went once it was fixed (LABEL).
+# merges as soon as it is ready. The label went once it was fixed (LABEL). Then System health stopped starting
+# goals of its own, and auto_start, level and monthly_budget went with them: the Self-healing system goal fixes its
+# issues, with its own budget per month and level.
 REMOVED = frozenset(
-    {"repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "starts_per_day", "schedule", "label"}
+    {
+        "repo",
+        "autonomy",
+        "auto_merge",
+        "goal_budget",
+        "goal_budget_mode",
+        "starts_per_day",
+        "schedule",
+        "label",
+        "auto_start",
+        "level",
+        "monthly_budget",
+    }
 )
-# The label of each issue System health files, unless a sysadmin decides on its fix (store.labeled): a goal that
+# The label of each issue System health files, unless a sysadmin decides on its fix (store.labeled): the goal that
 # watches it fixes them. The one place it is spelled: filing, the Health page's calls and the console read it here.
 LABEL = "muxxy:system-health"
 # The label System health's issues carried while it was a setting, as it shipped: filing still finds an open issue
 # that holds a problem under it, and gives it LABEL.
 OLD_LABEL = "muxxy-sysadmin-system-health"
-# The most a month of System health may spend: a hard cap, as every spend limit is.
-MAX_MONTHLY_USD = Decimal("1000")
 LINES = ("per_day", "spread", "hours")
 # The settings whose default does no harm: a bad one falls back. Every other bad one turns System health off.
 SAFE = ("suggestions", "file_issues", *(f"high.{line}" for line in LINES))
@@ -132,22 +132,17 @@ class Settings:
 
     suggestions: bool
     file_issues: str
-    auto_start: str
     tracker: str
     project: str
     issue_type: str
     # The account picked, or while none is picked the sysadmin's own, matched by email (match_assignee). Empty
-    # while none is picked and none matched: filing and automatic start wait for it.
+    # while none is picked and none matched: filing waits for it.
     assignee: str
-    # The repo the deployment runs from, as the registry spells it (own_repo): where a fix goes, and where GitHub
-    # issues are filed. Not a setting. Empty while it is not registered: filing and automatic start wait for it.
+    # The repo the deployment runs from, as the registry spells it (own_repo): the repo each issue names, and where
+    # GitHub issues are filed. Not a setting. Empty while it is not registered: filing waits for it.
     repo: str
     lines: rules.Lines
-    # The hard cap on what System health spends by itself in a month, read through starting.over_monthly_budget.
-    monthly_budget: Decimal
-    # The level a fix goal works at, one of LEVELS.
-    level: str
-    # False while a setting that is not safe to default is bad or unset: nothing is filed or started.
+    # False while a setting that is not safe to default is bad or unset: nothing is filed.
     enabled: bool = True
     # Why it is off, a reason for each setting, naming it; a bad one's says what fixes it.
     off_because: tuple[str, ...] = ()
@@ -237,17 +232,6 @@ def _whole(value: Any, least: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= least
 
 
-def _dollars(value: Any) -> Decimal | None:
-    """An amount above 0, from a string or a number; None for anything else."""
-    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
-        return None
-    try:
-        amount = Decimal(str(value))
-    except InvalidOperation:
-        return None
-    return amount if amount.is_finite() and amount > 0 else None
-
-
 def _tracker_problems(document: dict[str, Any], trackers: dict[str, Any]) -> dict[str, str]:
     from meta_harness.trackers import registry
 
@@ -290,19 +274,7 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
     if not isinstance(document, dict):
         return {"document": "the System health settings must be an object of settings"}
     found: dict[str, str] = {}
-    known = {
-        "suggestions",
-        "file_issues",
-        "auto_start",
-        "tracker",
-        "project",
-        "issue_type",
-        "assignee",
-        "high",
-        "monthly_budget",
-        "level",
-        *REMOVED,
-    }
+    known = {"suggestions", "file_issues", "tracker", "project", "issue_type", "assignee", "high", *REMOVED}
     for key in document:
         if key not in known:
             found[f"?{key}"] = f"{key} is not a System health setting. Remove it"
@@ -311,11 +283,6 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
     if document.get("file_issues", "ask") not in FILE_ISSUES:
         found["file_issues"] = (
             f"file_issues must be one of {', '.join(FILE_ISSUES)}: whether filing an issue waits for you"
-        )
-    if document.get("auto_start", "off") not in AUTO_START:
-        found["auto_start"] = (
-            f"auto_start must be one of {', '.join(AUTO_START)}: off waits for you to start each fix, high starts one "
-            "for each high defect"
         )
     if "trackers" in others:
         found.update(_tracker_problems(document, others["trackers"]))
@@ -339,18 +306,6 @@ def problems(document: dict[str, Any], others: dict[str, dict[str, Any]] | None 
     ):
         if not isinstance(high, dict) or not _whole(high.get(line, getattr(rules.Lines(), line)), 1):
             found[f"high.{line}"] = f"high.{line} must be a whole number above 0: {what}"
-    monthly = _dollars(document.get("monthly_budget"))
-    if monthly is None or monthly > MAX_MONTHLY_USD:
-        found["monthly_budget"] = (
-            f'monthly_budget must be an amount above 0 and at most {MAX_MONTHLY_USD}, such as "200.00": the most '
-            "System health may spend by itself in a month"
-        )
-    level = document.get("level", "standard")
-    if level not in LEVELS:
-        named = ", ".join(f"{value} ({LEVEL_NAMES[value]})" for value in LEVELS)
-        found["level"] = (
-            f"level must be one of {named}, not {level!r}: the level a System health goal works at, as any goal's"
-        )
     return found
 
 
@@ -456,15 +411,12 @@ def read(
     return Settings(
         suggestions=value("suggestions", document.get("suggestions", True), True, "true or false"),
         file_issues=value("file_issues", document.get("file_issues", "ask"), "ask", " or ".join(FILE_ISSUES)),
-        auto_start=kept("auto_start"),
         tracker=str(kept("tracker") or ""),
         project=str(kept("project") or ""),
         issue_type=str(kept("issue_type") or ""),
         assignee=str(kept("assignee") or "") or ("" if "assignee" in stopping else matched),
         repo=repo,
         lines=lines,
-        monthly_budget=Decimal(str(kept("monthly_budget"))),
-        level=str(kept("level")),
         enabled=not stopping and not unset and not repo_missing,
         off_because=tuple(
             [
@@ -540,26 +492,17 @@ def current() -> Settings:
 
 def check_settings() -> None:
     """At startup: records each System health setting that fell back or turned System health off, for the
-    planner's settings report. The planner starts, since it serves the page that fixes them, unless the level is
-    bad: a level could merge work nobody chose to merge, so it stops the service, naming it (AGENTS.md).
-
-    Raises:
-        RuntimeError: The level is not one of LEVELS. The message names system_health.level and its rule.
-    """
+    planner's settings report. The planner starts, since it serves the page that fixes them."""
     try:
-        health = current()
+        current()
     except Exception as err:  # noqa: BLE001 - an unreadable configuration is reported; the planner still starts
         log.error(
             "System health's settings could not be read: %s. %s", err, FIX, extra={"problem": "setup", "fix_at": PLACE}
         )
-        return
-    if "level" in health.wrong:
-        why = next((r for r in health.off_because if r.startswith("level ")), "level is bad")
-        raise RuntimeError(f"{KIND}.level: {why}. {FIX}")
 
 
 def stopped(health: Settings) -> str:
-    """Why System health files and starts nothing, as one short sentence for a page that offers a button to the
+    """Why System health files nothing, as one short sentence for a page that offers a button to the
     settings beside it: what to set and which settings to fix, by name, with no remedy of its own. Needs you holds
     each reason in full. Empty while it is on."""
     if health.enabled:

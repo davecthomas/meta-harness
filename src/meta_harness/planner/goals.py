@@ -1,7 +1,7 @@
 """Making a goal: the one way a goal comes to exist (docs/technical-design.md, "Creating a goal").
 
-A person's goal (the create route in service.py) and a sysadmin goal (health/goals.py) are both made here, so
-both start the same way: in planning when started, paused when not. No goal is active before its plan is
+Every goal the create route in service.py makes, a person's and the Self-healing system goal alike
+(self_healing.py), is made here, so each starts the same way: in planning when started, paused when not. No goal is active before its plan is
 approved (store.started), whoever made it. `tests/planner/test_starting_work.py` fails code that makes a goal
 another way.
 """

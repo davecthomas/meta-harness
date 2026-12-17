@@ -447,18 +447,16 @@ def _empty_plan(goal_id: str) -> None:
         plans.save(conn, goal_id, [], [plans.DOES_NOTHING], "planned", "planner", items=[item], issues=[issue])
 
 
-def test_a_system_health_goal_whose_plan_does_nothing_keeps_the_reason_on_its_problem(world, monkeypatch):  # noqa: F811
-    from meta_harness.health import fixing, rules, verifying
+def test_a_system_health_goal_whose_plan_does_nothing_keeps_the_reason_on_its_problem(world):  # noqa: F811
+    from meta_harness.health import rules, verifying
 
-    from .test_health_fix import HEALTH, _clear, _filed, _row
+    from .test_health_send import _clear, _filed, _row, health_goal
 
-    # As test_health_fix's own tests run: two slots kept for System health, and no sysadmin goal or problem left
-    # open by a test before this one on the same database, which the slots would count.
-    monkeypatch.setattr(config_store, "system_parallel", lambda: 2)
+    # A System health goal still open from before the Self-healing system goal, planning, as one was made, and no
+    # problem left by a test before this one on the same database.
     _clear()
-    events = world[1]
-    signature, _ = _filed()
-    goal = fixing.start(signature, events, "root@example.com", HEALTH)
+    signature, ref = _filed()
+    goal = health_goal(signature, ref)
     _empty_plan(goal["id"])
 
     why = plan_pass.empty_health_plan({**goal, "plan_task_id": None})

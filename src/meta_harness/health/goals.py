@@ -1,18 +1,11 @@
-"""Sysadmin goals: the goals Muxxy makes to fix a problem it logged (docs/technical-design.md).
+"""System health's own goals, made for one problem each before the Self-healing system goal fixed its issues
+(docs/technical-design.md).
 
-A sysadmin goal holds one issue, the problem's, picked by ref. Its owner is `system`, a name no console user can
-have, and its audience is `sysadmin`, so only a sysadmin sees it, its tasks, events and costs (owners.py). The
-deployment's own keys pay for it, as they do for an admin's work (planner/user_keys_api.py). Its source names
-`system_health` and the problem's signature, which is how its page finds the problem's row.
-
-Only this code and the Self-healing system preset (planner/self_healing.py) make one: no console field or API
-route takes an audience from a person. What starts one, by a sysadmin's button or by itself, is the caller's to
-decide, and so is the month's budget (`monthly_budget`), which limits starting one, not making it (story 7).
-
-It takes what the system already holds. Its repo is the one the deployment runs from (settings.own_repo). Its
-budget is the task policy's `max_goal_usd`, in the mode `block`, under the task policy's `budget_policy` as any
-goal is. Its level is System health's `level`, on the scale every goal uses, and its pull requests merge by
-themselves at the levels any goal's do (`store.MERGES_ITSELF`).
+No code makes one any more: the Self-healing system preset (planner/self_healing.py) is the one code that makes a
+goal owned by `system`. A System health goal still open runs to its end as any goal does, and this module serves
+it. Its owner is `system` and its audience `sysadmin`, so only a sysadmin sees it, its tasks, events and costs
+(owners.py). Its source names `system_health` and the problem's signature, which is how its page finds the
+problem's row, and how the planner keeps why it refused the goal's plan on that row.
 """
 
 from datetime import UTC, datetime
@@ -21,90 +14,36 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from meta_harness import owners
-from meta_harness.config import store as config_store
-from meta_harness.health.settings import LEVEL_NAMES, LEVELS, Settings, off_saying, told
+from meta_harness import db, owners
+from meta_harness.health import rules
 
-# SOURCE: the first entry of a sysadmin goal's source; the second is the problem's signature.
+# SOURCE: the first entry of a System health goal's source; the second is the problem's signature.
 from meta_harness.health.store import SOURCE, WEEK
-from meta_harness.planner import budget, store
-from meta_harness.planner import goals as making
 
 
 def signature_of(goal: dict[str, Any]) -> str | None:
-    """The signature of the problem a sysadmin goal was made for, or None for any other goal."""
+    """The signature of the problem a System health goal was made for, or None for any other goal."""
     source = goal.get("source") or []
     if not owners.for_sysadmin(goal) or len(source) < 2 or source[0] != SOURCE:
         return None
     return str(source[1])
 
 
-def create(
-    conn: psycopg.Connection,
-    signature: str,
-    ref: str,
-    settings: Settings,
-    events: Any = None,
-    start: bool = True,
-) -> dict[str, Any]:
-    """Makes the sysadmin goal for one problem and its issue, in Muxxy's own repo, with the task policy's goal
-    budget and System health's level and tracker, and returns it. events: where goal_created and issue_added go, as
-    for a goal a person makes; None records nothing.
-
-    Raises:
-        store.GoalError: System health is off, Muxxy's own repo is not known, the level is not one of LEVELS, the
-            problem is not kept, or the issue is another goal's. The message says what to do.
-    """
-    if not settings.enabled:
-        raise store.GoalError(f"System health is off, so no sysadmin goal starts: {off_saying(settings.off_because)}")
-    if not settings.repo.strip():
-        raise store.GoalError("Muxxy's own repo is not known, so a fix has no repo to go to. Register it under Repos")
-    if settings.level not in LEVELS:
-        named = ", ".join(f"{value} ({LEVEL_NAMES[value]})" for value in LEVELS)
-        raise store.GoalError(
-            f"a sysadmin goal's level is one of {named}, not {settings.level!r}. Set level under Configuration, "
-            "System health"
-        )
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT message, service FROM planner.health_problem WHERE signature = %s", (signature,))
-        problem = cur.fetchone()
-    if problem is None:
-        raise store.GoalError(
-            f"no problem has the signature {signature!r}: it was forgotten after a quiet week, or never seen. "
-            "Start a fix from a problem the Health page lists"
-        )
-    message = " ".join(str(problem["message"]).split())
-    new = store.NewGoal(
-        statement=f"Fix the problem the {problem['service']} logged: {message[:3500]}",
-        repos=[settings.repo],
-        label=None,
-        auto_merge=settings.level in store.MERGES_ITSELF,
-        # The most any goal may spend, a hard cap: a block budget stops the goal's work there.
-        max_usd=config_store.goal_spend_ceiling(),
-        start=start,
-        title=f"Fix: {message[:74]}" if len(message) <= 74 else f"Fix: {message[:73]}…",
-        budget_mode=budget.DEFAULT_MODE,
-        tracker=settings.tracker or None,
-        # What it tells its tracker (settings.told). The issue type is the tracker's own setting for the project.
-        tracker_settings=told(settings) or None,
-        source=[SOURCE, signature],
-        audience=owners.SYSADMIN,
-    )
-    with conn.transaction():
-        # Made as a person's goal is, so it is planned before any work starts (planner/goals.py).
-        goal, held = making.make(conn, owners.SYSTEM, new, [(ref, settings.repo)], autonomy=settings.level)
-    if events is not None:
-        announce(events, goal, held)
-    return goal
-
-
-def announce(events: Any, goal: dict[str, Any], held: list[str]) -> None:
-    """Records a sysadmin goal's making, as for a goal a person makes (planner/goals.py), as the system's."""
-    making.announce(events, goal, held, owners.SYSTEM)
+def plan_refused(goal_id: str, reason: str) -> bool:
+    """Keeps why the planner refused a System health goal's plan on the problem the goal fixes (`fix_error`), before
+    the planner cancels the goal. verifying.follow_tasks then moves the problem back to filed, and the Health page
+    shows the reason. Returns whether a fixing problem holds the goal."""
+    with db.session(autocommit=True) as conn:
+        row = conn.execute(
+            "UPDATE planner.health_problem SET fix_error = %s, updated_at = now() WHERE goal_id = %s AND state = %s "
+            "RETURNING signature",
+            (reason, goal_id, rules.FIXING),
+        ).fetchone()
+    return row is not None
 
 
 def problem_for(conn: psycopg.Connection, goal: dict[str, Any], now: datetime | None = None) -> dict[str, Any] | None:
-    """The row of the problem a sysadmin goal was made for, as its page shows it above the board: its
+    """The row of the problem a System health goal was made for, as its page shows it above the board: its
     signature, service, message, kind, priority and state, how many times it was logged in the last week and
     when first and last. None for any other goal, and for a problem forgotten after a quiet week."""
     signature = signature_of(goal)

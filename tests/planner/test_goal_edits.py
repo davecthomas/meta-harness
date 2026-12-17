@@ -142,13 +142,6 @@ def test_a_change_that_leaves_no_label_and_no_picked_issue_is_refused_in_the_sav
     assert _what(goal["id"], Change([REPO], "", refs=["a/b#1"]))["refused"] == []
 
 
-def test_a_sysadmin_goals_repos_stay_fixed(world):
-    goal = _two_repos(world)
-    _set(goal["id"], audience="sysadmin")
-    assert goal_edits.SYSADMIN_FIXED in _what(goal["id"], Change([REPO], "x"))["refused"]
-    assert goal_edits.SYSADMIN_FIXED not in _what(goal["id"], Change([REPO, OTHER], "x"))["refused"]
-
-
 def test_the_preview_changes_no_row_and_records_no_event(world):
     goal = _two_repos(world)
     _task(goal["id"], OTHER, "running")

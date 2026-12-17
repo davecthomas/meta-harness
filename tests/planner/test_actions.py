@@ -502,7 +502,7 @@ def test_a_waiting_goal_with_nothing_to_plan_is_sent_to_the_stopped_goal_that_ho
 def test_a_health_needs_title_is_its_summarys_first_sentence_whole_and_its_what_goes_on_from_there():
     """The summary splits as said.sentences splits it: an abbreviation ends no sentence."""
     problem = {"summary": "The planner, e.g. its sweep, stopped. The task waits for a person.", "service": "planner"}
-    for need in (actions.file_need(problem), actions.fix_need(problem)):
+    for need in (actions.file_need(problem), actions.send_need(problem)):
         assert need["title"] == "The planner, e.g. its sweep, stopped"
         assert need["what"].startswith("The task waits for a person. ")
 
