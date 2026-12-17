@@ -1519,7 +1519,7 @@ does so at every autonomy level, and asks nobody. Starting sets `intake_at` (`st
 on, at most `max_issues`, oldest first, read through `issues_to_plan`, so an outsider's text is withheld. It works
 in the repos those issues name (`planning.intake_repos`). An issue that joins while the intake is open is left for
 the next one. Each such issue is held as `after_plan` with "Muxxy is planning it." (`intake.HELD`), and the hold
-lifts by itself (`actions.lifts_itself`), so only the plan asks. `plan_pass.planning` is true while `intake_at` is
+lifts by itself (`actions.lifts_itself`), so only the plan asks. At Assertive and YOLO a goal that watches no label plans such an issue again by itself, so `lifts_itself` covers it too. The card follows the same rule: no Plan again button, and its sentence says Muxxy is planning the issue. `plan_pass.planning` is true while `intake_at` is
 set: the planner's turn collects, reviews and suggests fixes as for any plan, the goal serves `planning`, and the
 scheduler still admits its tasks (`_goal_hold` holds only a goal whose status is `planning`). While its run
 drafts, the Plan page says new issues wait for its plan and the goal's other tasks keep running. Between setting

@@ -187,6 +187,8 @@ def held_view(link: dict, outgrown: bool = False, takes_in: bool = False) -> dic
     kind = failures.hold_of(link) if held else ""
     lift = lifted_by(link)
     buttons = LIFT_BUTTONS.get(lift, ()) if lift else (OUTGROWN_BUTTONS if outgrown else ())
+    if takes_in and kind == "after_plan":
+        buttons = ()
     return {
         "held_kind": kind or None,
         "lifted_by": lift or None,
@@ -202,9 +204,9 @@ def held_view(link: dict, outgrown: bool = False, takes_in: bool = False) -> dic
 def lifts_itself(goal: dict, link: dict | None) -> bool:
     """Whether Muxxy lifts what holds this issue by itself at the goal's autonomy, so no button offers it. A
     watching goal's issue that waits for a plan is planned by an intake at every level (intake.py): the
-    intake's plan is what asks its owner."""
+    intake's plan is what asks its owner. At Assertive and YOLO any goal plans it again by itself (sweep.py)."""
     hold = failures.hold_of(link or {})
-    if link and hold == "after_plan" and intake.takes_in(goal):
+    if link and hold == "after_plan" and (intake.takes_in(goal) or aside.asks_nobody(goal)):
         return True
     return bool(link) and aside.asks_nobody(goal) and hold in LIFTED_WHEN_ASKING_NOBODY
 
