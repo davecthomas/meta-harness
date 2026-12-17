@@ -13,11 +13,11 @@ import psycopg
 import pytest
 
 from meta_harness import outbound
-from meta_harness.health import filing, spend, store, summary
+from meta_harness.health import assess, filing, spend, store, summary
 from meta_harness.outbound import credentials
 from meta_harness.run_service import writing
 
-from .test_filing import HEALTH, TITLE, TOKEN, Emitted, Tracker
+from .test_filing import HEALTH, REPORTS, TITLE, TOKEN, Emitted, Tracker
 from .test_filing import _seed as _seed_both
 from .test_store import NOW, conn, migrated  # noqa: F401
 from meta_harness import work
@@ -37,7 +37,8 @@ SAID = "Goal updates stop once a goal hits its cap. The goal itself keeps workin
 
 
 class Model:
-    """The health_issue job behind a fake gateway: a summary, or an issue draft, for each ask."""
+    """The health_issue job behind a fake gateway, a summary for each ask, and the health_check job beside it, which
+    calls each problem a bug."""
 
     def __init__(self, fail: bool = False, said: str = SAID, cost: str = "0.0020") -> None:
         self.asked: list[dict] = []
@@ -57,7 +58,8 @@ class Model:
             if "summary" in asked["response_schema"]["properties"]:
                 data: dict = {"summary": self.said}
             else:
-                data = {"title": "The cap logs an error", "problem": "P.", "fix": "F.", "tests": "T."}
+                data = {"verdict": "bug", "reports": REPORTS, "reason": "R.", "cites": [], "title": "The cap logs an "
+                        "error", "problem": "P.", "fix": "F.", "tests": "T."}  # fmt: skip
             return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_cost": self.cost})
 
         return httpx.MockTransport(answer)
@@ -78,6 +80,8 @@ def offline(monkeypatch, conn):
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "k")
     monkeypatch.setattr(filing, "titles", lambda named: {"g-073fb2a27c1c": TITLE} if named else {})
+    # No test reads this repo's history: the check's git reads find nothing.
+    monkeypatch.setattr(assess, "git", lambda *args: "")
     conn.execute("TRUNCATE planner.health_spend")
     yield passed
     conn.execute("UPDATE planner.health_cursor SET summary_held = NULL, summary_held_config = NULL")
@@ -110,6 +114,11 @@ def _follow(tracker: Tracker, hours: float) -> int:
 
 def _file(tracker: Tracker, model: Model) -> None:
     asyncio.run(filing.file("sig-loud", tracker, Emitted(), "root@example.com", HEALTH, model.transport(), NOW))
+
+
+def _filed_before_checks(conn: psycopg.Connection) -> None:
+    """The issue as one filed before its problem's code was checked: no check, and no summary told."""
+    conn.execute("UPDATE planner.health_problem SET assessment = NULL, summary_told = NULL, summary_told_at = NULL")
 
 
 def test_a_problem_gets_a_summary_and_a_next_step_on_its_card_and_a_dismissed_one_gets_none(conn, offline):
@@ -276,24 +285,26 @@ def test_a_failed_summary_leaves_the_card_without_one_and_is_tried_again_an_hour
     assert _row(conn)["summary_failed_at"] == NOW + timedelta(hours=1, minutes=1)
 
 
-def test_a_filed_issue_opens_with_the_summary_and_the_next_step(conn) -> None:
+def test_a_filed_issue_opens_with_what_its_check_says_and_the_next_step_and_no_summary_is_written(conn) -> None:
     _seed(conn)
     model = Model()
     _run(model)
     tracker = Tracker()
     _file(tracker, model)
     [(_, body, _)] = tracker.created
-    assert body.startswith(f"{filing.SUMMARY_HEADING}\n\n{SAID}\n\n{filing.NEXT_FILED}\n\n## Problem")
-    assert _row(conn)["summary_told"] == SAID
-    # Told in its body, the issue is not told it again.
+    # What the check says the line reports takes the summary's place, on the issue and on the card.
+    assert body.startswith(f"{filing.SUMMARY_HEADING}\n\n{REPORTS}\n\n{filing.NEXT_FILED}\n\n## Problem")
+    assert _row(conn)["summary_told"] == REPORTS and store.one(conn, "sig-loud", NOW)["summary"] == REPORTS
+    # Told in its body, the issue is not told it again, and a checked problem gets no summary written.
     assert _follow(tracker, 1) == 0
+    assert _run(model, NOW + timedelta(hours=2)) == [] and len(model.summaries()) == 1
 
 
 def test_a_summary_written_after_filing_is_told_once_and_a_rewrite_once_a_day_as_fixed_text(conn, offline) -> None:
     _seed(conn)
     model, tracker = Model(), Tracker()
     _file(tracker, model)
-    assert "In short" not in tracker.created[0][1]
+    _filed_before_checks(conn)
     _run(model, NOW + timedelta(minutes=1))
     # The first summary is posted by itself, though no comment is due within the day.
     assert _follow(tracker, 1) == 1
@@ -316,6 +327,7 @@ def test_an_issue_filed_before_summaries_gets_its_first_one_only_on_a_comment_du
     _seed(conn)
     model, tracker = Model(), Tracker()
     _file(tracker, model)
+    _filed_before_checks(conn)
     conn.execute("UPDATE planner.health_problem SET summary_told = %s", (filing.BEFORE_SUMMARIES,))
     _run(model, NOW + timedelta(minutes=1))
     assert _follow(tracker, 1) == 0, tracker.comments
@@ -326,6 +338,7 @@ def test_a_tracker_that_refuses_comments_is_tried_once_a_day_and_costs_nothing(c
     _seed(conn)
     model, tracker = Model(), Tracker()
     _file(tracker, model)
+    _filed_before_checks(conn)
     _run(model, NOW + timedelta(minutes=1))
     tries: list[str] = []
 

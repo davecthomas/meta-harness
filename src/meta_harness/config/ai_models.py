@@ -99,8 +99,17 @@ JOBS: tuple[Job, ...] = (
     # optional: a document saved before this job was added has none, and the service uses the file's model.
     Job(
         "health_issue",
-        "Write a System health issue",
-        "Drafts the issue Muxxy files for one of its own defects, from what its services logged",
+        "Summarize System health problems",
+        "Writes the short summary on each problem System health shows, from what Muxxy's services logged",
+        optional=True,
+        many=True,
+    ),
+    # optional: a document saved before this job was added has none, and the service uses the file's model. With
+    # no model, System health files no issue on its own.
+    Job(
+        "health_check",
+        "Check a System health problem",
+        "Reads a logged problem and its code, says whether it is a fault in Muxxy, and writes the issue for one",
         optional=True,
         many=True,
     ),
@@ -126,7 +135,7 @@ JOBS: tuple[Job, ...] = (
 BY_KEY = {job.key: job for job in JOBS}
 # The jobs added after documents were saved: a saved document may lack them, and their services keep the file's
 # model until it names one. Every other job must be in a document.
-ADDED_LATER = ("health_issue", "talk")
+ADDED_LATER = ("health_issue", "health_check", "talk")
 JOB_KEYS = tuple(BY_KEY)
 
 
@@ -242,6 +251,7 @@ def derive(
             "report": _calls(updates, planned("overview"), planned("narratives")),
             "clean_up": _calls(filed("writing_pass")),
             "health_issue": _calls(filed("health_issue")),
+            "health_check": _calls(filed("health_check")),
             "talk": _calls(filed("talk")),
             # A planning configuration saved before this setting names none, and uses the deployment's file's.
             "similar_goals": _calls(

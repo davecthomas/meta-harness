@@ -35,6 +35,9 @@ CALLED = {
     DEPLOY: "one seen only during a deploy",
 }
 HIGH, NORMAL = "high", "normal"
+# What a check of a problem's code answers (health/assess.py): a fault in Muxxy, none, or the code does not say.
+BUG, NOT_A_BUG, UNSURE = "bug", "not_a_bug", "unsure"
+VERDICTS = (BUG, NOT_A_BUG, UNSURE)
 # What made a problem high: the sysadmin's lines, or a defect that stopped a task.
 BY_LINES, BY_TASK = "lines", "task"
 # What a log call says its problem means (problems.MARKS).

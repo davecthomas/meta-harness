@@ -3959,6 +3959,33 @@
     ],
     "additionalProperties": true
   },
+  "health_problem_checked v1": {
+    "additionalProperties": true,
+    "properties": {
+      "model": {
+        "type": "string"
+      },
+      "signature": {
+        "type": "string"
+      },
+      "usd_cost": {
+        "type": "string"
+      },
+      "verdict": {
+        "enum": [
+          "bug",
+          "not_a_bug",
+          "unsure"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "signature",
+      "verdict"
+    ],
+    "type": "object"
+  },
   "health_goal_started v1": {
     "type": "object",
     "properties": {

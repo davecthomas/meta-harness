@@ -60,6 +60,28 @@ function Location({ place, repo, commit }: { place: { path: string; line: number
   return <Anchor href={href} target="_blank" rel="noreferrer" size="xs" ff="monospace" style={BREAKS}>{at}</Anchor>;
 }
 
+// A place a check cites, path:line, as Location takes it.
+function cited(cite: string): { path: string; line: number | null } {
+  const [path, line] = cite.split(":");
+  return { path, line: line ? Number(line) : null };
+}
+
+// What the check of its code found, when it found no fault or could not tell: why, and each place it cites, a link
+// to the line at the deployed commit. A bug's check is the issue itself.
+function Checked({ problem, list, commit }: { problem: HealthProblem; list: HealthList; commit: string | null }) {
+  const check = problem.check;
+  if (!check || check.verdict === "bug") return null;
+  const found = check.verdict === "not_a_bug" ? "Muxxy checked its code and found no fault" : "Muxxy checked its code and could not tell whether it is a fault";
+  return (
+    <Text size="xs" c="dimmed" component="div" data-testid="health-check" style={BREAKS}>
+      {found}: <Said raw={check.reason} inline />
+      {check.cites.map((cite) => (
+        <span key={cite}>{" · "}<Location place={cited(cite)} repo={list.repo} commit={commit} /></span>
+      ))}
+    </Text>
+  );
+}
+
 // A task or a goal a problem names, by a link to its page.
 export function Named({ id }: { id: string }) {
   if (id.startsWith("t-")) return <TaskName id={id} size="xs" />;
@@ -342,6 +364,12 @@ function Notes({ problem }: { problem: HealthProblem }) {
       {problem.held && (
         <Text size="xs" c="dimmed" component="div" data-testid="health-held" style={BREAKS}>Its issue has no label: <Said raw={problem.held} inline /></Text>
       )}
+      {problem.left_out && (
+        <Text size="xs" c="dimmed" component="div" data-testid="health-left-out" style={BREAKS}>
+          {problem.left_out.goal_id ? <Anchor component={Link} to={`/goals/${problem.left_out.goal_id}`} size="xs">Goal {problem.left_out.goal_id}</Anchor> : "A plan"}
+          {" left its issue out: "}<Said raw={problem.left_out.reason} inline />
+        </Text>
+      )}
     </>
   );
 }
@@ -446,6 +474,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
           </Text>
         )}
         <Names ids={[...problem.tasks, ...problem.goals]} />
+        <Checked problem={problem} list={list} commit={commit} />
         <Notes problem={problem} />
         {problem.filing_error && (
           <Text size="xs" c="red" component="div" style={BREAKS}>Not filed: <Said raw={problem.filing_error} inline /></Text>

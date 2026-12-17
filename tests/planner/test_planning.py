@@ -1964,3 +1964,35 @@ def test_the_planning_run_is_told_why_the_repos_recent_tasks_got_stuck_as_data()
     assert "\n--- end of goal ---\n(merge" not in asked, "a stop's words cannot end a block of the prompt"
     plain = planning.prompt({"id": "g-1", "title": "g", "statement": "d", "repos": ["o/r"]}, None, None)
     assert "recent stuck tasks" not in plain
+
+
+def test_a_self_healing_goals_plan_that_leaves_a_problems_issue_out_keeps_its_reason_on_the_problem(
+    planned, monkeypatch
+):
+    """The problem is not silenced: its card shows the plan's reason, and its next check reads it
+    (health/assess.py). Another goal's plan leaves nothing on a problem."""
+    from meta_harness.planner import self_healing
+
+    client, events, github, tasks, _ = planned
+    goal, (_, out) = _labeled(client, github, ["Keep me", "Not a fault"])
+    signature, now = f"sig-{uuid.uuid4().hex}", datetime.now(UTC)
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.health_problem (signature, service, level, message, first_seen, last_seen, "
+            "issue_ref) VALUES (%s, 'planner', 'ERROR', 'the fallback answered', %s, %s, %s)",
+            (signature, now, now, out),
+        )
+    monkeypatch.setattr(self_healing, "is_goal", lambda found: found["id"] == goal["id"])
+    reason = "The fallback works as meant, so no change is needed."
+    _plan(client, events, tasks, goal, [("issue_planned", {"ref": out, "decision": "leave_out", "reason": reason})])
+
+    approved = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
+
+    assert approved.status_code == 200, approved.text
+    with db.connect(autocommit=True) as conn:
+        left, state = conn.execute(
+            "SELECT plan_left_out, state FROM planner.health_problem WHERE signature = %s", (signature,)
+        ).fetchone()
+        conn.execute("DELETE FROM planner.health_problem WHERE signature = %s", (signature,))
+    assert "fallback works as meant" in left["reason"] and left["goal_id"] == goal["id"] and left["at"]
+    assert state == "seen", "nothing else about the problem changed"

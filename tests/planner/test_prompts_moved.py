@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from meta_harness import prompts
-from meta_harness.health import filing, summary
+from meta_harness.health import summary
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import writing
 from meta_harness.planner import (
@@ -117,12 +117,6 @@ CASES: dict[str, Callable[[], prompts.Prompt | str]] = {
     ),
     "revise-plan": lambda: plan_review.revision_note(c.FINDINGS),
     "revise-plan-blocking-only": lambda: plan_review.revision_note(c.FINDINGS[:1]),
-    "health-issue": lambda: prompts.render("health-issue"),
-    "health-issue-input": lambda: filing.prompt(c.PROBLEM, c.CODE, 100_000, {"g-1": "goal"}),
-    "health-issue-input-no-code": lambda: filing.prompt(c.PROBLEM, "", 100_000),
-    "health-issue-no-exception": lambda: prompts.render("health-issue-no-exception"),
-    "health-issue-exception-input": lambda: filing.prompt(c.RAISED, c.CODE, 100_000, {"g-1": "goal"}, c.CODE),
-    "health-issue-exception-input-no-code": lambda: filing.prompt(c.RAISED, "", 100_000),
     "health-summary": summary.system_prompt,
     "health-summary-input": lambda: summary.prompt(c.PROBLEM, {}, 100_000),
     "clean-up-engineer": lambda: writing.system_prompt(writing.ENGINEER, False),

@@ -197,6 +197,7 @@ from meta_harness.supervisor import explain, failures, ledger, pulls
 from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
+from meta_harness.health import assess as health_assess
 from meta_harness.health import checks as health_checks
 from meta_harness.health import filing as health_filing
 from meta_harness.health import goals as health_goals
@@ -1429,6 +1430,7 @@ def create_app(
     sizing.check_settings()
     fix_issue.check_settings()
     health_filing.check_settings()
+    health_assess.check_settings()
     costs_api.check_settings()
     planning.check_settings()
     plan_review.check_settings()

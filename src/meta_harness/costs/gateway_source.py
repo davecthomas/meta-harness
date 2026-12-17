@@ -48,6 +48,7 @@ KINDS = {
     "report": "narratives",
     "pr_review": "review",
     "health_issue": "health",
+    "health_check": "health",
 }
 
 

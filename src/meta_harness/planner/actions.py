@@ -1398,7 +1398,11 @@ def for_health(found: list[dict], filing: str = "off") -> list[dict]:
     self-healing goal" (health/store.auto_hold: it came back after its fix, its fix never deployed, its last fix
     ended without a merged change, it was dismissed before, or the health code logged it), and the action says why.
     Its button gives the issue System health's label, so the goal that watches the label fixes it. Any other filed
-    defect has the label already, and asks nothing."""
+    defect has the label already, and asks nothing.
+
+    A defect whose check could not tell whether it is a fault (health/assess.py), so System health filed nothing or
+    left its closed issue closed, is a `file_health_issue` action at any priority while filing is on, and says so
+    with the check's reason. One whose check found no fault asks nothing: its row says why."""
     own, high, to_file, to_send = [], 0, [], []
     for problem in found:
         if problem.get("state") == "dismissed" or problem.get("kind") == "deploy" or _said_by_another(problem, found):
@@ -1408,13 +1412,19 @@ def for_health(found: list[dict], filing: str = "off") -> list[dict]:
             # It no longer applies, as the last sweep decided it (health/rules.applies): it asks nothing.
             continue
         system = outside.classify(str(problem.get("message") or ""))
+        buttons = problem.get("buttons") or []
         if system is not None and system.ours and int((problem.get("counts") or {}).get("day") or 0):
             own.append((problem, system))
-        elif "send" in (problem.get("buttons") or []):
+        elif "send" in buttons:
             # It waits for a sysadmin, whatever its priority: the row says why (store.auto_hold).
             to_send.append(problem)
+        elif problem.get("kind") == "defect" and _verdict(problem) == "unsure" and "file_issue" in buttons:
+            # Its check could not tell, so nothing was filed: the sysadmin decides, whatever its priority.
+            if filing != "off":
+                to_file.append(problem)
         elif problem.get("kind") == "defect" and problem.get("priority") == "high":
-            waits = problem.get("state") == "suggested"
+            # One whose check found no fault waits for no one: its row says why.
+            waits = problem.get("state") == "suggested" and _verdict(problem) != "not_a_bug"
             if waits and (filing == "ask" or (filing == "automatic" and _left_unfiled(problem))):
                 to_file.append(problem)
             elif filing == "off" and problem.get("state") in ("seen", "suggested"):
@@ -1532,15 +1542,29 @@ def _what_broke(problem: dict) -> str:
     return f"The {problem.get('service') or 'a service'} logged this {times} in the last {span}: {message}."
 
 
+def _verdict(problem: dict) -> str:
+    """What the problem's check answered (health/assess.py): bug, not_a_bug or unsure; "" before any check."""
+    return str((problem.get("check") or {}).get("verdict") or "")
+
+
 def file_need(problem: dict) -> dict:
-    """A high suggested defect as an action whose button files it as an issue. Its signature is the problem's,
-    which the button files. One automatic filing failed for says why."""
+    """A high suggested defect, or one whose check could not tell, as an action whose button files it as an issue,
+    or opens its closed issue again. Its signature is the problem's, which the button files. One automatic filing
+    failed for says why, and one whose check could not tell says so, with why."""
     error = str(problem.get("filing_error") or "").strip().rstrip(".")
     failed = f" Muxxy could not file it: {error}." if error else ""
+    if _verdict(problem) == "unsure":
+        reason = str((problem.get("check") or {}).get("reason") or "").strip().rstrip(".")
+        why = f": {reason}" if reason else ""
+        ask = (
+            f" Muxxy checked its code and could not tell whether it is a fault{why}. File it as an issue if it is one."
+        )
+    else:
+        ask = " File it as an issue so it can be fixed."
     return {
         # The tracker's own error, kept apart so the need's sentence (`said_of`) can leave it under Details.
         "outside_error": error,
-        "what": f"{_what_broke(problem)}{failed} File it as an issue so it can be fixed.".strip(),
+        "what": f"{_what_broke(problem)}{failed}{ask}".strip(),
         "ref": "",
         "action": "file_health_issue",
         "task_id": "",

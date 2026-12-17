@@ -389,6 +389,7 @@ INPUTS = {
     "System health's problems, and what informs a sysadmin": (
         "service_problem",
         "health_problem_changed",
+        "health_problem_checked",
         "health_issue_filed",
         "health_goal_started",
     ),
