@@ -5,8 +5,7 @@
 - `profiles`: the harness profiles, as in config/harness_profiles.json.
 - `repos`: the repo registry, as in config/repos.example.json.
 - `task_policy`: the task policy, as in config/task_policy.json: how many tasks
-  run at once (`max_parallel`), the slots kept for sysadmin goals' tasks
-  (`system_parallel`), the review loop's reviewers and rounds, and the
+  run at once (`max_parallel`), the review loop's reviewers and rounds, and the
   spend limit a task gets for its issue's size (`max_usd_by_size`).
 - `skills`: the skills a harness profile may name, each with its files
   (skills.py), seeded from config/skills/.
@@ -324,21 +323,6 @@ def bad_run_days(value: Any) -> bool:
     return isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value < math.inf
 
 
-# The task slots kept for sysadmin goals' tasks when the task policy names none (docs/technical-design.md).
-DEFAULT_SYSTEM_PARALLEL = 2
-
-
-def system_parallel(document: dict[str, Any]) -> int:
-    """The task slots the task policy keeps for sysadmin goals' tasks: its `system_parallel` when it names one, else
-    the default. A policy saved before the setting existed names none, and keeps the default even when the VM has
-    no room beside its max_parallel: users' tasks then run on the room left (store.max_parallel). A value
-    check_task_policy refuses answers the same way."""
-    found = document.get("system_parallel")
-    if isinstance(found, int) and not isinstance(found, bool) and found >= 0:
-        return found
-    return DEFAULT_SYSTEM_PARALLEL
-
-
 # The turns a task may use across all its runs, by its issue's size, before the Task Manager stops sending it
 # back by itself: a task that has used several times what its size should take is not converging
 # (docs/technical-design.md). A profile's max_turns covers one run; this covers the task.
@@ -408,24 +392,17 @@ def check_task_policy(
     fits_vm: bool = True,
     stored: bool = False,
 ) -> list[str]:
-    """Problems with a task policy. Reviewer pairs are checked against the profiles when others holds them.
+    """Problems with a task policy. Reviewer pairs are checked against the profiles when others holds them. A key
+    the policy no longer has, such as `system_parallel` (the slots once kept for System health's goals, whose
+    tasks now run in the same slots as every other), is ignored, so a stored document that names one loads.
 
-    fits_vm False leaves out whether max_parallel and system_parallel fit the VM: a save refuses a policy the VM
-    cannot hold, but one saved before the VM shrank runs at the room the VM has (store.max_parallel).
+    fits_vm False leaves out whether max_parallel fits the VM: a save refuses a policy the VM cannot hold, but one
+    saved before the VM shrank runs at the room the VM has (store.max_parallel).
 
     stored True, for a service that reads the saved policy: an on-or-off remedy (ON_OR_OFF) set above 1, which an
     earlier save took, is no problem. It reads as on (remedy_tries), so it stops no service. A new save refuses it."""
     reasons = []
     parallel = document.get("max_parallel")
-    # A policy from before the setting keeps the default slots, so it must leave room for them too.
-    saved = document.get("system_parallel") is not None
-    system = document["system_parallel"] if saved else DEFAULT_SYSTEM_PARALLEL
-    if saved and (isinstance(system, bool) or not isinstance(system, int) or system < 0):
-        reasons.append(
-            "system_parallel must be a whole number, 0 or more: the task slots kept for system health's goals "
-            "(0 turns them off)"
-        )
-        system = None
     if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
         reasons.append("max_parallel must be a positive whole number: the most tasks that run at once")
     else:
@@ -438,11 +415,6 @@ def check_task_policy(
             reasons.append(
                 f"max_parallel {parallel} is more than the {ceiling} sandboxes this deployment's VM holds. Set it to "
                 f"{ceiling} or fewer"
-            )
-        elif ceiling is not None and system is not None and parallel + system > ceiling:
-            reasons.append(
-                f"max_parallel {parallel} plus system_parallel {system} is more than the {ceiling} sandboxes this "
-                f"deployment's VM holds. Lower one so the two add up to {ceiling} or fewer"
             )
     review = document.get("review")
     if not isinstance(review, dict):

@@ -744,7 +744,7 @@ export const TOPICS: Topic[] = [
           ["Issue trackers", "The trackers that goals can use, and the default for new goals. Each Jira project has its own issue type, status names and Pick-up status. With no Pick-up status, Muxxy works on [issues in any open status](#issues)."],
           ["Skills", "Instructions for a kind of work. After you import a skill, add it to a harness profile."],
           ["Planning", "Which goals get a plan, where its new tasks go, how the planner writes, and its spend limits. It also controls updates, suggested fixes and similar goals."],
-          ["Task policy", "How many tasks run at once, and the levels and budget policy. System health tasks sets how many tasks System Health Goals run at once, in slots of their own. It also controls text checks, credential redaction, fix rounds and automatic steps. Wait before a fix run lets people dismiss findings first."],
+          ["Task policy", "How many tasks run at once, and the levels and budget policy. It also controls text checks, credential redaction, fix rounds and automatic steps. Wait before a fix run lets people dismiss findings first."],
           ["System health", "How Muxxy files its own defects. [Muxxy Health](#sysadmin-health) explains each setting."],
         ],
       },
@@ -791,7 +791,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "The recommended button is filled, with the reason above it." },
       { kind: "text", text: "The card's state follows the fix: Suggested for a fix, Issue filed, Being fixed, Fix merged, then Fix verified. A card is Being fixed once any goal takes in its issue, and it links that issue's task. It is Fix merged once the task merges its pull request. A fix is verified once 24 hours pass after its deploy with no new sighting. If the problem comes back, the card says Came back after its fix and its issue reopens. If the task ends without a merged change, the card says so. Either way, its issue loses the label, and a sysadmin decides on the next fix." },
       { kind: "heading", text: "The self-healing goal" },
-      { kind: "text", text: "System health files issues, and the self-healing goal fixes them. Start it from the Self-healing system card on [New goal](/goals/new). Only a sysadmin sees it, under System Health Goals in the left menu. The deployment's keys pay for it. Its tasks run in their own slots, set by System health tasks in [Task policy](/config?kind=task_policy)." },
+      { kind: "text", text: "System health files issues, and the self-healing goal fixes them. Start it from the Self-healing system card on [New goal](/goals/new). Only a sysadmin sees it, under System Health Goals in the left menu. The deployment's keys pay for it. Its tasks run in the same slots as every other task." },
       { kind: "heading", text: "Settings" },
       { kind: "text", text: "Open [System health](/config?kind=system_health) in Configuration." },
       {

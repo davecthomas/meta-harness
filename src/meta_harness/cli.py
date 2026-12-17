@@ -559,7 +559,6 @@ def _admission():
     # A task policy the scheduler would refuse stops it here, with the setting's name.
     try:
         store.max_parallel(report=True)
-        store.system_parallel()
     except ConfigError as err:
         raise click.ClickException(str(err)) from err
     return Admission(
@@ -568,7 +567,6 @@ def _admission():
         clients.events("scheduler"),
         start_run_task,
         max_running=lambda: store.max_parallel(report=True),
-        system_running=store.system_parallel,
         cancel=cancel_run_task,
         signal=signal_run_task,
     )

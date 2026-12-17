@@ -1868,13 +1868,7 @@ WAITS: dict[str, Kind] = {
     "goal_parallel": Kind(
         "Its goal already has as many tasks running as it allows.", "This one starts when one finishes."
     ),
-    "system_parallel": Kind(
-        "Muxxy is running as many users' tasks as it allows.", "This one starts when one finishes."
-    ),
-    "system_lane": Kind("The task slots kept for system health are all in use.", "This one starts when one finishes."),
-    "system_lane_none": Kind(
-        "No task slots are kept for system health.", "Set System health tasks in the task policy to start it."
-    ),
+    "system_parallel": Kind("Muxxy is running as many tasks as it allows.", "This one starts when one finishes."),
     "goal_unread": Kind("Muxxy could not read its goal, so it waits.", "Muxxy reads the goal again by itself."),
     "goal_budget": Kind("Its goal is out of budget.", "Raise the budget to carry on."),
     "goal_status": Kind("Its goal is {status}.", "Resume the goal to start it."),
@@ -1888,8 +1882,6 @@ WAITS_SHORT: dict[str, str] = {
     "repo_area": "waiting for a task that changes the same files",
     "goal_parallel": "waiting for a running task to finish",
     "system_parallel": "waiting for a running task to finish",
-    "system_lane": "waiting for a system health slot",
-    "system_lane_none": "no system health slots",
     "goal_unread": "waiting to read its goal",
     "goal_budget": "goal is out of budget",
     "goal_status": "goal is {status}",
@@ -1900,12 +1892,11 @@ WAITS_SHORT: dict[str, str] = {
 }
 
 
-def waits_kind(kind: str, detail: dict[str, Any] | None = None, restarting: bool = False) -> str:
-    """The sentence a scheduler hold reads by (`WAITS`): its kind, with the two that say more than their kind."""
+def waits_kind(kind: str, restarting: bool = False) -> str:
+    """The sentence a scheduler hold reads by (`WAITS`): its kind, or the goal starting again for a goal_status hold
+    that is lifting by itself."""
     if kind == "goal_status" and restarting:
         return "goal_restarting"
-    if kind == "system_lane" and (detail or {}).get("slots") == 0:
-        return "system_lane_none"
     return kind
 
 
@@ -1919,7 +1910,7 @@ def waits_served(
     """What a page draws for a queued task's wait, in `served`'s shape with `short` beside it: the sentence for its
     kind at every voice, and the scheduler's reason whole as `raw`. A kind `WAITS` lacks is the reason cleaned."""
     raw = (raw or "").strip()
-    name = waits_kind(kind, detail, restarting)
+    name = waits_kind(kind, restarting)
     known = WAITS.get(name)
     if known is None:
         return {**served(raw, raw_by=raw_by), "kind": None, "short": "waiting"}

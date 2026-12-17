@@ -14,13 +14,13 @@ afterEach(() => {
 });
 
 const size = (machine_type: string, slots: number, per_month: number, more: Partial<ScaleSize> = {}): ScaleSize => ({
-  machine_type, vcpus: 16, memory_gib: 128, usd_per_hour: 0.72, slots, user_slots: Math.max(slots - 2, 0),
+  machine_type, vcpus: 16, memory_gib: 128, usd_per_hour: 0.72, slots,
   vm_per_day: 17.35, per_day: per_month / 30.4, per_month, per_task: per_month / 100, waits: 0, current: false, ...more,
 });
 
 const SCALE: Scale = {
   from: "2026-12-01", to: "2026-12-07", cloud_connected: true, ai_usd: 420, cloud_usd: 364, compute_engine_usd: 350,
-  other_per_day: 69.01, delivered: 23, busiest: { at: "2026-12-05T10:00:00+00:00", tasks: 8 }, system_slots: 2,
+  other_per_day: 69.01, delivered: 23, busiest: { at: "2026-12-05T10:00:00+00:00", tasks: 8 },
   current: { machine_type: "n2-standard-48", slots: 14 }, region: "us-central1",
   ask: null, max_tries: 3, deploys_url: "https://github.com/octo/muxxy/actions/workflows/deploy.yml",
   sizes: [
@@ -42,14 +42,14 @@ function show(found: Scale = SCALE, restart?: (body: { machine_type: string }) =
 
 test("the page opens on the size Muxxy runs on, and picking a row models another without changing anything", async () => {
   show();
-  expect((await screen.findByTestId("scale-pick")).textContent).toBe("14 on n2-standard-48: 12 for users, 2 for System health");
+  expect((await screen.findByTestId("scale-pick")).textContent).toBe("14 on n2-standard-48");
   const figures = () => screen.getByTestId("scale-figures").textContent ?? "";
   expect(figures()).toContain("$3,800");
   expect(figures()).toContain("Same as now");
   expect(screen.getByText("14 now")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { pressed: false, name: /4 slots/ }));
-  expect(screen.getByTestId("scale-pick").textContent).toBe("4 on e2-highmem-8: 2 for users, 2 for System health");
+  expect(screen.getByTestId("scale-pick").textContent).toBe("4 on e2-highmem-8");
   expect(figures()).toContain("$1,438 less per month than now");
   expect(figures()).toContain("2 run, 6 wait");
   expect(figures()).toContain("Now: all run");

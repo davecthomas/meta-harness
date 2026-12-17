@@ -2,11 +2,11 @@ import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
-import { systemSlots, TaskPolicyView, viewOnly, type Staging } from "./ConfigViews";
+import { TASK_POLICY_REMOVED, TaskPolicyView, viewOnly, type Staging } from "./ConfigViews";
 import { isChanged, setIn } from "./staging";
 import { theme } from "../../theme";
 
-const POLICY = { max_parallel: 6, system_parallel: 1, review: { reviewers: ["harness:pi-review/claude:claude-opus-5-5"], max_rounds: 3 } };
+const POLICY = { max_parallel: 6, review: { reviewers: ["harness:pi-review/claude:claude-opus-5-5"], max_rounds: 3 } };
 
 test("the task policy shows its parallel limit beside the VM's ceiling", () => {
   render(
@@ -15,8 +15,9 @@ test("the task policy shows its parallel limit beside the VM's ceiling", () => {
     </MantineProvider>,
   );
   expect(screen.getByText("6 at a time, across all goals")).toBeTruthy();
-  expect(screen.getByText(/At most 7: the 8 sandboxes this deployment's VM can run, less the 1 kept for system health/)).toBeTruthy();
-  expect(screen.getByText("1 at a time")).toBeTruthy();
+  expect(screen.getByText(/At most 8, the number of sandboxes this deployment's VM can run/)).toBeTruthy();
+  // No slots are kept for System health: its goals' tasks run in these.
+  expect(screen.queryByText("System health tasks")).toBeNull();
   // The reviewers are under AI models.
   expect(screen.queryByText("claude:claude-opus-5-5")).toBeNull();
 });
@@ -32,20 +33,20 @@ function Staged() {
   );
 }
 
-test("the parallel limit edits in place, refused above the VM's ceiling less the system slots and staged within it", async () => {
+test("the parallel limit edits in place, refused above the VM's ceiling and staged within it", async () => {
   render(
     <MantineProvider theme={theme}>
       <Staged />
     </MantineProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit Parallel tasks" }));
+  fireEvent.change(screen.getByLabelText("Parallel tasks"), { target: { value: "9" } });
+  fireEvent.keyDown(screen.getByLabelText("Parallel tasks"), { key: "Enter" });
+  expect(await screen.findByText("At most 8")).toBeTruthy();
+
   fireEvent.change(screen.getByLabelText("Parallel tasks"), { target: { value: "8" } });
   fireEvent.keyDown(screen.getByLabelText("Parallel tasks"), { key: "Enter" });
-  expect(await screen.findByText("At most 7")).toBeTruthy();
-
-  fireEvent.change(screen.getByLabelText("Parallel tasks"), { target: { value: "7" } });
-  fireEvent.keyDown(screen.getByLabelText("Parallel tasks"), { key: "Enter" });
-  expect(await screen.findByText("7 at a time, across all goals")).toBeTruthy();
+  expect(await screen.findByText("8 at a time, across all goals")).toBeTruthy();
   await waitFor(() => expect(screen.getByText("staged")).toBeTruthy());
   expect(screen.getByText("not saved")).toBeTruthy();
 });
@@ -87,43 +88,23 @@ test("every name on the task policy tab has an info tip", () => {
   }
 });
 
-test("the system health slots edit in place within what the parallel tasks leave", async () => {
+test("a stored policy that still keeps slots for System health shows none, and the next change drops them", async () => {
+  const old = { ...POLICY, system_parallel: 2 };
+  const staged: [unknown[], unknown][] = [];
+  const staging: Staging = { document: old, original: old, stage: (path, value) => void staged.push([path, value]), reasons: () => [] };
   render(
     <MantineProvider theme={theme}>
-      <Staged />
+      <TaskPolicyView policy={old} maxSandboxes={8} staging={staging} />
     </MantineProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Edit System health tasks" }));
-  fireEvent.change(screen.getByLabelText("System health tasks"), { target: { value: "3" } });
-  fireEvent.keyDown(screen.getByLabelText("System health tasks"), { key: "Enter" });
-  expect(await screen.findByText("At most 2")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("System health tasks"), { target: { value: "0" } });
-  fireEvent.keyDown(screen.getByLabelText("System health tasks"), { key: "Enter" });
-  expect(await screen.findByText("None: system health starts no tasks")).toBeTruthy();
-});
-
-test("a policy naming no system health slots shows what the server keeps, even when the VM has room for fewer", () => {
-  const unnamed = { max_parallel: 7, review: POLICY.review };
-  render(
-    <MantineProvider theme={theme}>
-      <TaskPolicyView policy={unnamed} maxSandboxes={8} systemDefault={2} />
-    </MantineProvider>,
-  );
-  expect(screen.getByText("2 at a time")).toBeTruthy();
-  expect(screen.getByText(/At most 6: the 8 sandboxes this deployment's VM can run, less the 2 kept for system health/)).toBeTruthy();
-  // A policy that names its slots keeps them; the console has no default of its own.
-  expect(systemSlots({ max_parallel: 12, system_parallel: 0 }, 2)).toBe(0);
-  expect(systemSlots({ max_parallel: 12 }, 3)).toBe(3);
-  expect(systemSlots({ max_parallel: 12 }, null)).toBeNull();
-});
-
-test("when the server does not say what a policy naming none keeps, the view says it is not known", () => {
-  render(
-    <MantineProvider theme={theme}>
-      <TaskPolicyView policy={{ max_parallel: 7, review: POLICY.review }} maxSandboxes={8} systemDefault={null} />
-    </MantineProvider>,
-  );
-  expect(screen.getByText("Not known. Reload the page.")).toBeTruthy();
+  expect(screen.queryByText("System health tasks")).toBeNull();
+  expect(screen.getByText(/At most 8, the number of sandboxes/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit Parallel tasks" }));
+  fireEvent.change(screen.getByLabelText("Parallel tasks"), { target: { value: "7" } });
+  fireEvent.keyDown(screen.getByLabelText("Parallel tasks"), { key: "Enter" });
+  await waitFor(() => expect(staged.length).toBe(1));
+  expect(staged[0]).toEqual([[], { ...POLICY, max_parallel: 7 }]);
+  expect(TASK_POLICY_REMOVED).toEqual(["system_parallel"]);
 });
 
 // The staged document, shown beside the view so a test reads what a control staged.

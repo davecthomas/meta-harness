@@ -392,7 +392,7 @@ INPUTS = {
         "health_issue_filed",
         "health_goal_started",
     ),
-    "System health's settings and the task policy's slots and budget": ("config_changed",),
+    "System health's settings and the task policy's limits and budget": ("config_changed",),
     # The watch tells these (needs.watch).
     "a goal that stood still long enough to be stuck, a split Muxxy promised that is late": ("needs_changed",),
 }

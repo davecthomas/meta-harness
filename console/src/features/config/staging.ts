@@ -158,7 +158,6 @@ const SYSTEM_HEALTH_FIELDS = [
 // remedies.retry_stronger, so a match on the start alone would put one's reasons under the other.
 const TASK_POLICY_FIELDS: Record<string, string> = {
   max_parallel: "max_parallel",
-  system_parallel: "system_parallel",
   "review.reviewers": "reviewers",
   reviewer: "reviewers",
   "review.max_rounds": "max_rounds",

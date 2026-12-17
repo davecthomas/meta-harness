@@ -580,9 +580,8 @@ def test_the_task_policy_is_a_kind_whose_parallel_limit_the_vm_caps(client, monk
     policy = client.get("/v1/config/task_policy").json()["document"]
     assert policy["max_parallel"] == 10
     assert client.get("/v1/config").json()["max_sandboxes"] == 12
-    # What a policy that names no system_parallel keeps, by the scheduler's rule: the console shows it, so it
-    # keeps no default of its own.
-    assert client.get("/v1/config").json()["default_system_parallel"] == kinds.system_parallel({}) == 2
+    # No slots are kept for System health's goals: their tasks run in max_parallel's, as every task does.
+    assert "default_system_parallel" not in client.get("/v1/config").json() and "system_parallel" not in policy
 
     too_many = {**policy, "max_parallel": 13}
     refused = client.put("/v1/config/task_policy", json={"document": too_many})
@@ -600,32 +599,27 @@ def test_the_task_policy_is_a_kind_whose_parallel_limit_the_vm_caps(client, monk
     assert client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 3}}).status_code == 200
 
 
-def test_the_task_policy_keeps_system_slots_that_with_max_parallel_fit_the_vm(client, monkeypatch):
+def test_an_old_task_policy_that_keeps_slots_for_system_health_loads_and_every_slot_is_max_parallels(
+    client, monkeypatch
+):
+    """system_parallel kept slots for System health's goals beside max_parallel. It is gone: a stored policy that
+    names it loads, whatever its value, and max_parallel may take every sandbox the VM holds."""
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
     monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
     policy = client.get("/v1/config/task_policy").json()["document"]
-    assert policy["max_parallel"] == 10 and kinds.system_parallel(policy) == 2
-
-    over = client.put("/v1/config/task_policy", json={"document": {**policy, "system_parallel": 3}})
-    assert over.status_code == 422
-    assert over.json()["detail"]["reasons"] == [
-        "max_parallel 10 plus system_parallel 3 is more than the 12 sandboxes this deployment's VM holds. Lower one "
-        "so the two add up to 12 or fewer"
-    ]
-    for bad in (-1, 1.5, "2", True):
-        reasons = kinds.check_task_policy({**policy, "system_parallel": bad})
-        assert reasons == [
-            "system_parallel must be a whole number, 0 or more: the task slots kept for system health's goals "
-            "(0 turns them off)"
-        ], bad
-    left_out = {k: v for k, v in policy.items() if k != "system_parallel"}
-    assert kinds.check_task_policy(left_out) == [] and kinds.system_parallel(left_out) == 2
-    assert client.put("/v1/config/task_policy", json={"document": {**policy, "system_parallel": 0}}).status_code == 200
+    for old in (3, 2, 0, -1, 1.5, "2", True):
+        assert kinds.check_task_policy({**policy, "max_parallel": 12, "system_parallel": old}) == [], old
+    saved = client.put(
+        "/v1/config/task_policy", json={"document": {**policy, "max_parallel": 12, "system_parallel": 2}}
+    )
+    assert saved.status_code == 200, saved.text
+    assert store.max_parallel(report=True) == 12
 
 
 def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits(client, monkeypatch):
-    """The VM shrank under a saved policy: the scheduler keeps running, on the room the VM has beside the System
-    health slots, and lists the setting in what needs the operator until it fits, sending its report on each
-    change. Other readers, such as the planner's goal limits, read the same number and record nothing."""
+    """The VM shrank under a saved policy: the scheduler keeps running, on the room the VM has, and lists the
+    setting in what needs the operator until it fits, sending its report on each change. Other readers, such as the
+    planner's goal limits, read the same number and record nothing."""
     from meta_harness import fallback
 
     sent = []
@@ -634,10 +628,10 @@ def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits
     monkeypatch.setattr(fallback, "DEFAULTED", {})
     monkeypatch.setattr(fallback, "_resend", lambda: sent.append(dict(fallback.DEFAULTED)))
     policy = client.get("/v1/config/task_policy").json()["document"]
-    client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 12, "system_parallel": 2}})
-    assert (store.max_parallel(report=True), store.system_parallel()) == (12, 2)
+    client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 12}})
+    assert store.max_parallel(report=True) == 12
 
-    monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "10")
     assert store.max_parallel() == 10
     assert fallback.DEFAULTED == {} and sent == []
     assert store.max_parallel(report=True) == 10
@@ -651,38 +645,15 @@ def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits
     assert len(sent) == 1
 
     monkeypatch.setenv("MH_MAX_SANDBOXES", "1")
-    assert (store.max_parallel(report=True), store.system_parallel()) == (0, 1)
+    assert store.max_parallel(report=True) == 1
     assert fallback.DEFAULTED["task_policy.max_parallel"]["fix"] == (
-        "Lower System health tasks in the task policy (Configuration), or give the VM more memory"
+        "Set Parallel tasks in the task policy (Configuration) to 1 or fewer"
     )
 
     monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
     assert client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 10}}).status_code == 200
     assert store.max_parallel(report=True) == 10
     assert fallback.DEFAULTED == {} and sent[-1] == {} and len(sent) == 3
-
-
-def test_a_policy_saved_before_system_parallel_keeps_the_system_health_slots(client, monkeypatch):
-    """A policy that names no system_parallel keeps 2 slots for System health. A save leaves room for them, and
-    after the VM shrinks users' tasks run on the room left."""
-    from meta_harness import fallback
-
-    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
-    monkeypatch.setenv("MH_MAX_SANDBOXES", "14")
-    monkeypatch.setattr(fallback, "DEFAULTED", {})
-    policy = client.get("/v1/config/task_policy").json()["document"]
-    before = {k: v for k, v in policy.items() if k != "system_parallel"}
-    assert client.put("/v1/config/task_policy", json={"document": {**before, "max_parallel": 12}}).status_code == 200
-    assert (store.max_parallel(), store.system_parallel()) == (12, 2)
-
-    monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
-    assert (store.max_parallel(report=True), store.system_parallel()) == (10, 2)
-    assert fallback.DEFAULTED["task_policy.max_parallel"]["default"] == "10"
-    refused = client.put("/v1/config/task_policy", json={"document": {**before, "max_parallel": 12}})
-    assert refused.json()["detail"]["reasons"] == [
-        "max_parallel 12 plus system_parallel 2 is more than the 12 sandboxes this deployment's VM holds. Lower one "
-        "so the two add up to 12 or fewer"
-    ]
 
 
 def test_the_scheduler_reads_max_parallel_from_the_active_version(client, monkeypatch):

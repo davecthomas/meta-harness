@@ -199,64 +199,24 @@
    "formal.medium": "It failed to start. Muxxy starts it again by itself."
   }
  },
- "system_lane": {
-  "kind": "waits_system_lane",
-  "raw": "",
-  "raw_by": "muxxy",
-  "refs": [],
-  "short": "waiting for a system health slot",
-  "text": "The task slots kept for system health are all in use. This one starts when one finishes.",
-  "until": null,
-  "wordings": {
-   "balanced.high": "The task slots kept for system health are all in use. This one starts when one finishes.",
-   "balanced.low": "The task slots kept for system health are all in use. This one starts when one finishes.",
-   "balanced.medium": "The task slots kept for system health are all in use. This one starts when one finishes.",
-   "casual.high": "The task slots kept for system health are all in use. This one starts when one finishes.",
-   "casual.low": "The task slots kept for system health are all in use. This one starts when one finishes.",
-   "casual.medium": "The task slots kept for system health are all in use. This one starts when one finishes.",
-   "formal.high": "The task slots kept for system health are all in use. This one starts when one finishes.",
-   "formal.low": "The task slots kept for system health are all in use. This one starts when one finishes.",
-   "formal.medium": "The task slots kept for system health are all in use. This one starts when one finishes."
-  }
- },
- "system_lane_none": {
-  "kind": "waits_system_lane_none",
-  "raw": "",
-  "raw_by": "muxxy",
-  "refs": [],
-  "short": "no system health slots",
-  "text": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
-  "until": null,
-  "wordings": {
-   "balanced.high": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
-   "balanced.low": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
-   "balanced.medium": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
-   "casual.high": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
-   "casual.low": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
-   "casual.medium": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
-   "formal.high": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
-   "formal.low": "No task slots are kept for system health. Set System health tasks in the task policy to start it.",
-   "formal.medium": "No task slots are kept for system health. Set System health tasks in the task policy to start it."
-  }
- },
  "system_parallel": {
   "kind": "waits_system_parallel",
   "raw": "",
   "raw_by": "muxxy",
   "refs": [],
   "short": "waiting for a running task to finish",
-  "text": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
+  "text": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
   "until": null,
   "wordings": {
-   "balanced.high": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
-   "balanced.low": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
-   "balanced.medium": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
-   "casual.high": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
-   "casual.low": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
-   "casual.medium": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
-   "formal.high": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
-   "formal.low": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes.",
-   "formal.medium": "Muxxy is running as many users' tasks as it allows. This one starts when one finishes."
+   "balanced.high": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
+   "balanced.low": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
+   "balanced.medium": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
+   "casual.high": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
+   "casual.low": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
+   "casual.medium": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
+   "formal.high": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
+   "formal.low": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
+   "formal.medium": "Muxxy is running as many tasks as it allows. This one starts when one finishes."
   }
  }
 }

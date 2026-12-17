@@ -72,7 +72,7 @@ export function ScalePage() {
             <Group justify="space-between" wrap="wrap" gap="xs" mb="sm">
               <Text fw={600} id="run-slots">Run slots</Text>
               <Text fw={600} data-testid="scale-pick">
-                {size.slots} on {size.machine_type}: {size.user_slots} for users, {found.system_slots} for System health
+                {size.slots} on {size.machine_type}
               </Text>
             </Group>
             <Slider
@@ -117,7 +117,7 @@ export function ScalePage() {
                   ? `${busiest} ${busiest === 1 ? "task" : "tasks"} at once, ${when(found.busiest.at)}${now ? `. Now: ${waits(now, busiest).toLowerCase()}` : ""}`
                   : undefined
               }
-              info="The most user tasks that ran at once in the 7 days, against this size's slots for users. System health's own tasks run in slots of their own."
+              info="The most tasks that ran at once in the 7 days, against this size's slots."
             />
           </StatGrid>
 

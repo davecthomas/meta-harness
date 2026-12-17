@@ -303,12 +303,12 @@ function harnesses(q: URLSearchParams) {
   };
 }
 const scaleSize = (machine_type: string, vcpus: number, memory_gib: number, usd_per_hour: number, slots: number, waits: number, current = false) => ({
-  machine_type, vcpus, memory_gib, usd_per_hour, slots, user_slots: Math.max(slots - 2, 0), vm_per_day: Math.round(usd_per_hour * 24 * 100) / 100,
+  machine_type, vcpus, memory_gib, usd_per_hour, slots, vm_per_day: Math.round(usd_per_hour * 24 * 100) / 100,
   per_day: Math.round((usd_per_hour * 24 + 6.2) * 100) / 100, per_month: Math.round((usd_per_hour * 24 + 6.2) * 30.4), per_task: Math.round(((usd_per_hour * 24 + 6.2) * 7 / 23) * 100) / 100, waits, current,
 });
 const SCALE = {
   from: "2026-11-25", to: "2026-12-01", cloud_connected: true, ai_usd: 420, cloud_usd: 164, compute_engine_usd: 121, other_per_day: 6.2, delivered: 23,
-  busiest: { at: "2026-11-29T15:00:00Z", tasks: 7 }, system_slots: 2, current: { machine_type: "e2-highmem-16", slots: 8 }, region: "us-central1",
+  busiest: { at: "2026-11-29T15:00:00Z", tasks: 7 }, current: { machine_type: "e2-highmem-16", slots: 8 }, region: "us-central1",
   ask: null, max_tries: 3, deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
   sizes: [scaleSize("e2-highmem-8", 8, 64, 0.3616, 4, 3), scaleSize("e2-highmem-16", 16, 128, 0.7231, 8, 0, true), scaleSize("e2-standard-32", 32, 128, 1.072, 14, 0)],
 };
