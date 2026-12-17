@@ -27,7 +27,7 @@ from .test_planner import (  # noqa: F401 - the fixtures these tests run on
     registry,
 )
 from .test_planning import _feature, _planned, draft
-from .test_whats_left import Tracker, _issue, _shown, _went_on
+from .test_whats_left import Tracker, _issue, _plan_left_out, _shown, _went_on
 
 pytestmark = pytest.mark.db
 
@@ -161,6 +161,21 @@ def test_two_left_issues_start_one_goal_that_holds_both(world):
 
     assert {issue["ref"] for issue in new["issues"]} == set(refs) and new["modality"] == "fix"
     assert "Make the export faster" in new["statement"] and "Name the export" in new["statement"]
+
+
+def test_a_left_out_issue_starts_a_goal_that_holds_it_and_one_waiting_on_an_open_issue_is_refused(world):
+    client, _, tracker, _, _ = world
+    goal, out, first = _plan_left_out(client, tracker, waits_on="yes")
+
+    refused = _start(client, goal, out)
+    assert refused.status_code == 409 and first in refused.text
+
+    tracker.issues[first].state = "closed"
+    whats_left._issues.clear()
+    new = _started(client, goal, out)
+    assert [issue["ref"] for issue in new["issues"]] == [out]
+    [left] = _shown(client, goal)["left"]
+    assert left["goal"]["id"] == new["id"] and left["can_start"] is False
 
 
 def test_an_issue_whose_title_is_not_known_is_named_by_its_ref_once_and_the_planner_titles_the_goal(world):

@@ -27,7 +27,16 @@ from typing import Any
 
 from meta_harness import db, errors, kept, said, work
 from meta_harness.events import pages
-from meta_harness.planner import cancel_issues, follow_ups, goal_moves, refs as ref_rule, started_items, store
+from meta_harness.planner import (
+    cancel_issues,
+    follow_ups,
+    goal_moves,
+    left_out,
+    plans,
+    refs as ref_rule,
+    started_items,
+    store,
+)
 from meta_harness.planner.started_items import Item, Started
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.trackers.base import Issue, read_each
@@ -48,6 +57,9 @@ PULL_OPEN = (
     "request first."
 )
 TASKS_UNREAD = "Muxxy couldn't read this goal's tasks to check for an open pull request. Reload the page to try again."
+# The group a left issue came from, for the page to tell apart.
+HELD_OPEN = "held_open"
+LEFT_OUT = "left_out"
 # What an item or the read could not show, and what to do.
 UNREAD = (
     "Muxxy couldn't read this issue in its tracker, so its title, status and checks are missing. Reload the page "
@@ -65,13 +77,14 @@ def startable(
     started: bool = False,
     refused: str = "",
     unread: bool = False,
+    waits_on: Collection[str] = (),
 ) -> dict[str, Any]:
     """Whether a goal can be started from an item, and why not: one was started from it already; its issue is
     closed; an open goal holds it (held_by, as store.holding names that goal); its task's pull request may still be
     open (cancel_issues.pull_open, None when the tasks could not be read), so a new goal would take over the old
     goal's task; it cannot be one of the goal's issues (refused, the ref rule's reason: refs.py); or its tracker did
     not answer for it (unread). Such an issue may be closed or gone, and a goal of it alone would stop with nothing
-    to plan."""
+    to plan. waits_on: the issues it waits on that are still open: a goal can start once they are done."""
     if started:
         why = STARTED
     elif closed:
@@ -82,6 +95,8 @@ def startable(
         why = PULL_OPEN
     elif pull_open is None:
         why = TASKS_UNREAD
+    elif waits_on:
+        why = waiting(list(waits_on))
     elif refused:
         why = f"It {refused}. Start a goal for it from New goal."
     elif unread:
@@ -89,6 +104,13 @@ def startable(
     else:
         why = ""
     return {"can_start": not why, "why_not": why}
+
+
+def waiting(refs: list[str]) -> str:
+    """Why an issue has no start while the issues it waits on are open."""
+    if len(refs) == 1:
+        return f"It waits on {refs[0]}. A goal can start once that issue is done."
+    return f"It waits on {', '.join(refs[:-1])} and {refs[-1]}. A goal can start once those issues are done."
 
 
 def recorded(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -130,6 +152,12 @@ def _known(goal_id: str, refs: list[str]) -> tuple[dict[str, str], dict[str, dic
     with db.session(autocommit=True) as conn:
         repos = {link["ref"]: link["repo"] for link in store.links(conn, goal_id) if link.get("repo")}
         return repos, store.holding(conn, refs)
+
+
+def _held(refs: list[str]) -> dict[str, dict[str, str]]:
+    """The open goal that holds each of these issues, whoever owns it."""
+    with db.session(autocommit=True) as conn:
+        return store.holding(conn, refs)
 
 
 def _not_the_goals(goal: dict, tracker: Any, refs: list[str]) -> dict[str, str]:
@@ -205,6 +233,55 @@ def left_item(entry: dict[str, Any]) -> Item:
     return Item(started_items.LEFT, entry["ref"], entry["title"], entry["why"]["text"], raw)
 
 
+def _plan_left_out(goal_id: str) -> list[left_out.LeftOut]:
+    """The issues the goal's latest plan left out, when that plan was approved."""
+    with db.session(autocommit=True) as conn:
+        plan = plans.latest(conn, goal_id)
+        approved = conn.execute("SELECT plan_approved_at FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+    return left_out.of_plan(plan) if plan and approved and approved[0] else []
+
+
+def _dropped(
+    out: list[left_out.LeftOut],
+    begun: Mapping[str, Started],
+    refused: dict[str, str],
+    now: dict[str, Issue | str],
+    waited: dict[str, Issue | str],
+    holders: dict[str, dict[str, str]],
+) -> list[dict[str, Any]]:
+    """Each issue the plan left out, as a left issue: the plan's reason, what it waits on and whether a goal can
+    start from it. An open issue it waits on stops the start."""
+    found = []
+    for item in out:
+        ref = item.ref
+        read = now.get(ref)
+        # An issue that was asked for and has no state did not answer.
+        state = (read.state if isinstance(read, Issue) else "") if ref in now else None
+        open_waits = [w for w in item.waits_on if isinstance(i := waited.get(w), Issue) and i.state != "closed"]
+        unread_wait = any(not isinstance(waited.get(w), Issue) for w in item.waits_on)
+        found.append(
+            {
+                "ref": ref,
+                "title": item.title,
+                "why": said.fixed(item.reason or "The goal's plan left it out."),
+                "suggested": None,
+                "waits_on": item.waits_on,
+                **startable(
+                    closed=state == "closed",
+                    held_by=holders.get(ref),
+                    started=ref in begun,
+                    refused=refused[ref],
+                    unread=state == "" or unread_wait,
+                    waits_on=open_waits,
+                ),
+                "can_close": False,
+                "group": LEFT_OUT,
+                "goal": begun[ref].goal if ref in begun else None,
+            }
+        )
+    return found
+
+
 def drawn(begun: Started) -> dict[str, Any]:
     """A left issue a goal was started from, from its record: it is the started goal's issue now, and the goal that
     left it holds it no more."""
@@ -237,9 +314,19 @@ async def left_of(
     # A split issue whose parts run in its place is left out: its parts are listed in its place, as the Board draws
     # them (`card`, board.counts). A goal started from it would take on its whole work again, beside its parts.
     found = [item for item in await cancel_issues.left_issues(goal, goal_tracker(tracker, goal), left) if item["card"]]
-    refused, now = await asyncio.gather(
-        asyncio.to_thread(_not_the_goals, goal, tracker, [item["ref"] for item in found]),
-        _read(tracker, [item["ref"] for item in found if item["ref"] in (only or ())], True),
+    # The issues the plan left out are dropped from the goal, so they are in no list above.
+    out = [
+        item
+        for item in await asyncio.to_thread(_plan_left_out, goal["id"])
+        if item.ref not in {i["ref"] for i in found}
+    ]
+    out_refs = [item.ref for item in out]
+    waits = list(dict.fromkeys(ref for item in out for ref in item.waits_on))
+    refused, now, waited, holders = await asyncio.gather(
+        asyncio.to_thread(_not_the_goals, goal, tracker, [*(item["ref"] for item in found), *out_refs]),
+        _read(tracker, [ref for ref in [*(item["ref"] for item in found), *out_refs] if ref in (only or ())], True),
+        _read(tracker, waits, only is not None),
+        asyncio.to_thread(_held, out_refs),
     )
     # An issue that was asked for and has no state did not answer.
     states = {ref: issue.state if isinstance(issue, Issue) else "" for ref, issue in now.items()}
@@ -254,10 +341,12 @@ async def left_of(
                 unread=states.get(item["ref"]) == "",
             ),
             "can_close": item["closes"],
+            "group": HELD_OPEN,
             "goal": begun[item["ref"]].goal if item["ref"] in begun else None,
         }
         for item in found
     ]
+    held += _dropped(out, begun, refused, now, waited, holders)
     still = {item["ref"] for item in held}
     return held + [drawn(one) for ref, one in begun.items() if one.item.kind == started_items.LEFT and ref not in still]
 
