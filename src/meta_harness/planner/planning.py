@@ -27,7 +27,7 @@ from meta_harness import db, goal_repos, overrides, prompts
 from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
 from meta_harness.health import store as health_store
-from meta_harness.planner import person_steps, voice
+from meta_harness.planner import left_out, person_steps, voice
 from meta_harness.trackers.base import TrackerError
 from meta_harness.planner import (
     assignees,
@@ -1258,6 +1258,9 @@ async def approve(
         raise TrackerRefused(f"{REFUSED}{made}: {err}. Approve again to carry on") from err
     repo_of = {issue["ref"]: issue["repo"] for issue in plan.get("issues") or []}
 
+    # Issues this approval newly left out. One left out by an earlier approval of this plan was told then.
+    removed: set[str] = set()
+
     def settle() -> None:
         with db.session(autocommit=True) as conn:
             plans.set_tracked(conn, goal["id"], plan["version"], tracked)
@@ -1276,7 +1279,9 @@ async def approve(
                     # placed in a repo since then. Approving the plan changes neither.
                     continue
                 elif item["decision"] == plans.LEAVE_OUT:
-                    store.plan_leave_out(conn, goal["id"], ref, repo)
+                    was_out = ref in store.dropped_refs(conn, goal["id"])
+                    if store.plan_leave_out(conn, goal["id"], ref, repo) and not was_out:
+                        removed.add(ref)
                 elif item["decision"] == plans.SPLIT:
                     into = [created[d] for d in item["replaced_by"] if d in created]
                     store.plan_split(
@@ -1296,6 +1301,11 @@ async def approve(
         if item["decision"] == plans.SPLIT and (into := [created[d] for d in item["replaced_by"] if d in created]):
             # The issue it split is the goal's tracker's, wherever the new tasks were written.
             await splits.announce(originals or writer, item["ref"], into, goal_id=goal["id"], by=who)
+    # Each issue the plan left out has readers who never saw the goal look at it.
+    # Only one this approval removed: not one told before, and not one whose task is under way.
+    for left in left_out.of_plan(plan):
+        if left.ref in removed:
+            await left_out.announce(originals or writer, left, goal, who)
     events.emit(
         "plan_approved",
         {"goal_id": goal["id"], "version": plan["version"], "issues": list(created.values())},

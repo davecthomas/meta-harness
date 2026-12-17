@@ -559,6 +559,11 @@ again. Muxxy records each planned issue after creating it. If approval is interr
 already recorded. A crash before Muxxy records an issue can leave a duplicate. So can a lost response after it posts a
 comment.
 
+**Left-out issues.** When a plan is approved, Muxxy comments once on each issue the plan leaves out
+(`planner/left_out.py`). The comment names the goal and gives the plan's reason. It says what the issue waits on when
+the plan names one. An issue held for a person or a repo stays the goal's and gets no such comment. An approval asked
+again tells no issue twice. A tracker that refuses the comment is logged, and the approval stands.
+
 ### Who an issue is assigned to
 
 Muxxy picks one person for a goal: the one named in the goal's tracker settings, else the goal's owner as that tracker
