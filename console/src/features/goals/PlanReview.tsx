@@ -93,7 +93,7 @@ export function LeftOut({ issues, items }: { issues: PlanIssue[]; items: PlanIte
       <Text size="sm" fw={600}>Left out, and will not run:</Text>
       {out.map((item) => (
         <Text key={item.ref} size="sm">
-          <Code>{refLabel(item.ref)}</Code> {titles.get(item.ref) ?? item.ref}
+          <IssueLink issueRef={item.ref} /> {titles.get(item.ref) ?? item.ref}
           {reasonShown(item) && <Text span c="dimmed"> {"\u2013"} <Said raw={reasonShown(item)} /></Text>}
         </Text>
       ))}
