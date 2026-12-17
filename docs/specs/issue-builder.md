@@ -6,8 +6,8 @@ Muxxy's job is to get issues ready to pick up, so it can write the code. An issu
 not worth writing. Today that is not how the code works:
 
 - A goal takes in an issue a person wrote as it is. The sweep holds one that is too large, or one with gaps when the
-  goal sets `strict_issues`, and a later pass splits it. The issues Muxxy writes are completed, sized and split before
-  they are written, and Muxxy picks up only issues in their pick-up status (`docs/technical-design.md`, "Filing an
+  goal sets `strict_issues`, and a later pass splits it. Muxxy completes, sizes and splits the issues it writes before
+  it writes them, and it picks up only issues in their pick-up status (`docs/technical-design.md`, "Filing an
   issue" and "Picking up").
 
 ## The rules
@@ -74,8 +74,8 @@ replacing the sweep's holds and the automatic split pass. It refactors first, so
 
 No test calls a model or a tracker.
 
-- An issue a person wrote that lacks its checks or paths is filled in and written back before a goal takes it in, at
-  every autonomy level.
+- Muxxy fills in the checks or paths an issue a person wrote lacks, and writes them back, before a goal takes it in,
+  at every autonomy level.
 - An issue a person wrote that is too large is split into parts the builder writes, and the goal takes in the parts.
 - One function says what an issue lacks, for a tracker's issue, a plan's task and a split's part alike.
 
