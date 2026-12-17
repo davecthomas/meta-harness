@@ -638,6 +638,16 @@ def dropped_refs(conn: psycopg.Connection, goal_id: str) -> set[str]:
     return {ref for (ref,) in rows}
 
 
+def gone_refs(conn: psycopg.Connection, goal_id: str) -> set[str]:
+    """The issues that left the goal, which a plan that still waits no longer decides on (plans.left): removed from
+    the goal, or closed in their tracker before any task worked on them."""
+    rows = conn.execute(
+        "SELECT ref FROM planner.issue_link WHERE goal_id = %s AND (dropped OR (state = 'closed' AND task_id IS NULL))",
+        (goal_id,),
+    ).fetchall()
+    return {ref for (ref,) in rows}
+
+
 def save_link(
     conn: psycopg.Connection,
     ref: str,

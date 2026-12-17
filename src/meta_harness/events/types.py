@@ -2105,7 +2105,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "plan_requested": ("plan", "needs"),
     "plan_review_finished": ("plan", "needs"),
     "plan_review_started": ("plan", "needs"),
-    "plan_saved": ("plan", "needs"),
+    "plan_saved": ("plan", "goal", "needs"),
     "plan_step_taken": ("plan",),
     "plan_summarized": (),
     "plan_updated": ("plan", "needs"),

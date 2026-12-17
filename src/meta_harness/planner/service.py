@@ -496,6 +496,19 @@ def create_app(
     async def sweep_one(goal: dict) -> SweepResult:
         async with locks.setdefault(goal["id"], asyncio.Lock()):
             result = await sweep_goal(goal, tracker, tasks, events, host, size)
+            # A waiting plan follows the goal's issues: one that closed in its tracker before any task took it
+            # leaves the plan, and the plan's verdict is worked out again (planning.follow).
+            if plan_pass.planning(goal):
+                try:
+                    await asyncio.to_thread(planning.follow, goal["id"], plan_review.PLANNER, events)
+                except Exception as err:  # noqa: BLE001 - logged; the next sweep looks again
+                    log.error(
+                        "goal %s: its waiting plan could not follow its issues: %s: %s",
+                        goal["id"],
+                        type(err).__name__,
+                        err,
+                        extra={"problem": "defect"},
+                    )
             # A merged pull request's follow-up findings become issues, one for each theme, for a later goal to take
             # in.
             try:
@@ -2835,7 +2848,7 @@ def create_app(
             recorded = progress.pull_request_events(events, task_ids) if task_ids else []
             # The issues whose failed task outgrew one run and that a person may split now.
             outgrown = auto_split.offers_split(links, found, events) if task_ids else set()
-        rows = progress.issues_progress(links, found, recorded, outgrown)
+        rows = progress.issues_progress(links, found, recorded, outgrown, intake.takes_in(goal or {}))
         if goal is None:
             return rows
         try:
@@ -2921,6 +2934,8 @@ def create_app(
         with app.state.pool.connection() as conn:
             store.drop_ref(conn, goal_id, ref)
         events.emit("issue_dropped", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
+        # A plan that waits no longer decides on the issue, nor keeps the tasks that replaced it.
+        planning.follow(goal_id, who, events)
         return {"goal_id": goal_id, "dropped": ref, "task_canceled": ended}
 
     @app.delete("/v1/goals/{goal_id}/issues/{ref:path}")

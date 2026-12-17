@@ -177,11 +177,12 @@ def set_aside_button(row: dict) -> str:
     return run_label(row.get("held_kind"))
 
 
-def held_view(link: dict, outgrown: bool = False) -> dict:
+def held_view(link: dict, outgrown: bool = False, takes_in: bool = False) -> dict:
     """What an issue's card draws for its hold: its kind (failures.HOLDS), what lifts it (LIFTS) with the buttons
     that does (LIFT_BUTTONS), and the hold in one served sentence, the recorded reason whole under `raw`. outgrown:
     its failed task stopped larger than one run and Muxxy no longer splits it (auto_split.offers_split), so with
-    no hold of its own the card offers Split (OUTGROWN_BUTTONS)."""
+    no hold of its own the card offers Split (OUTGROWN_BUTTONS). takes_in: its goal plans new issues by an intake
+    (intake.takes_in), so an issue waiting for a plan is being planned, whether or not a plan was approved before."""
     held = bool(link.get("held_reason"))
     kind = failures.hold_of(link) if held else ""
     lift = lifted_by(link)
@@ -192,7 +193,7 @@ def held_view(link: dict, outgrown: bool = False) -> dict:
         "held_buttons": list(buttons),
         # What its run_anyway button says (RUN_LABELS).
         "run_label": run_label(kind) if held else None,
-        "held_said": plain_words.held_served(link.get("held_reason"), kind) if held else None,
+        "held_said": plain_words.held_served(link.get("held_reason"), kind, watching=takes_in) if held else None,
         # Where a person's step is done, as System health's setup card draws it (health/destination.py).
         "held_fix": destination.button(link.get("held_fix_at")) if kind == person_steps.HOLD else None,
     }
