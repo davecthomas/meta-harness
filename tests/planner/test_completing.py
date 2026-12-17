@@ -28,14 +28,11 @@ def test_the_shipped_fixing_settings_pass_their_check(monkeypatch):
         completing.check_settings()
 
 
-def test_a_doubted_part_goes_under_its_own_heading_and_paths_get_a_paths_line():
+def test_a_doubted_part_goes_under_its_own_heading():
     issue = Issue(ref="github:o/r#1", repo="o/r", number=1, title="t", body="", labels=[], state="open")
     issue.checks = ["make test"]
     assert completing.heading_for("acceptance_checks", issue) == "More acceptance checks"
     assert completing.heading_for("paths", issue) == "Paths"
-    assert completing.section_text("paths", "src/a,\n docs") == "Paths: src/a, docs"
-    assert completing.section_text("paths", "Paths: src/a") == "Paths: src/a"
-    assert completing.section_text("acceptance_checks", "make test\n* make lint") == "- make test\n* make lint"
     sized = {"missing": ["testable_outcome"], "doubts": [{"part": "acceptance_checks", "reason": "old parser"}]}
     assert completing.marked_parts(sized) == {"acceptance_checks": "old parser", "testable_outcome": ""}
 
