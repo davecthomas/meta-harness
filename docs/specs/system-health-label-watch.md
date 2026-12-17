@@ -30,11 +30,12 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
   - the task policy's `system_parallel`, and the scheduler's slots kept for System health's goals;
   - `docs/specs/system-health-spend-limit.md`, which only moves the monthly budget into a spend limit.
 - **Muxxy tests that each fix worked** (`health/verifying.py`), as it does today. Today a problem moves to fixing
-  when its own goal starts, and to fix merged when that goal is met. It moves to fixing when a goal takes in its issue instead, and to fix merged
-  when the task for its issue merges its pull request. From there it goes on as today: verified after the deploy
-  and a quiet day, or regressed, which reopens the issue. A goal that watches a label takes a reopened issue back,
-  as it does any closed issue it holds. Muxxy can test a fix only against a problem it logged, so this covers the
-  issues System health filed, which carry the problem's signature, and no other issue.
+  when its own goal starts, and to fix merged when that goal is met. It moves to fixing when a goal takes in its
+  issue instead, and to fix merged when the task for its issue merges its pull request. From there it goes on as
+  today: verified after the deploy and a quiet day, or regressed, which reopens the issue. A goal that watches a
+  label takes a reopened issue back, as it does any closed issue it holds. Muxxy can test a fix only against a
+  problem it logged, so this covers the issues System health filed, which carry the problem's signature, and no
+  other issue.
 - **The Health page links each problem to its issue's task,** where it now links the problem's goal. Where the
   Health page or Needs you offered to start a goal for a problem, it opens the goal that watches the label, or New
   goal set to watch it when none does.
