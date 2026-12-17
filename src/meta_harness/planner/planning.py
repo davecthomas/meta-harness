@@ -1155,7 +1155,9 @@ def issue_body(draft: dict[str, Any], created: dict[str, str]) -> str:
     return f"{body}\n\nDepends on: {', '.join(names)}\n" if names else f"{body}\n"
 
 
-async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, Any] | None, label: str) -> str:
+async def _epic(
+    goal: dict, plan: dict, writer: Any, events: Events, who: str, spec: dict[str, Any] | None, label: str
+) -> str:
     """The ref of the epic made for the goal, when it asks for one (epics.wanted) and names no parent: one issue
     for the broad work, which the plan's tasks are created under. "" when it does not, and for a tracker that
     keeps no epics. The ref is saved as the goal's epic and its parent as soon as the epic exists, so an
@@ -1191,7 +1193,7 @@ async def _epic(goal: dict, plan: dict, writer: Any, who: str, spec: dict[str, A
         # Searched under each of the goal's repos too: a Jira epic names no repo, and is listed under the first.
         look_in=tuple(goal["repos"]),
     )
-    epic = (await issue_builder.write(draft, writer)).issue
+    epic = (await issue_builder.write(draft, writer, events)).issue
     ref = epic.ref
     await asyncio.to_thread(epics.keep, goal["id"], ref)
     return ref
@@ -1243,7 +1245,7 @@ async def approve(
     parent = str((goal.get("tracker_settings") or {}).get("parent") or "").strip() if tracked else ""
     if tracked and not parent and plan["drafts"]:
         # One epic for the whole, when the goal asks for it, with its tasks created under it.
-        parent = await _epic(goal, plan, writer, who, spec, label)
+        parent = await _epic(goal, plan, writer, events, who, spec, label)
     created: dict[str, str] = dict(plan["created"])
     # Each new task that takes the place of an issue the plan split, and that issue: its body says where it came from.
     origin = {
@@ -1316,8 +1318,13 @@ async def approve(
                 task=plan.get("task_id") or "",
                 by=who,
                 goal=goal,
+                # Sized when its planning run ended: filed with that size, not sized again.
+                sized=draft_sizes.known(goal["id"], draft),
             )
             await issue_builder.write(issue, writer, events, noted(draft))
+    except issue_builder.Incomplete as err:
+        made = f" It created {len(created)} of {len(plan['drafts'])} issues first." if created else ""
+        raise TrackerRefused(f"{err.what}{made} {err.do or f'Approve again {err.later} to carry on.'}") from err
     except TrackerError as err:
         made = f" after creating {len(created)} of {len(plan['drafts'])} issues" if created else ""
         raise TrackerRefused(f"{REFUSED}{made}: {err}. Approve again to carry on") from err

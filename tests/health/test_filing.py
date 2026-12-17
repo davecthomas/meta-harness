@@ -15,7 +15,7 @@ import pytest
 from meta_harness import outbound, problems
 from meta_harness.health import assess, filing, rules, store
 from meta_harness.health.settings import LABEL, OLD_LABEL, Settings
-from meta_harness.planner import issue_builder, label_watch
+from meta_harness.planner import completing, issue_builder, label_watch
 from meta_harness.outbound import credentials
 from meta_harness.run_service import writing
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, MOVED, UNSET, Issue, Ready, TrackerError
@@ -290,9 +290,12 @@ def test_a_suggested_defect_its_check_calls_a_bug_is_filed_from_the_check_with_r
     assert tracker.created[0][2] == [LABEL] and row["row"]["issue_labeled"] is True
     # Its card says what the line reports from now on, in place of a summary.
     assert row["summary"] == REPORTS and row["row"]["summary_told"] == REPORTS
-    [(checked, kept), (kind, payload)] = events.emitted
-    assert checked == assess.CHECKED and kept["verdict"] == rules.BUG
-    assert kind == "health_issue_filed" and payload["by"] == "root@example.com"
+    # Its tests were prose, so the issue builder drafted its acceptance checks before it filed it.
+    [(checked, kept), (fixed, drafted), (kind, payload)] = events.emitted
+    assert (checked, fixed, kind) == (assess.CHECKED, "issue_fix_drafted", "health_issue_filed")
+    assert "## Acceptance checks\n\n- `make test`" in body
+    assert kept["verdict"] == rules.BUG and drafted["parts"] == ["acceptance_checks"]
+    assert payload["by"] == "root@example.com"
     assert (payload["model"], payload["usd_cost"]) == ("claude:claude-opus-5-5", "0.0040")
     # A filed problem is not filed again.
     with pytest.raises(store.Refused, match="only a suggested one is filed"):
@@ -587,6 +590,21 @@ def test_a_refused_issue_keeps_its_check_and_the_retry_pays_for_no_other(conn) -
     assert len(model.asked) == 1, "the kept check was used"
     assert filed["usd_cost"] == "0.0040" and _row(conn)["filing_error"] is None
     assert [kind for kind, _ in events.emitted] == ["health_issue_filed"], "a kept check records nothing again"
+
+
+def test_an_issue_whose_checks_cannot_be_drafted_is_not_filed_and_says_when_to_press_again(conn, monkeypatch) -> None:
+    _seed(conn)
+
+    async def unfinished(*args: Any, **kw: Any) -> Any:
+        raise completing.FixError("The model did not finish (length).")
+
+    monkeypatch.setattr(completing, "draft_fix", unfinished)
+    tracker = Tracker()
+    with pytest.raises(filing.FilingError) as raised:
+        _file(tracker, Emitted(), Model())
+    said = str(raised.value)
+    assert "could not write what the issue lacks: acceptance checks." in said and tracker.created == []
+    assert "Press File issue again in 10 minutes." in said and "check cost $0.0040 and is kept" in said
 
 
 def test_a_failed_check_is_not_tried_again_that_day_and_failures_are_capped_for_all(conn) -> None:

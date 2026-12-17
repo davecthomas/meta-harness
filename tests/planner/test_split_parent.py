@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from meta_harness import db, migrations
-from meta_harness.planner import closing, issue_builder, split_issue, splits, sweep
+from meta_harness.planner import closing, split_issue, splits, sweep
 from meta_harness.trackers.base import DONE, TrackerError
 from meta_harness.trackers.router import WithOwn
 from meta_harness.trackers import GitHubTracker, OwnTracker
@@ -61,13 +61,11 @@ class Recording:
 
 
 @pytest.fixture
-def split(monkeypatch):
+def split(monkeypatch, filed_without_a_database):
     """split_issue with the split's claim and record kept in memory."""
     recorded: list[list[str]] = []
     # Only split_issue's own connections: the own tracker keeps its issues in Postgres.
     monkeypatch.setattr(split_issue, "db", SimpleNamespace(session=lambda *_, **kw: contextlib.nullcontext(None)))
-    # No database here: each filing is made at once (test_filings.py covers filing once).
-    monkeypatch.setattr(issue_builder.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
     monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
 

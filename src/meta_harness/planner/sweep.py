@@ -114,6 +114,7 @@ from meta_harness.planner import (
     cost_facts,
     covered,
     epics,
+    filings,
     goal_moves,
     intake,
     issue_repo,
@@ -998,8 +999,9 @@ async def _retake(
 async def _size(
     goal: dict, issue: Issue, existing: dict | None, sizer: sizing.Sizer | None, events: Events
 ) -> tuple[str | None, dict | None] | None:
-    """The issue's size and its sizing record: the one its link holds, or a new one from the sizer for an issue
-    not sized yet, or held and edited since it was sized. None when another goal, or an operator's removal, took
+    """The issue's size and its sizing record: the one its link holds, the one the issue builder kept as it filed an
+    issue the link has none for while the issue says what it wrote, or a new one from the sizer for an issue not
+    sized yet, or held and edited since it was sized. None when another goal, or an operator's removal, took
     the link while the sizer ran; the sizing is recorded as `issue_sized` all the same, since it was paid for. A
     sizer that fails leaves the issue with the size it had, or none: its goal's approved plan already judged
     what one task can do."""
@@ -1013,6 +1015,10 @@ async def _size(
     )
     if sizer is None or (size and not edited):
         return size, recorded
+    if not size and (filed := await asyncio.to_thread(filings.sizing_of, issue.ref, issue.title, issue.body)):
+        # The issue builder sized it as it filed it, and recorded that as issue_sized: it is not paid for again.
+        record = await sizing.saved(goal["id"], issue.ref, issue.repo, issue, filed)
+        return None if record is None else (record["size"], record)
     try:
         sized = await sizer(issue)
     except Exception as err:  # noqa: BLE001 - one issue the sizer fails on waits; the sweep goes on to the next

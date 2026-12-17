@@ -1,9 +1,7 @@
-import os
-
 import pytest
 
 from meta_harness import kept
-from meta_harness.planner import sizing, talk_lines
+from meta_harness.planner import talk_lines
 
 # What keeps a line of what Muxxy understood, kept for real_talk_lines to put back.
 _WRITE = talk_lines._write
@@ -26,19 +24,12 @@ def real_talk_lines(monkeypatch) -> None:
 
 @pytest.fixture(autouse=True)
 def no_gateway(monkeypatch):
-    """No planner test reaches a real HTTP Gateway. A service built without a sizer sizes no issue: with no
-    gateway set, its sizer answers as sizing turned off does, and the issue runs unsized. (A sizing call that
-    fails would leave the issue waiting for the next sweep.) A test that wants the gateway sets it to a mock."""
+    """No planner test reaches a real HTTP Gateway. A service built without a sizer sizes no issue: its sizer
+    answers as sizing turned off does (no_model_for_issues, tests/conftest.py), and the issue runs unsized. (A
+    sizing call that fails would leave the issue waiting for the next sweep.) A test that wants the gateway sets it
+    to a mock."""
     monkeypatch.delenv("GATEWAY_URL", raising=False)
     monkeypatch.delenv("GATEWAY_API_KEY", raising=False)
-    real = sizing.size_issue
-
-    async def size_issue(issue, transport=None, **how):
-        if transport is None and not os.environ.get("GATEWAY_URL"):
-            return None
-        return await real(issue, transport, **how)
-
-    monkeypatch.setattr(sizing, "size_issue", size_issue)
 
 
 @pytest.fixture(autouse=True)
@@ -57,3 +48,20 @@ def nothing_kept():
     kept.reset()
     yield
     kept.reset()
+
+
+@pytest.fixture
+def filed_without_a_database(monkeypatch) -> dict[str, dict]:
+    """filings with no database: each filing is made at once (test_filings.py covers filing once), and what the
+    issue builder keeps on a filing is kept in memory. Returns what is kept, by the filing's key."""
+    from meta_harness.planner import filings
+
+    kept: dict[str, dict] = {}
+
+    def kept_of(key: str) -> dict:
+        return {"drafted": {}, "sizing": None, "not_completed": None, **kept.get(key, {})}
+
+    monkeypatch.setattr(filings, "once", lambda key, writer, repo, create, *a, **k: create())
+    monkeypatch.setattr(filings, "kept", kept_of)
+    monkeypatch.setattr(filings, "keep", lambda key, **values: kept.setdefault(key, {}).update(values))
+    return kept

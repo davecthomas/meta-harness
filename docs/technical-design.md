@@ -1384,7 +1384,11 @@ Fix with AI leaves it (`IssueInRun`). A ticket the tracker refuses is logged and
 **Fix with AI drafts from the repo.** `fix_issue.fix_draft` first offers what the goal's latest plan added to the ticket
 (`plan_view.added`) and the ticket lacks, with no model call. The model drafts only the marked parts that leaves.
 The drafting is its own module, `planner/completing.py`, apart from the routes: the model call (`draft_fix`), its
-prompt and `issue_fixing` settings, the sections' text, and the repo's tree.
+prompt and `issue_fixing` settings, the sections' text, and the repo's tree. `completing.complete` is the one drafting
+step, which Fix with AI and the issue builder both call: it reads the paths the goal's other issues name, the repo's
+default checks and, for paths, the repo's tree, then records `issue_fix_drafted` with the cost. A `FixError` says why
+apart from what to do (`what`, `do`), so each caller says its own next step: Fix with AI says to try again or write
+the parts in the tracker.
 For a `Paths` part, the draft's input holds the repo's files read with `code_hosts.of(work).tree(repo)`, cut to the
 ones whose names share words with the ticket and to `issue_fixing.body_chars`. They travel in the `repo` value of
 `fix-issue-input` as `files_in_repo`, so the prompt keeps its values. A drafted path that is not in the tree is dropped
@@ -1700,21 +1704,51 @@ parent, who and what it names in its provenance, who wrote the body, and the goa
 assign. `write` does the same steps for each, in order:
 
 1. Signs it: the provenance line names the goal, the task, who filed it, the model and the filing key's mark.
-2. Prepares the title and body for the tracker (`outbound.prepare`). A model's words get the writing pass there; a
-   creator that composes a body from a model's words and its own runs the pass on the model's words first
-   (`issue_builder.checked`), which records `writing_checked` under the goal.
-3. Files it once for its key (`filings.once`). It records the key before it asks the tracker. A try cut between
+2. Files it once for its key (`filings.once`). It records the key before it asks the tracker. A try cut between
    the tracker's answer and the record looks for the mark among the repo's open issues, with the issue's label or
    none, and files only when none has it. It files again an issue recorded but closed or deleted since. System
-   health's key is `system-health:` and the problem's signature.
-4. Lets the creator record the issue (`filed`) before the move, since a goal that watches the label may take it in
+   health's key is `system-health:` and the problem's signature. Only when there is no issue does it make the issue
+   ready and create it, so a retry pays for nothing:
+   1. Completes it. What the draft lacks of its acceptance checks and its `Paths:` line (`issue_text.lacking`) is
+      drafted with the step Fix with AI drafts with (`completing.complete`), recorded as `issue_fix_drafted` with
+      its cost, and added as the sections the planner reads. A draft that lacks nothing makes no call.
+   2. Sizes it (`sizing.size_issue`), recorded as `issue_sized`. A plan's task keeps the size `draft_sizes` gave it
+      when the planning run ended, while the planner remembers it. When the sizing says the issue lacks a testable
+      outcome, one is drafted and added the same way, and the issue is not sized again.
+   3. Prepares the title and body for the tracker (`outbound.prepare`). A model's words get the writing pass there; a
+      creator that composes a body from a model's words and its own runs the pass on the model's words first
+      (`issue_builder.checked`), which records `writing_checked` under the goal. A drafted part of a body that is not
+      a model's words gets that pass as it is drafted.
+3. Lets the creator record the issue (`filed`) before the move, since a goal that watches the label may take it in
    once it is in its pick-up status.
-5. Moves it to its project's pick-up status (`filings.settle`), then assigns it: to the person of the goal that
+4. Moves it to its project's pick-up status (`filings.settle`), then assigns it: to the person of the goal that
    holds it (`assignees.assign_new`), else to the person the creator names (System health's assignee). It logs a
    refused move, and a project with no pick-up status, here for every creator.
 
-The builder files an epic the same way, and neither moves nor assigns it. `write` raises only when the tracker made
-no issue. Once the tracker has made it, nothing after raises but what the creator's `filed` raises: the builder logs
+The model reads a draft by the ref `draft:` and its filing key, as `draft_sizes` names a plan's task, so the two
+events name a ref before the issue exists, and the goal, or none. Their costs are recorded when the call is made,
+whether or not the tracker then creates the issue. The model reads the draft with its credentials taken out wherever
+`outbound.prepare` takes them out of the tracker's text: always for System health's issues.
+
+A draft the model cannot complete is not filed: `write` raises `Incomplete`, a `TrackerError`, saying what the issue
+lacks and why, and each creator goes on past it as it goes on past a tracker that refused the issue. The filing keeps
+when the next paid try is due: 10 minutes after the first failure, doubled for each failure in a row, up to a day.
+Until then a try raises without a call, and only a paid try logs a warning. A draft whose text changed does not wait.
+A creator a person waits on says when to try again: Approve again, File issue again, or Split it again. A sizing
+that fails is logged, and the issue is filed unsized. An issue the sizing calls too large is filed with its size. The
+sweep and `auto_split` deal with both as with any issue a goal takes in.
+
+The filing keeps what the builder paid for (`filings.keep`): the parts it drafted, the sizing with the words it
+sized and wrote, and the last try that failed (planner migration 0115). A retry uses the parts while the draft still
+lacks them, and the sizing while the words are the same. The words are compared as `copies.words_hash` reads them:
+the title's and body's words in order, without the provenance line or a `Repo:` line. Jira converts a description to
+its markup and back, which changes marks and escapes but no word, and adds a `Repo:` line for a goal with several
+repos. The sweep sizes an issue a goal takes in only when its link has no size: it first takes the sizing the builder
+kept, while the issue still says what was written (`filings.sizing_of`), and saves it on the link with no second
+`issue_sized` (`sizing.saved`). It reads the filing as the deployment, since the filing may name no goal or another.
+
+The builder files an epic the same way, and neither completes, sizes, moves nor assigns it. `write` raises only when
+the tracker made no issue. Once the tracker has made it, nothing after raises but what the creator's `filed` raises: the builder logs
 and records a refused move or assignee. No other code asks a tracker to create an issue
 (`tests/test_issue_writers.py`). An issue the tracker filed without the parent its draft named is recorded as
 `issue_parent_refused` by `issue_builder.parent_refused`, with what to do in the creator's words.
@@ -1797,8 +1831,11 @@ raw text included, then pick it by ref or press Run as written.
 ### Sizing and splitting issues
 
 A large issue can spend a task's whole limit without finishing. So one model call sizes each issue and lists its gaps
-(`planner/sizing.py`). The sweep and Fix with AI keep a sizing the same way (`sizing.save`): on the goal's link, then
-recorded as `issue_sized`, even when the link is no longer the goal's, since the call was paid for. The planner or an
+(`planner/sizing.py`). The issue builder sizes every issue Muxxy files before it files it, and keeps the sizing on
+the filing ([Filing an issue](#filing-an-issue)): the sweep saves that one on the goal's link, while the issue says
+what was written, and pays for no other. The sweep and Fix with AI keep a sizing they pay for the same way
+(`sizing.save`): on the goal's link, then recorded as `issue_sized`, even when the link is no longer the goal's,
+since the call was paid for. The planner or an
 operator can split a large issue into parts that replace it. Once any part is
 recorded, the issue can't be split again, even if the tracker refused the others (`planner/split_issue.py`).
 
@@ -4830,7 +4867,7 @@ name used more than once in the code has its module beside it.
 | `Cache` | none | Briefly keeps the last successful reading of goal costs. |
 | `Check` (`planner/check_limits.py`) | none (dataclass) | Names a check whose time limit is too low, with its limit and its usual time. |
 | `Draft` | none (dataclass) | Suggests a goal from issues that share a label. |
-| `Draft` (`planner/issue_builder.py`) | none (dataclass) | One issue to file: its key, text, labels and parent, what its provenance names, and the goal that holds it or the person to assign. |
+| `Draft` (`planner/issue_builder.py`) | none (dataclass) | One issue to file: its key, text, labels and parent, what its provenance names, the goal that holds it or the person to assign, and a plan task's size. |
 | `GoalsClient` | none | Calls the planner's goal endpoints. |
 | `Known` | none (dataclass) | Gives the enrichment model what is known about a goal. |
 | `Narratives` | none | Serves stored narratives, rewriting in the background when facts change. |

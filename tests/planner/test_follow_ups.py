@@ -234,7 +234,7 @@ class Events:
 
 
 @pytest.fixture
-def world(monkeypatch):
+def world(monkeypatch, filed_without_a_database):
     remembered: list = []
     link = {"ref": "github:o/r#1", "repo": "o/r", "task_id": "t-1", "title": "Fix the bug"}
     monkeypatch.setattr(follow_ups, "_unfiled", lambda goal_id: [link])
@@ -262,7 +262,6 @@ def world(monkeypatch):
     async def hold(keys, repo, ref):
         held.update(dict.fromkeys(keys, ref))
 
-    monkeypatch.setattr(filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
     monkeypatch.setattr(follow_ups.filings, "holding", holding)
     monkeypatch.setattr(follow_ups.filings, "hold", hold)
     return remembered
@@ -483,6 +482,18 @@ def test_a_finding_with_no_file_takes_the_theme_of_most_of_the_pull_requests_fil
     assert labels == ["muxxy-runs"]
 
 
+def test_a_follow_up_whose_findings_name_no_file_gets_a_paths_line_before_it_is_filed(world):
+    """A goal holds an issue with no Paths: line as incomplete: the issue builder drafts one, as Fix with AI does."""
+    tracker, events = Tracker(), Events(_events([3]))
+
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, events, []))
+
+    ((_, _, body, _),) = tracker.created
+    assert issue_text.issue_paths(body) == ["src"] and "## Paths" in body
+    [drafted] = [payload for kind, payload in events.emitted if kind == "issue_fix_drafted"]
+    assert drafted["parts"] == ["paths"] and drafted["goal_id"] == "g-1"
+
+
 def test_a_finding_open_in_another_follow_up_is_added_to_it_once_and_not_filed_again(world, monkeypatch):
     other = {"ref": "github:o/r#2", "repo": "o/r", "task_id": "t-1", "title": "Another fix"}
     tracker = Tracker()
@@ -556,7 +567,7 @@ def _filed_once(monkeypatch) -> dict[str, Issue]:
     """filings.once in memory: the issue each key filed, which a later try gets back while it is open."""
     filed: dict[str, Issue] = {}
 
-    async def once(key, writer, repo, text, create, *args, **kwargs):
+    async def once(key, writer, repo, create, *args, **kwargs):
         made = filed.get(key)
         if made is not None and writer.issues[made.ref].state == "open":
             return made

@@ -8,6 +8,9 @@ is, and one whose hash another issue of the goal already has is held as a copy, 
 Two issues are the same work when their titles match and either they were made from the same plan (their
 provenance lines name the same goal and planning task) or their bodies match. The line saying what an issue
 waits on and its provenance line are left out of the body: copies made one after another differ in both.
+
+`words_hash` tells whether an issue a tracker gives back says what Muxxy wrote, so a sizing kept when it was
+filed stands (planner/issue_builder.py).
 """
 
 import hashlib
@@ -45,3 +48,19 @@ def text_hash(title: str, body: str) -> str:
     """A hash of everything an issue says, its hidden text included: what an operator read when they let an
     outsider's issue run. A change of any character changes it."""
     return hashlib.sha256(f"{title or ''}\n{body or ''}".encode()).hexdigest()
+
+
+_WORD = re.compile(r"[^\W_]+")
+# A line naming the issue's repo: Jira adds one to an issue it files for a goal with several repos.
+_REPO_LINE = re.compile(r"^\s*repo:", re.IGNORECASE)
+
+
+def words_hash(title: str, body: str) -> str:
+    """A hash of an issue's words, in order, with its provenance and repo lines left out: the same for the text
+    Muxxy wrote and for that text as a tracker gives it back. Jira converts a description to its markup and back,
+    which changes list marks, code marks and escapes but no word, and adds a repo line for a goal with several
+    repos."""
+    lines = (body or "").splitlines()
+    kept = [line for line in lines if not provenance.LINE.fullmatch(line.strip()) and not _REPO_LINE.match(line)]
+    words = _WORD.findall("\n".join([title or "", *kept]).lower())
+    return hashlib.sha256(" ".join(words).encode()).hexdigest()

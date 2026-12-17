@@ -6,7 +6,7 @@ import uuid
 import pytest
 
 from meta_harness.planner import repos, security_alerts, themes
-from meta_harness import code_hosts, db, fallback, problems
+from meta_harness import code_hosts, db, fallback, issue_text, problems
 from meta_harness.trackers.base import MOVED, UNSET, Ready
 from meta_harness.code_hosts import github as github_adapter
 from meta_harness.github_app import GitHubAppError
@@ -42,6 +42,20 @@ def _serve(monkeypatch, alerts: list[dict] | Exception) -> None:
         return alerts
 
     monkeypatch.setattr(code_hosts.GitHub, "security_alerts", staticmethod(security_alerts_of))
+
+
+def test_an_alerts_issue_is_completed_before_it_is_filed_under_no_goal(repo, monkeypatch):
+    """An alert's issue says where the alert is and how to fix it, with no acceptance checks or Paths: line: the
+    issue builder drafts both, so a goal that watches the label takes it in complete."""
+    tracker, events = WritingTracker(), Events()
+    _serve(monkeypatch, [_alert("code_scanning", 3, "high")])
+
+    asyncio.run(security_alerts.file_all(tracker, events))
+
+    [issue] = tracker.created
+    assert issue_text.acceptance_checks(issue.body) == ["make test"] and issue_text.issue_paths(issue.body) == ["src"]
+    [drafted] = [p for kind, p in events.events if kind == "issue_fix_drafted"]
+    assert drafted["goal_id"] == "" and drafted["ref"].startswith("draft:")
 
 
 def test_each_new_high_or_critical_alert_is_filed_once_and_a_lower_one_is_left(repo, monkeypatch):

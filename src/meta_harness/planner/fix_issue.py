@@ -10,9 +10,9 @@ A goal's board marks an issue with what its sizing found missing or doubted (siz
 
 The draft reads the issue's text, its sizing, the paths the goal's other issues in the same repo name and the
 repo registry's default checks, and the repo's files nearest the issue's words, and answers each part as the text of
-a section (completing.py, which holds the drafting). Its model and limits are config/planner.json's
-`issue_fixing`; the call is recorded as `issue_fix_drafted` with its cost, a planning cost of the goal
-(costs/model_source.py).
+a section (completing.complete, which the issue builder drafts with too). Its model and limits are
+config/planner.json's `issue_fixing`; the call is recorded as `issue_fix_drafted` with its cost, a planning cost of
+the goal (costs/model_source.py).
 
 When the goal's plan added checks or paths to the issue that it does not hold yet (`plan_view.added`), fix-draft
 offers those first with no model call, and asks the model only for the parts they leave. A path the model drafts that
@@ -36,6 +36,7 @@ from meta_harness import spend
 from meta_harness import shown
 from meta_harness import inbound
 import asyncio
+import dataclasses
 import logging
 from typing import Any, Callable
 
@@ -44,7 +45,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import passes
 from meta_harness import db, outbound
-from meta_harness.planner import completing, issue_fix, plan_view, plans, repos, sizing, store
+from meta_harness.planner import completing, issue_fix, plan_view, plans, sizing, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.provenance import ISSUE, Provenance
@@ -53,6 +54,8 @@ from meta_harness.trackers.base import TrackerError, check_section
 from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
+# What to do when the model could not draft the parts.
+AGAIN = "Try Fix with AI again, or write the parts in the tracker."
 
 
 class IssueInRun(errors.NotNow):
@@ -271,19 +274,13 @@ def register(
         offered = await asyncio.to_thread(planned_parts, goal_id, issue, parts)
         drafts = dict(offered)
         if asked := {part: reason for part, reason in parts.items() if part not in offered}:
-            repo = issue.repo or link["repo"]
-            paths = await asyncio.to_thread(completing.known_paths, goal_id, repo, body.ref)
-            checks = repos.settings(repo).default_checks
-            tree = await completing.repo_tree(repo) if "paths" in asked else None
-            more, model, cost = await completing.draft_fix(issue, asked, paths, checks, tree=tree)
+            asking = dataclasses.replace(issue, ref=body.ref, repo=issue.repo or link["repo"])
+            try:
+                more = await completing.complete(asking, asked, goal_id, events, who)
+            except completing.FixError as err:
+                raise completing.FixError(err.what, err.do or AGAIN) from err
             drafts.update(more)
             drafts = {part: drafts[part] for part in parts if part in drafts}
-            events.emit(
-                "issue_fix_drafted",
-                {"goal_id": goal_id, "ref": body.ref, "parts": list(more), "model": model, "usd_cost": cost},
-                actor=who,
-                tags={"goal_id": goal_id},
-            )
         return {
             "ref": body.ref,
             "kept": False,

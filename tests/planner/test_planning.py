@@ -600,8 +600,8 @@ def test_an_approved_drafts_body_goes_through_the_writing_pass_before_it_becomes
 
     client, events, tracker, tasks = world
     goal = _feature(client)
-    sloppy = "This robust export weaves a rich tapestry.\n\n## Acceptance checks\n\n- make test"
-    plain = "The export writes one file per day.\n\n## Acceptance checks\n\n- make test"
+    sloppy = "This robust export weaves a rich tapestry.\n\nPaths: src\n\n## Acceptance checks\n\n- make test"
+    plain = "The export writes one file per day.\n\nPaths: src\n\n## Acceptance checks\n\n- make test"
     _planned(client, events, tasks, goal, [draft("store", body=sloppy), draft("api", ("store",))])
 
     async def check_all(texts, transport=None, **how):
@@ -1666,13 +1666,12 @@ class MockJira:
 
 
 @pytest.fixture
-def jira_split(monkeypatch):
+def jira_split(monkeypatch, filed_without_a_database):
     """split_issue against the mock Jira, with the split's claim and record kept in memory."""
     recorded: list[list[str]] = []
     monkeypatch.setattr(split_issue.db, "session", lambda *_, **kw: contextlib.nullcontext(None))
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
     monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
-    monkeypatch.setattr(issue_builder.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
     # The mock site names no pick-up status, which the move lists in what needs the operator: kept to this test.
     monkeypatch.setattr(issue_builder.filings.fallback, "DEFAULTED", {})
 

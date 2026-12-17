@@ -26,6 +26,10 @@ A key can also name a part of what an issue holds, such as one finding of a revi
 the keys against the issue, and `holding` finds the open issue that holds each one, so the same thing raised again
 goes on that issue and is not filed twice. These records name no goal: a finding is the repo's, whichever goal's
 pull request raised it, so every goal's sweep reads them.
+
+A filing also keeps what the issue builder paid for to make its issue ready (`kept`, `keep`): the parts it drafted,
+the sizing and a try to draft that failed, so a retry pays for nothing twice. The sweep takes the sizing from it for
+an issue the builder filed (`sizing_of`) while the issue says what the builder wrote.
 """
 
 from __future__ import annotations
@@ -37,15 +41,15 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from meta_harness import db, errors, fallback, work
+from psycopg import sql
+from psycopg.types.json import Jsonb
+
+from meta_harness import db, fallback, work
+from meta_harness.planner import copies
 from meta_harness.run_service import provenance
 from meta_harness.trackers.base import MOVED, THERE, UNSET, Issue, Ready, TrackerError
 
 log = logging.getLogger("meta_harness.planner")
-
-
-class Unmarked(errors.Fault):
-    """An issue was to be filed without its filing's mark: a second try could not find it."""
 
 
 def mark(key: str) -> str:
@@ -57,43 +61,31 @@ def _marked(text: Any, key: str) -> bool:
     return any(line.get("filing") == mark(key) for line in provenance.parse(str(text)))
 
 
-def _signed(text: Any, key: str) -> bool:
-    """Whether the text was prepared to carry the key's mark. A text prepared with no context (outbound.trusted)
-    says nothing either way."""
-    context = getattr(text, "context", None)
-    if context is None:
-        return True
-    return getattr(context.provenance, "filing", "") == mark(key)
-
-
 async def once(
     key: str,
     writer: Any,
     repo: str,
-    text: Any,
     create: Callable[[], Awaitable[Any]],
     goal_id: str = "",
     label: str | None = None,
     parent: str = "",
     look_in: Sequence[str] = (),
 ) -> Any:
-    """Files the issue KEY names, once: CREATE asks the tracker for it, with TEXT as its body. Returns the issue,
-    or the open one an earlier try filed. One an earlier try filed that is closed or gone now (a split undone, say)
-    is filed again. LABEL narrows the search of the open issues to the label the issue carries; the search is of
-    REPO's and of each in LOOK_IN (a tracker that files an epic under no repo of its own lists it under another).
+    """Files the issue KEY names, once: CREATE makes it ready and asks the tracker for it, with a body whose
+    provenance line carries the key's mark (`mark`). Returns the issue, or the open one an earlier try filed, and
+    calls CREATE only when there is none: what it pays for is paid only for an issue about to be made. One an
+    earlier try filed that is closed or gone now (a split undone, say) is filed again. LABEL narrows the search of
+    the open issues to the label the issue carries; the search is of REPO's and of each in LOOK_IN (a tracker that
+    files an epic under no repo of its own lists it under another).
 
     PARENT: the issue CREATE files it under. One an earlier try filed is returned as under it: a tracker reads
     no parent back on every issue (GitHub), and the caller would report a parent refused that was not.
 
     Raises:
-        Unmarked: TEXT was prepared with a provenance that lacks the key's mark.
         TrackerError: The tracker refused, or its open issues could not be read after a try that may have filed
             the issue. The key stays recorded, so the next try looks again.
+        Exception: Whatever CREATE raises.
     """
-    if not _signed(text, key):
-        raise Unmarked(
-            f"the issue for {key} has no filing mark in its provenance line, so a second try could not find it"
-        )
     row = await asyncio.to_thread(_row, key)
     found = None
     if row is None:
@@ -405,6 +397,52 @@ def _begun(refs: list[str]) -> set[str]:
             "SELECT DISTINCT ref FROM planner.issue_link WHERE ref = ANY(%s) AND task_id IS NOT NULL", (refs,)
         ).fetchall()
     return {row[0] for row in rows}
+
+
+def kept(key: str) -> dict[str, Any]:
+    """What the issue builder kept on the filing KEY names: the parts it drafted (`drafted`), the sizing (`sizing`)
+    and the last try to draft that failed (`not_completed`), each {} or None when there is none."""
+    with db.session(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT drafted, sizing, not_completed FROM planner.filing WHERE key = %s", (key,)
+        ).fetchone()
+    drafted, sized, failed = row if row else (None, None, None)
+    return {"drafted": drafted or {}, "sizing": sized, "not_completed": failed}
+
+
+def keep(key: str, **values: Any) -> None:
+    """Keeps what the issue builder paid for on the filing KEY names: any of drafted, sizing and not_completed."""
+    columns = sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(name)) for name in values)
+    with db.session(autocommit=True) as conn:
+        conn.execute(
+            sql.SQL("UPDATE planner.filing SET {} WHERE key = %s").format(columns),
+            (*[None if value is None else Jsonb(value) for value in values.values()], key),
+        )
+
+
+# The sizing kept on a filing names no goal, or another goal than the one that takes the issue in: read as the
+# deployment, as the retry list is.
+SIZING_READER = work.Work.for_deployment("the sizing of an issue Muxxy filed")
+# What a kept sizing holds for the builder alone: the words it sized and wrote, and the parts added after it.
+SIZED_WORDS, WRITTEN_WORDS, ADDED = "sized_words", "written_words", "added"
+
+
+def sizing_of(ref: str, title: str, body: str) -> dict[str, Any] | None:
+    """The sizing the issue builder kept as it filed the issue at REF, as a goal's link keeps one (sizing.Sized's
+    record): what it lacks less what the builder added after sizing it. None when it kept none, or the issue's
+    TITLE and BODY no longer say what it wrote (copies.words_hash): it was edited since."""
+    with db.session(SIZING_READER, autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT sizing FROM planner.filing WHERE ref = %s AND sizing IS NOT NULL ORDER BY filed_at DESC NULLS LAST "
+            "LIMIT 1",
+            (ref,),
+        ).fetchone()
+    found = dict(row[0]) if row and row[0] else None
+    if found is None or found.get(WRITTEN_WORDS) != copies.words_hash(title, body):
+        return None
+    added = set(found.get(ADDED) or [])
+    record = {k: v for k, v in found.items() if k not in (SIZED_WORDS, WRITTEN_WORDS, ADDED)}
+    return {**record, "missing": [m for m in record.get("missing") or [] if m not in added]}
 
 
 def _row(key: str) -> dict[str, Any] | None:
