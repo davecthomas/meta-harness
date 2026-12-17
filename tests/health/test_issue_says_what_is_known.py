@@ -1,8 +1,7 @@
 # ruff: noqa: F811 - the conn fixture is imported from test_store
-"""A filed issue says only what is known (health/filing.py): the draft names a cause only from where the exception
-was raised, code writes the Fix section of a record that carried none, File issue and Send to the self-healing
-goal are a defect's alone,
-and an issue is told once when the sweep gives its problem another kind."""
+"""A filed issue says only what is known (health/filing.py, health/assess.py): the check names a cause only from the
+code it reads, an issue says where an exception was raised when the record carried one, File issue and Send to the
+self-healing goal are a defect's alone, and an issue is told once when the sweep gives its problem another kind."""
 
 import asyncio
 from datetime import timedelta
@@ -10,7 +9,7 @@ from datetime import timedelta
 import pytest
 
 from meta_harness import prompts
-from meta_harness.health import filing, rules, store
+from meta_harness.health import assess, filing, rules, store
 
 from .test_filing import HEALTH, Emitted, Model, Tracker, _file, _seed, named_work, offline  # noqa: F401
 from .test_store import NOW, Events, conn, migrated, problem  # noqa: F401
@@ -30,26 +29,26 @@ def _seen_again(conn, hours_ago: float = 0.5, **payload) -> None:
     store.ingest(conn, Events([problem(9, hours_ago, "sig-loud", **{**seeded, "line": 42, **payload})]), now=NOW)
 
 
-def test_a_record_with_no_exception_gets_the_fix_section_code_wrote_and_the_model_names_no_cause(conn):
+def test_the_check_reads_the_line_as_a_witness_and_names_a_cause_only_from_the_code(conn):
     _seed(conn)
     tracker, model = Tracker(), Model()
 
     _file(tracker, Emitted(), model)
 
     [asked] = model.asked
-    # The model is shown nothing that says why, so it is asked for no fix and told to name no cause.
-    assert asked["system_prompt"].startswith(prompts.render(filing.NO_EXCEPTION_SYSTEM).text)
-    assert "name no cause and propose no fix" in asked["system_prompt"]
-    assert sorted(asked["response_schema"]["properties"]) == ["problem", "tests", "title"]
+    assert asked["system_prompt"].startswith(prompts.render(assess.SYSTEM).text)
+    assert "is a witness: what it reports is the problem" in asked["system_prompt"]
+    assert "name a cause only when the code shows it" in asked["system_prompt"]
+    assert asked["response_schema"]["properties"]["verdict"]["enum"] == ["bug", "not_a_bug", "unsure"]
+    # A record with no exception says so, rather than leaving the model to guess where it was raised.
+    raised = asked["prompt"].split("Where the code raised the exception")[1].split("Code that calls")[0]
+    assert "(nothing here)" in raised
     [(_, body, _)] = tracker.created
-    fix = body.split("## Fix")[1].split("## Tests")[0]
-    assert "only reports the failure, and its record carried no exception" in fix
-    assert "starting from the code that calls `src/meta_harness/planner/updates.py:42`" in fix
-    # What the fake model wrote as a fix is nowhere in the issue.
-    assert "Stop writing updates" not in body and filing.RAISED_AT not in body
+    assert "Stop writing updates once the cap is reached" in body.split("## Fix")[1].split("## Tests")[0]
+    assert filing.RAISED_AT not in body
 
 
-def test_a_record_with_an_exception_gives_the_model_its_frames_and_the_issue_says_where_it_was_raised(conn):
+def test_a_record_with_an_exception_gives_the_check_its_frames_and_the_issue_says_where_it_was_raised(conn):
     _seed(conn)
     _seen_again(conn, mark="defect", named=["g-073fb2a27c1c"], frames=FRAMES)
     assert store.one(conn, "sig-loud", NOW)["row"]["frames"] == FRAMES
@@ -58,15 +57,12 @@ def test_a_record_with_an_exception_gives_the_model_its_frames_and_the_issue_say
     _file(tracker, Emitted(), model)
 
     [asked] = model.asked
-    assert asked["system_prompt"].startswith(prompts.render(filing.SYSTEM).text)
-    assert "Name a cause only when they show it" in asked["system_prompt"]
-    assert "fix" in asked["response_schema"]["properties"]
+    raised = asked["prompt"].split("Where the code raised the exception")[1].split("Code that calls")[0]
     for frame in FRAMES:
-        assert frame in asked["prompt"]
+        assert frame in raised
     # The code around the innermost frame in Muxxy's own code, where the fault most likely is.
-    assert ">" in asked["prompt"].split("innermost frame in Muxxy's code")[1].split("line that logged it")[0]
+    assert "   30> " in raised
     [(_, body, _)] = tracker.created
-    assert "Stop writing updates once the cap is reached" in body.split("## Fix")[1].split("## Tests")[0]
     assert filing.RAISED_AT in body and FRAMES[1] in body
     # The task may change the directory of the logging line and the one the exception was raised in.
     assert "Paths: src/meta_harness/planner, src/meta_harness/health" in body

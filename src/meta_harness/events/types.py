@@ -1385,7 +1385,8 @@ REGISTRY: list[EventType] = [
     ),
     # System health filed one of Muxxy's own defects as an issue, or linked it to the open issue that already holds
     # its signature (linked). by: the sysadmin who pressed File issue, or "automatic". model and usd_cost: the
-    # health_issue job's drafting, empty and "0" for a link, which drafts nothing (docs/technical-design.md).
+    # health_check job's check the issue was made from (health/assess.py), empty and "0" for a link, or for an issue
+    # a sysadmin opened again, which pay for none (docs/technical-design.md).
     EventType(
         "health_issue_filed",
         1,
@@ -1399,6 +1400,22 @@ REGISTRY: list[EventType] = [
                 "usd_cost": {"type": "string"},
             },
             ["signature", "ref", "by"],
+        ),
+    ),
+    # System health checked a problem's code before it filed the problem or opened its closed issue again
+    # (health/assess.py), and kept the answer. verdict: bug, not_a_bug or unsure. model and usd_cost: the
+    # health_check job's call.
+    EventType(
+        "health_problem_checked",
+        1,
+        _object(
+            {
+                "signature": {"type": "string"},
+                "verdict": {"type": "string", "enum": ["bug", "not_a_bug", "unsure"]},
+                "model": {"type": "string"},
+                "usd_cost": {"type": "string"},
+            },
+            ["signature", "verdict"],
         ),
     ),
     # System health started a goal of its own on a filed problem's issue. by: the sysadmin who pressed Fix it, or
@@ -2058,6 +2075,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "health_goal_started": ("health", "needs"),
     "health_issue_filed": ("health", "needs"),
     "health_problem_changed": ("health", "needs"),
+    # An unsure answer is asked about in Needs you (planner/actions.for_health).
+    "health_problem_checked": ("health", "needs"),
     "invite_domains_changed": ("users",),
     "invite_email_changed": ("users",),
     "issue_added": ("issue", "needs"),

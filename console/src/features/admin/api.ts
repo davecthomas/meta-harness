@@ -158,6 +158,11 @@ export interface HealthProblem {
   refiled: "" | "regressed" | "stale";
   // What the tracker or the code host refused a fix's step with, or how the step went on without them.
   fix_error: string;
+  // What the check of its code found (health/assess.py): bug, not_a_bug (no fault in Muxxy) or unsure, what its log
+  // line reports (its summary once checked), why, and the code it cites as path:line. Null before any check.
+  check?: { verdict: "bug" | "not_a_bug" | "unsure"; reports: string; reason: string; cites: string[]; at: string | null } | null;
+  // What an approved plan of the Self-healing system goal said when it left its issue out. Null when none did.
+  left_out?: { reason: string; goal_id: string; at: string | null } | null;
 }
 
 export interface HealthList {

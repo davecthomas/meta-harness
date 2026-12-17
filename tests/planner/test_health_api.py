@@ -305,22 +305,27 @@ class Filed:
 
 @pytest.fixture
 def filing_on(monkeypatch) -> Iterator[tuple[TestClient, Filed]]:
-    """File issue on, by the button, with a tracker and a drafting that call nothing outside."""
+    """File issue on, by the button, with a tracker and a check that call nothing outside."""
     from dataclasses import replace
 
-    from meta_harness.health import filing
+    from meta_harness.health import assess, filing
     from meta_harness.health import settings as health_settings
     from meta_harness.run_service import writing
 
     monkeypatch.setattr(health_settings, "current", lambda: replace(HEALTH))
 
-    async def drafted(problem, code, transport=None, named=None, at_raise=""):
-        return filing.Draft("The update cannot be written", "It fails.", "Write it.", "A test.", "claude:m", "0.01")
+    async def checked(system, shown, schema, transport, again, job=filing.JOB, config=None):
+        data = {"verdict": "bug", "reports": "The planner reports the update failed.", "reason": "It fails.",
+                "cites": [], "title": "The update cannot be written", "problem": "It fails.", "fix": "Write it.",
+                "tests": "A test."}  # fmt: skip
+        return data, "claude:m", "0.01"
 
     async def check_all(texts, transport=None, **how):
         return [None for _ in texts]
 
-    monkeypatch.setattr(filing, "draft", drafted)
+    monkeypatch.setattr(filing, "structured", checked)
+    # No test reads this repo's history: the check's git reads find nothing.
+    monkeypatch.setattr(assess, "git", lambda *args: "")
     monkeypatch.setattr(writing, "check_all", check_all)
     tracker = Filed()
     for http in _serve(tracker):

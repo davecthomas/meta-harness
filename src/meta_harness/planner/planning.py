@@ -19,6 +19,7 @@ import functools
 import logging
 import re
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from meta_harness import shown
@@ -27,7 +28,7 @@ from meta_harness import db, goal_repos, overrides, prompts
 from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
 from meta_harness.health import store as health_store
-from meta_harness.planner import left_out, person_steps, voice
+from meta_harness.planner import left_out, person_steps, self_healing, voice
 from meta_harness.trackers.base import TrackerError
 from meta_harness.planner import (
     assignees,
@@ -1369,6 +1370,10 @@ async def approve(
                     was_out = ref in store.dropped_refs(conn, goal["id"])
                     if store.plan_leave_out(conn, goal["id"], ref, repo) and not was_out:
                         removed.add(ref)
+                        if self_healing.is_goal(goal):
+                            # A System health problem's issue: the problem keeps the plan's reason, which its card
+                            # shows and its next check reads (health/assess.py). It is not silenced.
+                            health_store.plan_left_out(conn, ref, goal["id"], item["reason"] or "", datetime.now(UTC))
                 elif item["decision"] == plans.SPLIT:
                     into = [created[d] for d in item["replaced_by"] if d in created]
                     store.plan_split(

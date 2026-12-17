@@ -3,10 +3,12 @@
 Every problem that is not dismissed, of any kind (store.summarized), gets a summary: two or
 three short sentences in plain words on what broke and who or what it affects. What happens next is code's
 (store.next_step), worked out from where the problem stands when it is shown. The card shows the summary above the
-log line, and its issue opens with it (health/filing.py). A problem that stops qualifying loses its summary.
+log line, and its issue opens with it (health/filing.py). A problem that stops qualifying loses its summary. Once a
+problem's code is checked (health/assess.py), what the check says its line reports is its summary, and none is
+written for it here.
 
-The `health_issue` job writes it, from the same scrubbed facts as an issue draft: the facts code writes, the
-messages as their templates, and the kind, each fenced as data. Its text is scrubbed again, goes through
+The `health_issue` job writes it, from scrubbed facts: the facts code writes, the messages as their templates, and
+the kind, each fenced as data. Its text is scrubbed again, goes through
 `outbound.prepare` (the writing pass, credentials redacted), and is cut at a sentence to SUMMARY_CHARS.
 
 The sweep that finds a problem writes its summary in that same pass, with every other problem still without one. No
@@ -165,6 +167,9 @@ def _picked(now: datetime) -> list[dict[str, Any]]:
             if row.get("summary"):
                 cleared.append(problem["signature"])
             continue
+        if store.checked(row):
+            # Its check says what its line reports, which is its summary now.
+            continue
         failed = row.get("summary_failed_at")
         if failed is not None and now - failed < FAILED_WAIT:
             continue
@@ -268,7 +273,7 @@ async def run(transport: httpx.AsyncBaseTransport | None = None, now: datetime |
     due = await asyncio.to_thread(_picked, now)
     if filing.settings().get("engine") == "none":
         await asyncio.to_thread(
-            _hold, "the job Write a System health issue has no model. Pick one under AI models", AI_MODELS
+            _hold, "the job Summarize System health problems has no model. Pick one under AI models", AI_MODELS
         )
         return []
     if not due:

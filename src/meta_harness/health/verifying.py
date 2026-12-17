@@ -27,7 +27,9 @@ never passed within STALE of its merge is filed again, its issue reopened, and N
 QUIET_FOR after the deploy with no sighting, and once the sightings are read that far (store.read_through), the
 problem is verified: its issue moves to done, then hears why, once (`verified_commented`). A person's close as
 won't do is left as it is. A sighting after the deploy, verified or not, is a regression: the sighting's own time
-counts, so records a reporter held from before the deploy never regress. The issue opens again with a comment saying
+counts, so records a reporter held from before the deploy never regress. After a verification closed the issue, the
+return is checked once for that close (health/assess.py): any answer but a bug files the problem again with its
+issue left closed, which a sysadmin's File issue opens again. Otherwise the issue opens again with a comment saying
 when and how often, unless a person closed it as won't do (the problem is then dismissed for good, as filing does
 for such a close) or a goal other than the one whose task fixed it holds it (it is left alone and the row says so).
 It loses System health's label before it opens, so a goal that watches the label leaves it to a sysadmin. The
@@ -55,7 +57,7 @@ from meta_harness import db, outbound, outside, owners, shown, work
 from meta_harness.health import filing, rules
 from meta_harness.health import store as health_store
 from meta_harness import code_hosts
-from meta_harness.trackers.base import CLOSED_WONT_DO, DONE, TODO, TrackerError
+from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, DONE, TODO, TrackerError
 
 log = logging.getLogger("meta_harness.health")
 
@@ -673,6 +675,9 @@ async def _one(
         state = rules.REGRESSED
         problem.update(fix_tries=0, fix_error=None)
     if state == rules.REGRESSED:
+        if problem.get("verified_at") is not None and not await _checked_back(problem, events, now, goal):
+            # Its issue was closed when the fix was verified, and its check did not call the return a bug.
+            return
         await _refile(problem, tracker, events, now, state, regressed_text(problem, seen, first, last), goal)
         return
     # Verified only once the sightings are read through its quiet day, so one not yet read is never missed.
@@ -688,6 +693,31 @@ async def _one(
             (rules.VERIFIED, now, said or None),
         ):  # fmt: skip
             record(events, signature, rules.VERIFIED, state, "24 quiet hours after its fix was deployed", goal)
+
+
+def _shown(signature: str, now: datetime) -> dict[str, Any]:
+    with db.session(autocommit=True) as conn:
+        return health_store.one(conn, signature, now)
+
+
+async def _checked_back(problem: dict[str, Any], events: Any, now: datetime, goal: str | None) -> bool:
+    """Whether a verified fix's problem that came back opens its closed issue again: its check, made once for the
+    close the verification made (filing._checked_back), calls the return a bug. Any other answer files the problem
+    again with its issue left closed, at that close, which a sysadmin's File issue opens again (store.reopens).
+    While no check can be had, the problem stays regressed and the next pass asks again."""
+    signature, closed = str(problem["signature"]), problem["verified_at"]
+    found = await filing._checked_back(await asyncio.to_thread(_shown, signature, now), closed, events, None, now)
+    if found is None:
+        return False
+    if found.bug:
+        return True
+    if await asyncio.to_thread(
+        _update, signature, rules.REGRESSED, "state = %s, issue_closed_at = %s, issue_closed_as = %s, "
+        "goal_ended_id = COALESCE(goal_id, goal_ended_id), goal_id = NULL, noted_at = %s, fix_tries = 0, "
+        "fix_error = NULL", (rules.FILED, closed, CLOSED_DONE, now),
+    ):  # fmt: skip
+        record(events, signature, rules.FILED, rules.REGRESSED, "its check left its closed issue closed", goal)
+    return False
 
 
 def _refused(signature: str, problem: dict[str, Any], err: Exception) -> None:

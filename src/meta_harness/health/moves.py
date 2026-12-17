@@ -80,6 +80,11 @@ def need(problem: dict[str, Any]) -> Decimal:
     return min(Decimal(1), Decimal("0.3") + Decimal(day) / LOUD_PER_DAY)
 
 
+def cleared(problem: dict[str, Any]) -> bool:
+    """Whether the check of the problem's code found no fault in Muxxy (health/assess.py)."""
+    return (problem.get("check") or {}).get("verdict") == rules.NOT_A_BUG
+
+
 def times(count: int) -> str:
     """A count as people say it: once, twice, 3 times."""
     return {1: "once", 2: "twice"}.get(count, f"{count} times")
@@ -88,9 +93,9 @@ def times(count: int) -> str:
 def pick(problem: dict[str, Any], offered: list[str], fixes: Record) -> str:
     """The move recommended among those offered. Filing its issue when it needs a fix; sending a held one to the
     Self-healing system goal when it needs a fix and Muxxy's fixes of it hold (no fixes of it that did not hold, and
-    no deployment whose fixes rarely hold on a normal defect); letting it go when it hardly happens, or when a held
-    one's fixes do not hold."""
-    needed = need(problem) >= WORTH_FIXING
+    no deployment whose fixes rarely hold on a normal defect); letting it go when it hardly happens, when a held
+    one's fixes do not hold, or when the check of its code found no fault (health/assess.py)."""
+    needed = need(problem) >= WORTH_FIXING and not cleared(problem)
     trusted = failed_here(problem) < FAILED_FIXES and (
         problem["priority"] == rules.HIGH or fixes.tried < KNOWN_FIXES or fixes.chance >= HOLDS
     )
@@ -140,6 +145,8 @@ def why(first: str, problem: dict[str, Any], fixes: Record) -> str:
         again = " Its last fix did not hold." if failed else ""
         hit = f" It hit {len(problem.get('tasks') or [])} tasks this week." if foundational(problem) else ""
         return f"{seen}{hit} {held}{again}"
+    if first == "dismiss" and cleared(problem):
+        return f"{seen} Muxxy checked its code and found no fault."
     if first == "dismiss":
         # It needs a fix, and Muxxy's fixes of it do not hold (pick): a sysadmin decides whether to send it again.
         if failed >= FAILED_FIXES:

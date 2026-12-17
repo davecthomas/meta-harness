@@ -383,6 +383,23 @@ test("a row names the goal that holds its issue, and the task or goal whose work
   expect(within(fourth).getByRole("link", { name: "Goal g-3" }).getAttribute("href")).toBe("/goals/g-3");
 });
 
+test("a card says why its check found no fault, or could not tell, with links to the code it cites, and why a plan left its issue out", async () => {
+  const cleared = problem({ summary: "The edge reports that reads of /v1/overview ran slow.", check: { verdict: "not_a_bug", reports: "The edge reports that reads of /v1/overview ran slow.", reason: "The fallback worked as meant.", cites: ["src/meta_harness/edge/slow.py:57", "src/meta_harness/edge/app.py"], at: NOW } });
+  const unsure = problem({ signature: "sig-b", check: { verdict: "unsure", reports: "", reason: "The code shows neither.", cites: [], at: NOW } });
+  const bug = problem({ signature: "sig-c", check: { verdict: "bug", reports: "", reason: "It fails.", cites: [], at: NOW }, left_out: { reason: "No change to the code fixes it.", goal_id: "g-7", at: NOW } });
+  serve([], () => ({ ...LIST, problems: [cleared, unsure, bug] }));
+  draw();
+  const [first, second, third] = await screen.findAllByTestId("health-problem");
+  expect(within(first).getByTestId("health-check").textContent).toContain("Muxxy checked its code and found no fault: The fallback worked as meant.");
+  expect(within(first).getByRole("link", { name: "src/meta_harness/edge/slow.py:57" }).getAttribute("href")).toBe("https://github.com/o/muxxy/blob/abc1234/src/meta_harness/edge/slow.py#L57");
+  expect(within(first).getByRole("link", { name: "src/meta_harness/edge/app.py" }).getAttribute("href")).toBe("https://github.com/o/muxxy/blob/abc1234/src/meta_harness/edge/app.py");
+  expect(within(second).getByTestId("health-check").textContent).toBe("Muxxy checked its code and could not tell whether it is a fault: The code shows neither.");
+  // A bug's check is its issue: the card says nothing more of it, and says why a plan left its issue out.
+  expect(within(third).queryByTestId("health-check")).toBeNull();
+  expect(within(third).getByTestId("health-left-out").textContent).toBe("Goal g-7 left its issue out: No change to the code fixes it.");
+  expect(within(third).getByRole("link", { name: "Goal g-7" }).getAttribute("href")).toBe("/goals/g-7");
+});
+
 test("a merged fix shows its deploy wait, then its verification, and one filed again says why", async () => {
   const fix = { sha: "m".repeat(40), pr_url: "https://github.com/o/muxxy/pull/7", merged_at: NOW, deploy_check: "Deploy", deployed_at: null, deploy_note: "waits for Deploy to pass on a commit that holds the merge", assumed: false, verified_at: null };
   const rows = [

@@ -38,6 +38,12 @@
     "max_response_tokens": 1200,
     "body_chars": 8000
   },
+  "health_check": {
+    "engine": "claude",
+    "model": "claude-opus-5-5",
+    "max_response_tokens": 4000,
+    "evidence_chars": 60000
+  },
   "talk": {
     "engine": "openai-realtime",
     "model": "gpt-realtime-2.1"

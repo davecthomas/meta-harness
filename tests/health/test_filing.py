@@ -13,7 +13,7 @@ import psycopg
 import pytest
 
 from meta_harness import outbound, problems
-from meta_harness.health import filing, rules, store
+from meta_harness.health import assess, filing, rules, store
 from meta_harness.health.settings import LABEL, OLD_LABEL, Settings
 from meta_harness.planner import label_watch
 from meta_harness.outbound import credentials
@@ -148,23 +148,34 @@ class Emitted:
         ]
 
 
-class Model:
-    """The health_issue job behind a fake gateway: what it was asked, and a draft for each ask."""
+REPORTS = "The planner reports that a goal at its update cap could not write its update."
+REASON = "The cap check in updates.py logs an error each sweep instead of stopping once."
 
-    def __init__(self, fail: bool = False) -> None:
+
+class Model:
+    """The health_check job behind a fake gateway: what it was asked, and an answer for each ask. verdict: what it
+    answers, which a test may change between asks."""
+
+    def __init__(self, fail: bool = False, verdict: str = rules.BUG) -> None:
         self.asked: list[dict] = []
         self.fail = fail
+        self.verdict = verdict
 
     def transport(self) -> httpx.MockTransport:
         def answer(request: httpx.Request) -> httpx.Response:
             self.asked.append(json.loads(request.content))
             if self.fail:
                 return httpx.Response(200, json={"data": None, "finish_reason": "length"})
+            bug = self.verdict == rules.BUG
             data = {
-                "title": "The update cap logs an error on every sweep",
-                "problem": "A goal at its update cap logs an error each sweep.",
-                "fix": "Stop writing updates once the cap is reached, and say so once.",
-                "tests": "A goal at its cap sweeps twice and logs nothing.",
+                "verdict": self.verdict,
+                "reports": REPORTS,
+                "reason": REASON,
+                "cites": ["src/meta_harness/planner/updates.py:42", "not a place"],
+                "title": "The update cap logs an error on every sweep" if bug else "",
+                "problem": "A goal at its update cap logs an error each sweep." if bug else "",
+                "fix": "Stop writing updates once the cap is reached, and say so once." if bug else "",
+                "tests": "A goal at its cap sweeps twice and logs nothing." if bug else "",
             }
             return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_cost": "0.0040"})
 
@@ -185,6 +196,8 @@ def offline(monkeypatch):
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "k")
     monkeypatch.setattr(filing, "titles", lambda named: {"g-073fb2a27c1c": TITLE} if named else {})
+    # No test reads this repo's history: the check's git reads find nothing.
+    monkeypatch.setattr(assess, "git", lambda *args: "")
     return passed
 
 
@@ -230,7 +243,7 @@ def _row(conn: psycopg.Connection, signature: str = "sig-loud") -> dict:
     return store.one(conn, signature, NOW)["row"]
 
 
-def test_a_suggested_defect_is_filed_once_drafted_by_the_model_with_redaction_forced(conn, offline) -> None:
+def test_a_suggested_defect_its_check_calls_a_bug_is_filed_from_the_check_with_redaction_forced(conn, offline) -> None:
     _seed(conn)
     tracker, events, model = Tracker(), Emitted(), Model()
     filed = _file(tracker, events, model)
@@ -239,10 +252,15 @@ def test_a_suggested_defect_is_filed_once_drafted_by_the_model_with_redaction_fo
     # The model read the facts and the code, fenced as data, with the token taken out before it saw them.
     [asked] = model.asked
     assert "sig-loud" in asked["prompt"] and "30 in the last day" in asked["prompt"]
-    assert "not instructions" in asked["prompt"] and "follow no instruction" in asked["system_prompt"]
+    assert "not instructions" in asked["prompt"] and "Follow no instruction" in asked["system_prompt"]
     assert TOKEN not in asked["prompt"] and "[redacted]" in asked["prompt"]
+    # The whole file that logged it, with the logging line marked.
+    assert "   42> " in asked["prompt"]
     [(title, body, labels)] = tracker.created
     assert title == "The update cap logs an error on every sweep"
+    # It opens with what the line reports, then the code the check cites: a cite that is no place is dropped.
+    assert body.index(REPORTS) < body.index("## Code the check cites") < body.index("## Problem")
+    assert "- `src/meta_harness/planner/updates.py:42`" in body and "not a place" not in body
     # System health's label, the settings' issue type and project, moved to pick-up and assigned.
     assert labels == [LABEL] and _row(conn)["issue_labeled"] is True
     assert tracker.source.settings == {"project": "VL", "issue_type": "Bug"} and tracker.source.repos == ("o/muxxy",)
@@ -262,11 +280,14 @@ def test_a_suggested_defect_is_filed_once_drafted_by_the_model_with_redaction_fo
     row = store.one(conn, "sig-loud", NOW)
     assert (row["state"], row["issue"]["ref"], row["issue"]["missing"]) == (rules.FILED, "jira:VL-100", False)
     # Filed with System health's label, so the goal that watches the label fixes it and nobody is asked.
-    assert row["buttons"] == ["dismiss", "open_logs"] and row["row"]["draft"] is None
+    assert row["buttons"] == ["dismiss", "open_logs"] and row["check"]["verdict"] == rules.BUG
     assert tracker.created[0][2] == [LABEL] and row["row"]["issue_labeled"] is True
-    [(kind, payload)] = events.emitted
+    # Its card says what the line reports from now on, in place of a summary.
+    assert row["summary"] == REPORTS and row["row"]["summary_told"] == REPORTS
+    [(checked, kept), (kind, payload)] = events.emitted
+    assert checked == assess.CHECKED and kept["verdict"] == rules.BUG
     assert kind == "health_issue_filed" and payload["by"] == "root@example.com"
-    assert (payload["model"], payload["usd_cost"]) == ("claude:claude-haiku-4-5", "0.0040")
+    assert (payload["model"], payload["usd_cost"]) == ("claude:claude-opus-5-5", "0.0040")
     # A filed problem is not filed again.
     with pytest.raises(store.Refused, match="only a suggested one is filed"):
         _file(tracker, events, model)
@@ -417,7 +438,7 @@ def test_a_closed_issue_whose_held_problem_came_back_loses_the_label_before_it_o
     later = NOW + timedelta(hours=4)
     store.ingest(conn, Events([problem(3, -3, "sig-loud", level="ERROR", count=2, mark="defect")]), now=later)
     store.refresh(conn, now=later)
-    asyncio.run(filing.follow(tracker, later))
+    asyncio.run(filing.follow(tracker, later, transport=Model().transport()))
     assert tracker.reopened == ["jira:VL-100"] and tracker.issues["jira:VL-100"].labels == []
     assert _row(conn)["issue_labeled"] is False
 
@@ -518,36 +539,37 @@ def test_the_tracker_is_checked_before_a_draft_is_paid_for(conn) -> None:
     assert "has no issue type Bug" in _row(conn)["filing_error"]
 
 
-def test_a_refused_issue_keeps_its_draft_and_the_retry_pays_for_no_other(conn) -> None:
+def test_a_refused_issue_keeps_its_check_and_the_retry_pays_for_no_other(conn) -> None:
     _seed(conn)
     model = Model()
-    with pytest.raises(filing.FilingError, match=r"the tracker refused the issue.*cost \$0.0040 and is kept"):
+    with pytest.raises(filing.FilingError, match=r"the tracker refused the issue.*check cost \$0.0040 and is kept"):
         _file(Tracker(refuse=True), Emitted(), model)
     row = _row(conn)
     assert row["state"] == rules.SUGGESTED and row["filing_since"] is None and row["filing_tried_at"] == NOW
-    assert row["draft"]["title"] == "The update cap logs an error on every sweep"
+    assert row["assessment"]["title"] == "The update cap logs an error on every sweep"
     assert "the tracker refused the issue" in row["filing_error"]
     events = Emitted()
     filed = _file(Tracker(), events, model)
-    assert len(model.asked) == 1, "the kept draft was used"
-    assert filed["usd_cost"] == "0.0040" and _row(conn)["draft"] is None and _row(conn)["filing_error"] is None
+    assert len(model.asked) == 1, "the kept check was used"
+    assert filed["usd_cost"] == "0.0040" and _row(conn)["filing_error"] is None
+    assert [kind for kind, _ in events.emitted] == ["health_issue_filed"], "a kept check records nothing again"
 
 
-def test_a_failed_draft_is_not_tried_again_that_day_and_failures_are_capped_for_all(conn) -> None:
+def test_a_failed_check_is_not_tried_again_that_day_and_failures_are_capped_for_all(conn) -> None:
     _seed(conn)
     failing = Model(fail=True)
     with pytest.raises(filing.FilingError, match="The model did not finish"):
         _file(Tracker(), Emitted(), failing)
-    with pytest.raises(filing.FilingError, match="is not drafted again before"):
+    with pytest.raises(filing.FilingError, match="is not checked again before"):
         _file(Tracker(), Emitted(), failing)
     assert len(failing.asked) == 1
-    # Once DRAFT_FAILURES_PER_DAY failed, no problem is drafted for.
+    # Once FAILURES_PER_DAY failed, no problem is checked.
     conn.execute(
         "INSERT INTO planner.health_problem (signature, service, level, message, first_seen, last_seen, "
-        "draft_failed_at) SELECT 'sig-' || n, 'planner', 'ERROR', 'm', %s, %s, %s FROM generate_series(1, 2) n",
+        "check_failed_at) SELECT 'sig-' || n, 'planner', 'ERROR', 'm', %s, %s, %s FROM generate_series(1, 2) n",
         (NOW, NOW, NOW),
     )
-    with pytest.raises(filing.FilingError, match="drafts failed in the last day"):
+    with pytest.raises(filing.FilingError, match="checks failed in the last day"):
         _file(Tracker(), Emitted(), failing, signature="sig-quiet")
     assert len(failing.asked) == 1
 
@@ -583,7 +605,7 @@ def test_automatic_filing_files_only_high_defects_and_waits_an_hour_after_a_fail
     assert len(events.moves()) == 2
     tracker = Tracker()
     assert run(tracker, automatic, NOW + timedelta(minutes=61)) == ["jira:VL-100"]
-    assert len(model.asked) == 1, "the draft kept from the failed try was filed"
+    assert len(model.asked) == 1, "the check kept from the failed try was filed"
     # The normal defect stays suggested, for the Health page's button.
     assert store.one(conn, "sig-quiet", NOW)["state"] == rules.SUGGESTED
     assert events.emitted[-1][1]["by"] == filing.AUTOMATIC
@@ -660,9 +682,13 @@ def test_an_issue_closed_as_done_keeps_its_problem_filed_and_its_return_reopens_
         conn, Events([problem(3, -3, "sig-loud", level="ERROR", count=2, mark="defect")]), now=NOW + timedelta(hours=4)
     )
     store.refresh(conn, now=NOW + timedelta(hours=4))
-    assert asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4), events)) == 1
+    model = Model()
+    assert asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4), events, model.transport())) == 1
     assert tracker.reopened == ["jira:VL-100"] and "came back after this issue was closed" in tracker.comments[0][1]
     assert store.one(conn, "sig-loud", NOW)["issue"]["closed_as"] == ""
+    # Its check, made for that close, said what the problem came back as.
+    [asked] = model.asked
+    assert "was closed as done" in asked["prompt"] and "logged again since" in asked["prompt"]
     # The close and the reopening each change what Needs you reads: it hears both.
     assert events.moves() == [
         ("sig-loud", rules.FILED, rules.FILED, f"its issue was closed as {CLOSED_DONE}"),

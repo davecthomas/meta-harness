@@ -41,6 +41,16 @@ OWN_PATHS = ("meta_harness/health/", "meta_harness/planner/health_api.py")
 OWN_WORDS = "system health"
 # How many of a problem's different messages are kept for the issue it is filed as.
 SAMPLES = 3
+# How many of a problem's shapes of the week its check reads (shapes), the most logged first.
+SHAPES = 20
+# A number in a message, with a unit after it or none: a count, a time, a size. A message's shape folds each to "#"
+# and keeps every word that holds a letter, so a route or a file it names stays.
+NUMBER = re.compile(r"(?<![\w/.:#-])[-+]?\d+(?:[.,:]\d+)*(?:%|[A-Za-z]{1,2})?(?![\w/-])")
+# An id: a goal's or a task's, a UUID, or a hex digest. Folded too: it names no page or file, and each one would
+# make a shape of its own.
+ID = re.compile(
+    r"\b(?:[tg]-[0-9a-f]{12}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?=[0-9a-f]*\d)[0-9a-f]{7,40})\b"
+)
 # The first entry of a System health goal's source; the second is its problem's signature (health/goals.py).
 SOURCE = "system_health"
 
@@ -63,6 +73,14 @@ def signed(payload: dict[str, Any]) -> tuple[str, str]:
         return name, str(payload["template_signature"])
     path = str(payload.get("path") or "")
     return (problems.with_path(name, path) if name and path else name), name
+
+
+def shape(message: str) -> str:
+    """A message with its numbers and ids folded to "#" and every other word kept: what the times a line was logged
+    for one page, route or file share, and what tells them apart from the times it was logged for another. "Reads
+    of /v1/overview ran over 2.0s: 5 since the last warning" is "Reads of /v1/overview ran over #: # since the last
+    warning"."""
+    return " ".join(NUMBER.sub("#", ID.sub("#", message)).split())
 
 
 def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> None:
@@ -134,19 +152,21 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
         conn.execute("UPDATE planner.health_problem SET frames = %s WHERE signature = %s", (kept, name))
     count = max(1, int(payload.get("count") or 1))
     held = _at({"time_utc": payload.get("held_since")}) if payload.get("held_since") else None
+    # The reporter sends its newest message alone, so the records it held take that message's shape.
+    shaped = shape(message)
     if held is not None and count > 1 and held < at:
         # The records the reporter held since its last send happened from held_since on, not when this was sent:
         # they count then, so a burst days ago does not count as today's. Their row is the event's position, negated.
         conn.execute(
-            "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-            (name, -int(event["position"]), held, service, level, count - 1, named),
+            "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named, shape) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            (name, -int(event["position"]), held, service, level, count - 1, named, shaped),
         )
         count = 1
     conn.execute(
-        "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-        (name, int(event["position"]), at, service, level, count, named),
+        "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named, shape) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        (name, int(event["position"]), at, service, level, count, named, shaped),
     )
 
 
@@ -271,8 +291,8 @@ def _resign(conn: psycopg.Connection) -> int:
             row.update(signature=new, template_signature=signature, split_from=signature)
             _write(conn, row, insert=kept is None)
             cur.execute(
-                "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named) "
-                "SELECT %s, position, at, service, level, count, named FROM planner.health_sighting "
+                "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named, shape) "
+                "SELECT %s, position, at, service, level, count, named, shape FROM planner.health_sighting "
                 "WHERE signature = %s ON CONFLICT DO NOTHING",
                 (new, signature),
             )
@@ -379,6 +399,31 @@ def seen_after(conn: psycopg.Connection, signature: str, after: datetime) -> lis
     and an issue's follow-up count, so a deploy's restarts never undo a fix or open a closed issue again."""
     seen = [s for s in _sightings(conn, after, signature).get(signature, []) if s.at > after]
     return deploys.outside(seen, deploys.windows(conn, after))
+
+
+def shapes(conn: psycopg.Connection, signature: str, now: datetime) -> tuple[list[tuple[str, int]], int]:
+    """The problem's messages of the last week by shape, the most logged first, at most SHAPES, each with how many
+    times it was logged; and how many times it was logged before shapes were kept, which have none."""
+    since = now - WEEK
+    found = conn.execute(
+        "SELECT shape, sum(count) FROM planner.health_sighting WHERE signature = %s AND at > %s AND shape IS NOT NULL "
+        "GROUP BY shape ORDER BY 2 DESC, 1 LIMIT %s",
+        (signature, since, SHAPES),
+    ).fetchall()
+    row = conn.execute(
+        "SELECT COALESCE(sum(count), 0) FROM planner.health_sighting WHERE signature = %s AND at > %s "
+        "AND shape IS NULL",
+        (signature, since),
+    ).fetchone()
+    return [(str(text), int(times)) for text, times in found], int(row[0]) if row else 0
+
+
+def week_counts(conn: psycopg.Connection, now: datetime) -> dict[str, int]:
+    """How many times each problem was logged in the last week, as its card counts it (_counts)."""
+    rows = conn.execute(
+        "SELECT signature, sum(count) FROM planner.health_sighting WHERE at >= %s GROUP BY signature", (now - WEEK,)
+    ).fetchall()
+    return {str(signature): int(times) for signature, times in rows}
 
 
 def _worked(
@@ -742,6 +787,9 @@ def _buttons(problem: dict[str, Any]) -> list[str]:
     ):
         # A filed problem whose issue is gone from the tracker is offered to be filed again.
         return ["file_issue", "dismiss", "open_logs"]
+    if defect and reopens(problem):
+        # Its closed issue came back, and its check left the issue closed: the press opens it again.
+        return ["file_issue", "dismiss", "open_logs"]
     if (
         defect
         and problem["state"] == rules.FILED
@@ -791,10 +839,12 @@ def attention(problem: dict[str, Any]) -> bool:
         return failed
     system = outside.classify(str(problem.get("message") or ""))
     ours = system is not None and system.ours
+    # Its check found no fault in Muxxy: it waits for no one, though a sysadmin may still file it.
+    cleared = (problem.get("check") or {}).get("verdict") == rules.NOT_A_BUG
     waiting = problem["state"] in (rules.SUGGESTED, rules.REGRESSED) or bool(problem.get("refiled"))
     waiting = waiting or (problem["state"] == rules.FILED and not problem.get("goal_id"))
-    loud = problem["kind"] == rules.DEFECT and problem["priority"] == rules.HIGH and waiting
-    offers = any(b in problem["buttons"] for b in ACTING)
+    loud = problem["kind"] == rules.DEFECT and problem["priority"] == rules.HIGH and waiting and not cleared
+    offers = any(b in problem["buttons"] for b in ACTING) and not cleared
     return failed or problem["kind"] == rules.SETUP or ours or loud or offers
 
 
@@ -921,6 +971,10 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         "refiled": _refiled(problem),
         # What the tracker or the code host refused a fix's step with, or how the step went on without them.
         "fix_error": problem.get("fix_error") or "",
+        # What the check of its code found (health/assess.py); None before any check.
+        "check": _check(problem),
+        # What an approved plan of the Self-healing system goal said when it left its issue out; None when none did.
+        "left_out": _left_out(problem),
         # The last goal whose work on its issue ended without a fix, which sent it back to filed: status is how the
         # goal ended, LET_GO when it let the issue go, or how the issue's task ended (task_id names it).
         "goal_ended": (
@@ -935,9 +989,81 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
             else None
         ),
     }
-    if problem.get("summary") and summarized(shown):
-        shown["summary"] = problem["summary"]
+    # Once its code is checked, what the check says the line reports is its summary (health/assess.py), in place of
+    # health/summary.py's.
+    said = (checked(problem) or {}).get("reports") or problem.get("summary")
+    if said and summarized(shown):
+        shown["summary"] = str(said)
     return shown
+
+
+def checked(problem: dict[str, Any], closed: datetime | None = None, any_close: bool = True) -> dict[str, Any] | None:
+    """What the problem's check found, as kept (health/assess.py); None before any check, or for one kept in another
+    shape. any_close False: only the check made for the issue close `closed` (None for a check made before any
+    close), so a problem that comes back after another close is checked again. problem: its row as kept."""
+    kept = problem.get("assessment")
+    if not isinstance(kept, dict) or kept.get("verdict") not in rules.VERDICTS:
+        return None
+    if any_close:
+        return kept
+    made_for = kept.get("closed")
+    if closed is None or not made_for:
+        return kept if closed is None and not made_for else None
+    try:
+        return kept if datetime.fromisoformat(str(made_for)) == closed else None
+    except ValueError:
+        return None
+
+
+def _check(problem: dict[str, Any]) -> dict[str, Any] | None:
+    """What the Health page shows of the problem's check: its verdict, what the line reports, why, the code it
+    cites and when."""
+    kept = checked(problem)
+    if kept is None:
+        return None
+    return {
+        "verdict": kept["verdict"],
+        "reports": str(kept.get("reports") or ""),
+        "reason": str(kept.get("reason") or ""),
+        "cites": [str(cite) for cite in kept.get("cites") or []],
+        "at": kept.get("at") or None,
+    }
+
+
+def _left_out(problem: dict[str, Any]) -> dict[str, Any] | None:
+    left = problem.get("plan_left_out")
+    if not isinstance(left, dict) or not left.get("reason"):
+        return None
+    return {"reason": str(left["reason"]), "goal_id": str(left.get("goal_id") or ""), "at": left.get("at") or None}
+
+
+def reopens(problem: dict[str, Any]) -> bool:
+    """Whether a sysadmin's File issue opens the defect's closed issue again: the problem came back after the close,
+    and its check for that close found no fault or could not tell, so System health left the issue closed
+    (filing.follow, health/verifying.py). problem: its row as kept."""
+    closed = problem.get("issue_closed_at")
+    kept = checked(problem, closed, any_close=False) if closed is not None else None
+    return (
+        kept is not None
+        and kept["verdict"] != rules.BUG
+        and problem.get("kind") == rules.DEFECT
+        and problem["state"] == rules.FILED
+        and bool(problem.get("issue_ref"))
+        and not problem.get("issue_missing_at")
+    )
+
+
+def plan_left_out(conn: psycopg.Connection, issue_ref: str, goal_id: str, reason: str, now: datetime) -> bool:
+    """An approved plan of the Self-healing system goal left the problem's issue out: its reason is kept on the
+    problem, which the Health page shows and the problem's next check reads (health/assess.py). Nothing else
+    changes: the problem stays as it is. False when no problem holds that issue."""
+    left = {"reason": reason.strip(), "goal_id": goal_id, "at": now.isoformat()}
+    found = conn.execute(
+        "UPDATE planner.health_problem SET plan_left_out = %s, updated_at = now() WHERE issue_ref = %s "
+        "RETURNING signature",
+        (Jsonb(left), issue_ref),
+    ).fetchall()
+    return bool(found)
 
 
 # The kinds of problem that get a summary (health/summary.py): every kind, since every card is read by a person.
@@ -982,6 +1108,11 @@ def next_step(problem: dict[str, Any]) -> str:
         return "Many tasks ended this way, so it needs a person to fix it from its issue."
     if problem.get("filing_error"):
         return "Filing its issue failed. A sysadmin can file it again here."
+    verdict = (problem.get("check") or {}).get("verdict")
+    if verdict in (rules.NOT_A_BUG, rules.UNSURE) and "file_issue" in problem["buttons"]:
+        found = "found no fault" if verdict == rules.NOT_A_BUG else "could not tell whether it is a fault"
+        did = "left its issue closed" if (problem.get("issue") or {}).get("closed_as") else "filed no issue"
+        return f"Muxxy checked its code and {found}, so it {did}. A sysadmin can still press File issue here."
     if "file_issue" in problem["buttons"]:
         return "A sysadmin can file an issue for it here, so a fix can start."
     if "send" in problem["buttons"]:
@@ -1091,7 +1222,9 @@ def preview(conn: psycopg.Connection, lines: rules.Lines, now: datetime | None =
     now = now or datetime.now(UTC)
     with conn.cursor(row_factory=dict_row) as cur:
         found = cur.execute(
-            f"SELECT signature, service, message, summary, priority FROM planner.health_problem WHERE {CURRENT} "
+            # Once checked, what its check says the line reports is its summary (_shown).
+            "SELECT signature, service, message, COALESCE(assessment->>'reports', summary) AS summary, priority "
+            f"FROM planner.health_problem WHERE {CURRENT} "
             "AND kind = %s AND state <> %s ORDER BY last_seen DESC",
             (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK, rules.DEFECT, rules.DISMISSED),
         ).fetchall()

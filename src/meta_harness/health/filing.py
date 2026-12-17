@@ -7,42 +7,47 @@ unset), files nothing: the refusal says which setting and where to fix it.
 Filing looks first for an open issue that already holds the signature: the one the problem was filed as, else one
 carrying System health's label, or the one it carried while the label was a setting, whose body names the
 signature, or, for an issue filed before signatures included the file, its template signature and its file. When it
-finds one, it links the problem to it and comments with the new counts. Otherwise it checks the tracker can take the
-issue (its label, its issue type), then the `health_issue` job drafts the title and the Problem, Fix and Tests
-sections from the facts the services logged and the code around the line that logged it. Code writes the facts, one
-message as its template, and the `Paths:` and `Repo:` lines: the repo is Muxxy's own, so a goal that watches the
-label places the issue there without asking a model. A draft is kept on the problem until the issue is filed, so a
-retry never pays for another, and a draft that fails is not tried again for that problem for a day, nor at all once
-DRAFT_FAILURES_PER_DAY failed.
+finds one, it links the problem to it and comments with the new counts, and checks nothing. Otherwise it checks the
+tracker can take the issue (its label, its issue type), then the problem's code is checked (health/assess.py): one
+call says what the logging line reports, whether that is a fault in Muxxy, and, for a bug, drafts the title and the
+Problem, Fix and Tests sections. Automatic filing files only a bug: a check that found no fault, or could not tell,
+files nothing, and a pass leaves that problem alone until it is due for another check. A sysadmin's File issue always
+files, and the issue says what the check found. Code writes what the line reports under "In short", the code the
+check cites, the facts, one message as its template, and the `Paths:` and `Repo:` lines: the repo is Muxxy's own, so
+a goal that watches the label places the issue there without asking a model. The check is kept on the problem, so a
+retry never pays for another.
 
 What the services logged may reach a public repo, so before the model or the issue sees it, credentials, email
 addresses, addresses other than the code host's, and the titles of the goals and tasks it names are taken out,
-and the issue quotes one message as its template, with quoted text and every word holding a digit masked. Every
-text goes through `outbound.prepare` with redaction forced on. The issue is created in the System health
-settings' tracker and project, as their issue type (Jira: GitHub has no issue types, so it is not used there),
-moved to the project's pick-up status and assigned to their assignee. It carries System health's label
-(settings.LABEL), which the Self-healing system goal watches and fixes, unless the problem waits for a sysadmin, as
-store.labeled decides: such as one the health code logged, or one that came back after a deployed fix. A sysadmin's
-press of "Send to the self-healing goal" (store.send) lifts that wait, and `send` gives the issue the label at once.
+and the issue quotes one message as its template, with quoted text and every word holding a digit masked but a
+route or a file's path, which holds nothing private. Every text goes through `outbound.prepare` with redaction
+forced on. The issue is created in the System health settings' tracker and project, as their issue type (Jira:
+GitHub has no issue types, so it is not used there), moved to the project's pick-up status and assigned to their
+assignee. It carries System health's label (settings.LABEL), which the Self-healing system goal watches and fixes,
+unless the problem waits for a sysadmin, as store.labeled decides: such as one the health code logged, or one that
+came back after a deployed fix. A sysadmin's press of "Send to the self-healing goal" (store.send) lifts that wait,
+and `send` gives the issue the label at once.
 
 While a problem is filed, `follow` reads its issue and tells it what changed, whatever the settings say now:
 at most once a day, only when the problem's priority changed or its counts rose by half, and once when it goes
 quiet. An issue closed as work that will not be done, by a person and with no goal holding it, dismisses the
 problem for good; reopened, the problem is filed again. Any other close keeps the problem filed with its issue
-marked closed, and the problem coming back reopens the issue with a comment. An issue that cannot be read is
+marked closed. The problem coming back is checked once for that close: a bug reopens the issue with a comment, and
+any other answer leaves it closed, which a sysadmin's File issue opens again. An issue that cannot be read is
 read once a day after that, and one that is gone is offered to be filed again. When what store.labeled decides
 changes, the open issue gains the label or loses it, once for each change, so a label a person adds or takes off by
 hand stays; an issue filed before the label was fixed gains it once, unless its problem is held.
 
-A problem's summary (health/summary.py) opens its issue's body under "In short". One written or rewritten after the
-issue was filed rides on the next comment; the first one an issue gets is posted by itself when no comment is due.
+A problem's summary opens its issue's body under "In short": what its check says the line reports, else
+health/summary.py's. One written or rewritten after the issue was filed rides on the next comment; the first one an
+issue gets is posted by itself when no comment is due.
 """
 
 import asyncio
 import json
 import logging
 import re
-from dataclasses import asdict, dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import PurePosixPath
@@ -51,11 +56,12 @@ from typing import Any
 import httpx
 import psycopg
 from psycopg import sql
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import charter, db, outbound
 from meta_harness import problems, prompts
-from meta_harness.health import rules, store
+from meta_harness.health import assess, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
 from meta_harness.outbound import rules as writing_rules
@@ -78,16 +84,12 @@ CHANGED_BY = 0.5
 RETRY_AFTER = timedelta(hours=1)
 # How many problems one sweep files on its own: a sweep that finds many high at once spreads them over passes.
 MOST_PER_PASS = 3
-# A draft that failed is not tried again for its problem for a day, and no problem is drafted for once this many
-# drafts failed in the last day: each try may be paid for.
-DRAFT_FAILURE_WAIT = timedelta(days=1)
-DRAFT_FAILURES_PER_DAY = 3
 # How long a filing under way holds the problem before another may start: longer than any filing takes.
 FILING_HOLDS = timedelta(minutes=10)
 # How often a filed problem's issue is read, and how often once a read failed or it was not found.
 READ_EVERY = timedelta(hours=1)
 READ_FAILED_EVERY = timedelta(days=1)
-# How many lines of code on each side of the logging line the model reads.
+# How many lines of code on each side of the innermost frame in Muxxy's code the check reads (raised_code).
 CODE_LINES = 20
 TITLE_CHARS = 120
 # The most of one message the issue quotes, as its template.
@@ -98,8 +100,9 @@ AUTOMATIC = "automatic"
 CLOSED_REASON = "closed in the tracker"
 # How filing is done for the Needs you list: by the File issue button, by the sweep, or not at all.
 ASK, OFF = "ask", "off"
-# What a comment on a filed issue says: linked to it, risen or changed, gone quiet, or back after its close.
-LINKED, ROSE, QUIET, BACK, KIND = "linked", "rose", "quiet", "back", "kind"
+# What a comment on a filed issue says: linked to it, risen or changed, gone quiet, back after its close, its kind
+# changed, or opened again by a sysadmin after its check left it closed.
+LINKED, ROSE, QUIET, BACK, KIND, REOPENED = "linked", "rose", "quiet", "back", "kind", "reopened"
 # What an issue is told, once, when the sweep gives its problem another kind: an issue is filed for a defect, and
 # a fix starts on a defect alone (store._buttons).
 NOW_CALLED = {
@@ -142,6 +145,11 @@ ADDRESS = re.compile(r"\b(?:https?|wss?|ftp)://[^\s'\"<>]+")
 QUOTED = re.compile(r"'[^'\n]{1,300}'|\"[^\"\n]{1,300}\"|“[^”\n]{1,300}”")
 # A word holding a digit: an id, a count, a time, an address. Masked in a quoted message, which keeps its shape.
 DIGITS = re.compile(r"\S*\d\S*")
+# A route (/v1/overview) or a file's path, with its line or none (src/meta_harness/edge/slow.py:57): a quoted
+# message keeps it, digits and all, since it names code and holds nothing private.
+KEPT_WORD = re.compile(
+    r"(?:/[\w.{}-]+)+/?|[\w.-]+(?:/[\w.-]+)*\.(?:py|ts|tsx|js|json|sql|txt|md|toml|yaml|yml)(?::\d+)?"
+)
 # A bare host name, with no scheme before it: a name ending in a common top-level domain. A file name (`a.py`) or a
 # logger (`meta_harness.planner`) ends in none of them.
 HOST = re.compile(
@@ -153,62 +161,17 @@ HOST = re.compile(
 # Host names a text may keep: the code host's.
 KEPT_HOSTS = ("github.com",)
 
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "title": {"type": "string", "description": "What goes wrong, in one sentence of at most 100 characters."},
-        "problem": {"type": "string", "description": "What goes wrong and what it stops, from the facts."},
-        "fix": {"type": "string", "description": "Where the fault likely is and what to change, from the code."},
-        "tests": {"type": "string", "description": "The test that fails before the fix and passes after it."},
-    },
-    "required": ["title", "problem", "fix", "tests"],
-    "additionalProperties": False,
-}
-# What the model drafts for a record that carried no exception: nothing it is shown says why the problem happens,
-# so it writes no fix, and code writes that section (find_why).
-NO_EXCEPTION_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "title": SCHEMA["properties"]["title"],
-        "problem": {"type": "string", "description": "What goes wrong and what it stops, from the facts. No cause."},
-        "tests": {"type": "string", "description": "The test that fails while it happens and passes once it is fixed."},
-    },
-    "required": ["title", "problem", "tests"],
-    "additionalProperties": False,
-}
-
-
-# The prompts the issue is drafted from, filled by within: for a record that carried no exception, and for one
-# that did, which adds where it was raised (problems.frames) and the code there.
-INPUT = "health-issue-input"
-EXCEPTION_INPUT = "health-issue-exception-input"
-# The system prompts beside them.
-SYSTEM, NO_EXCEPTION_SYSTEM = "health-issue", "health-issue-no-exception"
-# Every prompt the draft is made from, picked by whether the record carried an exception.
-PROMPTS = (INPUT, EXCEPTION_INPUT, SYSTEM, NO_EXCEPTION_SYSTEM)
 # What the issue's description says above the frames.
 RAISED_AT = "Where the exception was raised, the innermost frame last:"
 
 
 class FilingError(errors.OutsideError, RuntimeError):
-    """The issue could not be drafted or filed. The message says why and what to do. sent: whether a model call
+    """The problem could not be checked, or its issue could not be filed. The message says why and what to do. sent: whether a model call
     went out, so it may have been paid for."""
 
     def __init__(self, message: str, sent: bool = True) -> None:
         super().__init__(message)
         self.sent = sent
-
-
-@dataclass(frozen=True)
-class Draft:
-    """What the model drafted, and what the drafting cost."""
-
-    title: str
-    problem: str
-    fix: str
-    tests: str
-    model: str
-    usd_cost: str
 
 
 @cache
@@ -217,8 +180,9 @@ def _filed() -> dict[str, Any]:
 
 
 def settings() -> dict[str, Any]:
-    """config/planner.json's health_issue, with the model the AI models configuration names for the job where
-    services read configuration from the database (config/ai_models.py). The engine `none` turns drafting off."""
+    """config/planner.json's health_issue, the job that writes System health's summaries (health/summary.py), with
+    the model the AI models configuration names for the job where services read configuration from the database
+    (config/ai_models.py). The engine `none` turns summaries off."""
     from meta_harness.config import ai_models
 
     return ai_models.with_model(JOB, _filed())
@@ -226,14 +190,14 @@ def settings() -> dict[str, Any]:
 
 def check_settings() -> None:
     """Raises RuntimeError naming what is wrong with config/planner.json's health_issue. At startup: a bad one
-    stops the planner, since filing with it would call the wrong model or none."""
+    stops the planner, since a summary written with it would call the wrong model or none."""
     name = PLANNER_CONFIG_PATH.name
     try:
         config = settings()
     except (OSError, ValueError, KeyError) as err:
         raise RuntimeError(f"{name}: no health_issue settings ({err})") from err
     if not isinstance(config.get("engine"), str) or not config["engine"]:
-        raise RuntimeError(f"{name}: health_issue.engine must name one, or none to turn drafting off")
+        raise RuntimeError(f"{name}: health_issue.engine must name one, or none to turn summaries off")
     if config["engine"] != "none" and (not isinstance(config.get("model"), str) or not config["model"]):
         raise RuntimeError(f"{name}: health_issue.model must name one")
     for key in ("max_response_tokens", "body_chars"):
@@ -298,12 +262,19 @@ def scrub(text: str, named: dict[str, str] | None = None) -> str:
 
 
 def template(text: str, named: dict[str, str] | None = None) -> str:
-    """A message as its template, scrubbed: quoted text and every word holding a digit masked, cut to
-    SAMPLE_CHARS. It says what the line logs, and nothing of whom or what it named."""
+    """A message as its template, scrubbed: quoted text and every word holding a digit masked, but a route or a
+    file's path (KEPT_WORD), cut to SAMPLE_CHARS. It says what the line logs and which code it names, and nothing of
+    whom or what it named."""
     text = QUOTED.sub("'…'", scrub(text, named))
-    text = DIGITS.sub(lambda m: m.group(0) if m.group(0).startswith(CODE_HOST) else "#", text)
+    text = DIGITS.sub(lambda m: m.group(0) if _kept(m.group(0)) else "#", text)
     text = " ".join(text.split())
     return text if len(text) <= SAMPLE_CHARS else text[: SAMPLE_CHARS - 1].rstrip() + "…"
+
+
+def _kept(word: str) -> bool:
+    """Whether a word holding a digit stays in a template: an address on the code host, a route or a file's path,
+    before the punctuation that ends a clause."""
+    return word.startswith(CODE_HOST) or KEPT_WORD.fullmatch(word.rstrip(".,;:)")) is not None
 
 
 def code_around(path: str, line: int | None) -> str:
@@ -371,36 +342,6 @@ def raised_code(problem: dict[str, Any]) -> str:
     return code_around(*place) if place else ""
 
 
-def find_why(problem: dict[str, Any]) -> str:
-    """The Fix section of an issue whose record carried no exception, written by code: the model is shown nothing
-    that says why the problem happens, and a cause it named from the logging line alone was a guess."""
-    where = f"{problem['path']}:{problem['line']}" if problem["path"] and problem["line"] else problem["path"]
-    calls = f"the code that calls `{where}`" if where else "the code that logs this message"
-    return (
-        "The line that logged this only reports the failure, and its record carried no exception. "
-        f"Find why it happens first, starting from {calls}."
-    )
-
-
-def prompt(
-    problem: dict[str, Any], code: str, chars: int, named: dict[str, str] | None = None, at_raise: str = ""
-) -> prompts.Prompt:
-    """The model's prompt: the facts, the messages as templates and the code around the logging line, each fenced
-    and labeled as data (config/prompts/health-issue-input.txt). For a record that carried an exception, also where
-    it was raised and the code there, at_raise (health-issue-exception-input.txt). What is cut for length is cut
-    from the end, so the logging line's code goes first."""
-    parts: dict[str, prompts.Piece] = {
-        "facts": "\n".join(facts(problem)),
-        "messages": "\n".join(templates(problem, named or {})),
-    }
-    missing = prompts.render("health-issue-no-code")
-    if frames := raised(problem):
-        return within(
-            EXCEPTION_INPUT, chars, **parts, frames="\n".join(frames), raised=at_raise or missing, code=code or missing
-        )
-    return within(INPUT, chars, **parts, code=code or missing)
-
-
 def within(name: str, chars: int, **parts: prompts.Piece) -> prompts.Prompt:
     """The prompt of fenced parts, at most chars long: what is cut is the end of the last parts' text, inside its
     fence, so every fence closes. A part cannot close its fence: its own fences are written with quotes."""
@@ -414,66 +355,29 @@ def within(name: str, chars: int, **parts: prompts.Piece) -> prompts.Prompt:
     return prompts.render(name, **cut)
 
 
-async def draft(
-    problem: dict[str, Any],
-    code: str,
-    transport: httpx.AsyncBaseTransport | None = None,
-    named: dict[str, str] | None = None,
-    at_raise: str = "",
-) -> Draft:
-    """One call of the health_issue job that drafts the issue's title and its Problem, Fix and Tests sections. The
-    model writes the fix only for a record that carried an exception, from where it was raised and the code there
-    (at_raise). For any other record nothing shown says why, so the model names no cause and code writes the Fix
-    section (find_why).
-
-    Raises:
-        FilingError: The job has no model, the gateway is not set, cannot be reached after its retries, refused,
-            answered what is not JSON, or the model left a part empty.
-    """
-    config = settings()
-    explained = bool(raised(problem))
-    schema = SCHEMA if explained else NO_EXCEPTION_SCHEMA
-    data, model, usd_cost = await structured(
-        prompts.render(SYSTEM if explained else NO_EXCEPTION_SYSTEM),
-        prompt(problem, code, int(config["body_chars"]), named, at_raise),
-        schema,
-        transport,
-        "File the issue again",
-    )
-    parts = {name: " ".join(str(data.get(name) or "").split()) if name == "title" else str(data.get(name) or "").strip()
-             for name in schema["required"]}  # fmt: skip
-    if empty := [name for name, text in parts.items() if not text]:
-        raise FilingError(f"the model left {', '.join(empty)} empty. File the issue again")
-    return Draft(
-        title=parts["title"][:TITLE_CHARS],
-        problem=parts["problem"],
-        fix=parts["fix"] if explained else find_why(problem),
-        tests=parts["tests"],
-        model=model,
-        usd_cost=usd_cost,
-    )
-
-
 async def structured(
     system: prompts.Prompt,
     shown: prompts.Prompt,
     schema: dict[str, Any],
     transport: httpx.AsyncBaseTransport | None,
     again: str,
+    job: str = JOB,
+    config: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str, str]:
-    """One call of the health_issue job through the HTTP Gateway, with the charter and the writing rules after its
-    system prompt: what the issue draft and the summary (health/summary.py) both ask. Returns the model's data, the
-    model as engine:model, and what the call cost. again: what to do after a failure, ending each message.
+    """One call of a System health job through the HTTP Gateway, with the charter and the writing rules after its
+    system prompt: what the check of a problem's code (health/assess.py, the health_check job, with its config) and
+    the summary (health/summary.py, this module's health_issue job) both ask. Returns the model's data, the model as
+    engine:model, and what the call cost. again: what to do after a failure, ending each message.
 
     Raises:
         FilingError: The job has no model, the gateway is not set, cannot be reached after its retries, refused,
             answered what is not JSON, or the model did not finish.
     """
-    config = settings()
+    config = config or settings()
     try:
         answer = await ai.ask(
             work.current(),
-            "health_issue",
+            job,
             f"{config.get('engine')}:{config.get('model')}",
             writing_rules.after(charter.after(system)),
             shown,
@@ -487,36 +391,35 @@ async def structured(
     return answer.data, answer.model, answer.usd
 
 
-def body(problem: dict[str, Any], drafted: Draft, repo: str, named: dict[str, str] | None = None) -> str:
-    """The issue's description: the problem's summary when it has one (health/summary.py), the Problem, Fix and
-    Tests sections, then what code writes: the facts, the newest message as its template, where the exception was
-    raised when the record carried one, the `Paths:` line, the directories of the logging file and of the
-    innermost frame in Muxxy's code, where the fault most likely is, and the `Repo:` line naming Muxxy's own repo,
-    which a goal that watches the label reads as the issue's repo (jira.repos_named)."""
+# What an issue a sysadmin filed after a check that found no fault, or could not tell, asks for in place of a fix
+# and a test the check did not write.
+FIND_FIRST = "Find out first whether this is a fault in Muxxy, starting from the code the check cites."
+TEST_ONCE_KNOWN = "Once the fault is known, write the test that fails before the fix and passes after it."
+
+
+def body(problem: dict[str, Any], found: "assess.Check", repo: str, named: dict[str, str] | None = None) -> str:
+    """The issue's description, built from the check of its code (health/assess.py): what the line reports under
+    "In short" (the problem's summary, store._shown) with the next step, the code the check cites, then the
+    Problem, Fix and Tests sections it drafted for a bug. For a check that found no fault, or could not tell, which a
+    sysadmin filed all the same: what it found, then a Fix and a Tests section code writes. Then what code writes:
+    the facts, the newest message as its template, where the exception was raised when the record carried one, the
+    `Paths:` line, the directories of the logging file, of the innermost frame in Muxxy's code and of the code a bug's
+    check cites, where the fault most likely is, and the `Repo:` line naming Muxxy's own repo, which a goal that
+    watches the label reads as the issue's repo (jira.repos_named)."""
     places = [problem["path"], *(place[0] for place in [problems.own_frame(raised(problem))] if place)]
+    if found.bug:
+        places += [cite.split(":")[0] for cite in found.cites]
     directories = list(dict.fromkeys(str(PurePosixPath(path).parent) for path in places if path))
     directories = [directory for directory in directories if directory != "."]
-    summary = str(problem.get("summary") or "")
-    lines = [
-        *([SUMMARY_HEADING, "", summary, "", NEXT_FILED, ""] if summary else []),
-        "## Problem",
-        "",
-        drafted.problem,
-        "",
-        "## Fix",
-        "",
-        drafted.fix,
-        "",
-        "## Tests",
-        "",
-        drafted.tests,
-        "",
-        "## What the services logged",
-        "",
-        *facts(problem),
-        "",
-        *_fenced(templates(problem, named or {})[0]),
-    ]
+    summary = str(problem.get("summary") or found.reports)
+    lines = [SUMMARY_HEADING, "", summary, "", NEXT_FILED, ""]
+    if found.bug:
+        lines += ["## Code the check cites", "", *assess.cited(found), ""] if found.cites else []
+        lines += ["## Problem", "", found.problem, "", "## Fix", "", found.fix, "", "## Tests", "", found.tests]
+    else:
+        lines += ["## What Muxxy's check found", "", *assess.found_text(found), "", "## Fix", "", FIND_FIRST, ""]
+        lines += ["## Tests", "", TEST_ONCE_KNOWN]
+    lines += ["", "## What the services logged", "", *facts(problem), "", *_fenced(templates(problem, named or {})[0])]
     if frames := raised(problem):
         lines += ["", RAISED_AT, "", *_fenced("\n".join(frames))]
     if directories:
@@ -557,6 +460,7 @@ def update_text(problem: dict[str, Any], then: dict[str, Any] | None, what: str 
         QUIET: "System health has not seen this problem in the last day.",
         BACK: "This problem came back after this issue was closed, so System health opened it again.",
         KIND: NOW_CALLED.get(str(problem.get("kind")), ""),
+        REOPENED: "This problem came back after this issue was closed, and a sysadmin opened it again.",
     }[what]
     lines = [
         *([f"{IN_SHORT} {summary}", ""] if summary else []),
@@ -724,9 +628,9 @@ def _filed_before(problem: dict[str, Any], body: str) -> bool:
 
 
 async def _check_tracker(writer: Any, health: health_settings.Settings) -> None:
-    """Checks, before any draft is paid for, that the tracker takes the label and lists the issue type. The
-    project was read by the search for an issue that holds the signature. Whether the tracker's account may write
-    there is known only once it writes.
+    """Checks, before any check of the problem's code is paid for, that the tracker takes the label and lists the
+    issue type. The project was read by the search for an issue that holds the signature. Whether the tracker's
+    account may write there is known only once it writes.
 
     Raises:
         FilingError: The tracker refused the label, or its project lists other issue types.
@@ -753,7 +657,8 @@ async def _check_tracker(writer: Any, health: health_settings.Settings) -> None:
 
 def _claim(signature: str, now: datetime) -> None:
     """Holds the problem for one filing, so a second press or a sweep never files it twice. A filed problem whose
-    issue is gone may be filed again.
+    issue is gone may be filed again, and so may one whose closed issue came back and its check left it closed
+    (store.reopens), which opens that issue again.
 
     Raises:
         store.NotFound: No problem has that signature.
@@ -763,9 +668,10 @@ def _claim(signature: str, now: datetime) -> None:
         # A pattern across tasks is filed only by a sysadmin's press, for a person to fix: no sweep files one.
         held = conn.execute(
             "UPDATE planner.health_problem SET filing_since = %s WHERE signature = %s "
-            "AND (state = %s OR (state = %s AND issue_missing_at IS NOT NULL)) AND applies AND kind = %s "
+            "AND (state = %s OR (state = %s AND (issue_missing_at IS NOT NULL OR (issue_closed_at IS NOT NULL "
+            "AND assessment->>'closed' IS NOT NULL AND assessment->>'verdict' <> %s)))) AND applies AND kind = %s "
             "AND (filing_since IS NULL OR filing_since < %s) RETURNING signature",
-            (now, signature, rules.SUGGESTED, rules.FILED, rules.DEFECT, now - FILING_HOLDS),
+            (now, signature, rules.SUGGESTED, rules.FILED, rules.BUG, rules.DEFECT, now - FILING_HOLDS),
         ).fetchone()
         if held:
             return
@@ -792,9 +698,10 @@ def _claim(signature: str, now: datetime) -> None:
     raise store.Refused("a filing of this problem is under way. Read the Health page again in a minute")
 
 
-def _release(signature: str, claimed: datetime, failed: str) -> str | None:
-    """Ends this filing's hold, and records why it failed. A hold another filing took since is left alone. Returns
-    the problem's state when this hold ended, None when another filing held it."""
+def _release(signature: str, claimed: datetime, failed: str | None) -> str | None:
+    """Ends this filing's hold, and records why it failed: None for a filing its check stopped, which did not fail.
+    A hold another filing took since is left alone. Returns the problem's state when this hold ended, None when
+    another filing held it."""
     with db.session(autocommit=True) as conn:
         row = conn.execute(
             "UPDATE planner.health_problem SET filing_since = NULL, filing_tried_at = %s, filing_error = %s "
@@ -832,7 +739,7 @@ def _record(
         conn.execute(
             "UPDATE planner.health_problem SET state = CASE WHEN state = %s THEN %s ELSE state END, issue_ref = %s, "
             "issue_url = %s, filed_at = %s, filed_by = %s, noted = %s, noted_at = %s, issue_read_at = %s, "
-            "filing_since = NULL, filing_tried_at = NULL, filing_error = NULL, draft = NULL, draft_failed_at = NULL, "
+            "filing_since = NULL, filing_tried_at = NULL, filing_error = NULL, "
             "auto_seen_at = NULL, issue_closed_at = NULL, issue_closed_as = NULL, issue_missing_at = NULL, "
             "issue_read_error = NULL, summary_told = %s, summary_told_at = %s, comment_failed_at = NULL, "
             "issue_labeled = %s, updated_at = now() WHERE signature = %s",
@@ -867,50 +774,6 @@ def _set(signature: str, **values: Any) -> None:
             sql.SQL("UPDATE planner.health_problem SET {} WHERE signature = %s").format(columns),
             (*[Jsonb(v) if isinstance(v, dict) else v for v in values.values()], signature),
         )
-
-
-def _drafts_failed(now: datetime) -> int:
-    with db.session(autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT count(*) FROM planner.health_problem WHERE draft_failed_at > %s", (now - DRAFT_FAILURE_WAIT,)
-        ).fetchone()
-    return int(row[0]) if row else 0
-
-
-async def _drafted(
-    problem: dict[str, Any], named: dict[str, str], transport: httpx.AsyncBaseTransport | None, now: datetime
-) -> tuple[Draft, bool]:
-    """The problem's kept draft, or a new one, which is kept at once. Returns it and whether it was paid for now.
-
-    Raises:
-        FilingError: A draft for the problem failed in the last day, too many failed today, or this one failed.
-    """
-    kept = problem["row"].get("draft")
-    if isinstance(kept, dict):
-        try:
-            return Draft(**kept), False
-        except TypeError:
-            pass  # A draft kept in another shape is drafted again.
-    failed_at = problem["row"].get("draft_failed_at")
-    if failed_at is not None and now - failed_at < DRAFT_FAILURE_WAIT:
-        raise FilingError(
-            f"drafting this issue failed at {_when(failed_at)}, so it is not drafted again before "
-            f"{_when(failed_at + DRAFT_FAILURE_WAIT)}. Read the planner's log for why"
-        )
-    if await asyncio.to_thread(_drafts_failed, now) >= DRAFT_FAILURES_PER_DAY:
-        raise FilingError(
-            f"{DRAFT_FAILURES_PER_DAY} drafts failed in the last day, so none is tried until a day after the first. "
-            "Read the planner's log for why, and check the job Write a System health issue under AI models"
-        )
-    code = await asyncio.to_thread(code_around, problem["path"], problem["line"])
-    at_raise = await asyncio.to_thread(raised_code, problem)
-    try:
-        drafted = await draft(problem, code, transport, named, at_raise)
-    except FilingError:
-        await asyncio.to_thread(_set, problem["signature"], draft_failed_at=now)
-        raise
-    await asyncio.to_thread(_set, problem["signature"], draft=asdict(drafted), draft_failed_at=None)
-    return drafted, True
 
 
 async def _settle(writer: Any, ref: str, health: health_settings.Settings) -> None:
@@ -950,14 +813,16 @@ async def file(
     transport: httpx.AsyncBaseTransport | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Files a suggested problem as an issue, or links it to the open issue that already holds its signature.
-    Returns the issue's ref, its address, and whether it was linked rather than made.
+    """Files a suggested problem as an issue, or links it to the open issue that already holds its signature, once
+    its code is checked (health/assess.py). Returns the issue's ref, its address, and whether it was linked rather
+    than made. Automatic filing files only a bug: for any other answer it files nothing, ends its hold with no error,
+    and returns no ref.
 
     Raises:
         store.NotFound: No problem has that signature.
         store.Refused: Suggestions or System health are off, or the problem is not suggested; the message says
             what to do.
-        FilingError: It could not be drafted, or the tracker refused it.
+        FilingError: It could not be checked, or the tracker refused it.
         outbound.Blocked: The text could not be checked for credentials, so it was not posted.
     """
     now = now or datetime.now(UTC)
@@ -966,7 +831,7 @@ async def file(
         raise store.Refused(why)
     await asyncio.to_thread(_claim, signature, now)
     try:
-        filed = await _file(signature, tracker, health, by, transport, now)
+        filed = await _file(signature, tracker, events, health, by, transport, now)
     except BaseException as err:
         state = await asyncio.to_thread(
             _release, signature, now, str(err) or "it failed in a way Muxxy did not foresee: the planner's log says why"
@@ -975,6 +840,10 @@ async def file(
             # Needs you says why the filing failed.
             _changed(events, {"signature": signature, "state": state}, "its filing failed")
         raise
+    if not filed["ref"]:
+        # Its check found no fault, or could not tell: nothing was filed, and nothing failed.
+        await asyncio.to_thread(_release, signature, now, None)
+        return filed
     events.emit("health_issue_filed", {"signature": signature, "by": by, **filed}, actor=by)
     return filed
 
@@ -982,6 +851,7 @@ async def file(
 async def _file(
     signature: str,
     tracker: Any,
+    events: Any,
     health: health_settings.Settings,
     by: str,
     transport: httpx.AsyncBaseTransport | None,
@@ -1015,59 +885,108 @@ async def _file(
         url = _url(writer, found)
         await asyncio.to_thread(_record, signature, found, url, by, _noted(problem), now, given, told)
         return {"ref": found, "url": url, "linked": True, "model": "", "usd_cost": "0"}
+    if store.reopens(problem["row"]):
+        return await _reopen(writer, problem, by, now)
     await _check_tracker(writer, health)
     named = await asyncio.to_thread(titles, [*problem["tasks"], *problem["goals"]])
-    drafted, paid = await _drafted(problem, named, transport, now)
+    found, paid = await assess.checked(problem, named, events, transport, now)
+    if not found.bug and by == AUTOMATIC:
+        return {"ref": "", "url": "", "linked": False, "model": found.model, "usd_cost": found.usd_cost}
+    # The issue opens with what the line reports, the problem's summary from now on (store._shown).
+    problem["summary"] = summary = found.reports
     where = outbound.destination_of(health.tracker)
     title = await outbound.prepare(
-        scrub(drafted.title, named), outbound.Context(where, outbound.TITLE, outbound.GENERATED, redact=True)
+        scrub(found.title or found.reports, named)[:TITLE_CHARS],
+        outbound.Context(where, outbound.TITLE, outbound.GENERATED, redact=True),
     )
     text = await outbound.prepare(
-        scrub(body(problem, drafted, health.repo, named), named),
+        scrub(body(problem, found, health.repo, named), named),
         outbound.Context(
-            where, outbound.BODY, outbound.GENERATED, Provenance(ISSUE, model=drafted.model, by=by), redact=True
+            where, outbound.BODY, outbound.GENERATED, Provenance(ISSUE, model=found.model, by=by), redact=True
         ),
     )
     try:
         made = await writer.create_issue(health.repo, title, text, [health_settings.LABEL] if labeled else [])
     except (TrackerError, ValueError) as err:
         cost = (
-            f" Its draft cost ${drafted.usd_cost} and is kept, so filing it again pays for no new draft."
-            if paid
-            else ""
+            f" Its check cost ${found.usd_cost} and is kept, so filing it again pays for no new check." if paid else ""
         )
         raise FilingError(f"the tracker refused the issue: {err}.{cost}") from err
     await _settle(writer, made.ref, health)
     url = _url(writer, made.ref)
     await asyncio.to_thread(_record, signature, made.ref, url, by, _noted(problem), now, labeled, summary)
-    # The draft's cost is recorded once, with the filing it was paid for, whichever try that was.
-    return {"ref": made.ref, "url": url, "linked": False, "model": drafted.model, "usd_cost": drafted.usd_cost}
+    # The check's cost is recorded once, with the filing it was paid for, whichever try that was.
+    return {"ref": made.ref, "url": url, "linked": False, "model": found.model, "usd_cost": found.usd_cost}
+
+
+async def _reopen(writer: Any, problem: dict[str, Any], by: str, now: datetime) -> dict[str, Any]:
+    """A sysadmin's File issue on a problem whose closed issue came back and whose check left it closed
+    (store.reopens): the issue opens again, with the label its problem decides on first, and a comment that says
+    what the check found. No second check is paid for: the press decides.
+
+    Raises:
+        FilingError: The tracker refused to open the issue or to comment on it.
+    """
+    row, signature = problem["row"], str(problem["signature"])
+    ref = str(row["issue_ref"])
+    found = assess.Check.of(store.checked(row))
+    summary = str(problem.get("summary") or "")
+    untold = summary if summary and summary != row.get("summary_told") else ""
+    lines = [update_text(problem, row.get("noted"), REOPENED, untold)]
+    if found is not None:
+        lines += ["", *assess.found_text(found)]
+    try:
+        await _relabel(writer, row)
+        await writer.set_status(ref, TODO)
+        await _comment(writer, ref, "\n".join(lines))
+    except (TrackerError, ValueError) as err:
+        raise FilingError(f"the tracker would not open {ref} again: {err}. Press File issue again later") from err
+    url = _url(writer, ref)
+    await asyncio.to_thread(
+        _record,
+        signature,
+        ref,
+        url,
+        by,
+        _noted(problem),
+        now,
+        row.get("issue_labeled"),
+        untold or row.get("summary_told"),
+    )
+    return {"ref": ref, "url": url, "linked": True, "model": "", "usd_cost": "0"}
 
 
 def _due(now: datetime) -> list[str]:
     """The suggested high defects a sweep files on its own, newest first, past any automatic try that failed
-    within the hour, at most MOST_PER_PASS of them."""
+    within the hour, at most MOST_PER_PASS of them. One whose kept check found no fault, or could not tell, waits
+    until it is due for another check (assess.waits): a pass claims nothing for it."""
     with db.session(autocommit=True) as conn:
-        rows = conn.execute(
-            "SELECT signature FROM planner.health_problem WHERE state = %s AND kind = %s AND priority = %s "
-            # One that no longer applies is filed by nobody (rules.applies).
-            "AND applies AND (filing_tried_at IS NULL OR filing_tried_at < %s) "
-            # A pattern across tasks (store.pattern) is never filed.
-            "AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) ORDER BY last_seen DESC LIMIT %s",
-            (rules.SUGGESTED, rules.DEFECT, rules.HIGH, now - RETRY_AFTER, MOST_PER_PASS),
-        ).fetchall()
-    return [row[0] for row in rows]
+        with conn.cursor(row_factory=dict_row) as cur:
+            rows = cur.execute(
+                "SELECT signature, assessment, plan_left_out FROM planner.health_problem WHERE state = %s "
+                "AND kind = %s AND priority = %s "
+                # One that no longer applies is filed by nobody (rules.applies).
+                "AND applies AND (filing_tried_at IS NULL OR filing_tried_at < %s) "
+                # A pattern across tasks (store.pattern) is never filed.
+                "AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) ORDER BY last_seen DESC",
+                (rules.SUGGESTED, rules.DEFECT, rules.HIGH, now - RETRY_AFTER),
+            ).fetchall()
+        week = store.week_counts(conn, now) if any(row["assessment"] for row in rows) else {}
+    due = [str(row["signature"]) for row in rows if not assess.waits(row, week.get(str(row["signature"]), 0))]
+    return due[:MOST_PER_PASS]
 
 
 def _left(now: datetime) -> list[str]:
-    """Marks each high defect a pass left suggested, so Needs you asks the sysadmin to file it. Returns the problems
-    marked now."""
+    """Marks each high defect a pass left suggested, so Needs you asks the sysadmin to file it, but one whose check
+    found no fault or could not tell. Returns the problems marked now."""
     with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "UPDATE planner.health_problem SET auto_seen_at = %s WHERE state = %s AND kind = %s AND priority = %s "
             "AND applies AND auto_seen_at IS NULL AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) "
-            "RETURNING signature",
-            (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH),
+            # One its check found no fault in, or could not tell, was left on purpose: its card says why, and an
+            # unsure one is asked about as such (planner/actions.for_health).
+            "AND (assessment IS NULL OR assessment->>'verdict' = %s) RETURNING signature",
+            (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH, rules.BUG),
         ).fetchall()
     return [str(row[0]) for row in rows]
 
@@ -1079,8 +998,9 @@ async def file_due(
     transport: httpx.AsyncBaseTransport | None = None,
     now: datetime | None = None,
 ) -> list[str]:
-    """With `file_issues` automatic, files each suggested high defect. Returns the refs filed. One that fails is
-    logged and tried again after RETRY_AFTER; each left unfiled is marked and recorded, for Needs you."""
+    """With `file_issues` automatic, files each suggested high defect its check calls a bug (health/assess.py).
+    Returns the refs filed. One that fails is logged and tried again after RETRY_AFTER; each left unfiled is marked
+    and recorded, for Needs you."""
     now = now or datetime.now(UTC)
     if mode(health) != AUTOMATIC:
         return []
@@ -1107,7 +1027,8 @@ async def file_due(
                 extra={"problem": "defect"},
             )
             continue
-        refs.append(filed["ref"])
+        if filed["ref"]:
+            refs.append(filed["ref"])
     for signature in await asyncio.to_thread(_left, now):
         _changed(events, {"signature": signature, "state": rules.SUGGESTED}, "automatic filing left it unfiled")
     return refs
@@ -1223,10 +1144,17 @@ async def _told(writer: Any, problem: dict[str, Any], text: str, summary: str, n
     await asyncio.to_thread(_set, signature, comment_failed_at=None, **told)
 
 
-async def follow(tracker: Any, now: datetime | None = None, events: Any = None) -> int:
+async def follow(
+    tracker: Any,
+    now: datetime | None = None,
+    events: Any = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> int:
     """For each filed problem: reads its issue (hourly, or daily once a read failed), and tells it what changed,
-    with a summary it was not yet given. Each change to a problem that Needs you reads is recorded on `events`.
-    Returns how many comments it posted. One that fails is logged and tried at the next sweep."""
+    with a summary it was not yet given. A problem that came back after its issue closed is checked once for that
+    close (health/assess.py), and its issue opens again only for a bug. Each change to a problem that Needs you
+    reads is recorded on `events`. Returns how many comments it posted. One that fails is logged and tried at the
+    next sweep."""
     now = now or datetime.now(UTC)
     posted = 0
     for signature in await asyncio.to_thread(_followed):
@@ -1262,8 +1190,14 @@ async def follow(tracker: Any, now: datetime | None = None, events: Any = None) 
             if closed is not None:
                 if problem["row"]["last_seen"] <= closed or not await asyncio.to_thread(_back_since, signature, closed):
                     continue
-                # It came back after its issue closed: the issue opens again and says so, with the label its
-                # problem decides on first, so a goal that watches the label never takes up a held one.
+                # It came back after its issue closed: checked once for this close before the issue opens again.
+                found = await _checked_back(problem, closed, events, transport, now)
+                if found is None or not found.bug:
+                    continue
+                summary = found.reports
+                untold = summary if summary != told else ""
+                # A bug: the issue opens again and says so, with the label its problem decides on first, so a goal
+                # that watches the label never takes up a held one.
                 await _relabel(writer, row)
                 await writer.set_status(ref, TODO)
                 await _told(writer, problem, update_text(problem, row.get("noted"), BACK, untold), untold, now)
@@ -1297,8 +1231,38 @@ async def follow(tracker: Any, now: datetime | None = None, events: Any = None) 
     return posted
 
 
+async def _checked_back(
+    problem: dict[str, Any],
+    closed: datetime,
+    events: Any,
+    transport: httpx.AsyncBaseTransport | None,
+    now: datetime,
+) -> "assess.Check | None":
+    """The check of a problem that came back after its issue closed, made once for that close (health/assess.py):
+    kept, or new. A new one that found no fault, or could not tell, is recorded, so Needs you and the Health page
+    read the problem again. None while no check can be had: one that failed is logged once, and tried again a day
+    later. Health/verifying.py checks a fix's regression the same way."""
+    signature = str(problem["signature"])
+    try:
+        named = await asyncio.to_thread(titles, [*problem["tasks"], *problem["goals"]])
+        found, paid = await assess.checked(problem, named, events, transport, now, closed)
+    except FilingError as err:
+        if err.sent:
+            # A check that waits after a failure sends nothing, and says nothing again.
+            log.warning(
+                "system health could not check problem %s, which came back after its issue closed: %s",
+                signature,
+                err,
+                extra={"problem": "outside"},
+            )
+        return None
+    if paid and not found.bug:
+        _changed(events, problem["row"], "it came back after its issue closed, and its check left the issue closed")
+    return found
+
+
 async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
-    """System health's filing pass (`_sweep`), as the deployment's own work: its keys pay for the drafts and the
+    """System health's filing pass (`_sweep`), as the deployment's own work: its keys pay for the checks and the
     summaries the pass writes. With no payer named, each of those model calls was refused (user_keys.NoPayer), so
     production wrote no summary at all (2026-12-05)."""
     with work.Work.for_deployment("Muxxy Health").run():
