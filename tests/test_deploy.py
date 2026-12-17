@@ -1753,3 +1753,31 @@ def test_a_file_moved_into_docs_or_the_console_still_runs_the_checks():
     module, _ = _checks_scripts()
     assert module.scope(["src/a.py", "docs/a.py"]) == "run"
     assert module.scope(["src/a.py", "console/src/a.ts"]) == "run"
+
+
+def test_no_unit_puts_a_secret_on_its_command_line():
+    """The journal records each process's command line and the Ops Agent sends it on, so a secret goes in a file:
+    Postgres reads its password from a root-only env file the boot script writes."""
+    secret = re.compile(r"\$\{?MH_[A-Z_]*(PASSWORD|KEY|TOKEN|SECRET)|(PASSWORD|_KEY|TOKEN|SECRET)=")
+    for unit in UNITS.glob("*.service"):
+        for line in unit.read_text().splitlines():
+            if line.startswith(("ExecStart", "ExecStartPre", "ExecStop")):
+                assert not secret.search(line), (unit.name, line.split("=", 1)[0])
+    postgres = (UNITS / "mh-postgres.service").read_text()
+    assert "--env-file /etc/meta-harness/postgres.env" in postgres
+    boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+    written = boot.index('>"$ETC/postgres.env.new"')
+    last_umask = boot[:written].rsplit("umask ", 1)[1].split()[0]
+    assert last_umask == "077", "written root's alone"
+    assert 'mv "$ETC/postgres.env.new" "$ETC/postgres.env"' in boot
+
+
+def test_the_journal_goes_to_cloud_logging_without_command_lines():
+    """A journal entry's _CMDLINE is the writing process's command line, which no page reads and which once held
+    the database password."""
+    import yaml
+
+    agent = yaml.safe_load((ROOT / "deploy" / "vm" / "ops-agent.yaml").read_text())["logging"]
+    processors = [agent["processors"][name] for name in agent["service"]["pipelines"]["mh"]["processors"]]
+    dropped = [p["fields"]["jsonPayload._CMDLINE"]["omit_if"] for p in processors if p["type"] == "modify_fields"]
+    assert dropped == ['jsonPayload._CMDLINE =~ ".*"']

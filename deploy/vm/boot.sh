@@ -308,6 +308,11 @@ repos_config=$(secret MH_REPOS_CONFIG)
 printf '%s\n' "$repos_config" >"$ETC/repos.json.new"
 mv "$ETC/env.new" "$ETC/env"
 mv "$ETC/repos.json.new" "$ETC/repos.json"
+# Postgres's own settings, which docker run reads with --env-file (units/mh-postgres.service), so its password is on
+# no command line: the journal records each process's, and the Ops Agent sends the journal to Cloud Logging. Root's
+# alone, as umask 077 makes it.
+printf 'POSTGRES_USER=mh\nPOSTGRES_PASSWORD=%s\nPOSTGRES_DB=mh\n' "$pw" >"$ETC/postgres.env.new"
+mv "$ETC/postgres.env.new" "$ETC/postgres.env"
 for new in "$ETC"/github-app-*.pem.new; do mv "$new" "${new%.new}"; done
 chown root:mh "$ETC"/env "$ETC"/repos.json "$ETC"/github-app-*.pem
 chmod 640 "$ETC"/env "$ETC"/repos.json "$ETC"/github-app-*.pem

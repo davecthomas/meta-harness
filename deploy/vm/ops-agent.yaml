@@ -6,6 +6,9 @@
 # with what the call cost, the user it was for (X-Caller-Id) and its repo (X-Project-Id). The Logs page reads
 # it as Model calls (src/meta_harness/edge/logs.py). The path is the gateway's HTTP_COST_LOG_PATH
 # (units/mh-gateway@.service).
+# A journal entry carries the command line of the process that wrote it (_CMDLINE), which holds what a process was
+# started with. None of it is shown (src/meta_harness/edge/logs.py reads MESSAGE and _SYSTEMD_UNIT), and a secret
+# passed on a command line would reach every reader of the project's logs, so it is not sent.
 logging:
   receivers:
     mh_journald:
@@ -16,10 +19,16 @@ logging:
   processors:
     mh_gateway_costs_json:
       type: parse_json
+    mh_journald_no_command_line:
+      type: modify_fields
+      fields:
+        jsonPayload._CMDLINE:
+          omit_if: 'jsonPayload._CMDLINE =~ ".*"'
   service:
     pipelines:
       mh:
         receivers: [mh_journald]
+        processors: [mh_journald_no_command_line]
       mh_gateway_costs:
         receivers: [mh_gateway_costs]
         processors: [mh_gateway_costs_json]
