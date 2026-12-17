@@ -8,9 +8,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import code_hosts, fallback, issue_text, outbound
-from meta_harness.planner import filings, follow_ups, themes
+from meta_harness.planner import filings, follow_ups, issue_builder, themes
 from meta_harness.trackers.base import MOVED, THERE, UNSET, Issue, Ready, TrackerError
 
+from .test_issue_builder import spied
 from .test_planner import Events as Recorded
 
 PR = "https://github.com/o/r/pull/9"
@@ -246,7 +247,7 @@ def world(monkeypatch):
 
     monkeypatch.setattr(follow_ups.outbound, "for_tracker", passed)
     monkeypatch.setattr(follow_ups.outbound, "writing_outcomes", lambda checked: [])
-    monkeypatch.setattr(follow_ups.writing, "record", lambda *a, **k: None)
+    monkeypatch.setattr(issue_builder.writing, "record", lambda *a, **k: None)
     # No database here: each filing is made at once, and what each issue holds is kept in memory (filings.py has
     # its own tests).
     held: dict[str, str] = {}
@@ -261,7 +262,7 @@ def world(monkeypatch):
     async def hold(keys, repo, ref):
         held.update(dict.fromkeys(keys, ref))
 
-    monkeypatch.setattr(follow_ups.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
+    monkeypatch.setattr(filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
     monkeypatch.setattr(follow_ups.filings, "holding", holding)
     monkeypatch.setattr(follow_ups.filings, "hold", hold)
     return remembered
@@ -377,7 +378,7 @@ class Pickup(Tracker):
 
 @pytest.fixture
 def recorded(monkeypatch):
-    """Where filings.settle records an issue it could not move, as the planner installs it, with no project
+    """Where filings.move records an issue it could not move, as the planner installs it, with no project
     listed as naming no pick-up status yet."""
     events = Recorded()
     monkeypatch.setattr(filings, "_events", events)
@@ -390,11 +391,13 @@ def _pickups(events: Recorded) -> list[tuple[str, str]]:
     return [(p["ref"], p["state"]) for t, p in events.events if t == filings.PICKUP_EVENT]
 
 
-def test_a_follow_up_filed_in_a_project_with_a_pickup_status_moves_there(world, recorded):
+def test_a_follow_up_filed_in_a_project_with_a_pickup_status_moves_there(world, recorded, monkeypatch):
     tracker = Pickup()
+    drafts = spied(monkeypatch)
 
     filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2])), []))
 
+    assert [d.key.split(":")[0] for d in drafts] == ["follow-ups"], "filed by the issue builder"
     assert filed == ["github:o/r#50"] and tracker.status == {"github:o/r#50": "Ready for Development"}
     assert _pickups(recorded) == [], "nothing to ask anyone about"
 
@@ -560,7 +563,7 @@ def _filed_once(monkeypatch) -> dict[str, Issue]:
         filed[key] = await create()
         return filed[key]
 
-    monkeypatch.setattr(follow_ups.filings, "once", once)
+    monkeypatch.setattr(filings, "once", once)
     return filed
 
 

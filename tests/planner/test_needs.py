@@ -328,7 +328,6 @@ INPUTS = {
         "issue_closed",
         "issue_dropped",
         "issue_joined",
-        "issue_not_ready",
         "issue_refused",
         "issue_released",
         "issue_set_aside",
@@ -385,7 +384,10 @@ INPUTS = {
     ),
     "which outside systems are down, which holds work apart as waiting": ("outside_observed",),
     "the settings each service fell back from": ("settings_checked",),
-    "the issues Muxxy filed on its own and could not move to their pick-up status": ("filed_issue_pickup",),
+    # Which of them an open goal holds is the goal's issues above.
+    "the issues Muxxy filed that no open goal holds and could not move to their pick-up status": (
+        "filed_issue_pickup",
+    ),
     "System health's problems, and what informs a sysadmin": (
         "service_problem",
         "health_problem_changed",

@@ -15,11 +15,12 @@ import pytest
 from meta_harness import outbound, problems
 from meta_harness.health import assess, filing, rules, store
 from meta_harness.health.settings import LABEL, OLD_LABEL, Settings
-from meta_harness.planner import label_watch
+from meta_harness.planner import issue_builder, label_watch
 from meta_harness.outbound import credentials
 from meta_harness.run_service import writing
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, MOVED, UNSET, Issue, Ready, TrackerError
 
+from planner.test_issue_builder import spied
 from .test_store import NOW, Events, conn, migrated, problem  # noqa: F401
 from meta_harness import work
 
@@ -243,10 +244,15 @@ def _row(conn: psycopg.Connection, signature: str = "sig-loud") -> dict:
     return store.one(conn, signature, NOW)["row"]
 
 
-def test_a_suggested_defect_its_check_calls_a_bug_is_filed_from_the_check_with_redaction_forced(conn, offline) -> None:
+def test_a_suggested_defect_its_check_calls_a_bug_is_filed_from_the_check_with_redaction_forced(
+    conn, offline, monkeypatch
+) -> None:
     _seed(conn)
     tracker, events, model = Tracker(), Emitted(), Model()
+    drafts = spied(monkeypatch)
     filed = _file(tracker, events, model)
+    [draft] = drafts
+    assert draft.key == f"{filing.FILING_KEY}sig-loud" and draft.redact, "filed by the issue builder, once"
     assert filed["ref"] == "jira:VL-100" and filed["linked"] is False
     assert filed["url"] == "https://example.atlassian.net/browse/VL-100"
     # The model read the facts and the code, fenced as data, with the token taken out before it saw them.
@@ -354,6 +360,34 @@ def test_a_problem_that_waits_for_a_sysadmin_is_filed_without_the_label(conn, he
     [(_, body, labels)] = tracker.created
     assert labels == [] and _row(conn)["issue_labeled"] is False
     assert "\nRepo: o/muxxy\n" in body, "it still names the repo it is for"
+
+
+def test_a_lost_answer_to_an_unlabeled_problems_issue_files_no_second_issue(conn) -> None:
+    """No label finds an issue filed without one: a filing whose answer from the tracker was lost filed the problem
+    again on the next try. The issue carries its filing's mark (filings.once), which the next try finds."""
+    _seed(conn)
+    conn.execute("UPDATE planner.health_problem SET logger = 'meta_harness.health' WHERE signature = 'sig-loud'")
+
+    class Lost(Tracker):
+        """A tracker that creates the issue and whose answer is lost on the way back, once."""
+
+        lose = True
+
+        async def create_issue(self, repo: str, title: str, body: str, labels: list[str]) -> Issue:
+            made = await super().create_issue(repo, title, body, labels)
+            if self.lose:
+                self.lose = False
+                raise TrackerError("Jira did not answer in time", retryable=True)
+            return made
+
+    tracker, model = Lost(), Model()
+    with pytest.raises(filing.FilingError, match="the tracker refused the issue"):
+        _file(tracker, Emitted(), model)
+    filed = _file(tracker, Emitted(), model)
+
+    assert len(tracker.created) == 1 and tracker.created[0][2] == [], "one issue, with no label"
+    assert filed["ref"] == "jira:VL-100" and _row(conn)["issue_ref"] == "jira:VL-100"
+    assert tracker.ready == ["jira:VL-100"], "moved once it was found"
 
 
 def test_a_held_problem_that_comes_back_after_a_quiet_week_stays_on_its_open_issue(conn) -> None:
@@ -748,19 +782,20 @@ def test_the_issue_quotes_the_three_newest_different_messages(conn) -> None:
     assert samples == ["failed at step 2", "failed at step 1", "failed at step 0"]
 
 
-def test_a_project_with_no_pickup_status_is_logged_once_as_a_tracker_setting(monkeypatch, caplog) -> None:
+def test_a_project_with_no_pickup_status_is_logged_once_as_a_tracker_setting(conn, monkeypatch, caplog) -> None:
     """System health's issues sat in Draft with nothing said: their project named no pick-up status (2026-12-11)."""
 
     class NoPickup(Tracker):
         async def make_ready(self, ref: str) -> Ready:
             return Ready(UNSET, "trackers.jira.projects.VL.pickup_status", "The Jira project VL has no pick-up status")
 
-    monkeypatch.setattr(filing.filings.fallback, "DEFAULTED", {})
-    tracker = NoPickup()
+    _seed(conn)
+    monkeypatch.setattr(issue_builder.filings.fallback, "DEFAULTED", {})
+    tracker, events, model = NoPickup(), Emitted(), Model()
 
     with caplog.at_level("WARNING"):
-        asyncio.run(filing._settle(tracker, "jira:VL-100", HEALTH))
-        asyncio.run(filing._settle(tracker, "jira:VL-101", HEALTH))
+        _file(tracker, events, model, "sig-loud")
+        _file(tracker, events, model, "sig-quiet")
 
     [record] = [r for r in caplog.records if "pick-up status" in r.getMessage()]
     said = record.getMessage()

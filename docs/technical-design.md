@@ -516,11 +516,11 @@ GitHub closes an issue through the pull request's `Closes` line.
 **Stuck follow-ups.** A follow-up issue Muxxy filed (a `follow-ups:` row in `planner.filing`) can stay before its
 project's pick-up status when the move failed or a person moved it back. `planner/stuck_follow_ups.py` lists the open
 ones that are outside that status, skipping a project with no pick-up status, at `GET /v1/trackers/stuck-follow-ups`.
-Two sends act on one issue: move it to the pick-up status (`make_ready`) or close it as not to be done
+Two sends act on one issue: move it to the pick-up status (`filings.move`) or close it as not to be done
 (`close_unplanned`). A tracker refusal comes back with its reason. Nothing on this page moves until a person presses
-a button on the console's Stuck follow-ups page, which the Issue trackers configuration links to. A follow-up filed
-since `filings.settle` records what it could not move is also tried again on its own (`filings.recheck`) and listed
-on Needs you while the tracker refuses it.
+a button on the console's Stuck follow-ups page, which the Issue trackers configuration links to. A press records
+what became of the move on the retry list, as every move does: one that moved leaves Needs you at once, and
+`filings.recheck` tries one the tracker refused again, which Needs you lists while the tracker refuses it.
 
 While a task works, `planner/tracker_progress.py` tells its Jira issue each change once, keyed on the issue's saved
 progress. Started, a pull request opened, in review, done, failed and canceled each post one comment. A comment names
@@ -574,7 +574,8 @@ they sign in with.
 GitHub's list of people (`trackers/github.py`, `people`) holds logins and no emails, so the planner cannot match the
 goal's owner by email there. With no assignee named and no connected login, a GitHub issue stays unassigned.
 
-An issue created from a plan or a split gets this person right after it is created (`assign_new`). A part created by a
+An issue created from a plan or a split, or for a goal's own work (a base fix, a raised time limit), gets this person
+as soon as the issue builder has created it and moved it to its pick-up status (`assign_new`). A part created by a
 split gets the goal's resolved assignee. It does not copy the parent issue's assignee, so the two differ when someone
 assigned the parent by hand. An issue a goal takes in is assigned when its task starts, only if it has no assignee
 (`assign_started`). An issue that already has one keeps it. That includes an issue assigned to Muxxy's own Jira account:
@@ -1263,7 +1264,8 @@ tracker](#issue-trackers).
   goal holds is left out of a new goal, and the answer says so. A goal started from another goal's
   [What's left](#whats-left) takes every issue it was given or is not saved. An ended goal's issue moves to the new
   goal. A goal of another person is told of as "another person's goal", never by name (`owners.named_goal`).
-- A Jira project's `pickup_status` can hold back issues in other statuses (`planner/ready.py`).
+- A Jira project's `pickup_status` can hold back issues in other statuses (`planner/ready.py`). The issue builder
+  moves every issue Muxxy files to it ([Filing an issue](#filing-an-issue)).
 - Removing an issue cancels its unfinished task. If the task has an open pull request, removal needs `force` and
   leaves the pull request open.
 - The Remove dialog can also close the issue as won't do (`planner/close_removed.py`), after a comment that says who
@@ -1659,22 +1661,9 @@ cleared, and its first sweep builds the issues as they are in the tracker, with 
   and the next one finishes each as the person who approved it. Startup releases every other claim: one that names
   nobody, one older than 15 minutes, and one whose plan has a newer version. So **only one planner may run**.
 - Approving again skips issues already recorded. If the tracker refuses an issue, the goal stays in `planning`.
-- Every issue the planner files goes through `filings.once` (`planner/filings.py`): the plan's tasks and epic, a
-  base fix, follow-ups, security alerts and a split's parts. It records the filing's key before it asks the tracker,
-  and the issue's provenance line holds the key's mark (`filing`). A try cut between the tracker's answer and the
-  record looks for the mark among the repo's open issues, and files only when none has it. An issue recorded but
-  closed or deleted since is filed again. An issue Muxxy files on its own, with no goal to take it in, moves to its
-  project's pick-up status through `filings.settle`: System health's issues, the security alerts' and a review's
-  follow-ups alike. `settle` never raises. It records each issue it could not move as `filed_issue_pickup`, with
-  the state `refused` (the tracker said no), `untried` (Muxxy could not ask) or `unset` (the project names no pick-up
-  status). The planner installs its events for this as it starts (`filings.install`). `filings.recheck` runs every
-  10 minutes in the sweep turn. It reads each recorded issue again and tries the move again, recording `ready` or
-  `closed` once it moves or closes. Both read every `filed_issue_pickup` event a page at a time
-  (`filings.unmoved`), so an issue still waiting stays listed however many events came after it. Needs you lists each `refused` and `untried` issue as `move_filed_issue`
-  (`actions.for_unmoved`), for a sysadmin only. The need gives the tracker's reason and says to change the issue's
-  workflow or the pick-up status under Configuration, Issue trackers. A project with no pick-up status stays one
-  `fix_setting` need for the project. Before this, the move was tried once as the issue was filed. A follow-up filed
-  while its project named no pick-up status, or whose move failed, stayed in Draft with only a log line.
+- The approval files each draft's issue through the issue builder ([Filing an issue](#filing-an-issue)), in
+  dependency order. The approval records the issue in the plan and the goal's links as soon as it exists, before the builder
+  moves it to its pick-up status, so no other goal that watches its label takes it in first.
 - Approving a plan never replaces reading an outsider's issue.
 
 **YOLO** (`planner/yolo.py`) takes the Plan page's first button (`actions.plan_decision`) as the owner, with the
@@ -1697,6 +1686,52 @@ or again if another approval was running. Any other refusal leaves the plan for 
   A Split window the operator opened before Muxxy's try stays open with its drafts until they close it, also when
   the card moves to another Board column (the Board keeps open windows, `SplitWindows` in `sizing.tsx`). It warns
   that Muxxy's split may go first, and a refused Create (409) says the drafts were not saved.
+
+### Filing an issue
+
+Every issue Muxxy files goes through one builder, `issue_builder.write` (`planner/issue_builder.py`): the plan's tasks
+and epic (`planning.py`), a split's parts (`split_issue.py`), a goal's own issue for a base fix or a raised time limit
+(`goal_issue.py`), a review's follow-ups (`follow_ups.py`), the security alerts' issues (`security_alerts.py`) and
+System health's issues (`health/filing.py`). Each creator writes a `Draft`: its filing key, repo, title, body, labels,
+parent, who and what it names in its provenance, who wrote the body, and the goal that holds it or the person to
+assign. `write` does the same steps for each, in order:
+
+1. Signs it: the provenance line names the goal, the task, who filed it, the model and the filing key's mark.
+2. Prepares the title and body for the tracker (`outbound.prepare`). A model's words get the writing pass there; a
+   creator that composes a body from a model's words and its own runs the pass on the model's words first
+   (`issue_builder.checked`), which records `writing_checked` under the goal.
+3. Files it once for its key (`filings.once`). It records the key before it asks the tracker. A try cut between
+   the tracker's answer and the record looks for the mark among the repo's open issues, with the issue's label or
+   none, and files only when none has it. It files again an issue recorded but closed or deleted since. System
+   health's key is `system-health:` and the problem's signature.
+4. Lets the creator record the issue (`filed`) before the move, since a goal that watches the label may take it in
+   once it is in its pick-up status.
+5. Moves it to its project's pick-up status (`filings.settle`), then assigns it: to the person of the goal that
+   holds it (`assignees.assign_new`), else to the person the creator names (System health's assignee). It logs a
+   refused move, and a project with no pick-up status, here for every creator.
+
+The builder files an epic the same way, and neither moves nor assigns it. `write` raises only when the tracker made
+no issue. Once the tracker has made it, nothing after raises but what the creator's `filed` raises: the builder logs
+and records a refused move or assignee. No other code asks a tracker to create an issue
+(`tests/test_issue_writers.py`).
+
+`filings.move` is the one move of an issue to its pick-up status. The builder's settle step, `filings.recheck` and a
+press on a stuck follow-up all go through it. It records each issue that did not move as `filed_issue_pickup`, the
+one retry list, with the state `refused` (the tracker said no), `untried` (Muxxy could not ask) or `unset` (the
+project names no pick-up status). A tracker with no statuses (GitHub, Muxxy's own) records nothing. The planner
+installs its events for this as it starts (`filings.install`). `filings.recheck` runs every 10 minutes in the sweep
+turn. It reads each issue on the list again and tries the move again, recording `ready` or `closed` once it moves or
+closes. It does not move an issue whose task a goal made: Muxxy moves an issue it works on through its statuses, and
+a tracker moves an issue to its pick-up status from any status, In Progress too. It records that issue as `started`,
+which ends its wait. An issue the tracker cannot read now stays on the list. Every reader reads every `filed_issue_pickup`
+event a page at a time (`filings.unmoved`), so an issue still waiting stays listed however many events came after
+it.
+
+Muxxy asks about each `refused` and `untried` issue on the list in one place. For an issue an open goal holds, the
+goal's page asks its owner (`filings.unmoved_of`, `ready.needs`). Needs you lists every other one as
+`move_filed_issue`, for a sysadmin only (`needs.unmoved_part`, `actions.for_unmoved`). The need gives the tracker's
+reason and says to change the issue's workflow or the pick-up status under Configuration, Issue trackers. A project
+with no pick-up status stays one `fix_setting` need for the project.
 
 ### Picking issues
 
@@ -3025,9 +3060,10 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   names the repo, each check, its limit and usual time, and how many tasks wait (`said.limit_too_low`, the one
   wording, which the task's card, its Task Manager's wait and the issue also use). Every level of autonomy lists it.
   Its button, Raise the time limit (`POST /v1/goals/{id}/check-limit`), files one issue in the goal's tracker
-  (`planner/goal_issue.py`, as a base fix does), once for the repo, check and limit (`filings.once`), with no goal in
-  its filing key. Its acceptance checks are commands that find the job that runs each check in `.github/workflows`
-  and pass once its `timeout-minutes` is at least twice the usual time. Its change to the workflow file is approved
+  (`planner/goal_issue.py`, as a base fix does), once for the repo, check and limit, with no goal in its filing key,
+  through the issue builder ([Filing an issue](#filing-an-issue)). Its acceptance checks are commands that find the
+  job that runs each check in `.github/workflows` and pass once its `timeout-minutes` is at least twice the usual
+  time. Its change to the workflow file is approved
   as any other workflow change is. While the issue is open under a goal that has not ended, no need lists that limit,
   and each waiting task's wait names the issue (Who acts on a task). The `check_limit_raise_started` event says it
   started.
@@ -3138,7 +3174,8 @@ closes the task. Closing it without a merge cancels the task.
   alert that shares one of these with an open issue goes on that issue as a comment. The planner records each alert
   once, with what it fixes and the issue it went to (`planner.security_alert`). A pass files or comments on at most
   ten issues per repo, the critical first (`planner/security_alerts.py`). Each new issue has the label
-  `muxxy-health-security` and moves to its project's pick-up status (`filings.settle`), as System health's do. An
+  `muxxy-health-security` and moves to its project's pick-up status through the issue builder
+  ([Filing an issue](#filing-an-issue)), as System health's do. An
   operator takes one into a goal. Muxxy starts no fix unasked, since a dependency's fix can break a build. The two
   kinds are read apart: a kind the GitHub App lacks the grant for is logged with the grant to give, and the other
   kind is still filed. A refused token request that names no missing grant is an outage, reported and read again
@@ -4015,7 +4052,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   undoable, which each sweep keeps (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
   Filing (`health/filing.py`): File issue on a suggested defect's card (`POST /v1/sysadmin/health/{signature}/file`),
   or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
-  type (GitHub has none), with their label, moved to the pick-up status and assigned to their assignee. An open
+  type (GitHub has none), with their label, through the issue builder ([Filing an issue](#filing-an-issue)):
+  once for the problem's signature, so a lost answer from the tracker files no second issue, moved to the pick-up
+  status and assigned to their assignee. An open
   issue that already holds the signature, or, filed before version 3, the template signature and the problem's
   file, is linked and commented on instead. The tracker is checked (label, issue
   type) before the `health_issue` job drafts the title and the Problem, Fix and Tests sections; the draft is kept
@@ -4782,6 +4821,7 @@ name used more than once in the code has its module beside it.
 | `Cache` | none | Briefly keeps the last successful reading of goal costs. |
 | `Check` (`planner/check_limits.py`) | none (dataclass) | Names a check whose time limit is too low, with its limit and its usual time. |
 | `Draft` | none (dataclass) | Suggests a goal from issues that share a label. |
+| `Draft` (`planner/issue_builder.py`) | none (dataclass) | One issue to file: its key, text, labels and parent, what its provenance names, and the goal that holds it or the person to assign. |
 | `GoalsClient` | none | Calls the planner's goal endpoints. |
 | `Known` | none (dataclass) | Gives the enrichment model what is known about a goal. |
 | `Narratives` | none | Serves stored narratives, rewriting in the background when facts change. |
@@ -4810,6 +4850,7 @@ name used more than once in the code has its module beside it.
 | `TooLow` | none (dataclass) | A repo's time limits that are too low: each check once, the tasks that wait on them, the goal its need is under and the open issue that raises each. |
 | `Tool` | none (dataclass) | Names one thing Muxxy can find out in a conversation: its schema and what answers a call. |
 | `Who` | none (dataclass) | Identifies an issue's assignee and where the name came from. |
+| `Written` (`planner/issue_builder.py`) | none (dataclass) | Returns the issue filed and what its move and assignment came to. |
 | `Written` (`planner/overview.py`) | none (dataclass) | Returns an Overview report and its cost. |
 | `Written` (`planner/updates.py`) | none (dataclass) | Returns a goal update and its cost. |
 

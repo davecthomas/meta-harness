@@ -2,20 +2,29 @@
 task: the fix of a failing base (planner/base_fix.py) and the raise of a check's time limit that is too low
 (planner/check_limits.py). Both file it the same way, here: in the goal's tracker, Muxxy's own when the goal's
 tracker keeps one beside it, signed with the goal, the person who started it and the filing's mark, under the goal's
-label, once for its key (filings.once), and taken into the goal's plan as it is.
+label, once for its key, through the issue builder (issue_builder.py), and taken into the goal's plan as it is before
+the builder moves it to its project's pick-up status and assigns it to the goal's person.
 """
 
 import asyncio
 from typing import Any
 
-from meta_harness import db, outbound
-from meta_harness.planner import filings, store
+from meta_harness import db
+from meta_harness.planner import issue_builder, store
 from meta_harness.planner.sweep import goal_tracker
-from meta_harness.run_service import provenance
 
 
 async def file(
-    goal: dict, tracker: Any, repo: str, key: str, title: str, body: str, who: str, *, of_repo: bool = False
+    goal: dict,
+    tracker: Any,
+    events: Any,
+    repo: str,
+    key: str,
+    title: str,
+    body: str,
+    who: str,
+    *,
+    of_repo: bool = False,
 ) -> str:
     """Files the issue for the goal in repo, once for key, and takes it into the goal's plan. Returns its ref.
 
@@ -31,28 +40,18 @@ async def file(
     writer = goal_tracker(tracker, goal)
     # Kept in Muxxy when the goal's tracker carries its own beside it: nobody asked for this in theirs.
     writer = getattr(writer, "own", None) or writer
-    where = getattr(writer, "scheme", "") or "github"
-    signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], by=who, filing=filings.mark(key))
-    text = await outbound.for_tracker(body, where, outbound.BODY, outbound.FIXED, provenance=signed)
-    headed = await outbound.for_tracker(title, where, outbound.TITLE, outbound.FIXED)
-    labels = [goal["label"]] if goal.get("label") else []
+    labels = (goal["label"],) if goal.get("label") else ()
     if labels:
         await writer.ensure_label(repo, labels[0])
-    made = await filings.once(
-        key,
-        writer,
-        repo,
-        text,
-        lambda: writer.create_issue(repo, headed, text, labels),
-        "" if of_repo else goal["id"],
-        labels[0] if labels else None,
-    )
 
-    def keep() -> None:
-        with db.session(autocommit=True) as conn:
-            store.add_refs(conn, goal["id"], [(made.ref, repo)])
-            # Taken in as it is: work the goal's records found is not held for its size or for naming no paths.
-            store.plan_keep(conn, goal["id"], made.ref, repo, [])
+    async def keep(made: Any) -> None:
+        def taken() -> None:
+            with db.session(autocommit=True) as conn:
+                store.add_refs(conn, goal["id"], [(made.ref, repo)])
+                # Taken in as it is: work the goal's records found is not held for its size or for naming no paths.
+                store.plan_keep(conn, goal["id"], made.ref, repo, [])
 
-    await asyncio.to_thread(keep)
-    return made.ref
+        await asyncio.to_thread(taken)
+
+    draft = issue_builder.Draft(key, repo, title, body, labels, goal_id=goal["id"], by=who, of_repo=of_repo, goal=goal)
+    return (await issue_builder.write(draft, writer, events, keep)).issue.ref

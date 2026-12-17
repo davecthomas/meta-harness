@@ -1613,8 +1613,9 @@ REGISTRY: list[EventType] = [
             ["goal_id", "ref", "person"],
         ),
     ),
-    # An issue the planner created that its tracker would not move to its project's pick-up status, and why,
-    # which says what to do (planner/ready.py).
+    # An issue the planner created for a goal that its tracker would not move to its project's pick-up status, and why.
+    # Nothing records one since every issue Muxxy files goes through the issue builder, whose moves are recorded as
+    # filed_issue_pickup: it stays registered for the events recorded before.
     EventType(
         "issue_not_ready",
         1,
@@ -1623,9 +1624,10 @@ REGISTRY: list[EventType] = [
             ["goal_id", "ref", "reason"],
         ),
     ),
-    # What became of an issue Muxxy filed on its own and could not move to its project's pick-up status
-    # (planner/filings.py): state is refused, untried or unset while it waits, then ready or closed. Needs you lists
-    # the refused and untried ones.
+    # What became of an issue Muxxy filed and could not move to its project's pick-up status (planner/filings.py), the
+    # retry list: state is refused, untried or unset while it waits, then ready, closed, or started once a task works
+    # on it. Needs you lists the refused and untried ones: on the goal's page for an issue an open goal holds, and to a
+    # sysadmin for the rest.
     EventType(
         "filed_issue_pickup",
         1,
