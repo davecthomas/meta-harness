@@ -1670,7 +1670,8 @@ cleared, and its first sweep builds the issues as they are in the tracker, with 
 - Approving again skips issues already recorded. If the tracker refuses an issue, the goal stays in `planning`.
 - The approval files each draft's issue through the issue builder ([Filing an issue](#filing-an-issue)), in
   dependency order. The approval records the issue in the plan and the goal's links as soon as it exists, before the builder
-  moves it to its pick-up status, so no other goal that watches its label takes it in first.
+  moves it to its pick-up status, so no other goal that watches its label takes it in first. A draft too large for
+  one run is filed as its parts, and a later task waits for the last one.
 - Approving a plan never replaces reading an outsider's issue.
 
 **YOLO** (`planner/yolo.py`) takes the Plan page's first button (`actions.plan_decision`) as the owner, with the
@@ -1714,33 +1715,56 @@ assign. `write` does the same steps for each, in order:
       its cost, and added as the sections the planner reads. A draft that lacks nothing makes no call.
    2. Sizes it (`sizing.size_issue`), recorded as `issue_sized`. A plan's task keeps the size `draft_sizes` gave it
       when the planning run ended, while the planner remembers it. When the sizing says the issue lacks a testable
-      outcome, one is drafted and added the same way, and the issue is not sized again.
-   3. Prepares the title and body for the tracker (`outbound.prepare`). A model's words get the writing pass there; a
+      outcome, one is drafted and added the same way, and the issue is not sized again. A draft whose sizing fails is
+      not filed. With sizing turned off, the draft is filed with no size.
+   3. Splits it when the sizing calls it too large for one run. One model call drafts the parts (`splits.draft`, at
+      most `split_rule.max_parts()`, from the titles the sizing suggested), recorded as `split_drafted` with its cost
+      under the goal, or none. Each part is completed and sized as above, then filed in order under its own key, the
+      draft's key with `:part N` added (`issue_builder.part_key`). The draft itself is never filed. Each part opens
+      with a `Split from` line naming the draft, and its `Depends on:` line names what the draft waited for and the
+      earlier parts it waits for, as the issues they became. A part is not split again (`splits.is_part`): a draft
+      that is a part, or a part the sizing still calls too large, is not filed, and the builder says why.
+   4. Prepares the title and body for the tracker (`outbound.prepare`). A model's words get the writing pass there; a
       creator that composes a body from a model's words and its own runs the pass on the model's words first
       (`issue_builder.checked`), which records `writing_checked` under the goal. A drafted part of a body that is not
       a model's words gets that pass as it is drafted.
-3. Lets the creator record the issue (`filed`) before the move, since a goal that watches the label may take it in
-   once it is in its pick-up status.
+3. Lets the creator record each issue it filed (`filed`) before its move, since a goal that watches the label may take
+   it in once it is in its pick-up status. For a part, `filed` gets its place (`issue_builder.Part`): which part of
+   how many, and the earlier parts it waits for.
 4. Moves it to its project's pick-up status (`filings.settle`), then assigns it: to the person of the goal that
    holds it (`assignees.assign_new`), else to the person the creator names (System health's assignee). It logs a
-   refused move, and a project with no pick-up status, here for every creator.
+   refused move, and a project with no pick-up status, here for every creator. An issue a try before this one filed
+   is not moved once its task exists, as `filings.recheck` leaves it.
 
 The model reads a draft by the ref `draft:` and its filing key, as `draft_sizes` names a plan's task, so the two
 events name a ref before the issue exists, and the goal, or none. Their costs are recorded when the call is made,
 whether or not the tracker then creates the issue. The model reads the draft with its credentials taken out wherever
 `outbound.prepare` takes them out of the tracker's text: always for System health's issues.
 
-A draft the model cannot complete is not filed: `write` raises `Incomplete`, a `TrackerError`, saying what the issue
-lacks and why, and each creator goes on past it as it goes on past a tracker that refused the issue. The filing keeps
-when the next paid try is due: 10 minutes after the first failure, doubled for each failure in a row, up to a day.
-Until then a try raises without a call, and only a paid try logs a warning. A draft whose text changed does not wait.
-A creator a person waits on says when to try again: Approve again, File issue again, or Split it again. A sizing
-that fails is logged, and the issue is filed unsized. An issue the sizing calls too large is filed with its size. The
-sweep and `auto_split` deal with both as with any issue a goal takes in.
+A draft the builder cannot make ready is not filed: `write` raises `Incomplete`, a `TrackerError`, saying why, and
+each creator goes on past it as it goes on past a tracker that refused the issue. That is a draft the model cannot
+complete, size or split, and one still too large after its split. The filing keeps when the next paid try is due: 10
+minutes after the first failure, doubled for each failure in a row, up to a day. Until then a try raises without a
+call, and only a paid try logs a warning. A draft whose text changed does not wait. A creator a person waits on says
+when to try again: Approve again, File issue again, or Split it again. A draft that is itself a part and too large
+does not wait: it says to change it to do less.
+
+`write` returns every issue it filed (`Written`): the one issue, or the parts in order. Each creator takes the parts:
+
+- The plan's approval records each part in the plan under the part's key, and the draft's id names its last part. A
+  later task that waited for the draft waits for its last part, and the parts count as one of the plan's tasks.
+- A goal's own issue, a review's follow-ups, a security alert's issue and System health's problem keep the last part
+  as their issue: a finding, alert or problem seen again is told there.
+- An operator's split never splits a part again. It records each part on the goal and in the split, in one step, as
+  the builder files it and before its move.
 
 The filing keeps what the builder paid for (`filings.keep`): the parts it drafted, the sizing with the words it
-sized and wrote, and the last try that failed (planner migration 0115). A retry uses the parts while the draft still
-lacks them, and the sizing while the words are the same. The words are compared as `copies.words_hash` reads them:
+sized and wrote, the split with each part's own drafted parts and sizing, and the last try that failed (planner
+migration 0115). A retry uses the parts while the draft still lacks them, and the sizing while the words are the same.
+It uses a split while the draft's words are the same as when it was sized. No part is filed until every part is ready.
+Then the split stays as it is: a retry after the tracker refused a part finds the parts it filed by their keys, files the
+rest and pays for nothing again. A part closed since is not filed again. A split with a part still too large is
+dropped, and the next paid try drafts it again. The words are compared as `copies.words_hash` reads them:
 the title's and body's words in order, without the provenance line or a `Repo:` line. Jira converts a description to
 its markup and back, which changes marks and escapes but no word, and adds a `Repo:` line for a goal with several
 repos. The sweep sizes an issue a goal takes in only when its link has no size: it first takes the sizing the builder
@@ -1837,7 +1861,9 @@ what was written, and pays for no other. The sweep and Fix with AI keep a sizing
 (`sizing.save`): on the goal's link, then recorded as `issue_sized`, even when the link is no longer the goal's,
 since the call was paid for. The planner or an
 operator can split a large issue into parts that replace it. Once any part is
-recorded, the issue can't be split again, even if the tracker refused the others (`planner/split_issue.py`).
+recorded, the issue can't be split again, even if the tracker refused the others (`planner/split_issue.py`). An issue
+Muxxy writes is split before it is filed, so the sweep's hold for size and `auto_split`'s split of a held issue meet
+only the issues a goal takes in. A task that stopped too large for one run is split as below, whoever wrote its issue.
 
 The planner reads an issue's acceptance checks as the list items under a heading named Acceptance checks, More
 acceptance checks, Acceptance criteria, Tests, Checks, Done when or Definition of done, in any case and with or without
@@ -4875,6 +4901,7 @@ name used more than once in the code has its module beside it.
 | `NextSteps` | none | Serves a goal's What's left: its follow-ups, the issues it left, and the stored suggestions, rewritten in the background when facts change. |
 | `Overview` | none | Keeps one Overview's report and its daily model costs. |
 | `Overviews` | none | Keeps each owner's `Overview` separate, plus one over every goal. |
+| `Part` (`planner/issue_builder.py`) | none (dataclass) | Says which part of a split an issue the builder filed is, of how many, and the earlier parts it waits for. |
 | `Proposal` | none (dataclass) | Returns a proposed goal statement, its additions, questions and cost. |
 | `Repo` | none (dataclass) | Describes a registered repo, its tracker and its checks. |
 | `Reads` | none (dataclass) | Names the planner's own reads a conversation's tools answer from: the goal list, a goal's row, its plan and the search. |
@@ -4896,7 +4923,7 @@ name used more than once in the code has its module beside it.
 | `TooLow` | none (dataclass) | A repo's time limits that are too low: each check once, the tasks that wait on them, the goal its need is under and the open issue that raises each. |
 | `Tool` | none (dataclass) | Names one thing Muxxy can find out in a conversation: its schema and what answers a call. |
 | `Who` | none (dataclass) | Identifies an issue's assignee and where the name came from. |
-| `Written` (`planner/issue_builder.py`) | none (dataclass) | Returns the issue filed and what its move and assignment came to. |
+| `Written` (`planner/issue_builder.py`) | none (dataclass) | Returns each issue filed, one or a split's parts in order, and what each one's move and assignment came to. |
 | `Written` (`planner/overview.py`) | none (dataclass) | Returns an Overview report and its cost. |
 | `Written` (`planner/updates.py`) | none (dataclass) | Returns a goal update and its cost. |
 
