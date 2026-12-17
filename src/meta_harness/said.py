@@ -220,10 +220,16 @@ KINDS: dict[str, Kind] = {
         "GitHub no longer accepts the connection this task works through.",
         "Reconnect GitHub, then retry the task.",
     ),
-    "needs_model_key": Kind("The task has no model key to run with.", "Add a model key, then retry the task."),
+    "needs_model_key": Kind(
+        "The task has no model key to run with.", "Add a model key in Settings, under Model keys, then retry the task."
+    ),
     "needs_github_app": Kind(
-        "Muxxy's GitHub App cannot reach this task's repository.",
-        "Install the app on the repository, or give it the access it lacks, then retry the task.",
+        "Muxxy's GitHub App is not installed on this task's repository.",
+        "Install it on the repository from its page on GitHub, then retry the task.",
+    ),
+    "needs_github_app_permission": Kind(
+        "Muxxy's GitHub App reaches this task's repository but lacks a permission the task needs.",
+        "A sysadmin grants it in the App's settings on GitHub, then retry the task.",
     ),
     "needs_sandbox_change": Kind(
         "The task's run stopped: {what}",
@@ -654,7 +660,6 @@ KINDS: dict[str, Kind] = {
     "run_code_host_error": Kind(
         "GitHub refused what the task's run asked of it.", "The Task Manager reads why and takes the next step."
     ),
-    "run_no_model_key": Kind("The task has no model key to run with.", "Add a model key, then retry the task."),
     "run_config_error": Kind(
         "The task's run could not start: its harness profile or model is not set up.",
         "Once a sysadmin fixes the setting, retry the task.",
@@ -688,11 +693,6 @@ KINDS: dict[str, Kind] = {
     "nothing_changed": Kind(
         "Run {run} finished and changed nothing.",
         "The Task Manager takes the next step, starting with a stronger model.",
-    ),
-    "sandbox_blocked": Kind(
-        "The task's run stopped: {what}",
-        "It needs {needs}, so edit the issue to do without it, or ask a sysadmin to allow it in the sandbox, then retry "
-        "the task.",
     ),
     # The agent's blocked tool said a tool or its sandbox stopped working: each run gets a new sandbox.
     "sandbox_broke": Kind(
@@ -836,6 +836,10 @@ KINDS: dict[str, Kind] = {
         "Press Check for new issues now to read the goal's issues right away.",
     ),
 }
+# The run's own end for the wall the Task Manager asks about (needs_sandbox_change): the same sentence, one entry.
+KINDS["sandbox_blocked"] = KINDS["needs_sandbox_change"]
+# A run that stopped for want of a model key is the Task Manager's needs_model_key: the same sentence, one entry.
+KINDS["run_no_model_key"] = KINDS["needs_model_key"]
 
 # The kinds a goal is served with, which no workflow or rule records.
 GOAL_KINDS = frozenset(
@@ -1461,6 +1465,12 @@ def happened(kind: str, facts: dict[str, Any] | None = None) -> str:
     """What a kind says happened, with the record's facts named: a failed task's diagnosis names its recorded
     cause with it (supervisor/explain.py), so the card and the record say the same thing."""
     return _sentence(_filled(KINDS[kind].what, facts or {}))
+
+
+def next_of(kind: str, facts: dict[str, Any] | None = None) -> str:
+    """What a kind says comes next, with the record's facts named: the ask of a decision whose words are the kind's
+    (supervisor/rules.py PERMISSIONS), so the needs list and the task's page say the same step."""
+    return _sentence(_filled(KINDS[kind].next, facts or {}))
 
 
 def say(

@@ -84,12 +84,10 @@ ASKS_NOBODY = ("full", "yolo")
 # The moves a person is offered whoever has the task that are a step Muxxy takes itself at those levels: a running
 # review is the agent's to finish, so none is taken over there.
 MUXXYS_AT_ASKS_NOBODY = ("take_over_review",)
-# The move that takes a person to what only they can give, by the situation that asks for it.
+# The move that takes a person to what only they can give, by the situation that asks for it: the move that lifts
+# the permission (failures.PERMISSION_LIFTS), the one source.
 PERMISSION_MOVES = {
-    "needs_github_connection": "reconnect_github",
-    "needs_model_key": "add_model_key",
-    "needs_github_app": "install_app",
-    "needs_sandbox_change": "open_egress_setting",
+    situation: failures.PERMISSION_LIFTS[permission] for permission, situation in failures.PERMISSION_SITUATIONS.items()
 }
 # How long a step the Task Manager says it is taking may go untaken before a person's moves for it come back. It
 # may still take the step later, but the page no longer says it will, and a person may act first.

@@ -76,7 +76,7 @@ def test_a_cause_and_its_reasons_words_say_the_same_lift():
 
 
 def test_each_permission_is_lifted_by_the_first_move_its_situation_offers():
-    for permission, (situation, *_) in rules.PERMISSIONS.items():
+    for permission, situation in rules.PERMISSIONS.items():
         facts = Facts("failed", goal="active", permission=permission)
         assert moves.ranked(situation, facts)[0] == failures.PERMISSION_LIFTS[permission], permission
     assert set(failures.PERMISSION_LIFTS) == set(failures.PERMISSIONS)

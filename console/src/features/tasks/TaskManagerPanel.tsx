@@ -111,7 +111,7 @@ function movesFor(task: Task): Record<string, Move> {
     // What only the person's own account settles: each opens Settings at its section.
     reconnect_github: { label: "Reconnect GitHub", to: () => ({ href: "/settings#github" }) },
     add_model_key: { label: "Add a model key", to: () => ({ href: "/settings#model-keys" }) },
-    install_app: { label: "Install the GitHub App", to: () => ({ href: "/settings#github" }) },
+    install_app: { label: "Open the GitHub App", to: () => ({ href: "/settings#github" }) },
   };
 }
 

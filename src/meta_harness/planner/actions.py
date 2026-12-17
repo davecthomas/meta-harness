@@ -1743,7 +1743,7 @@ LIFT_ASKS = {
     "edit_issue": ASKS["edit_issue"],
     "add_model_key": "Add a model key",
     "reconnect_github": "Reconnect GitHub",
-    "install_app": "Install the GitHub App",
+    "install_app": "Open the GitHub App",
     REOPEN: ASKS[REOPEN],
     failures.PERSON: "Fix it, then retry",
 }

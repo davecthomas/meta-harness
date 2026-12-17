@@ -137,7 +137,7 @@ _RESTART = re.compile(r"WorkerShutdown|worker shutdown", re.IGNORECASE)
 
 # What only a person can give, by the words of the failure that lacked it (acting.py, github_app.py,
 # run_service/activities.py NoModelKey, planner/user_keys_api.py).
-PERMISSIONS = ("github_connection", "model_key", "github_app", "sandbox")
+PERMISSIONS = ("github_connection", "model_key", "github_app", "github_app_permission", "sandbox")
 _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "github_connection",
@@ -151,11 +151,17 @@ _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
     # The agent's blocked tool ended the run because the sandbox refused what the work needs (run_service/workflows.py:
     # "run N ended blocked: ..."). One whose sandbox broke has words of its own (_TRANSIENT).
     ("sandbox", re.compile(r"\bended blocked: ")),
+    # The App reaches the repo and lacks one permission the run's request needs (code_hosts GrantMissing): a sysadmin
+    # grants it in the App's settings. Read before the App not being installed, whose words differ.
+    (
+        "github_app_permission",
+        re.compile(r"Resource not accessible by integration|the GitHub App lacks a permission", re.IGNORECASE),
+    ),
     (
         "github_app",
         re.compile(
             r"no GitHub App for|cannot read the GitHub App key|GitHub App .{0,80}?is not installed"
-            r"|Resource not accessible by integration|installation .{0,80}?(?:not found|suspended)"
+            r"|installation does not include the repo|installation .{0,80}?(?:not found|suspended)"
             r"|/installation answered 40[34]",
             re.IGNORECASE,
         ),
@@ -187,10 +193,24 @@ RUN = "retry"
 WAIT = "wait"
 PERSON = "person"
 # The move that gives what only a person can give (PERMISSIONS): the first move of its situation (moves.ranked).
+# The situation the Task Manager records for each (supervisor/rules.py PERMISSIONS reads this): its words are said.py's
+# entry of the same name.
+PERMISSION_SITUATIONS = {
+    "github_connection": "needs_github_connection",
+    "model_key": "needs_model_key",
+    "github_app": "needs_github_app",
+    "github_app_permission": "needs_github_app_permission",
+    # The agent's blocked tool ended the run because the sandbox refused what the work needs: what it needed is in the
+    # task's facts (blocked_what, blocked_needs). A sandbox that broke is retried instead (SANDBOX_BROKE).
+    "sandbox": "needs_sandbox_change",
+}
+# The move that lifts each: the one source of a permission's first button (rules.py and moves.py read it). The App's
+# missing permission is granted on the same GitHub page the App is installed from.
 PERMISSION_LIFTS = {
     "github_connection": "reconnect_github",
     "model_key": "add_model_key",
     "github_app": "install_app",
+    "github_app_permission": "install_app",
     "sandbox": "edit_issue",
 }
 
@@ -755,7 +775,9 @@ def from_words(reason: str | None) -> Read:
         kind = PERMANENT
     else:
         kind = TRANSIENT if transient else PERMANENT
-    diagnosis = named[0] if named else ""
+    # A permission a person gives is what the failure is, whatever system words it also carries: the Task Manager
+    # asks for it, so no card may say a system stopped answering (docs/specs/needs-one-place.md, part 4).
+    diagnosis = named[0] if named and not permission else ""
     if permission:
         lift = PERMISSION_LIFTS[permission]
     elif outside or unmerged:

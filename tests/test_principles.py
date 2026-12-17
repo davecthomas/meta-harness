@@ -211,7 +211,7 @@ def test_every_kind_recorded_has_its_sentence_and_every_sentence_is_recorded():
     named = {
         rules.SET_ASIDE,
         rules.WAITS_ON_OUTSIDE,
-        *(p[0] for p in rules.PERMISSIONS.values()),
+        *rules.PERMISSIONS.values(),
         *rules.GOES_STALE.values(),
         *failures.CHECKS_WAIT_CAUSES,
     }

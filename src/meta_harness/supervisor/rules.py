@@ -65,38 +65,14 @@ NOT_OUTSIDE = (
     "needs_github_connection",
     "needs_model_key",
     "needs_github_app",
+    "needs_github_app_permission",
     "needs_sandbox_change",
 )
-# What only a person can give (failures.PERMISSIONS): the situation, why, the ask, and the move whose button
-# takes them to the fix. Asked at every level of autonomy, never set aside, never tried on a stronger model.
-PERMISSIONS = {
-    "github_connection": (
-        "needs_github_connection",
-        "GitHub no longer accepts the connection this task works through",
-        "Reconnect GitHub, then retry the task.",
-        "reconnect_github",
-    ),
-    "model_key": (
-        "needs_model_key",
-        "the task has no model key to run with",
-        "Add a model key, then retry the task.",
-        "add_model_key",
-    ),
-    "github_app": (
-        "needs_github_app",
-        "Muxxy's GitHub App cannot reach this task's repository",
-        "Install Muxxy's GitHub App on the repository, or give it the access it lacks, then retry the task.",
-        "install_app",
-    ),
-    # The agent's blocked tool ended the run because the sandbox refused what the work needs: what it needed is in the
-    # task's facts (blocked_what, blocked_needs). A sandbox that broke is retried instead (failures.SANDBOX_BROKE).
-    "sandbox": (
-        "needs_sandbox_change",
-        "the sandbox, the run profile or a missing permission refuses what the task's run needs",
-        "Edit the issue to fit what the sandbox allows, or ask a sysadmin to allow what it needs, then retry the task.",
-        "open_egress_setting",
-    ),
-}
+# What only a person can give (failures.PERMISSIONS), by the situation that asks for it (failures.PERMISSION_SITUATIONS).
+# Its words are said.py's entry for that situation and its first move is failures.PERMISSION_LIFTS: one source each,
+# so the task's page, the needs list, the Board and the tracker say the same thing. Asked at every level of autonomy,
+# never set aside, never tried on a stronger model.
+PERMISSIONS = failures.PERMISSION_SITUATIONS
 # Situations in which nothing is left to do for a task, and nobody has it: it was canceled, or its goal was and
 # the task ended or is parked. Their decisions are recorded under the planner, whose sweep closes what is left
 # of a goal, and a reader is told the task is over, not that the planner has work on it.
@@ -713,9 +689,12 @@ def _waits_on(decision: Decision, facts: Facts) -> str:
 
 def _permission(facts: Facts) -> Decision:
     """A task that lacks what only a person can give: asked of them at every level, with the fix as a move."""
-    situation, reason, ask, _ = PERMISSIONS[facts.permission]
+    from meta_harness import said
+
+    situation = PERMISSIONS[facts.permission]
     named = {"what": facts.blocked_what, "needs": facts.blocked_needs} if facts.permission == "sandbox" else {}
-    return Decision("operator", situation, reason, ask=ask, kind=situation, facts=named)
+    reason, ask = said.happened(situation, named), said.next_of(situation, named)
+    return Decision("operator", situation, reason.rstrip("."), ask=ask, kind=situation, facts=named)
 
 
 def _decide(facts: Facts) -> Decision:
@@ -1856,6 +1835,7 @@ RULES: dict[str, Rule] = {
     "needs_github_connection": Rule(("needs_github_connection",), _OP),
     "needs_model_key": Rule(("needs_model_key",), _OP),
     "needs_github_app": Rule(("needs_github_app",), _OP),
+    "needs_github_app_permission": Rule(("needs_github_app_permission",), _OP),
     "needs_sandbox_change": Rule(("needs_sandbox_change",), _OP),
     "canceled_pull_open": Rule(("canceled", "goal_ended"), _PLAN),
     "issue_left_pull_open": Rule(("canceled",), _PLAN),

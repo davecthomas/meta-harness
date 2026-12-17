@@ -88,8 +88,12 @@ def test_case_02_a_missing_github_app_goes_to_the_person_with_install_at_every_l
     decision = decide(_failed(NO_APP, autonomy=level))
     assert (decision.owner, decision.situation, decision.moves[0]) == ("operator", "needs_github_app", "install_app")
     assert decision.situation not in SETS_ASIDE and not decision.action
+    # GitHub's 403 for an installed App lacking a permission is its own cause: the App reaches the repo, so nothing
+    # tells a person to install it.
     refused = "GitHub POST /app/installations/7/access_tokens answered 403: Resource not accessible by integration"
-    assert failures.from_words(refused).permission == "github_app"
+    assert failures.from_words(refused).permission == "github_app_permission"
+    lacking = decide(_failed(refused, autonomy=level))
+    assert (lacking.situation, lacking.moves[0]) == ("needs_github_app_permission", "install_app")
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -102,15 +106,11 @@ def test_case_03_a_missing_model_key_goes_to_the_person_with_add_a_key_at_every_
 
 
 def test_the_permission_moves_are_named_for_the_console_and_each_says_what_its_button_does():
-    assert set(moves.PERMISSION_MOVES.values()) == {
-        "reconnect_github",
-        "add_model_key",
-        "install_app",
-        "open_egress_setting",
-    }
+    # Each permission's first move is the one that lifts it (failures.PERMISSION_LIFTS), the one source.
+    assert set(moves.PERMISSION_MOVES.values()) == {"reconnect_github", "add_model_key", "install_app", "edit_issue"}
     assert set(moves.PERMISSION_MOVES.values()) <= set(moves.MOVES)
-    assert {p[0] for p in rules.PERMISSIONS.values()} == set(moves.PERMISSION_MOVES)
-    assert {p[3] for p in rules.PERMISSIONS.values()} == set(moves.PERMISSION_MOVES.values())
+    assert set(rules.PERMISSIONS.values()) == set(moves.PERMISSION_MOVES)
+    assert {moves.PERMISSION_MOVES[s] for p, s in rules.PERMISSIONS.items()} == set(failures.PERMISSION_LIFTS.values())
     assert set(rules.PERMISSIONS) == set(failures.PERMISSIONS)
     assert not set(moves.PERMISSION_MOVES) & set(rules.ON_THE_PAGE), "each offers its fix as a move"
 
