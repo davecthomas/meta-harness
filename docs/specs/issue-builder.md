@@ -26,8 +26,24 @@ goal:
    checks, its acceptance checks and its `Paths:` line), it is right-sized (one coding run can finish it and one review
    can check it, by `split_rule`), and it is in its project's pick-up status.
 2. **Muxxy writes only issues that are ready to pick up.** If it cannot make one ready, it writes nothing and says why.
-3. **Muxxy picks up only issues that are ready to pick up.** A project with no pick-up status set means nothing in it
-   is ready. It does not mean "any open issue".
+3. **Muxxy picks up only issues that are ready to pick up.** A Jira project with no pick-up status chosen means
+   nothing in it is ready. It does not mean "any open issue".
+
+### A project's pick-up state: three answers, never one empty string
+
+The code today uses an empty string for two different things, and the spec must not:
+
+- **No statuses** (`NO_STATUS` in `trackers/base.py`): the tracker has no statuses at all. GitHub issues and Muxxy's
+  own tracker are like this. Open is the pick-up state, so an open issue is in it.
+- **Not chosen** (`UNSET`): a Jira project has statuses, and nobody chose its pick-up status. Nothing in it is ready
+  until one is chosen.
+- **A status:** the project's pick-up status, by name.
+
+The trackers already return these three from `make_ready` (`MOVED`/`THERE`, `NO_STATUS`, `UNSET`). The same three
+answers come from one read, used by writing, picking up and starting a goal alike: the tracker's `ready_status()`
+returns which of the three it is, not a string that is empty for two of them. An issue's `awaits_status` gets a value
+of its own for "not chosen", so `ready.waits` holds it. Today it is empty, which `ready.waits` reads as ready: that is
+how the Self-healing goal took the Draft issues.
 
 ## What already exists, and is reused
 
@@ -55,7 +71,7 @@ it.
 | System health (`health/filing.py`) | the check drafts it (`health/assess.py`) | no | no | `filings.settle` |
 | Review follow-ups (`planner/follow_ups.py`) | no | no | no | `filings.settle` |
 | Security alerts (`planner/security_alerts.py`) | no | no | no | `filings.settle` |
-| A goal's own issues (`planner/goal_issue.py`: base fix, check limits) | no | no | no | never |
+| A goal's own issues (`planner/goal_issue.py`: base fix, check limits) | no | no | no | never. On Muxxy's own tracker (when the goal's tracker keeps one beside it) there is nothing to move: no statuses, open is ready. In the goal's Jira tracker it is never moved today, and the goal takes it in as written. |
 
 ## What we want: one issue builder
 
@@ -78,7 +94,9 @@ It runs the same steps for every draft:
 
 It writes nothing, and says why, when:
 
-- the project has no pick-up status (checked before anything is created or paid for);
+- the project's pick-up state is "not chosen" (a Jira project with statuses and no pick-up status), checked before
+  anything is created or paid for. "No statuses" (GitHub, Muxxy's own tracker) writes the issue open, which is ready,
+  so a goal's base fix on Muxxy's own tracker is still filed;
 - a step's model call failed after its retries (the creator tries again on its next pass, as filings do now);
 - a draft is still incomplete or too large after completing and splitting.
 
@@ -106,9 +124,10 @@ with AI button as the only way to fill gaps, and the automatic split as a later 
 
 ## Picking up: one rule, no exceptions
 
-- **One test**, `ready.waits`, for every goal. A project with no pick-up status makes every issue wait for one (the
-  tracker's `awaits_status` says so), and Needs you asks a sysadmin to choose one, through the entry `filings` already
-  has for a project with no pick-up status.
+- **One test**, `ready.waits`, for every goal. A Jira project whose pick-up status is "not chosen" makes every issue
+  wait for one (its `awaits_status` says "not chosen", a value of its own), and Needs you asks a sysadmin to choose
+  one, through the entry `filings` already has for that. "No statuses" (GitHub, Muxxy's own tracker) waits for
+  nothing: open is ready.
 - **No exceptions.** Picked by hand, Run as written and Include stop letting an issue through. Each one moves the issue
   to the pick-up status first (the tracker's `make_ready`), then Muxxy takes it in. The person's choice still counts,
   and the issue is ready before Muxxy works on it. The Include button on the waiting-issues list stays; only what it
@@ -118,8 +137,9 @@ with AI button as the only way to fill gaps, and the automatic split as a later 
 
 ## Starting a goal
 
-New goal, Change goal (tracker or project) and the Self-healing system card refuse a Jira project with no pick-up
-status, with a link to the setting, through one check that reads the tracker's `ready_status()`. A goal already open
+New goal, Change goal (tracker or project) and the Self-healing system card refuse a project whose pick-up state is
+"not chosen", with a link to the setting, through one check that reads the tracker's `ready_status()` and its three
+answers. A GitHub goal, or one on Muxxy's own tracker ("no statuses"), is never refused for this. A goal already open
 on such a project takes in nothing until one is set, and Needs you says why.
 
 The setting's "Any open issue" choice goes away for a project a goal can use.
@@ -145,13 +165,20 @@ can run on each before it is moved.
 Each part is its own pull request, merged in order. Each refactors first, so behavior changes only where the part
 says.
 
-1. **Consolidate writing (no behavior change).** Add the issue builder with step 4 only. Move every creator onto it:
-   plan approval, splits, System health, follow-ups, security alerts, goal issues. Delete `ready.make_ready` and the
-   creators' own move and assign calls. The retry list covers every creator.
+1. **Consolidate writing.** Add the issue builder with step 4 only. Move every creator onto it: plan approval,
+   splits, System health, follow-ups, security alerts, goal issues. Delete `ready.make_ready` and the creators' own
+   move and assign calls. The retry list covers every creator. One move means one rule, so this part changes two
+   behaviors on purpose, and says so in its pull request:
+   - Plan approval and splits, which treated a "not chosen" pick-up status as fine (`ready.make_ready`), now report
+     it as `filings.settle` does: the issue is still written, and Needs you lists the project once. Writing nothing
+     for "not chosen" waits for part 4.
+   - A goal's own issues in its Jira tracker are now moved to the pick-up status, which they never were. On Muxxy's
+     own tracker nothing changes ("no statuses").
 2. **Completing and sizing.** Add steps 1 and 2 to the builder, moving Fix with AI's drafting and the sizer's call
    into it. Creators that were not completing or sizing now are.
 3. **Splitting.** Add step 3, moving the split drafting from `splits`/`auto_split` behind the builder.
-4. **The pick-up rule.** Rule 2 and 3: an empty pick-up status means nothing is ready and nothing is written; the
+4. **The pick-up rule.** Rule 2 and 3: a "not chosen" pick-up status means nothing is ready and nothing is written
+   ("no statuses" is unchanged); the
    exceptions in `ready.py` go; Include, picked and Run as written move the issue first; New goal, Change goal and
    the Self-healing system card refuse a project with no pick-up status; the "Any open issue" choice goes.
 5. **People's issues.** The builder's steps 1 to 3 run on issues a goal takes in, replacing the sweep's holds and the
@@ -162,8 +189,11 @@ says.
 No test calls a model or a tracker.
 
 - Every creator writes through the builder; a test fails a module that calls a tracker's create outside it.
-- An empty pick-up status: the builder writes nothing and pays for nothing; a goal takes in nothing; New goal,
+- A "not chosen" pick-up status: the builder writes nothing and pays for nothing; a goal takes in nothing; New goal,
   Change goal and the Self-healing system card refuse the project; Needs you asks for one.
+- "No statuses" (GitHub, Muxxy's own tracker): the builder writes the issue open, a goal takes it in, and nothing is
+  refused. A goal's base fix on Muxxy's own tracker is still filed.
+- `ready_status()` and `awaits_status` never use one empty string for both "no statuses" and "not chosen".
 - A draft missing its checks or paths is completed before it is written; a complete one makes no call.
 - A plan's task sized by `draft_sizes` is not sized again.
 - A too-large draft is split into at most `max_parts` parts, each complete and sized; a part still too large is not
