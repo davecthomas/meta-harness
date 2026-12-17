@@ -7,7 +7,7 @@ import { readNow, shown as held, useData } from "../../data";
 import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, Collapse, Group, List, Loader, Modal, Paper, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
 import { IconCheck, IconChevronDown, IconChevronRight, IconEdit, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
-import { api, type Goal, type GoalPlan as Plan, type PlanDraft, type PlanItem } from "../../api";
+import { api, type Goal, type GoalPlan as Plan, type PlanDecision, type PlanDraft, type PlanItem } from "../../api";
 import { ApiError, refusedAs } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
@@ -434,11 +434,18 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const base = edited ?? plan?.drafts ?? [];
   const picks = picked.filter((id) => base.some((d) => d.draft_id === id));
   // Removes tasks in one step, as an edit of the next version. Decisions that named them stop naming them.
-  const removeDrafts = (ids: string[]) => {
+  const removeDrafts = (ids: string[], decided?: { ref: string; decision: PlanDecision }) => {
     change(base.filter((d) => !ids.includes(d.draft_id)));
     const was = editedItems ?? plan?.items ?? [];
-    if (was.some((i) => i.replaced_by.concat(i.depends_on).some((id) => ids.includes(id)))) {
-      setEditedItems(was.map((i) => ({ ...i, replaced_by: i.replaced_by.filter((id) => !ids.includes(id)), depends_on: i.depends_on.filter((id) => !ids.includes(id)) })));
+    if (decided || was.some((i) => i.replaced_by.concat(i.depends_on).some((id) => ids.includes(id)))) {
+      setEditedItems(
+        was.map((i) => ({
+          ...i,
+          ...(decided && i.ref === decided.ref ? { decision: decided.decision } : {}),
+          replaced_by: i.replaced_by.filter((id) => !ids.includes(id)),
+          depends_on: i.depends_on.filter((id) => !ids.includes(id)),
+        })),
+      );
     }
     setPicked((was) => was.filter((id) => !ids.includes(id)));
   };
