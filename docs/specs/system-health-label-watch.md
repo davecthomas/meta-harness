@@ -12,6 +12,10 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
   itself when "Filing an issue" says so, or when a sysadmin presses File issue.
 - **A goal that watches the label fixes them.** A sysadmin starts it the way they start any goal that watches a
   label. System health starts no goal.
+- **The label marks the goal as the system's own.** The label in System health's settings is what tells Muxxy a
+  goal fixes Muxxy itself. Only a sysadmin may start a goal that watches it. That goal gets the `sysadmin`
+  audience, so only sysadmins see it, its tasks and its costs. New goal says so when a sysadmin picks that label,
+  and refuses it for anyone else.
 - **The System health tab loses three settings:** "Starting a fix" (`auto_start`), "Level" (`level`) and
   "Monthly budget" (`monthly_budget`). A saved document that still holds them loads, and the loader drops them,
   as it drops other removed keys (`settings.REMOVED`).
@@ -25,11 +29,12 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
     call);
   - the task policy's `system_parallel`, and the scheduler's slots kept for System health's goals;
   - `docs/specs/system-health-spend-limit.md`, which only moves the monthly budget into a spend limit.
-- **Checking a fix stays** (`health/verifying.py`). Today a problem moves to fixing when its own goal starts, and
-  to fix merged when that goal is met. It moves to fixing when a goal takes in its issue instead, and to fix merged
+- **Muxxy tests that each fix worked** (`health/verifying.py`), as it does today. Today a problem moves to fixing
+  when its own goal starts, and to fix merged when that goal is met. It moves to fixing when a goal takes in its issue instead, and to fix merged
   when the task for its issue merges its pull request. From there it goes on as today: verified after the deploy
   and a quiet day, or regressed, which reopens the issue. A goal that watches a label takes a reopened issue back,
-  as it does any closed issue it holds.
+  as it does any closed issue it holds. Muxxy can test a fix only against a problem it logged, so this covers the
+  issues System health filed, which carry the problem's signature, and no other issue.
 - **The Health page links each problem to its issue's task,** where it now links the problem's goal. Where the
   Health page or Needs you offered to start a goal for a problem, it opens the goal that watches the label, or New
   goal set to watch it when none does.
@@ -39,7 +44,9 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
 
 ## Tests
 
-- No code makes a goal owned by `system` or with the `sysadmin` audience.
+- No code makes a goal owned by `system`. Only a goal that watches System health's label gets the `sysadmin`
+  audience.
+- A sysadmin can start a goal that watches System health's label, and New goal refuses anyone else.
 - A problem whose issue a goal takes in moves to fixing. The merge of its issue's task moves it to fix merged, then
   to verified after a quiet day. A sighting after the deploy moves it to regressed and reopens the issue, and the
   goal that watches the label takes the issue back.
