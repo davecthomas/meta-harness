@@ -121,14 +121,16 @@ def no_model_for_issues(monkeypatch):
     planner/sizing.py). No test reaches a model or the code host for that. The parts an issue lacks are DRAFTED, as
     a model would draft them, free, and the repo lists no files. Sizing answers as when it is turned off, and the
     issue is filed unsized. A test that hands either call a transport, as Fix with AI's and sizing's tests do, gets
-    its own fake gateway's answer, and one that serves a tree of its own gets it."""
+    its own fake gateway's answer, and one that serves a tree of its own (code_hosts.GitHub.tree) gets it."""
     from meta_harness import code_hosts
     from meta_harness.planner import completing, sizing
 
-    async def tree(self, repo):
-        return {}
+    real_tree, served = completing.repo_tree, code_hosts.GitHub.tree
 
-    monkeypatch.setattr(code_hosts.GitHub, "tree", tree)
+    async def repo_tree(repo):
+        return None if code_hosts.GitHub.tree is served else await real_tree(repo)
+
+    monkeypatch.setattr(completing, "repo_tree", repo_tree)
     real_draft, real_size = completing.draft_fix, sizing.size_issue
 
     async def draft_fix(issue, parts, known_paths, checks, transport=None, tree=None):

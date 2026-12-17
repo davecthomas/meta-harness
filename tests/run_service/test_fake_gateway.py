@@ -1,5 +1,7 @@
 """The fake HTTP Gateway's scripted runs, which the zero-cost end-to-end check depends on."""
 
+from meta_harness import issue_text
+from meta_harness.planner import completing
 from meta_harness.run_service import fake_gateway
 
 
@@ -119,8 +121,11 @@ def test_a_planning_run_drafts_its_tasks_in_the_goals_first_repo_then_says_it_is
     assert [c["name"] for c in first["tool_calls"]] == ["create_issue", "create_issue", "plan_summary"]
     drafts = [c["input"] for c in first["tool_calls"][:2]]
     assert [d["draft_id"] for d in drafts] == list(fake_gateway.PLAN_DRAFTS)
+    assert all(d["repo"] == "/tmp/origin.git" and d["depends_on"] == [] for d in drafts)
+    # Each is complete, as the planning prompt asks, so approving the plan drafts nothing.
     assert all(
-        d["repo"] == "/tmp/origin.git" and "## Acceptance checks" in d["body"] and d["depends_on"] == [] for d in drafts
+        issue_text.lacking(issue_text.acceptance_checks(d["body"]), issue_text.issue_paths(d["body"])) == []
+        for d in drafts
     )
 
     result = {"type": "tool_result", "tool_call_id": "call_1_0", "result": {"text": "Recorded"}, "is_error": False}
@@ -146,6 +151,20 @@ def test_a_structured_answer_is_the_least_its_schema_allows():
         "count": 1,
         "done": False,
     }
+
+
+def test_a_call_that_drafts_what_an_issue_lacks_gets_parts_the_issue_builder_files():
+    """An empty answer would leave the issue incomplete, and the issue builder would file nothing."""
+    data = fake_gateway.structured(completing.FIX_SCHEMA)
+    data = {**data, "paths": completing.existing(data["paths"], [fake_gateway.REPO_FILE])}
+    parts = {part: completing.draft_text(part, data) for part in completing.PARTS}
+
+    assert parts == {
+        "acceptance_checks": f"- `test -s {fake_gateway.EXPECTED_FILE}`",
+        "paths": f"Paths: {fake_gateway.REPO_FILE}",
+        "testable_outcome": f"{fake_gateway.EXPECTED_FILE} holds a greeting.",
+    }
+    assert fake_gateway.structured({"type": "object", "properties": {"paths": {"type": "array"}}}) == {"paths": []}
 
 
 def test_grants_kept_in_a_file_survive_a_restart(tmp_path):

@@ -26,11 +26,14 @@ A task whose text holds CHECKS_MARKER followed by a command is a checks run
 as a task's agent would run its acceptance checks, and the second writes
 CHECKS_FILE saying passed or failed, with the end of the command's output.
 A planning run (its tools include create_issue) drafts PLAN_DRAFTS, two
-tasks that depend on nothing, in the first of the goal's repos its prompt
-names, and records a summary with plan_summary. A structured call, which
+complete tasks that depend on nothing, in the first of the goal's repos its
+prompt names, and records a summary with plan_summary. A structured call, which
 the planner makes to name a goal, size an issue and write its update on a
 goal, is answered with the least its response_schema allows: each string
-"Fake <its name>", each enum its first value, each list empty.
+"Fake <its name>", each enum its first value, each list empty. A call that
+drafts what an issue lacks (planner/completing.py) is answered with
+FIX_PARTS, which name a file the repo has: the issue builder files no issue
+a model left without its checks or paths.
 Each turn takes FAKE_TURN_SECONDS (default 2) and costs TURN_USD, so the
 cancel and restart demos have time to act and the spend-limit demo trips
 on turn 2. Grants live in memory, or in the FAKE_GATEWAY_GRANTS file. Run grants work as on the real gateway:
@@ -240,7 +243,7 @@ def plan_calls(messages: list[Any], turn: int) -> list[dict[str, Any]]:
                 "draft_id": draft_id,
                 "repo": repo,
                 "title": f"Write the {draft_id.replace('-', ' ')}",
-                "body": f"Create {EXPECTED_FILE} with one short friendly greeting.\n\n"
+                "body": f"Create {EXPECTED_FILE} with one short friendly greeting.\n\nPaths: {EXPECTED_FILE}\n\n"
                 f"## Acceptance checks\n\n- test -s {EXPECTED_FILE}",
                 "labels": [],
                 "depends_on": [],
@@ -250,6 +253,24 @@ def plan_calls(messages: list[Any], turn: int) -> list[dict[str, Any]]:
     ]
     summary = {"id": f"call_{turn}_summary", "name": "plan_summary", "input": {"summary": PLAN_SUMMARY, "gaps": []}}
     return [*calls, summary]
+
+
+# A file every repo of the check has from its first commit (stack.sh's make_origin).
+REPO_FILE = "README.md"
+# The answer to a call that drafts what an issue lacks: its acceptance checks, its paths and its outcome. A drafted
+# path the repo does not have is dropped, as it is from a model's answer.
+FIX_PARTS = {
+    "acceptance_checks": [f"test -s {EXPECTED_FILE}"],
+    "paths": [REPO_FILE],
+    "testable_outcome": f"{EXPECTED_FILE} holds a greeting.",
+}
+
+
+def structured(schema: Any) -> Any:
+    """A structured call's answer: FIX_PARTS for a call that drafts what an issue lacks, else from_schema."""
+    if isinstance(schema, dict) and set(schema.get("properties") or {}) == set(FIX_PARTS):
+        return FIX_PARTS
+    return from_schema(schema)
 
 
 def from_schema(schema: Any, name: str = "answer") -> Any:
@@ -387,7 +408,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"detail": "unknown API key"})
             body = self._body()
             answer = {
-                "data": from_schema(body.get("response_schema")),
+                "data": structured(body.get("response_schema")),
                 "finish_reason": "complete",
                 "usd_cost": "0.0001",
                 "engine": body.get("engine"),
