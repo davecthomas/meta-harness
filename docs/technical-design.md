@@ -1657,7 +1657,8 @@ cleared, and its first sweep builds the issues as they are in the tracker, with 
   the state `refused` (the tracker said no), `untried` (Muxxy could not ask) or `unset` (the project names no pick-up
   status). The planner installs its events for this as it starts (`filings.install`). `filings.recheck` runs every
   10 minutes in the sweep turn. It reads each recorded issue again and tries the move again, recording `ready` or
-  `closed` once it moves or closes. Needs you lists each `refused` and `untried` issue as `move_filed_issue`
+  `closed` once it moves or closes. Both read every `filed_issue_pickup` event a page at a time
+  (`filings.unmoved`), so an issue still waiting stays listed however many events came after it. Needs you lists each `refused` and `untried` issue as `move_filed_issue`
   (`actions.for_unmoved`), for a sysadmin only. The need gives the tracker's reason and says to change the issue's
   workflow or the pick-up status under Configuration, Issue trackers. A project with no pick-up status stays one
   `fix_setting` need for the project. Before this, the move was tried once as the issue was filed. A follow-up filed

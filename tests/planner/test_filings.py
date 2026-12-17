@@ -389,6 +389,42 @@ def test_a_move_muxxy_could_not_ask_for_shows_on_needs_you_with_what_failed(reco
     assert "KeyError" not in what, "the error's kind stays in the log"
 
 
+class PagedEvents:
+    """The planner's events of one type, read as the event store pages them: the first `limit` after
+    from_position, or with before_position the last `limit` before it."""
+
+    def __init__(self) -> None:
+        self.events: list[dict] = []
+
+    def emit(self, event_type: str, payload: dict, **fields: object) -> None:
+        self.events.append({"position": len(self.events) + 1, "event_type": event_type, "payload": payload})
+
+    def read(self, from_position: int = 0, limit: int = 500, before_position: int | None = None, **filters):
+        assert filters == {"event_type": filings.PICKUP_EVENT}
+        after = [e for e in self.events if e["position"] > from_position]
+        if before_position is not None:
+            return {"events": [e for e in after if e["position"] < before_position][-limit:]}
+        return {"events": after[:limit]}
+
+
+def test_an_issue_still_waiting_stays_listed_and_rechecked_after_many_later_events(monkeypatch, listed):
+    """A read of the newest 500 events alone dropped an older refused issue from Needs you, and recheck stopped
+    trying it, while it stayed open before its pick-up status."""
+    events = PagedEvents()
+    monkeypatch.setattr(filings, "_events", events)
+    waiting = "jira:VL-1"
+    tracker = Moving(waiting)
+    asyncio.run(filings.settle(tracker, waiting))
+    for n in range(filings.EVENTS_READ + 1):
+        events.emit(filings.PICKUP_EVENT, {"ref": f"jira:VL-{n + 2}", "state": filings.READY, "reason": ""})
+
+    assert [item["ref"] for item in filings.unmoved(events)] == [waiting]
+
+    tracker.refusal = ""
+    assert asyncio.run(filings.recheck(tracker, events)) == [waiting]
+    assert tracker.status[waiting] == "Ready" and filings.unmoved(events) == []
+
+
 def test_a_rollback_to_a_version_that_names_a_projects_pickup_status_drops_it_from_needs_you(reported):
     def save(projects: dict) -> int:
         saved = reported.put("/v1/config/trackers", json={"document": _trackers(projects)}, headers=OPERATOR)

@@ -134,9 +134,9 @@ ASKED = (REFUSED, UNTRIED)
 WAITING = (REFUSED, UNTRIED, NO_PICKUP)
 # Why an issue was not moved when Muxxy's own code failed before the tracker answered. The error is in the log.
 UNASKED = "an error in Muxxy stopped it. System health lists the error"
-# How often `recheck` runs, and how many of the newest PICKUP_EVENT events it reads.
+# How often `recheck` runs, and how many PICKUP_EVENT events `unmoved` reads in one page.
 RECHECK_SECONDS = 600.0
-EVENTS_READ, LAST = 500, 2**62
+EVENTS_READ = 500
 
 # Where `settle` records an issue it could not move: the planner's events, once it serves (`install`). None
 # records nothing, as in a test that does not ask for it.
@@ -196,14 +196,15 @@ def _record(events: Any, ref: str, state: str, reason: str) -> None:
 
 
 def unmoved(events: Any, states: Sequence[str] = ASKED) -> list[dict[str, str]]:
-    """Each issue whose last recorded state is one of STATES, newest first, with its state and reason.
+    """Each issue whose last recorded state is one of STATES, newest first, with its state and reason. It reads
+    every PICKUP_EVENT event, a page at a time: an issue still waiting stays listed and rechecked however many
+    events came after its own.
 
     Raises:
         Exception: The events could not be read.
     """
-    found = events.read(0, EVENTS_READ, before_position=LAST, event_type=PICKUP_EVENT)["events"]
     last: dict[str, dict[str, str]] = {}
-    for event in sorted(found, key=lambda e: int(e.get("position") or 0)):
+    for event in _pickup_events(events):
         payload = event.get("payload") or {}
         if ref := str(payload.get("ref") or ""):
             last.pop(ref, None)
@@ -213,6 +214,21 @@ def unmoved(events: Any, states: Sequence[str] = ASKED) -> list[dict[str, str]]:
                 "reason": str(payload.get("reason") or ""),
             }
     return [item for item in reversed(last.values()) if item["state"] in states]
+
+
+def _pickup_events(events: Any) -> list[dict[str, Any]]:
+    """Every PICKUP_EVENT event, oldest first, read forward a page at a time until a page comes back short."""
+    found: dict[int, dict[str, Any]] = {}
+    after = 0
+    while True:
+        page = events.read(after, EVENTS_READ, event_type=PICKUP_EVENT)["events"]
+        for event in page:
+            found[int(event.get("position") or 0)] = event
+        newest = max((int(e.get("position") or 0) for e in page), default=after)
+        if len(page) < EVENTS_READ or newest <= after:
+            break
+        after = newest
+    return [found[position] for position in sorted(found)]
 
 
 async def recheck(tracker: Any, events: Any) -> list[str]:
