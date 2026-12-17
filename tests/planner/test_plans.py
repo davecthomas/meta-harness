@@ -44,6 +44,19 @@ def test_each_reason_a_plan_is_invalid_names_its_draft():
     assert "blank: needs a title" in reasons
 
 
+def test_a_tasks_checks_count_under_any_heading_an_issues_checks_are_read_under():
+    # The headings an issue's checks are read under (issue_text.CHECK_HEADINGS), as the builder and the sizer read
+    # them, not only the one the planning prompt asks for.
+    named = [
+        draft("criteria", body="Build it.\n\n## Acceptance criteria\n\n- `make test`"),
+        draft("done", body="Build it.\n\n### Done when:\n\n- make test"),
+    ]
+    assert plans.validate(named, REPOS) == []
+    # A heading with nothing under it names no check.
+    empty = plans.validate([draft("empty", body="Build it.\n\n## Acceptance checks\n\nNone yet.")], REPOS)
+    assert empty == ["empty: its body needs a '## Acceptance checks' section"]
+
+
 def test_drafts_that_depend_on_each_other_in_a_cycle_are_refused_with_the_cycle():
     reasons = plans.validate([draft("a", ("b",)), draft("b", ("c",)), draft("c", ("a",)), draft("d")], REPOS)
     assert reasons == ["the plan's tasks depend on each other in a cycle: a -> b -> c -> a"]

@@ -306,7 +306,7 @@ export interface IssueProgress {
   // What the planner's sizing found before the issue became a task; null and empty for an issue not sized.
   size?: IssueSize | null;
   size_reasons?: string[];
-  // What the issue lacks: shown on its card, and what holds it if the goal is strict.
+  // What the issue lacks: shown on its card.
   missing?: IssueGap[];
   // The model's doubts about checks or paths the issue has: shown on its card, and they hold nothing.
   doubts?: IssueDoubt[];
@@ -346,10 +346,6 @@ export interface IssueProgress {
   replaced?: boolean;
   split_for_size?: boolean;
   split_why?: string | null;
-  // Decided by the planner (auto_split.promises): while Muxxy splits this held issue itself, splitting is true and
-  // the card shows says in place of Split and Run anyway. If the split is late, splitting is false and says why
-  // the buttons are back. Null when Muxxy is not splitting it.
-  muxxy_split?: { splitting: boolean; says: string } | null;
   // Decided by the planner (planner/board.py) and drawn as served: the Board's column and the card's line, whether
   // its task is at work, the outside system holding it, whether Fix with AI is offered and what it says first,
   // what removing it does, whether a set-aside issue offers its button and what it says, and where work found already done is.

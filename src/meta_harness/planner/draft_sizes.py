@@ -1,13 +1,14 @@
 """Sizing a plan's new tasks before the plan is shown, so each is one that a single run can finish.
 
-An issue the sweep takes in is sized first (sizing.py): one too large for a pull request, or without the checks,
-paths or outcome a run needs, is held. A plan's own new tasks used to skip that: an approved plan was the
-review, and a task its planner had written too large ran until it was out of turns, then had to be split. So
-the planner's drafts now meet the same sizer when its planning task ends. One that comes back large, or
-lacking what a run needs, makes the plan not approvable and says why, and the planner is sent back to resize
-them, a bounded number of times (the planning configuration's `resize_rounds`), before an operator sees the
-plan. A task that lacks its checks, paths or outcome is sent back only in a goal that is strict about its
-issues, the rule the sweep keeps for an issue. What it could not get right in those rounds stays on the plan as the reason it cannot be approved.
+An issue a goal takes in that no plan covers is made ready first (taking_in.py): what it lacks is written into it,
+and one too large for a pull request is split. A plan's own new tasks are not taken in that way: an approved plan
+was the review, and a task its planner had written too large ran until it was out of turns, then had to be split.
+So the planner's drafts meet the same sizer when its planning task ends. One that comes back large, or lacking
+what a run needs, makes the plan not approvable and says why, and the planner is sent back to resize them, a
+bounded number of times (the planning configuration's `resize_rounds`), before an operator sees the plan. A task
+that lacks its checks, paths or outcome is sent back only in a goal that is strict about it (`strict_issues`), or
+whose project has a pick-up status (planning.py). What it could not get right in those rounds stays on the plan as
+the reason it cannot be approved.
 """
 
 import asyncio

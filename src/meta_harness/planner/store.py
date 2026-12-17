@@ -136,7 +136,8 @@ class NewGoal:
     # What the budget does when it is reached, and how far past it a block goal may go (budget.py).
     budget_mode: str = budget.DEFAULT_MODE
     budget_overage_percent: int = budget.DEFAULT_OVERAGE_PERCENT
-    # True: an issue missing acceptance checks, paths or a testable outcome is held, not run (sizing.py).
+    # True: a plan whose new task lacks acceptance checks, paths or a testable outcome cannot be approved
+    # (draft_sizes.py).
     strict_issues: bool = False
     # The issue tracker the goal uses. None: GitHub, as before goals named one.
     tracker: str | None = None

@@ -34,8 +34,6 @@ from meta_harness.issue_text import checks_as_written, is_command, issue_paths
 
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 EXISTING_REF = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
-# The heading a plan's new task must hold its checks under: the one the planning prompt asks for (`problems`).
-CHECKS_HEADING = re.compile(r"^##\s+acceptance checks\s*$", re.IGNORECASE | re.MULTILINE)
 PLAN_COLUMNS = (
     "goal_id, version, drafts, invalid, source, task_id, note, created, created_by, created_at, items, summary, "
     "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices, invalid_facts, later"
@@ -587,14 +585,15 @@ def problems(
             )
         if not draft["title"]:
             found.append((f"{name}: needs a title", "A new task has no title."))
-        if not CHECKS_HEADING.search(draft["body"]):
+        # Its checks are read as an issue's are (issue_text.lacking): a list under any heading of CHECK_HEADINGS.
+        checks = checks_as_written(draft["body"])
+        if not checks:
             found.append(
                 (
                     f"{name}: its body needs a '## Acceptance checks' section",
                     f"{said} doesn't say how to check it's done.",
                 )
             )
-        checks = checks_as_written(draft["body"])
         if checks and all(not is_command(c) and MANUAL_CHECK.search(c) for c in checks):
             found.append((f"{name}: {MANUAL_ONLY}", MANUAL_ONLY))
         if draft["repo"].lower() not in allowed:

@@ -1965,7 +1965,7 @@ The planner reads an issue's acceptance checks as the list items under a heading
 acceptance checks, Acceptance criteria, Tests, Checks, Done when or Definition of done, in any case and with or without
 a trailing colon (`issue_text.checks_as_written`). With none, `issue_text.lacking` marks the checks missing, and with
 no `Paths:` line, the paths. It is the one reading of what an issue lacks, for the sizer, a split's parts and a plan's
-new tasks alike; each says it in its own words. A part the planner writes into an issue goes under `Acceptance
+new tasks (`plans.problems`) alike; each says it in its own words. A part the planner writes into an issue goes under `Acceptance
 checks`. Every creator writes that section and the `Paths:` line with the same writers (`issue_text.checks_section`,
 `check_items`, `paths_line`), so what it writes reads back as written.
 

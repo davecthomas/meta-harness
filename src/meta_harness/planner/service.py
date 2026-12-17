@@ -259,7 +259,8 @@ class GoalIn(BaseModel):
     # The most of its tasks that run at once, no more than the system's. None: the system's.
     max_parallel: int | None = Field(default=None, ge=1)
     priority: int = 0
-    # True: an issue missing acceptance checks, paths or a testable outcome is held, not run (sizing.py).
+    # True: a plan whose new task lacks acceptance checks, paths or a testable outcome cannot be approved
+    # (draft_sizes.py).
     strict_issues: bool = False
     # Whether the files its runs create take a provenance header. None: config/provenance.json decides.
     provenance: bool | None = None
@@ -348,7 +349,7 @@ class GoalPatch(BaseModel):
     budget_overage_percent: int | None = Field(default=None, ge=0, le=1000)
     # Sent as null: the goal goes back to the system's limit.
     max_parallel: int | None = Field(default=None, ge=1)
-    # An issue it has not made a task yet is held, or let go, at the next sweep.
+    # Applies to the next plan's new tasks (draft_sizes.py).
     strict_issues: bool | None = None
     # Whether the files its runs create from now on take a provenance header. Sent as null:
     # config/provenance.json decides again.
