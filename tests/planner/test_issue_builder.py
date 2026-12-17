@@ -311,7 +311,8 @@ def test_a_tracker_with_no_statuses_still_gets_its_issue_written_open(muxxy):
     assert asyncio.run(tracker.ready_status()) == tracker_base.Pickup(NO_STATUS)
     written = asyncio.run(issue_builder.write(_draft(), tracker, events))
 
-    assert [issue.ref for issue in tracker.created] == [written.issue.ref] and written.issue.state == "open"
+    [issue] = written.issues
+    assert [made.ref for made in tracker.created] == [issue.ref] and issue.state == "open"
 
 
 class Failing(Pickup):
