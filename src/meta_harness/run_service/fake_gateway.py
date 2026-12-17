@@ -225,7 +225,9 @@ def checks_turn(command: str, messages: list[Any], turn: int) -> tuple[str | Non
     return f"Done. I wrote {CHECKS_FILE}.", []
 
 
-# What a planning run drafts: each a task whose check the scripted run meets by writing EXPECTED_FILE.
+# What a planning run drafts: each a task whose check the scripted run meets by writing EXPECTED_FILE. Each names an
+# area of its own on its Paths: line, so the scheduler runs them side by side (scheduler/admission.py): with one area
+# the second would wait for the first's pull request to close, which the check's goal leaves to a person.
 PLAN_DRAFTS = ("greeting", "second-greeting")
 PLAN_SUMMARY = "Two small tasks, each writing the greeting file. Neither waits on the other."
 PLAN_REPOS = re.compile(r"The goal's repositories: (.+?)\. /workspace holds")
@@ -243,7 +245,7 @@ def plan_calls(messages: list[Any], turn: int) -> list[dict[str, Any]]:
                 "draft_id": draft_id,
                 "repo": repo,
                 "title": f"Write the {draft_id.replace('-', ' ')}",
-                "body": f"Create {EXPECTED_FILE} with one short friendly greeting.\n\nPaths: {EXPECTED_FILE}\n\n"
+                "body": f"Create {EXPECTED_FILE} with one short friendly greeting.\n\nPaths: {draft_id}\n\n"
                 f"## Acceptance checks\n\n- test -s {EXPECTED_FILE}",
                 "labels": [],
                 "depends_on": [],
