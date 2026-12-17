@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db, outbound
 from meta_harness.trackers import TrackerError
-from meta_harness.trackers.base import NO_STATUS, Ready
+from meta_harness.trackers.base import NO_STATUS, Pickup, Ready
 from meta_harness.planner import issue_builder, split_issue, yolo
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue
@@ -874,8 +874,8 @@ class GitHubIssues(WritingTracker):
     scheme = "github"
     writes_progress = False
 
-    async def ready_status(self) -> str:
-        return ""
+    async def ready_status(self) -> Pickup:
+        return Pickup(NO_STATUS)
 
     async def make_ready(self, ref: str) -> Ready:
         return Ready(NO_STATUS)
@@ -1678,7 +1678,8 @@ def jira_split(monkeypatch, filed_without_a_database):
     monkeypatch.setattr(issue_builder.filings.fallback, "DEFAULTED", {})
 
     async def split(jira: MockJira) -> tuple[list[str], Events]:
-        site = Site(site=JIRA_SITE)
+        # A project with a pick-up status: Muxxy files nothing in one with none (ready.chosen).
+        site = Site(site=JIRA_SITE, projects={"VL": {"pickup_status": "Ready for Development"}})
         adapter = JiraTracker("bot@example.com", "t", site=lambda: site, transport=httpx.MockTransport(jira))
         events = Events()
         bound = adapter.bound(Source(repos=(REPO,), settings={"project": "VL"}))

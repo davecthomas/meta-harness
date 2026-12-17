@@ -9,6 +9,7 @@ from meta_harness.trackers.base import (
     DONE,
     Issue,
     MakesEpics,
+    Pickup,
     Ready,
     Source,
     Tracker,
@@ -112,7 +113,7 @@ class WithOwn:
         tracker = self._of(ref) if self.tells_status(ref, status) else None
         return await tracker.set_status(ref, status) if tracker else False
 
-    async def ready_status(self) -> str:
+    async def ready_status(self) -> Pickup:
         return await self.primary.ready_status()
 
     async def make_ready(self, ref: str) -> Ready:
@@ -248,7 +249,7 @@ class Trackers:
     async def set_status(self, ref: str, status: str) -> bool:
         return await self.for_ref(ref).set_status(ref, status)
 
-    async def ready_status(self) -> str:
+    async def ready_status(self) -> Pickup:
         return await self.named(self.default(), "the default").ready_status()
 
     async def make_ready(self, ref: str) -> Ready:

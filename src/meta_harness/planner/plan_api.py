@@ -245,6 +245,7 @@ def register(
             choosing=plan is None and plan_pass.planning(goal) and ready.waits_for_choice(goal["id"]),
             yolo_stop=yolo_stop,
             step=step,
+            pickup=plan is None and plan_pass.planning(goal) and ready.waits_for_pickup(goal["id"]),
         )
         return {
             # The plan's adversarial review: who reviewed, its rounds, and every finding with its status; None

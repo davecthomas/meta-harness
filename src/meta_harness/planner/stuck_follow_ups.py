@@ -23,7 +23,7 @@ from fastapi import Depends, FastAPI
 
 from meta_harness import db, errors, inbound
 from meta_harness.planner import filings
-from meta_harness.trackers.base import MOVED, THERE, TrackerError, read_each
+from meta_harness.trackers.base import MOVED, NOT_CHOSEN, THERE, TrackerError, read_each
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -60,8 +60,9 @@ async def stuck(tracker: Any) -> dict:
             log.warning("could not read the follow-up issue %s: %s", row["ref"], issue, extra={"problem": "outside"})
             unread += 1
             continue
-        # `awaits_status` is empty for an issue in its pick-up status, and for a project that names none.
-        if issue.state != "open" or not issue.awaits_status:
+        # `awaits_status` is empty for an issue in its pick-up status, and for a tracker with no statuses. A project
+        # that names none has no status to move to: Needs you asks a sysadmin to choose one (ready.pickup).
+        if issue.state != "open" or not issue.awaits_status or issue.awaits_status == NOT_CHOSEN:
             continue
         url = tracker.url(issue.ref) if hasattr(tracker, "url") else None
         issues.append(

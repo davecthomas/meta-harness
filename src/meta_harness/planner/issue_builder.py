@@ -63,7 +63,7 @@ from typing import Any
 
 from meta_harness import ai, errors, issue_text, outbound, spend
 from meta_harness.outbound import credentials
-from meta_harness.planner import assignees, completing, copies, filings, sizing, splits
+from meta_harness.planner import assignees, completing, copies, filings, ready, sizing, splits
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 from meta_harness.run_service import provenance, writing
 from meta_harness.trackers.base import TrackerError, with_section
@@ -178,6 +178,8 @@ async def write(draft: Draft, writer: Any, events: Any, filed: Filed | None = No
     goal holds it.
 
     Raises:
+        NoPickupStatus: The project has statuses and no pick-up status, so no issue there would be picked up.
+            Nothing was made or paid for, and the next try looks again.
         Incomplete: The draft could not be made ready. No issue was made for it, and the next try makes it ready.
         TrackerError: The tracker refused an issue, or its open issues could not be read after a try that may have
             filed it. No issue was made for it, and the next try files it. Parts filed before it stay filed.
@@ -185,6 +187,8 @@ async def write(draft: Draft, writer: Any, events: Any, filed: Filed | None = No
         outbound.Blocked: The text could not be checked for credentials, so nothing was filed.
         Exception: Whatever FILED raises.
     """
+    # Before anything is made or paid for. GitHub and Muxxy's own tracker have no statuses: an open issue is ready.
+    await ready.chosen(writer)
     return await _write(draft, writer, events, filed)
 
 

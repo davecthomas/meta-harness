@@ -31,6 +31,7 @@ from meta_harness.trackers.base import (
     NO_STATUS,
     STATUSES,
     Issue,
+    Pickup,
     Ready,
     Source,
     Supported,
@@ -212,9 +213,9 @@ class OwnTracker:
         if not await asyncio.to_thread(self._all, query, (label, self._id(ref), label)):
             await self.read(ref)
 
-    async def ready_status(self) -> str:
-        """Any open issue will do: this tracker has no status but open and closed."""
-        return ""
+    async def ready_status(self) -> Pickup:
+        """No statuses: this tracker has none but open and closed, so an open issue is ready."""
+        return Pickup(NO_STATUS)
 
     async def make_ready(self, ref: str) -> Ready:
         """Nothing to move: this tracker has no status but open and closed."""

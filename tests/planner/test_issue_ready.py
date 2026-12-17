@@ -16,12 +16,13 @@ from meta_harness import db
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.planner import completing, copies, filings, goal_issue, issue_builder, sizing, store
 from meta_harness.trackers import TrackerError, github, jira, own
-from meta_harness.trackers.base import Issue
+from meta_harness.trackers.base import NO_STATUS, Issue
+from meta_harness.trackers.base import Pickup as PickupState
 
 from .test_assignees import OWNER, _split, _sweep
 from .test_issue_builder import Pickup, _approved, _goal, muxxy  # noqa: F401
 from .test_planner import Events, migrated, registry  # noqa: F401
-from .test_planning import REPO, WritingTracker
+from .test_planning import REPO, WritingTracker, draft
 
 COMPLETE = "Fix the build.\n\nPaths: src\n\n## Acceptance checks\n\n- `make test`\n"
 # What the model drafts for each part, in the form completing.draft_text gives it.
@@ -375,12 +376,16 @@ def test_the_words_survive_muxxys_own_tracker():
 
 
 def test_a_plans_tasks_are_filed_with_the_sizes_they_were_planned_with(muxxy, monkeypatch):  # noqa: F811
-    """A plan's drafts were sized as the planning run ended (draft_sizes.py). A plan for a tracker with no pick-up
-    status may name no paths (ready.asked_for): approval drafts them."""
+    """A plan's drafts were sized as the planning run ended (draft_sizes.py). A plan for a tracker with no statuses
+    may name no paths (ready.pickup): approval drafts them."""
     client, events, tracker, tasks = muxxy
     calls = Calls(monkeypatch)
 
-    _approved(client, events, tasks)
+    async def no_statuses() -> PickupState:
+        return PickupState(NO_STATUS)
+
+    tracker.ready_status = no_statuses
+    _approved(client, events, tasks, [draft("store"), draft("api", ("store",))])
 
     assert len(tracker.created) == 2 and calls.drafted == [["paths"], ["paths"]] and calls.sized == []
     with db.connect(autocommit=True) as conn:

@@ -163,6 +163,7 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
     case "send_to_self_healing":
       return named(NEED.send_to_self_healing);
     case "move_filed_issue":
+    case "choose_pickup":
       return named(NEED.open_trackers);
     // An action this console does not know: the issue in its tracker, or the goal's issues.
     default:

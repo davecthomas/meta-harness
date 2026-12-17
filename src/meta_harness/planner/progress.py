@@ -182,8 +182,10 @@ def _sizing_view(link: dict, outgrown: bool = False, muxxy_lifts: bool = False) 
         "status_choice": link.get("status_choice"),
         # Why the goal goes on without it (aside.py), while it is still open.
         "set_aside": link.get("set_aside") if link.get("state") == "open" else None,
-        # Whether it stays where it is for its status, as the last look at it found.
+        # Whether it stays where it is for its status, as the last look at it found, and whether that is because its
+        # project's pick-up status is not chosen, which only a sysadmin settles.
         "waits_for_status": ready.waiting(link),
+        "pickup_unset": ready.waiting(link) and ready.unchosen(link),
         # The issues an operator split it into; empty until it is split, and a split issue is not split again.
         "split_into": list(link.get("split_into") or []),
         **splits.view(link),

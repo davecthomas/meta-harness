@@ -55,6 +55,10 @@ WATCH_BUDGET = "raise_or_stop_watching"
 # An issue Muxxy filed, which no open goal holds, that the tracker would not move to its project's pick-up status, or
 # that Muxxy could not ask it to move (filings.move). No goal takes it in while it waits there (for_unmoved).
 MOVE_ISSUE = "move_filed_issue"
+# A project with statuses whose pick-up status nobody chose, so Muxxy picks up none of its issues and files none
+# there (ready.py): the deployment's need, from the setting listed empty (filings.pickup_read), and a goal's on
+# that project. Its button opens Issue trackers, where a sysadmin chooses one.
+CHOOSE_PICKUP = "choose_pickup"
 # A filed System health problem that waits for a sysadmin, whose button sends it to the Self-healing system goal: its
 # issue gets System health's label, which that goal watches (for_health).
 SEND_TO_SELF_HEALING = "send_to_self_healing"
@@ -386,6 +390,7 @@ def plan_decision(
     choosing: bool = False,
     yolo_stop: str | None = None,
     step: dict | None = None,
+    pickup: bool = False,
 ) -> dict:
     """The plan's decision (_decision), with what a page draws around it, so no page works any of it out from
     the goal's status, its autonomy or the review's findings:
@@ -405,7 +410,9 @@ def plan_decision(
     An approved plan of a goal at work under it, or of a goal that only planned, offers Plan again
     (goal_moves.replannable, the rule its route checks): Muxxy plans again by itself only while a goal is planning
     (yolo.py), so that step is always the owner's."""
-    decision = _decision(goal, plan, glance, suggestion, planning_usd, review, review_usd, choosing, yolo_stop, step)
+    decision = _decision(
+        goal, plan, glance, suggestion, planning_usd, review, review_usd, choosing, yolo_stop, step, pickup
+    )
     return {**decision, **_around(goal, plan, review, review_usd, planning_usd, decision)}
 
 
@@ -509,6 +516,7 @@ def _decision(
     choosing: bool = False,
     yolo_stop: str | None = None,
     step: dict | None = None,
+    pickup: bool = False,
 ) -> dict:
     """The plan's state and the one thing it asks of the operator now, from the goal's records: what the Plan
     page's decision bar says, in two sentences at most, and its buttons, the recommended one first.
@@ -522,6 +530,9 @@ def _decision(
     review, named on the button that runs another after a canceled one.
 
     choosing: planning waits for the goal's owner to choose issues (ready.py).
+
+    pickup: planning waits for a sysadmin to choose the project's pick-up status, since none of its issues is ready
+    until then (ready.unchosen_of).
 
     step: what Muxxy is doing with the planning run once it ended, before the plan is saved (planning.step).
 
@@ -544,6 +555,9 @@ def _decision(
         if drafting:
             says = _collecting(step, "The plan is written.") or "The planner task is writing the plan."
             return {"state": "drafting", "says": says, "buttons": []}
+        if pickup:
+            # Needs you lists it with the button that opens Issue trackers (CHOOSE_PICKUP).
+            return {"state": "stopped", "says": PICKUP_SAID, "buttons": []}
         if choosing:
             # The Plan page draws the goal's own button for this (choose_issues) beside the sentence.
             return {
@@ -829,6 +843,10 @@ def for_goal(
     # Issues in another status than their project asks for: one question for them all (ready.py). A yolo goal
     # goes on without them and asks nobody.
     undecided = ready.undecided(links) if goal.get("autonomy") != yolo.YOLO else []
+    # A project whose pick-up status nobody chose: none of its issues is ready, whatever the goal's autonomy, and a
+    # sysadmin chooses one.
+    if ready.unchosen_of(links):
+        found.insert(0, {"what": PICKUP_SAID, "ref": "", "action": CHOOSE_PICKUP, "task_id": "", "pr_url": ""})
     if undecided:
         choose = {"what": statuses_said(undecided, goal, plan), "ref": "", "action": "choose_issues"}
         found.insert(0, {**choose, "task_id": "", "pr_url": ""})
@@ -1095,12 +1113,20 @@ def scope_said(scope: str, held: int = 0) -> str:
     return f"{said}. {_count(held, 'issue')} change{'s' if one else ''} a workflow file and wait{'s' if one else ''} for it"
 
 
+# A goal on a project whose pick-up status is not chosen, as its need and its plan say it.
+PICKUP_SAID = (
+    "This goal's project has no pick-up status, so Muxxy picks up none of its issues. "
+    "A sysadmin chooses one in Issue trackers."
+)
+
+
 def statuses_said(links: list[dict], goal: dict, plan: dict | None) -> str:
-    """One sentence or two on the issues that wait for a status, from their links (ready.undecided)."""
+    """One sentence or two on the issues that wait for a status, from their links (ready.undecided). Including one
+    moves it to that status."""
     needs = sorted({str(link["awaits_status"]) for link in links})
     one = len(links) == 1
     found = f"{_count(len(links), 'issue')} {'is' if one else 'are'}n't in {' or '.join(needs)}."
-    ask = "Choose whether to include it anyway" if one else "Choose which of them to include anyway"
+    ask = "Choose whether to move it there and include it" if one else "Choose which of them to move there and include"
     if plan_pass.planning(goal) and plan is None and not goal.get("plan_task_id"):
         return f"{found} {ask}. Planning starts after you choose."
     return f"{found} {ask}."
@@ -1295,6 +1321,10 @@ def for_settings(reports: list[dict]) -> list[dict]:
         service = str(report.get("service") or "a service")
         for item in report.get("defaulted") or []:
             setting = str(item.get("setting") or "a setting")
+            # A tracker's empty setting, such as a project's pick-up status (filings.pickup_read), is chosen in Issue
+            # trackers, which its button opens.
+            unset = item.get("default") == fallback.NOT_SET and setting.startswith("trackers.")
+            action = CHOOSE_PICKUP if unset else "fix_setting"
             fix = str(item.get("fix") or "").rstrip(".")
             value = str(item.get("value") or "")
             if item.get("default") == OFF_DEFAULT:
@@ -1313,10 +1343,10 @@ def for_settings(reports: list[dict]) -> list[dict]:
                 {
                     "what": what,
                     "ref": "",
-                    "action": "fix_setting",
+                    "action": action,
                     "task_id": "",
                     "pr_url": "",
-                    "asks": ASKS["fix_setting"],
+                    "asks": ASKS[action],
                     "title": setting,
                     "goal_id": "",
                 }
@@ -1672,6 +1702,8 @@ ASKS = {
     "open_issue": "Open the issue",
     # Issues in another status than their project asks for: the goal's owner includes them or leaves them out.
     "choose_issues": "Decide on issues that aren't ready",
+    # A project with no pick-up status: a sysadmin chooses one in Issue trackers.
+    CHOOSE_PICKUP: "Choose a pick-up status",
     "open_task": "Open the task",
     # A setting with a safe default that was set badly, so its service runs on the default (fallback.py).
     "fix_setting": "Fix a setting",
@@ -1835,8 +1867,10 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == "choose_issues":
         return (
             need.get("what")
-            or "Some issues aren't in the status their project needs. Choose which of them to include anyway."
+            or "Some issues aren't in the status their project needs. Choose which of them to move there and include."
         )
+    if action == CHOOSE_PICKUP:
+        return need.get("what") or PICKUP_SAID
     if action == "check_health":
         return need.get("what") or "System health has problems that wait on a sysadmin."
     if action == MOVE_ISSUE:

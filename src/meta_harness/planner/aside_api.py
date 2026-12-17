@@ -18,7 +18,8 @@ from pydantic import BaseModel
 
 from meta_harness import passes
 from meta_harness import db
-from meta_harness.planner import store
+from meta_harness.planner import ready, store
+from meta_harness.planner.sweep import goal_tracker
 from meta_harness.supervisor import failures, rules
 from meta_harness.tasks.client import TaskApiError
 
@@ -68,8 +69,10 @@ def register(
     tasks: Any,
     events: Any,
     swept: Callable[[dict], Any],
+    tracker: Any,
 ) -> None:
-    """Adds the route. move changes a goal's status, as its own buttons do. swept(goal) sweeps it at once."""
+    """Adds the route. move changes a goal's status, as its own buttons do. swept(goal) sweeps it at once.
+    tracker: the trackers, which move a held issue to its pick-up status before it is released."""
 
     @app.post("/v1/goals/{goal_id}/set-aside/retry")
     async def retry(goal_id: str, body: RetryIn, who: str = Depends(operator)) -> dict:
@@ -100,6 +103,9 @@ def register(
                 task = await asyncio.to_thread(tasks.get, link["task_id"])
                 did = await asyncio.to_thread(restart, tasks, task, who)
             elif link["held_reason"]:
+                # As Run anyway does: to its pick-up status first, unless the goal's plan took it in.
+                if not any(link.get(key) for key in ready.SETTLED):
+                    await ready.move_in(goal_tracker(tracker, goal), body.ref)
 
                 def release() -> dict:
                     with db.session(autocommit=True) as conn:

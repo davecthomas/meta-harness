@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { refused, transmit, type Send } from "./client";
+import { ApiError, refused, transmit, type Send } from "./client";
 import { errorMore, errorText } from "./components/ReadFailed";
 import { sent, unanswered, untilForgotten } from "./data";
 
@@ -22,6 +22,8 @@ export interface Failure {
   answered: boolean;
   // Whether some sends of the press went through before one failed (PartlyDone): `next` says how many.
   partly: boolean;
+  // The refusal's error code (client.ts ERROR_CODES), for a link to where it is fixed (components/Failed.tsx).
+  code?: string;
 }
 
 export interface Action {
@@ -90,7 +92,10 @@ function failure(err: unknown): Failure {
     const stopped = failure(err.stopped);
     return { ...stopped, next: stopped.answered ? err.next : `${err.next} ${stopped.next}`, answered: false, partly: true };
   }
-  if (refused(err)) return { said: errorText(err), more: errorMore(err), next: NOTHING_CHANGED, answered: true, partly: false };
+  if (refused(err)) {
+    const code = err instanceof ApiError ? err.code : "";
+    return { said: errorText(err), more: errorMore(err), next: NOTHING_CHANGED, answered: true, partly: false, code };
+  }
   const shown = !!err && typeof err === "object" && readAgain.has(err);
   return { said: errorText(err), more: errorMore(err), next: shown ? CHECK_FIRST : SHOWS_IF_MADE, answered: false, partly: false };
 }

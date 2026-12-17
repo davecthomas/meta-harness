@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import passes
 from meta_harness import db
-from meta_harness.planner import actions, auto_split, fix_issue, sizing, splits, store, undo_split
+from meta_harness.planner import actions, auto_split, fix_issue, ready, sizing, splits, store, undo_split
 from meta_harness.supervisor import failures
 from meta_harness.planner.split_issue import close_replaced, split_issue
 from meta_harness.planner.sweep import goal_tracker
@@ -160,8 +160,12 @@ def register(
 
     @app.post("/v1/goals/{goal_id}/issues/run-anyway")
     async def run_anyway(goal_id: str, body: HeldIn, who: str = Depends(operator)) -> dict:
-        """Make a held issue a task at the goal's next sweep, which an active goal runs at once."""
-        goal, _ = await held_open(goal_id, body.ref)
+        """Make a held issue a task at the goal's next sweep, which an active goal runs at once. One the goal's plan
+        did not take in goes to its pick-up status first (ready.move_in): one that did not move stays held, and the
+        error says why."""
+        goal, link = await held_open(goal_id, body.ref)
+        if not any(link.get(key) for key in ready.SETTLED):
+            await ready.move_in(goal_tracker(tracker, goal), body.ref)
 
         def release() -> dict:
             with db.session(autocommit=True) as conn:

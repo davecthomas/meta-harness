@@ -28,6 +28,7 @@ from meta_harness.trackers.base import (
     TODO,
     Issue,
     Marked,
+    Pickup,
     Ready,
     Source,
     Supported,
@@ -354,9 +355,9 @@ class GitHubTracker:
         await self._call(repo, WRITE_ISSUES, "PATCH", f"/repos/{repo}/issues/{number}", json=change)
         return True
 
-    async def ready_status(self) -> str:
-        """Any open issue will do: this tracker has no status but open and closed."""
-        return ""
+    async def ready_status(self) -> Pickup:
+        """No statuses: this tracker has none but open and closed, so an open issue is ready."""
+        return Pickup(NO_STATUS)
 
     async def make_ready(self, ref: str) -> Ready:
         """Nothing to move: this tracker has no status but open and closed."""

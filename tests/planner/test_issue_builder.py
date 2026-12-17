@@ -19,7 +19,8 @@ from meta_harness import db, fallback
 from meta_harness.planner import filings, goal_issue, issue_builder, store, updates
 from meta_harness.planner.service import create_app
 from meta_harness.trackers import TrackerError
-from meta_harness.trackers.base import MOVED, THERE, UNSET, Issue, Ready
+from meta_harness.trackers import base as tracker_base
+from meta_harness.trackers.base import CHOSEN, MOVED, NO_STATUS, THERE, UNSET, Issue, NoPickupStatus, Ready
 
 from .test_assignees import OWNER, AssigningTracker, Sizer, _connected, _goal, _split
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -72,6 +73,11 @@ class Pickup(AssigningTracker):
         self.status[epic.ref] = "Draft"
         return epic
 
+    async def ready_status(self) -> tracker_base.Pickup:
+        if not self.pickup:
+            return tracker_base.Pickup(UNSET, setting=SETTING, said=NO_PICKUP.said)
+        return tracker_base.Pickup(CHOSEN, self.pickup, SETTING)
+
     async def make_ready(self, ref: str) -> Ready:
         if not self.pickup:
             return NO_PICKUP
@@ -123,9 +129,14 @@ def muxxy(monkeypatch) -> Iterator[tuple[TestClient, Events, Pickup, FakeTasks]]
         filings.install(None)
 
 
-def _approved(client, events, tasks, **fields) -> dict:
+# Complete, as a project with a pick-up status asks of every new issue (ready.incomplete).
+COMPLETE = "Build it.\n\nPaths: src/a.py\n\n## Acceptance checks\n\n- make test"
+
+
+def _approved(client, events, tasks, drafts: list[dict] | None = None, **fields) -> dict:
     goal = _feature(client, **fields)
-    _planned(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
+    drafts = drafts or [draft("store", body=COMPLETE), draft("api", ("store",), body=COMPLETE)]
+    _planned(client, events, tasks, goal, drafts)
     approved = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
     assert approved.status_code == 200, approved.text
     return goal
@@ -245,23 +256,62 @@ def test_a_recheck_leaves_an_issue_whose_task_was_made_where_it_is_and_ends_its_
     _refused_then_rechecked(client, events, tracker, tasks, goal, [i.ref for i in tracker.created], tasked=True)
 
 
-def test_a_plan_where_the_project_names_no_pickup_status_is_still_filed_and_the_project_listed_once(
+def test_a_plan_where_the_project_names_no_pickup_status_files_nothing_and_the_project_is_listed_once(
     muxxy, monkeypatch, caplog
 ):
+    """Nothing in such a project would ever be picked up, so the builder files nothing there and pays for nothing:
+    the approval says where a sysadmin chooses one, and Needs you lists the project once."""
     client, events, tracker, tasks = muxxy
+    goal = _feature(client)
+    _planned(client, events, tasks, goal, [draft("store", body=COMPLETE), draft("api", ("store",), body=COMPLETE)])
     tracker.pickup = ""
     sent: list[int] = []
     monkeypatch.setattr(fallback, "_resend", lambda: sent.append(len(fallback.DEFAULTED)))
 
     with caplog.at_level(logging.WARNING, "meta_harness.planner"):
-        _approved(client, events, tasks)
+        refused = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
+        again = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
 
-    assert len(tracker.created) == 2 and set(tracker.status.values()) == {"Draft"}
+    assert (refused.status_code, refused.json()["error"]) == (422, "NoPickupStatus")
+    assert NO_PICKUP.said in refused.json()["detail"] and again.status_code == 422
+    assert tracker.created == [] and tracker.epics == []
     assert [name for name in fallback.DEFAULTED if name.startswith("trackers.")] == [SETTING]
     assert sent == [len(fallback.DEFAULTED)], "the project is listed once"
-    said = [r for r in caplog.records if "could not move it to a pick-up status" in r.getMessage()]
+    said = [r for r in caplog.records if "Muxxy found a project with no pick-up status" in r.getMessage()]
     assert len(said) == 1 and NO_PICKUP.said in said[0].getMessage()
-    assert {item["ref"] for item in filings.unmoved(events, filings.WAITING)} == {i.ref for i in tracker.created}
+    assert filings.unmoved(events, filings.WAITING) == [], "nothing was filed, so nothing waits to move"
+
+
+def test_the_builder_checks_the_pickup_state_before_it_files_or_pays_for_anything(muxxy, monkeypatch):
+    _, events, tracker, _ = muxxy
+    tracker.pickup = ""
+    began: list[str] = []
+    once = filings.once
+
+    async def recorded(key, *args, **kwargs):
+        began.append(key)
+        return await once(key, *args, **kwargs)
+
+    # Every filing, with what it drafts and sizes, begins here (filings.once).
+    monkeypatch.setattr(filings, "once", recorded)
+
+    with pytest.raises(NoPickupStatus, match="has no pick-up status") as refused:
+        asyncio.run(issue_builder.write(_draft(), tracker, events))
+
+    assert refused.value.fix_at == "config:trackers" and refused.value.kind == "setting"
+    assert tracker.created == [] and began == [], "nothing filed, drafted or sized"
+
+
+def test_a_tracker_with_no_statuses_still_gets_its_issue_written_open(muxxy):
+    """A goal's base fix on Muxxy's own tracker, or a GitHub issue: open is ready, so the builder files it."""
+    from .test_planning import GitHubIssues
+
+    _, events, _, _ = muxxy
+    tracker = GitHubIssues()
+    assert asyncio.run(tracker.ready_status()) == tracker_base.Pickup(NO_STATUS)
+    written = asyncio.run(issue_builder.write(_draft(), tracker, events))
+
+    assert [issue.ref for issue in tracker.created] == [written.issue.ref] and written.issue.state == "open"
 
 
 class Failing(Pickup):

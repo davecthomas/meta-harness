@@ -48,7 +48,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import db, fallback, work
 from meta_harness.planner import copies
 from meta_harness.run_service import provenance
-from meta_harness.trackers.base import MOVED, THERE, UNSET, Issue, Ready, TrackerError
+from meta_harness.trackers.base import CHOSEN, MOVED, THERE, UNSET, Issue, Pickup, Ready, TrackerError
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -359,6 +359,30 @@ def _listed(ready: Ready) -> str:
     if ready.outcome in (MOVED, THERE) and ready.setting:
         fallback.clear(ready.setting)
     return ""
+
+
+def pickup_read(found: Pickup) -> str:
+    """Lists a project whose pick-up status is not chosen in what needs the operator, the one entry `move` lists for
+    it (`_listed`), wherever Muxxy reads its pick-up state (ready.pickup). Drops it once one is chosen. Returns what
+    to log when it is newly listed."""
+    if found.state == UNSET:
+        return found.said if fallback.unset(found.setting, found.said) else ""
+    if found.state == CHOSEN and found.setting:
+        fallback.clear(found.setting)
+    return ""
+
+
+async def move_chosen(writer: Any, ref: str) -> Tried:
+    """One try to move an issue a person chose (Include, a pick by hand, Run as written) to its project's pick-up
+    status (ready.move_in). Never raises. A move that happened takes the issue off the retry list, in case it was
+    on it. One that did not is said beside the control the person pressed, and the issue waits: the retry list
+    holds only the issues Muxxy filed."""
+    tried = await _try(writer, ref)
+    if tried.ready is not None:
+        tried = replace(tried, unset=_listed(tried.ready))
+    if tried.state == READY:
+        _record(_events, ref, READY, "")
+    return tried
 
 
 def pickup_saved(kind: str, document: dict[str, Any]) -> None:

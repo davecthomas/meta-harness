@@ -89,3 +89,23 @@ test("a press the page makes itself, naming no button, shows on every button tha
   refuse();
   await waitFor(() => expect(screen.getAllByTestId("action-failed")).toHaveLength(2));
 });
+
+test("a refusal for a project with no pick-up status shows the button that opens Issue trackers beside it", async () => {
+  const { ApiError } = await import("../client");
+  const { MemoryRouter } = await import("react-router-dom");
+  const said = "The Jira project VL has no pick-up status, so Muxxy picks up none of its issues and files none there";
+  const run = () => Promise.reject(new ApiError(422, said, [], "NoPickupStatus"));
+  render(<MantineProvider theme={theme}><MemoryRouter><ActionButton doing="Saving…" run={run}>Save</ActionButton></MemoryRouter></MantineProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain(said);
+  expect(screen.getByRole("link", { name: "Open Issue trackers" }).getAttribute("href")).toBe("/config?kind=trackers");
+});
+
+test("a refusal with no place to fix it shows no such button", async () => {
+  const { ApiError } = await import("../client");
+  render(<MantineProvider theme={theme}><ActionButton doing="Saving…" run={() => Promise.reject(new ApiError(409, "The goal has ended.", [], "NotNow"))}>Save</ActionButton></MantineProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByTestId("action-failed");
+  expect(screen.queryByRole("link", { name: "Open Issue trackers" })).toBeNull();
+});

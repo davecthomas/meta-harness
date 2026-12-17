@@ -9,7 +9,7 @@ import pytest
 from meta_harness import problems
 from meta_harness.issue_text import acceptance_checks
 from meta_harness.trackers import DONE, IN_PROGRESS, IN_REVIEW, TODO, Source, TrackerError, TrackerSettingError
-from meta_harness.trackers.base import MOVED, THERE, UNSET
+from meta_harness.trackers.base import CHOSEN, MOVED, NOT_CHOSEN, THERE, UNSET
 from meta_harness.trackers.jira import JiraTracker, Site, check_goal, markdown, repo_for, repo_named, repos_named, wiki
 
 pytestmark = pytest.mark.usefixtures("unchecked_text")
@@ -865,8 +865,11 @@ def ready_tracker(jira: Jira, pickup: str = "Ready for Development") -> JiraTrac
         (("Draft", "new"), "Ready for Development", "Ready for Development"),
         (("Ready for Development", "indeterminate"), "Ready for Development", ""),
         (("ready for development", "indeterminate"), "Ready for Development", ""),
-        (("Draft", "new"), "", ""),
+        # No pick-up status chosen: nothing in the project is ready, and the issue waits for a value of its own.
+        (("Draft", "new"), "", NOT_CHOSEN),
+        (("Ready for Development", "indeterminate"), "", NOT_CHOSEN),
         (("Done", "done"), "Ready for Development", ""),
+        (("Done", "done"), "", ""),
     ],
 )
 async def test_an_open_issue_outside_its_projects_pickup_status_says_which_status_it_waits_for(state, pickup, awaits):
@@ -875,7 +878,28 @@ async def test_an_open_issue_outside_its_projects_pickup_status_says_which_statu
     found = await ready_tracker(jira, pickup).read("jira:VL-7")
 
     assert (found.status, found.awaits_status) == (state[0], awaits)
-    assert await ready_tracker(jira, pickup).ready_status() == pickup
+
+
+async def test_a_projects_pickup_state_is_chosen_with_its_status_or_not_chosen_with_where_to_choose_one():
+    jira = Jira({})
+    setting = "trackers.jira.projects.VL.pickup_status"
+
+    chosen = await ready_tracker(jira, "Ready for Development").ready_status()
+    unset = await ready_tracker(jira, "").ready_status()
+
+    assert (chosen.state, chosen.status, chosen.setting) == (CHOSEN, "Ready for Development", setting)
+    assert (unset.state, unset.status, unset.setting) == (UNSET, "", setting)
+    assert "The Jira project VL has no pick-up status, so Muxxy picks up none of its issues" in unset.said
+    assert "Configuration, Issue trackers, Jira, in the project VL" in unset.said
+    assert jira.asked == [], "read from the settings alone"
+
+
+def test_an_empty_pickup_status_reads_as_none_chosen_in_the_settings_form():
+    from meta_harness.trackers.jira import SPEC
+
+    [project] = [s for s in SPEC.settings if s.name == "projects"]
+    [pickup] = [s for s in project.settings if s.name == "pickup_status"]
+    assert pickup.empty == "None, so Muxxy picks up nothing"
 
 
 @pytest.mark.parametrize(

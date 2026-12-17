@@ -11,18 +11,19 @@ import { NotReadyIssues } from "./NotReady";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const issue = (ref: string, title: string, waits: boolean): IssueProgress =>
+const issue = (ref: string, title: string, waits: boolean, unset = false): IssueProgress =>
   ({ ref, title, repo: "o/r", state: "open", depends_on: [], refused_reason: null, task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null,
-    tracker_status: waits ? "Draft" : "Ready for Development", awaits_status: waits ? "Ready for Development" : null, waits_for_status: waits }) as IssueProgress;
+    tracker_status: waits ? "Draft" : "Ready for Development", awaits_status: unset ? "(no pick-up status)" : waits ? "Ready for Development" : null, waits_for_status: waits, pickup_unset: unset }) as IssueProgress;
 const ISSUES = [issue("jira:X-1", "Ready one", false), issue("jira:X-2", "Draft two", true), issue("jira:X-3", "Draft three", true)];
 
-// save: how the choice's send is answered, when not as the planner saves it.
-function serve(planned = true, save?: () => Promise<Response>) {
+// save: how the choice's send is answered, when not as the planner saves it. not_moved: the included issues the
+// tracker did not move.
+function serve(planned = true, save?: () => Promise<Response>, not_moved: { ref: string; reason: string }[] = [], issues = ISSUES) {
   const sent: { url: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (init?.method === "POST") sent.push({ url, body: JSON.parse(String(init.body)) });
     if (save && url.endsWith("/issues/statuses")) return save();
-    const body = url.endsWith("/issues/statuses") ? { planned } : url.endsWith("/issues") ? { issues: ISSUES } : { needs: [], goals: [], tasks: [], items: [] };
+    const body = url.endsWith("/issues/statuses") ? { planned, not_moved } : url.endsWith("/issues") ? { issues } : { needs: [], goals: [], tasks: [], items: [] };
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   return sent;
@@ -37,7 +38,7 @@ test("the dialog lists only the issues that aren't ready, and sends the checked 
 
   fireEvent.click(screen.getByRole("button", { name: "Choose issues" }));
   const dialog = within(await screen.findByRole("dialog"));
-  expect(await dialog.findByText("These aren't in Ready for Development. Check the ones to include anyway.")).toBeTruthy();
+  expect(await dialog.findByText("These aren't in Ready for Development. Check the ones to move there and include.")).toBeTruthy();
   expect(dialog.getAllByRole("checkbox").length).toBe(2);
   expect(dialog.queryByText(/Ready one/)).toBeNull();
   expect(dialog.getByRole("button", { name: "Leave out all 2" })).toBeTruthy();
@@ -47,6 +48,43 @@ test("the dialog lists only the issues that aren't ready, and sends the checked 
 
   await vi.waitFor(() => expect(done).toHaveBeenCalled());
   expect(sent).toEqual([{ url: "/v1/goals/g-1/issues/statuses", body: { include: ["jira:X-2"], leave_out: ["jira:X-3"] } }]);
+});
+
+test("an included issue the tracker did not move stays in the dialog with its reason, beside the button pressed", async () => {
+  const reason = "The tracker didn't move it to Ready for Development, so Muxxy can't pick it up: its workflow has no move there. Move the issue in Jira.";
+  serve(true, undefined, [{ ref: "jira:X-2", reason }]);
+  const done = vi.fn();
+  wrap(<NeedButton need={{ what: "", ref: "", action: "choose_issues" }} planning goalId="g-1" label={null} onDone={done} />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose issues" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(await dialog.findByRole("checkbox", { name: /Draft two/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Include 1 of 2" }));
+
+  const stuck = await dialog.findByTestId("not-moved");
+  expect(stuck.textContent).toContain("These didn't move, so they still wait:");
+  expect(stuck.textContent).toContain(reason);
+  expect(done).toHaveBeenCalled();
+  expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+test("an issue whose project has no pick-up status is not offered, and the page says a sysadmin chooses one", async () => {
+  const issues = [issue("jira:X-1", "Draft one", true, true), issue("jira:X-2", "Draft two", true)];
+  serve(true, undefined, [], issues);
+  const { unmount } = wrap(<NotReadyIssues goalId="g-1" issues={issues} readOnly={false} onChanged={() => undefined} />);
+  const box = within(screen.getByTestId("not-ready"));
+  expect(box.getByText("This goal's project has no pick-up status, so Muxxy picks up none of its issues. A sysadmin chooses one in Issue trackers.")).toBeTruthy();
+  expect(box.getByRole("link", { name: "Open Issue trackers" }).getAttribute("href")).toBe("/config?kind=trackers");
+  fireEvent.click(box.getByRole("button", { name: "Choose issues" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(await dialog.findByRole("button", { name: "Leave it out" })).toBeTruthy();
+  expect(dialog.getAllByRole("checkbox").length).toBe(1);
+  expect(dialog.queryByText(/Draft one/)).toBeNull();
+  unmount();
+
+  // When every issue waits for it, there is nothing to choose.
+  wrap(<NotReadyIssues goalId="g-1" issues={[issues[0]]} readOnly={false} onChanged={() => undefined} />);
+  expect(screen.queryByRole("button", { name: "Choose issues" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Open Issue trackers" })).toBeTruthy();
 });
 
 test("when leaving them all out leaves nothing to plan, the dialog says the goal hasn't started and what to do", async () => {

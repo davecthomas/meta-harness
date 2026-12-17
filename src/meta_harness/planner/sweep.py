@@ -673,10 +673,13 @@ async def _take_in_one(
             await asyncio.to_thread(_hold, issue.ref, reason, "outsider")
         result.held.append(issue.ref)
         return
-    # An issue in another status than its project asks for stays where it is, until it is in that status or the
-    # goal's owner includes it. After the look at who wrote it: a choice about its status never stands for that.
+    # An issue in another status than its project asks for stays where it is, until it is in that status: the goal's
+    # owner's Include moves it there. After the look at who wrote it: a choice about its status never stands for that.
     part = bool(issue.awaits_status) and await asyncio.to_thread(_split_part, goal["id"], issue.ref)
     if ready.waits(issue, existing, part):
+        if ready.unchosen(issue):
+            # Its project has no pick-up status: a sysadmin is asked to choose one (ready.pickup).
+            await ready.pickup(tracker)
         if not existing:
             await asyncio.to_thread(
                 _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels

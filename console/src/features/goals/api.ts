@@ -328,12 +328,14 @@ export interface IssueProgress {
   held_fix?: { label: string; to?: string; href?: string } | null;
   // What its run_anyway button says, named by the planner from its hold (planner/actions.py, RUN_LABELS).
   run_label?: string | null;
-  // The status it is in, the one its project needs, what the goal's owner chose for it, and whether it stays
-  // where it is for that.
+  // The status it is in, the one its project needs, whether the goal's owner left it out, and whether it stays
+  // where it is for that. pickup_unset: it waits because its project has no pick-up status, which a sysadmin
+  // chooses, so Include cannot move it.
   tracker_status?: string | null;
   awaits_status?: string | null;
-  status_choice?: "include" | "leave_out" | null;
+  status_choice?: "leave_out" | null;
   waits_for_status?: boolean;
+  pickup_unset?: boolean;
   // Why the goal goes on without it, or ended without it (planner/aside.py).
   set_aside?: string | null;
   // The issues an operator split it into: a split issue is not split again.
@@ -789,8 +791,9 @@ export const goalsApi = {
   approvePlan: (id: string, track = true) => send<GoalPlan>(`/v1/goals/${id}/approve`, { method: "POST", body: JSON.stringify({ track }) }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "task", "issue", "needs"], goal: id }] }),
   // A held issue: make it a task whatever its size and gaps, or create the smaller issues it splits into.
   // planned: false when the goal has no issue left to plan over, so it went back to not started.
+  // Including an issue moves it to its pick-up status first: not_moved names each one that did not move, and why.
   chooseStatuses: (id: string, include: string[], leave_out: string[]) =>
-    send<{ planned: boolean }>(`/v1/goals/${id}/issues/statuses`, { method: "POST", body: JSON.stringify({ include, leave_out }) }, { changes: [{ kinds: ["issue", "plan", "goal", "needs"], goal: id }] }),
+    send<{ planned: boolean; not_moved: { ref: string; reason: string }[] }>(`/v1/goals/${id}/issues/statuses`, { method: "POST", body: JSON.stringify({ include, leave_out }) }, { changes: [{ kinds: ["issue", "plan", "goal", "needs"], goal: id }] }),
   // What the goal goes on without beside its issues: parts of its plan, and default branches not repaired.
   leftOut: (id: string) => read<LeftOut>(`/v1/goals/${id}/left-out`, { on: ["issue", "plan", "goal"], goal: id }),
   // The issues taken out of the goal, newest first, each offered back with Add back (planner/membership.py).
