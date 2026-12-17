@@ -448,7 +448,7 @@ def _empty_plan(goal_id: str) -> None:
 
 
 def test_a_system_health_goal_whose_plan_does_nothing_keeps_the_reason_on_its_problem(world, monkeypatch):  # noqa: F811
-    from meta_harness.health import fixing, rules
+    from meta_harness.health import fixing, rules, verifying
 
     from .test_health_fix import HEALTH, _clear, _filed, _row
 
@@ -470,7 +470,7 @@ def test_a_system_health_goal_whose_plan_does_nothing_keeps_the_reason_on_its_pr
 
     with db.connect(autocommit=True) as conn:
         planner_store.update(conn, goal["id"], status="canceled")
-    assert fixing.close_out() == [signature]
+    assert verifying.follow_tasks(None) == [signature]
     row = _row(signature)
     assert (row["state"], row["goal_ended_status"], row["fix_error"]) == (rules.FILED, "canceled", why)
     _clear()

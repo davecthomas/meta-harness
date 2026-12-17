@@ -17,7 +17,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
   first_seen: NOW, last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], goals: ["g-073fb2a27c1c"], under: "", dismissed: null,
-  search: "goal g-073fb2a27c1c reached its cap", summary: "", next_step: "", attention: false, buttons: ["dismiss", "open_logs"], fix_off: null, issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_start: { state: "none", why: "" }, ...more,
+  search: "goal g-073fb2a27c1c reached its cap", summary: "", next_step: "", attention: false, buttons: ["dismiss", "open_logs"], fix_off: null, issue: null, filing_error: "", filing_waits: false, goal_id: "", task_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_start: { state: "none", why: "" }, ...more,
 });
 
 const LIST: HealthList = {
@@ -280,17 +280,21 @@ test("Needs you's File an issue says why when the planner refuses, beside the bu
   expect(screen.getByRole("link", { name: "Open Muxxy Health" }).getAttribute("href")).toBe("/sysadmin/health");
 });
 
-test("Fix it on a filed row starts a goal on its issue, and a fixing row links to its goal", async () => {
+test("Fix it on a filed row starts a goal on its issue, and a fixing row links its issue's task, or its goal before one", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
   const issue = { ref: "jira:VL-9", url: "https://example.atlassian.net/browse/VL-9", closed_as: "", missing: false, held_by: "" };
   const filed = problem({ state: "filed", issue, buttons: ["fix_it", "dismiss", "open_logs"] });
   const fixing = problem({ signature: "sig-b", state: "fixing", issue, goal_id: "g-1", buttons: ["dismiss", "open_logs"] });
-  serve(sent, () => ({ ...LIST, problems: [filed, fixing] }));
+  const tasked = problem({ signature: "sig-c", state: "fixing", issue, goal_id: "g-1", task_id: "t-61885281a206", buttons: ["dismiss", "open_logs"] });
+  serve(sent, () => ({ ...LIST, problems: [filed, fixing, tasked] }));
   draw();
-  const [first, second] = await screen.findAllByTestId("health-problem");
+  const [first, second, third] = await screen.findAllByTestId("health-problem");
   expect(within(second).queryByRole("button", { name: "Fix it" })).toBeNull();
   expect(within(second).getByRole("link", { name: "Goal g-1" }).getAttribute("href")).toBe("/goals/g-1");
   expect(second.textContent).toContain("Being fixed");
+  // Once the goal made the issue's task, the card links the task, and the goal no more.
+  expect((await within(third).findByRole("link", { name: "Export retry" })).getAttribute("href")).toBe("/tasks/t-61885281a206");
+  expect(within(third).queryByRole("link", { name: "Goal g-1" })).toBeNull();
   fireEvent.click(within(first).getByRole("button", { name: "Fix it" }));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/fix", method: "POST", body: null }]));
 });
@@ -323,17 +327,26 @@ test("Needs you's Fix it starts a goal for the problem it names, and says why wh
   expect(screen.getByRole("link", { name: "Open Muxxy Health" }).getAttribute("href")).toBe("/sysadmin/health");
 });
 
-test("a row names the goal that holds its issue and the goal that ended without a fix", async () => {
+test("a row names the goal that holds its issue, and the task or goal whose work ended without a fix", async () => {
   const issue = { ref: "jira:VL-9", url: "", closed_as: "", missing: false, held_by: "g-9" };
   const held = problem({ state: "filed", issue, buttons: ["dismiss", "open_logs"] });
-  const ended = problem({ signature: "sig-b", state: "filed", issue: { ...issue, held_by: "" }, buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-1", status: "canceled", at: NOW } });
-  serve([], () => ({ ...LIST, problems: [held, ended] }));
+  const free = { ...issue, held_by: "" };
+  const ended = problem({ signature: "sig-b", state: "filed", issue: free, buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-1", status: "canceled", at: NOW, says: "ended canceled without a fix." } });
+  const unmerged = problem({ signature: "sig-c", state: "filed", issue: free, buttons: ["dismiss", "open_logs"], task_id: "t-61885281a206", goal_ended: { id: "g-2", status: "failed", at: NOW, says: "ended without a merged change." } });
+  const dropped = problem({ signature: "sig-d", state: "filed", issue: free, buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-3", status: "dropped", at: NOW, says: "let its issue go without a fix." } });
+  serve([], () => ({ ...LIST, problems: [held, ended, unmerged, dropped] }));
   draw();
-  const [first, second] = await screen.findAllByTestId("health-problem");
+  const [first, second, third, fourth] = await screen.findAllByTestId("health-problem");
   expect(within(first).getByRole("link", { name: "goal g-9" }).getAttribute("href")).toBe("/goals/g-9");
   expect(within(first).queryByRole("button", { name: "Fix it" })).toBeNull();
   expect(second.textContent).toContain("ended canceled without a fix");
   expect(within(second).getByRole("link", { name: "Goal g-1" }).getAttribute("href")).toBe("/goals/g-1");
+  // Its issue's task ended with no merged change: the card names the task, not the goal.
+  expect((await within(third).findByRole("link", { name: "Export retry" })).getAttribute("href")).toBe("/tasks/t-61885281a206");
+  expect(third.textContent).toContain("ended without a merged change");
+  expect(within(third).queryByRole("link", { name: "Goal g-2" })).toBeNull();
+  expect(fourth.textContent).toContain("let its issue go without a fix");
+  expect(within(fourth).getByRole("link", { name: "Goal g-3" }).getAttribute("href")).toBe("/goals/g-3");
 });
 
 test("Needs you's task policy need opens the task policy", () => {
@@ -350,10 +363,10 @@ test("Needs you's task policy need opens the task policy", () => {
 test("a merged fix shows its deploy wait, then its verification, and one filed again says why", async () => {
   const fix = { sha: "m".repeat(40), pr_url: "https://github.com/o/muxxy/pull/7", merged_at: NOW, deploy_check: "Deploy", deployed_at: null, deploy_note: "waits for Deploy to pass on a commit that holds the merge", assumed: false, verified_at: null };
   const rows = [
-    problem({ state: "fix_merged", goal_id: "g-1", fix }),
-    problem({ signature: "sig-v", state: "verified", goal_ended: { id: "g-2", status: "met", at: NOW }, fix: { ...fix, deployed_at: NOW, deploy_note: "", verified_at: NOW }, fix_error: "a person closed VL-9 as won't do, so it was left as it is" }),
-    problem({ signature: "sig-r", state: "filed", buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-3", status: "met", at: NOW }, regressed: { count: 1, at: NOW, seen: 5 }, refiled: "regressed" }),
-    problem({ signature: "sig-c", state: "filed", buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-4", status: "canceled", at: NOW }, regressed: { count: 1, at: null, seen: 0 } }),
+    problem({ state: "fix_merged", goal_id: "g-1", task_id: "t-61885281a206", fix }),
+    problem({ signature: "sig-v", state: "verified", goal_ended: { id: "g-2", status: "met", at: NOW, says: "" }, fix: { ...fix, deployed_at: NOW, deploy_note: "", verified_at: NOW }, fix_error: "a person closed VL-9 as won't do, so it was left as it is" }),
+    problem({ signature: "sig-r", state: "filed", buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-3", status: "met", at: NOW, says: "merged a fix that did not hold." }, regressed: { count: 1, at: NOW, seen: 5 }, refiled: "regressed" }),
+    problem({ signature: "sig-c", state: "filed", buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-4", status: "canceled", at: NOW, says: "ended canceled without a fix." }, regressed: { count: 1, at: null, seen: 0 } }),
   ];
   serve([], () => ({ ...LIST, problems: rows }));
   draw();
@@ -362,7 +375,9 @@ test("a merged fix shows its deploy wait, then its verification, and one filed a
   expect(merged.textContent).toContain("Fix merged");
   expect(merged.textContent).toContain("Waits for its deploy");
   expect(merged.textContent).toContain("Waits for Deploy to pass on a commit that holds the merge");
-  expect(within(merged).getByRole("link", { name: "goal g-1" }).getAttribute("href")).toBe("/goals/g-1");
+  // The fix names the task that merged it.
+  expect((await within(merged).findByRole("link", { name: "Export retry" })).getAttribute("href")).toBe("/tasks/t-61885281a206");
+  expect(within(merged).queryByRole("link", { name: /goal g-1/i })).toBeNull();
   expect(within(merged).getByRole("link", { name: "Fix" }).getAttribute("href")).toBe(fix.pr_url);
   expect(verified.textContent).toContain("Fix verified");
   expect(verified.textContent).toContain("when Deploy passed");

@@ -238,11 +238,12 @@ def test_24_quiet_hours_read_verify_the_fix_moving_the_issue_to_done_then_saying
     assert tracker.moves == [(REF, DONE)]
     [(ref, said)] = tracker.comments
     assert ref == REF and said.startswith("System health verified this fix") and PR in said
+    # Its goal is no sysadmin goal, so the record names none: only the sysadmin reads it (verifying.record).
     assert events.emitted == [
         (
             "health_problem_changed",
             {"signature": "sig-a", "state": rules.VERIFIED, "from": rules.FIX_MERGED,
-             "reason": "24 quiet hours after its fix was deployed", "goal_id": "g-000000000001"},
+             "reason": "24 quiet hours after its fix was deployed"},
         )
     ]  # fmt: skip
     # A verified fix shows on the Health page past its problem's quiet week, and is not asked of anyone.
@@ -332,7 +333,7 @@ def test_a_return_on_an_issue_a_person_closed_as_wont_do_dismisses_it_for_good(c
 
 
 def test_a_return_on_an_issue_another_goal_holds_leaves_the_issue_alone(conn, monkeypatch) -> None:
-    monkeypatch.setattr(verifying, "_holder", lambda ref, signature: "g-0000000000aa")
+    monkeypatch.setattr(verifying, "_holder", lambda ref, goal: "g-0000000000aa")
     deployed = NOW - timedelta(hours=10)
     _merged(conn, deployed_at=deployed)
     _sighting(conn, deployed + timedelta(hours=1))

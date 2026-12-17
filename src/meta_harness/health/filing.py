@@ -1291,17 +1291,17 @@ async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
 
 
 async def _sweep(tracker: Any, events: Any, host: Any = None) -> None:
-    """System health's filing pass, after the problems are worked out: moves each problem a sysadmin goal ended on,
-    and each merged fix toward verified or regressed (health/verifying.py), files what `file_issues` automatic
+    """System health's filing pass, after the problems are worked out: moves each problem on by the work on its
+    issue, and each merged fix toward verified or regressed (health/verifying.py), files what `file_issues` automatic
     files, starts what `auto_start` starts (health/starting.py), writes the summaries due (health/summary.py), then
     tells each filed issue what changed, whatever
     the settings say now. host: the code host the deploys are read from. Never raises: a failure is logged and tried at the next pass."""
-    from meta_harness.health import fixing, verifying
+    from meta_harness.health import verifying
 
     try:
-        # A sysadmin goal that ended moves its problem to fix merged when it merged a fix, else back to filed, so
-        # Fix it may start another.
-        await asyncio.to_thread(fixing.close_out, None, events)
+        # A goal that takes in a problem's issue moves it to fixing, its issue's task's merge to fix merged, and a
+        # task that ended with none back to filed, held for a sysadmin, before the issue is read below.
+        await asyncio.to_thread(verifying.follow_tasks, events)
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         log.error(
             "system health could not close out its ended goals this pass: %s. It tries at the next",

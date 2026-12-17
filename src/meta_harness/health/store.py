@@ -161,7 +161,7 @@ NEWEST = ("service", "logger", "level", "path", "line", "message", "mark", "samp
 def _inherit(conn: psycopg.Connection, signature: str, template: str) -> None:
     """Gives a new row the lasting choices of the row moved from its template signature, which another file logged
     under the same template before signatures included the file: a kind a sysadmin chose, a dismissal for good, and
-    what keeps a fix from starting on its own (a dismissal once, a fix that came back, a start that failed). So a
+    what keeps a fix from starting on its own (a dismissal once, a fix that came back, a fix that ended unmerged). So a
     problem the sysadmin settled never comes back as new because it was logged from another file."""
     conn.execute(
         "UPDATE planner.health_problem n SET kind_chosen = m.kind_chosen, kind_chosen_by = m.kind_chosen_by, "
@@ -659,10 +659,9 @@ def auto_hold(problem: dict[str, Any]) -> str | None:
     if problem.get("first_dismissed_at") is not None:
         return "a sysadmin dismissed it before, so a sysadmin decides on its fix. Press Fix it"
     if problem.get("auto_failed_at") is not None:
-        return (
-            "a fix that started on its own ended without a merged change, so a sysadmin decides on the next one. "
-            "Press Fix it"
-        )
+        # Its issue's task ended without a merged change, or a goal System health started by itself ended before
+        # any task (health/verifying.py).
+        return "its last fix ended without a merged change, so a sysadmin decides on the next one. Press Fix it"
     return None
 
 
@@ -949,9 +948,13 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         # Why its last filing failed, and whether an automatic pass left it unfiled.
         "filing_error": problem.get("filing_error") or "",
         "filing_waits": bool(problem.get("auto_seen_at")),
-        # The sysadmin goal started on its issue, once one is; kept while a later dismissal holds.
+        # The goal that holds its issue while a fix is under way; kept while a later dismissal holds.
         "goal_id": problem.get("goal_id") or "",
-        # Its fix once a sysadmin goal merged one: the merge, the deploy that holds it, and its verification or how
+        # The task for its issue, which the page links: the one working on it while it is fixing, the one whose
+        # merge is its fix, or the last one that ended without a merged change (health/verifying.py). "" before
+        # any.
+        "task_id": problem.get("fix_task_id") or "",
+        # Its fix once its issue's task merged one: the merge, the deploy that holds it, and its verification or how
         # many times it came back after a deploy (health/verifying.py). None before any merge.
         "fix": _fix(problem),
         # How many times it came back after a deployed fix, which keeps it from ever starting on its own, and when
@@ -967,12 +970,15 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         # What automatic start does with it while auto_start is high (health/starting.py): starts, held with why,
         # or none. The Health page's call and Needs you show none while auto_start is off.
         "auto_start": auto_start(problem),
-        # The last sysadmin goal that ended without fixing it, which sent it back to filed.
+        # The last goal whose work on its issue ended without a fix, which sent it back to filed: status is how the
+        # goal ended, LET_GO when it let the issue go, or how the issue's task ended (task_id names it).
         "goal_ended": (
             {
                 "id": problem["goal_ended_id"],
                 "status": problem.get("goal_ended_status") or "",
                 "at": _iso(problem.get("goal_ended_at")),
+                # What the card says of that work, after the task or the goal it names.
+                "says": _ended_says(problem),
             }
             if problem.get("goal_ended_id")
             else None
@@ -1054,6 +1060,23 @@ def _fix(problem: dict[str, Any]) -> dict[str, Any] | None:
         "assumed": bool(problem.get("deploy_assumed")),
         "verified_at": _iso(problem.get("verified_at")),
     }
+
+
+# How a goal that is still open but let the problem's issue go ended its work on it (goal_ended_status), as a goal
+# that ended says its status (health/verifying.py).
+LET_GO = "dropped"
+
+
+def _ended_says(problem: dict[str, Any]) -> str:
+    """What the Health page says after the task or the goal whose work on the problem's issue ended without a fix,
+    which the card names: its issue's task when the row names one (fix_task_id), else the goal. problem: its row as
+    kept."""
+    if _refiled(problem):
+        return "merged a fix that did not hold."
+    if problem.get("fix_task_id"):
+        return "ended without a merged change."
+    status = str(problem.get("goal_ended_status") or "gone")
+    return "let its issue go without a fix." if status == LET_GO else f"ended {status} without a fix."
 
 
 def _refiled(problem: dict[str, Any]) -> str:

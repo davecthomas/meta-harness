@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from meta_harness import db, owners
-from meta_harness.health import fixing, rules, starting, store
+from meta_harness.health import fixing, rules, starting, store, verifying
 from meta_harness.planner import actions
 from meta_harness.planner import store as planner_store
 from meta_harness.planner.store import OPEN_GOAL_STATUSES
@@ -309,10 +309,10 @@ def test_a_problem_whose_automatic_fix_ended_unmerged_never_starts_on_its_own_ag
     [goal_id] = starting.run(Events(), AUTO)
     with db.connect(autocommit=True) as conn:
         planner_store.update(conn, goal_id, status="canceled")
-    assert fixing.close_out() == [signature]
+    assert verifying.follow_tasks(None) == [signature]
     assert _row(signature)["auto_failed_at"] is not None
     assert starting.run(Events(), AUTO) == []
-    assert "a fix that started on its own ended without a merged change" in _row(signature)["auto_held"]
+    assert "its last fix ended without a merged change" in _row(signature)["auto_held"]
     [need] = _needs()
     assert need["signature"] == signature and "ended without a merged change" in need["what"]
     # A sysadmin's Fix it still starts one.

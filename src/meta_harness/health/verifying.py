@@ -1,8 +1,17 @@
-"""A fix's way from its merge to verified or regressed (docs/technical-design.md, State).
+"""A fix's way from its issue's task to verified or regressed (docs/technical-design.md, State).
 
-A sysadmin goal met with a merged pull request moves its problem from fixing to fix merged, with the newest merge
-in the repo the goal fixes on the row (`merge_of`, which fixing.close_out calls). A met goal opened again sends it
-back to fixing (`reopened`), so its next merge replaces the one kept.
+Muxxy tests each fix by the work on the problem's issue, whatever goal does it: one that watches System health's
+label, a person's goal, or one of System health's own (`follow_tasks`, at each pass). The issue's link
+(planner.issue_link) says which goal holds it and which task works on it: its own, or, for an issue split into
+parts, each part's. A filed problem moves to fixing when an open goal takes in its issue and work on it goes on (a
+task that has not ended, or none made yet). A fixing problem moves to fix merged once every task of its issue ended
+and one merged a pull request since the fix began, with the newest such merge on the row (`merge_of`, from the
+tasks' `pull_request_merged` events). Once they ended with nothing merged, the problem is filed again and held
+(`auto_failed_at`, store.auto_hold), so its issue loses System health's label at this pass's read of it and a
+sysadmin decides on the next fix. A goal that ended, or let the issue go, before any task did sends it back to
+filed, held only when System health started that goal by itself. A fix merged problem whose issue has work going on
+again (its task opened again, or its link back to open with no task, as a label watch does) goes back to fixing,
+so the next merge replaces the one kept.
 
 The problem then waits for the deploy that holds the merge: the repo's deploy check (its settings' `deploy_check`,
 else the one check on the merge whose name says it deploys) ending in success on the merge commit, or on the default
@@ -19,11 +28,11 @@ problem is verified: its issue moves to done, then hears why, once (`verified_co
 won't do is left as it is. A sighting after the deploy, verified or not, is a regression: the sighting's own time
 counts, so records a reporter held from before the deploy never regress. The issue opens again with a comment saying
 when and how often, unless a person closed it as won't do (the problem is then dismissed for good, as filing does
-for such a close) or another goal holds it (it is left alone and the row says so). It loses System health's label
-before it opens, so a goal that watches the label leaves it to a sysadmin. The problem is filed again on it, with
-its count of regressions, which keeps it from ever starting a goal on its own; a return after an assumed
-deploy is reported the same way but not counted, since the fix may not have been live. Needs you then asks the
-sysadmin to fix it (actions.for_health).
+for such a close) or a goal other than the one whose task fixed it holds it (it is left alone and the row says so).
+It loses System health's label before it opens, so a goal that watches the label leaves it to a sysadmin. The
+problem is filed again on it, with its count of regressions, which keeps it from ever starting a goal on its own; a
+return after an assumed deploy is reported the same way but not counted, since the fix may not have been live.
+Needs you then asks the sysadmin to fix it (actions.for_health).
 
 A step the tracker or the code host refused is tried at the next pass. An outage is logged for the outage rules
 (outside.py) and tried until it ends. A refusal for good is kept on the row (`fix_error`), logged once, and after
@@ -41,7 +50,7 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 
-from meta_harness import db, outbound, outside
+from meta_harness import db, outbound, outside, owners, shown, work
 from meta_harness.health import filing, rules
 from meta_harness.health import store as health_store
 from meta_harness import code_hosts
@@ -58,22 +67,30 @@ CHECKS_WAIT = timedelta(hours=3)
 STALE = timedelta(days=7)
 # How many passes in a row a refusal for good holds a step up before the step goes on without it.
 MAX_TRIES = 5
-# How many of a goal's or a task's events of one type one read takes: a goal has a few merges.
+# How many of a task's events of one type one read takes: a task has a few merges.
 READ_LIMIT = 500
 # The event that records each move.
 CHANGED = "health_problem_changed"
-# What a new goal on the problem forgets of the last fix. regressed_count stays, so it never starts on its own.
+# What a fix that begins forgets of the last one. regressed_count stays, so it never starts on its own. The task the
+# new fix waits on is the move's own to set (fix_task_id).
 FORGET_FIX: Final[LiteralString] = (
-    "fix_sha = NULL, fix_pr_url = NULL, fix_task_id = NULL, fix_repo = NULL, fix_merged_at = NULL, "
+    "fix_sha = NULL, fix_pr_url = NULL, fix_repo = NULL, fix_merged_at = NULL, "
     "deploy_check = NULL, deployed_at = NULL, deploy_note = NULL, deploy_assumed = false, verified_at = NULL, "
     "verified_commented = false, regressed_at = NULL, regressed_seen = NULL, fix_stale_at = NULL, fix_tries = 0, "
     "fix_error = NULL"
 )
+# What filing a fixing problem again keeps: the goal that worked its issue, and how that work ended.
+ENDED: Final[LiteralString] = (
+    "state = %s, goal_ended_id = goal_id, goal_ended_status = %s, goal_ended_at = %s, goal_id = NULL"
+)
+# What holds a problem for a sysadmin (store.auto_hold), and has this pass's follow read its issue, which takes
+# System health's label off it (filing._relabel).
+HOLD: Final[LiteralString] = "auto_failed_at = COALESCE(auto_failed_at, %s), issue_read_at = NULL"
 
 
 @dataclass(frozen=True)
 class Merge:
-    """A goal's task's merged pull request: its merge commit, when, the pull request, the task and the repo."""
+    """A task's merged pull request: its merge commit, when, the pull request, the task and the repo."""
 
     sha: str
     at: datetime
@@ -89,77 +106,232 @@ def _time(text: Any) -> datetime | None:
         return None
 
 
-def merge_of(events: Any, goal_id: str, repo: str = "") -> Merge | None:
-    """The newest merge of the goal's tasks' pull requests in repo (any repo when none of them is in it, or no repo
-    is given), from their `pull_request_merged` events; None when no pull request of the goal merged. Raises what the
-    event service's read raises."""
-    found = events.read(0, READ_LIMIT, goal_id=goal_id, event_type="pull_request_merged").get("events") or []
+def merge_of(events: Any, task_ids: list[str], since: datetime | None = None) -> Merge | None:
+    """The newest merge of these tasks' pull requests since a time (at any time with none), from their
+    `pull_request_merged` events; None when none merged since. A merge from before the fix began is an earlier fix's,
+    which a task opened again keeps. Raises what the event service's read raises."""
     merges: list[Merge] = []
-    for event in sorted(found, key=lambda e: int(e["position"]), reverse=True):
-        payload = event.get("payload") or {}
-        sha, at = str(payload.get("merge_sha") or ""), _time(event.get("time_utc"))
-        if not sha or at is None:
-            continue
-        pr_url = str(payload.get("pr_url") or "")
-        try:
-            of = code_hosts.pr_number(pr_url)[0]
-        except code_hosts.CodeHostError:
-            of = ""
-        merges.append(Merge(sha, at, pr_url, str(event.get("task_id") or ""), of))
-    mine = [m for m in merges if repo and m.repo.lower() == repo.lower()]
-    return (mine or merges or [None])[0]
+    for task_id in task_ids:
+        found = events.read(0, READ_LIMIT, task_id=task_id, event_type="pull_request_merged").get("events") or []
+        for event in found:
+            payload = event.get("payload") or {}
+            sha, at = str(payload.get("merge_sha") or ""), _time(event.get("time_utc"))
+            if not sha or at is None or (since is not None and at < since):
+                continue
+            pr_url = str(payload.get("pr_url") or "")
+            try:
+                repo = code_hosts.pr_number(pr_url)[0]
+            except code_hosts.CodeHostError:
+                repo = ""
+            merges.append(Merge(sha, at, pr_url, task_id, repo))
+    return max(merges, key=lambda merge: merge.at, default=None)
 
 
-def merged(conn: psycopg.Connection, signature: str, goal_id: str, merge: Merge, now: datetime) -> bool:
-    """Moves a fixing problem whose goal merged its fix to fix merged, with the merge on the row and the goal kept
-    as the one that fixed it. Returns whether it moved: False when it was no longer fixing that goal."""
-    row = conn.execute(
-        "UPDATE planner.health_problem SET state = %s, fix_sha = %s, fix_pr_url = %s, "
-        "fix_task_id = %s, fix_repo = %s, fix_merged_at = %s, deploy_check = NULL, deployed_at = NULL, "
-        "deploy_note = NULL, deploy_assumed = false, verified_at = NULL, verified_commented = false, "
-        "fix_stale_at = NULL, fix_tries = 0, fix_error = NULL, goal_ended_id = goal_id, goal_ended_status = 'met', "
-        "goal_ended_at = %s, updated_at = now() WHERE signature = %s AND state = %s AND goal_id = %s "
-        "RETURNING signature",
-        (rules.FIX_MERGED, merge.sha, merge.pr_url, merge.task_id, merge.repo, merge.at, now, signature,
-         rules.FIXING, goal_id),
-    ).fetchone()  # fmt: skip
-    return row is not None
+@dataclass(frozen=True)
+class Work:
+    """The work on a problem's issue, as its link says it (planner.issue_link). goal: the open goal that holds the
+    issue, "" when none does. tasks: the issue's tasks, its own or, for an issue split into parts, each part's, as
+    (task id, status). waits: the issue, or a part of it, is open with no task yet, as before a plan makes one.
+    ended_as: how the goal's hold on it ended, as goal_ended_status says it: the goal's status, store.LET_GO for an
+    open goal that let it go, "gone" when no goal holds it."""
+
+    goal: str = ""
+    tasks: tuple[tuple[str, str], ...] = ()
+    waits: bool = False
+    ended_as: str = "gone"
+
+    @property
+    def under_way(self) -> bool:
+        """Whether a goal works on the issue now: it holds it, and a task of it has not ended or none is made yet."""
+        return bool(self.goal) and (self.waits or any(status not in shown.OVER for _, status in self.tasks))
+
+    @property
+    def ended(self) -> bool:
+        """Whether the issue had tasks and every one of them ended, merged or not, with no work on it left."""
+        return bool(self.tasks) and not self.under_way and all(status in shown.OVER for _, status in self.tasks)
+
+    @property
+    def task_id(self) -> str:
+        """The task a page names for the work: the issue's own, or its first part's; "" before any."""
+        return self.tasks[0][0] if self.tasks else ""
 
 
-def reopened(events: Any) -> list[str]:
-    """Sends each fix merged problem whose met goal was opened again back to fixing on that goal, forgetting the
-    merge kept, so the goal's next merge replaces it. Returns the problems moved."""
+def _work(conn: psycopg.Connection, refs: list[str]) -> dict[str, Work]:
+    """The work on each of these issues, by ref; an issue no goal ever held is left out. A task's status is read
+    from the task service's row, as the planner's other reads of a goal's tasks do (goal_edits.py)."""
     from meta_harness.planner import store as planner_store
 
-    with db.session(autocommit=True) as conn:
-        rows = conn.execute(
-            f"UPDATE planner.health_problem p SET {FORGET_FIX}, state = %s, goal_ended_id = NULL, "
-            "goal_ended_status = NULL, goal_ended_at = NULL, updated_at = now() FROM planner.goal g "
-            "WHERE g.id = p.goal_id AND p.state = %s AND g.status = ANY(%s) RETURNING p.signature, p.goal_id",
-            (rules.FIXING, rules.FIX_MERGED, list(planner_store.OPEN_GOAL_STATUSES)),
+    with conn.cursor(row_factory=dict_row) as cur:
+        rows = cur.execute(
+            "SELECT l.ref, l.goal_id, g.status AS goal_status, l.dropped, l.state, l.task_id, "
+            "t.status AS task_status, l.split_into FROM planner.issue_link l "
+            "LEFT JOIN planner.goal g ON g.id = l.goal_id LEFT JOIN tasks.task t ON t.id = l.task_id "
+            "WHERE l.ref = ANY(%s) OR l.ref IN (SELECT unnest(split_into) FROM planner.issue_link WHERE ref = ANY(%s))",
+            (refs, refs),
         ).fetchall()
-    for signature, goal_id in rows:
-        record(events, str(signature), rules.FIXING, rules.FIX_MERGED, "its goal was opened again", str(goal_id))
-    return [str(row[0]) for row in rows]
+    links = {str(row["ref"]): row for row in rows}
+    found: dict[str, Work] = {}
+    for ref in refs:
+        link = links.get(ref)
+        if link is None:
+            continue
+        # The parts the goal split it into, which it still holds: their tasks are the issue's.
+        parts = [
+            links[part] for part in link["split_into"] or []
+            if part in links and links[part]["goal_id"] == link["goal_id"] and not links[part]["dropped"]
+        ]  # fmt: skip
+        own = parts or [link]
+        tasks = tuple((str(one["task_id"]), str(one["task_status"] or "")) for one in own if one["task_id"])
+        waits = any(one["state"] == "open" and not one["task_id"] and not one["split_into"] for one in own)
+        holds = not link["dropped"] and link["goal_status"] in planner_store.OPEN_GOAL_STATUSES
+        ended_as = health_store.LET_GO if link["dropped"] else str(link["goal_status"] or "gone")
+        found[ref] = Work(str(link["goal_id"]) if holds else "", tasks, waits, ended_as)
+    return found
+
+
+def follow_tasks(events: Any, now: datetime | None = None) -> list[str]:
+    """Moves each filed, fixing or fix merged problem on by the work on its issue, as this module's docstring says.
+    Without events, or while a task's merges cannot be read, a problem whose tasks ended waits for a pass that reads
+    them. Returns the problems moved. The health pass calls it at each pass, and Fix it before it starts a goal."""
+    now = now or datetime.now(UTC)
+    # As the deployment, past each user's row rules: a person's goal may hold the issue, and Fix it runs this in the
+    # sysadmin's request.
+    with work.Work.for_deployment("System health's fixes").run():
+        with db.session(autocommit=True) as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                rows = cur.execute(
+                    "SELECT signature, state, issue_ref, goal_id, goal_started_at, goal_started_by, fix_task_id "
+                    "FROM planner.health_problem WHERE issue_ref IS NOT NULL AND state = ANY(%s) ORDER BY signature",
+                    ([rules.FILED, rules.FIXING, rules.FIX_MERGED],),
+                ).fetchall()
+            on_issue = _work(conn, sorted({str(row["issue_ref"]) for row in rows}))
+        return [
+            str(row["signature"]) for row in rows
+            if _follow(row, on_issue.get(str(row["issue_ref"]), Work()), events, now)
+        ]  # fmt: skip
+
+
+def _follow(row: dict[str, Any], work: Work, events: Any, now: datetime) -> bool:
+    """Moves one problem on by the work on its issue; returns whether it moved."""
+    signature, state = str(row["signature"]), str(row["state"])
+    if state != rules.FIXING:
+        return work.under_way and _take(signature, state, work, now, events)
+    goal = str(row.get("goal_id") or "") or None
+    if work.under_way:
+        if work.task_id != (row.get("fix_task_id") or "") or work.goal != (goal or ""):
+            # Its task was made, or another goal holds the issue now: the page links what works on it.
+            if _update(signature, state, "goal_id = %s, fix_task_id = %s", (work.goal, work.task_id or None)):
+                if work.task_id and work.task_id != row.get("fix_task_id"):
+                    record(events, signature, state, state, f"task {work.task_id} works on its issue", work.goal)
+        return False
+    if not work.tasks:
+        # The goal ended, or let the issue go, before any task tried a change.
+        return _let_go(signature, goal, work.ended_as, row.get("goal_started_by"), now, events)
+    if not work.ended or events is None:
+        # A task still runs, though the goal let the issue go: its end decides. Or its merges cannot be read here.
+        return False
+    try:
+        merge = merge_of(events, [task for task, _ in work.tasks], row.get("goal_started_at"))
+    except Exception as err:  # noqa: BLE001 - the next pass reads the task's merges again
+        # The event service's reads retry, and one still failing is its outage, named for the outage rules
+        # (outside.py), which no issue on the tracker could fix.
+        log.warning(
+            "system health could not read the merges of task %s, which worked on problem %s: %s. It reads them at "
+            "the next pass", work.task_id, signature, outside.mark(str(err), "event_service"),
+            extra={"problem": "outside"},
+        )  # fmt: skip
+        return False
+    if merge is not None:
+        return _merged(signature, goal, merge, events)
+    return _held(signature, goal, work, now, events)
+
+
+def _take(signature: str, was: str, work: Work, now: datetime, events: Any) -> bool:
+    """Moves a filed or fix merged problem to fixing: a goal took in its issue, or works on it again. The fix begins
+    now (goal_started_at), forgetting the last one, so a merge from before it never counts. A fix merged one keeps who
+    started its goal (goal_started_by), since the same work began again. A filed one a goal took in names no one:
+    no press started that goal."""
+    if not _update(
+        signature, was, f"{FORGET_FIX}, state = %s, goal_id = %s, fix_task_id = %s, goal_started_at = %s, "
+        "goal_started_by = CASE WHEN state = %s THEN goal_started_by END",
+        (rules.FIXING, work.goal, work.task_id or None, now, rules.FIX_MERGED),
+    ):  # fmt: skip
+        return False
+    why = f"goal {work.goal} took in its issue" if was == rules.FILED else "a goal took up its issue again"
+    record(events, signature, rules.FIXING, was, why, work.goal)
+    return True
+
+
+def _merged(signature: str, goal: str | None, merge: Merge, events: Any) -> bool:
+    """Moves a fixing problem whose issue's task merged its fix to fix merged, with the merge on the row. The goal
+    stays the one that worked it; an earlier goal that ended without a fix is forgotten."""
+    if not _update(
+        signature, rules.FIXING, "state = %s, fix_sha = %s, fix_pr_url = %s, fix_task_id = %s, fix_repo = %s, "
+        "fix_merged_at = %s, deploy_check = NULL, deployed_at = NULL, deploy_note = NULL, deploy_assumed = false, "
+        "verified_at = NULL, verified_commented = false, fix_stale_at = NULL, fix_tries = 0, fix_error = NULL, "
+        "goal_ended_id = NULL, goal_ended_status = NULL, goal_ended_at = NULL",
+        (rules.FIX_MERGED, merge.sha, merge.pr_url, merge.task_id, merge.repo, merge.at),
+    ):  # fmt: skip
+        return False
+    record(events, signature, rules.FIX_MERGED, rules.FIXING, f"{merge.pr_url or merge.sha} merged", goal)
+    return True
+
+
+def _held(signature: str, goal: str | None, work: Work, now: datetime, events: Any) -> bool:
+    """Files a fixing problem again whose issue's tasks ended with nothing merged, held for a sysadmin (HOLD), with
+    the task and how it ended on the row."""
+    if not _update(
+        signature, rules.FIXING, f"{ENDED}, fix_task_id = %s, {HOLD}",
+        (rules.FILED, dict(work.tasks)[work.task_id], now, work.task_id, now),
+    ):  # fmt: skip
+        return False
+    record(events, signature, rules.FILED, rules.FIXING, f"task {work.task_id} ended without a merged change", goal)
+    return True
+
+
+def _let_go(
+    signature: str, goal: str | None, ended_as: str, started_by: str | None, now: datetime, events: Any
+) -> bool:
+    """Files a fixing problem again whose goal ended, or let its issue go, before any task tried a change, keeping
+    that goal and how it ended on the row, and no task, so the Health page names the goal. Only a goal System health
+    started by itself (started_by) holds it so (HOLD): it never starts on its own again."""
+    from meta_harness.health.fixing import AUTO_START
+
+    held = started_by == AUTO_START
+    sets = f"{ENDED}, fix_task_id = NULL, {HOLD}" if held else f"{ENDED}, fix_task_id = NULL"
+    if not _update(signature, rules.FIXING, sets, (rules.FILED, ended_as, now, *((now,) if held else ()))):
+        return False
+    how = "let its issue go" if ended_as == health_store.LET_GO else f"ended {ended_as}"
+    record(events, signature, rules.FILED, rules.FIXING, f"its goal {how} with no merged fix", goal)
+    return True
 
 
 def record(events: Any, signature: str, state: str, was: str, reason: str, goal_id: str | None) -> None:
-    """Records one move of a problem's state. The goal it names keeps the record a sysadmin's (owners.py); with
-    none, it is about no goal, which only an admin (the sysadmin) reads. A record that fails is logged: the move
-    stands."""
+    """Records one move of a problem's state. It names the goal that worked the problem's issue only when that is a
+    sysadmin goal, which keeps the record a sysadmin's (owners.py). With a person's goal, or none, it is about no
+    goal, which only an admin (the sysadmin) reads: a person's goal's records are no sysadmin's to read, and System
+    health's moves are. A record that fails is logged: the move stands."""
     if events is None:
         return
-    # With no goal it names none, not an empty one: an empty goal_id is no admin's either (owners.event_clause).
-    payload = {"signature": signature, "state": state, "from": was, "reason": reason}
-    if goal_id:
-        payload["goal_id"] = goal_id
     try:
-        events.emit(CHANGED, payload, actor="planner", tags={"goal_id": goal_id} if goal_id else {})
+        named = goal_id if goal_id and _sysadmins(goal_id) else None
+        # With no goal it names none, not an empty one: an empty goal_id is no admin's either (owners.event_clause).
+        payload = {"signature": signature, "state": state, "from": was, "reason": reason}
+        if named:
+            payload["goal_id"] = named
+        events.emit(CHANGED, payload, actor="planner", tags={"goal_id": named} if named else {})
     except Exception as err:  # noqa: BLE001 - the move stands without its record
         log.error(
             "system health moved problem %s to %s but could not record it: %s: %s", signature, state,
             type(err).__name__, err, extra={"problem": "defect"},
         )  # fmt: skip
+
+
+def _sysadmins(goal_id: str) -> bool:
+    """Whether the goal is a sysadmin goal, which only a sysadmin sees (owners.for_sysadmin)."""
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+        goal = cur.execute("SELECT audience FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+    return goal is not None and owners.for_sysadmin(goal)
 
 
 @dataclass(frozen=True)
@@ -344,19 +516,14 @@ def _after(signature: str, at: datetime) -> tuple[int, Any, Any]:
         return _sightings_after(conn, signature, at)
 
 
-def _holder(ref: str, signature: str) -> str:
-    """The goal that holds the issue when it is neither this problem's sysadmin goal nor none; "" otherwise."""
-    from meta_harness.health import goals
-
-    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        row = cur.execute(
-            "SELECT g.id, g.source, g.audience FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
-            "WHERE l.ref = %s AND NOT l.dropped",
-            (ref,),
-        ).fetchone()
-    if row is None or goals.signature_of(row) == signature:
+def _holder(ref: str, goal: str) -> str:
+    """The goal that holds the issue when it is another than the one whose work fixed the problem (goal); "" when
+    that one holds it, or none does."""
+    with db.session(autocommit=True) as conn:
+        row = conn.execute("SELECT goal_id FROM planner.issue_link WHERE ref = %s AND NOT dropped", (ref,)).fetchone()
+    if row is None or str(row[0]) == goal:
         return ""
-    return str(row["id"])
+    return str(row[0])
 
 
 def _gone(err: TrackerError) -> bool:
@@ -413,9 +580,10 @@ class Refiled:
 
 
 async def _reopen(writer: Any, problem: dict[str, Any], text: str) -> Refiled:
-    """Opens the issue again with the comment, unless a person closed it as won't do, another goal holds it, or the
-    tracker refused it MAX_TRIES passes in a row. The issue loses System health's label first: filed again after a
-    merged fix, the problem is one store.auto_hold holds, so a goal that watches the label leaves it to a sysadmin.
+    """Opens the issue again with the comment, unless a person closed it as won't do, a goal other than the one
+    whose work fixed it holds it, or the tracker refused it MAX_TRIES passes in a row. The issue loses System
+    health's label first: filed again after a merged fix, the problem is one store.auto_hold holds, so a goal that
+    watches the label leaves it to a sysadmin.
 
     Raises:
         TrackerError, ValueError, outbound.Blocked: The tracker refused, or the text could not be checked.
@@ -423,7 +591,8 @@ async def _reopen(writer: Any, problem: dict[str, Any], text: str) -> Refiled:
     signature, ref = str(problem["signature"]), str(problem["issue_ref"])
     if given_up := _gave_up(problem):
         return Refiled(f"the tracker would not open {ref} again ({given_up}). Open it there")
-    if holder := await asyncio.to_thread(_holder, ref, signature):
+    fixed_by = str(problem.get("goal_id") or problem.get("goal_ended_id") or "")
+    if holder := await asyncio.to_thread(_holder, ref, fixed_by):
         return Refiled(f"{ref} belongs to goal {holder}, so Muxxy left it as it is")
     issue = await _issue(writer, ref)
     if issue is None:

@@ -938,7 +938,7 @@ def create_app(
 
     async def cancel_empty(goal: dict) -> bool:
         """Cancels a System health goal whose plan would do nothing, so no need asks for Plan again. Its problem
-        keeps the plan's reason and goes back to filed at the health sweep (health/fixing.close_out). Returns
+        keeps the plan's reason and goes back to filed at the health sweep (health/verifying.follow_tasks). Returns
         whether the goal was canceled."""
         fresh = await asyncio.to_thread(load, goal["id"])
         why = await asyncio.to_thread(plan_pass.empty_health_plan, fresh)

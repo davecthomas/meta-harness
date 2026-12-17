@@ -128,12 +128,18 @@ export interface HealthProblem {
   // Why its last filing failed, and whether an automatic pass left it unfiled.
   filing_error: string;
   filing_waits: boolean;
-  // The sysadmin goal Fix it started on its issue, once one is; empty before.
+  // The goal that holds its issue while a fix is under way: one that watches System health's label, a person's
+  // goal, or the one Fix it started. Empty when none does.
   goal_id: string;
+  // The task for its issue, which the card links: the one working on it while it is fixing, the one whose merge is
+  // its fix, or the last one that ended without a merged change. Empty before any.
+  task_id: string;
   // What automatic start does with it, as the planner decides: starts at the next pass, held with why, or none.
   auto_start: { state: "starts" | "held" | "none"; why: string };
-  // The last sysadmin goal that ended without fixing it, which sent it back to filed.
-  goal_ended: { id: string; status: string; at: string | null } | null;
+  // The last goal whose work on its issue ended without a fix, which sent it back to filed. status: how the goal
+  // ended, "dropped" when it let the issue go, or how the issue's task ended when task_id names one. says: what the
+  // card says of that work, after the task or the goal it names.
+  goal_ended: { id: string; status: string; at: string | null; says: string } | null;
   // Its fix while one is merged and followed (fix merged, verified, regressed): the merge, the deploy that holds it
   // (deploy_note says what it waits for, or what the deploy time rests on; assumed: no deploy could be seen, so the
   // merge time stands for it), and its verification. Null in any other state.
