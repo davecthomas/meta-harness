@@ -4,10 +4,10 @@ import { speaking } from "../speech/SpeakButton";
 import { spanWords } from "../tasks/path";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { readNow, shown as held, useData } from "../../data";
-import { Alert, Anchor, Badge, Button, Card, Code, Collapse, Group, List, Loader, Modal, Paper, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, Collapse, Group, List, Loader, Modal, Paper, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
 import { IconCheck, IconChevronDown, IconChevronRight, IconEdit, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
-import { api, type Goal, type GoalPlan as Plan, type PlanDraft, type PlanItem } from "../../api";
+import { api, type Goal, type GoalPlan as Plan, type PlanDecision, type PlanDraft, type PlanItem } from "../../api";
 import { ApiError, refusedAs } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
@@ -109,7 +109,7 @@ export function splitBody(body: string): { text: string; checks: string | null }
   return { text: body.slice(0, found.index).trim(), checks: body.slice(found.index + found[0].length).trim() };
 }
 
-function DraftCard({ draft, index, onEdit, onRemove }: { draft: PlanDraft; index: number; onEdit?: () => void; onRemove?: () => void }) {
+function DraftCard({ draft, index, onEdit, onRemove, picked, onPick }: { draft: PlanDraft; index: number; onEdit?: () => void; onRemove?: () => void; picked?: boolean; onPick?: (on: boolean) => void }) {
   const { text, checks } = splitBody(draft.body);
   // The body is written for the agent that does the task. It stays folded so the plan reads as a short list;
   // one click shows it.
@@ -119,6 +119,7 @@ function DraftCard({ draft, index, onEdit, onRemove }: { draft: PlanDraft; index
       <Stack gap="xs">
         <Group justify="space-between" wrap="wrap" align="flex-start" gap="xs">
           <Group gap="xs" wrap="nowrap" style={{ flex: "1 1 280px", minWidth: 0 }}>
+            {onPick && <Checkbox checked={!!picked} onChange={(e) => onPick(e.currentTarget.checked)} aria-label={`Select ${draft.draft_id}`} />}
             <Badge variant="light" radius="sm">{index + 1}</Badge>
             <Text fw={650}>{draft.title || "(no title)"}</Text>
             <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>
@@ -302,6 +303,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const [edited, setEdited] = useState<PlanDraft[] | null>(null);
   // The decisions on the goal's issues as edited here and not yet saved; null when they are the saved version's.
   const [editedItems, setEditedItems] = useState<PlanItem[] | null>(null);
+  // The new tasks checked for removal.
+  const [picked, setPicked] = useState<string[]>([]);
   const [track, setTrack] = useTrackNewTasks();
   const [editing, setEditing] = useState<{ draft: PlanDraft; isNew: boolean } | null>(null);
   const [asking, setAsking] = useState<"approve" | "replan" | null>(null);
@@ -429,6 +432,24 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   }
   const change = (next: PlanDraft[]) => setEdited(next);
   const base = edited ?? plan?.drafts ?? [];
+  const picks = picked.filter((id) => base.some((d) => d.draft_id === id));
+  // Removes tasks in one step, as an edit of the next version. Decisions that named them stop naming them.
+  const removeDrafts = (ids: string[], decided?: { ref: string; decision: PlanDecision }) => {
+    change(base.filter((d) => !ids.includes(d.draft_id)));
+    const was = editedItems ?? plan?.items ?? [];
+    if (decided || was.some((i) => i.replaced_by.concat(i.depends_on).some((id) => ids.includes(id)))) {
+      setEditedItems(
+        was.map((i) => ({
+          ...i,
+          ...(decided && i.ref === decided.ref ? { decision: decided.decision } : {}),
+          replaced_by: i.replaced_by.filter((id) => !ids.includes(id)),
+          depends_on: i.depends_on.filter((id) => !ids.includes(id)),
+        })),
+      );
+    }
+    setPicked((was) => was.filter((id) => !ids.includes(id)));
+  };
+  const pick = (id: string, on: boolean) => setPicked((was) => (on ? [...was, id] : was.filter((x) => x !== id)));
   // Whether the plan may be approved is its decision's: it offers Approve, as a button or beside a running review.
   // Unsaved edits on this page are the one thing it cannot know.
   const asks = shown.decision;
@@ -547,6 +568,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                   onClick={() => {
                     setEdited(null);
                     setEditedItems(null);
+                    setPicked([]);
                   }}
                 >
                   Discard
@@ -569,13 +591,26 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {issues.length > 0 && (
             <div>
               <SubTitle>The goal's issues</SubTitle>
-              <IssueDecisions issues={issues} items={items} drafts={base} onChange={drafting ? undefined : setEditedItems} />
+              <IssueDecisions issues={issues} items={items} drafts={base} onChange={drafting ? undefined : setEditedItems} onRemoveDrafts={drafting ? undefined : removeDrafts} />
             </div>
           )}
           {(drafts.length > 0 || issues.length > 0) && (
             <div>
               <SubTitle>New tasks</SubTitle>
               {drafts.length === 0 && <Text size="sm" c="dimmed">None. The goal's existing issues cover the work.</Text>}
+              {drafts.length > 1 && !drafting && (
+                <Group gap="sm" mb="xs">
+                  <Checkbox
+                    label="Select all"
+                    checked={picks.length === drafts.length}
+                    indeterminate={!!picks.length && picks.length < drafts.length}
+                    onChange={(e) => setPicked(e.currentTarget.checked ? drafts.map((d) => d.draft_id) : [])}
+                  />
+                  <Button size="compact-xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} disabled={!picks.length} onClick={() => removeDrafts(picks)}>
+                    {picks.length ? `Remove selected (${picks.length})` : "Remove selected"}
+                  </Button>
+                </Group>
+              )}
             </div>
           )}
           {embedded ? (
@@ -590,6 +625,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                   index={index}
                   onEdit={drafting ? undefined : () => setEditing({ draft, isNew: false })}
                   onRemove={drafting ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
+                  picked={picks.includes(draft.draft_id)}
+                  onPick={drafting ? undefined : (on) => pick(draft.draft_id, on)}
                 />
               )}
             />
@@ -602,6 +639,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                 index={index}
                 onEdit={drafting ? undefined : () => setEditing({ draft, isNew: false })}
                 onRemove={drafting ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
+                  picked={picks.includes(draft.draft_id)}
+                  onPick={drafting ? undefined : (on) => pick(draft.draft_id, on)}
               />
             ))
           )}

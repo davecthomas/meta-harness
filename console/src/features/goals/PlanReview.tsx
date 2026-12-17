@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { IssueLink } from "../../components/ui";
-import { Badge, Card, Code, Group, MultiSelect, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
+import { Alert, Badge, Card, Code, Group, MultiSelect, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
 import { IconArrowRight } from "@tabler/icons-react";
 import type { PlanDecision, PlanDraft, PlanItem } from "../../api";
 import { Said } from "../../components/Said";
@@ -108,8 +109,12 @@ export function IssueDecisions(props: {
   items: PlanItem[];
   drafts: PlanDraft[];
   onChange?: (items: PlanItem[]) => void;
+  // Removes new tasks from the plan, with the decisions' links to them. Absent, no removal is offered.
+  onRemoveDrafts?: (ids: string[], decided?: { ref: string; decision: PlanDecision }) => void;
 }) {
-  const { issues, items, drafts, onChange } = props;
+  const { issues, items, drafts, onChange, onRemoveDrafts } = props;
+  // The tasks removed with an issue just switched away from Split, named so the person sees the count.
+  const [offer, setOffer] = useState<{ ref: string; count: number } | null>(null);
   if (!issues.length) return null;
   const byRef = new Map(items.map((i) => [i.ref, i]));
   const set = (ref: string, change: Partial<PlanItem>) => onChange?.(items.map((i) => (i.ref === ref ? { ...i, ...change } : i)));
@@ -137,7 +142,20 @@ export function IssueDecisions(props: {
                     aria-label={`What the plan does with ${refLabel(issue.ref)}`}
                     value={item.decision}
                     data={DECISIONS}
-                    onChange={(decision) => set(issue.ref, { decision: decision as PlanDecision })}
+                    onChange={(decision) => {
+                      // The tasks that replaced the issue go in the same edit, unless another issue's split uses them.
+                      const free = (item.replaced_by ?? []).filter(
+                        (id) => drafts.some((d) => d.draft_id === id) && !items.some((i) => i.ref !== issue.ref && i.decision === "split" && i.replaced_by.includes(id)),
+                      );
+                      const away = item.decision === "split" && decision !== "split";
+                      if (away && onRemoveDrafts && free.length) {
+                        onRemoveDrafts(free, { ref: issue.ref, decision: decision as PlanDecision });
+                        setOffer({ ref: issue.ref, count: free.length });
+                      } else {
+                        set(issue.ref, { decision: decision as PlanDecision });
+                        setOffer(null);
+                      }
+                    }}
                   />
                 ) : (
                   <Badge variant="light" tt="none" color={item.decision === "keep" ? "teal" : item.decision === "split" ? "indigo" : "gray"}>
@@ -145,6 +163,13 @@ export function IssueDecisions(props: {
                   </Badge>
                 )}
               </Group>
+              {offer?.ref === issue.ref && (
+                <Alert color="yellow" variant="light" data-testid={`plan-replaced-${issue.ref}`}>
+                  <Text size="sm">
+                    {offer.count === 1 ? "Switching removes the 1 new task that replaced this issue." : `Switching removes the ${offer.count} new tasks that replaced this issue.`} Discard brings {offer.count === 1 ? "it" : "them"} back.
+                  </Text>
+                </Alert>
+              )}
               {onChange ? (
                 <TextInput size="xs" label={opening(item) || undefined} aria-label={`Why, for ${refLabel(issue.ref)}`} placeholder="Why" value={item.reason} onChange={(e) => set(issue.ref, { reason: e.currentTarget.value })} />
               ) : (

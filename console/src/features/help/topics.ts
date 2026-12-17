@@ -326,6 +326,7 @@ export const TOPICS: Topic[] = [
         kind: "list",
         items: [
           "To change tasks yourself, use Edit, Remove or Add a task. Then press Save as version, which shows the next version number. Saving cancels any plan review that is running.",
+          "To remove many new tasks at once, check them or check Select all. Then press Remove selected. The button shows how many you checked. When you switch a split issue to Run as it is or Leave out, Muxxy removes the new tasks that replaced it. It says how many. These removals wait for Save as version, like Remove, and Discard drops them.",
           "To ask for a new plan, press Plan again and say what to change. If planning stopped at a limit, the button says Carry on planning.",
           "To change an approved plan, press Plan again on the goal's page. Running tasks continue, and other tasks wait until you approve the new plan.",
         ],
