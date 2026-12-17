@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -36,6 +37,8 @@ from typing import Any
 from meta_harness import db, errors, fallback
 from meta_harness.run_service import provenance
 from meta_harness.trackers.base import MOVED, THERE, UNSET, Issue, Ready, TrackerError
+
+log = logging.getLogger("meta_harness.planner")
 
 
 class Unmarked(errors.Fault):
@@ -129,6 +132,8 @@ REFUSED, UNTRIED, NO_PICKUP, READY, CLOSED = "refused", "untried", "unset", "rea
 ASKED = (REFUSED, UNTRIED)
 # The ones `recheck` looks at again.
 WAITING = (REFUSED, UNTRIED, NO_PICKUP)
+# Why an issue was not moved when Muxxy's own code failed before the tracker answered. The error is in the log.
+UNASKED = "an error in Muxxy stopped it. System health lists the error"
 # How often `recheck` runs, and how many of the newest PICKUP_EVENT events it reads.
 RECHECK_SECONDS = 600.0
 EVENTS_READ, LAST = 500, 2**62
@@ -159,7 +164,8 @@ class Tried:
 
 async def _try(writer: Any, ref: str) -> Tried:
     """Asks the tracker to move the issue to its project's pick-up status. Never raises: an error that is not the
-    tracker's refusal is what kept Muxxy from asking, said with its kind."""
+    tracker's refusal is what kept Muxxy from asking. Its kind goes to the log, where System health finds it, and
+    the reason sends the operator there."""
     move = getattr(writer, "make_ready", None)
     if move is None:
         return Tried(UNTRIED, "this tracker gives Muxxy no way to move an issue")
@@ -168,7 +174,15 @@ async def _try(writer: Any, ref: str) -> Tried:
     except (TrackerError, ValueError) as err:
         return Tried(REFUSED, str(err).rstrip("."), err)
     except Exception as err:  # noqa: BLE001 - the issue is filed: said and tried again, never raised to the filer
-        return Tried(UNTRIED, f"{type(err).__name__}: {err}".rstrip("."), err)
+        # No tracker refuses this way: the adapter or the code before it failed, so it is Muxxy's to fix.
+        log.warning(
+            "issue %s: Muxxy could not ask the tracker to move it: %s: %s",
+            ref,
+            type(err).__name__,
+            err,
+            extra={"problem": "defect"},
+        )
+        return Tried(UNTRIED, UNASKED, err)
     if ready.outcome == UNSET:
         return Tried(NO_PICKUP, ready.said, ready=ready)
     return Tried(READY if ready.outcome in (MOVED, THERE) else "", ready=ready)

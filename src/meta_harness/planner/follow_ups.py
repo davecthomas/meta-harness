@@ -438,15 +438,15 @@ async def file(goal: dict, tracker: Any, events: Any, errors: list[str]) -> list
             errors.append(f"{link['ref']}: its follow-ups could not be filed: {err}")
             continue
         except Exception as err:  # noqa: BLE001 - said with what failed; the next sweep looks again
-            # Most often the event service did not answer as the reviews were read. The error says what failed, and
-            # its kind marks the problem (errors.problem_of). A move to the pick-up status never reaches here:
-            # filings.settle records it instead.
+            # Most often the event service did not answer as the reviews were read, so it is marked outside. The
+            # error says what failed. A move to the pick-up status never reaches here: filings.settle records it.
             log.warning(
                 "goal %s: the follow-ups of %s were not filed: %s: %s",
                 goal["id"],
                 link["ref"],
                 type(err).__name__,
                 err,
+                extra={"problem": "outside"},
             )
             continue
         await asyncio.to_thread(_remember, link["ref"], first)

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from meta_harness.events.types import CHANGES
-from meta_harness.planner import actions, needs
+from meta_harness.planner import actions, filings, needs
 from meta_harness.supervisor import moves, rules
 from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.remedies import raise_limit
@@ -70,7 +70,7 @@ def test_a_task_whose_raise_or_retry_ran_out_needs_the_operator_in_a_goal_and_wi
 
 def test_an_issue_muxxy_filed_and_could_not_move_says_the_trackers_reason_and_what_to_change():
     refused = {"ref": "jira:VL-7", "state": "refused", "reason": "VL-7 has no move to 'Ready'."}
-    untried = {"ref": "jira:VL-8", "state": "untried", "reason": "KeyError: 'fields'"}
+    untried = {"ref": "jira:VL-8", "state": "untried", "reason": filings.UNASKED}
 
     one, two = actions.for_unmoved([refused, untried])
 
@@ -84,7 +84,7 @@ def test_an_issue_muxxy_filed_and_could_not_move_says_the_trackers_reason_and_wh
     assert "Change the issue's workflow, or the pick-up status under Configuration, Issue trackers." in one["what"]
     # The tracker's own words are kept apart, under the sentence; Muxxy's own failure stays in it.
     assert actions.said_of(one)["raw"] == "VL-7 has no move to 'Ready'"
-    assert "Muxxy could not ask the tracker to move it: KeyError: 'fields'." in two["what"]
+    assert f"Muxxy could not ask the tracker to move it: {filings.UNASKED}." in two["what"]
     assert needs.key_of(one) == "move_filed_issue:jira:VL-7"
 
 

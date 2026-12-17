@@ -384,7 +384,9 @@ def test_a_move_muxxy_could_not_ask_for_shows_on_needs_you_with_what_failed(reco
     settled = asyncio.run(filings.settle(Broken(ref), ref))
 
     assert isinstance(settled.moved, KeyError), "returned for the filer to log, never raised"
-    assert "Muxxy could not ask the tracker to move it: KeyError: 'fields'." in _asked(client)[ref]["what"]
+    what = _asked(client)[ref]["what"]
+    assert f"Muxxy could not ask the tracker to move it: {filings.UNASKED}." in what
+    assert "KeyError" not in what, "the error's kind stays in the log"
 
 
 def test_a_rollback_to_a_version_that_names_a_projects_pickup_status_drops_it_from_needs_you(reported):
