@@ -156,9 +156,10 @@ test("a row that needs the operator says what each step is and carries the butto
   const calls = renderPanel((url) =>
     url.startsWith("/v1/tasks/t-1") ? json({ id: "t-1", title: "Imports", status: "ready", pr_url: "https://github.com/o/r/pull/9", max_usd: "5" }) : json({ report: needing, written: true }));
 
-  const rows = await screen.findAllByTestId("report-row");
+  // The Needs you rows join once the list of needs and the tasks it names are read.
+  await waitFor(() => expect(screen.getAllByTestId("report-row")).toHaveLength(4));
   // A goal already under Needs you is not said again under Waiting: four rows, not five.
-  expect(rows).toHaveLength(4);
+  const rows = screen.getAllByTestId("report-row");
   expect(screen.queryByText("Not moving")).toBeNull();
   expect(screen.getByText("Waiting")).toBeTruthy();
   expect(within(rows[0]).getByRole("link", { name: "Keep tasks through compaction" }).getAttribute("href")).toBe("/goals/g-2");

@@ -105,8 +105,8 @@ test("a task that is not among the newest 200 is said when it ends, from its own
     await changed({ kinds: ["task"], task: "t-old" });
   });
   await waitFor(() => expect(region.textContent).toContain("Task Old export: Done"));
-  // The only list of tasks read is the one the needs list draws its rows from: the tasks the operator has.
-  expect(asked.filter((url) => url.startsWith("/v1/tasks?") && !url.includes("has_it=operator"))).toEqual([]);
+  // The only list of tasks read is the one the needs list draws its rows from: the tasks it names.
+  expect(asked.filter((url) => url.startsWith("/v1/tasks?") && !url.includes("ids="))).toEqual([]);
 });
 
 test("a task the console already holds as going is said when the first change that names it ends it", async () => {

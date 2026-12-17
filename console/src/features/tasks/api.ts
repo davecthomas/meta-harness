@@ -280,13 +280,14 @@ export const tasksApi = {
     // waiting: true for tasks waiting on an operator (held for budget).
     // hasIt: only the tasks the supervisor found this owner to have, longest in their situation first.
     // stages: only tasks in these stages (shown.py), as the Board's columns and the Tasks page's tabs read them.
-    params: { statuses?: string[]; stages?: TaskStage[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: "operator" | "supervisor" | "workflow" | "scheduler" | "planner" | "outside" },
+    // ids: only these tasks, such as the ones the list of needs asks about (the Tasks page's Waits on you).
+    params: { statuses?: string[]; stages?: TaskStage[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: "operator" | "supervisor" | "workflow" | "scheduler" | "planner" | "outside"; ids?: string[] },
     offset: number,
     limit: number,
   ): Read<Page<Task>> => {
     const pr = params.pr === undefined ? undefined : String(params.pr);
     return read<Page<Task>>(
-      "/v1/tasks" + query({ status: params.statuses?.join(","), stage: params.stages?.join(","), goal_id: params.goalId, pr, waiting: params.waiting === undefined ? undefined : String(params.waiting), has_it: params.hasIt, offset, limit }),
+      "/v1/tasks" + query({ status: params.statuses?.join(","), stage: params.stages?.join(","), goal_id: params.goalId, pr, waiting: params.waiting === undefined ? undefined : String(params.waiting), has_it: params.hasIt, ids: params.ids === undefined ? undefined : params.ids.join(",") || ",", offset, limit }),
       { on: ["task"], goal: params.goalId, rows: taskRows(params) },
       (r: { tasks: Task[]; total: number }) => ({ items: listed<Task>(r, "tasks"), total: r.total }),
     );

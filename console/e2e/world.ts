@@ -356,7 +356,10 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/tasks") {
     const statuses = (q.get("status") ?? "").split(",").filter(Boolean);
     const has = q.get("has_it");
-    const found = all.filter((t) => (!statuses.length || statuses.includes(t.status)) && (!has || t.standing.owner === has) && (!q.get("goal_id") || t.goal_id === q.get("goal_id")));
+    // ids: only these tasks, as the list of needs names them (the Task API's ids).
+    const ids = q.get("ids");
+    const named = ids === null ? null : ids.split(",").filter(Boolean);
+    const found = all.filter((t) => (!statuses.length || statuses.includes(t.status)) && (!has || t.standing.owner === has) && (!q.get("goal_id") || t.goal_id === q.get("goal_id")) && (!named || named.includes(t.id)));
     return { tasks: found, total: found.length };
   }
   const task = /^\/v1\/tasks\/(t-\d)$/.exec(path);
