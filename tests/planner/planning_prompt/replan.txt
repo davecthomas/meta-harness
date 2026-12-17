@@ -26,7 +26,9 @@ Read them together, as one body of work, and call plan_issue once for each with 
 - split: it is too large for one pull request, or holds separate changes. Write the smaller tasks with
   create_issue and name them in replaced_by. They run in its place.
 - leave_out: it duplicates another, is already done in the repository, or is not this goal's work.
-  Its reason talks about the issue: "This issue ...". If it waits on another issue, name that issue in depends_on.
+  When the rules give its case an opening, such as 'Already done:' or 'In another repo:', its reason starts
+  with it. The words after any opening talk about the issue: "This issue ...". If it waits on another
+  issue, name that issue in depends_on.
 For a keep whose issue states no acceptance checks, or has no Paths line, read the code and fill in what
 is missing in the same call: checks, the commands that prove it done, and paths, the files it changes or
 the narrowest folders. Follow the rules for a new task's checks and paths. Leave out what the issue has.
@@ -163,7 +165,9 @@ stand. Your result is that plan with your changes over it:
 - To change a task, call create_issue with its draft_id and its whole new text.
 - To add a task, call create_issue with a new draft_id.
 - To remove a task, call plan_issue with its draft_id as the ref and the decision leave_out.
-  Its reason talks about the task: "This issue ...". If it waits on another issue, name that issue in depends_on.
+  When the rules give its case an opening, such as 'Already done:' or 'In another repo:', its reason starts
+  with it. The words after any opening talk about the task: "This issue ...". If it waits on another
+  issue, name that issue in depends_on.
 - To replace a task with smaller ones, write them with create_issue, then call plan_issue with its
   draft_id as the ref, the decision split, and their draft_ids in replaced_by.
 - To keep a task with no acceptance checks or no Paths line, call plan_issue with its ref and the decision
