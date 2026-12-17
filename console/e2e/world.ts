@@ -421,6 +421,7 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/trackers/stuck-follow-ups") return { issues: [], unread: 0 };
   if (path === "/v1/reviewers") return { since: "2026-11-02", until: NOW.slice(0, 10), reviewers: REVIEWERS };
   if (path === "/v1/goals/g-1/left-out") return { issues: [] };
+  if (path === "/v1/goals/g-1/removed") return { goal_id: "g-1", issues: [] };
   if (path === "/v1/limits") return { max_parallel: 4, max_sandboxes: 8 };
   if (path === "/v1/repos/health") return repos(world);
   if (path === "/v1/repos") return { repos: world === "empty" ? [] : [{ name: "o/r" }] };

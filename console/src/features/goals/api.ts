@@ -531,6 +531,15 @@ interface Startable {
   goal: StartedGoal;
 }
 
+// An issue taken out of a goal, by a person or by its plan (planner/membership.py removed): its title as the goal
+// last read it, and when it left.
+export interface RemovedIssue {
+  ref: string;
+  title: string | null;
+  repo: string | null;
+  removed_at: string;
+}
+
 // An issue a merged pull request's review findings went on (planner/whats_left.py). Its title, status, closed and
 // checks come from its tracker: when the tracker did not answer, they are empty, closed is null and `unread` says
 // why. held_by: the open goal that has it, named "system" with no title for a System health goal.
@@ -784,6 +793,9 @@ export const goalsApi = {
     send<{ planned: boolean }>(`/v1/goals/${id}/issues/statuses`, { method: "POST", body: JSON.stringify({ include, leave_out }) }, { changes: [{ kinds: ["issue", "plan", "goal", "needs"], goal: id }] }),
   // What the goal goes on without beside its issues: parts of its plan, and default branches not repaired.
   leftOut: (id: string) => read<LeftOut>(`/v1/goals/${id}/left-out`, { on: ["issue", "plan", "goal"], goal: id }),
+  // The issues taken out of the goal, newest first, each offered back with Add back (planner/membership.py).
+  removedIssues: (id: string) =>
+    read<RemovedIssue[]>(`/v1/goals/${id}/removed`, { on: ["issue", "goal"], goal: id }, (r: unknown) => listed<RemovedIssue>(r, "issues")),
   // Work again on an issue the goal set aside. A met goal is reopened.
   retrySetAside: (id: string, ref: string) =>
     send<{ did: string; reopened: boolean }>(`/v1/goals/${id}/set-aside/retry`, { method: "POST", body: JSON.stringify({ ref }) }, { changes: [{ kinds: ["issue", "plan", "goal", "task", "needs"], goal: id }] }),

@@ -23,12 +23,10 @@ from fastapi import Depends, FastAPI
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from meta_harness import shown
 from meta_harness import db, errors, inbound, outbound, passes, work
-from meta_harness.planner import closing, splits, store
+from meta_harness.planner import closing, membership, splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service.provenance import COMMENT, Provenance
-from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError, post_decision
 
 log = logging.getLogger("meta_harness.planner")
@@ -64,10 +62,7 @@ def _record(goal_id: str, ref: str, parts: list[str], done: list[dict], back: li
             "held_system = NULL, run_anyway = true, task_id = NULL, split_undone = %s WHERE ref = %s",
             (Jsonb(done), ref),
         )
-        conn.execute(
-            "UPDATE planner.issue_link SET dropped = true, last_seen_at = now() WHERE goal_id = %s AND ref = ANY(%s)",
-            (goal_id, back),
-        )
+        store.mark_removed(conn, goal_id, back)
 
 
 def _closed(ref: str) -> None:
@@ -132,19 +127,13 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
         raise errors.NotNow(f"every part of {ref} is done.", "It closes by itself, so nothing is left to undo.")
     # A part's task that waits to start is canceled first: one left would start after its issue left the goal.
     for row in back:
-        if (row.get("task_status") or "") not in ("", *shown.OVER):
-            try:
-                await asyncio.to_thread(
-                    tasks.cancel, row["task_id"], f"its issue was taken back into {splits.short(ref)}", who
-                )
-            except TaskApiError as err:
-                raise errors.OutsideError(
-                    f"could not cancel the task of {row['ref']}: {err}.", "Try Undo split again."
-                ) from err
+        if row.get("task_id"):
+            task = {"id": row["task_id"], "status": row.get("task_status") or ""}
+            why = f"its issue was taken back into {splits.short(ref)}"
+            await asyncio.to_thread(membership.end_task, tasks, task, why, who, "cancel")
     taken = [row["ref"] for row in back]
     await asyncio.to_thread(_record, goal_id, ref, parts, done, taken)
-    for part in taken:
-        events.emit("issue_dropped", {"ref": part, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
+    membership.left(events, goal_id, taken, who)
     events.emit(
         "issue_split_undone",
         {"ref": ref, "goal_id": goal_id, "taken_back": taken, "done": [d["ref"] for d in done]},

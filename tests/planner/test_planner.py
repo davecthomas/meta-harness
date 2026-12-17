@@ -1293,6 +1293,32 @@ def test_a_removed_issue_is_not_swept_back_in_by_its_label_and_another_goal_may_
     assert _sweep(api, other)["joined"] in ([ref], []), "another goal may take the issue"
 
 
+def test_a_removed_issue_whose_task_failed_keeps_its_status_is_listed_as_removed_and_can_be_added_back(api, parts):
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _goal(api, label)
+    ref = tracker.add(REPO, _number(), labels=[label])
+    _sweep(api, goal)
+    [task] = [t for t in tasks.tasks.values() if t["external_ref"] == ref]
+    task["status"] = "failed"
+    path = f"/v1/goals/{goal['id']}/issues/{ref.replace('#', '%23')}"
+
+    removed = api.delete(path, headers=OPERATOR)
+
+    assert removed.status_code == 200 and removed.json()["task_canceled"] is None
+    assert task["status"] == "failed", "an ended task keeps its status: failed can only become queued or closed"
+    listed = api.get(f"/v1/goals/{goal['id']}/removed", headers=OPERATOR).json()["issues"]
+    assert [i["ref"] for i in listed] == [ref]
+    assert _sweep(api, goal)["joined"] == [], "its label does not bring it back"
+    assert events.events.count(("issue_dropped", {"ref": ref, "goal_id": goal["id"]})) == 1
+
+    again = api.post(f"/v1/goals/{goal['id']}/issues", json={"refs": [ref]}, headers=OPERATOR)
+
+    assert again.json()["added"] == [ref]
+    assert api.get(f"/v1/goals/{goal['id']}/removed", headers=OPERATOR).json()["issues"] == []
+    assert ref in {i["ref"] for i in api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["issues"]}
+
+
 def test_a_repos_open_issues_are_browsed_by_label_text_and_page(api, parts):
     _, tracker, _ = parts
     label = _label()

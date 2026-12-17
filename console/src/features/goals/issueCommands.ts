@@ -6,7 +6,7 @@ import { sending, sends, taken, type Asks, type Given, type Sends } from "../../
 const goal = (given: Given) => taken(given, "goal");
 const issue = (given: Given) => taken(given, "issue");
 
-const REMOVE_SAYS = "The issue leaves this goal. The goal's label will not add it again, it no longer counts toward the goal being met, and another goal may take it. To bring it back, use Add issues.";
+const REMOVE_SAYS = "The issue leaves this goal. The goal's label won't add it again, it no longer counts toward the goal being met, and another goal may take it. To bring it back, press Add back under Removed on the Work tab.";
 const removeAsks = (says: string): Asks => ({ title: "Remove the issue from the goal", says, confirm: "Remove from goal" });
 
 // Closes an issue in its tracker by where it stands in the goal (planner/close_removed.py): one the goal

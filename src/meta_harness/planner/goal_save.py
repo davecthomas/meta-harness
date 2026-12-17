@@ -16,7 +16,7 @@ from typing import Any, Awaitable, Callable, Literal
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
-from meta_harness import code_hosts, db, errors, inbound, outbound, shown, work
+from meta_harness import code_hosts, db, errors, inbound, outbound, work
 from meta_harness.planner import (
     budget_api,
     cancel_issues,
@@ -24,6 +24,7 @@ from meta_harness.planner import (
     goal_changes_apply,
     goal_edits,
     issue_repo,
+    membership,
     plan_review,
     self_healing,
     store,
@@ -204,11 +205,10 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
                 ref = await asyncio.to_thread(link_of_task, goal_id, task_id)
                 if ref:
                     await leave(goal_id, ref, True, who, done)
-                elif task["status"] in shown.NOT_OVER:
-                    await asyncio.to_thread(
-                        hooks.tasks.cancel, task_id, f"{who} moved goal {goal_id} off its repo", who
-                    )
-                    done["tasks_canceled"].append(task_id)
+                elif ended := await asyncio.to_thread(
+                    membership.end_task, hooks.tasks, task, f"{who} moved goal {goal_id} off its repo", who, "cancel"
+                ):
+                    done["tasks_canceled"].append(ended)
                 if closed := await close_pull_request({**task, **{"pr_url": found["pr_url"]}}, goal, who):
                     done["pull_requests_closed"].append(closed)
             except Exception as err:  # noqa: BLE001 - the change is saved; the person can end the task by hand
