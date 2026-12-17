@@ -100,9 +100,18 @@ It writes nothing, and says why, when:
 - a step's model call failed after its retries (the creator tries again on its next pass, as filings do now);
 - a draft is still incomplete or too large after completing and splitting.
 
-Where Jira cannot create an issue in a status, the builder creates it and moves it at once. The tracker interface's
-create says this as its contract: what it returns is in the pick-up status, or it raised. GitHub issues and Muxxy's
-own tracker have no statuses, so open is the pick-up state there.
+Jira cannot create an issue in a chosen status, so step 4 is two calls, and only the first may raise:
+
+- **Create** raises only when it made no issue. Otherwise it returns the new issue's ref, which `filings.once`
+  records under the filing key at once. A create whose answer was lost, after the tracker may have made the issue, is
+  the case `once` already covers: the key and the issue's filing mark let the next try find that issue and file
+  nothing new.
+- **Move** never raises once the issue exists, as `filings.settle` never does today. It answers with the tracker's
+  `make_ready` outcome (moved, already there, no statuses, not chosen), or with the reason the workflow refused or the
+  call failed after its retries. Any issue it leaves short of the pick-up status goes on the retry list under its ref.
+
+So an issue the builder created and left in Draft always has a ref on the retry list. GitHub issues and Muxxy's own
+tracker have no statuses, so open is the pick-up state there, and the move answers "no statuses".
 
 Costs: every model call goes through `ai.ask` with the creator's `Work`, as now. Completing and sizing are the calls
 the sweep already makes for people's issues, so this moves them earlier, not adds them. The builder keeps what it
@@ -199,6 +208,8 @@ No test calls a model or a tracker.
 - A too-large draft is split into at most `max_parts` parts, each complete and sized; a part still too large is not
   written.
 - A move the workflow refuses goes on the retry list, for any creator.
+- A move that fails after create made the issue raises nothing and puts the issue's ref on the retry list; create
+  raises only when it made nothing.
 - Picked, Include and Run as written move an issue to the pick-up status before it is taken in; nothing is taken in
   from Draft.
 - A retry pays for no step twice.
