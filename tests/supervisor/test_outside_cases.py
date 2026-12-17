@@ -88,12 +88,10 @@ def test_case_02_a_missing_github_app_goes_to_the_person_with_install_at_every_l
     decision = decide(_failed(NO_APP, autonomy=level))
     assert (decision.owner, decision.situation, decision.moves[0]) == ("operator", "needs_github_app", "install_app")
     assert decision.situation not in SETS_ASIDE and not decision.action
-    # GitHub's 403 for an installed App lacking a permission is its own cause: the App reaches the repo, so nothing
-    # tells a person to install it.
-    refused = "GitHub POST /app/installations/7/access_tokens answered 403: Resource not accessible by integration"
-    assert failures.from_words(refused).permission == "github_app_permission"
-    lacking = decide(_failed(refused, autonomy=level))
-    assert (lacking.situation, lacking.moves[0]) == ("needs_github_app_permission", "install_app")
+    # GitHub's own refusal words prove no App: a goal that acts as a person gets them through their connection too.
+    # Only the error the App's own call raised (GrantMissing, recorded as the run's cause) asks for an App's permission.
+    refused = "GitHub POST /repos/o/r/git/refs answered 403: Resource not accessible by integration"
+    assert failures.from_words(refused).permission is None
 
 
 @pytest.mark.parametrize("level", LEVELS)

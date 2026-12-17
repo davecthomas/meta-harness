@@ -151,18 +151,15 @@ _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
     # The agent's blocked tool ended the run because the sandbox refused what the work needs (run_service/workflows.py:
     # "run N ended blocked: ..."). One whose sandbox broke has words of its own (_TRANSIENT).
     ("sandbox", re.compile(r"\bended blocked: ")),
-    # The App reaches the repo and lacks one permission the run's request needs (code_hosts GrantMissing): a sysadmin
-    # grants it in the App's settings. Read before the App not being installed, whose words differ.
-    (
-        "github_app_permission",
-        re.compile(r"Resource not accessible by integration|the GitHub App lacks a permission", re.IGNORECASE),
-    ),
+    # The GitHub App, by words only Muxxy's own App calls write. GitHub's own refusal ("Resource not accessible by
+    # integration") is no proof: a goal that acts as a person reaches GitHub through their connection, where no App
+    # is involved. An App's missing permission or installation is proved by the error the App's call raised
+    # (code_hosts GrantMissing, RepoNotInstalled), recorded as the run's cause (CAUSES).
     (
         "github_app",
         re.compile(
             r"no GitHub App for|cannot read the GitHub App key|GitHub App .{0,80}?is not installed"
-            r"|installation does not include the repo|installation .{0,80}?(?:not found|suspended)"
-            r"|/installation answered 40[34]",
+            r"|installation .{0,80}?(?:not found|suspended)|/installation answered 40[34]",
             re.IGNORECASE,
         ),
     ),
@@ -260,6 +257,10 @@ CAUSES: dict[str, Cause] = {
     "PlannerUnavailable": Cause("retry", "infrastructure", lift=RUN),
     "BudgetUnavailable": Cause("retry", "infrastructure", lift=RUN),
     "NoModelKey": Cause("ask", permission="model_key", lift=PERMISSION_LIFTS["model_key"]),
+    # What only the GitHub App's own call can raise (code_hosts/github.py app_failed): the App lacks a permission, or
+    # its installation lacks the repo. A call through a person's GitHub connection raises neither.
+    "GrantMissing": Cause("ask", permission="github_app_permission", lift=PERMISSION_LIFTS["github_app_permission"]),
+    "RepoNotInstalled": Cause("ask", permission="github_app", lift=PERMISSION_LIFTS["github_app"]),
     # A person fixes the setting, then retries: a profile's tier or model, or an image the machine lacks.
     "HarnessConfigError": Cause("none", "config", lift=PERSON),
     "ImageMissing": Cause("none", "config", lift=PERSON),
