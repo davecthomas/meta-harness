@@ -36,7 +36,7 @@ import psycopg
 from meta_harness import goal_repos
 from meta_harness.planner import person_steps, plans, splits, store
 
-# What the recorded reason of an issue a plan found in another repo starts with (actions._HELD reads it).
+# What the recorded reason of an issue a plan found in another repo starts with (failures.hold_of reads it).
 FOUND = "a plan found its code is not in the goal's repos"
 
 

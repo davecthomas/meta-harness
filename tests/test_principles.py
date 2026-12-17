@@ -535,12 +535,15 @@ def _need_texts():
 
 
 def _hold_texts():
-    """Why an issue has not started, as a need says it (planner/actions.py `_held_said`): each known kind of
-    hold, the two it finds by a word, and one it does not know."""
-    reasons = [start for start, _ in actions._HELD]
-    reasons += ["Muxxy may not change a workflow file here", "its author changed it after an operator read it", "?"]
-    for reason in reasons:
-        yield reason, actions._held_said(reason)
+    """Why an issue has not started, as a need says it (planner/actions.py `_held_said`): each kind of hold its card
+    has a sentence for (said.HELD), each refusal it finds by its words, and a reason it does not know."""
+    from meta_harness import said
+
+    for kind in said.HELD:
+        yield kind, actions._held_said({"held_reason": "held", "held_kind": kind})
+    refusals = [start for start, _ in actions._REFUSED]
+    for reason in [*refusals, "Muxxy may not change a workflow file here", "?"]:
+        yield reason, actions._held_said({"refused_reason": reason})
 
 
 def _board_texts():

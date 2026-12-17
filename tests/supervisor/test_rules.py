@@ -399,7 +399,7 @@ def test_a_failure_on_the_systems_side_is_retried_after_a_wait_and_the_tasks_own
     assert old.owner == "operator" and old.situation == "failed_long_ago"
     # Once the goal resumes Muxxy retries it itself, so a paused goal's task asks only for the resume (VL-15209).
     paused = decide(Facts("failed", goal="paused", failure="transient", retry_due=True))
-    assert paused.kind == rules.PAUSED_WAITS and paused.ask == "Resume the goal to let Muxxy go on."
+    assert paused.kind == rules.PAUSED_WAITS and paused.ask == "Resume the goal, and Muxxy goes on with it."
     assert decide(Facts("failed", goal="canceled", failure="transient", retry_due=True)).owner == "planner"
 
 

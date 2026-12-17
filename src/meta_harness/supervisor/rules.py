@@ -488,6 +488,15 @@ class Decision:
     # rule can tell the action was taken for it already. Empty for none.
     finding: str = ""
 
+    def __post_init__(self) -> None:
+        """An operator's ask is the step its kind's sentence names (said.py KINDS), with the decision's facts: one
+        source, so the needs list asks what the task's page says. A rule writes an ask only for a kind with none."""
+        if self.owner == "operator" and not self.ask and self.kind:
+            from meta_harness import said
+
+            if self.kind in said.KINDS:
+                object.__setattr__(self, "ask", said.next_of(self.kind, self.facts))
+
 
 def _pr(facts: Facts) -> str:
     """The task's pull request by its number, as a person is told of it."""
@@ -595,7 +604,6 @@ def paused_waits(facts: Facts) -> Decision:
         "operator",
         "goal_not_active",
         "its goal is paused, and Muxxy goes on with it when the goal resumes",
-        ask="Resume the goal to let Muxxy go on.",
         # Written out, not PAUSED_WAITS: tests/test_principles.py finds each kind a rule records by its literal.
         kind="paused_goal_waits",
         facts={"goal": facts.goal},
@@ -726,7 +734,6 @@ def _decide(facts: Facts) -> Decision:
                 "operator",
                 "stopped_by_switch",
                 "the kill switch stopped it",
-                ask="Retry it to continue.",
                 kind="stopped_by_switch",
             )
         if facts.pull == "open":
@@ -795,7 +802,6 @@ def _failed(facts: Facts) -> Decision:
                 "operator",
                 "failed_long_ago",
                 "the task failed because of a problem outside it, too long ago for the Task Manager to retry it without asking",
-                ask="Retry it if you still want the work, or close its issue.",
                 kind="failed_long_ago",
             )
         if not facts.drives_left and facts.restarted:
@@ -804,7 +810,6 @@ def _failed(facts: Facts) -> Decision:
                 "failed_restarts_used",
                 f"the task failed again because the Muxxy service running it restarted, after the Task Manager retried it "
                 f"{facts.restart_retries} times for that",
-                ask="Retry it once that service stays up, or cancel it if you no longer want the work.",
                 kind="failed_restarts_used",
                 facts={"retries": facts.restart_retries},
             )
@@ -813,7 +818,6 @@ def _failed(facts: Facts) -> Decision:
                 "operator",
                 "failed_retries_used",
                 "the task failed again because of a problem outside it, after the Task Manager retried it as often as it may",
-                ask="Retry it, or cancel it if you no longer want the work.",
                 kind="failed_retries_used",
             )
         if not facts.retry_left and not facts.restarted:
@@ -823,7 +827,6 @@ def _failed(facts: Facts) -> Decision:
                 "failed_retry_off",
                 "the task failed because of a problem outside it, and the task policy turns off the Task Manager's "
                 "retries",
-                ask="Retry it, or cancel it if you no longer want the work.",
                 kind="failed_retry_off",
             )
         if not facts.retry_due:
@@ -1073,8 +1076,6 @@ def _running(facts: Facts) -> Decision:
             "budget_hold_ceiling",
             "the task is paused at its spend limit. Its next run needs more than any one task may spend, so its limit "
             "cannot be raised",
-            ask="End the task: its pull request stays open, and you can retry the task or start it over. Or first "
-            "raise the most one task may spend, in the task policy.",
             kind="budget_hold_ceiling",
         )
     if facts.waiting_on == "budget" and facts.own_limit:
@@ -1083,7 +1084,6 @@ def _running(facts: Facts) -> Decision:
             "operator",
             "budget_hold",
             "the task is paused at its spend limit",
-            ask="Raise its spend limit to carry on, or end the task.",
             kind="budget_hold",
         )
     if facts.waiting_on == "budget":
@@ -1093,7 +1093,6 @@ def _running(facts: Facts) -> Decision:
             "operator",
             "budget_hold",
             "the task is paused: its goal has too little budget left for the next run",
-            ask="Raise the goal's budget to carry on, or end the task.",
             kind="budget_hold_goal",
         )
     if facts.waiting_on == "review":
@@ -1101,7 +1100,6 @@ def _running(facts: Facts) -> Decision:
             "operator",
             "review_hold",
             "its review asks for changes, and the fix run waits so you can read the findings first",
-            ask="Dismiss findings that are wrong, or let the fix run start now.",
             kind="review_hold",
         )
     if facts.waiting_on == "operator_review":
@@ -1109,7 +1107,6 @@ def _running(facts: Facts) -> Decision:
             "operator",
             "operator_review",
             "a person took over this review round, and the task waits for their verdict",
-            ask="Submit the review's verdict, or give the review back to the agent.",
             kind="operator_review",
         )
     if facts.waiting_on == "workflow_change":
@@ -1118,7 +1115,6 @@ def _running(facts: Facts) -> Decision:
             "workflow_change",
             "it changed a workflow file, which GitHub runs with the repository's secrets as soon as it is pushed. "
             "Nothing is pushed until you approve the change",
-            ask="Approve and push the change on the task's page if it is right, or cancel the task.",
             kind="workflow_change",
         )
     return Decision("workflow", "working", "the task is running", kind="working")
@@ -1214,7 +1210,6 @@ def _blocked(facts: Facts) -> Decision:
             "operator",
             "blocked_on_unheld",
             f"it waits on {facts.blocker or 'an issue'}, which is in no goal, so nothing is working on it",
-            ask="Add that issue to a goal, or close it if it is done: this one is queued once it closes.",
             kind="blocked_on_unheld",
             facts={"key": facts.blocker},
         )
@@ -1230,7 +1225,6 @@ def _blocked(facts: Facts) -> Decision:
             "operator",
             "blocked_no_goal",
             "it waits on other issues and has no goal, so nothing will queue it when they close",
-            ask="Cancel it. Make it again without the dependency once the other issues are done.",
             kind="blocked_no_goal",
         )
     return Decision(
@@ -1291,7 +1285,6 @@ def _parked(facts: Facts) -> Decision:
             "operator",
             "parked_no_pull_request",
             "its run ended with changes to merge, and it has no pull request",
-            ask="Start it over to open a pull request for its work, or cancel it.",
             kind="parked_no_pull_request",
         )
     if facts.status == "review_unresolved" and facts.permission in PERMISSIONS:
@@ -1446,7 +1439,6 @@ def _parked(facts: Facts) -> Decision:
             "operator",
             "review_unresolved_conflict",
             "its review ended without passing, and its pull request conflicts with the default branch",
-            ask="Resolve the conflict and merge: a fix run resolves it, and it merges once a review passes.",
             kind="review_unresolved_conflict",
             facts=_named(facts),
         )
@@ -1466,7 +1458,6 @@ def _parked(facts: Facts) -> Decision:
             "operator",
             "review_unresolved",
             "its review ended without passing, and its pull request is open",
-            ask="Retry it, with a stronger model when one has not tried, or merge it as it is.",
             kind="review_unresolved",
             facts=_named(facts),
         )
