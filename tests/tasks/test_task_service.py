@@ -1749,3 +1749,13 @@ def test_only_a_closed_task_is_reopened_and_only_by_a_service(api):
         401,
         403,
     )
+
+
+def test_the_list_takes_only_the_tasks_named_and_none_for_an_empty_list(api):
+    """The Tasks page's Waits on you lists exactly the tasks the planner's list of needs asks about."""
+    made = [api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()["id"] for _ in range(3)]
+
+    named = api.get(f"/v1/tasks?ids={made[0]},{made[2]}", headers=_as(CALLER_KEY)).json()
+
+    assert sorted(t["id"] for t in named["tasks"]) == sorted([made[0], made[2]]) and named["total"] == 2
+    assert api.get("/v1/tasks?ids=,", headers=_as(CALLER_KEY)).json()["total"] == 0

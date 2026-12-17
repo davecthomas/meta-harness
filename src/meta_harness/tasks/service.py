@@ -591,6 +591,7 @@ def create_app(
         waiting: bool | None = None,
         smoke: bool = False,
         has_it: Literal["operator", "supervisor", "workflow", "scheduler", "planner", "outside"] | None = None,
+        ids: str | None = Query(default=None, max_length=8000),
         limit: int = Query(100, ge=1, le=1000),
         offset: int = Query(0, ge=0),
         who: Caller = Depends(caller),
@@ -618,6 +619,8 @@ def create_app(
                 has_it,
                 stages=stage.split(",") if stage else None,
                 claimed=claimed,
+                # Comma-separated task ids: only these. Empty: none.
+                ids=[i for i in ids.split(",") if i] if ids is not None else None,
             )
         return {"tasks": rows(tasks), "total": total, "offset": offset, "limit": limit}
 

@@ -2049,9 +2049,8 @@ PANEL_OPENS = {
     "outside": "",
 }
 PANEL_OVER = "Nothing for you to do: this task is over."
-# A set-aside task opens by whether it asks the person to act (supervisor/moves.py `asks`).
-PANEL_SET_ASIDE = "The goal goes on without it."
-PANEL_SET_ASIDE_ASKED = "I set this one aside so the rest of the goal can go on. It needs you to bring it back."
+# A set-aside task asks nobody: the goal goes on without it, and its button brings it back (first principle 5).
+PANEL_SET_ASIDE = "I set this one aside so the rest of the goal can go on."
 # The fewest words the standing's own sentence keeps before the count of tries gives way to it.
 _PANEL_LEAST = 12
 
@@ -2062,14 +2061,12 @@ def panel(
     attempts: int = 0,
     over: bool = False,
     set_aside: bool = False,
-    asked: bool = False,
 ) -> dict[str, Any]:
     """The Task Manager's panel on a task, within one voice budget: its opening, the standing's sentence (`body`,
     as `served` gave it) and how many times Muxxy has acted, together no more words than the reader's detail
     allows (`WORDS`), whatever the panel joins. The sentence is cut to what the opening leaves, and the count of tries
     ends it only where the sentence keeps `_PANEL_LEAST` words beside it. The page draws these and trims nothing."""
-    aside = PANEL_SET_ASIDE_ASKED if asked else PANEL_SET_ASIDE
-    opening = PANEL_OVER if over else aside if set_aside else PANEL_OPENS.get(owner, "")
+    opening = PANEL_OVER if over else PANEL_SET_ASIDE if set_aside else PANEL_OPENS.get(owner, "")
     acted = ""
     if owner == "supervisor" and attempts > 0 and not over and not set_aside:
         acted = f"I have acted on it {attempts} {'time' if attempts == 1 else 'times'}."

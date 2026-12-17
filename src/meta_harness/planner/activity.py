@@ -10,6 +10,7 @@ Performance page's, from GET /v1/costs.
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from meta_harness.planner import actions
 from meta_harness.planner.needs import held_by
 from meta_harness.planner.progress import EventReader
 from meta_harness.supervisor import pulls
@@ -51,8 +52,8 @@ def pr_state(task: dict, events: list[dict]) -> str:
     records that end when it comes (sweep.py). A task reopened or started over has an earlier pull request's end
     recorded too, which is not this one's (pulls.of_pull_request).
 
-    Waiting and blocked mean waiting on the operator, so they follow who the Task Manager says has the task
-    (the task's `standing`), as the console's Needs you does: the two then count the same pull requests. A
+    Waiting and blocked mean waiting on the operator, so they follow the needs list's check of a task
+    (actions.waits_on_operator), as the console's Needs you does: the two then count the same pull requests. A
     task the Task Manager or a planner has is in review, whatever its status. One that is over, with nothing left
     to do and its pull request still open, is left open: nobody is asked to act on it. A task the Task Manager
     has not looked at yet is judged by its status."""
@@ -68,7 +69,8 @@ def pr_state(task: dict, events: list[dict]) -> str:
     standing = task.get("standing")
     if standing and standing.get("over"):
         return "left_open"
-    if standing and standing.get("owner") != "operator":
+    if standing and not actions.waits_on_operator(task):
+        # Whether a person must act is the needs list's own check of a task (actions.waits_on_operator).
         return "in_review"
     return state
 

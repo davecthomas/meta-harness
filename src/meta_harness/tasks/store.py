@@ -420,6 +420,7 @@ def list_tasks(
     has_it: str | None = None,
     stages: list[str] | None = None,
     claimed: list[str] | None = None,
+    ids: list[str] | None = None,
 ) -> tuple[list[dict], int]:
     """One page of tasks, highest priority then oldest first, and how many match in all.
 
@@ -432,8 +433,12 @@ def list_tasks(
     stages: only tasks in these stages (shown.STAGES), as every page that shows tasks by stage reads them.
     claimed: the tasks a person has though their record names another owner, since a step the Task Manager claimed
     ran out untaken (moves.has_it): has_it counts them as the operator's and as no one else's.
+    ids: only these tasks, such as the ones the planner's list of needs asks about (the Tasks page's Waits on you).
     """
     clauses, params = [], []
+    if ids is not None:
+        clauses.append("id = ANY(%s)")
+        params.append(ids)
     if mine := owners.goal_clause():
         clauses.append(mine[0])
         params += mine[1]

@@ -32,7 +32,7 @@ function standing(over: Partial<TaskStanding>): TaskStanding {
 // The panel as the server serves it (said.py `panel`): its opening, then the sentence with the count of tries.
 // tests/test_said.py holds the server to the same openings (tests/panel_cases.json).
 function panelOf(s: TaskStanding, running?: string): TaskStanding["panel"] {
-  const opening = s.over ? PANEL.over : s.situation === "set_aside" ? (s.ask ? PANEL.set_aside_asked : PANEL.set_aside) : (PANEL.opens as Record<string, string>)[s.owner] ?? "";
+  const opening = s.over ? PANEL.over : s.situation === "set_aside" ? PANEL.set_aside : (PANEL.opens as Record<string, string>)[s.owner] ?? "";
   const acted = s.owner === "supervisor" && s.attempts > 0 ? ` I have acted on it ${s.attempts} ${s.attempts === 1 ? "time" : "times"}.` : "";
   const body = s.owner === "workflow" && running ? running : s.said?.wordings?.["casual.low"] ?? s.reason;
   const text = sayServed({ raw: body }) + acted;
@@ -157,15 +157,16 @@ test("a closed task has no panel", () => {
   expect(screen.queryByTestId("task-manager-panel")).toBeNull();
 });
 
-test("a set-aside task's Task Manager badge agrees with its opening when a person acts and when nobody does", () => {
+test("a set-aside task opens the same way with its button or without, and never says it needs you", () => {
   show({ owner: "operator", situation: "set_aside", ask: "Retry it.", reason: "its review ended without passing", moves: ["retry"] });
   expect(screen.getByTestId("voice-mark-manager").getAttribute("aria-label")).toBe("Task Manager");
-  expect(screen.getByTestId("task-manager-panel").textContent).toContain("I set this one aside so the rest of the goal can go on. It needs you to bring it back.");
+  expect(screen.getByTestId("task-manager-panel").textContent).toContain("I set this one aside so the rest of the goal can go on.");
+  expect(screen.getByTestId("task-manager-panel").textContent).not.toContain("needs you");
   cleanup();
 
   show({ owner: "planner", situation: "set_aside", ask: null, reason: "its review ended without passing", moves: [] });
   expect(screen.getByTestId("voice-mark-manager").getAttribute("aria-label")).toBe("Task Manager");
-  expect(screen.getByTestId("task-manager-panel").textContent).toContain("The goal goes on without it.");
+  expect(screen.getByTestId("task-manager-panel").textContent).toContain("I set this one aside so the rest of the goal can go on.");
 });
 
 test("the Task Manager says nothing written for the log: no API path, JSON, commit or model id, and no raw error", async () => {

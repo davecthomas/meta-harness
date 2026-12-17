@@ -162,6 +162,14 @@ def by_id(goal_id: str, tasks: Any, most: int = ALL) -> tuple[dict, list[dict]]:
     return goal, of_goal(goal, membership.current(tasks.list(None, goal_id, None)), most)
 
 
+def asks_of(goal: dict) -> bool:
+    """Whether the goal asks a person for anything: it is open, or it only planned and waits for Build this plan, or
+    it waits to start after other goals. A paused goal holds its work on purpose and asks only for its Resume, which
+    its page says. The list of needs and the goal's Board read this one rule, so the header's count and the Board's
+    Needs attention never disagree."""
+    return goal["status"] in OPEN or goal_moves.planned_only(goal) or bool(goal.get("start_after"))
+
+
 def plan_waits(found: list[dict]) -> bool:
     """Whether a goal's plan is what waits on the operator: its approval, its fix, or the planner's fix to it."""
     return any(need["action"] in ("approve_plan", "fix_plan", "accept_fix", "answer_plan") for need in found)
@@ -312,11 +320,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     found: list[dict] = []
     held: list[dict] = []
     with db.session(autocommit=True) as conn:
-        goals = [
-            goal
-            for goal in store.list_goals(conn, [*OPEN, "paused"])
-            if goal["status"] in OPEN or goal_moves.planned_only(goal) or goal.get("start_after")
-        ]
+        goals = [goal for goal in store.list_goals(conn, [*OPEN, "paused"]) if asks_of(goal)]
     for goal in goals:
         title = goal.get("title") or (goal.get("statement") or "")[:120]
         try:

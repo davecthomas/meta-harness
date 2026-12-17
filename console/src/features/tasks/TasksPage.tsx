@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Badge, Button, Checkbox, Group, SegmentedControl, Text } from "@mantine/core";
@@ -22,7 +22,8 @@ import { TASK } from "./taskCommands";
 
 // Each tab: its key, its label, the stages it shows (the server's, as the goal Board's columns), and whether it
 // lists only the tasks that wait on a person. A task with a pull request, open or merged, is In review until it
-// ends, through its fix rounds. Which task waits on you is the Task Manager's to say (has_it=operator).
+// ends, through its fix rounds. Which task waits on you is the list of needs' to say (needsYou.ts): the tab lists the
+// tasks it asks about, the ones whose status reads Needs you.
 const FILTERS: [string, string, TaskStage[], boolean?][] = [
   ["yours", "Waits on you", [], true],
   ["running", "Running", ["running"]],
@@ -68,10 +69,11 @@ export function TasksPage() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
   // The store reads the list again when a task changes: a pause, a run ending, a review.
+  const asked = useMemo(() => [...needed].sort(), [needed]);
   const tasks = useTaskPages(
-    { stages: filter[2], hasIt: filter[3] ? "operator" : undefined },
+    { stages: filter[2], ids: filter[3] ? asked : undefined },
     tiles ? (picked_size ?? 32) : 50,
-    `${filter[0]}:${tiles}:${picked_size ?? "auto"}`,
+    `${filter[0]}:${tiles}:${picked_size ?? "auto"}:${filter[3] ? asked.join(",") : ""}`,
   );
   // Clear shows on each task whose run ended at its pull request (the server's `clearable`), on any tab.
   const clearable = !tiles && tasks.items.some((t) => t.clearable);

@@ -2869,7 +2869,7 @@ def create_app(
             return rows
         try:
             # The goal's needs, from the one list (needs.py): what puts an issue in Needs attention.
-            asked = needs.of_goal(goal, found) if goal["status"] not in ("met", "canceled") else []
+            asked = needs.of_goal(goal, found) if needs.asks_of(goal) else []
         except Exception as err:  # noqa: BLE001 - the Board still shows, with nothing in Needs attention
             # The Board's own reads ran just before: what fails here is most often the needs' logic.
             log.warning(

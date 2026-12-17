@@ -125,8 +125,9 @@ export function needsYouNote(items: NeedsYouItem[] | null): string {
 // (api.markInformsRead) whose answer takes it out of this list.
 type Held = { items: NeedsYouItem[]; waiting: NeedsYouItem[]; informs: InformItem[] };
 
-// Only for what a row draws: a failed read of either leaves the rows plainer, not missing.
-const needTasks = () => api.tasks({ hasIt: "operator" }, 0, MOST);
+// Only for what a row draws: a failed read of either leaves the rows plainer, not missing. The tasks read are the
+// ones the needs name, so a row draws exactly the task the list asks about.
+const needTasks = (ids: string[]) => api.tasks({ ids }, 0, MOST);
 const needGoals = () => api.openGoals();
 
 // Forgets the list: for tests, so one test's list is not the next one's.
@@ -140,10 +141,15 @@ export function forgetNeeds(): void {
 // for a Try again button.
 export function useNeedsYou(): { items: NeedsYouItem[] | null; waiting: NeedsYouItem[]; informs: InformItem[]; error: string | null; more?: string; reload: () => void } {
   const now = useData(api.needs());
-  const tasks = useData(needTasks());
+  const ids = useMemo(
+    () => [...new Set([...(now.data?.needs ?? []), ...(now.data?.waiting ?? [])].flatMap((need) => (need.task_id ? [need.task_id] : [])))].sort(),
+    [now.data],
+  );
+  // The ids are in the path, so the store keeps the last answer while a new list of ids is read.
+  const tasks = useData(now.data && ids.length ? needTasks(ids) : null, { keep: true });
   const goals = useData(needGoals());
   // The rows wait for the tasks and goals they draw from, read or failed, so no row is drawn twice.
-  const ready = !tasks.loading && !goals.loading;
+  const ready = !goals.loading && (ids.length === 0 || tasks.data !== null || tasks.error !== null);
   const held = useMemo<Held | null>(() => {
     if (!now.data || !ready) return null;
     const of = (needs: ServerNeed[]) => needsYouItems(needs, tasks.data?.items ?? [], goals.data?.items ?? []);

@@ -298,8 +298,8 @@ def account(facts: "Facts") -> str:
 
 
 def asks(owner: str, situation: str, standing: dict, task: dict) -> bool:
-    """Whether the task asks the person to act: the operator has it, or it was set aside, and the Task Manager's
-    record is not a pass behind the task."""
+    """Whether the task's page offers the person its moves: the operator has it, or it was set aside (its button
+    brings it back, though it asks nobody), and the Task Manager's record is not a pass behind the task."""
     return (owner == "operator" or situation == "set_aside") and not behind(standing, task)
 
 
@@ -371,7 +371,6 @@ def served(standing: dict | None, task: dict, autonomy: str | None = None) -> di
         int(out.get("attempts") or 0),
         bool(out.get("over")),
         out.get("situation") == "set_aside",
-        asks(owner, str(out.get("situation") or ""), standing or {}, task),
     )
     return out
 
