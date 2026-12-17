@@ -306,9 +306,9 @@ export interface TaskHold {
   said?: (Served & { short?: string }) | null;
 }
 
-// Where a goal stands: moving (a task is being worked), needs_you (work is left, none is moving, and an
-// operator has it), held (paused, planning or stopped by its budget), idle or done. `yours` lists the tasks
-// an operator has, longest waiting first, each with what to do.
+// Where a goal stands (planner/goal_standing.py): moving (a task is being worked), needs_you (nothing moves, and the
+// goal's needs ask a person for something), held (paused, planning or stopped by its budget), idle or done. What it
+// needs is the needs list's to say: `yours` is always empty, and goes once no console reads it.
 export interface GoalStanding {
   state: "moving" | "needs_you" | "held" | "idle" | "done";
   reason: string;

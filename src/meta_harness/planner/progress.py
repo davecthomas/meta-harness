@@ -155,7 +155,7 @@ def issues_progress(
     return shown
 
 
-def _sizing_view(link: dict, outgrown: bool = False, takes_in: bool = False) -> dict[str, Any]:
+def _sizing_view(link: dict, outgrown: bool = False, muxxy_lifts: bool = False) -> dict[str, Any]:
     """The issue's size and what its sizing found, for its card: null and empty for an issue not sized."""
     sizing = link.get("sizing") or {}
     return {
@@ -175,7 +175,7 @@ def _sizing_view(link: dict, outgrown: bool = False, takes_in: bool = False) -> 
         # The outside system the hold waits on, when it waits on one (failures.system_of reads it).
         "held_system": link.get("held_system"),
         # What holds it, what lifts that and with which buttons, and the hold in one sentence (actions.held_view).
-        **actions.held_view(link, outgrown, takes_in),
+        **actions.held_view(link, outgrown, muxxy_lifts),
         # The status it is in and the one it needs, and what the goal's owner chose for it (ready.py).
         "tracker_status": link.get("tracker_status"),
         "awaits_status": link.get("awaits_status"),

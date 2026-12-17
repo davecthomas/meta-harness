@@ -1,0 +1,102 @@
+"""A goal's standing, from its current tasks and its needs (planner/goal_standing.py). These run without Postgres."""
+
+import pytest
+
+from meta_harness.planner import goal_standing
+from meta_harness.planner.goal_standing import STATES
+from meta_harness.supervisor import moves, rules
+from meta_harness.supervisor.remedies import raise_limit
+
+NEED = {"what": "Merge the pull request.", "ref": "github:o/r#1", "action": "merge", "task_id": "b"}
+
+
+def _task(task_id: str, status: str, owner: str | None, situation: str = "x"):
+    standing = (
+        None
+        if owner is None
+        else {
+            "owner": owner,
+            "situation": situation,
+            "reason": "why",
+            "ask": "do",
+            "since": "2026-11-12T10:00:00+00:00",
+        }
+    )
+    return {"id": task_id, "title": f"Task {task_id}", "status": status, "standing": standing}
+
+
+def _never() -> list[dict]:
+    raise AssertionError("a goal whose work moves does not read its needs")
+
+
+def test_an_active_goal_with_a_task_being_worked_is_moving_and_does_not_read_its_needs():
+    found = goal_standing.of("active", [_task("a", "running", "workflow"), _task("b", "failed", "operator")], _never)
+    assert (found["state"], found["moving"]) == ("moving", 1)
+
+
+def test_a_goal_with_nothing_moving_waits_on_you_exactly_when_its_needs_ask_for_something():
+    tasks = [_task("b", "failed", "operator"), _task("done", "closed", None), _task("gone", "canceled", "planner")]
+
+    found = goal_standing.of("active", tasks, lambda: [NEED, {**NEED, "task_id": None, "action": "split"}])
+
+    assert found["state"] == "needs_you"
+    assert found["reason"] == "nothing in it is moving, and it needs you for 2 things"
+    assert found["said"]["text"].startswith("Nothing in it is moving, and it needs you for 2 things.")
+    asked_nothing = goal_standing.of("active", tasks, list)
+    assert asked_nothing["state"] == "idle", "a task its needs do not ask about waits on nobody: its issue left"
+
+
+def test_a_goal_that_is_not_running_is_held_and_says_how_to_start_it_and_an_ended_one_is_done():
+    found = goal_standing.of("paused", [_task("a", "queued", "operator", "goal_not_active")], _never)
+    assert (found["state"], found["reason"], found["ask"]) == (
+        "held",
+        "it is paused",
+        "Resume the goal to let its tasks start.",
+    )
+    assert found["said"]["text"] == "It is paused. Resume the goal to let its tasks start."
+    assert found["said"]["raw_by"] == "muxxy"
+    assert "Raise its budget" in goal_standing.of("budget_exhausted", [], _never)["ask"]
+    assert "Approve its plan" in goal_standing.of("planning", [], list)["ask"]
+    for status in ("met", "canceled"):
+        assert goal_standing.of(status, [_task("a", "failed", "operator")], _never)["state"] == "done"
+
+
+def test_a_goal_being_planned_waits_on_you_only_when_its_plan_does():
+    waiting = goal_standing.of("planning", [], lambda: [{"what": "Approve the plan.", "action": "approve_plan"}])
+    assert (waiting["state"], waiting["reason"]) == ("needs_you", "its plan waits for you")
+    assert goal_standing.of("planning", [], list)["state"] == "held"
+
+
+def test_a_goal_with_nothing_left_is_idle_and_a_task_not_looked_at_yet_counts_as_moving():
+    assert goal_standing.of("active", [_task("a", "closed", None)], list)["state"] == "idle"
+    assert goal_standing.of("active", [_task("new", "queued", None)], _never)["state"] == "moving"
+    assert all(
+        goal_standing.of(s, [], list)["state"] in STATES for s in ("active", "paused", "planning", "stalled", "met")
+    )
+
+
+# The Task Manager's record of a task whose step it claims: a raise of a held task's limit, or a retry.
+CLAIMS = {
+    "raise": ({"owner": "supervisor", "situation": "budget_hold_raise", "reason": "it may be raised"}, "running"),
+    "retry": ({"owner": "supervisor", "situation": "retry_due", "reason": "it failed outside"}, "failed"),
+}
+
+
+def _claimed(claim: str, late: bool) -> dict:
+    """A task as the Task API serves it while the Task Manager claims its step, or once that is 2 minutes late."""
+    record, status = CLAIMS[claim]
+    record = {**record, "ask": None, "moves": [], "since": "2026-11-12T10:00:00+00:00"}
+    task = {"id": claim, "title": f"Task {claim}", "status": status}
+    if claim == "raise":
+        manager = {"raising": False, "says": raise_limit.NOT_RAISED} if late else {"raising": True, "says": "x"}
+        task |= {"waiting_on": "budget", "budget_request": {"for": "task", "manager": manager}}
+    else:
+        task["retry"] = {"coming": not late, "says": "", "until": None, "reason": rules.NOT_RETRIED if late else ""}
+    return {**task, "standing": moves.served(record, task)}
+
+
+@pytest.mark.parametrize("claim", sorted(CLAIMS))
+def test_a_task_whose_claimed_step_ran_out_stops_moving_and_the_goal_waits_on_what_its_needs_ask(claim: str):
+    assert goal_standing.of("active", [_claimed(claim, late=False)], _never)["state"] == "moving"
+    late = goal_standing.of("active", [_claimed(claim, late=True)], lambda: [{**NEED, "task_id": claim}])
+    assert (late["state"], late["moving"]) == ("needs_you", 0)

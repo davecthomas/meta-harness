@@ -23,10 +23,9 @@ from typing import Any
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, kept, owners, said
-from meta_harness.planner import membership
+from meta_harness.planner import goal_standing, membership
 from meta_harness.planner import base_fix, reach, repos, store
 from meta_harness.run_service import base_repair
-from meta_harness.supervisor.goals import goal_standing
 
 log = logging.getLogger("meta_harness.planner")
 # The goals whose repos are listed: every one that is not over.
@@ -211,8 +210,10 @@ def gather(
                     "id": goal["id"],
                     "title": goal.get("title") or (goal.get("statement") or "")[:80],
                     "status": goal.get("status") or "",
-                    # The outside system the goal's work waits on (supervisor/goals.py), or None.
-                    "outside": goal_standing(goal.get("status") or "", its_tasks)["outside"],
+                    # The outside system the goal's work waits on (goal_standing.waits_on), or None.
+                    "outside": goal_standing.waits_on(its_tasks)
+                    if goal.get("status") not in ("met", "canceled")
+                    else None,
                 }
             )
             running = [t for t in its_tasks if str(t.get("repo") or "").lower() == name.lower()]

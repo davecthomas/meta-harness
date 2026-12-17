@@ -13,7 +13,7 @@ import pytest
 from meta_harness.events.types import CHANGES
 from meta_harness.planner import actions, filings, needs
 from meta_harness.supervisor import moves, rules
-from meta_harness.supervisor.goals import goal_standing
+from meta_harness.planner import goal_standing
 from meta_harness.supervisor.remedies import raise_limit
 
 pytestmark = pytest.mark.console_source
@@ -65,7 +65,8 @@ def test_a_task_whose_raise_or_retry_ran_out_needs_the_operator_in_a_goal_and_wi
         alone = [(n["action"], n["task_id"]) for task in tasks for n in actions.for_task(task)]
         expected = [("open_task", "t-1"), ("retry", "t-2")] if late else []
         assert in_goal == alone == expected, f"late: {late}"
-        assert goal_standing("active", tasks)["state"] == ("needs_you" if late else "moving")
+        found = goal_standing.of("active", tasks, lambda: actions.for_goal(goal, links, tasks))
+        assert found["state"] == ("needs_you" if late else "moving")
 
 
 def test_an_issue_muxxy_filed_and_could_not_move_says_the_trackers_reason_and_what_to_change():
@@ -122,13 +123,11 @@ def test_a_budget_hold_need_names_only_the_one_budget_that_lifts_it():
 
 
 def test_a_goal_being_planned_is_held_until_its_plan_waits_on_the_operator():
-    assert goal_standing("planning", [])["state"] == "held"
-    waiting = goal_standing("planning", [], plan_waits=True)
-    assert (waiting["state"], waiting["ask"]) == (
-        "needs_you",
-        "Read the plan on its page, then approve it or ask for a new one.",
-    )
-    assert goal_standing("active", [], plan_waits=True)["state"] != "needs_you", "only a goal being planned"
+    assert goal_standing.of("planning", [], list)["state"] == "held"
+    waiting = goal_standing.of("planning", [], lambda: [{"what": "Approve the plan.", "action": "approve_plan"}])
+    assert (waiting["state"], waiting["ask"]) == ("needs_you", "Approve its plan, or ask for a new one, on its page.")
+    active = goal_standing.of("active", [], lambda: [{"what": "Approve the plan.", "action": "approve_plan"}])
+    assert active["reason"] != "its plan waits for you", "only a goal being planned"
 
 
 def test_a_plan_saved_after_its_goal_was_read_is_asked_about(monkeypatch):
@@ -241,7 +240,8 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
     planner = ROOT / "src" / "meta_harness" / "planner"
     service, overview = (planner / "service.py").read_text(), (planner / "overview.py").read_text()
     # The goal's badge, the goal's panel, the report's facts and buttons, and the answers' buttons.
-    assert "needs.plan_waits(needs.of_goal(" in service and "needs.by_id" in service
+    # The goal's standing reads its needs from the one list (goal_standing.of).
+    assert "goal_standing.of(" in service and "needs.of_goal, goal" in service and "needs.by_id" in service
     assert overview.count("all_needs.") >= 2 and "all_needs.of_goal(goal, tasks, MAX_NEEDS)" in overview
     # needs.py decides through actions.py alone.
     assert "actions.for_goal(" in (planner / "needs.py").read_text()

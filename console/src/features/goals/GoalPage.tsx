@@ -243,9 +243,6 @@ export function GoalPage() {
     goal, tasks, open, status, progress, spend, taskSteps, spentNow, waiting, states, refreshed, refreshError,
     load, loadProgress, reload, saveField, showSpend: () => goTab("spend"),
   };
-  // The tasks the alert above the board already explains (the ones the list of needs asks about), so the
-  // standing alert does not list them again.
-  const explained = new Set(goalNeeds.flatMap((need) => (need.task_id ? [need.task_id] : [])));
   // What the goal's runs have spent, once the board has added it up: newer than the planner's last look.
   // (spentNow: read with the board, newer than the figure the goal came with.)
 
@@ -379,7 +376,7 @@ export function GoalPage() {
       {!open && <ErrorAlert error={leftOpen} retry={false} />}
       <ErrorAlert error={unread && `${REFRESH_FAILED}: ${unread}`} next={READS_AGAIN} />
       <BudgetAlert goal={goal} onResumed={() => undefined} />
-      <GoalStanding standing={goal.standing} explained={explained} needs={goalNeeds} />
+      <GoalStanding standing={goal.standing} needs={goalNeeds} />
       <HealthProblem goal={goal} />
       <GoalChanges changes={goal.changes ?? []} />
       <Tabs

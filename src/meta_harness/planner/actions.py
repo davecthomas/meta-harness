@@ -177,17 +177,17 @@ def set_aside_button(row: dict) -> str:
     return run_label(row.get("held_kind"))
 
 
-def held_view(link: dict, outgrown: bool = False, takes_in: bool = False) -> dict:
+def held_view(link: dict, outgrown: bool = False, muxxy_lifts: bool = False) -> dict:
     """What an issue's card draws for its hold: its kind (failures.HOLDS), what lifts it (LIFTS) with the buttons
     that does (LIFT_BUTTONS), and the hold in one served sentence, the recorded reason whole under `raw`. outgrown:
     its failed task stopped larger than one run and Muxxy no longer splits it (auto_split.offers_split), so with
-    no hold of its own the card offers Split (OUTGROWN_BUTTONS). takes_in: its goal plans new issues by an intake
-    (intake.takes_in), so an issue waiting for a plan is being planned, whether or not a plan was approved before."""
+    no hold of its own the card offers Split (OUTGROWN_BUTTONS). muxxy_lifts: Muxxy lifts the hold by itself at
+    its goal's autonomy (lifts_itself, the check the goal's needs use), so the card offers no button for it."""
     held = bool(link.get("held_reason"))
     kind = failures.hold_of(link) if held else ""
     lift = lifted_by(link)
     buttons = LIFT_BUTTONS.get(lift, ()) if lift else (OUTGROWN_BUTTONS if outgrown else ())
-    if takes_in and kind == "after_plan":
+    if muxxy_lifts and held:
         buttons = ()
     return {
         "held_kind": kind or None,
@@ -195,7 +195,7 @@ def held_view(link: dict, outgrown: bool = False, takes_in: bool = False) -> dic
         "held_buttons": list(buttons),
         # What its run_anyway button says (RUN_LABELS).
         "run_label": run_label(kind) if held else None,
-        "held_said": plain_words.held_served(link.get("held_reason"), kind, watching=takes_in) if held else None,
+        "held_said": plain_words.held_served(link.get("held_reason"), kind, watching=muxxy_lifts) if held else None,
         # Where a person's step is done, as System health's setup card draws it (health/destination.py).
         "held_fix": destination.button(link.get("held_fix_at")) if kind == person_steps.HOLD else None,
     }
@@ -902,22 +902,27 @@ STUCK = "stuck_goal"
 STUCK_AFTER = timedelta(minutes=15)
 
 
-def _moving(task: dict) -> bool:
+def moving(task: dict) -> bool:
     """Whether something moves the task on without a person: it runs or waits its turn, Muxxy waits out an outside
     system that caused its stop (failures.Read.lift), the Task Manager has its next step or has yet to look, or it
-    waits on a system outside Muxxy. A wait for a change the run needs moves while the Task Manager still waits:
-    once that wait went stale (rules.GOES_STALE), a person is asked or the task is set aside. A finished or set-aside
-    task moves nothing, and one a person is asked about is in the goal's needs."""
+    waits on a system outside Muxxy. A task the Task Manager's current record asks a person about moves nothing,
+    whatever its cause: it is in the goal's needs (waits_on_operator), so a retry it claimed and did not take is a
+    person's. A wait for a change the run needs moves while the Task Manager still waits: once that wait went stale
+    (rules.GOES_STALE), a person is asked or the task is set aside. A finished or set-aside task moves nothing."""
     status = task.get("status")
     if status in FINISHED:
         return False
-    if status in ("queued", *shown.LIVE):
+    if status in ("queued", *shown.LIVE) and not task.get("waiting_on"):
+        # A task that waits on something (a budget, a review, a workflow change) moves only as its record says.
         return True
+    standing = task.get("standing")
+    current = bool(standing) and not moves.behind(standing, task)
+    if current and waits_on_operator(task):
+        return False
     read = failures.of(task) if status == "failed" else None
     if read is not None and read.lift == failures.WAIT and not read.unmerged:
         return True
-    standing = task.get("standing")
-    if not standing or moves.behind(standing, task):
+    if not current or standing is None:
         return True
     owner, situation = str(standing.get("owner") or ""), str(standing.get("situation") or "")
     if situation == rules.SET_ASIDE or rules.over(owner, situation):
@@ -933,7 +938,7 @@ def standing_still(
     whose parts do its work (splits.py) is not open work, and one a system outside Muxxy holds is waited on."""
     if not goal.get("id") or goal.get("status") != "active" or found:
         return []
-    if goal.get("plan_task_id") or intake.starting(goal, plan) or any(_moving(task) for task in tasks):
+    if goal.get("plan_task_id") or intake.starting(goal, plan) or any(moving(task) for task in tasks):
         return []
     by_id = {task["id"]: task for task in tasks}
     still = []
@@ -1909,7 +1914,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
             return f"{name} is paused: its goal has too little budget left."
         return f"{name} reached its spend limit."
     if action == "open_task" and waiting == "operator_review":
-        return f"{name} waits for the review {task.get('review_claimed_by') or 'an operator'} took over."
+        return f"{name} waits for the review {(task or {}).get('review_claimed_by') or 'an operator'} took over."
     if action == "open_task" and waiting == "review":
         return f"{name}: its review asks for changes and waits for you."
     if action == "open_task" and waiting == "workflow_change":

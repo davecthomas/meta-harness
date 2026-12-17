@@ -194,10 +194,10 @@ STALE = {"owner": "operator", "situation": "waits_for_work_stale", "reason": "it
 def test_a_wait_for_a_change_moves_only_until_it_goes_stale():
     """The Task Manager's wait for a change moves the goal on. Once that wait went stale (rules.GOES_STALE), it
     does not: a person is asked, or the task is set aside."""
-    assert actions._moving(_task("t-1", "failed", standing=WAITS_FOR_WORK, **NEEDS_WORK))
-    assert not actions._moving(_task("t-1", "failed", standing=STALE, **NEEDS_WORK))
-    assert not actions._moving(_task("t-1", "failed", standing=SET_ASIDE, **NEEDS_WORK))
-    assert actions._moving(_task("t-1", "failed", **NEEDS_WORK)), "not looked at yet: the next pass decides"
+    assert actions.moving(_task("t-1", "failed", standing=WAITS_FOR_WORK, **NEEDS_WORK))
+    assert not actions.moving(_task("t-1", "failed", standing=STALE, **NEEDS_WORK))
+    assert not actions.moving(_task("t-1", "failed", standing=SET_ASIDE, **NEEDS_WORK))
+    assert actions.moving(_task("t-1", "failed", **NEEDS_WORK)), "not looked at yet: the next pass decides"
     assert _stuck(LINKS[:1], [_task("t-1", "failed", standing=WAITS_FOR_WORK, **NEEDS_WORK)]) == []
 
 
