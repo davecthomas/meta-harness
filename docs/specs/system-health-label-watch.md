@@ -8,6 +8,10 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
 
 ## What we want
 
+![New goal with the Self-healing system card picked: the page asks only for the budget per month and the level](system-health-label-watch/new-goal.png)
+
+![The System health tab: the label can't change, a new Fixing row shows the goal that watches it, and three settings are gone](system-health-label-watch/system-health-tab.png)
+
 - **System health files; it doesn't fix.** It files its defects as issues, as it does today: by itself when
   "Filing an issue" says so, or when a sysadmin presses File issue.
 - **Its label is always `muxxy:system-health`.** It's no longer a setting. When this ships, System health adds
@@ -18,8 +22,8 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
   Muxxy's own repo (`settings.own_repo`). The goal gets the `sysadmin` audience, so only sysadmins see it, its
   tasks and its costs. When an open goal already watches the label, the card says so and links to it.
 - **The page is short for this card.** The card sets the label, the repo, the title and what the goal works on,
-  so the page skips the "What should change" and "Repositories" steps. It shows one line saying what the card set,
-  then asks only for the budget per month and how much Muxxy does without asking. Every other setting takes the
+  so the page skips the "Where from?" and "Which repositories and issue tracker?" steps. It shows one line saying
+  what the card set, then asks only for the budget per month and how much Muxxy does without asking. Every other setting takes the
   value "Watch a label" starts with. Change goal on this goal offers the same two settings.
 - **That card is the one way to start this goal.** "Watch a label" doesn't offer `muxxy:system-health`, and the
   route refuses a goal that watches it unless the request comes from the card and the person is a sysadmin.
