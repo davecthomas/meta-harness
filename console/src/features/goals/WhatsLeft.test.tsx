@@ -608,3 +608,33 @@ test("every place that said Next steps says What's left", () => {
   const naming = ["/src/features/goals/WhatsLeft.tsx", "/src/features/goals/goalCommands.ts", "/src/features/overview/WorkReport.tsx", "/src/features/performance/GoalCosts.tsx", "/src/features/help/topics.ts"];
   expect(naming.filter((file) => !/what's left/i.test(sources[file] ?? ""))).toEqual([]);
 });
+
+const OUT: LeftIssue = {
+  ...LEFT,
+  ref: "jira:VL-7",
+  title: "Add the footer",
+  why: { text: "The goal's plan left it out.", raw: "", kind: null, wordings: { "casual.low": "The goal's plan left it out." } } as unknown as LeftIssue["why"],
+  suggested: null,
+  waits_on: [],
+  can_close: false,
+};
+
+test("an issue the plan left out shows its reason and a start button, and Close as not planned skips it", async () => {
+  show(() => read({ left: [OUT] }), { ended: true });
+
+  const item = await screen.findByTestId("left-issue");
+  expect(item.textContent).toContain("Add the footer");
+  expect(within(item).getByTestId("left-issue-why").textContent).toContain("The goal's plan left it out.");
+  expect(within(item).getByRole("button", { name: /start/i })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /as not planned/i })).toBeNull();
+});
+
+test("an issue the plan left out that waits on an open issue shows why_not and no start button", async () => {
+  const why = "It waits on VL-3, which is still open.";
+  show(() => read({ left: [{ ...OUT, waits_on: ["jira:VL-3"], can_start: false, why_not: why }] }), { ended: true });
+
+  const item = await screen.findByTestId("left-issue");
+  expect(within(item).getByTestId("item-why-not").textContent).toBe(why);
+  expect(within(item).queryByRole("button", { name: /start/i })).toBeNull();
+  expect(within(item).queryByRole("checkbox")).toBeNull();
+});
