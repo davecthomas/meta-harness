@@ -54,6 +54,24 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
   the same way, by its issue's task. Its goal stays visible only to sysadmins: the `audience` field and the code
   that reads it stay.
 
+## How to build it
+
+- **The card is a preset of "Watch a label".** It sends the same `watch` request the
+  route already takes, so the route's checks still run: a monthly budget, and one open goal per label. Add only
+  what differs: the sysadmin check, the `sysadmin` audience and the fixed title.
+- **New goal and Change goal keep one set of steps.** The card hides steps and fixes values through the parts the
+  page already has, such as `LockedValue` (`steps/locked.tsx`). Don't build a second page or copy a step.
+- **One constant for the label.** One file defines `muxxy:system-health`: `health/settings.py`. Filing, the
+  card, the route and the tab import it, and no other file spells it out.
+- **Testing a fix reuses what it reads today.** It reads the same `pull_request_merged` events it reads now, keyed
+  by the issue's task. Don't keep a second path for System health's own goals.
+- **Remove what goes completely.** Leave no dead branch, flag, setting, need or test behind. Old settings are
+  dropped through `settings.REMOVED`, and a migration only adds: a column no code reads any more goes in a later
+  pull request.
+- **Follow AGENTS.md** and run the `design-and-scope` skill on each pull request. Search for every place that shows
+  or uses what changes: the label, `auto_start`, `level`, `monthly_budget`, `system_parallel` and Fix it. That
+  includes help topics, "i" tips, voice routes and the console's tests. Update or remove each one.
+
 ## Tests
 
 - No code makes a goal owned by `system`. Only a goal that watches `muxxy:system-health` gets the `sysadmin`
