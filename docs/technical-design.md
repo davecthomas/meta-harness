@@ -906,8 +906,16 @@ these moves lifts holds once that move has used its tries. While a system a run
 needs is down, the move waits for it.
 
 A task that failed on its own work, asked of a person or set aside, has no recommended move. Its sentence says what
-stopped it, by its diagnosis, and what would let it go on (`said.stop`). That is the `said.py` `STOPS` entry for the
-diagnosis's kind, or else the diagnosis's own cause and fix, the words the task's card shows. The Task Manager records
+stopped it, by its diagnosis, and what would let it go on (`said.stop`). One classifier names a failure's cause,
+`failures.of`; a permission it finds is the diagnosis, whatever system words the failure also carries. Each diagnosis
+has one entry in `said.py` `STOPS`: what stopped it (the card's title too), the one step that lets it go on, and the
+card's longer account over the facts its words carried (`explain.RULES` reads only those facts). A failure that needs
+a permission is worded by the entry of the situation the Task Manager asks about it in
+(`failures.PERMISSION_SITUATIONS`), and its first move is `failures.PERMISSION_LIFTS`. The GitHub App not installed
+and the App lacking a permission are two causes with their own sentences. Otherwise it is the diagnosis's own cause
+and fix, the words the task's card shows. An operator's ask is its kind's step (`said.next_of`, filled by `Decision`)
+unless the rule names facts the step lacks. The labels of the moves only a person's account settles are served with
+the task's standing (`moves.LABELS`). `tests/supervisor/test_one_wording.py` fails a second wording of any of these. The Task Manager records
 them beside the kind (`stop_cause`, `stop_fix`). The needs list, the tracker post and the status event read the
 same function, so all of them say what the card says. Only a task with no diagnosis says Muxxy could not tell why.
 A task that waits before the next try names the clock time the Task Manager acts, from when it
@@ -1266,8 +1274,18 @@ tracker](#issue-trackers).
   goal. A goal of another person is told of as "another person's goal", never by name (`owners.named_goal`).
 - Muxxy picks up only issues in their pick-up status ([Picking up](#picking-up)). The issue builder moves every issue
   Muxxy files to it ([Filing an issue](#filing-an-issue)).
-- Removing an issue cancels its unfinished task. If the task has an open pull request, removal needs `force` and
-  leaves the pull request open.
+- An issue leaves its goal through one module, `planner/membership.py`. Removing it, Change goal's save, a change of
+  the goal's repos, an undone split and the tracker closing it all end its task by one rule (`membership.end_task`):
+  a task that has not ended is canceled, and one that has ended keeps its status for spend and history. If the task
+  has an open pull request, removal needs `force` and leaves the pull request open. `membership.left` sends
+  `issue_dropped`, once, and `store.mark_removed` is the one write.
+- A goal's current work leaves out the tasks whose issue left it (`membership.current`, which `membership.gone` reads
+  in one look at the links): needs, the goal's standing, the Overview's counts, the goal being met and Unstick. The
+  Task Manager treats such a task's goal as ended (`rules.GOALS` "left"), so it takes no move on it and asks nobody.
+  Spend and history read every task the goal made. `tests/planner/test_membership_readers.py` fails a read of a goal's
+  tasks by `goal_id` that does neither.
+- The goal's Work tab lists the issues taken out of it under Removed (`GET /v1/goals/{id}/removed`), each with Add
+  back, which holds it again through the add route. A goal's label never brings a removed issue back.
 - The Remove dialog can also close the issue as won't do (`planner/close_removed.py`), after a comment that says who
   removed it. GitHub closes it as not planned. A Jira project moves it to its `unplanned_status`, "When closing
   without doing it", or to Won't Do when the project sets none.
@@ -2245,7 +2263,20 @@ accept a new key before it replaces an old one.
 ### Needs and reports
 
 `planner/needs.py` alone decides what needs a person. A model can word a need, but can't decide whether one exists or
-choose its button. A goal update's needs pass the same YOLO filter (`needs.without_steps_muxxy_takes`), so no page
+choose its button. Every page reads its answer:
+
+- The goal's standing (`planner/goal_standing.py`) waits on a person exactly when nothing in the goal moves
+  (`actions.moving`, the one rule for whether a task moves) and its needs ask for something. The banner shows that
+  standing's one sentence, and the needs list below says what each thing is.
+- The Tasks page's Waits on you lists the tasks the needs name (the Task API's `ids`), the same set whose status reads
+  Needs you. The needs list's rows draw from those tasks.
+- Unstick acts only on the tasks a goal's needs ask about, and the Activity tab's waiting and blocked follow the needs'
+  check of a task (`actions.waits_on_operator`).
+- `needs.asks_of` is the one rule for whether a goal asks at all: open, only planned, or waiting to start. A paused
+  goal asks only for its Resume, so the header's count and the Board's Needs attention agree.
+- A held issue's card offers no button for a hold Muxxy lifts itself (`actions.lifts_itself`, the check the needs
+  use). A task set aside at Assertive or YOLO is no need: its page says the goal goes on without it, and its button
+  brings it back. A goal update's needs pass the same YOLO filter (`needs.without_steps_muxxy_takes`), so no page
 asks for a step Muxxy is taking itself. A need's sentence comes from the task's facts, never its raw recorded reason.
 
 A waiting goal (Start after, see Creating a goal) is paused, so `needs.gather_both` reads it as it reads a goal that
@@ -2256,7 +2287,7 @@ the goal's Start, which ends the wait.
 An active goal can stand still. It has open issues, and no task of it runs or waits its turn. It asks a person nothing,
 and nothing in it waits on a system or a cause Muxxy watches (a failed task's cause whose lift is `wait`). A wait for
 a change a run needs counts only while the Task Manager still waits for it: once that wait goes stale, a person is
-asked or the task is set aside, and it no longer moves the goal (`actions._moving`). Muxxy has
+asked or the task is set aside, and it no longer moves the goal (`actions.moving`). Muxxy has
 no next step for those issues, which is its own fault. Once the goal has stood still for `STUCK_AFTER` (15 minutes),
 counted from the planner's first sight of it so and from the last change to the goal, its tasks' statuses and its
 issues, `actions.for_goal` gives it the need `stuck_goal`. The need names each stuck issue and keeps their refs under
