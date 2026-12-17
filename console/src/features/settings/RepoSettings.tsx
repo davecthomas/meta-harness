@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { NativeSelect, Paper, Stack, Text, Title } from "@mantine/core";
+import { Paper, Stack, Text, Title } from "@mantine/core";
 import { api, type UserSettings } from "../../api";
 import { InlineField } from "../../components/InlineField";
+import { RepoPick } from "../goals/RepoPick";
 import { Facts } from "../../components/ui";
 import { useData } from "../../data";
 import type { Run } from "../../action";
@@ -32,7 +33,7 @@ function DeployCheck({ repo, value, fallback, onCommit }: { repo: string; value:
 // deployed. The sysadmin's registry gives the default, and a user sets their own for a repo they work in.
 export function RepoSettings({ settings, repos, defaults, save }: {
   settings: UserSettings;
-  // The repos the user can name on a goal.
+  // The repos the user can name on a goal, in the order Muxxy lists them (most recently used first).
   repos: string[];
   // The registry's settings for each repo it lists, by name in lower case.
   defaults: Record<string, { default_checks: string[]; deploy_check: string }>;
@@ -40,7 +41,7 @@ export function RepoSettings({ settings, repos, defaults, save }: {
   save: (change: (s: UserSettings) => UserSettings, run: Run) => Promise<void>;
 }) {
   const mineAll = settings.overrides?.repos ?? {};
-  const names = [...new Set([...repos, ...Object.keys(mineAll)])].sort((a, b) => a.localeCompare(b));
+  const names = [...new Set([...repos, ...Object.keys(mineAll)])];
   const [picked, setPicked] = useState("");
   const repo = picked || names[0] || "";
   if (!repo) return null;
@@ -53,7 +54,8 @@ export function RepoSettings({ settings, repos, defaults, save }: {
     <Paper p="md" withBorder maw={720} mb="lg" data-testid="my-repo-settings">
       <Title order={2} size="h4">Repo settings</Title>
       <Text size="sm" c="dimmed" mb="sm">These apply to your goals only. They replace the sysadmin's settings for the repo.</Text>
-      <NativeSelect aria-label="Repo" data={names} value={repo} onChange={(e) => setPicked(e.currentTarget.value)} mb="sm" maw={420} />
+      <RepoPick one label="Repo" offered={names} value={[repo]} onChange={(v) => v[0] && setPicked(v[0])} />
+      <div style={{ height: "var(--mantine-spacing-sm)" }} />
       <Facts
         items={[
           [

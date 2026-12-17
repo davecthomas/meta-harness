@@ -137,6 +137,7 @@ from meta_harness.planner import (
     progress,
     ready,
     ready_api,
+    recent_repos,
     stuck_follow_ups,
     repos,
     running_time,
@@ -1667,14 +1668,14 @@ def create_app(
         connection (`registered` false): the repos a goal they create may name."""
         listed = [{"name": r.name, "tracker": r.tracker, "registered": True} for r in repos.registry().values()]
         if not pushable_too:
-            return {"repos": listed}
+            return {"repos": await asyncio.to_thread(recent_repos.ordered, listed)}
         known = {r["name"].lower() for r in listed}
         theirs = [
             {"name": name, "tracker": "github", "registered": False}
             for lowered, name in (await pushable(who)).items()
             if lowered not in known
         ]
-        return {"repos": listed + theirs}
+        return {"repos": await asyncio.to_thread(recent_repos.ordered, listed + theirs)}
 
     async def task_pull(task_id: str) -> tuple[dict, str, int]:
         """A task with its pull request's repo and number. 404 when the task has none."""
@@ -2035,13 +2036,16 @@ def create_app(
             ) from err
         registered = {name.lower() for name in repos.registry()}
         return {
-            "repos": sorted(
-                (
-                    {"name": r["name"], "private": r["private"]}
-                    for r in installed
-                    if r["name"].lower() not in registered
+            "repos": await asyncio.to_thread(
+                recent_repos.ordered,
+                sorted(
+                    (
+                        {"name": r["name"], "private": r["private"]}
+                        for r in installed
+                        if r["name"].lower() not in registered
+                    ),
+                    key=lambda r: r["name"].lower(),
                 ),
-                key=lambda r: r["name"].lower(),
             ),
             "install_urls": sorted({r["install_url"] for r in installed}),
         }
