@@ -84,6 +84,14 @@ ASKS_NOBODY = ("full", "yolo")
 # The moves a person is offered whoever has the task that are a step Muxxy takes itself at those levels: a running
 # review is the agent's to finish, so none is taken over there.
 MUXXYS_AT_ASKS_NOBODY = ("take_over_review",)
+# The button labels of the moves only the person's own account settles, each opening Settings at its section: served
+# with the task's standing (served), so the task's page and the needs list (planner/actions.py LIFT_ASKS) name each
+# button the same way.
+LABELS = {
+    "reconnect_github": "Reconnect GitHub",
+    "add_model_key": "Add a model key",
+    "install_app": "Open the GitHub App",
+}
 # The move that takes a person to what only they can give, by the situation that asks for it: the move that lifts
 # the permission (failures.PERMISSION_LIFTS), the one source.
 PERMISSION_MOVES = {
@@ -354,6 +362,9 @@ def served(standing: dict | None, task: dict, autonomy: str | None = None) -> di
     from meta_harness import said
 
     out = _served(standing, task, autonomy)
+    if out is not None:
+        # Each move's label is the server's, with its moves (LABELS).
+        out["labels"] = {move: LABELS[move] for move in out.get("moves") or [] if move in LABELS}
     if out is not None and out.get("claim_passed"):
         out["said"] = said.fixed(str(out.get("reason") or ""))
     if out is None or "said" not in out:

@@ -342,6 +342,9 @@ export interface TaskStanding {
   moves?: string[];
   // The move marked as recommended, or null when none is: only one the supervisor ranked for a person.
   recommended?: string | null;
+  // The labels of the moves only the person's own account settles (moves.LABELS): the server's, so the task's page
+  // and the needs list name each button the same way.
+  labels?: Record<string, string>;
   // What went wrong, said for a person (supervisor/explain.py); null when nothing did.
   diagnosis?: Diagnosis | null;
   // What the task's reviews came to, in a sentence; empty when it has had none.

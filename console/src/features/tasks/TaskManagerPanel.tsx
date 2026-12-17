@@ -58,6 +58,7 @@ export function cancelOnTop(task: Pick<Task, "standing">): boolean {
 }
 
 function movesFor(task: Task): Record<string, Move> {
+  const served = (move: string): string => task.standing?.labels?.[move] ?? "";
   const limit = usd(retryLimit(task, false));
   return {
     merge: {
@@ -108,10 +109,11 @@ function movesFor(task: Task): Record<string, Move> {
       command: TASK.restart_checks,
     },
     reopen_pull_request: { label: buttonLabel(TASK.reopen_pull_request), doing: "Reopening…", icon: <IconRefresh size={14} />, command: TASK.reopen_pull_request },
-    // What only the person's own account settles: each opens Settings at its section.
-    reconnect_github: { label: "Reconnect GitHub", to: () => ({ href: "/settings#github" }) },
-    add_model_key: { label: "Add a model key", to: () => ({ href: "/settings#model-keys" }) },
-    install_app: { label: "Open the GitHub App", to: () => ({ href: "/settings#github" }) },
+    // What only the person's own account settles: each opens Settings at its section, under the label the server
+    // serves with the task's standing (moves.LABELS). One with no label served is not drawn.
+    reconnect_github: { label: served("reconnect_github"), to: () => (served("reconnect_github") ? { href: "/settings#github" } : null) },
+    add_model_key: { label: served("add_model_key"), to: () => (served("add_model_key") ? { href: "/settings#model-keys" } : null) },
+    install_app: { label: served("install_app"), to: () => (served("install_app") ? { href: "/settings#github" } : null) },
   };
 }
 

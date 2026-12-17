@@ -205,7 +205,9 @@ test("Restart the checks asks first, then asks the task service to restart them"
 });
 
 test("what only the person's own account settles opens Settings at its section", () => {
-  show({ situation: "account", moves: ["reconnect_github", "add_model_key", "install_app"] }, "failed");
+  // Each label is the server's (moves.LABELS), served with the standing: a move with none served is not drawn.
+  const labels = { reconnect_github: "Reconnect GitHub", add_model_key: "Add a model key", install_app: "Open the GitHub App" };
+  show({ situation: "account", moves: ["reconnect_github", "add_model_key", "install_app"], labels }, "failed");
 
   expect(screen.getByRole("link", { name: "Reconnect GitHub (recommended)" }).getAttribute("href")).toBe("/settings#github");
   expect(screen.getByRole("link", { name: "Add a model key" }).getAttribute("href")).toBe("/settings#model-keys");

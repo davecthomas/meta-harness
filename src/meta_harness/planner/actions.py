@@ -1742,9 +1742,8 @@ ASKS = {
 # step no button does, such as a setting to fix or a spend limit to raise, is asked as a fix before the retry.
 LIFT_ASKS = {
     "edit_issue": ASKS["edit_issue"],
-    "add_model_key": "Add a model key",
-    "reconnect_github": "Reconnect GitHub",
-    "install_app": "Open the GitHub App",
+    # What only the person's own account settles: the labels the task's page serves too (moves.LABELS).
+    **moves.LABELS,
     REOPEN: ASKS[REOPEN],
     failures.PERSON: "Fix it, then retry",
 }
