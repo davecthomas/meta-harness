@@ -65,7 +65,7 @@ export function Named({ id }: { id: string }) {
   return <Anchor component={Link} to={`/goals/${id}`} size="xs">Goal {id}</Anchor>;
 }
 
-// Where the problem stands, then the issue it is filed as and the goal fixing it, each a link. A dismissal says
+// Where the problem stands, then the issue it is filed as and what works on it, each a link. A dismissal says
 // until when, with the full time in its tooltip.
 function Standing({ problem }: { problem: HealthProblem }) {
   const issue = problem.issue;
@@ -85,8 +85,12 @@ function Standing({ problem }: { problem: HealthProblem }) {
       {issue && (issue.url ? <Anchor href={issue.url} target="_blank" rel="noreferrer" size="sm">{name}</Anchor> : <Text span size="sm">{name}</Text>)}
       {issue?.missing && <Text span size="xs" c="dimmed">not found in the tracker</Text>}
       {issue && !issue.missing && issue.closed_as && <Text span size="xs" c="dimmed">closed</Text>}
-      {/* The goal fixing it, until a merged fix names it on its own line. */}
-      {problem.goal_id && !problem.fix && <Anchor component={Link} to={`/goals/${problem.goal_id}`} size="sm">Goal {problem.goal_id}</Anchor>}    </Group>
+      {/* What works on it, until a merged fix names it on its own line: its issue's task, or the goal that took in
+          its issue while that goal has made no task yet. */}
+      {problem.goal_id && !problem.fix && (problem.task_id
+        ? <TaskName id={problem.task_id} />
+        : <Anchor component={Link} to={`/goals/${problem.goal_id}`} size="sm">Goal {problem.goal_id}</Anchor>)}
+    </Group>
   );
 }
 
@@ -267,14 +271,15 @@ function At({ iso }: { iso: string | null }) {
   return iso ? <> <span title={when(iso)}>{shortWhen(iso)}</span></> : null;
 }
 
-// A merged fix on one line: its pull request and goal, its deploy or what that waits for, and its verification.
-function Fix({ fix, goal, error }: { fix: NonNullable<HealthProblem["fix"]>; goal: string; error: string }) {
+// A merged fix on one line: its pull request and the task that merged it, its deploy or what that waits for, and its
+// verification.
+function Fix({ fix, task, error }: { fix: NonNullable<HealthProblem["fix"]>; task: string; error: string }) {
   // The deploy note is left out when the error below says the same.
   const repeated = !!fix.deploy_note && covered(fix.deploy_note, [error]);
   return (
     <Text size="xs" c="dimmed" component="div" data-testid="health-fix" style={BREAKS}>
       {fix.pr_url ? <Anchor href={fix.pr_url} target="_blank" rel="noreferrer" size="xs">Fix</Anchor> : "Fix"} merged<At iso={fix.merged_at} />
-      {goal && <> by <Anchor component={Link} to={`/goals/${goal}`} size="xs">goal {goal}</Anchor></>}
+      {task && <> by <TaskName id={task} size="xs" /></>}
       {" · "}
       {fix.deployed_at ? <>Deployed<At iso={fix.deployed_at} />{fix.deploy_check ? `, when ${fix.deploy_check} passed` : ""}</> : "Waits for its deploy"}
       {fix.verified_at && <>{" · "}Verified<At iso={fix.verified_at} /></>}
@@ -322,8 +327,12 @@ function Notes({ problem }: { problem: HealthProblem }) {
       )}
       {ended && !problem.goal_id && !problem.fix && (
         <Text size="xs" c="dimmed" component="div">
-          <Anchor component={Link} to={`/goals/${ended.id}`} size="xs">Goal {ended.id}</Anchor>{" "}
-          {problem.refiled ? "merged a fix that did not hold." : `ended ${ended.status} without a fix.`}
+          {/* Its issue's task when one worked on it, else the goal that held the issue, then what the planner says
+              of that work. */}
+          {problem.task_id
+            ? <TaskName id={problem.task_id} size="xs" />
+            : <Anchor component={Link} to={`/goals/${ended.id}`} size="xs">Goal {ended.id}</Anchor>}{" "}
+          {ended.says}
         </Text>
       )}
       {problem.fix_error && <Text size="xs" c="dimmed" component="div" style={BREAKS}><Said raw={problem.fix_error} inline /></Text>}
@@ -437,7 +446,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
           ))}
         {problem.trend && <HealthTrend trend={problem.trend} />}
         <Seen problem={problem} />
-        {problem.fix && <Fix fix={problem.fix} goal={problem.goal_id || problem.goal_ended?.id || ""} error={problem.fix_error} />}
+        {problem.fix && <Fix fix={problem.fix} task={problem.task_id} error={problem.fix_error} />}
         {problem.tasks.length > 0 && Number(problem.tasks_usd ?? 0) > 0 && (
           <Text size="xs" c="dimmed" data-testid="health-tasks-usd">
             {`${problem.tasks.length} ${problem.tasks.length === 1 ? "task" : "tasks"} named here spent ${usd(problem.tasks_usd)}`}

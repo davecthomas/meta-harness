@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 
 from meta_harness import db, owners
-from meta_harness.health import fixing, goals, rules, store
+from meta_harness.health import fixing, goals, rules, store, verifying
 from meta_harness.health.settings import Settings
 from meta_harness.planner import actions
 from meta_harness.planner import store as planner_store
@@ -174,15 +174,16 @@ def goal_ref(goal: dict[str, Any]) -> str:
         return planner_store.links(conn, goal["id"])[0]["ref"]
 
 
-def test_an_issue_another_goal_holds_is_refused_and_nothing_is_kept() -> None:
+def test_an_issue_another_open_goal_holds_is_that_goals_to_fix_and_fix_it_starts_none() -> None:
     signature, ref = _filed()
     with db.connect(autocommit=True) as conn:
         other = planner_store.create(conn, "dave", planner_store.NewGoal(statement="x", repos=[REPO], label=None))
         planner_store.add_refs(conn, other["id"], [(ref, REPO)])
-    with pytest.raises(store.Refused, match="belongs to goal"):
+    # The goal that took in its issue is fixing it (health/verifying.py): Fix it starts no second goal on it.
+    with pytest.raises(store.Refused, match="the problem is fixing"):
         fixing.start(signature, Events(), "root@example.com", HEALTH)
     row = _row(signature)
-    assert (row["state"], row["goal_id"]) == (rules.FILED, None)
+    assert (row["state"], row["goal_id"]) == (rules.FIXING, other["id"])
     with db.connect(autocommit=True) as conn:
         made = conn.execute(
             "SELECT count(*) FROM planner.goal WHERE source = ARRAY[%s, %s]::text[]", (goals.SOURCE, signature)
@@ -310,9 +311,9 @@ def test_a_goal_that_ends_sends_its_problem_back_to_filed_and_fix_it_starts_anot
     events = Events()
     signature, ref = _filed()
     first = fixing.start(signature, events, "root@example.com", HEALTH)
-    assert fixing.close_out() == []
+    assert verifying.follow_tasks(None) == []
     _cancel(first["id"])
-    assert fixing.close_out() == [signature]
+    assert verifying.follow_tasks(None) == [signature]
     row = _row(signature)
     assert (row["state"], row["goal_id"]) == (rules.FILED, None)
     assert (row["goal_ended_id"], row["goal_ended_status"]) == (first["id"], "canceled")
@@ -412,33 +413,52 @@ def test_a_sysadmin_goals_budget_and_repo_come_from_the_system_and_no_change_set
         assert Decimal(str(planner_store.get(conn, goal["id"])["max_usd"])) == ceiling
 
 
-def _met(goal_id: str) -> None:
+def _task(goal_id: str, ref: str, status: str = "running") -> str:
+    """The goal's sweep makes the issue's task, and the issue's link holds it."""
+    task_id = f"t-{uuid.uuid4().hex[:12]}"
     with db.connect(autocommit=True) as conn:
-        # A goal is met once its approved plan's work is done.
-        conn.execute("UPDATE planner.goal SET plan_approved_at = now() WHERE id = %s", (goal_id,))
-        planner_store.update(conn, goal_id, status="active")
-        planner_store.update(conn, goal_id, status="met")
+        conn.execute(
+            "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, goal_id, priority, title, "
+            "description, acceptance_checks, status) VALUES (%s, 'planner', %s, %s, 'bug', %s, 0, 'Fix it', 'Do it.', "
+            "'[]', %s)",
+            (task_id, f"{ref}-{task_id}", REPO, goal_id, status),
+        )
+        conn.execute("UPDATE planner.issue_link SET task_id = %s WHERE ref = %s", (task_id, ref))
+    return task_id
 
 
-def test_a_goal_met_with_a_merged_pull_request_moves_its_problem_to_fix_merged() -> None:
-    events = Events()
-    signature, _ = _filed()
-    goal = fixing.start(signature, events, "root@example.com", HEALTH)
-    merged_at = datetime.now(UTC) - timedelta(minutes=5)
+def _status(task_id: str, status: str) -> None:
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE tasks.task SET status = %s WHERE id = %s", (status, task_id))
+
+
+def _merge(events: Events, goal_id: str, task_id: str, sha: str, after: timedelta = timedelta(0)) -> str:
+    """The task's pull request merged, now or a while after or before now."""
     pr = f"https://github.com/{REPO}/pull/{_number()}"
     events.emit(
-        "pull_request_merged", {"pr_url": pr, "head_sha": "h" * 40, "merge_sha": "m" * 40}, task_id="t-1",
-        tags={"goal_id": goal["id"]}, goal_id=goal["id"], time_utc=merged_at.isoformat(),
+        "pull_request_merged", {"pr_url": pr, "head_sha": "h" * 40, "merge_sha": sha}, task_id=task_id,
+        tags={"goal_id": goal_id}, goal_id=goal_id, time_utc=(datetime.now(UTC) + after).isoformat(),
     )  # fmt: skip
-    _met(goal["id"])
-    # Without the goal's events, a met goal's problem waits for a pass that has them.
-    assert fixing.close_out() == [] and _row(signature)["state"] == rules.FIXING
-    assert fixing.close_out(events=events) == [signature]
+    return pr
+
+
+def test_a_system_health_goals_fix_is_followed_by_its_issues_task_as_any_goals_is() -> None:
+    events = Events()
+    signature, ref = _filed()
+    goal = fixing.start(signature, events, "root@example.com", HEALTH)
+    # Its plan makes the issue's task: the problem stays fixing, and names it.
+    task = _task(goal["id"], ref)
+    assert verifying.follow_tasks(events) == [] and _row(signature)["fix_task_id"] == task
+    pr = _merge(events, goal["id"], task, "m" * 40)
+    _status(task, "closed")
+    # Without the task's events, its problem waits for a pass that has them.
+    assert verifying.follow_tasks(None) == [] and _row(signature)["state"] == rules.FIXING
+    assert verifying.follow_tasks(events) == [signature]
     row = _row(signature)
     assert (row["state"], row["fix_sha"], row["fix_pr_url"], row["fix_task_id"]) == (
-        rules.FIX_MERGED, "m" * 40, pr, "t-1",
+        rules.FIX_MERGED, "m" * 40, pr, task,
     )  # fmt: skip
-    assert row["fix_merged_at"] == merged_at and row["fix_repo"] == REPO and row["goal_id"] == goal["id"]
+    assert row["fix_repo"] == REPO and row["goal_id"] == goal["id"]
     assert events.events[-1] == (
         "health_problem_changed",
         {"signature": signature, "state": rules.FIX_MERGED, "from": rules.FIXING, "reason": f"{pr} merged",
@@ -447,71 +467,71 @@ def test_a_goal_met_with_a_merged_pull_request_moves_its_problem_to_fix_merged()
     with db.connect(autocommit=True) as conn:
         shown = store.one(conn, signature)
     assert shown["buttons"] == ["dismiss", "open_logs"] and shown["fix"]["sha"] == "m" * 40
+    assert shown["task_id"] == task
     assert not [n for n in actions.for_health([shown], "ask") if n["action"] == "start_health_goal"]
 
 
-def test_a_goal_met_with_nothing_merged_sends_its_problem_back_to_filed() -> None:
+def test_a_task_that_ended_with_nothing_merged_files_its_problem_again_held_for_a_sysadmin() -> None:
     events = Events()
-    signature, _ = _filed()
+    signature, ref = _filed()
     goal = fixing.start(signature, events, "root@example.com", HEALTH)
-    _met(goal["id"])
-    assert fixing.close_out(events=events) == [signature]
+    task = _task(goal["id"], ref, "failed")
+    assert verifying.follow_tasks(events) == [signature]
     row = _row(signature)
-    assert (row["state"], row["goal_ended_status"], row["fix_sha"]) == (rules.FILED, "met", None)
-
-
-def _merge(events: Events, goal_id: str, repo: str, sha: str, task: str = "t-1") -> str:
-    pr = f"https://github.com/{repo}/pull/{_number()}"
-    events.emit(
-        "pull_request_merged", {"pr_url": pr, "head_sha": "h" * 40, "merge_sha": sha}, task_id=task,
-        tags={"goal_id": goal_id}, goal_id=goal_id, time_utc=datetime.now(UTC).isoformat(),
+    assert (row["state"], row["goal_ended_id"], row["goal_ended_status"], row["fix_sha"], row["fix_task_id"]) == (
+        rules.FILED, goal["id"], "failed", None, task,
     )  # fmt: skip
-    return pr
+    assert row["auto_failed_at"] is not None and not store.labeled(row)
 
 
-def test_the_merge_that_counts_is_the_newest_in_the_repo_the_goal_fixes() -> None:
+def test_the_merge_that_counts_is_the_newest_since_the_fix_began() -> None:
     events = Events()
-    signature, _ = _filed()
+    signature, ref = _filed()
     goal = fixing.start(signature, events, "root@example.com", HEALTH)
-    _merge(events, goal["id"], REPO, "1" * 40)
-    _merge(events, goal["id"], "davecthomas/other", "2" * 40)
-    _met(goal["id"])
-    assert fixing.close_out(events=events) == [signature]
-    assert _row(signature)["fix_sha"] == "1" * 40
+    task = _task(goal["id"], ref)
+    # A merge from before the goal started is an earlier fix's.
+    _merge(events, goal["id"], task, "0" * 40, -timedelta(days=1))
+    _merge(events, goal["id"], task, "1" * 40, timedelta(seconds=1))
+    _merge(events, goal["id"], task, "2" * 40, timedelta(seconds=2))
+    _status(task, "closed")
+    assert verifying.follow_tasks(events) == [signature]
+    assert _row(signature)["fix_sha"] == "2" * 40
 
 
-def test_a_met_goal_opened_again_sends_its_problem_back_to_fixing_and_a_new_merge_replaces_the_kept_one() -> None:
+def test_a_task_opened_again_sends_its_problem_back_to_fixing_and_a_new_merge_replaces_the_kept_one() -> None:
     events = Events()
-    signature, _ = _filed()
+    signature, ref = _filed()
     goal = fixing.start(signature, events, "root@example.com", HEALTH)
-    _merge(events, goal["id"], REPO, "1" * 40)
-    _met(goal["id"])
-    fixing.close_out(events=events)
-    with db.connect(autocommit=True) as conn:
-        planner_store.update(conn, goal["id"], status="active")
-    assert fixing.close_out(events=events) == [signature]
+    task = _task(goal["id"], ref)
+    _merge(events, goal["id"], task, "1" * 40)
+    _status(task, "closed")
+    verifying.follow_tasks(events)
+    _status(task, "queued")
+    assert verifying.follow_tasks(events) == [signature]
     row = _row(signature)
-    assert (row["state"], row["goal_id"], row["fix_sha"]) == (rules.FIXING, goal["id"], None)
-    _merge(events, goal["id"], REPO, "3" * 40)
-    _met(goal["id"])
-    fixing.close_out(events=events)
+    assert (row["state"], row["goal_id"], row["fix_sha"], row["fix_task_id"]) == (
+        rules.FIXING, goal["id"], None, task,
+    )  # fmt: skip
+    _merge(events, goal["id"], task, "3" * 40, timedelta(seconds=1))
+    _status(task, "closed")
+    verifying.follow_tasks(events)
     assert (_row(signature)["state"], _row(signature)["fix_sha"]) == (rules.FIX_MERGED, "3" * 40)
 
 
 def test_a_new_goal_forgets_the_last_fix_and_keeps_its_regressions() -> None:
     signature, _ = _filed(
         fix_sha="1" * 40, fix_merged_at=datetime.now(UTC), regressed_count=2, regressed_at=datetime.now(UTC),
-        regressed_seen=4, fix_error="the tracker would not open it",
+        regressed_seen=4, fix_error="the tracker would not open it", fix_task_id="t-000000000001",
     )  # fmt: skip
     with db.connect(autocommit=True) as conn:
         assert store.one(conn, signature)["refiled"] == "regressed"
     fixing.start(signature, Events(), "root@example.com", HEALTH)
     row = _row(signature)
     assert (row["fix_sha"], row["regressed_at"], row["regressed_seen"], row["fix_error"]) == (None, None, None, None)
-    assert row["regressed_count"] == 2
+    assert row["regressed_count"] == 2 and row["fix_task_id"] is None
     # A second goal canceled shows on the row as the goal that ended without a fix.
     _cancel(row["goal_id"])
-    fixing.close_out(events=Events())
+    verifying.follow_tasks(Events())
     with db.connect(autocommit=True) as conn:
         shown = store.one(conn, signature)
     assert shown["goal_ended"]["status"] == "canceled" and shown["fix"] is None and shown["refiled"] == ""

@@ -3,7 +3,8 @@
 A sysadmin presses Fix it on a filed problem's row, or on its `start_health_goal` need. `start` makes the sysadmin goal
 for the problem's issue (health/goals.py) and moves the problem to fixing, with the goal on its row, in one
 transaction that holds the row, so two presses never start two goals. Once that commits it records the goal's making
-and `health_goal_started`, whose `by` is the sysadmin, or AUTO_START for a goal the sweep starts by itself.
+and `health_goal_started`, whose `by` is the sysadmin, or AUTO_START for a goal the sweep starts by itself. From then
+on the problem's fix is followed by its issue's task, as any goal's that takes in the issue (health/verifying.py).
 
 The goal's budget is the task policy's `max_goal_usd`, in the mode `block`: a hard cap. Every start holds one lock while
 it counts the open sysadmin goals, so they never number more than `system_parallel`. The month's budget, a hard cap
@@ -17,7 +18,7 @@ from typing import Any, Callable
 import psycopg
 from psycopg.rows import dict_row
 
-from meta_harness import db, goal_repos, outside, owners
+from meta_harness import db, owners
 from meta_harness.health import filing, goals, rules, store, verifying
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import store as planner_store
@@ -144,8 +145,8 @@ def _release(conn: psycopg.Connection, ref: str) -> None:
 
 def plan_refused(goal_id: str, reason: str) -> bool:
     """Keeps why the planner refused a goal's plan on the problem the goal fixes (`fix_error`), before the planner
-    cancels the goal. close_out then moves the problem back to filed, and the Health page shows the reason beside
-    Fix it. Returns whether a fixing problem holds the goal."""
+    cancels the goal. verifying.follow_tasks then moves the problem back to filed, and the Health page shows the
+    reason beside Fix it. Returns whether a fixing problem holds the goal."""
     with db.session(autocommit=True) as conn:
         row = conn.execute(
             "UPDATE planner.health_problem SET fix_error = %s, updated_at = now() WHERE goal_id = %s AND state = %s "
@@ -153,70 +154,6 @@ def plan_refused(goal_id: str, reason: str) -> bool:
             (reason, goal_id, rules.FIXING),
         ).fetchone()
     return row is not None
-
-
-def close_out(now: datetime | None = None, events: Any = None) -> list[str]:
-    """Moves each fixing problem whose sysadmin goal ended on. A goal met with a merged pull request moves it to fix
-    merged, with the merge on the row (health/verifying.py), which needs the goal's events: without them, or when
-    they cannot be read, a met goal's problem waits for the next pass. Any other end (met with nothing merged,
-    canceled, or gone) moves it back to filed, keeping that goal, its status and when on the row, so the Health page
-    says what happened and Fix it may start another. A goal that started on its own and ended so marks the problem
-    (auto_failed_at): it never starts on its own again. Returns the problems moved. The sweep calls it at each pass."""
-    now = now or datetime.now(UTC)
-    moved = verifying.reopened(events)
-    with db.session(autocommit=True) as conn:
-        ended = conn.execute(
-            "SELECT h.signature, h.goal_id, g.status, g.repos FROM planner.health_problem h "
-            "LEFT JOIN planner.goal g ON g.id = h.goal_id WHERE h.state = %s "
-            "AND (g.id IS NULL OR NOT g.status = ANY(%s)) ORDER BY h.signature",
-            (rules.FIXING, list(planner_store.OPEN_GOAL_STATUSES)),
-        ).fetchall()
-    for signature, goal_id, status, repos in ended:
-        signature, goal_id = str(signature), str(goal_id or "")
-        if status == "met":
-            if events is None:
-                continue
-            try:
-                # The merge in the repo the goal fixes: its first, the System health setting's.
-                merge = verifying.merge_of(events, goal_id, goal_repos.item_repo(repos or []))
-            except Exception as err:  # noqa: BLE001 - the next pass reads the goal's merges again
-                # The event service's reads retry, and one still failing is its outage, named for the outage
-                # rules (outside.py), which no issue on the tracker could fix.
-                log.warning(
-                    "system health could not read the merges of goal %s, which met problem %s: %s. It reads them at "
-                    "the next pass", goal_id, signature, outside.mark(str(err), "event_service"),
-                    extra={"problem": "outside"},
-                )  # fmt: skip
-                continue
-            if merge is not None:
-                with db.session(autocommit=True) as conn:
-                    went = verifying.merged(conn, signature, goal_id, merge, now)
-                if went:
-                    moved.append(signature)
-                    verifying.record(
-                        events,
-                        signature,
-                        rules.FIX_MERGED,
-                        rules.FIXING,
-                        f"{merge.pr_url or merge.sha} merged",
-                        goal_id,
-                    )
-                continue
-        with db.session(autocommit=True) as conn:
-            went = conn.execute(
-                "UPDATE planner.health_problem SET state = %s, goal_ended_id = goal_id, goal_ended_status = %s, "
-                "goal_ended_at = %s, goal_id = NULL, auto_failed_at = CASE WHEN goal_started_by = %s "
-                "THEN COALESCE(auto_failed_at, %s) ELSE auto_failed_at END, updated_at = now() WHERE signature = %s "
-                "AND state = %s AND goal_id IS NOT DISTINCT FROM %s RETURNING signature",
-                (rules.FILED, status or "gone", now, AUTO_START, now, signature, rules.FIXING, goal_id or None),
-            ).fetchone()
-        if went:
-            moved.append(signature)
-            verifying.record(
-                events, signature, rules.FILED, rules.FIXING, f"its goal ended {status or 'gone'} with no merged fix",
-                goal_id or None,
-            )  # fmt: skip
-    return moved
 
 
 def start(
@@ -247,8 +184,9 @@ def start(
     health = health or health_settings.current()
     if why := refusal(health) or slots_refusal():
         raise store.Refused(why)
-    # A goal that ended since the last sweep no longer holds the problem at fixing.
-    close_out(now, events)
+    # A goal that ended since the last sweep no longer holds the problem at fixing, and one that took in its issue
+    # since does (health/verifying.py).
+    verifying.follow_tasks(events, now)
     with db.session(autocommit=True) as conn, conn.transaction():
         # One start at a time: each counts the open goals, and reads the limits, after the one before it committed.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (START_LOCK,))
@@ -278,10 +216,10 @@ def start(
         except planner_store.GoalError as err:
             raise store.Refused(str(err)) from err
         conn.execute(
-            # A new goal forgets the last fix's merge, deploy and return; how many times it came back is kept, so
-            # it never starts on its own.
+            # A new goal forgets the last fix's merge, deploy, return and task; how many times it came back is kept,
+            # so it never starts on its own. Its issue's task is followed once its plan makes one.
             "UPDATE planner.health_problem SET state = %s, goal_id = %s, goal_started_at = %s, goal_started_by = %s, "
-            f"{verifying.FORGET_FIX}, updated_at = now() WHERE signature = %s",
+            f"{verifying.FORGET_FIX}, fix_task_id = NULL, updated_at = now() WHERE signature = %s",
             (rules.FIXING, goal["id"], now, by, signature),
         )
         if by == AUTO_START:

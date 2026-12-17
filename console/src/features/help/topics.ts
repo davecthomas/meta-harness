@@ -785,7 +785,7 @@ export const TOPICS: Topic[] = [
         ],
       },
       { kind: "text", text: "The recommended button is filled, with the reason above it." },
-      { kind: "text", text: "The card's state follows the fix: Suggested for a fix, Issue filed, Being fixed, Fix merged, then Fix verified. A fix is verified once 24 hours pass after its deploy with no new sighting. If the problem comes back, the card says Came back after its fix and its issue reopens." },
+      { kind: "text", text: "The card's state follows the fix: Suggested for a fix, Issue filed, Being fixed, Fix merged, then Fix verified. A card is Being fixed once any goal takes in its issue, and it links that issue's task. It is Fix merged once the task merges its pull request. A fix is verified once 24 hours pass after its deploy with no new sighting. If the problem comes back, the card says Came back after its fix and its issue reopens. If the task ends without a merged change, the card says so, and a sysadmin decides on the next fix." },
       { kind: "heading", text: "System Health Goals" },
       { kind: "text", text: "File and fix it, or Muxxy on its own, starts a goal for System health. Only a sysadmin sees these goals, under System Health Goals in the left menu. The deployment's keys pay for them. Their tasks run in their own slots, set by System health tasks in [Task policy](/config?kind=task_policy)." },
       { kind: "heading", text: "Settings" },
