@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Anchor, Checkbox, FileInput, Group, Loader, NativeSelect, Paper, SegmentedControl, Select, Stack, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
+import { Anchor, Checkbox, FileInput, Group, Loader, Paper, SegmentedControl, Select, Stack, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { api } from "../../api";
+import { RepoPick } from "./RepoPick";
 import { ChoiceField } from "../trackers/GoalTrackerFields";
 import { ReadFailed } from "../../components/ReadFailed";
 import { useAsked, useData } from "../../data";
@@ -84,7 +85,7 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
   return (
     <Stack gap="sm">
       {repos.length > 1 && (
-        <NativeSelect label="Repository" value={repo} onChange={(e) => setRepo(e.currentTarget.value)} data={repos} />
+        <RepoPick one label="Repository" offered={repos} value={[repo]} onChange={(v) => v[0] && setRepo(v[0])} />
       )}
       {listError ? (
         <>

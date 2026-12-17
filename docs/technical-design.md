@@ -1276,6 +1276,13 @@ tracker](#issue-trackers).
 
 ### Picking repos
 
+Every repo list a picker shows has one order, worked out where the planner reads it: `GET /v1/repos` and
+`GET /v1/repos/available` pass their rows through `recent_repos.ordered` (`planner/recent_repos.py`). The repos
+the asker's own goals and tasks worked in come first, newest first. The rest keep the order they had. A console
+user's list is their own work only; a service's own call reads everyone's. No picker sorts again. Every repo
+picker in the console is `RepoPick` (`console/src/features/goals/RepoPick.tsx`), which takes `one` for a single
+choice (Settings, Add repository, a specification's repo) and keeps the order it is given.
+
 A goal with no repos cannot be planned. Before `plan_one` (`planner/service.py`) plans one, `repo_pick.pick`
 (`planner/repo_pick.py`) asks one model, under the job `write`, which of the owner's writable repos the goal
 needs. The model reads the goal's title, statement and specification text, and each repo's name, description,

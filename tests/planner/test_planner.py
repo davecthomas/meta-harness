@@ -2345,3 +2345,15 @@ def test_a_tasks_checks_can_be_read_on_an_earlier_commit_its_events_name(api, pa
     # The merge commit is named by the pull request, not by an event.
     pull["merge_sha"] = "m1"
     assert api.get("/v1/pulls/t-old/checks?sha=m1", headers=OPERATOR).json()["of"] == "merge"
+
+
+def test_the_repo_list_puts_the_repos_the_callers_goals_used_first(api, monkeypatch):
+    from meta_harness.planner import recent_repos
+
+    monkeypatch.setattr(recent_repos, "used_repos", lambda conn, who: [])
+    names = [r["name"] for r in api.get("/v1/repos", headers=OPERATOR).json()["repos"]]
+    last = names[-1]
+    monkeypatch.setattr(recent_repos, "used_repos", lambda conn, who: [last.lower()])
+    again = [r["name"] for r in api.get("/v1/repos", headers=OPERATOR).json()["repos"]]
+    assert again[0] == last
+    assert again[1:] == names[:-1]

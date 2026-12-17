@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Anchor, Badge, Button, Group, Modal, Paper, Select, Stack, Table, Text, Textarea } from "@mantine/core";
+import { Anchor, Badge, Button, Group, Modal, Paper, Stack, Table, Text, Textarea } from "@mantine/core";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
+import { RepoPick } from "../goals/RepoPick";
 import { RowCards } from "../../components/RowCards";
 import { DataTable } from "../../components/ui";
 import { changed, Reasons, type Staging } from "./ConfigViews";
@@ -192,14 +193,13 @@ function AddRepo(props: { names: string[]; install: string[]; onClose: () => voi
   return (
     <Modal opened onClose={props.onClose} title="Add repository" size="lg">
       <Stack gap="md">
-        <Select
+        <RepoPick
+          one
           label="Repository"
-
-          searchable
-          data={props.names}
-          value={name}
-          onChange={setName}
-          nothingFoundMessage="None left to add: install the GitHub App on the repository first"
+          offered={props.names}
+          value={name ? [name] : []}
+          onChange={(v) => setName(v[0] ?? null)}
+          nothingFound="None left to add: install the GitHub App on the repository first"
         />
         {props.names.length === 0 && props.install.length > 0 && (
           <Text size="sm">

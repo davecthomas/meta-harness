@@ -1,4 +1,4 @@
-import { Anchor, Badge, Checkbox, Group, Loader, MultiSelect, Stack, Text } from "@mantine/core";
+import { Anchor, Badge, Checkbox, Group, Loader, MultiSelect, Select, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { ConnectButton } from "../github/GitHubConnect";
 
@@ -21,6 +21,8 @@ export function RepoPick({
   removed,
   added,
   reasons,
+  one = false,
+  nothingFound,
 }: {
   offered: string[] | null;
   value: string[];
@@ -37,11 +39,37 @@ export function RepoPick({
   removed?: string[];
   added?: string[];
   reasons?: Record<string, string>;
+  // Pick one repo, not several: a searchable list whose value is empty or a single name. It never shows the
+  // connect prompt, since the caller says what an empty list means (nothingFound).
+  one?: boolean;
+  nothingFound?: string;
 }) {
+  // The offered order is the order Muxxy gives (most recently used first): no picker sorts it again.
   const names = [...new Set([...(offered ?? []), ...value, ...(removed ?? [])])];
   const mark = (name: string) =>
     removed?.includes(name) ? <Badge size="xs" variant="light" color="red" ml={6}>removed</Badge> : added?.includes(name) && value.includes(name) ? <Badge size="xs" variant="light" color="teal" ml={6}>added</Badge> : null;
   const why = (name: string) => (value.includes(name) ? reasons?.[name] : undefined);
+  if (one) {
+    // A saved name the list no longer offers stays, marked, so it can be seen and changed.
+    const gone = (name: string) => offered !== null && !offered.includes(name);
+    return (
+      <Select
+        label={label}
+        aria-label={label ?? "Repo"}
+        description={description}
+        withAsterisk={required}
+        data={names.map((name) => ({ value: name, label: gone(name) ? `${name} (not offered now)` : name }))}
+        value={value[0] ?? null}
+        onChange={(picked) => onChange(picked ? [picked] : [])}
+        disabled={disabled}
+        searchable
+        placeholder={placeholder}
+        nothingFoundMessage={nothingFound ?? "No repo has that name."}
+        maw={420}
+        styles={{ input: mono, option: mono }}
+      />
+    );
+  }
   // Reading the repos can take a few seconds the first time: the field says so, where it will be.
   if (offered === null && names.length === 0) {
     return (
