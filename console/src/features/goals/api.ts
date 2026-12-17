@@ -554,6 +554,8 @@ export interface LeftIssue extends Startable {
   title: string;
   why?: Served | null;
   suggested?: "close" | null;
+  // Set on an issue the goal's plan left out: the issues it waits on, open or not. Whether it can start is can_start.
+  waits_on?: string[];
   can_close: boolean;
 }
 
