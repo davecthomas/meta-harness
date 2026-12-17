@@ -23,8 +23,8 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
   tasks and its costs. When an open goal already watches the label, the card says so and links to it.
 - **The page is short for this card.** The card sets the label, the repo, the title and what the goal works on,
   so the page skips the "Where from?" and "Which repositories and issue tracker?" steps. It shows one line saying
-  what the card set, then asks only for the budget per month and how much Muxxy does without asking. Every other setting takes the
-  value "Watch a label" starts with. Change goal on this goal offers the same two settings.
+  what the card set, then asks only for the budget per month and how much Muxxy does without asking. Every other
+  setting takes the value "Watch a label" starts with. Change goal on this goal offers the same two settings.
 - **That card is the one way to start this goal.** "Watch a label" doesn't offer `muxxy:system-health`, and the
   route refuses a goal that watches it unless the request comes from the card and the person is a sysadmin.
 - **The System health tab loses four settings:** "Starting a fix" (`auto_start`), "Level" (`level`), "Monthly
