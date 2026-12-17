@@ -95,10 +95,17 @@ def gateway(monkeypatch):
     return state
 
 
-def _held_without_checks(client, tracker) -> tuple[dict, str]:
-    """A strict goal holding an issue that has a Paths: line and no acceptance checks, beside one complete issue
-    whose paths the draft is shown."""
-    goal = _goal(client, strict_issues=True)
+def _ended(tasks, ref: str) -> None:
+    """The issue's task failed: a fix to its issue helps its next run."""
+    task = _task(tasks, ref)
+    assert task is not None
+    tasks.set_status(task["id"], "failed")
+
+
+def _held_without_checks(client, tracker, tasks) -> tuple[dict, str]:
+    """An issue the goal's plan decided on, with a Paths: line and no acceptance checks, whose task failed, beside one
+    complete issue whose paths the draft is shown."""
+    goal = _goal(client)
     tracker.add(
         REPO,
         _number(),
@@ -107,12 +114,13 @@ def _held_without_checks(client, tracker) -> tuple[dict, str]:
     )
     ref = tracker.add(REPO, _number(), body="Fix the sizing card.\n\nPaths: console/src", labels=[goal["label"]])
     _sweep(client, goal)
+    _ended(tasks, ref)
     return goal, ref
 
 
 def test_fix_draft_returns_checks_for_an_issue_missing_them_and_writes_nothing(world, gateway):
     client, events, tracker, tasks, sizer = world
-    goal, ref = _held_without_checks(client, tracker)
+    goal, ref = _held_without_checks(client, tracker, tasks)
     body_before = tracker.issues[ref].body
 
     drafted = client.post(f"/v1/goals/{goal['id']}/issues/fix-draft", json={"ref": ref}, headers=OPERATOR)
@@ -132,7 +140,7 @@ def test_fix_draft_returns_checks_for_an_issue_missing_them_and_writes_nothing(w
 
 def test_the_drafts_cost_is_recorded_under_the_goal(world, gateway):
     client, events, tracker, tasks, sizer = world
-    goal, ref = _held_without_checks(client, tracker)
+    goal, ref = _held_without_checks(client, tracker, tasks)
 
     assert client.post(f"/v1/goals/{goal['id']}/issues/fix-draft", json={"ref": ref}, headers=OPERATOR).is_success
 
@@ -167,7 +175,7 @@ def test_the_drafts_cost_is_recorded_under_the_goal(world, gateway):
 
 def test_fix_accept_adds_the_section_labels_the_issue_and_records_a_new_sizing(world):
     client, events, tracker, tasks, sizer = world
-    goal, ref = _held_without_checks(client, tracker)
+    goal, ref = _held_without_checks(client, tracker, tasks)
     assert client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]
     sized_before = len(_payloads(events, "issue_sized"))
 
@@ -191,9 +199,6 @@ def test_fix_accept_adds_the_section_labels_the_issue_and_records_a_new_sizing(w
     assert _payloads(events, "issue_sized")[-1]["ref"] == ref
     card = {i["ref"]: i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]}
     assert card[ref]["missing"] == [] and card[ref]["checks_named"] == ["uv run pytest -q tests/planner"]
-    # The strict goal held it for the gap; with the gap filled, a sweep makes it a task.
-    _sweep(client, goal)
-    assert _task(tasks, ref) is not None
 
 
 def test_fix_accept_on_an_issue_with_a_running_task_answers_409_and_writes_nothing(world, gateway):
@@ -236,7 +241,7 @@ def test_fix_accept_on_an_issue_with_a_running_task_answers_409_and_writes_nothi
 
 def test_a_draft_the_model_cannot_give_answers_502_and_changes_nothing(world, gateway):
     client, events, tracker, tasks, sizer = world
-    goal, ref = _held_without_checks(client, tracker)
+    goal, ref = _held_without_checks(client, tracker, tasks)
     gateway["status"] = 500
 
     drafted = client.post(f"/v1/goals/{goal['id']}/issues/fix-draft", json={"ref": ref}, headers=OPERATOR)
@@ -247,7 +252,7 @@ def test_a_draft_the_model_cannot_give_answers_502_and_changes_nothing(world, ga
 
 def test_a_part_with_nothing_in_it_or_an_issue_with_nothing_marked_is_refused(world, gateway):
     client, events, tracker, tasks, sizer = world
-    goal, ref = _held_without_checks(client, tracker)
+    goal, ref = _held_without_checks(client, tracker, tasks)
     url = f"/v1/goals/{goal['id']}/issues"
 
     blank = client.post(
@@ -275,6 +280,7 @@ def test_a_part_with_nothing_in_it_or_an_issue_with_nothing_marked_is_refused(wo
     vague = tracker.add(REPO, _number(), body="Fix it.\n\nPaths: docs\n\n## Outcome\n\nBetter.", labels=[goal["label"]])
     sizer.answers[vague] = {"size": "small", "reasons": [], "missing": ["testable_outcome"], "split": []}
     _sweep(client, goal)
+    _ended(tasks, vague)
     clash = client.post(
         f"{url}/fix-accept",
         json={
@@ -313,13 +319,14 @@ TREE = {
 }
 
 
-def _missing_paths(client, tracker, sizer) -> tuple[dict, str]:
-    goal = _goal(client, strict_issues=True)
+def _missing_paths(client, tracker, sizer, tasks) -> tuple[dict, str]:
+    goal = _goal(client)
     ref = tracker.add(
         REPO, _number(), body="Fix the sizing card.\n\n## Acceptance checks\n\n- make test", labels=[goal["label"]]
     )
     sizer.answers[ref] = {"size": "small", "reasons": [], "missing": ["paths"], "split": []}
     _sweep(client, goal)
+    _ended(tasks, ref)
     return goal, ref
 
 
@@ -337,7 +344,7 @@ def test_the_drafts_input_names_files_from_the_tree_and_a_path_not_in_it_is_drop
         "paths": ["src/sizing_card.py", "src/made_up.py", "docs/"],
         "testable_outcome": "",
     }
-    goal, ref = _missing_paths(client, tracker, sizer)
+    goal, ref = _missing_paths(client, tracker, sizer, tasks)
 
     drafted = client.post(f"/v1/goals/{goal['id']}/issues/fix-draft", json={"ref": ref}, headers=OPERATOR)
 
@@ -356,7 +363,7 @@ def test_a_ticket_with_parts_the_plan_added_gets_them_with_no_model_call(world, 
         raise AssertionError("the plan's parts need no file list")
 
     monkeypatch.setattr(code_hosts.GitHub, "tree", tree)
-    goal, ref = _missing_paths(client, tracker, sizer)
+    goal, ref = _missing_paths(client, tracker, sizer, tasks)
     plan = {"items": [{"ref": ref, "decision": "keep", "checks": [], "paths": ["src/sizing_card.py"]}]}
     monkeypatch.setattr(plans, "latest", lambda conn, goal_id: plan)
 

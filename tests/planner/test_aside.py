@@ -87,19 +87,13 @@ async def test_an_issue_set_aside_does_not_keep_the_goal_open_by_its_label(store
     assert result.met
 
 
-def test_a_large_issue_is_split_first_then_run_and_is_never_set_aside(monkeypatch):
-    tried = {"a": 0}
-    monkeypatch.setattr(aside.ledger, "tries_for_issue", lambda ref, remedy: tried[ref])
-    monkeypatch.setattr(aside.routing, "task_policy", lambda: {})
-    large, gaps = "sized large: two parts. Split it, or run it anyway", "the goal is strict and the issue is missing"
-    assert aside.why(_link(held_reason=large), None, YOLO) is None, "or the goal would end before its split"
-    assert aside.why(_link(held_reason=gaps, held_kind="size"), None, YOLO) is None, "its recorded kind decides"
-    assert (aside.hold_kind("large"), aside.hold_kind("medium")) == ("size", "gaps")
-    assert not aside.runs_anyway(YOLO, "a", "size") and aside.runs_anyway(YOLO, "a", "gaps")
-    tried["a"] = 1
-    assert aside.runs_anyway(YOLO, "a", "size")
-    for kind in ("size", "gaps"):
-        assert not aside.runs_anyway({"autonomy": "standard"}, "a", kind)
+def test_a_large_issue_muxxy_could_not_split_is_set_aside_and_one_it_could_not_make_ready_waits_for_its_try():
+    large = "it is too large for one run, and Muxxy could not split it: no parts. Press Split, or Run as one task"
+    assert aside.why(_link(held_reason=large, held_kind="size"), None, YOLO) == large
+    gaps = "Muxxy could not fill in what it lacks: busy. It tries again at 10:20 UTC, or you can add it yourself"
+    assert aside.why(_link(held_reason=gaps, held_kind="gaps"), None, YOLO) is None, "Muxxy tries again itself"
+    for kind, reason in (("size", large), ("gaps", gaps)):
+        assert aside.why(_link(held_reason=reason, held_kind=kind), None, {"autonomy": "standard"}) is None
 
 
 async def test_a_set_aside_task_that_is_at_work_again_keeps_the_goal_open(store):  # noqa: F811

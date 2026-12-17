@@ -142,12 +142,13 @@ def test_a_plans_issues_are_assigned_to_the_goals_owner_as_they_are_created(worl
     assert _payloads(events, "issue_not_assigned") == []
 
 
-def test_a_splits_parts_are_assigned_as_they_are_created(world):
+def test_a_splits_parts_are_assigned_as_they_are_created(world, split_by_hand):
     client, events, tracker, tasks = world
     goal = _goal(client)
     ref = tracker.add(REPO, _number(), body=f"Everything.\n\n{CHECKS}", labels=[goal["label"]])
     # Held for its size, so the operator splits it.
     tracker.sizer.large.add(ref)
+    split_by_hand(ref)
     _sweep(client, goal)
     parts = [{"title": t, "body": f"Part {t}.\n\nPaths: console\n\n{CHECKS}"} for t in ("Titles", "Labels")]
 
@@ -160,11 +161,12 @@ def test_a_splits_parts_are_assigned_as_they_are_created(world):
     assert tracker.assigned[ref] == "dave-gh", "the original gets the same person as its parts"
 
 
-def _split(client, goal, tracker, assignee=""):
+def _split(client, goal, tracker, by_hand, assignee=""):
     ref = tracker.add(REPO, _number(), body=f"Everything.\n\n{CHECKS}", labels=[goal["label"]])
     if assignee:
         tracker.assigned[ref] = assignee
     tracker.sizer.large.add(ref)
+    by_hand(ref)
     _sweep(client, goal)
     parts = [{"title": t, "body": f"Part {t}.\n\nPaths: console\n\n{CHECKS}"} for t in ("Titles", "Labels")]
     split = client.post(f"/v1/goals/{goal['id']}/issues/split", json={"ref": ref, "issues": parts}, headers=OPERATOR)
@@ -172,21 +174,21 @@ def _split(client, goal, tracker, assignee=""):
     return ref, split.json()["created"]
 
 
-def test_a_split_issue_with_an_assignee_keeps_it(world):
+def test_a_split_issue_with_an_assignee_keeps_it(world, split_by_hand):
     client, events, tracker, tasks = world
     goal = _goal(client)
 
-    ref, created = _split(client, goal, tracker, assignee="ana")
+    ref, created = _split(client, goal, tracker, split_by_hand, assignee="ana")
 
     assert tracker.assigned[ref] == "ana"
     assert {tracker.assigned[r] for r in created} == {"dave-gh"}
 
 
-def test_a_refused_person_is_reported_for_the_original_and_the_split_still_happens(world):
+def test_a_refused_person_is_reported_for_the_original_and_the_split_still_happens(world, split_by_hand):
     client, events, tracker, tasks = world
     goal = _goal(client, tracker="github", tracker_settings={"assignee": "ghost"})
 
-    ref, created = _split(client, goal, tracker)
+    ref, created = _split(client, goal, tracker, split_by_hand)
 
     assert len(created) == 2 and ref not in tracker.assigned
     assert ref in {p["ref"] for p in _payloads(events, "issue_not_assigned")}

@@ -142,8 +142,7 @@ async def findings(
         if fresh:
             # Each sizing paid for is recorded, even one paid again because a restart forgot the sizes above.
             sizing.emit_sized(events, issue.ref, goal["id"], sized, task_id)
-        # What a task lacks stops it only in a goal that is strict about its issues, as it does an issue the
-        # sweep takes in. Too large stops it in any goal.
+        # What a task lacks stops it only in a goal that is strict about its issues. Too large stops it in any goal.
         missing = sized.missing if goal.get("strict_issues") else []
         if sized.size == "large" or missing:
             found.append(

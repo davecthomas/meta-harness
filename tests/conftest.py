@@ -205,9 +205,11 @@ def outside_systems_up(monkeypatch):
     outside.forget()
 
 
-# What plans_approved_as_is replaces, kept for real_plans to put back, and the goals it approved as they are.
+# What plans_approved_as_is replaces, kept for real_plans to put back, the goals it approved as they are, and the
+# issues of those goals that joined after (unplanned).
 _REAL_PLANS: dict = {}
 _AS_IS: set[str] = set()
+_JOINED_AFTER: set[str] = set()
 
 
 @pytest.fixture(autouse=True)
@@ -226,6 +228,7 @@ def plans_approved_as_is(monkeypatch):
     _REAL_PLANS.setdefault("plan_covers", store.plan_covers)
     missing, covers = _REAL_PLANS["first_run_missing"], _REAL_PLANS["plan_covers"]
     _AS_IS.clear()
+    _JOINED_AFTER.clear()
 
     def approved_as_is(goal: dict) -> bool:
         if not missing(goal):
@@ -244,8 +247,36 @@ def plans_approved_as_is(monkeypatch):
 
     monkeypatch.setattr(plan_pass, "first_run_missing", approved_as_is)
     monkeypatch.setattr(
-        store, "plan_covers", lambda conn, goal_id, ref: goal_id in _AS_IS or covers(conn, goal_id, ref)
+        store,
+        "plan_covers",
+        lambda conn, goal_id, ref: (goal_id in _AS_IS and ref not in _JOINED_AFTER) or covers(conn, goal_id, ref),
     )
+
+
+@pytest.fixture
+def unplanned() -> set[str]:
+    """The issues of goals approved as they are that joined after their plan was approved, so no plan covers them:
+    the issue builder makes each ready as its goal takes it in (planner/taking_in.py), and it then waits for a plan.
+    Add an issue's ref to make it one; discard it once a plan takes it in."""
+    return _JOINED_AFTER
+
+
+@pytest.fixture
+def split_by_hand(unplanned, monkeypatch):
+    """Makes an issue one a person splits: it joined its goal after the plan (`unplanned`) and Muxxy has no split
+    try left on it, so the sweep holds it, once it is sized too large for one run, with Split and Run as one task
+    (planner/taking_in.py). Call it with the issue's ref."""
+    from meta_harness.supervisor import too_large
+
+    by_hand: set[str] = set()
+    tries_left = too_large.tries_left
+    monkeypatch.setattr(too_large, "tries_left", lambda ref: ref not in by_hand and tries_left(ref))
+
+    def hold(ref: str) -> None:
+        by_hand.add(ref)
+        unplanned.add(ref)
+
+    return hold
 
 
 @pytest.fixture

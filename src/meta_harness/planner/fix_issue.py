@@ -45,10 +45,10 @@ from pydantic import BaseModel, Field
 
 from meta_harness import passes
 from meta_harness import db, outbound
-from meta_harness.planner import completing, issue_fix, plan_view, plans, sizing, store
+from meta_harness.planner import completing, issue_builder, issue_fix, plan_view, plans, sizing, store, taking_in
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.planner.tracker import Issue
-from meta_harness.run_service.provenance import ISSUE, Provenance
+from meta_harness.run_service.provenance import Provenance
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError, check_section
 from meta_harness import errors
@@ -122,15 +122,9 @@ class Fixer:
         """Add each (heading, text) section to the issue, then label it as the meta-harness's. Returns the
         headings added. Raises YoursToFix when the writing pass blocks one and OutsideError when the tracker
         refuses; each says what was added before it stopped."""
-        writer = goal_tracker(self.tracker, goal)
         added: list[str] = []
         try:
-            for heading, text in sections:
-                title = await outbound.for_tracker(heading, ref, outbound.TITLE, outbound.FIXED)
-                said = await outbound.for_tracker(text, ref, outbound.BODY, source, provenance=signed)
-                await writer.add_section(ref, title, said)
-                added.append(heading)
-            await writer.mark(ref)
+            await issue_builder.write_sections(goal_tracker(self.tracker, goal), ref, sections, signed, source, added)
         except outbound.Blocked as err:
             raise errors.YoursToFix(f"{err}{written(added)}") from err
         except TrackerError as err:
@@ -164,26 +158,29 @@ class Fixer:
             return []
         if not sections:
             return []
-        added = await self.write(goal, ref, sections, outbound.GENERATED, Provenance(ISSUE, goal=goal["id"]))
+        added = await self.write(goal, ref, sections, outbound.GENERATED, issue_builder.signed_in(goal["id"]))
         await self.size_again(goal, link, ref)
         return added
 
     async def size_again(self, goal: dict, link: dict, ref: str) -> tuple[dict | None, str | None]:
-        """Size the changed issue and record it on its link, with `issue_sized`. Returns the new sizing, or
-        None with why; a sizing that fails leaves the one the link had. A sizing of an issue that left the goal
-        meanwhile is not saved, and its `issue_sized` is recorded all the same, since it was paid for."""
+        """Size the changed issue with the issue builder's sizing step and record it on its link, with `issue_sized`
+        (taking_in.sized). Returns the new sizing, or None with why; a sizing that fails leaves the one the link
+        had. A sizing of an issue that left the goal meanwhile is not saved, and its `issue_sized` is recorded all
+        the same, since it was paid for."""
         if self.sizer is None:
             return None, None
+        writer = goal_tracker(self.tracker, goal)
         try:
-            issue = await goal_tracker(self.tracker, goal).read(ref)
-            sized = await self.sizer(issue)
+            issue = await writer.read(ref)
+            found = await taking_in.sized(goal, issue, writer, self.events, self.sizer)
         except Exception as err:  # noqa: BLE001 - the sections are written; the old sizing stays, saying so
             # Most often the tracker read or the sizer's model call failed.
-            log.warning("could not size %s again after its fix: %s", ref, err, extra={"problem": "outside"})
-            return None, f"the sections were added, but Muxxy could not check the issue's size again: {err}"
-        if sized is None:
+            why = err.reason if isinstance(err, issue_builder.Incomplete) else err
+            log.warning("could not size %s again after its fix: %s", ref, why, extra={"problem": "outside"})
+            return None, f"the sections were added, but Muxxy could not check the issue's size again: {why}"
+        if found is not None and found[1] is None:
             return None, None
-        record = await sizing.save(self.events, goal["id"], ref, link["repo"], issue, sized)
+        record = None if found is None else found[1]
         if record is None:
             return (
                 None,
@@ -219,7 +216,7 @@ def register(
     swept: Callable[[dict], Any],
 ) -> None:
     """Adds the Fix with AI routes. sizer sizes the issue again once it is changed; swept(goal) sweeps an active
-    goal at once, so an issue a strict goal held for what it lacked can run now."""
+    goal at once, so the issue's task, or its next one, reads what was added."""
 
     fixer = Fixer(tracker, tasks, events, sizer)
     running, open_issue, size_again = fixer.running, fixer.open_issue, fixer.size_again
@@ -324,7 +321,7 @@ def register(
             raise errors.YoursToFix(str(err)) from err
         except TrackerError as err:
             raise errors.NotNow(str(err)) from err
-        added = await fixer.write(goal, body.ref, sections, outbound.PERSON, Provenance(ISSUE, goal=goal_id, by=who))
+        added = await fixer.write(goal, body.ref, sections, outbound.PERSON, issue_builder.signed_in(goal_id, who))
         await asyncio.to_thread(issue_fix.clear, goal_id, body.ref)
         sized, error = await size_again(goal, link, body.ref)
         if goal["status"] == "active":

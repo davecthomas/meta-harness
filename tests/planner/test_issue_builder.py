@@ -172,12 +172,12 @@ def test_an_epic_is_filed_through_the_builder_and_neither_moved_nor_assigned(mux
     assert all(tracker.status[issue.ref] == PICKUP for issue in tracker.created)
 
 
-def test_a_splits_parts_are_filed_through_the_builder_moved_and_assigned(muxxy, monkeypatch):
+def test_a_splits_parts_are_filed_through_the_builder_moved_and_assigned(muxxy, monkeypatch, split_by_hand):
     client, _, tracker, _ = muxxy
     goal = _goal(client)
     drafts = spied(monkeypatch)
 
-    _, created = _split(client, goal, tracker)
+    _, created = _split(client, goal, tracker, split_by_hand)
 
     assert [d.key.split(":")[0] for d in drafts] == ["split", "split"]
     assert {ref: tracker.status[ref] for ref in created} == dict.fromkeys(created, PICKUP)

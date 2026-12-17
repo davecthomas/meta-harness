@@ -10,10 +10,10 @@ from meta_harness.planner import actions
 from meta_harness.supervisor import failures
 
 ACTIVE = {"id": "g-1", "status": "active", "label": "mh:x", "autonomy": "standard"}
-# What a sweep records for each kind (planner/sweep.py, sizing.hold_reason, store.py).
+# What a sweep records for each kind (planner/sweep.py, planner/taking_in.py, store.py).
 REASONS = {
-    "size": "sized large: 4 areas. Split it, or run it anyway",
-    "gaps": "the goal is strict and the issue is missing acceptance checks. Add them, or run it anyway",
+    "size": "it is too large for one run, and Muxxy could not split it: busy. Press Split, or Run as one task",
+    "gaps": "Muxxy could not fill in what it lacks: busy. It tries again at 10:20 UTC, or you can add it yourself",
     "access": (
         "it changes .github/workflows/ci.yml, and Muxxy may not change a workflow file: dave@example.com's GitHub "
         "connection was made without that permission. Press Reconnect GitHub in Settings"
@@ -28,10 +28,10 @@ REASONS = {
     "by_plan": "the plan split it into two tasks",
     "person": "Needs a person: grant the GitHub App the code scanning permission.",
 }
-# A person's answer lifts these: each gets one need, about the issue, with the action that lifts it.
+# A person's answer lifts these: each gets one need, about the issue, with the action that lifts it. Muxxy lifts the
+# rest itself, or no answer of a person's does (gaps: the issue builder tries again).
 ASKED = {
     "size": "split_or_run",
-    "gaps": "edit_issue",
     "reread": "read_then_run",
     "outsider": "read_then_run",
     "no_repo": "edit_issue",

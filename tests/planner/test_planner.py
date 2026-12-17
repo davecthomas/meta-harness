@@ -16,6 +16,7 @@ from meta_harness.planner import tracker as tracker_module
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue, depends_on
 from meta_harness.tasks.client import TaskApiError
+from meta_harness.trackers.base import with_section
 import checks_said
 
 pytestmark = pytest.mark.db
@@ -144,6 +145,19 @@ class FakeTracker:
 
     async def link_branch(self, ref, url, branch):
         self.branches = [*getattr(self, "branches", []), (ref, url)]
+
+    async def add_section(self, ref, heading, text):
+        """As a tracker adds a section: at the end of the description, which the issue's checks and paths are read
+        from again."""
+        issue = self.issues[ref]
+        body = with_section(issue.body, str(heading), str(text))
+        self.issues[ref] = dataclasses.replace(
+            issue, body=body, checks=tracker_module.acceptance_checks(body), paths=tracker_module.issue_paths(body)
+        )
+        self.sections = [*getattr(self, "sections", []), (ref, str(heading))]
+
+    async def mark(self, ref):
+        self.marked = [*getattr(self, "marked", []), ref]
 
 
 class FakeTasks:

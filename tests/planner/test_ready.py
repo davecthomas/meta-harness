@@ -367,19 +367,24 @@ def test_an_issue_added_by_hand_is_moved_first_and_one_that_will_not_move_says_w
     assert added in said and REFUSAL in said and answered.json()["added"] == [added]
 
 
-def _hold(sized_world) -> tuple[Any, dict, str]:  # noqa: F811
+def _hold(sized_world, by_hand) -> tuple[Any, dict, str]:  # noqa: F811
+    """A goal holding an issue too large for one run that Muxxy did not split, for a person to split or run."""
     client, _, tracker, _, sizer = sized_world
     from .test_sizing import _goal, _sweep
 
     goal = _goal(client)
     ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: console\n\n{CHECKS}", labels=[goal["label"]])
     sizer.answers[ref] = {"size": "large", "reasons": ["22 files"], "missing": [], "split": ["One", "Two"]}
+    by_hand(ref)
     _sweep(client, goal)
     return client, goal, ref
 
 
-def test_run_as_written_moves_the_issue_first_and_a_move_that_fails_leaves_it_held_and_says_why(sized):  # noqa: F811
-    client, goal, ref = _hold(sized)
+def test_run_as_written_moves_the_issue_first_and_a_move_that_fails_leaves_it_held_and_says_why(
+    sized,  # noqa: F811
+    split_by_hand,
+):
+    client, goal, ref = _hold(sized, split_by_hand)
     tracker = sized[2]
     moves: list[str] = []
     refuses = [True]

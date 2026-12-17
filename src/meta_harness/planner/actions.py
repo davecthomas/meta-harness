@@ -86,8 +86,9 @@ STATE_ACTIONS = (
 # names every issue it holds: the issue offers nothing of its own while that need names it (SHARED_LIFTS).
 # tests/planner/test_lifts.py fails a hold missing here.
 LIFTS = {
-    # Split it, or run it as one. At Assertive and YOLO Muxxy splits it itself first (auto_split.py).
+    # Split it, or run it as one: the issue builder did not split it as its goal took it in (taking_in.py).
     "size": "split_or_run",
+    # Muxxy tries again to make it ready itself (LIFTED_BY_MUXXY); its author may edit it meanwhile.
     "gaps": "edit_issue",
     "access": "grant_github",
     "outside": "",
@@ -130,10 +131,9 @@ LIFT_BUTTONS = {
 # What an issue's card offers when its failed task stopped larger than one run and Muxxy no longer splits it itself
 # (auto_split.offers_split): a person's Split, whose parts run in the task's place.
 OUTGROWN_BUTTONS = ("split",)
-# The holds Muxxy lifts itself at Assertive and YOLO (aside.runs_anyway): an issue with gaps runs as it is, so its
-# hold is not the person's there and is offered as no need. A large one is split first, and auto_split.py offers
-# its Split and Run anyway again when that split is late, so its hold stays here.
-LIFTED_WHEN_ASKING_NOBODY = ("gaps",)
+# The holds Muxxy lifts itself at every level, so none is a person's need: an issue the issue builder could not
+# make ready as its goal took it in is tried again at the builder's next paid try (taking_in.py).
+LIFTED_BY_MUXXY = ("gaps",)
 
 
 def lifted_by(link: dict) -> str:
@@ -208,11 +208,12 @@ def held_view(link: dict, outgrown: bool = False, muxxy_lifts: bool = False) -> 
 def lifts_itself(goal: dict, link: dict | None) -> bool:
     """Whether Muxxy lifts what holds this issue by itself at the goal's autonomy, so no button offers it. A
     watching goal's issue that waits for a plan is planned by an intake at every level (intake.py): the
-    intake's plan is what asks its owner. At Assertive and YOLO any goal plans it again by itself (sweep.py)."""
+    intake's plan is what asks its owner. At Assertive and YOLO any goal plans it again by itself (sweep.py). One
+    the issue builder could not make ready is tried again at every level (LIFTED_BY_MUXXY)."""
     hold = failures.hold_of(link or {})
     if link and hold == "after_plan" and (intake.takes_in(goal) or aside.asks_nobody(goal)):
         return True
-    return bool(link) and aside.asks_nobody(goal) and hold in LIFTED_WHEN_ASKING_NOBODY
+    return bool(link) and hold in LIFTED_BY_MUXXY
 
 
 def actionable(

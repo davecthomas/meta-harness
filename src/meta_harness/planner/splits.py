@@ -183,7 +183,12 @@ def compose(
     if after:
         lines += [f"{DEPENDS} {', '.join(f'{PART} {place + 1}' for place in after)}", ""]
     lines += [*issue_text.checks_section(issue_text.check_items(c.strip() for c in checks if c.strip())), ""]
-    return "\n".join(lines) + f"\n{origin or f'Split from {short(original)}'}\n"
+    return "\n".join(lines) + f"\n{origin or origin_of(original)}\n"
+
+
+def origin_of(ref: str) -> str:
+    """The `Split from` line of a part, naming the issue REF it was split from."""
+    return f"Split from {short(ref)}"
 
 
 def origin_line(title: str) -> str:
@@ -254,7 +259,7 @@ def with_depends(body: str, names: list[str]) -> str:
 
 def with_origin(body: str, original: str) -> str:
     """The body with a `Split from` line naming the original, unless it has one."""
-    line = f"Split from {short(original)}"
+    line = origin_of(original)
     return body if line in body else f"{body.rstrip()}\n\n{line}\n"
 
 

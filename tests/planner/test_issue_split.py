@@ -290,7 +290,7 @@ def test_an_approval_asked_again_after_a_part_was_refused_files_the_rest_once(mu
     assert len(sizes.splits) == 1
 
 
-def test_a_split_records_each_part_before_its_move(muxxy):  # noqa: F811
+def test_a_split_records_each_part_before_its_move(muxxy, split_by_hand):  # noqa: F811
     """The goal's page and its sweep know a part once it is in its pick-up status."""
     client, _, tracker, _ = muxxy
     goal = _goal(client)
@@ -307,7 +307,7 @@ def test_a_split_records_each_part_before_its_move(muxxy):  # noqa: F811
 
     tracker.make_ready = watched
 
-    original, created = _split(client, goal, tracker)
+    original, created = _split(client, goal, tracker, split_by_hand)
 
     assert len(created) == 2 and recorded == {created[0]: created[:1], created[1]: created}
     assert {ref: tracker.status[ref] for ref in created} == dict.fromkeys(created, PICKUP)

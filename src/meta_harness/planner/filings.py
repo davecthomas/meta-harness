@@ -492,6 +492,12 @@ def sizing_of(ref: str, title: str, body: str) -> dict[str, Any] | None:
     return {**record, "missing": [m for m in record.get("missing") or [] if m not in added]}
 
 
+def begin(key: str, repo: str, goal_id: str) -> None:
+    """Records the filing KEY names, with no issue, unless it is recorded: where the issue builder keeps what it
+    paid for to make ready an issue a goal took in (issue_builder.take_in), which it never files."""
+    _start(key, repo, goal_id)
+
+
 def _row(key: str) -> dict[str, Any] | None:
     with db.session(autocommit=True) as conn:
         row = conn.execute("SELECT ref FROM planner.filing WHERE key = %s", (key,)).fetchone()

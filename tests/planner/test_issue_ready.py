@@ -395,12 +395,13 @@ def test_a_plans_tasks_are_filed_with_the_sizes_they_were_planned_with(muxxy, mo
     assert sorted(row[0] for row in kept) == ["small", "small"]
 
 
-def test_a_splits_parts_are_complete_and_each_is_sized_as_it_is_filed(muxxy, monkeypatch):  # noqa: F811
+def test_a_splits_parts_are_complete_and_each_is_sized_as_it_is_filed(muxxy, monkeypatch, split_by_hand):  # noqa: F811
     client, events, tracker, _ = muxxy
     calls = Calls(monkeypatch)
     goal = _goal(client)
 
-    _, created = _split(client, goal, tracker)
+    _, created = _split(client, goal, tracker, split_by_hand)
 
-    assert len(created) == 2 and calls.drafted == [] and len(calls.sized) == 2
+    # The original lacked its Paths: line, which the builder drafted as the goal took it in. Its parts lacked nothing.
+    assert len(created) == 2 and calls.drafted == [["paths"]] and len(calls.sized) == 2
     assert {p["goal_id"] for p in _of(events, "issue_sized") if p["ref"].startswith("draft:split:")} == {goal["id"]}

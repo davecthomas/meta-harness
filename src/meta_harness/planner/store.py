@@ -1120,11 +1120,16 @@ def bind_task(
         return True
 
 
-def claim_split(conn: psycopg.Connection, goal_id: str, ref: str, failed_task: str | None = None) -> bool:
+def claim_split(
+    conn: psycopg.Connection, goal_id: str, ref: str, failed_task: str | None = None, taken_in: bool = False
+) -> bool:
     """Claim a held issue for one split, so two answers never both create its smaller issues. Returns False
     when it was split already, or is being split. With failed_task, the issue is the one whose task (that id)
-    failed for being too large for one run, rather than one held before it became a task."""
+    failed for being too large for one run, rather than one held before it became a task. With taken_in, it is one
+    the goal is taking in, which the issue builder splits whether or not anything holds it (taking_in.py)."""
     held = "held_reason IS NOT NULL AND task_id IS NULL" if failed_task is None else "task_id = %s"
+    if taken_in:
+        held = "task_id IS NULL"
     with conn.transaction():
         claimed = conn.execute(
             f"UPDATE planner.issue_link SET split_into = '{{}}' "
@@ -1213,8 +1218,9 @@ def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str) -> dict:
                 f"{ref} was split into {parts}, which run in its place: running it too would do the same work "
                 "twice. It closes by itself once they are all done, so nothing is needed here"
             )
-        if not plan_covers(conn, goal_id, ref):
-            # No plan, no start: an issue its goal's approved plan never decided on is planned before it runs.
+        if not plan_covers(conn, goal_id, ref) and row.get("held_kind") != "size":
+            # No plan, no start: an issue its goal's approved plan never decided on is planned before it runs. One
+            # held for its size is kept whole, and is then planned as any issue that joined after the plan.
             raise GoalError(f"{ref} is not in the goal's approved plan. Press Plan again to plan it")
         # What the issue says now is what the operator let run: the next sweep records it (approved_hash).
         cur.execute(

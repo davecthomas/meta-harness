@@ -538,11 +538,11 @@ def create_app(
                     err,
                     extra={"problem": "defect"},
                 )
-            # An issue the sweep held for its size is split by the planner itself, within its tries; the next
-            # sweep takes the parts in.
+            # The issue of a task that failed for being too large for one run is split by the planner itself, within
+            # its tries; the next sweep takes the parts in. One the sweep split as it took it in is among these already.
             try:
-                result.split = await auto_split.run(goal, tracker, events, tasks)
-            except Exception as err:  # noqa: BLE001 - logged; the held issue keeps its Split and Run anyway
+                result.split += await auto_split.run(goal, tracker, events, tasks)
+            except Exception as err:  # noqa: BLE001 - logged; the issue's card offers Split
                 # auto_split handles the task service's and a tracker's failures itself: what reaches here is unexpected.
                 log.error(
                     "goal %s: the planner could not split its held issues: %s: %s",
@@ -2800,7 +2800,6 @@ def create_app(
     async def goal_issues(goal_id: str, who: str = Depends(operator)) -> dict:
         """Each of the goal's issues with its task's status, pull request URL, pull request state and checks,
         the goal's status, and for a goal no sweep covers, when its issues' states were read from the tracker.
-        Each held issue Muxxy splits itself says so (muxxy_split, auto_split.mark).
 
         The task's facts come from the Task API and the events recorded on it, never from the task
         service's tables.
@@ -2809,8 +2808,6 @@ def create_app(
         states = await current_states(goal)
         shown = await asyncio.to_thread(issues_view, goal_id, goal)
         await read_missing_titles(goal, shown)
-        # Whether Muxxy is splitting each held issue itself, so its card hides Split and Run anyway.
-        await asyncio.to_thread(auto_split.mark, goal, shown)
         return {"goal_id": goal_id, "goal_status": goal["status"], **states, "issues": shown}
 
     @app.get("/v1/goals/{goal_id}/cancel-effects")
