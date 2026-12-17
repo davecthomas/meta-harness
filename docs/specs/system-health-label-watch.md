@@ -8,20 +8,22 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
 
 ## What we want
 
-- **System health files; it doesn't fix.** It files its defects as issues with its label, as it does today: by
-  itself when "Filing an issue" says so, or when a sysadmin presses File issue.
+- **System health files; it doesn't fix.** It files its defects as issues, as it does today: by itself when
+  "Filing an issue" says so, or when a sysadmin presses File issue.
+- **Its label is always `muxxy:system-health`.** It's no longer a setting. When this ships, System health adds
+  the label to every open issue it filed under the old one, so the goal finds them.
 - **A goal that watches the label fixes them.** System health starts no goal.
 - **New goal gets a "Self-healing system" card** in "What does the goal start from?", beside "Watch a label".
-  Only a sysadmin sees it. It starts a goal that watches System health's label, filled in from System health's
-  settings and not editable. The goal gets the `sysadmin` audience, so only sysadmins see it, its tasks and its
-  costs. The rest of the page (budget, level) is the same as for "Watch a label". When an open goal already
-  watches the label, the card says so and links to it.
-- **That card is the one way to start this goal.** "Watch a label" doesn't offer System health's label, and the
+  Only a sysadmin sees it. It starts a goal that watches `muxxy:system-health` in Muxxy's own repo
+  (`settings.own_repo`), so the page asks for no label and no repo: only the budget and the level, as "Watch a
+  label" does. The goal gets the `sysadmin` audience, so only sysadmins see it, its tasks and its costs. When an
+  open goal already watches the label, the card says so and links to it.
+- **That card is the one way to start this goal.** "Watch a label" doesn't offer `muxxy:system-health`, and the
   route refuses a goal that watches it unless the request comes from the card and the person is a sysadmin.
-- **The System health tab loses three settings:** "Starting a fix" (`auto_start`), "Level" (`level`) and
-  "Monthly budget" (`monthly_budget`). A saved document that still holds them loads, and the loader drops them,
-  as it drops other removed keys (`settings.REMOVED`).
-- **The tab shows the goal that watches the label,** beside the label, with a link to it. When no open goal
+- **The System health tab loses four settings:** "Starting a fix" (`auto_start`), "Level" (`level`), "Monthly
+  budget" (`monthly_budget`) and "Label" (`label`). A saved document that still holds them loads, and the loader
+  drops them, as it drops other removed keys (`settings.REMOVED`).
+- **The tab shows the label and the goal that watches it,** with a link to the goal. When no open goal
   watches it, the tab says so, and a button opens New goal with the "Self-healing system" card picked.
 - **What goes:**
   - automatic starts (`health/starting.py`), with the rules that hold a problem back from one (`store.auto_hold`);
@@ -47,15 +49,18 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
 
 ## Tests
 
-- No code makes a goal owned by `system`. Only a goal that watches System health's label gets the `sysadmin`
+- No code makes a goal owned by `system`. Only a goal that watches `muxxy:system-health` gets the `sysadmin`
   audience.
 - A sysadmin sees the "Self-healing system" card and starts the goal from it. Anyone else sees no card, and the
-  route refuses their goal that watches System health's label.
-- "Watch a label" doesn't offer System health's label.
+  route refuses their goal that watches `muxxy:system-health`.
+- "Watch a label" doesn't offer `muxxy:system-health`.
 - With an open goal already watching the label, the card links to that goal and starts no other.
 - A problem whose issue a goal takes in moves to fixing. The merge of its issue's task moves it to fix merged, then
   to verified after a quiet day. A sighting after the deploy moves it to regressed and reopens the issue, and the
   goal that watches the label takes the issue back.
-- A System health document that still holds `auto_start`, `level` or `monthly_budget` loads without them.
+- A System health document that still holds `auto_start`, `level`, `monthly_budget` or `label` loads without
+  them.
+- Every issue System health files has the label `muxxy:system-health`, and an open issue it filed under the old label
+  gets the new one.
 - The System health tab shows the open goal that watches its label, or the button to start one when none does.
 - The Health page's row for a problem links its issue's task, and offers no Fix it.
