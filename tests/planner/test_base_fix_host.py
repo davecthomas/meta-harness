@@ -93,8 +93,9 @@ def test_one_fix_task_is_started_whose_issue_quotes_the_log(world):  # noqa: F81
     assert errors == [] and started == [issue.ref]
     assert issue.title == "Fix the checks that fail on the default branch: tests"
     assert "> curl: (22) error: 403" in issue.body and "/actions/runs/7" in issue.body
-    assert issue_text.acceptance_checks(issue.body) == [], "no line of the log is a command to run"
-    assert "\nPaths:" not in issue.body, "nor a setting of the issue"
+    # The issue builder drafted its checks and paths, since it named none: the log's lines are neither.
+    assert issue_text.acceptance_checks(issue.body) == ["make test"], "no line of the log is a command to run"
+    assert issue_text.issue_paths(issue.body) == ["src"], "nor a setting of the issue"
     assert base_fix.row_of(REPO)["ref"] == issue.ref and _needs(tasks, goal) == []
 
 

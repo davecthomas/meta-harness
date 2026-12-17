@@ -48,3 +48,20 @@ def nothing_kept():
     kept.reset()
     yield
     kept.reset()
+
+
+@pytest.fixture
+def filed_without_a_database(monkeypatch) -> dict[str, dict]:
+    """filings with no database: each filing is made at once (test_filings.py covers filing once), and what the
+    issue builder keeps on a filing is kept in memory. Returns what is kept, by the filing's key."""
+    from meta_harness.planner import filings
+
+    kept: dict[str, dict] = {}
+
+    def kept_of(key: str) -> dict:
+        return {"drafted": {}, "sizing": None, "not_completed": None, **kept.get(key, {})}
+
+    monkeypatch.setattr(filings, "once", lambda key, writer, repo, create, *a, **k: create())
+    monkeypatch.setattr(filings, "kept", kept_of)
+    monkeypatch.setattr(filings, "keep", lambda key, **values: kept.setdefault(key, {}).update(values))
+    return kept

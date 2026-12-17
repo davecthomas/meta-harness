@@ -234,7 +234,7 @@ class Events:
 
 
 @pytest.fixture
-def world(monkeypatch):
+def world(monkeypatch, filed_without_a_database):
     remembered: list = []
     link = {"ref": "github:o/r#1", "repo": "o/r", "task_id": "t-1", "title": "Fix the bug"}
     monkeypatch.setattr(follow_ups, "_unfiled", lambda goal_id: [link])
@@ -262,13 +262,6 @@ def world(monkeypatch):
     async def hold(keys, repo, ref):
         held.update(dict.fromkeys(keys, ref))
 
-    monkeypatch.setattr(filings, "once", lambda key, writer, repo, create, *a, **k: create())
-    # What the issue builder keeps on a filing, kept in memory too.
-    kept: dict[str, dict] = {}
-    monkeypatch.setattr(
-        filings, "kept", lambda key: {"drafted": {}, "sizing": None, "not_completed": None, **kept.get(key, {})}
-    )
-    monkeypatch.setattr(filings, "keep", lambda key, **values: kept.setdefault(key, {}).update(values))
     monkeypatch.setattr(follow_ups.filings, "holding", holding)
     monkeypatch.setattr(follow_ups.filings, "hold", hold)
     return remembered

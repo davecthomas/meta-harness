@@ -83,7 +83,7 @@ async def file(writer, tracker, repo):
     create = functools.partial(writer.create_issue, repo, "Fix it", "Fix it.", [])
     await tracker.create_epic(repo, "Epic", "All of it.", [])
     made = getattr(writer, "create_epic", None)
-    await filings.once("key", writer, repo, "text", create)
+    await filings.once("key", writer, repo, create)
     await issue_builder.filings.settle(writer, "jira:VL-1")
     await tracker.make_ready("jira:VL-1")
     moved = getattr(tracker, "make_ready")
