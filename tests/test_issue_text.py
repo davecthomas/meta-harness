@@ -61,13 +61,6 @@ def test_checks_are_read_under_the_headings_people_use():
     assert issue_text.checks_as_written("## Notes\n\n- a\n") == []
 
 
-def test_an_issue_lacks_the_checks_or_the_paths_its_text_does_not_show():
-    assert issue_text.lacking([], []) == ["acceptance_checks", "paths"]
-    assert issue_text.lacking(["make test"], []) == ["paths"]
-    assert issue_text.lacking([], ["src"]) == ["acceptance_checks"]
-    assert issue_text.lacking(["make test"], ["src"]) == []
-
-
 def test_the_written_checks_and_paths_read_back_as_written():
     body = "\n".join(
         [

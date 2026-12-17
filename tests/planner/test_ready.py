@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 import pytest
 
-from meta_harness.planner import filings, ready
+from meta_harness.planner import filings, ready, splits
 from meta_harness.trackers import TrackerError
 from meta_harness.trackers.base import MOVED, Ready
 from meta_harness.planner.sweep import issues_done
@@ -238,3 +238,18 @@ def test_the_page_asks_once_for_the_open_issues_that_were_not_moved() -> None:
 
 async def test_where_no_status_is_asked_for_nothing_is_required() -> None:
     assert await ready.asked_for(object()) == ""
+
+
+def test_what_a_splits_part_or_a_plans_task_lacks_is_said_in_its_own_words():
+    assert splits.lacking("Fix it.") == ["an acceptance check under '## Acceptance checks'", "a 'Paths:' line"]
+    assert splits.lacking("Fix it.\n\n## Tests\n\n- make test") == ["a 'Paths:' line"]
+    assert splits.lacking("Fix it.\n\nPaths: src\n\n## Acceptance checks\n\n- make test") == []
+    drafts = [
+        {"draft_id": "api", "body": "Build api."},
+        {"draft_id": "ui", "body": "Build ui.\n\nPaths: console/src"},
+        {"draft_id": "docs", "body": "Paths: docs\n\n## Done when\n\n- the page reads right"},
+    ]
+    assert ready.incomplete(drafts) == [
+        "the task api lacks acceptance checks and a Paths: line. Edit it to add what it lacks",
+        "the task ui lacks acceptance checks. Edit it to add what it lacks",
+    ]

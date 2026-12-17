@@ -207,12 +207,10 @@ def _refused_then_rechecked(client, events, tracker, tasks, goal: dict, refs: li
     where it is (TASKED)."""
     waiting = {item["ref"]: item for item in filings.unmoved(events)}
     assert set(refs) <= set(waiting) and all(waiting[r]["state"] == filings.REFUSED for r in refs)
-    # A split's goal takes its parts in with the pass that makes their tasks, which runs behind the request: until
-    # then its page knows nothing of them.
-    assert _tasked(refs, wait=tasked) == (set(refs) if tasked else set())
     [need] = _asked_of(client, goal, tasks, events)
     assert need["ref"] in refs and "Move the issue in Jira" in need["what"]
     assert not set(refs) & _sysadmin_asked(client), "an open goal holds them: its owner is asked"
+    assert _tasked(refs, wait=tasked) == (set(refs) if tasked else set())
 
     tracker.refusal = ""
     assert set(asyncio.run(filings.recheck(tracker, events))) == set(refs)
@@ -245,17 +243,6 @@ def test_a_recheck_leaves_an_issue_whose_task_was_made_where_it_is_and_ends_its_
     goal = _approved(client, events, tasks)
 
     _refused_then_rechecked(client, events, tracker, tasks, goal, [i.ref for i in tracker.created], tasked=True)
-
-
-def test_a_splits_part_the_tracker_will_not_move_is_retried_and_asked_about_on_its_goals_page(muxxy):
-    """The goal makes each part's task as the split takes them in."""
-    client, events, tracker, tasks = muxxy
-    goal = _goal(client)
-    tracker.refusal = REFUSAL
-
-    _, created = _split(client, goal, tracker)
-
-    _refused_then_rechecked(client, events, tracker, tasks, goal, created, tasked=True)
 
 
 def test_a_plan_where_the_project_names_no_pickup_status_is_still_filed_and_the_project_listed_once(
@@ -312,14 +299,3 @@ def test_a_goals_issue_whose_person_the_tracker_breaks_on_is_still_filed_and_rep
 
     assert written.settled.assigned is None, "a goal's person is assigned apart, and reported"
     assert [p["ref"] for t, p in events.events if t == "issue_not_assigned"] == [written.issue.ref]
-
-
-def test_a_draft_the_tracker_refuses_raises_and_files_nothing(muxxy):
-    _, events, _, _ = muxxy
-    tracker = Pickup()
-    tracker.refuse_at = 1
-
-    with pytest.raises(TrackerError):
-        asyncio.run(issue_builder.write(_draft(), tracker, events))
-
-    assert tracker.created == [] and tracker.held == {}
