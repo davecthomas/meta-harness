@@ -922,7 +922,7 @@ def moving(task: dict) -> bool:
     read = failures.of(task) if status == "failed" else None
     if read is not None and read.lift == failures.WAIT and not read.unmerged:
         return True
-    if not current:
+    if not current or standing is None:
         return True
     owner, situation = str(standing.get("owner") or ""), str(standing.get("situation") or "")
     if situation == rules.SET_ASIDE or rules.over(owner, situation):
@@ -1914,7 +1914,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
             return f"{name} is paused: its goal has too little budget left."
         return f"{name} reached its spend limit."
     if action == "open_task" and waiting == "operator_review":
-        return f"{name} waits for the review {task.get('review_claimed_by') or 'an operator'} took over."
+        return f"{name} waits for the review {(task or {}).get('review_claimed_by') or 'an operator'} took over."
     if action == "open_task" and waiting == "review":
         return f"{name}: its review asks for changes and waits for you."
     if action == "open_task" and waiting == "workflow_change":
