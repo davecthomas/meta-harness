@@ -39,6 +39,7 @@ from meta_harness.planner import (
     board,
     drafting,
     goal_moves,
+    left_out,
     plan_pass,
     planning,
     plans,
@@ -125,6 +126,14 @@ def from_facts(found: dict[str, Any], model: str = "", usd_cost: str = "0") -> "
     count = int((found.get("goal") or {}).get("open_issues") or len(left))
     headline = f"{count} issue{'s' if count != 1 else ''} still open."
     body = " ".join(f"{i.get('title') or i['ref']}: {str(i.get('where_it_stands') or '').rstrip('.')}." for i in left)
+    set_out = " ".join(
+        f"Left out of the plan: {each.get('title')}"
+        + (f", because {str(each['why']).rstrip('.')}" if each.get("why") else "")
+        + (f" (it waits on {', '.join(each['waits_on'])})" if each.get("waits_on") else "")
+        + "."
+        for each in found.get("left_out_of_plan") or []
+    )
+    body = " ".join(part for part in (body, set_out) if part)
     return Written(headline=headline, body=body or headline, model=model, usd_cost=usd_cost)
 
 
@@ -273,6 +282,7 @@ def facts(
     plan's step Muxxy is taking itself at YOLO (yolo.acting), "" when none."""
     by_id = {task["id"]: task for task in tasks}
     by_ref = {link["ref"]: link for link in links}
+    set_out = _left_out_by_plan(plan)
     planning_task = by_id.get(goal.get("plan_task_id") or "")
     issues = []
     for link in links[:MAX_ISSUES]:
@@ -357,7 +367,24 @@ def facts(
             }
             for r in unstuck or []
         ],
+        # The issues the plan's own decisions leave out, with why (left_out.of_plan). Only when there are some.
+        **({"left_out_of_plan": set_out} if set_out else {}),
     }
+
+
+def _left_out_by_plan(plan: dict | None) -> list[dict[str, Any]]:
+    """The issues the goal's latest plan leaves out: each with its title (the ref when it has none), its reason
+    as `why`, and what it waits on when anything. Said in updates and narratives so the goal's end is not silent
+    about them."""
+    if not plan:
+        return []
+    found = []
+    for each in left_out.of_plan(plan):
+        entry: dict[str, Any] = {"title": each.title, "why": each.reason}
+        if each.waits_on:
+            entry["waits_on"] = list(each.waits_on)
+        found.append(entry)
+    return found
 
 
 def digest(found: dict[str, Any]) -> str:
@@ -609,10 +636,14 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
         with db.session(autocommit=True) as conn:
             return sound.left_out(conn, goal["id"]), base_fix.not_repaired(goal)
 
-    left_out, broken = await asyncio.to_thread(ended_without)
-    if left_out:
-        # What a YOLO goal left out of its plan (sound.py).
-        found["left_out_of_plan"] = [{"title": each["title"], "why": each["why"]} for each in left_out]
+    left_out_parts, broken = await asyncio.to_thread(ended_without)
+    if left_out_parts:
+        # What a YOLO goal left out of its plan (sound.py), beside what the plan itself leaves out (facts).
+        seen = {each["title"] for each in found.get("left_out_of_plan") or []}
+        found["left_out_of_plan"] = [
+            *(found.get("left_out_of_plan") or []),
+            *({"title": each["title"], "why": each["why"]} for each in left_out_parts if each["title"] not in seen),
+        ]
     if broken:
         # The default branches whose repair did not work (base_fix.py).
         found["default_branch_still_fails"] = [{"repo": row["repo"], "why": row["why"]} for row in broken]

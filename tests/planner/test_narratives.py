@@ -252,6 +252,32 @@ def test_a_narratives_facts_read_across_the_plans_save_say_the_plan_is_written(m
     assert writing["plan"]["replanning"] is True, "a run that started after the save still writes the next version"
 
 
+def test_a_narratives_facts_include_the_issues_the_plan_left_out(monkeypatch):
+    from contextlib import nullcontext
+
+    from meta_harness.planner import plans, store
+    from meta_harness.supervisor import ledger
+
+    saved = {
+        "version": 1,
+        "task_id": "t-2",
+        "invalid": [],
+        "gaps": [],
+        "drafts": [],
+        "summary": "",
+        "issues": [{"ref": "jira:ABC-3", "title": "Polish the docs"}],
+        "items": [{"ref": "jira:ABC-3", "decision": "leave_out", "reason": "Another goal."}],
+    }
+    monkeypatch.setattr(db, "session", lambda *_, **__: nullcontext(None))
+    monkeypatch.setattr(store, "links", lambda conn, goal_id: [])
+    monkeypatch.setattr(plans, "latest", lambda conn, goal_id: saved)
+    monkeypatch.setattr(ledger, "read", lambda *_: [])
+
+    found = narratives._goal_facts({"id": "g-1", "status": "met", "planned": True}, FakeTasks(), Events())
+
+    assert found["left_out_of_plan"] == [{"title": "Polish the docs", "why": "Another goal."}]
+
+
 def test_the_planning_configurations_narratives_are_checked():
     assert narratives.check({"narratives": {"personas": PERSONAS}}) == []
     bad = narratives.check({"narratives": {"model": "nocolon", "max_usd": "0", "personas": {"x": {"label": "X"}}}})
