@@ -119,6 +119,7 @@ from meta_harness.planner import (
     intake,
     issue_repo,
     later_work,
+    membership,
     repos,
     sizing,
     ready,
@@ -846,11 +847,10 @@ async def _take_in_one(
     # An operator may have removed the issue, or its repo from the goal, while the task was being made: the
     # link is saved only if the goal still covers the issue, and otherwise the task just made is canceled.
     if not await asyncio.to_thread(_bind, issue.ref, goal["id"], issue.repo, open_deps, task["id"], title, labels):
+        why = "its goal stopped covering its issue while the task was being made"
         try:
-            await asyncio.to_thread(
-                tasks.cancel, task["id"], "its goal stopped covering its issue while the task was being made", "planner"
-            )
-        except TaskApiError as err:
+            await asyncio.to_thread(membership.end_task, tasks, task, why, "planner", "cancel")
+        except errors.OutsideError as err:
             result.errors.append(
                 f"{issue.ref}: its goal no longer covers it, and its task {task['id']} could not be canceled: {err}"
             )
@@ -1104,12 +1104,8 @@ async def _refresh(link: dict, issue: Issue) -> None:
         await asyncio.to_thread(_set_labels, issue.ref, labels)
 
 
-# A task in one of these has not ended, so an issue closed under it may leave it with nothing to do.
-UNSTARTED_OR_RUNNING = ["queued", "blocked", "running"]
-
-
 async def _cancel_for_closed_issues(goal: dict, tasks: TaskClient, result: SweepResult) -> None:
-    """Cancel each of the goal's tasks whose issue is closed and that has no pull request of its own.
+    """End each of the goal's tasks whose issue is closed, by membership's rule, keeping one with a pull request.
 
     The issue was closed some other way: another pull request, or by hand. A task with a pull request is left
     alone, since its own merge is what closes its issue, and its workflow or the watch above ends it.
@@ -1122,24 +1118,21 @@ async def _cancel_for_closed_issues(goal: dict, tasks: TaskClient, result: Sweep
     if not closed:
         return
     try:
-        unfinished = await asyncio.to_thread(tasks.list, UNSTARTED_OR_RUNNING, goal["id"], None)
+        unfinished = await asyncio.to_thread(tasks.list, list(shown.NOT_OVER), goal["id"], None)
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return
     for task in unfinished:
-        if task["id"] not in closed or task.get("pr_url") or task.get("cancel_requested"):
+        if task["id"] not in closed or task.get("cancel_requested"):
             continue
+        why = f"its issue {closed[task['id']].removeprefix('github:')} was closed"
         try:
-            await asyncio.to_thread(
-                tasks.cancel,
-                task["id"],
-                f"its issue {closed[task['id']].removeprefix('github:')} was closed",
-                "planner",
-            )
-        except TaskApiError as err:
+            ended = await asyncio.to_thread(membership.end_task, tasks, task, why, "planner", "keep")
+        except errors.OutsideError as err:
             result.errors.append(f"{task['id']}: {err}")
             continue
-        result.stale.append(task["id"])
+        if ended:
+            result.stale.append(ended)
 
 
 async def _release_unblocked(goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult):

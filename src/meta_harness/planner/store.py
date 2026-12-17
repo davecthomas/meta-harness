@@ -632,10 +632,21 @@ def links(conn: psycopg.Connection, goal_id: str) -> list[dict]:
         return [_link(row) for row in cur.fetchall()]
 
 
+def removed_links(conn: psycopg.Connection, goal_id: str) -> list[dict[str, Any]]:
+    """The issues removed from the goal, by an operator or by its plan, newest first: its label does not bring
+    them back, and adding one back (add_refs) holds it again. Each with its ref, title and repo."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT ref, title, repo, last_seen_at AS removed_at FROM planner.issue_link "
+            "WHERE goal_id = %s AND dropped ORDER BY last_seen_at DESC",
+            (goal_id,),
+        )
+        return cur.fetchall()
+
+
 def dropped_refs(conn: psycopg.Connection, goal_id: str) -> set[str]:
-    """The issues removed from the goal, by an operator or by its plan: its label does not bring them back."""
-    rows = conn.execute("SELECT ref FROM planner.issue_link WHERE goal_id = %s AND dropped", (goal_id,)).fetchall()
-    return {ref for (ref,) in rows}
+    """The refs of the issues removed from the goal (removed_links)."""
+    return {row["ref"] for row in removed_links(conn, goal_id)}
 
 
 def gone_refs(conn: psycopg.Connection, goal_id: str) -> set[str]:
@@ -827,8 +838,17 @@ def drop_ref(conn: psycopg.Connection, goal_id: str, ref: str) -> str | None:
         ).fetchone()
         if row is None:
             raise NotFound(ref, f"{ref} is not one of this goal's issues. Reload the page to see the issues it has")
-        conn.execute("UPDATE planner.issue_link SET dropped = true, last_seen_at = now() WHERE ref = %s", (ref,))
+        mark_removed(conn, goal_id, [ref])
         return row[0]
+
+
+def mark_removed(conn: psycopg.Connection, goal_id: str, refs: list[str]) -> None:
+    """Marks the goal's links for refs removed, in the caller's transaction: the one write that takes issues out
+    of a goal (planner/membership.py). The rows stay, so the goal's label does not sweep the issues back in."""
+    conn.execute(
+        "UPDATE planner.issue_link SET dropped = true, last_seen_at = now() WHERE goal_id = %s AND ref = ANY(%s)",
+        (goal_id, refs),
+    )
 
 
 def release_from_ended_goal(conn: psycopg.Connection, ref: str) -> bool:

@@ -15,6 +15,7 @@ import { HolderLink } from "../HolderLink";
 import { GoalFailures } from "../GoalFailures";
 import { NotReadyIssues } from "../NotReady";
 import { SetAsideIssues } from "../SetAside";
+import { RemovedIssues } from "../RemovedIssues";
 import { HeldActions } from "../sizing";
 import { RemoveIssue, canRemove } from "../RemoveIssue";
 import { UndoSplit, UndoSplits } from "../UndoSplit";
@@ -223,6 +224,7 @@ export function WorkTab(props: GoalTabProps) {
       <div ref={shown.sentinel} />
       {/* What the goal goes on without, below the issues: they matter more. */}
       {progress && <SetAsideIssues goalId={goal.id} issues={progress} onChanged={() => reload()} />}
+      <RemovedIssues goalId={goal.id} readOnly={!open} onChanged={() => reload()} />
     </>
   );
 }

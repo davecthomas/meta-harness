@@ -8,6 +8,7 @@
     POST       /v1/goals/{id}/resume-budget   raise the budget of a goal over it or stopped by it (budget_api.py)
     POST       /v1/goals/{id}/complete, /reopen  set a goal met by hand, or make a met or canceled goal active again
     POST       /v1/goals/{id}/sweep           take in the goal's labeled issues now
+    GET        /v1/goals/{id}/removed         the issues taken out of the goal, to add back (membership.py)
     POST       /v1/goals/{id}/issues/run-anyway, /split   answer an issue the sweep held (sizing_api.py)
     GET        /v1/goals/{id}/change          what saving a change to the goal would do, from the page's values (goal_edits.py)
     POST       /v1/goals/{id}/change          save a whole change and plan the goal once (goal_save.py)
@@ -125,6 +126,7 @@ from meta_harness.planner import (
     repo_pick,
     lessons,
     lessons_api,
+    membership,
     security_alerts,
     repo_health,
     needs,
@@ -204,7 +206,7 @@ from meta_harness.health import filing as health_filing
 from meta_harness.health import goals as health_goals
 from meta_harness.health import rules as health_rules
 from meta_harness.health import summary as health_summary
-from meta_harness import shown, work
+from meta_harness import work
 from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
 from meta_harness.tasks.client import TaskApiError, TaskClient
@@ -1394,8 +1396,7 @@ def create_app(
             watch.refuse_change(conn, goal_id, fields, who)
             goal, changed = store.update(conn, goal_id, dropped=dropped, **fields)
         goal_moves.record_change(events, goal, changed, who, **(event_extra or {}))
-        for ref in dropped:
-            events.emit("issue_dropped", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
+        membership.left(events, goal_id, dropped, who)
         return goal, changed
 
     # The label watch's way into this service: for its pass, for the looks at one goal, and for a test that
@@ -2913,49 +2914,22 @@ def create_app(
         return {"goal_id": goal_id, "added": added, "said": said}
 
     def drop(goal_id: str, ref: str, force: bool, who: str) -> dict:
-        """Remove an issue from the goal and cancel its live task, as `drop_issue` says. The route and the
-        goal change save (goal_save.py) both call it."""
+        """Remove an issue from the goal (membership.leave), for the route and Change goal's save."""
         load(goal_id)
-        with app.state.pool.connection() as conn:
-            link = store.link(conn, ref)
-        if link is None or link["goal_id"] != goal_id or link.get("dropped"):
-            raise errors.NotThere(f"{ref} is not one of this goal's issues. Reload the page to see the issues it has")
-        ended = None
-        if link["task_id"]:
-            with inbound.reading("the issue's task", "Try again"):
-                task = tasks.get(link["task_id"])
-            live = task["status"] in shown.NOT_OVER
-            if live and task.get("pr_url") and not force:
-                raise errors.NotNow(
-                    f"its task {task['id']} has pull request {task['pr_url']} open and waiting to merge. Removing the "
-                    "issue cancels the task and leaves the pull request open. Reload the page, then remove "
-                    "it again"
-                )
-            if live:
-                try:
-                    tasks.cancel(task["id"], f"its issue was removed from goal {goal_id}", who)
-                except TaskApiError as err:
-                    raise errors.OutsideError(f"could not cancel the issue's task: {err}. Try again") from err
-                ended = task["id"]
-        with app.state.pool.connection() as conn:
-            store.drop_ref(conn, goal_id, ref)
-        events.emit("issue_dropped", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
-        # A plan that waits no longer decides on the issue, nor keeps the tasks that replaced it.
-        planning.follow(goal_id, who, events)
-        return {"goal_id": goal_id, "dropped": ref, "task_canceled": ended}
+        return membership.leave(goal_id, ref, force, who, tasks, events)
 
     @app.delete("/v1/goals/{goal_id}/issues/{ref:path}")
     def drop_issue(goal_id: str, ref: str, force: bool = False, who: str = Depends(operator)) -> dict:
-        """Remove an issue from the goal, whether or not it has a task yet.
-
-        The goal holds the issue no longer: its sweep never takes it in again by its label, it does not
-        count toward the goal being met, and another goal may take it. Nothing changes on the tracker. A
-        task of the issue that has not ended is canceled: one queued or blocked at once, one running as a
-        cancel stops it. A task with a pull request open has work done and waiting, so it is refused (409)
-        unless `force` is set; with it the task is canceled and the pull request is left open for the
-        operator. Adding the issue back by ref holds it again.
-        """
+        """Remove an issue from the goal, whether or not it has a task yet (membership.leave says what that
+        does). A task with a pull request open is refused (409) unless `force` is set."""
         return drop(goal_id, ref, force, who)
+
+    @app.get("/v1/goals/{goal_id}/removed")
+    def removed_issues(goal_id: str, who: str = Depends(operator)) -> dict:
+        """The issues taken out of the goal, newest first, for its page to offer each one back
+        (`POST /v1/goals/{goal_id}/issues` holds it again)."""
+        load(goal_id)
+        return {"goal_id": goal_id, "issues": membership.removed(goal_id)}
 
     @app.get("/v1/activity")
     def pull_request_activity(days: int = Query(91, ge=1, le=366), who: str = Depends(operator)) -> dict:
