@@ -37,8 +37,9 @@ This spec removes the duplicates instead.
 ## The rules
 
 1. **One membership.** Only `planner/membership.py` changes which issues a goal holds or reads them for current work.
-   Every way in and every way out goes through it. When an issue leaves, its task is settled in the same step, so
-   the task's state always agrees with the goal.
+   Every way in and every way out goes through it. The removed link is the record that an issue left. A task that
+   has not ended is canceled as the issue leaves. A task that has ended keeps its status, for spend and history, and
+   no reader of current work sees it.
 2. **One decider.** Only `planner/needs.py` (with `planner/actions.py`) decides that a person must act, for a goal, an
    issue, a plan or a task of no goal. Every surface that shows, counts or acts on "needs you" reads its answer. The
    Task Manager's `owner` is one of its inputs. No other code reads `owner == "operator"` to decide anything.
@@ -88,13 +89,13 @@ This spec removes the duplicates instead.
   - another goal taking it;
   - a split replacing it.
 
-  `leave` settles the task by one rule:
-  - A task that has not ended is canceled, as today.
-  - A task that ended without finishing (failed, set aside, review unresolved) is canceled with the reason "its issue
-    left goal G". Nothing asks about it again.
-  - A finished task is left as it is.
-  - A task with an open pull request is refused unless `force` is set, as today. With `force`, its pull request
-    stays open. That is the person's choice, so it makes no need.
+  `leave` marks the link removed and handles the task by one rule:
+  - A task that has not ended (`shown.NOT_OVER`, review unresolved included) is canceled, as today.
+  - A task that has ended keeps its status. The task machine lets `failed` become only `queued` or `closed`, and
+    `closed` would say the work was done. The failure stays a failure for spend and history, which read `goal_id`.
+    Nothing asks about it, because every reader of current work takes `Membership.of`, which skips the removed link.
+  - A task with an open pull request is refused unless `force` is set, as today. With `force`, the task is canceled
+    and its pull request stays open. That is the person's choice, so it makes no need.
 
   `leave` emits `issue_dropped` once (the existing event and schema) and calls `planning.follow`.
 
@@ -102,7 +103,8 @@ Today's five cancel copies go: `service.drop`, `undo_split`, `goal_save`, and th
 cancel. The three places that emit `issue_dropped` become one. The ended-status sets in each copy (NOT_OVER,
 `not in OVER`, STARTED, UNSTARTED_OR_RUNNING) become one function in `shown.py`.
 
-Tasks whose issue already left a goal before this lands are settled once, by the planner's next pass over each goal.
+Tasks whose issue left a goal before this lands need nothing: their links are already removed, so `Membership.of`
+skips them from the day part 2 lands.
 
 ## Needs: one decider
 
@@ -179,9 +181,8 @@ Each part is its own pull request, merged in order. Each refactors first, so beh
 says.
 
 1. **Membership.** Add `planner/membership.py` and move every way in and out onto it. The five cancel copies and the
-   three `issue_dropped` emits go. The removed-issue settle pass runs once. The picker offers a removed labeled issue
-   back, and the removal text is fixed. Behavior changes: a removed issue's failed task is canceled; a removed
-   labeled issue can be added back.
+   three `issue_dropped` emits go. The picker offers a removed labeled issue back, and the removal text is fixed.
+   Behavior change: a removed labeled issue can be added back.
 2. **Current work reads membership.** Every current-work reader in the table above takes `Membership.of`, the Task
    Manager included. A guard test fails code outside `membership.py` that reads a goal's tasks by `goal_id`, except a
    named list of history and spend readers.
@@ -201,7 +202,7 @@ No test calls a model, a tracker or GitHub.
 
 - For each way out of a goal (person, Change goal, repos change, plan leave-out, undo split, tracker close, another
   goal, split): the banner, the needs list, the Board, the Overview, the Tasks page, the task page and the Task Manager
-  all say nothing waits on the issue. Its failed task is canceled with the reason.
+  all say nothing waits on the issue. Its failed task stays failed, and goal spend still counts it.
 - A removed issue that carries a watching goal's label is offered in the picker as removed, and adding it back takes
   it in on the next sweep.
 - The banner and Board's Needs attention count the same items in every case the inventory found: a removed issue's
