@@ -2850,7 +2850,7 @@ def create_app(
             recorded = progress.pull_request_events(events, task_ids) if task_ids else []
             # The issues whose failed task outgrew one run and that a person may split now.
             outgrown = auto_split.offers_split(links, found, events) if task_ids else set()
-        rows = progress.issues_progress(links, found, recorded, outgrown, intake.takes_in(goal or {}))
+        rows = progress.issues_progress(links, found, recorded, outgrown, goal)
         if goal is None:
             return rows
         try:

@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import passes
 from meta_harness import db
-from meta_harness.planner import auto_split, fix_issue, sizing, splits, store, undo_split
+from meta_harness.planner import actions, auto_split, fix_issue, sizing, splits, store, undo_split
 from meta_harness.supervisor import failures
 from meta_harness.planner.split_issue import close_replaced, split_issue
 from meta_harness.planner.sweep import goal_tracker
@@ -92,7 +92,7 @@ def register(
             )
         return goal, link
 
-    def held_only(ref: str, link: dict) -> None:
+    def held_only(ref: str, link: dict, goal: dict | None = None) -> None:
         """409 unless the issue waits for a person's decision: held, with no task, and not waiting for a plan."""
         if not link["held_reason"] or link["task_id"]:
             raise errors.NotNow(
@@ -100,12 +100,14 @@ def register(
             )
         if failures.hold_of(link) == "after_plan":
             # No plan, no start: the plan decides on it first, and splitting it would run its parts unplanned.
+            if goal and actions.lifts_itself(goal, link):
+                raise errors.NotNow(f"{ref} joined after the plan was approved. Muxxy is planning it")
             raise errors.NotNow(f"{ref} joined after the plan was approved. Press Plan again to take it into the plan")
 
     def held(goal_id: str, ref: str) -> tuple[dict, dict]:
         """The open goal and its held link for ref. 404 when the goal does not hold it, 409 when it is not held."""
         goal, link = open_link(goal_id, ref)
-        held_only(ref, link)
+        held_only(ref, link, goal)
         return goal, link
 
     async def still_open(ref: str) -> None:
@@ -135,7 +137,7 @@ def register(
         than one run with no pull request (auto_split.splittable), with that task's id. 409 for any other issue."""
         goal, link = open_link(goal_id, ref)
         if not link["task_id"] or tasks is None:
-            held_only(ref, link)
+            held_only(ref, link, goal)
             return goal, link, None
         with inbound.reading(link["task_id"], "Try Split again"):
             task = tasks.get(link["task_id"])

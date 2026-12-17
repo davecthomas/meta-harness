@@ -116,11 +116,11 @@ def pull_request_view(task: dict | None, events: list[dict]) -> dict[str, Any]:
 
 
 def issues_progress(
-    links: list[dict], tasks: list[dict], events: list[dict], outgrown: Collection[str] = (), takes_in: bool = False
+    links: list[dict], tasks: list[dict], events: list[dict], outgrown: Collection[str] = (), goal: dict | None = None
 ) -> list[dict]:
     """Each issue link with its task's status, pull request URL, pull request state and checks. outgrown: the
     refs whose card offers Split for a failed task that stopped larger than one run (auto_split.offers_split).
-    takes_in: the goal plans its new issues by an intake (actions.held_view)."""
+    goal: the issues' goal, which says what Muxxy lifts by itself (actions.lifts_itself)."""
     by_id = {task["id"]: task for task in tasks}
     by_task: dict[str, list[dict]] = {}
     for event in events:
@@ -139,7 +139,7 @@ def issues_progress(
                 "state": link["state"],
                 "depends_on": link.get("depends_on") or [],
                 "refused_reason": link.get("refused_reason"),
-                **_sizing_view(link, link["ref"] in outgrown, takes_in),
+                **_sizing_view(link, link["ref"] in outgrown, bool(goal) and actions.lifts_itself(goal, link)),
                 "task_id": task_id,
                 "task_status": task["status"] if task else None,
                 "task_status_reason": task.get("status_reason") if task else None,
