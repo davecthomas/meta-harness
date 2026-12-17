@@ -199,8 +199,12 @@ async def _open_issue(tracker: Any, writer: Any, refs: list[str]) -> str:
     return ""
 
 
-async def _file_group(repo: str, alerts: list[dict], tracker: Any, writer: Any, refs: list[str], events: Any) -> str:
-    """Adds the alerts to the open issue for what they fix, or files a new one for them. Returns the issue's ref.
+async def _file_group(
+    repo: str, alerts: list[dict], tracker: Any, writer: Any, refs: list[str], events: Any
+) -> list[str]:
+    """Adds the alerts to the open issue for what they fix, or files a new one for them. Returns the refs of the
+    issues they went on: the one added to, the one filed, or the parts of one the issue builder split for being too
+    large for one run.
 
     Raises:
         TrackerError: The tracker refused, or could not be read.
@@ -210,7 +214,7 @@ async def _file_group(repo: str, alerts: list[dict], tracker: Any, writer: Any, 
         signed = provenance.Provenance(provenance.COMMENT)
         text = await outbound.for_tracker(added(alerts), ref, outbound.COMMENT, outbound.FIXED, provenance=signed)
         await _by_ref(tracker, writer, ref).comment(ref, text)
-        return ref
+        return [ref]
     # Named by the group's first alert, which stays first however many join it before a cut try runs again.
     first = min(alerts, key=lambda a: (a["kind"], a["number"]))
     # The label every issue filed here carries, so a person can find them all.
@@ -222,7 +226,7 @@ async def _file_group(repo: str, alerts: list[dict], tracker: Any, writer: Any, 
         body(repo, alerts),
         (label,) if label else (),
     )
-    return (await issue_builder.write(draft, writer, events)).issue.ref
+    return [issue.ref for issue in (await issue_builder.write(draft, writer, events)).issues]
 
 
 async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
@@ -258,7 +262,7 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
     for alerts in together[:MOST]:
         refs = list(dict.fromkeys(ref for alert in alerts for key in fixes(alert) for ref in issues.get(key, [])))
         try:
-            ref = await _file_group(repo, alerts, tracker, writer, refs, events)
+            went = await _file_group(repo, alerts, tracker, writer, refs, events)
         except (TrackerError, ValueError) as err:
             # A setting error that names no place asks for a goal's own setting, and this filing is for no goal:
             # no sysadmin page fixes it, so it is Muxxy's own fault. Said as text, so the error's kind does not
@@ -273,6 +277,8 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
                 extra={"problem": "defect"},
             )
             continue
+        # The alerts' issue is the last of its parts, which finishes the change that fixes them.
+        ref = went[-1]
         await asyncio.to_thread(_remember, repo, alerts, ref)
         for alert in alerts:
             events.emit(
@@ -286,8 +292,7 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
                 },
                 actor="planner",
             )
-        if ref not in filed:
-            filed.append(ref)
+        filed += [made for made in went if made not in filed]
     if len(together) > MOST:
         left = sum(len(alerts) for alerts in together[MOST:])
         log.info("%s has %d more new security alerts: they are filed at the next reads", repo, left)

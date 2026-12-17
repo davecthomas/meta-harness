@@ -284,10 +284,11 @@ def test_nothing_raises_once_the_issue_exists_and_each_failure_is_returned(muxxy
 
     written = asyncio.run(issue_builder.write(_draft(assignee="ana"), tracker, events))
 
-    assert [issue.ref for issue in tracker.created] == [written.issue.ref]
-    assert isinstance(written.settled.moved, KeyError) and isinstance(written.settled.assigned, RuntimeError)
+    [issue], [settled] = written.issues, written.settled
+    assert [made.ref for made in tracker.created] == [issue.ref]
+    assert isinstance(settled.moved, KeyError) and isinstance(settled.assigned, RuntimeError)
     [waiting] = filings.unmoved(events)
-    assert (waiting["ref"], waiting["state"]) == (written.issue.ref, filings.UNTRIED), "tried again later"
+    assert (waiting["ref"], waiting["state"]) == (issue.ref, filings.UNTRIED), "tried again later"
 
 
 def test_a_goals_issue_whose_person_the_tracker_breaks_on_is_still_filed_and_reported(muxxy):
@@ -297,5 +298,6 @@ def test_a_goals_issue_whose_person_the_tracker_breaks_on_is_still_filed_and_rep
 
     written = asyncio.run(issue_builder.write(_draft(goal_id=goal["id"], goal=goal), tracker, events))
 
-    assert written.settled.assigned is None, "a goal's person is assigned apart, and reported"
-    assert [p["ref"] for t, p in events.events if t == "issue_not_assigned"] == [written.issue.ref]
+    [issue], [settled] = written.issues, written.settled
+    assert settled.assigned is None, "a goal's person is assigned apart, and reported"
+    assert [p["ref"] for t, p in events.events if t == "issue_not_assigned"] == [issue.ref]

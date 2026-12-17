@@ -28,8 +28,9 @@ goes on that issue and is not filed twice. These records name no goal: a finding
 pull request raised it, so every goal's sweep reads them.
 
 A filing also keeps what the issue builder paid for to make its issue ready (`kept`, `keep`): the parts it drafted,
-the sizing and a try to draft that failed, so a retry pays for nothing twice. The sweep takes the sizing from it for
-an issue the builder filed (`sizing_of`) while the issue says what the builder wrote.
+the sizing, the split of a draft too large for one run and the last paid try that failed, so a retry pays for nothing
+twice. The sweep takes the sizing from it for an issue the builder filed (`sizing_of`) while the issue says what the
+builder wrote.
 """
 
 from __future__ import annotations
@@ -70,13 +71,18 @@ async def once(
     label: str | None = None,
     parent: str = "",
     look_in: Sequence[str] = (),
+    again: bool = True,
 ) -> Any:
     """Files the issue KEY names, once: CREATE makes it ready and asks the tracker for it, with a body whose
     provenance line carries the key's mark (`mark`). Returns the issue, or the open one an earlier try filed, and
     calls CREATE only when there is none: what it pays for is paid only for an issue about to be made. One an
-    earlier try filed that is closed or gone now (a split undone, say) is filed again. LABEL narrows the search of
+    earlier try filed that is closed or gone now (a split undone, say) is filed again, unless AGAIN is False: then a
+    closed one is returned as it is, and only one gone from the tracker is filed again. LABEL narrows the search of
     the open issues to the label the issue carries; the search is of REPO's and of each in LOOK_IN (a tracker that
     files an epic under no repo of its own lists it under another).
+
+    CREATE returns None when it files no issue for the key: the issue builder split the draft into parts, each
+    filed under a key of its own. None is returned then, and the key stays recorded with no issue.
 
     PARENT: the issue CREATE files it under. One an earlier try filed is returned as under it: a tracker reads
     no parent back on every issue (GitHub), and the caller would report a parent refused that was not.
@@ -91,7 +97,7 @@ async def once(
     if row is None:
         await asyncio.to_thread(_start, key, repo, goal_id)
     elif row["ref"]:
-        found = await still_open(writer, row["ref"])
+        found = await (still_open(writer, row["ref"]) if again else _still_there(writer, row["ref"]))
     else:
         found = await _marked_among(writer, [repo, *look_in], label, key)
         if found is not None:
@@ -99,7 +105,8 @@ async def once(
     if found is not None:
         return replace(found, parent=parent) if parent and isinstance(found, Issue) else found
     made = await create()
-    await asyncio.to_thread(_filed, key, made.ref)
+    if made is not None:
+        await asyncio.to_thread(_filed, key, made.ref)
     return made
 
 
@@ -109,13 +116,22 @@ async def still_open(writer: Any, ref: str) -> Any:
     Raises:
         TrackerError: The tracker could not be read.
     """
+    filed = await _still_there(writer, ref)
+    return filed if filed is not None and filed.state == "open" else None
+
+
+async def _still_there(writer: Any, ref: str) -> Any:
+    """The issue at REF, open or closed; None once it is gone from the tracker.
+
+    Raises:
+        TrackerError: The tracker could not be read.
+    """
     try:
-        filed = await writer.read(ref)
+        return await writer.read(ref)
     except TrackerError as err:
         if err.status in (404, 410):
             return None
         raise
-    return filed if filed.state == "open" else None
 
 
 # What became of an issue that did not move to its project's pick-up status, one event each time that changes.
@@ -314,13 +330,19 @@ class Settled:
     unset: str = ""
 
 
-async def settle(writer: Any, ref: str, assignee: str = "") -> Settled:
+async def settle(writer: Any, ref: str, assignee: str = "", found: bool = False) -> Settled:
     """Moves an issue Muxxy just filed to its project's pick-up status (`move`), and assigns it when an assignee
     is named. Never raises: the issue is filed, and a person can do the rest in the tracker, so each refusal is
     returned for the caller to log, and so is a project with no pick-up status, the first time. An issue it could
-    not move goes on the retry list, for `recheck` to try again."""
+    not move goes on the retry list, for `recheck` to try again.
+
+    FOUND: an earlier try filed the issue, so its task may have started. One whose task has started is left where
+    it is, as `recheck` leaves it: a tracker moves an issue to its pick-up status from any status."""
     assigned = None
-    tried = await move(writer, ref)
+    if found and ref in await asyncio.to_thread(_begun, [ref]):
+        tried = Tried(STARTED)
+    else:
+        tried = await move(writer, ref)
     if assignee:
         try:
             await writer.assign(ref, assignee)
@@ -400,8 +422,9 @@ def _begun(refs: list[str]) -> set[str]:
 
 
 def kept(key: str) -> dict[str, Any]:
-    """What the issue builder kept on the filing KEY names: the parts it drafted (`drafted`), the sizing (`sizing`)
-    and the last try to draft that failed (`not_completed`), each {} or None when there is none."""
+    """What the issue builder kept on the filing KEY names: the parts it drafted (`drafted`, with the split of a draft
+    too large for one run under issue_builder.SPLIT), the sizing (`sizing`) and the last paid try that failed
+    (`not_completed`), each {} or None when there is none."""
     with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT drafted, sizing, not_completed FROM planner.filing WHERE key = %s", (key,)

@@ -70,7 +70,8 @@ def _draft(body: str = "Fix the build.", **fields: Any) -> issue_builder.Draft:
 
 
 def _write(draft: issue_builder.Draft, tracker: Any, events: Events) -> Any:
-    return asyncio.run(issue_builder.write(draft, tracker, events)).issue
+    [issue] = asyncio.run(issue_builder.write(draft, tracker, events)).issues
+    return issue
 
 
 def _due(key: str, minutes: int) -> None:
@@ -204,24 +205,39 @@ def test_a_sizing_that_says_the_outcome_is_missing_gets_one_drafted_and_is_not_s
     assert kept[filings.ADDED] == ["testable_outcome"]
 
 
-def test_a_sizing_that_fails_files_the_issue_unsized(calls, caplog):
+def test_a_draft_whose_sizing_fails_is_not_filed_and_its_next_paid_try_waits(calls, caplog):
     tracker, events, draft = WritingTracker(), Events(), _draft(COMPLETE)
     calls.size = ""
 
-    with caplog.at_level(logging.WARNING, "meta_harness.planner"):
-        issue = _write(draft, tracker, events)
+    with caplog.at_level(logging.WARNING, "meta_harness.planner"), pytest.raises(issue_builder.Incomplete) as raised:
+        _write(draft, tracker, events)
+    said = str(raised.value)
+    assert said.startswith('Muxxy did not file the issue "Fix the build" because it could not check its size')
+    assert "the gateway did not answer" in said and said.endswith("Muxxy tries again in 10 minutes.")
+    assert tracker.created == [] and filings.kept(draft.key)["sizing"] is None
+    assert [r for r in caplog.records if "it could not size it" in r.getMessage()]
 
-    assert tracker.created == [issue] and filings.kept(draft.key)["sizing"] is None
-    assert [r for r in caplog.records if "unsized: it could not size it first" in r.getMessage()]
+    with pytest.raises(issue_builder.Incomplete):
+        _write(draft, tracker, events)
+    assert len(calls.sized) == 1, "no second paid try before the wait is over"
+
+    _due(draft.key, minutes=-1)
+    calls.size = "small"
+    assert tracker.created == [_write(draft, tracker, events)] and len(calls.sized) == 2
+    assert filings.kept(draft.key)["not_completed"] is None
 
 
-def test_a_draft_too_large_is_filed_with_its_size(calls):
+def test_with_sizing_turned_off_a_draft_is_filed_unsized(calls, monkeypatch):
     tracker, events, draft = WritingTracker(), Events(), _draft(COMPLETE)
-    calls.size = "large"
+
+    async def off(issue, transport=None, **how):
+        return None
+
+    monkeypatch.setattr(sizing, "size_issue", off)
 
     issue = _write(draft, tracker, events)
 
-    assert tracker.created == [issue] and filings.kept(draft.key)["sizing"]["size"] == "large"
+    assert tracker.created == [issue] and filings.kept(draft.key)["sizing"] is None
 
 
 def test_a_plans_task_sized_when_it_was_planned_is_filed_with_that_size(calls):

@@ -901,12 +901,35 @@ def from_task(conn: psycopg.Connection, goal_id: str, task_id: str) -> dict | No
 
 
 def record_created(conn: psycopg.Connection, goal_id: str, version: int, draft_id: str, ref: str) -> None:
-    """Notes the issue created for a draft, as soon as it exists, so an interrupted approval does not make it twice."""
+    """Notes the issue created for a draft, as soon as it exists, so an interrupted approval does not make it twice.
+    DRAFT_ID: the draft's id, or a part's `part_key`."""
     with conn.transaction():
         conn.execute(
             "UPDATE planner.plan SET created = created || %s WHERE goal_id = %s AND version = %s",
             (Jsonb({draft_id: ref}), goal_id, version),
         )
+
+
+# A plan's `created` names the issue each draft became by the draft's id. The issue builder splits a draft too large
+# for one run into parts: each is named by `part_key` too, and the draft's id names its last part, once that exists,
+# so what waited for the draft waits for it.
+def part_key(draft_id: str, place: int) -> str:
+    """The `created` key of the part at PLACE (from 0) of the draft."""
+    return f"{draft_id}:part {place + 1}"
+
+
+def made_of(created: dict[str, str], draft_id: str) -> list[str]:
+    """The refs of the issues the draft became, in order: its parts, or its one issue; [] for none yet."""
+    parts = []
+    while (key := part_key(draft_id, len(parts))) in created:
+        parts.append(created[key])
+    return parts or ([created[draft_id]] if draft_id in created else [])
+
+
+def drafts_made(plan: dict[str, Any]) -> int:
+    """How many of the plan's drafts an approval has made into issues so far: a split one once its last part exists."""
+    created = plan.get("created") or {}
+    return sum(draft["draft_id"] in created for draft in plan.get("drafts") or [])
 
 
 def created_refs(conn: psycopg.Connection, goal_id: str) -> set[str]:

@@ -117,13 +117,16 @@ DRAFTED = {
 
 @pytest.fixture(autouse=True)
 def no_model_for_issues(monkeypatch):
-    """The issue builder completes and sizes every issue Muxxy files, with model calls (planner/completing.py,
-    planner/sizing.py). No test reaches a model or the code host for that. The parts an issue lacks are DRAFTED, as
-    a model would draft them, free, and the repo lists no files. Sizing answers as when it is turned off, and the
-    issue is filed unsized. A test that hands either call a transport, as Fix with AI's and sizing's tests do, gets
-    its own fake gateway's answer, and one that serves a tree of its own (code_hosts.GitHub.tree) gets it."""
+    """The issue builder completes, sizes and splits every issue Muxxy files, with model calls
+    (planner/completing.py, planner/sizing.py, planner/splits.py). No test reaches a model or the code host for that.
+    The parts an issue lacks are DRAFTED, as a model would draft them, free, and the repo lists no files. Sizing
+    answers as when it is turned off, and the issue is filed unsized. A split the builder asks for (one that names
+    the parts' origin line) is drafted as `split_parts` drafts it; a split of an issue a goal holds is asked of the
+    model as before, which no test reaches. A test that hands a call a transport, as Fix with AI's, sizing's and
+    Split's tests do, gets its own fake gateway's answer, and one that serves a tree of its own
+    (code_hosts.GitHub.tree) gets it."""
     from meta_harness import code_hosts
-    from meta_harness.planner import completing, sizing
+    from meta_harness.planner import completing, sizing, splits
 
     real_tree, served = completing.repo_tree, code_hosts.GitHub.tree
 
@@ -143,6 +146,37 @@ def no_model_for_issues(monkeypatch):
 
     monkeypatch.setattr(completing, "draft_fix", draft_fix)
     monkeypatch.setattr(sizing, "size_issue", size_issue)
+    real_split = splits.draft
+
+    async def draft(issue, titles, transport=None, origin=""):
+        if transport is not None or not origin:
+            return await real_split(issue, titles, transport, origin)
+        return split_parts(issue, titles, origin), "test:splitter", "0.0030"
+
+    monkeypatch.setattr(splits, "draft", draft)
+
+
+def split_parts(issue, titles: list[str], origin: str = "") -> list[dict[str, str]]:
+    """The parts a test's split drafts, free: one for each suggested title, else two, each complete and waiting for
+    the part before it, as splits.draft composes them."""
+    from meta_harness.planner import splits
+
+    names = titles or [f"{issue.title}: first half", f"{issue.title}: second half"]
+    return [
+        {
+            "title": name,
+            "body": splits.compose(
+                f"Do {name}.",
+                "The change shows in the tests.",
+                issue.paths or ["src"],
+                issue.checks or ["make test"],
+                issue.ref,
+                [place - 1] if place else None,
+                origin,
+            ),
+        }
+        for place, name in enumerate(names)
+    ]
 
 
 @pytest.fixture(autouse=True)

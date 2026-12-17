@@ -65,7 +65,8 @@ def split(monkeypatch, filed_without_a_database):
     """split_issue with the split's claim and record kept in memory."""
     recorded: list[list[str]] = []
     # Only split_issue's own connections: the own tracker keeps its issues in Postgres.
-    monkeypatch.setattr(split_issue, "db", SimpleNamespace(session=lambda *_, **kw: contextlib.nullcontext(None)))
+    conn = SimpleNamespace(transaction=contextlib.nullcontext)
+    monkeypatch.setattr(split_issue, "db", SimpleNamespace(session=lambda *_, **kw: contextlib.nullcontext(conn)))
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
     monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
 
@@ -73,7 +74,7 @@ def split(monkeypatch, filed_without_a_database):
         events = Events()
         link = {"ref": original, "repo": REPO, "split_into": None}
         made = await split_issue.split_issue(GOAL, link, PARTS, tracker, events, "dave")
-        assert recorded == [made]
+        assert recorded == [made[: n + 1] for n in range(len(made))], "each part is recorded as it is made"
         return made, events
 
     return run

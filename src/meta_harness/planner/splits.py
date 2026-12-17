@@ -98,7 +98,7 @@ def draft_prompt() -> prompts.Prompt:
 
 
 class SplitError(errors.OutsideError, RuntimeError):
-    """A split's parts could not be drafted. The message says why and what to do."""
+    """A split's parts could not be drafted. `what` says why, and `do` what a person who pressed Split does."""
 
 
 def short(ref: str) -> str:
@@ -166,16 +166,30 @@ PART_ITEM = re.compile(rf"^{PART}\s+(\d+)$", re.IGNORECASE)
 
 
 def compose(
-    what: str, outcome: str, paths: list[str], checks: list[str], original: str, after: list[int] | None = None
+    what: str,
+    outcome: str,
+    paths: list[str],
+    checks: list[str],
+    original: str,
+    after: list[int] | None = None,
+    origin: str = "",
 ) -> str:
     """A part's body in the sections the planner reads: what to change, the outcome, Paths:, the earlier parts it
     waits for (`after`, by place from 0), the acceptance checks, and where it came from. The earlier parts have no
-    issue yet, so the Depends on: line names them as "part N"; `split_issue` writes each as the issue it became."""
+    issue yet, so the Depends on: line names them as "part N"; `split_issue` and the issue builder write each as the
+    issue it became. ORIGIN: the line that says where it came from, for an original that is no issue (`origin_line`);
+    by default it names the original's ref."""
     lines = [what.strip(), "", "## Outcome", "", outcome.strip(), "", issue_text.paths_line(paths), ""]
     if after:
         lines += [f"{DEPENDS} {', '.join(f'{PART} {place + 1}' for place in after)}", ""]
     lines += [*issue_text.checks_section(issue_text.check_items(c.strip() for c in checks if c.strip())), ""]
-    return "\n".join(lines) + f"\nSplit from {short(original)}\n"
+    return "\n".join(lines) + f"\n{origin or f'Split from {short(original)}'}\n"
+
+
+def origin_line(title: str) -> str:
+    """The `Split from` line of a part the issue builder split from a draft it never filed, which has no ref: it
+    names the draft by its title. A part is told by this line (`is_part`), so it is not split again."""
+    return f'Split from "{title}", which was too large for one run.'
 
 
 def order(parts: list[dict[str, Any]], paths: list[list[str]]) -> list[list[int]]:
@@ -430,10 +444,11 @@ async def close_done(tracker: Tracker, links: list[dict], goal: dict | None = No
 
 
 async def draft(
-    issue: Issue, titles: list[str], transport: httpx.AsyncBaseTransport | None = None
+    issue: Issue, titles: list[str], transport: httpx.AsyncBaseTransport | None = None, origin: str = ""
 ) -> tuple[list[dict[str, str]], str, str]:
     """One model call that drafts a held issue's parts, each a complete issue body. Returns the drafts as
-    {title, body}, the model and what it cost."""
+    {title, body}, the model and what it cost. ORIGIN: each part's `Split from` line for an issue not filed yet
+    (`origin_line`), as the issue builder splits a draft; by default the line names the issue's ref."""
     # Here, not at the top: updates reads this module to tell a split issue apart.
     from meta_harness.planner import updates
 
@@ -463,17 +478,17 @@ async def draft(
             timeout=120,
         )
     except errors.MuxxyError as err:
-        raise SplitError(str(err)) from err
+        raise SplitError(err.what, err.do) from err
     result = answer.raw
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise SplitError(f"the model did not finish ({result.get('finish_reason')}). Try Split again")
+        raise SplitError(f"the model did not finish ({result.get('finish_reason')}).", "Try Split again")
     drafts = []
     drafted = data.get("parts") or []
     if len(drafted) > (most := split_rule.max_parts()):
         raise SplitError(
-            f"the model drafted {len(drafted)} parts, more than the {most} one issue may become. Try Split again, "
-            "or raise the planner's Most tasks from one issue setting"
+            f"the model drafted {len(drafted)} parts, more than the {most} one issue may become.",
+            "Try Split again, or raise the planner's Most tasks from one issue setting",
         )
     paths_of = [[str(p).strip() for p in part.get("paths") or [] if str(p).strip()] or issue.paths for part in drafted]
     waits = order(drafted, paths_of)
@@ -489,8 +504,8 @@ async def draft(
     )
     for place, part, title, what, outcome, waits_for in zip(kept, parts, titles, whats, outcomes, after, strict=True):
         checks = [str(c).strip() for c in part.get("checks") or [] if str(c).strip()] or issue.checks
-        text = compose(str(what).strip(), str(outcome).strip(), paths_of[place], checks, issue.ref, waits_for)
+        text = compose(str(what).strip(), str(outcome).strip(), paths_of[place], checks, issue.ref, waits_for, origin)
         drafts.append({"title": str(title).strip(), "body": text})
     if not drafts:
-        raise SplitError("the model drafted no parts. Try Split again, or run the issue as one")
+        raise SplitError("the model drafted no parts.", "Try Split again, or run the issue as one")
     return drafts, model, str(result.get("usd_cost") or "0")

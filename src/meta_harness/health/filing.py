@@ -904,16 +904,19 @@ async def _file(
             press = "Muxxy tries again" if by == AUTOMATIC else "Press File issue again"
             raise FilingError(f"{err.what} {err.do or f'{press} {err.later}.'}{cost}") from err
         raise FilingError(f"the tracker refused the issue: {err}.{cost}") from err
-    made = written.issue
-    if written.settled.assigned is not None:
-        log.warning(
-            "system health filed %s but could not assign it to %s: %s. Pick another assignee under Configuration, "
-            "System health",
-            made.ref,
-            health.assignee,
-            written.settled.assigned,
-            extra={"problem": "setup", "fix_at": "config:system_health"},
-        )
+    for issue, settled in zip(written.issues, written.settled, strict=True):
+        if settled.assigned is not None:
+            log.warning(
+                "system health filed %s but could not assign it to %s: %s. Pick another assignee under "
+                "Configuration, System health",
+                issue.ref,
+                health.assignee,
+                settled.assigned,
+                extra={"problem": "setup", "fix_at": "config:system_health"},
+            )
+    # A problem has one issue. Of an issue the builder split for being too large for one run, it is the last part,
+    # which finishes the fix; the earlier parts carry the problem's label too.
+    made = written.issues[-1]
     url = _url(writer, made.ref)
     await asyncio.to_thread(_record, signature, made.ref, url, by, _noted(problem), now, labeled, summary)
     # The check's cost is recorded once, with the filing it was paid for, whichever try that was.

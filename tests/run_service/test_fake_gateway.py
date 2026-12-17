@@ -1,7 +1,7 @@
 """The fake HTTP Gateway's scripted runs, which the zero-cost end-to-end check depends on."""
 
 from meta_harness import issue_text
-from meta_harness.planner import completing
+from meta_harness.planner import completing, sizing
 from meta_harness.run_service import fake_gateway
 
 
@@ -151,6 +151,11 @@ def test_a_structured_answer_is_the_least_its_schema_allows():
         "count": 1,
         "done": False,
     }
+
+
+def test_a_sizing_answer_is_small_so_the_issue_builder_splits_none_of_a_planned_goals_tasks():
+    """A task sized large would be split into parts the zero-cost check does not plan for (planner/issue_builder.py)."""
+    assert fake_gateway.structured(sizing.SIZE_SCHEMA)["size"] == "small"
 
 
 def test_a_call_that_drafts_what_an_issue_lacks_gets_parts_the_issue_builder_files():

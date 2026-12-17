@@ -5,9 +5,6 @@
 Muxxy's job is to get issues ready to pick up, so it can write the code. An issue that is not ready to pick up is
 not worth writing. Today that is not how the code works:
 
-- Six code paths create issues. All of them write through the issue builder (`planner/issue_builder.py`), which
-  completes and sizes each issue, files it once, moves it to its project's pick-up status and assigns it
-  (`docs/technical-design.md`, "Filing an issue"). Each one still decides on its own whether to split it. Most do not.
 - While the Jira project VL's Pick-up status was empty, every issue Muxxy filed on its own stayed in Draft, and the
   Self-healing system goal took System health's issues straight from Draft. The planner logged it at 7:29 AM on
   Dec 17: "The Jira project VL has no pick-up status, so issues Muxxy files there on its own stay where Jira first
@@ -45,15 +42,15 @@ how the Self-healing goal took the Draft issues.
 
 ## What already exists, and is reused
 
-The planner already has every piece. The builder completes and sizes every issue it writes. The splitting pieces are
-used in one or two places, and the rest of the issue-creating code skips them.
+The planner already has every piece. The builder completes, sizes and splits every issue it writes
+(`docs/technical-design.md`, "Filing an issue").
 
 | Step | Existing code | Used today by |
 |---|---|---|
 | Complete an issue | `completing.complete`: one model call drafts the missing outcome, acceptance checks and `Paths:` line | The issue builder; a person pressing Fix with AI |
 | Size an issue | `planner/sizing.py` `size_issue` (`Sized`: size, reasons, missing, split, doubts) | The issue builder; the sweep, for an issue it has no sizing of; Fix with AI |
 | The rule for too large | `planner/split_rule.py` (`max_parts`, the split prompts) | Planner, sizer, Split draft |
-| Split a too-large issue | `planner/splits.py` (draft, compose, order), `planner/split_issue.py`, `planner/auto_split.py` | A person's Split; the planner's own split of a held issue |
+| Split a too-large issue | `planner/splits.py` (draft, compose, order), `planner/split_issue.py`, `planner/auto_split.py` | The issue builder; a person's Split; the planner's own split of a held issue |
 | File once, move to the pick-up status, assign | The issue builder, over `filings.once` and `filings.settle` | Every creator |
 | The `Acceptance checks` section and the `Paths:` line | `issue_text.checks_section`, `check_items`, `paths_line` | Every creator |
 | Text written to a tracker | `outbound.prepare` | Every writer |
@@ -63,73 +60,20 @@ used in one or two places, and the rest of the issue-creating code skips them.
 - **A plan's new task must hold its checks under `## Acceptance checks`** (`plans.CHECKS_HEADING` in `plans.problems`),
   while `issue_text.lacking` reads checks under any of `issue_text.CHECK_HEADINGS`.
 
-## Who creates issues today
+## When the builder writes nothing
 
-| Creator | Split if too big? |
-|---|---|
-| Plan approval (`planner/planning.py`) | yes, resize rounds |
-| Splits (`planner/split_issue.py`, `auto_split.py`) | no |
-| System health (`health/filing.py`) | no |
-| Review follow-ups (`planner/follow_ups.py`) | no |
-| Security alerts (`planner/security_alerts.py`) | no |
-| A goal's own issues (`planner/goal_issue.py`: base fix, check limits) | no |
-
-Plan approval also creates the goal's epic. No goal takes an epic in as a task, so the builder files it once and never
-completes, sizes, splits, moves or assigns it.
-
-## What we want: one issue builder
-
-The issue builder is the only code that writes an issue to a tracker. Every creator above hands it a draft (title,
-body, repo, labels, where it goes, who it is for) and gets back the issue it wrote. It gains step 3 below, and then
-gives back either the ready issue, or the parts it was split into, or why it could not make one ready. It runs the
-same steps for every draft:
-
-1. **Complete.** It drafts what the draft lacks (`completing.complete`).
-2. **Size.** It sizes the draft (`sizing.size_issue`). A draft that is too large goes to step 3.
-3. **Split if too large.** It splits with `splits.py`, at most `split_rule.max_parts` parts, and sends each part
-   back through steps 1 and 2. A part is not split again: one that is still too large is not written, and the builder
-   says why.
-4. **Write and make ready.** The step it has: it files the issue once (`filings.once`), creates it, moves it to the
-   project's pick-up status and assigns it. A move that fails goes on the one retry list (`filings.recheck`) for every
-   creator.
-
-It writes nothing, and says why, when:
-
-- the project's pick-up state is "not chosen" (a Jira project with statuses and no pick-up status), checked before
-  anything is created or paid for. "No statuses" (GitHub, Muxxy's own tracker) writes the issue open, which is ready,
-  so a goal's base fix on Muxxy's own tracker is still filed;
-- the sizing failed after its retries (the creator tries again on its next pass, as filings do now);
-- a draft is still too large after splitting.
-
-Jira cannot create an issue in a chosen status, so step 4 is two calls, and only the first may raise:
-
-- **Create** raises only when it made no issue. Otherwise it returns the new issue's ref, which `filings.once`
-  records under the filing key at once. A create whose answer was lost, after the tracker may have made the issue, is
-  the case `once` already covers: the key and the issue's filing mark let the next try find that issue and file
-  nothing new.
-- **Move** never raises once the issue exists. It answers with the tracker's `make_ready` outcome (moved, already
-  there, no statuses, not chosen), or with the reason the workflow refused or the call failed after its retries. An
-  issue it leaves short of the pick-up status goes on the retry list under its ref.
-
-Three rules keep the move safe, and the new steps must not break them:
-
-- **The goal's link to the issue is recorded before the move.** Once an issue is in its pick-up status, another goal
-  that watches its label may take it in.
-- **The retry list leaves an issue alone once its task exists.** Jira's move works from any status, so a retry would
-  pull an issue at work back to the pick-up status.
-- **A failed move is asked of whoever can act on it.** The goal's page shows it for an issue an open goal holds. The
-  sysadmin's list shows it for the rest.
+The issue builder is the only code that writes an issue to a tracker. It writes nothing, and says why, when the
+project's pick-up state is "not chosen" (a Jira project with statuses and no pick-up status), checked before anything
+is created or paid for. "No statuses" (GitHub, Muxxy's own tracker) writes the issue open, which is ready, so a goal's
+base fix on Muxxy's own tracker is still filed.
 
 A planner stopped between recording the issue and moving it leaves the issue unmoved and off the retry list. Plan
 approval does not go back to one, since the plan has the issue recorded. The pick-up rule below must not leave such an
 issue waiting.
 
-GitHub issues and Muxxy's own tracker have no statuses, so open is the pick-up state there, and the move answers "no
-statuses".
-
 ## The same builder for issues people write
 
-When a goal takes in an issue a person wrote, the builder's steps 1 to 3 run on it too, in place:
+When a goal takes in an issue a person wrote, the builder's complete, size and split steps run on it too, in place:
 
 - Complete: it fills in what the issue lacks and writes it into the issue (as Fix with AI does when a person accepts
   it), at every autonomy level, with no button to press. The planning run does this for the issues a plan covers
@@ -168,32 +112,26 @@ The setting's "Any open issue" choice goes away for a project a goal can use.
 
 ## What is removed
 
-- Each creator's own splitting code, where the builder now does it.
 - The three exceptions in `ready.py` (`picked`, `run_anyway`, `status_choice == include` as a bypass).
 - The "Any open issue" choice.
 
 ## Issues already in Draft
 
 Issues Muxxy filed before this (review follow-ups, System health issues) and left in Draft are not picked up under
-rule 3. They need moving once. The "Move follow-ups to pickup" task (VL-16367) lists them; the builder's steps 1 to 3
-can run on each before it is moved.
+rule 3. They need moving once. The "Move follow-ups to pickup" task (VL-16367) lists them; the builder's complete,
+size and split steps can run on each before it is moved.
 
 ## Build plan
 
 Each part is its own pull request, merged in order. Each refactors first, so behavior changes only where the part
 says.
 
-1. **Splitting.** Add step 3, moving the split drafting from `splits`/`auto_split` behind the builder. The sizing
-   becomes a gate: a draft whose sizing failed is not written, and one too large is split, in place of being written
-   unsized or too large for the sweep and `auto_split` to deal with. This item also records each part on the goal and in the split in one step, before its move: today a split
-   moves each part before the goal's link to it exists. And a first move leaves an issue alone once its task exists,
-   as the retry does.
-2. **The pick-up rule.** Rules 2 and 3: a "not chosen" pick-up status means nothing is ready and nothing is written
+1. **The pick-up rule.** Rules 2 and 3: a "not chosen" pick-up status means nothing is ready and nothing is written
    ("no statuses" is unchanged); the
    exceptions in `ready.py` go; Include, picked and Run as written move the issue first; New goal, Change goal and
    the Self-healing system card refuse a project with no pick-up status; the "Any open issue" choice goes.
-3. **People's issues.** The builder's steps 1 to 3 run on issues a goal takes in, replacing the sweep's holds and the
-   automatic split pass.
+2. **People's issues.** The builder's complete, size and split steps run on issues a goal takes in, replacing the
+   sweep's holds and the automatic split pass.
 
 ## Tests
 
@@ -204,11 +142,8 @@ No test calls a model or a tracker.
 - "No statuses" (GitHub, Muxxy's own tracker): the builder writes the issue open, a goal takes it in, and nothing is
   refused. A goal's base fix on Muxxy's own tracker is still filed.
 - `ready_status()` and `awaits_status` never use one empty string for both "no statuses" and "not chosen".
-- A too-large draft is split into at most `max_parts` parts, each complete and sized; a part still too large is not
-  written.
 - Picked, Include and Run as written move an issue to the pick-up status before it is taken in; nothing is taken in
   from Draft.
-- A draft whose sizing failed is not written, and its creator tries again on its next pass.
 - One function says what an issue lacks, for a tracker's issue, a plan's task and a split's part alike.
 
 ## Open questions

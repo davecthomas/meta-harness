@@ -18,7 +18,7 @@ through the issue builder (issue_builder.py), which moves each to its project's 
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -1193,7 +1193,8 @@ async def _epic(
         # Searched under each of the goal's repos too: a Jira epic names no repo, and is listed under the first.
         look_in=tuple(goal["repos"]),
     )
-    epic = (await issue_builder.write(draft, writer, events)).issue
+    # An epic is never split: the builder files it as it is.
+    [epic] = (await issue_builder.write(draft, writer, events)).issues
     ref = epic.ref
     await asyncio.to_thread(epics.keep, goal["id"], ref)
     return ref
@@ -1212,7 +1213,8 @@ async def approve(
     the tracker `writer` writes to: the goal's own, or the meta-harness's (tracked says which, for the
     record). Then each decision on an issue the goal already had is settled: a kept one is taken into the goal
     with what the plan says it waits on, a split one is replaced by its new tasks, and one left out is removed.
-    Returns the plan with the issue each new task became.
+    Returns the plan with the issue each new task became (`created`), and each part of one the issue builder split
+    (plans.part_key).
 
     spec: the specification the goal was created with, if any. Such a goal's new tasks are created under one
     epic that stands for the whole, made here when the goal names no parent of its own.
@@ -1255,13 +1257,21 @@ async def approve(
         for draft_id in item["replaced_by"]
     }
 
-    def noted(draft: dict[str, Any]) -> Callable[[Any], Awaitable[None]]:
-        """What the approval records of the draft's issue as soon as it exists, before the issue builder moves it to
-        its pick-up status: the plan's record of it and the goal's hold on it."""
+    def noted(draft: dict[str, Any]) -> issue_builder.Filed:
+        """What the approval records of each issue of the draft as soon as it exists, before the issue builder moves
+        it to its pick-up status: the plan's record of it and the goal's hold on it. A draft the builder split is
+        recorded part by part (plans.part_key), and under its own id once its last part exists, so a later draft
+        that waits for it waits for that part, and an approval asked again files the parts it has not."""
 
-        async def note(issue: Any) -> None:
+        async def note(issue: Any, part: issue_builder.Part | None) -> None:
             ref = issue.ref
-            created[draft["draft_id"]] = ref
+            keys = [] if part is None else [plans.part_key(draft["draft_id"], part.place)]
+            if keys and keys[0] in created:
+                # Recorded by an earlier try of this approval.
+                return
+            if part is None or part.last:
+                keys.append(draft["draft_id"])
+            created.update({key: ref for key in keys})
             if parent and getattr(issue, "parent", None) != parent:
                 issue_builder.parent_refused(
                     events,
@@ -1274,13 +1284,14 @@ async def approve(
                     "names an epic of its project.",
                 )
             # What it waits on, as refs: the plan's word, kept beside the Depends on: line in its text, which a
-            # tracker reads only for its own kind of issue.
+            # tracker reads only for its own kind of issue. A part waits for the earlier parts it names too.
             depends_on: list[str] = list(draft["depends_on"])
-            waits = [created.get(dep, dep) for dep in depends_on]
+            waits = [created.get(dep, dep) for dep in depends_on] + list(part.after if part else ())
 
             def keep() -> None:
                 with db.session(autocommit=True) as conn:
-                    plans.record_created(conn, goal["id"], plan["version"], draft["draft_id"], ref)
+                    for key in keys:
+                        plans.record_created(conn, goal["id"], plan["version"], key, ref)
                     store.add_refs(conn, goal["id"], [(ref, draft["repo"])])
                     store.plan_keep(conn, goal["id"], ref, draft["repo"], [w for w in waits if ":" in w])
 
@@ -1323,10 +1334,12 @@ async def approve(
             )
             await issue_builder.write(issue, writer, events, noted(draft))
     except issue_builder.Incomplete as err:
-        made = f" It created {len(created)} of {len(plan['drafts'])} issues first." if created else ""
+        done = plans.drafts_made({**plan, "created": created})
+        made = f" It created {done} of {len(plan['drafts'])} issues first." if done else ""
         raise TrackerRefused(f"{err.what}{made} {err.do or f'Approve again {err.later} to carry on.'}") from err
     except TrackerError as err:
-        made = f" after creating {len(created)} of {len(plan['drafts'])} issues" if created else ""
+        done = plans.drafts_made({**plan, "created": created})
+        made = f" after creating {done} of {len(plan['drafts'])} issues" if done else ""
         raise TrackerRefused(f"{REFUSED}{made}: {err}. Approve again to carry on") from err
     repo_of = {issue["ref"]: issue["repo"] for issue in plan.get("issues") or []}
 
@@ -1359,7 +1372,7 @@ async def approve(
                             # shows and its next check reads (health/assess.py). It is not silenced.
                             health_store.plan_left_out(conn, ref, goal["id"], item["reason"] or "", datetime.now(UTC))
                 elif item["decision"] == plans.SPLIT:
-                    into = [created[d] for d in item["replaced_by"] if d in created]
+                    into = [ref for d in item["replaced_by"] for ref in plans.made_of(created, d)]
                     store.plan_split(
                         conn, goal["id"], ref, repo, into, splits.plan_reason(len(into), item["reason"] or "")
                     )
@@ -1374,7 +1387,9 @@ async def approve(
         ) from err
     # Each split issue's readers learn where its work went.
     for item in plan.get("items") or []:
-        if item["decision"] == plans.SPLIT and (into := [created[d] for d in item["replaced_by"] if d in created]):
+        if item["decision"] == plans.SPLIT and (
+            into := [ref for d in item["replaced_by"] for ref in plans.made_of(created, d)]
+        ):
             # The issue it split is the goal's tracker's, wherever the new tasks were written.
             await splits.announce(originals or writer, item["ref"], into, goal_id=goal["id"], by=who)
     # Each issue the plan left out has readers who never saw the goal look at it.
@@ -1384,7 +1399,7 @@ async def approve(
             await left_out.announce(originals or writer, left, goal, who)
     events.emit(
         "plan_approved",
-        {"goal_id": goal["id"], "version": plan["version"], "issues": list(created.values())},
+        {"goal_id": goal["id"], "version": plan["version"], "issues": list(dict.fromkeys(created.values()))},
         actor=who,
         tags={"goal_id": goal["id"]},
     )

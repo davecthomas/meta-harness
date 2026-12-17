@@ -3,7 +3,8 @@ task: the fix of a failing base (planner/base_fix.py) and the raise of a check's
 (planner/check_limits.py). Both file it the same way, here: in the goal's tracker, Muxxy's own when the goal's
 tracker keeps one beside it, signed with the goal, the person who started it and the filing's mark, under the goal's
 label, once for its key, through the issue builder (issue_builder.py), and taken into the goal's plan as it is before
-the builder moves it to its project's pick-up status and assigns it to the goal's person.
+the builder moves it to its project's pick-up status and assigns it to the goal's person. One the builder split for
+being too large for one run is taken in as its parts, each waiting for the earlier parts its text names.
 """
 
 import asyncio
@@ -26,7 +27,8 @@ async def file(
     *,
     of_repo: bool = False,
 ) -> str:
-    """Files the issue for the goal in repo, once for key, and takes it into the goal's plan. Returns its ref.
+    """Files the issue for the goal in repo, once for key, and takes it into the goal's plan. Returns its ref: for
+    an issue the builder split, the ref of its last part, which what waited for the issue waits for.
 
     of_repo: what the issue fixes is the repo's, whichever goal files it, so its filing names no goal and every
     goal's next try finds it (filings.py): a second goal that files the same key gets the open issue back, not a
@@ -44,14 +46,15 @@ async def file(
     if labels:
         await writer.ensure_label(repo, labels[0])
 
-    async def keep(made: Any) -> None:
+    async def keep(made: Any, part: issue_builder.Part | None) -> None:
         def taken() -> None:
             with db.session(autocommit=True) as conn:
                 store.add_refs(conn, goal["id"], [(made.ref, repo)])
                 # Taken in as it is: work the goal's records found is not held for its size or for naming no paths.
-                store.plan_keep(conn, goal["id"], made.ref, repo, [])
+                # A part waits for the earlier parts it names.
+                store.plan_keep(conn, goal["id"], made.ref, repo, list(part.after) if part else [])
 
         await asyncio.to_thread(taken)
 
     draft = issue_builder.Draft(key, repo, title, body, labels, goal_id=goal["id"], by=who, of_repo=of_repo, goal=goal)
-    return (await issue_builder.write(draft, writer, events, keep)).issue.ref
+    return (await issue_builder.write(draft, writer, events, keep)).issues[-1].ref
