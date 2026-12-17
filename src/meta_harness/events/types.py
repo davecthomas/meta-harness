@@ -1401,8 +1401,9 @@ REGISTRY: list[EventType] = [
             ["signature", "ref", "by"],
         ),
     ),
-    # System health started a sysadmin goal on a filed problem's issue (health/fixing.py). by: the sysadmin who
-    # pressed Fix it, or "auto_start" for a goal it started by itself. ref is the issue the goal holds.
+    # System health started a goal of its own on a filed problem's issue. by: the sysadmin who pressed Fix it, or
+    # "auto_start" for a goal it started by itself. ref is the issue the goal holds. Nothing records one since the
+    # Self-healing system goal took over its fixes: it stays registered for the events recorded before.
     EventType(
         "health_goal_started",
         1,

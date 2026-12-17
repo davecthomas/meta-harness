@@ -226,12 +226,12 @@ const problem = (more: Record<string, unknown>) => ({
   search: "reached its cap of 60 updates", summary: "The planner stopped writing updates for one goal once it reached its cap, so its page shows an old update.", next_step: "File it as an issue, so a goal can raise the cap or end the updates sooner.",
   attention: true, buttons: ["file_issue", "dismiss", "open_logs"], recommended: "file_issue", why_first: "It is a defect seen 43 times today.", standing: "Suggested for an issue",
   trend: { points: [0, 0, 3, 8, 12, 20], fix_at: null, word: "rising", tone: "attention", rates: "20 in the last 6 hours, up from 12" },
-  fix_label: "File and fix it", fix_off: null, issue: null, filing_error: "", filing_waits: false, goal_id: "", auto_start: { state: "none", why: "" }, goal_ended: null, fix: null,
+  held: "", issue: null, filing_error: "", filing_waits: false, goal_id: "", goal_ended: null, fix: null,
   regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", ...more,
 });
 const HEALTH = {
   repo: "o/r", suggestions: true, quiet: [], kinds: ["outage", "setup", "work", "defect"], dismiss_for: ["day", "week", "good"],
-  filing: { mode: "ask", off_because: "" }, auto_start: "off", titles: { "g-1": "Held goal", "t-1": "Held failed task" }, summaries_wait: { why: "", config: "" },
+  filing: { mode: "ask", off_because: "" }, titles: { "g-1": "Held goal", "t-1": "Held failed task" }, summaries_wait: { why: "", config: "" },
   problems: [
     problem({}),
     problem({

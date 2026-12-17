@@ -1,6 +1,8 @@
-"""Sysadmin goals: made by Muxxy's own code for a problem it logged, owned by `system`, and seen only by a
-sysadmin (docs/technical-design.md, owners.py, health/goals.py)."""
+"""Sysadmin goals: owned by `system`, and seen only by a sysadmin (docs/technical-design.md, owners.py). The
+Self-healing system preset makes one (planner/self_healing.py); a goal System health made for one problem before
+that goal fixed its issues runs to its end as any goal does (health/goals.py)."""
 
+import pathlib
 import re
 import uuid
 from decimal import Decimal
@@ -8,11 +10,10 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness.config import store as config_store
+import meta_harness
 from meta_harness import db, owners
 from meta_harness.health import goals as health_goals
-from meta_harness.health import rules
-from meta_harness.health.settings import Settings
+from meta_harness.planner import goals as making
 from meta_harness.planner import store
 from meta_harness.planner.service import create_app
 
@@ -52,16 +53,6 @@ def console(tracker):
         yield client
 
 
-def _settings(**changed) -> Settings:
-    """System health's settings as a sysadmin saved them, on, with GitHub as the tracker."""
-    chosen = {
-        "suggestions": True, "file_issues": "ask", "auto_start": "off", "tracker": "", "project": "",
-        "issue_type": "Bug", "assignee": "", "repo": REPO,
-        "lines": rules.Lines(), "monthly_budget": Decimal("200"), "level": "standard",
-    }  # fmt: skip
-    return Settings(**{**chosen, **changed})
-
-
 def _problem(word: str) -> str:
     """A kept problem whose message holds the word, with two sightings in the week. Returns its signature."""
     signature = f"meta_harness.test:{uuid.uuid4().hex}"
@@ -82,59 +73,35 @@ def _problem(word: str) -> str:
 
 
 def _sysadmin_goal(word: str, tracker: FakeTracker) -> dict:
-    """A sysadmin goal for a new problem, not started, holding an issue the tracker knows."""
+    """A System health goal for a new problem, not started, holding an issue the tracker knows: one still open from
+    before the Self-healing system goal fixed System health's issues, as System health made it."""
     signature = _problem(word)
     ref = tracker.add(REPO, _number(), labels=[])
-    chosen = _settings()
+    new = store.NewGoal(
+        statement=f"Fix the problem the planner logged: the {word} could not be read", repos=[REPO], label=None,
+        start=False, source=[health_goals.SOURCE, signature], audience=owners.SYSADMIN, owner=owners.SYSTEM,
+    )  # fmt: skip
     with db.connect(autocommit=True) as conn:
-        return health_goals.create(conn, signature, ref, chosen, start=False)
+        goal, _ = making.make(conn, owners.SYSTEM, new, [(ref, REPO)])
+    return goal
 
 
-def test_a_sysadmin_goal_is_systems_holds_the_problems_issue_and_names_its_signature():
-    word = f"walrus{uuid.uuid4().hex[:8]}"
-    events = Events()
-    signature = _problem(word)
-    ref = f"github:{REPO}#{_number()}"
-    chosen = _settings(project="VL", assignee="dave")
-    with db.connect(autocommit=True) as conn:
-        goal = health_goals.create(conn, signature, ref, chosen, events=events, start=False)
-        links = store.links(conn, goal["id"])
-
-    assert goal["owner"] == owners.SYSTEM and goal["created_by"] == owners.SYSTEM
-    assert goal["audience"] == owners.SYSADMIN and goal["source"] == [health_goals.SOURCE, signature]
-    # Standard: its pull requests wait for a person, as any Standard goal's do.
-    assert goal["autonomy"] == "standard" and goal["auto_merge"] is False
-    assert goal["tracker_settings"] == {"project": "VL", "assignee": "dave"}
-    # Its budget is the task policy's max_goal_usd, a hard cap.
-    assert Decimal(str(goal["max_usd"])) == config_store.goal_spend_ceiling() and goal["budget_mode"] == "block"
-    assert word in goal["statement"] and goal["label"] is None
-    assert [(link["ref"], link["picked"]) for link in links] == [(ref, True)]
-    assert [kind for kind, _ in events.events] == ["goal_created", "issue_added"]
-
-
-@pytest.mark.parametrize(("level", "merges"), [("ask", False), ("standard", False), ("full", True), ("yolo", True)])
-def test_a_sysadmin_goal_takes_the_level_and_merges_as_any_goal_at_it(level, merges):
-    signature = _problem(f"egret{uuid.uuid4().hex[:8]}")
-    with db.connect(autocommit=True) as conn:
-        goal = health_goals.create(conn, signature, f"github:{REPO}#{_number()}", _settings(level=level), start=False)
-    assert (goal["autonomy"], goal["auto_merge"]) == (level, merges)
-    assert merges == (level in store.MERGES_ITSELF)
-
-
-def test_a_sysadmin_goal_refuses_a_bad_level_and_a_problem_that_is_not_kept():
-    signature = _problem("thing")
-    with pytest.raises(store.GoalError, match="level"), db.connect(autocommit=True) as conn:
-        health_goals.create(conn, signature, f"github:{REPO}#{_number()}", _settings(level="turbo"))
-    with pytest.raises(store.GoalError, match="Health page"), db.connect(autocommit=True) as conn:
-        chosen = _settings()
-        health_goals.create(conn, "no-such-signature", f"github:{REPO}#{_number()}", chosen)
-    off = _settings(enabled=False, off_because=("assignee is not set yet",))
-    # The refusal says what to do: where the settings are, when the reason says nothing of it.
-    remedied = "assignee is not set yet. Fix it under Configuration, System health"
-    with pytest.raises(store.GoalError, match=remedied), db.connect(autocommit=True) as conn:
-        health_goals.create(conn, signature, f"github:{REPO}#{_number()}", off)
-    with pytest.raises(store.GoalError, match="own repo is not known"), db.connect(autocommit=True) as conn:
-        health_goals.create(conn, signature, f"github:{REPO}#{_number()}", _settings(repo=""))
+def test_only_the_self_healing_preset_makes_a_goal_owned_by_system():
+    """System health starts no goal of its own: the Self-healing system preset is the one code that makes a goal
+    owned by `system`, and the one that gives a goal the `sysadmin` audience (planner/self_healing.py)."""
+    root = pathlib.Path(meta_harness.__file__).parent
+    making_one = re.compile(r"owner=owners\.SYSTEM|audience=owners\.SYSADMIN|\(\s*conn,\s*owners\.SYSTEM\b")
+    found = [
+        (str(path.relative_to(root)), line.strip())
+        for path in sorted(root.rglob("*.py"))
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if making_one.search(line)
+    ]
+    assert found == [
+        ("planner/service.py", "new = dataclasses.replace(new, owner=owners.SYSTEM, audience=owners.SYSADMIN)")
+    ]
+    service = (root / "planner" / "service.py").read_text(encoding="utf-8")
+    assert "        if healing:\n            # Owned by the system" in service, "only the preset's request takes it"
 
 
 def test_a_sysadmin_goals_level_changes_as_any_goals_and_its_merging_follows(tracker):

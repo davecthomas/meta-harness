@@ -1,22 +1,22 @@
 import { type ReactNode } from "react";
 import { Said } from "../../components/Said";
-import { Anchor, Badge, Code, Group, Stack, Text } from "@mantine/core";
+import { Anchor, Code, Group, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { Facts } from "../../components/ui";
 import { adminApi } from "../admin/api";
-import { AUTONOMY, AutonomyPicker, type Autonomy } from "../goals/autonomy";
 import { changed, type Staging } from "./ConfigViews";
 import { FixingRow } from "./FixingRow";
 import { setIn } from "./staging";
 import { useData } from "../../data";
-import { usd } from "../../money";
 
 // Settings the kind no longer has (health/settings.py's REMOVED). The planner ignores them in a stored document;
-// the next save here drops them. The label is fixed now: the Muxxy Health page's read names it.
-export const REMOVED = ["repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "starts_per_day", "schedule", "label"];
+// the next save here drops them. The label is fixed now: the Muxxy Health page's read names it. Starting a fix,
+// the monthly budget and the level went once the self-healing goal fixed System health's issues: that goal has its
+// own budget per month and level.
+export const REMOVED = ["repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "starts_per_day", "schedule", "label", "auto_start", "level", "monthly_budget"];
 
 // The staging with every change also dropping the removed settings, so the next save leaves them out.
 function droppingRemoved(s: Staging): Staging {
@@ -128,24 +128,14 @@ const FILE_ISSUES = [
   { value: "ask", label: "Ask me first" },
   { value: "automatic", label: "File it on its own" },
 ];
-const AUTO_START = [
-  { value: "off", label: "Wait for me" },
-  { value: "high", label: "Start a fix for each high defect" },
-];
-
-// An amount as the document keeps it: dollars and cents, as text.
-const dollars = (v: number | null) => (v === null ? undefined : v.toFixed(2));
-
-// The sysadmin's System health settings: whether Muxxy files and fixes its own defects, where their issues go,
-// when a defect is high, and what a fix may spend and do. Each value that must match a list is picked from it.
-// A fix goes to Muxxy's own repo, and its budget is the task policy's max_goal_usd: neither is set here.
+// The sysadmin's System health settings: whether Muxxy files its own defects, where their issues go, and when a
+// defect is high. Each value that must match a list is picked from it. The goal that watches the label fixes the
+// issues, with its own budget per month and level: neither is set here (Fixing).
 export function SystemHealthView({ staging }: { staging: Staging }) {
   const s = droppingRemoved(staging);
   const doc = s.document;
   const tracker: string = doc.tracker ?? "";
   const project: string = doc.project ?? "";
-  // A saved level the scale lacks shows as Standard, with the refusal that names it beside the picker.
-  const level: Autonomy = doc.level in AUTONOMY ? doc.level : "standard";
 
   // What the Muxxy Health page reads: the repo Muxxy runs from, empty while the registry lacks it, and the label
   // of each issue System health files, which no setting holds.
@@ -184,13 +174,13 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             label="Suggest fixes for Muxxy's own defects"
             nameByLabel
             value={suggesting}
-            switchLabel={suggesting ? "On" : "Off: Muxxy lists problems, and files or starts nothing"}
+            switchLabel={suggesting ? "On" : "Off: Muxxy lists problems and files nothing"}
             changed={changed(s, ["suggestions"])}
             reasons={s.reasons("suggestions")}
             readOnly={s.readOnly}
             onCommit={(on) => s.stage(["suggestions"], on)}
           />,
-          "On: Muxxy offers to file and fix the defects its own services log.",
+          "On: Muxxy offers to file the defects its own services log, so the goal that watches the label fixes them.",
         ],
         [
           "Filing an issue",
@@ -205,20 +195,6 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             onCommit={(v) => v && s.stage(["file_issues"], v)}
           />,
           "Applies to high defects.",
-        ],
-        [
-          "Starting a fix",
-          <InlineField
-            kind="select"
-            label="Starting a fix"
-            value={doc.auto_start ?? "off"}
-            data={AUTO_START}
-            changed={changed(s, ["auto_start"])}
-            reasons={s.reasons("auto_start")}
-            readOnly={s.readOnly}
-            onCommit={(v) => v && s.stage(["auto_start"], v)}
-          />,
-          "Applies to a high defect once its issue is filed.",
         ],
         [
           "Issue tracker",
@@ -278,7 +254,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             )}
             {!doc.assignee && matched && !matched.account && (
               <Text size="sm" c="orange" data-testid="assignee-unmatched">
-                No account on {where} matches your email. Filing and starting fixes wait until you pick someone.
+                No account on {where} matches your email. Filing waits until you pick someone.
               </Text>
             )}
           </Stack>,
@@ -289,7 +265,7 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
           <Text size="sm" c={repo ? undefined : "dimmed"} data-testid="own-repo">
             {repo || (health.error || !health.data ? unread : "Not registered yet")}
           </Text>,
-          "A System health goal changes the repo Muxxy runs from. Until you register it under Repos, System health is off.",
+          "Each issue names the repo Muxxy runs from, where the self-healing goal fixes it. Until you register it under Repos, System health is off.",
         ],
         [
           "Fixing",
@@ -330,32 +306,6 @@ export function SystemHealthView({ staging }: { staging: Staging }) {
             </Group>
             <HighPreview high={doc.high} />
           </Stack>,
-        ],
-        [
-          "Monthly budget",
-          <InlineField
-            kind="number"
-            label="Each month"
-            value={doc.monthly_budget === undefined ? null : Number(doc.monthly_budget)}
-            min={0.01}
-            decimalScale={2}
-            prefix="$"
-            display={<Text size="sm">Each month: {doc.monthly_budget ? usd(doc.monthly_budget) : "not set"}</Text>}
-            changed={changed(s, ["monthly_budget"])}
-            reasons={s.reasons("monthly_budget")}
-            readOnly={s.readOnly}
-            onCommit={(v) => s.stage(["monthly_budget"], dollars(v))}
-          />,
-          "The most System health may spend in a month on its summaries and on fixes it starts by itself. Each fix goal also has the task policy's limit for one goal.",
-        ],
-        [
-          "Level",
-          <Stack gap={4}>
-            <AutonomyPicker label="Level" value={level} disabled={s.readOnly} onChange={(v) => s.stage(["level"], v)} />
-            {changed(s, ["level"]) && <Badge size="xs" color="yellow" variant="light" tt="none" w="fit-content">not saved</Badge>}
-            {s.reasons("level").map((r) => <Text key={r} size="xs" c="red">{r}</Text>)}
-          </Stack>,
-          "How much a fix goal does without asking. At Assertive and YOLO its pull requests merge on their own.",
         ],
       ]}
     />

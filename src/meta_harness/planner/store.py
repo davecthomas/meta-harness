@@ -59,19 +59,6 @@ GOAL_COLUMNS = (
 AUTONOMY = ("ask", "standard", "full", "yolo")
 # The levels at which a pull request that passed its checks and review is merged with nobody asked.
 MERGES_ITSELF = ("full", "yolo")
-# What a sysadmin goal takes from the system, which no change to the goal sets: its budget, the task policy's
-# max_goal_usd and a hard cap, and its repo, the one the deployment runs from (docs/technical-design.md). Its
-# level, and so its merging, changes as any goal's does.
-SYSADMIN_SET = frozenset({"max_usd", "budget_mode", "budget_overage_percent", "repos"})
-
-
-def system_set(goal: dict) -> bool:
-    """Whether the system sets the goal's budget and repo (SYSADMIN_SET): a sysadmin goal System health made for one
-    problem. The Self-healing system goal, a sysadmin goal that watches a label, has a budget per month of its own,
-    and gains a repo as each issue comes in (self_healing.py)."""
-    return owners.for_sysadmin(goal) and not goal.get("watch")
-
-
 # What holds an issue that has no repo of its own to work in (failures.HOLDS). Its link keeps the goal's first repo
 # as a stand-in, which is no place to run it: only `place_link` lifts the hold, with a real repo.
 NO_REPO = "no_repo"
@@ -444,12 +431,6 @@ def update(
             fields["repo_reasons"] = None
             if row["repo_reasons"] is not None:
                 changed["repo_reasons"] = row["repo_reasons"]
-        if system_set(row) and (locked := sorted(set(changed) & SYSADMIN_SET)):
-            raise GoalError(
-                f"a sysadmin goal's {', '.join(f'`{name}`' for name in locked)} come from the system. Its budget "
-                "is the most one goal may spend in the task policy. Its repo is the one Muxxy runs from. Change "
-                "that amount under Configuration, Task policy; a goal started after that takes it"
-            )
         if not changed:
             return _goal(row), {}
         repos_now = [name.lower() for name in fields.get("repos", row["repos"])]

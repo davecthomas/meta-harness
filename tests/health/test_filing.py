@@ -6,7 +6,6 @@ import asyncio
 import json
 from dataclasses import replace
 from datetime import timedelta
-from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -40,15 +39,12 @@ TITLE = "Ship the billing export"
 HEALTH = Settings(
     suggestions=True,
     file_issues="ask",
-    auto_start="off",
     tracker="jira",
     project="VL",
     issue_type="Bug",
     assignee="acct-1",
     repo="o/muxxy",
     lines=rules.Lines(),
-    monthly_budget=Decimal("200"),
-    level="standard",
 )
 
 
@@ -265,8 +261,9 @@ def test_a_suggested_defect_is_filed_once_drafted_by_the_model_with_redaction_fo
     assert body.rstrip().splitlines()[-1].startswith("Provenance:")
     row = store.one(conn, "sig-loud", NOW)
     assert (row["state"], row["issue"]["ref"], row["issue"]["missing"]) == (rules.FILED, "jira:VL-100", False)
-    # Filed, its open issue may be fixed by a sysadmin goal (health/fixing.py).
-    assert row["buttons"] == ["fix_it", "dismiss", "open_logs"] and row["row"]["draft"] is None
+    # Filed with System health's label, so the goal that watches the label fixes it and nobody is asked.
+    assert row["buttons"] == ["dismiss", "open_logs"] and row["row"]["draft"] is None
+    assert tracker.created[0][2] == [LABEL] and row["row"]["issue_labeled"] is True
     [(kind, payload)] = events.emitted
     assert kind == "health_issue_filed" and payload["by"] == "root@example.com"
     assert (payload["model"], payload["usd_cost"]) == ("claude:claude-haiku-4-5", "0.0040")
@@ -666,7 +663,7 @@ def test_an_issue_closed_as_done_keeps_its_problem_filed_and_its_return_reopens_
     assert asyncio.run(filing.follow(tracker, NOW + timedelta(hours=4), events)) == 1
     assert tracker.reopened == ["jira:VL-100"] and "came back after this issue was closed" in tracker.comments[0][1]
     assert store.one(conn, "sig-loud", NOW)["issue"]["closed_as"] == ""
-    # The close took Fix it away and the reopening gave it back: Needs you hears both.
+    # The close and the reopening each change what Needs you reads: it hears both.
     assert events.moves() == [
         ("sig-loud", rules.FILED, rules.FILED, f"its issue was closed as {CLOSED_DONE}"),
         ("sig-loud", rules.FILED, rules.FILED, "it came back, so its issue was opened again"),
@@ -699,7 +696,7 @@ def test_a_deleted_issue_is_read_once_a_day_and_offered_to_be_filed_again(conn) 
     assert again["ref"] == "jira:VL-101" and store.one(conn, "sig-loud", NOW)["issue"]["missing"] is False
 
 
-def test_an_issue_found_again_after_it_was_gone_gives_fix_it_back_and_is_recorded(conn) -> None:
+def test_an_issue_found_again_after_it_was_gone_takes_file_issue_away_and_is_recorded(conn) -> None:
     _seed(conn)
     tracker, events = Tracker(), Emitted()
     _file(tracker, Emitted(), Model())
@@ -708,7 +705,7 @@ def test_an_issue_found_again_after_it_was_gone_gives_fix_it_back_and_is_recorde
     tracker.gone.clear()
     asyncio.run(filing.follow(tracker, NOW + timedelta(hours=27), events))
     listed = store.one(conn, "sig-loud", NOW)
-    assert not listed["issue"]["missing"] and listed["buttons"] == ["fix_it", "dismiss", "open_logs"]
+    assert not listed["issue"]["missing"] and listed["buttons"] == ["dismiss", "open_logs"]
     assert events.moves() == [
         ("sig-loud", rules.FILED, rules.FILED, "its issue is gone from the tracker"),
         ("sig-loud", rules.FILED, rules.FILED, "its issue is in the tracker again"),

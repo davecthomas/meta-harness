@@ -22,7 +22,7 @@ function respond(body: unknown, status = 200) {
 
 const need = { key: "merge:t-1", what: "Its checks passed.", ref: "", action: "merge", task_id: "t-1", pr_url: "", asks: "Merge", title: "CSV export", since: "", goal_id: "", goal: "", label: "" };
 const filed = { key: "health_issue_filed:7", kind: "issue_filed", title: "could not write the update", what: "System health filed an issue for this problem.", to: "", href: "https://tracker.example/VL-1", at: "2026-12-04T10:00:00Z" };
-const started = { key: "health_goal_started:8", kind: "goal_started", title: "the sweep stopped", what: "System health started a goal to fix this problem.", to: "/goals/g-1", href: "", at: "2026-12-04T11:00:00Z" };
+const started = { key: "health_issue_filed:8", kind: "issue_filed", title: "the sweep stopped", what: "System health found this problem's open issue and linked the problem to it.", to: "/sysadmin/health", href: "", at: "2026-12-04T11:00:00Z" };
 
 test("items that inform are listed below the needs, link to what they are about, are not counted, and leave once opened", async () => {
   let informs = [started, filed];
@@ -53,15 +53,15 @@ test("items that inform are listed below the needs, link to what they are about,
   const bell = await screen.findByRole("button", { name: "Needs you, 1 items" });
   fireEvent.click(bell);
   const goal = await screen.findByRole("link", { name: "the sweep stopped" });
-  expect(goal.getAttribute("href")).toBe("/goals/g-1");
+  expect(goal.getAttribute("href")).toBe("/sysadmin/health");
   expect(screen.getByRole("link", { name: "could not write the update" }).getAttribute("href")).toBe("https://tracker.example/VL-1");
   expect(screen.getByText("System health filed an issue for this problem.")).toBeTruthy();
   // The need carries the button that does it; an item that informs has none. Then Mark all read under them.
   expect(screen.getAllByRole("button").map((b) => b.textContent || b.getAttribute("aria-label"))).toEqual(["Needs you, 1 items", "Merge", "Mark all read"]);
 
   fireEvent.click(goal);
-  await waitFor(() => expect(screen.queryByTestId("inbox-informs-health_goal_started:8")).toBeNull());
-  expect(marked).toEqual([["health_goal_started:8"]]);
+  await waitFor(() => expect(screen.queryByTestId("inbox-informs-health_issue_filed:8")).toBeNull());
+  expect(marked).toEqual([["health_issue_filed:8"]]);
   expect(screen.getByTestId("inbox-informs-health_issue_filed:7")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Needs you, 1 items" })).toBeTruthy();
   saysOnce(screen.getByTestId("inbox-task-t-1"));
@@ -69,7 +69,7 @@ test("items that inform are listed below the needs, link to what they are about,
   // A middle click, which opens it in another tab, marks it read too.
   fireEvent(screen.getByRole("link", { name: "could not write the update" }), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
   await waitFor(() => expect(screen.queryByTestId("inbox-informs-health_issue_filed:7")).toBeNull());
-  expect(marked).toEqual([["health_goal_started:8"], ["health_issue_filed:7"]]);
+  expect(marked).toEqual([["health_issue_filed:8"], ["health_issue_filed:7"]]);
 });
 
 function serve(answer: (url: string, init?: RequestInit) => Promise<Response> | undefined) {
@@ -213,16 +213,16 @@ test("an opened item shows it is being marked until the answer drops it, and a r
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Needs you, 0 items" }));
   fireEvent.click(await screen.findByRole("link", { name: "the sweep stopped" }));
-  const row = screen.getByTestId("inbox-informs-health_goal_started:8");
+  const row = screen.getByTestId("inbox-informs-health_issue_filed:8");
   expect(row.getAttribute("aria-busy")).toBe("true");
 
   // A read of the list leaves before the answer, and lands after it with the item still in it.
   reads = [held()];
   act(() => void changed({ kinds: ["needs"] }));
   await act(async () => mark.give({ read: 1 }));
-  await waitFor(() => expect(screen.queryByTestId("inbox-informs-health_goal_started:8")).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId("inbox-informs-health_issue_filed:8")).toBeNull());
   await act(async () => reads[0].give({ needs: [], count: 0, waiting: [], informs: [started, filed] }));
-  expect(screen.queryByTestId("inbox-informs-health_goal_started:8")).toBeNull();
+  expect(screen.queryByTestId("inbox-informs-health_issue_filed:8")).toBeNull();
   expect(screen.getByRole("link", { name: "could not write the update" })).toBeTruthy();
 });
 
@@ -264,8 +264,8 @@ test("a new item that informs shows a browser notification, as a new need does",
   expect(screen.getByRole("button", { name: "Needs you, 0 items" })).toBeTruthy();
 });
 
-test("a need to fix a health problem carries Fix it, and a press starts the fix and reads the list again", async () => {
-  const fix = { ...need, key: "start_health_goal:sig-1", action: "start_health_goal", task_id: "", asks: "Fix it", title: "the sweep stopped", signature: "sig-1" };
+test("a need to send a health problem to the self-healing goal carries its button, and a press sends it and reads the list again", async () => {
+  const fix = { ...need, key: "send_to_self_healing:sig-1", action: "send_to_self_healing", task_id: "", asks: "Send to the self-healing goal", title: "the sweep stopped", signature: "sig-1" };
   const pressed: string[] = [];
   let reads = 0;
   serve((url, init) => {
@@ -283,7 +283,7 @@ test("a need to fix a health problem carries Fix it, and a press starts the fix 
 
   fireEvent.click(await screen.findByRole("button", { name: "Needs you, 1 items" }));
   const before = reads;
-  fireEvent.click(await screen.findByRole("button", { name: "Fix it" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Send to the self-healing goal" }));
 
   await waitFor(() => expect(pressed).toHaveLength(1));
   await waitFor(() => expect(reads).toBeGreaterThan(before));

@@ -17,7 +17,7 @@ const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
   first_seen: NOW, last_seen: NOW, counts: { hour: 2, day: 43, week: 43 }, tasks: [], goals: ["g-073fb2a27c1c"], under: "", dismissed: null,
-  search: "goal g-073fb2a27c1c reached its cap", summary: "", next_step: "", attention: false, buttons: ["dismiss", "open_logs"], fix_off: null, issue: null, filing_error: "", filing_waits: false, goal_id: "", task_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", auto_start: { state: "none", why: "" }, ...more,
+  search: "goal g-073fb2a27c1c reached its cap", summary: "", next_step: "", attention: false, buttons: ["dismiss", "open_logs"], held: "", issue: null, filing_error: "", filing_waits: false, goal_id: "", task_id: "", goal_ended: null, fix: null, regressed: { count: 0, at: null, seen: 0 }, refiled: "", fix_error: "", ...more,
 });
 
 const LIST: HealthList = {
@@ -28,7 +28,6 @@ const LIST: HealthList = {
   kinds: ["outage", "setup", "work", "defect"],
   dismiss_for: ["day", "week", "good"],
   filing: { mode: "ask", off_because: "" },
-  auto_start: "off",
   titles: {},
   summaries_wait: { why: "", config: "" },
   problems: [
@@ -38,7 +37,7 @@ const LIST: HealthList = {
   ],
 };
 
-function serve(sent: { url: string; method: string; body: unknown }[], list: () => HealthList, refuse = false) {
+function serve(sent: { url: string; method: string; body: unknown }[], list: () => HealthList, refuse = false, watching = "g-1") {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (method !== "GET") sent.push({ url, method, body: JSON.parse(String(init?.body ?? "null")) });
@@ -48,7 +47,7 @@ function serve(sent: { url: string; method: string; body: unknown }[], list: () 
     if (url === "/v1/version") return json({ version: "1.0.0", commit: "abc1234" });
     if (url === "/v1/needs") return json({ needs: [], count: 0, waiting: [] });
     if (url.startsWith("/v1/tasks/")) return json({ id: "t-61885281a206", title: "Retry the export", name: "Export retry" });
-    if (method === "POST" && url.endsWith("/fix")) return json({ signature: "sig-a", state: "fixing", goal_id: "g-1" });
+    if (method === "POST" && url.endsWith("/send")) return json({ signature: "sig-a", state: "filed", goal_id: watching, retried: [] });
     if (method === "POST" && url.endsWith("/file")) return json({ signature: "sig-a", state: "filed", ref: "jira:VL-9", url: "https://example.atlassian.net/browse/VL-9", linked: false });
     if (method === "POST") return json({ signature: "sig-a", state: "dismissed" });
     if (method === "PUT") return json({ signature: "sig-setup", kind: "defect" });
@@ -75,6 +74,7 @@ function Where() {
   return (
     <>
       <output data-testid="where">{at.search}</output>
+      <output data-testid="where-page">{at.pathname}</output>
       <button type="button" onClick={() => go(-1)}>Back</button>
     </>
   );
@@ -280,49 +280,82 @@ test("Needs you's File an issue says why when the planner refuses, beside the bu
   expect(screen.getByRole("link", { name: "Open Muxxy Health" }).getAttribute("href")).toBe("/sysadmin/health");
 });
 
-test("Fix it on a filed row starts a goal on its issue, and a fixing row links its issue's task, or its goal before one", async () => {
+test("Send to the self-healing goal on a held row gives its issue the label, and a fixing row links its issue's task, or its goal before one", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
   const issue = { ref: "jira:VL-9", url: "https://example.atlassian.net/browse/VL-9", closed_as: "", missing: false, held_by: "" };
-  const filed = problem({ state: "filed", issue, buttons: ["fix_it", "dismiss", "open_logs"] });
+  const held = "its last fix ended without a merged change, so a sysadmin decides on the next one";
+  const filed = problem({ state: "filed", issue, held, buttons: ["send", "dismiss", "open_logs"] });
   const fixing = problem({ signature: "sig-b", state: "fixing", issue, goal_id: "g-1", buttons: ["dismiss", "open_logs"] });
   const tasked = problem({ signature: "sig-c", state: "fixing", issue, goal_id: "g-1", task_id: "t-61885281a206", buttons: ["dismiss", "open_logs"] });
   serve(sent, () => ({ ...LIST, problems: [filed, fixing, tasked] }));
   draw();
   const [first, second, third] = await screen.findAllByTestId("health-problem");
-  expect(within(second).queryByRole("button", { name: "Fix it" })).toBeNull();
+  // No row offers Fix it: System health files, and the goal that watches its label fixes.
+  expect(screen.queryByRole("button", { name: /Fix it/ })).toBeNull();
+  expect(within(first).getByTestId("health-held").textContent).toBe(
+    "Its issue has no label: Its last fix ended without a merged change, so a sysadmin decides on the next one.",
+  );
+  expect(within(second).queryByRole("button", { name: "Send to the self-healing goal" })).toBeNull();
   expect(within(second).getByRole("link", { name: "Goal g-1" }).getAttribute("href")).toBe("/goals/g-1");
   expect(second.textContent).toContain("Being fixed");
   // Once the goal made the issue's task, the card links the task, and the goal no more.
   expect((await within(third).findByRole("link", { name: "Export retry" })).getAttribute("href")).toBe("/tasks/t-61885281a206");
   expect(within(third).queryByRole("link", { name: "Goal g-1" })).toBeNull();
-  fireEvent.click(within(first).getByRole("button", { name: "Fix it" }));
-  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/fix", method: "POST", body: null }]));
+  fireEvent.click(within(first).getByRole("button", { name: "Send to the self-healing goal" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/send", method: "POST", body: null }]));
+  // A goal watches the label, so the page stays where it is.
+  expect(screen.getByTestId("where-page").textContent).toBe("/sysadmin/health");
 });
 
-test("Needs you's Fix it starts a goal for the problem it names, and says why when the planner refuses", async () => {
+test("with no goal watching the label, Send to the self-healing goal opens New goal with the Self-healing system card", async () => {
+  const sent: { url: string; method: string; body: unknown }[] = [];
+  const issue = { ref: "jira:VL-9", url: "", closed_as: "", missing: false, held_by: "" };
+  serve(sent, () => ({ ...LIST, problems: [problem({ state: "filed", issue, held: "a sysadmin dismissed it before, so a sysadmin decides on its fix", buttons: ["send", "dismiss", "open_logs"] })] }), false, "");
+  draw();
+  const row = await screen.findByTestId("health-problem");
+  fireEvent.click(within(row).getByRole("button", { name: "Send to the self-healing goal" }));
+  await waitFor(() => expect(screen.getByTestId("where-page").textContent).toBe("/goals/new"));
+  expect(screen.getByTestId("where").textContent).toBe("?from=self_healing&step=4");
+  expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/send", method: "POST", body: null }]);
+});
+
+test("Needs you's Send to the self-healing goal sends the problem it names, and says why when the planner refuses", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
   serve(sent, () => LIST);
   const done = vi.fn();
   const { unmount } = render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <NeedButton need={{ what: "", ref: "", action: "start_health_goal", signature: "sig-a" }} planning={false} goalId="" label={null} onDone={done} away />
+        <NeedButton need={{ what: "", ref: "", action: "send_to_self_healing", signature: "sig-a" }} planning={false} goalId="" label={null} onDone={done} away />
       </MemoryRouter>
     </MantineProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fix it" }));
-  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/fix", method: "POST", body: null }]));
+  fireEvent.click(screen.getByRole("button", { name: "Send to the self-healing goal" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/send", method: "POST", body: null }]));
   await waitFor(() => expect(done).toHaveBeenCalled());
   unmount();
+  serve([], () => LIST, false, "");
+  const { unmount: gone } = render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/"]}>
+        <NeedButton need={{ what: "", ref: "", action: "send_to_self_healing", signature: "sig-a" }} planning={false} goalId="" label={null} onDone={() => {}} away />
+        <Where />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  // With no goal watching the label, New goal opens with the Self-healing system card picked.
+  fireEvent.click(screen.getByRole("button", { name: "Send to the self-healing goal" }));
+  await waitFor(() => expect(screen.getByTestId("where-page").textContent).toBe("/goals/new"));
+  gone();
   serve([], () => LIST, true);
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <NeedButton need={{ what: "", ref: "", action: "start_health_goal", signature: "sig-a" }} planning={false} goalId="" label={null} onDone={() => {}} away />
+        <NeedButton need={{ what: "", ref: "", action: "send_to_self_healing", signature: "sig-a" }} planning={false} goalId="" label={null} onDone={() => {}} away />
       </MemoryRouter>
     </MantineProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Fix it" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send to the self-healing goal" }));
   expect(await screen.findByText(/a dismissal needs a reason/)).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open Muxxy Health" }).getAttribute("href")).toBe("/sysadmin/health");
 });
@@ -331,14 +364,15 @@ test("a row names the goal that holds its issue, and the task or goal whose work
   const issue = { ref: "jira:VL-9", url: "", closed_as: "", missing: false, held_by: "g-9" };
   const held = problem({ state: "filed", issue, buttons: ["dismiss", "open_logs"] });
   const free = { ...issue, held_by: "" };
-  const ended = problem({ signature: "sig-b", state: "filed", issue: free, buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-1", status: "canceled", at: NOW, says: "ended canceled without a fix." } });
+  const ended = problem({ signature: "sig-b", state: "filed", issue: free, buttons: ["dismiss", "open_logs"], goal_ended: { id: "g-1", status: "canceled", at: NOW, says: "ended canceled without a fix." } });
   const unmerged = problem({ signature: "sig-c", state: "filed", issue: free, buttons: ["dismiss", "open_logs"], task_id: "t-61885281a206", goal_ended: { id: "g-2", status: "failed", at: NOW, says: "ended without a merged change." } });
-  const dropped = problem({ signature: "sig-d", state: "filed", issue: free, buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-3", status: "dropped", at: NOW, says: "let its issue go without a fix." } });
+  const dropped = problem({ signature: "sig-d", state: "filed", issue: free, buttons: ["dismiss", "open_logs"], goal_ended: { id: "g-3", status: "dropped", at: NOW, says: "let its issue go without a fix." } });
   serve([], () => ({ ...LIST, problems: [held, ended, unmerged, dropped] }));
   draw();
   const [first, second, third, fourth] = await screen.findAllByTestId("health-problem");
   expect(within(first).getByRole("link", { name: "goal g-9" }).getAttribute("href")).toBe("/goals/g-9");
-  expect(within(first).queryByRole("button", { name: "Fix it" })).toBeNull();
+  expect(first.textContent).toContain("goal g-9, which works on it.");
+  expect(within(first).queryByRole("button", { name: "Send to the self-healing goal" })).toBeNull();
   expect(second.textContent).toContain("ended canceled without a fix");
   expect(within(second).getByRole("link", { name: "Goal g-1" }).getAttribute("href")).toBe("/goals/g-1");
   // Its issue's task ended with no merged change: the card names the task, not the goal.
@@ -349,24 +383,13 @@ test("a row names the goal that holds its issue, and the task or goal whose work
   expect(within(fourth).getByRole("link", { name: "Goal g-3" }).getAttribute("href")).toBe("/goals/g-3");
 });
 
-test("Needs you's task policy need opens the task policy", () => {
-  render(
-    <MantineProvider theme={theme}>
-      <MemoryRouter>
-        <NeedButton need={{ what: "", ref: "", action: "fix_task_policy" }} planning={false} goalId="" label={null} onDone={() => {}} away />
-      </MemoryRouter>
-    </MantineProvider>,
-  );
-  expect(screen.getByRole("link", { name: "Open the task policy" }).getAttribute("href")).toBe("/config?kind=task_policy");
-});
-
 test("a merged fix shows its deploy wait, then its verification, and one filed again says why", async () => {
   const fix = { sha: "m".repeat(40), pr_url: "https://github.com/o/muxxy/pull/7", merged_at: NOW, deploy_check: "Deploy", deployed_at: null, deploy_note: "waits for Deploy to pass on a commit that holds the merge", assumed: false, verified_at: null };
   const rows = [
     problem({ state: "fix_merged", goal_id: "g-1", task_id: "t-61885281a206", fix }),
     problem({ signature: "sig-v", state: "verified", goal_ended: { id: "g-2", status: "met", at: NOW, says: "" }, fix: { ...fix, deployed_at: NOW, deploy_note: "", verified_at: NOW }, fix_error: "a person closed VL-9 as won't do, so it was left as it is" }),
-    problem({ signature: "sig-r", state: "filed", buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-3", status: "met", at: NOW, says: "merged a fix that did not hold." }, regressed: { count: 1, at: NOW, seen: 5 }, refiled: "regressed" }),
-    problem({ signature: "sig-c", state: "filed", buttons: ["fix_it", "dismiss", "open_logs"], goal_ended: { id: "g-4", status: "canceled", at: NOW, says: "ended canceled without a fix." }, regressed: { count: 1, at: null, seen: 0 } }),
+    problem({ signature: "sig-r", state: "filed", held: "it came back after a fix was deployed, so a sysadmin decides on the next fix", buttons: ["send", "dismiss", "open_logs"], goal_ended: { id: "g-3", status: "met", at: NOW, says: "merged a fix that did not hold." }, regressed: { count: 1, at: NOW, seen: 5 }, refiled: "regressed" }),
+    problem({ signature: "sig-c", state: "filed", held: "it came back after a fix was deployed, so a sysadmin decides on the next fix", buttons: ["send", "dismiss", "open_logs"], goal_ended: { id: "g-4", status: "canceled", at: NOW, says: "ended canceled without a fix." }, regressed: { count: 1, at: null, seen: 0 } }),
   ];
   serve([], () => ({ ...LIST, problems: rows }));
   draw();
@@ -385,33 +408,16 @@ test("a merged fix shows its deploy wait, then its verification, and one filed a
   expect(back.textContent).toContain("Came back 5 times after its fix was deployed");
   expect(back.textContent).toContain("merged a fix that did not hold");
   expect(within(back).queryByTestId("health-fix")).toBeNull();
-  expect(within(back).getByRole("button", { name: "Fix it" })).toBeTruthy();
+  expect(within(back).getByRole("button", { name: "Send to the self-healing goal" })).toBeTruthy();
   expect(canceled.textContent).toContain("ended canceled without a fix");
 });
 
-test("with automatic start on, a filed high defect says it starts on its own, or which limit holds it", async () => {
-  const filed = { state: "filed", buttons: ["fix_it", "dismiss", "open_logs"] as HealthProblem["buttons"], issue: { ref: "jira:VL-9", url: "", closed_as: "", missing: false, held_by: "" } };
-  serve([], () => ({
-    ...LIST,
-    auto_start: "high",
-    problems: [
-      problem({ ...filed, auto_start: { state: "starts", why: "" } }),
-      problem({ ...filed, signature: "sig-b", auto_start: { state: "held", why: "2 System health goals are open, the most system_parallel (2) allows. It starts on its own when one ends" } }),
-    ],
-  }));
-  draw();
-  const [free, held] = await screen.findAllByTestId("health-problem");
-  expect(within(free).getByTestId("health-auto-start").textContent).toBe("Starts its fix on its own");
-  expect(within(held).getByTestId("health-auto-held").textContent).toContain("the most system parallel (2) allows");
-  expect(within(held).queryByTestId("health-auto-start")).toBeNull();
-});
-
-test("a row the planner says nothing starts for shows nothing of automatic start", async () => {
-  serve([], () => ({ ...LIST, auto_start: "high", problems: [problem({ state: "filed", buttons: ["fix_it", "dismiss", "open_logs"] })] }));
+test("a filed row with the label says nothing of a hold and offers no send", async () => {
+  serve([], () => ({ ...LIST, problems: [problem({ state: "filed", buttons: ["dismiss", "open_logs"] })] }));
   draw();
   const row = (await screen.findAllByTestId("health-problem"))[0];
-  expect(within(row).queryByTestId("health-auto-start")).toBeNull();
-  expect(within(row).queryByTestId("health-auto-held")).toBeNull();
+  expect(within(row).queryByTestId("health-held")).toBeNull();
+  expect(within(row).queryByRole("button", { name: "Send to the self-healing goal" })).toBeNull();
 });
 
 test("a card's top line says its priority, kind and state, its counts and dates fit one line, and a long message folds", async () => {
@@ -737,39 +743,27 @@ test("a card shows the message as it was logged, with the ids it names and no cu
   expect(work.textContent).not.toContain("…");
 });
 
-test("a suggested defect offers File and fix it beside File issue, and one press asks the planner to file and fix", async () => {
+test("a suggested defect offers File issue, and one press asks the planner to file it", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
-  serve(sent, () => ({ ...LIST, problems: [problem({ buttons: ["file_issue", "fix_it", "dismiss", "open_logs"], fix_label: "File and fix it" })] }));
+  serve(sent, () => ({ ...LIST, problems: [problem({ buttons: ["file_issue", "dismiss", "open_logs"] })] }));
   draw();
   const row = await screen.findByTestId("health-problem");
-  expect(within(row).getByRole("button", { name: "File issue" })).toBeTruthy();
-  expect(within(row).queryByRole("button", { name: "Fix it" })).toBeNull();
-  fireEvent.click(within(row).getByRole("button", { name: "File and fix it" }));
-  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/fix", method: "POST", body: null }]));
+  expect(within(row).queryByRole("button", { name: /Fix it|fix it/ })).toBeNull();
+  fireEvent.click(within(row).getByRole("button", { name: "File issue" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/file", method: "POST", body: null }]));
 });
 
-test("with filing off, Fix it is disabled and the card says why, with a link to the settings", async () => {
-  const why = "System health is off: no assignee is set. Fix it under Configuration, System health";
-  serve([], () => ({ ...LIST, problems: [problem({ buttons: ["dismiss", "open_logs"], fix_off: why })] }));
-  draw();
-  const row = await screen.findByTestId("health-problem");
-  expect((within(row).getByRole("button", { name: "Fix it" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(within(row).getByTestId("health-fix-off-why").textContent).toContain("no assignee is set");
-  expect(within(row).getByRole("link", { name: "Open the settings" }).getAttribute("href")).toBe("/config?kind=system_health");
-});
-
-test("with the page's banner saying filing is off, no card says it again", async () => {
-  const why = "System health is off: no assignee is set. Fix it under Configuration, System health";
+test("with the page's banner saying filing is off, no card offers a button that files or sends", async () => {
   serve([], () => ({
     ...LIST,
     filing: { mode: "off", off_because: "Muxxy files no issues until an assignee is set." },
-    problems: [problem({ buttons: ["dismiss", "open_logs"], fix_off: why })],
+    problems: [problem({ state: "filed", held: "a sysadmin dismissed it before, so a sysadmin decides on its fix", buttons: ["dismiss", "open_logs"] })],
   }));
   draw();
   const row = await screen.findByTestId("health-problem");
   expect(await screen.findByTestId("health-filing-off")).toBeTruthy();
-  expect((within(row).getByRole("button", { name: "Fix it" }) as HTMLButtonElement).title).toContain("no assignee is set");
-  expect(within(row).queryByTestId("health-fix-off-why")).toBeNull();
+  expect(within(row).queryByRole("button", { name: "Send to the self-healing goal" })).toBeNull();
+  expect(within(row).queryByRole("button", { name: "File issue" })).toBeNull();
 });
 
 test("a pattern across tasks is filed for a person and offers no fix", async () => {
@@ -784,8 +778,8 @@ test("a pattern across tasks is filed for a person and offers no fix", async () 
 
 test("the badge agrees with the filled button: Fix first, Watching", async () => {
   serve([], () => ({ ...LIST, problems: [
-    problem({ signature: "sig-a", buttons: ["fix_it", "file_issue", "dismiss"], recommended: "fix_it", standing: "Fix first", fix_label: "File and fix it" }),
-    problem({ signature: "sig-b", buttons: ["fix_it", "file_issue", "dismiss"], recommended: "dismiss", standing: "Watching", fix_label: "File and fix it" }),
+    problem({ signature: "sig-a", buttons: ["file_issue", "dismiss"], recommended: "file_issue", standing: "Fix first" }),
+    problem({ signature: "sig-b", buttons: ["file_issue", "dismiss"], recommended: "dismiss", standing: "Watching" }),
   ] }));
   draw();
   const [first, second] = await screen.findAllByTestId("health-problem");
@@ -794,7 +788,7 @@ test("the badge agrees with the filled button: Fix first, Watching", async () =>
   expect(within(first).queryByText("Suggested for a fix")).toBeNull();
   for (const card of [first, second]) {
     const names = within(card).getAllByRole("button").map((b) => b.textContent).filter((t) => t && t !== "Show all");
-    expect(names.slice(0, 3)).toEqual(["File and fix it", "File issue", "Dismiss"]);
+    expect(names.slice(0, 2)).toEqual(["File issue", "Dismiss"]);
   }
 });
 
@@ -809,16 +803,16 @@ test("a card draws its week as a graph, with the fix marked and one word on its 
 });
 
 test("a card's buttons come in the planner's order, the recommended one filled, with why and no amount", async () => {
-  const ranked = problem({ buttons: ["fix_it", "file_issue", "dismiss", "open_logs"], recommended: "dismiss", why_first: "It has not happened in the last day." });
+  const ranked = problem({ state: "filed", buttons: ["send", "dismiss", "open_logs"], recommended: "dismiss", why_first: "It has not happened in the last day." });
   serve([], () => ({ ...LIST, problems: [ranked] }));
   draw();
   const why = await screen.findByTestId("health-why-first");
   expect(why.textContent).toBe("It has not happened in the last day.");
   const card = why.closest("[data-testid='health-problem']") as HTMLElement;
   const names = within(card).getAllByRole("button").map((b) => b.textContent).filter((t) => t && t !== "Show all");
-  expect(names.slice(0, 3)).toEqual(["Fix it", "File issue", "Dismiss"]);
+  expect(names.slice(0, 2)).toEqual(["Send to the self-healing goal", "Dismiss"]);
   expect(within(card).getByRole("button", { name: "Dismiss" }).getAttribute("data-variant")).toBe("filled");
-  expect(within(card).getByRole("button", { name: "File issue" }).getAttribute("data-variant")).toBe("default");
+  expect(within(card).getByRole("button", { name: "Send to the self-healing goal" }).getAttribute("data-variant")).toBe("default");
   // Reading the logs is no move: it is a link with the technical details, never a button beside the moves.
   expect(within(card).queryByRole("button", { name: "Open logs" })).toBeNull();
 });

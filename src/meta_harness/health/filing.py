@@ -21,8 +21,9 @@ and the issue quotes one message as its template, with quoted text and every wor
 text goes through `outbound.prepare` with redaction forced on. The issue is created in the System health
 settings' tracker and project, as their issue type (Jira: GitHub has no issue types, so it is not used there),
 moved to the project's pick-up status and assigned to their assignee. It carries System health's label
-(settings.LABEL), which a goal that watches it fixes, unless the problem waits for a sysadmin, as store.labeled
-decides: such as one the health code logged, or one that came back after a deployed fix.
+(settings.LABEL), which the Self-healing system goal watches and fixes, unless the problem waits for a sysadmin, as
+store.labeled decides: such as one the health code logged, or one that came back after a deployed fix. A sysadmin's
+press of "Send to the self-healing goal" (store.send) lifts that wait, and `send` gives the issue the label at once.
 
 While a problem is filed, `follow` reads its issue and tells it what changed, whatever the settings say now:
 at most once a day, only when the problem's priority changed or its counts rose by half, and once when it goes
@@ -54,7 +55,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import charter, db, outbound
 from meta_harness import problems, prompts
-from meta_harness.health import rules, spend, store
+from meta_harness.health import rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
 from meta_harness.outbound import rules as writing_rules
@@ -130,7 +131,8 @@ BEFORE_SUMMARIES = "(filed before summaries)"
 COMMENT_FAILED_WAIT = timedelta(days=1)
 # The next step an issue's summary is followed by: the issue's own trail says the rest.
 NEXT_FILED = (
-    "Next: a sysadmin goal fixes this issue. A sysadmin starts it from the Health page, or Muxxy starts it on its own."
+    f"Next: the goal that watches the {health_settings.LABEL} label fixes this issue. An issue without the label "
+    "waits for a sysadmin."
 )
 
 # Where code may link to: the code host's own pages. Every other address in a message is taken out.
@@ -660,6 +662,24 @@ async def _relabel(writer: Any, row: dict[str, Any], issue: Issue | None = None)
         row["issue_labeled"] = given
 
 
+async def send(tracker: Any, row: dict[str, Any]) -> None:
+    """Gives a sent problem's issue System health's label now (store.send), rather than at its next read, and keeps
+    that it did (issue_labeled). row: the problem's row as send left it.
+
+    Raises:
+        FilingError: The tracker refused the label. The row still says the issue is to have it, so the next read of
+            the issue gives it (_relabel).
+    """
+    ref = str(row["issue_ref"])
+    try:
+        await _label(_by_ref(tracker, ref), ref, True)
+    except (TrackerError, ValueError) as err:
+        raise FilingError(
+            f"the tracker refused the label on {ref}: {err}. Muxxy adds it when it next reads the issue"
+        ) from err
+    await asyncio.to_thread(_set, str(row["signature"]), issue_labeled=True)
+
+
 async def _existing(writer: Any, health: health_settings.Settings, problem: dict[str, Any]) -> Issue | None:
     """An open issue that holds the problem's signature: the one it was filed as, else one carrying the label, or the
     one System health's issues carried while the label was a setting, whose body names it, else one filed before
@@ -888,12 +908,8 @@ async def _drafted(
         drafted = await draft(problem, code, transport, named, at_raise)
     except FilingError:
         await asyncio.to_thread(_set, problem["signature"], draft_failed_at=now)
-        # Counted against the month's budget at a fixed margin: the gateway gives no cost for a failed draft.
-        await asyncio.to_thread(spend.record, problem["signature"], spend.FAILED, spend.FAILED_DRAFT_USD, now)
         raise
     await asyncio.to_thread(_set, problem["signature"], draft=asdict(drafted), draft_failed_at=None)
-    # Paid now, whether or not its issue is ever filed.
-    await asyncio.to_thread(spend.record, problem["signature"], spend.DRAFT, drafted.usd_cost, now)
     return drafted, True
 
 
@@ -1012,7 +1028,6 @@ async def _file(
             where, outbound.BODY, outbound.GENERATED, Provenance(ISSUE, model=drafted.model, by=by), redact=True
         ),
     )
-    await asyncio.to_thread(spend.record, signature, spend.WRITING, spend.writing([title, text]), now)
     try:
         made = await writer.create_issue(health.repo, title, text, [health_settings.LABEL] if labeled else [])
     except (TrackerError, ValueError) as err:
@@ -1293,9 +1308,9 @@ async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
 async def _sweep(tracker: Any, events: Any, host: Any = None) -> None:
     """System health's filing pass, after the problems are worked out: moves each problem on by the work on its
     issue, and each merged fix toward verified or regressed (health/verifying.py), files what `file_issues` automatic
-    files, starts what `auto_start` starts (health/starting.py), writes the summaries due (health/summary.py), then
-    tells each filed issue what changed, whatever
-    the settings say now. host: the code host the deploys are read from. Never raises: a failure is logged and tried at the next pass."""
+    files, writes the summaries due (health/summary.py), then tells each filed issue what changed, whatever the
+    settings say now. host: the code host the deploys are read from. Never raises: a failure is logged and tried at
+    the next pass."""
     from meta_harness.health import verifying
 
     try:
@@ -1328,24 +1343,11 @@ async def _sweep(tracker: Any, events: Any, host: Any = None) -> None:
             extra={"problem": "defect"},
         )
     try:
-        # Then a sysadmin goal on each filed high defect the automatic start's limits let start (health/starting.py).
-        from meta_harness.health import starting
-
-        health = await asyncio.to_thread(health_settings.current)
-        await asyncio.to_thread(starting.run, events, health)
-    except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
-        log.error(
-            "system health could not start its fixes on its own this pass: %s. It tries at the next",
-            err,
-            extra={"problem": "defect"},
-        )
-    try:
         # Then the summaries due (health/summary.py), before the issues are told what changed, so a new one rides
         # on the comment.
         from meta_harness.health import summary
 
-        health = await asyncio.to_thread(health_settings.current)
-        await summary.run(events, health)
+        await summary.run()
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         log.error(
             "system health could not write its summaries this pass: %s. It tries at the next",

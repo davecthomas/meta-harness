@@ -86,7 +86,7 @@ def empty_health_plan(goal: dict) -> str | None:
     """Why a System health goal's newest plan does nothing, in plain words, when it does and the goal still waits
     on it; None for any other goal or plan. A person's goal with the same plan keeps asking for Plan again. The
     reason is kept on the goal's problem, so the planner can cancel the goal and nothing asks for Plan again."""
-    from meta_harness.health import fixing, goals
+    from meta_harness.health import goals
 
     if goals.signature_of(goal) is None or not planning(goal) or goal.get("plan_task_id"):
         return None
@@ -95,7 +95,7 @@ def empty_health_plan(goal: dict) -> str | None:
     if plan is None or plan.get("invalid") != [plans.DOES_NOTHING]:
         return None
     reason = " ".join(plans.said(plan, goal.get("repos") or []))
-    fixing.plan_refused(goal["id"], reason)
+    goals.plan_refused(goal["id"], reason)
     return reason
 
 

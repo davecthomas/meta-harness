@@ -1,7 +1,6 @@
 {
   "suggestions": true,
   "file_issues": "ask",
-  "auto_start": "off",
   "tracker": "jira",
   "project": "",
   "issue_type": "Bug",
@@ -10,7 +9,5 @@
     "per_day": 20,
     "spread": 3,
     "hours": 6
-  },
-  "monthly_budget": "200.00",
-  "level": "standard"
+  }
 }

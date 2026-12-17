@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ActionIcon, Anchor, Box, Button, Code, Group, Loader, Menu, Paper, Select, Stack, Text, Textarea } from "@mantine/core";
 import { IconCheck, IconDots } from "@tabler/icons-react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../api";
 import type { Send } from "../../client";
 import { buttonLabel, described } from "../../commands";
@@ -19,6 +19,7 @@ import type { Run } from "../../action";
 import { ActionMenu } from "../../components/ActionMenu";
 import { usd } from "../../money";
 import { HEALTH } from "./healthCommands";
+import { SELF_HEALING_START } from "../goals/steps/sources";
 
 // One problem on the Health page, as a card: where it stands and its buttons on top, what was logged, how often
 // and when, and what it names.
@@ -167,8 +168,13 @@ function Actions({ problem, list }: { problem: HealthProblem; list: HealthList }
   // The planner's fixed order (health/moves.py), the same on every card: the one it recommends is the filled button.
   // Reading the logs is no move: it sits with the technical details.
   const look = (move: string) => (problem.recommended ? (problem.recommended === move ? "filled" : "default") : undefined);
-  // File and fix it while the problem has no issue: the planner names it (health/store.py, fix_label).
-  const fixLabel = problem.fix_label || buttonLabel(HEALTH.fix);
+  const navigate = useNavigate();
+  // Its issue gets System health's label. With no goal watching the label, New goal opens with the Self-healing
+  // system card picked, so the goal that starts takes the issue in.
+  const sendToGoal = async (run: Run) => {
+    const sent = await run(described(HEALTH.send, { problem: problem.signature }));
+    if (!sent.goal_id) navigate(SELF_HEALING_START);
+  };
   const where = problem.open_fix;
   const drawn: Record<string, () => ReactNode> = {
     // The setup problem's whole fix is a press away: the page that fixes it, the recommended move.
@@ -183,8 +189,8 @@ function Actions({ problem, list }: { problem: HealthProblem; list: HealthList }
     file_issue: () => (
       <ActionButton key="file_issue" size="xs" variant={look("file_issue")} doing="Filing…" run={settle(() => described(HEALTH.file_issue, { problem: problem.signature }))}>{buttonLabel(HEALTH.file_issue)}</ActionButton>
     ),
-    fix_it: () => (
-      <ActionButton key="fix_it" size="xs" variant={look("fix_it")} doing="Starting…" run={settle(() => described(HEALTH.fix, { problem: problem.signature }))}>{fixLabel}</ActionButton>
+    send: () => (
+      <ActionButton key="send" size="xs" variant={look("send")} doing="Sending…" run={sendToGoal}>{buttonLabel(HEALTH.send)}</ActionButton>
     ),
     dismiss: () => <Dismiss key="dismiss" problem={problem} choices={list.dismiss_for} first={problem.recommended === "dismiss"} />,
     undismiss: () => (
@@ -194,9 +200,6 @@ function Actions({ problem, list }: { problem: HealthProblem; list: HealthList }
   return (
     <Group gap="xs" wrap="wrap" justify="flex-end">
       {problem.buttons.map((move) => drawn[move]?.())}
-      {problem.fix_off && (
-        <Button size="xs" disabled title={problem.fix_off} data-testid="health-fix-off">{fixLabel}</Button>
-      )}
       <More problem={problem} kinds={list.kinds} />
     </Group>
   );
@@ -314,7 +317,7 @@ function Refiled({ problem }: { problem: HealthProblem }) {
   return null;
 }
 
-// What else stands in the way of its fix, or what starts it, a short dimmed line each.
+// What else stands in the way of its fix, or why it waits for a sysadmin, a short dimmed line each.
 function Notes({ problem }: { problem: HealthProblem }) {
   const ended = problem.goal_ended;
   return (
@@ -322,7 +325,7 @@ function Notes({ problem }: { problem: HealthProblem }) {
       <Refiled problem={problem} />
       {problem.issue?.held_by && (
         <Text size="xs" c="dimmed" component="div">
-          Its issue belongs to <Anchor component={Link} to={`/goals/${problem.issue.held_by}`} size="xs">goal {problem.issue.held_by}</Anchor>. Remove the issue from that goal to fix it here.
+          Its issue belongs to <Anchor component={Link} to={`/goals/${problem.issue.held_by}`} size="xs">goal {problem.issue.held_by}</Anchor>, which works on it.
         </Text>
       )}
       {ended && !problem.goal_id && !problem.fix && (
@@ -336,11 +339,8 @@ function Notes({ problem }: { problem: HealthProblem }) {
         </Text>
       )}
       {problem.fix_error && <Text size="xs" c="dimmed" component="div" style={BREAKS}><Said raw={problem.fix_error} inline /></Text>}
-      {problem.auto_start?.state === "starts" && (
-        <Text size="xs" c="dimmed" data-testid="health-auto-start">Starts its fix on its own</Text>
-      )}
-      {problem.auto_start?.state === "held" && (
-        <Text size="xs" c="dimmed" component="div" data-testid="health-auto-held" style={BREAKS}>Not starting on its own: <Said raw={problem.auto_start.why} inline /></Text>
+      {problem.held && (
+        <Text size="xs" c="dimmed" component="div" data-testid="health-held" style={BREAKS}>Its issue has no label: <Said raw={problem.held} inline /></Text>
       )}
     </>
   );
@@ -401,13 +401,6 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
             {/* Why the first button is first, as the planner says it, above the buttons it explains. */}
             {problem.why_first && <Text size="xs" ta="right" data-testid="health-why-first" style={BREAKS}>{problem.why_first}</Text>}
             {!over && <Actions problem={problem} list={list} />}
-            {/* Said once, in the page's banner, when the settings turn filing and fixing off for every card. */}
-            {problem.fix_off && !(list.suggestions && list.filing?.mode === "off" && !/task polic/i.test(problem.fix_off)) && (
-              <Group gap={6} justify="flex-end" wrap="wrap" data-testid="health-fix-off-why">
-                <Text size="xs" c="dimmed" component="div" style={BREAKS}><Said raw={problem.fix_off} inline /></Text>
-                <Anchor component={Link} to={`/config?kind=${/task polic/i.test(problem.fix_off) ? "task_policy" : "system_health"}`} size="xs">Open the settings</Anchor>
-              </Group>
-            )}
           </Stack>
         </Group>
         {/* What it is about and what to do, when its record says: one card for every line that logged the cause. */}

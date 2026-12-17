@@ -125,11 +125,10 @@ def test_a_read_older_than_an_item_is_listed_is_forgotten(world: World) -> None:
     assert kept == [("new",)]
 
 
-def test_a_goal_started_on_its_own_links_to_the_goal_and_one_a_sysadmin_started_informs_nobody(world: World) -> None:
+def test_a_goal_system_health_started_before_the_self_healing_goal_informs_nobody(world: World) -> None:
     http, events, signature = world
     _event(events, "health_goal_started", {"signature": signature, "goal_id": "g-1", "by": "auto_start"})
-    _event(events, "health_goal_started", {"signature": signature, "goal_id": "g-2", "by": "root@example.com"})
-    assert [(i["kind"], i["to"]) for i in _served(http, ROOT)["informs"]] == [("goal_started", "/goals/g-1")]
+    assert _served(http, ROOT)["informs"] == []
 
 
 def test_an_item_older_than_a_week_or_of_no_time_is_not_listed(world: World) -> None:

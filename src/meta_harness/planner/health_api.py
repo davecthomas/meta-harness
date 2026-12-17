@@ -6,8 +6,9 @@
     POST /v1/sysadmin/health/{signature}/undismiss    undo its dismissal
     POST /v1/sysadmin/health/{signature}/file         file it as an issue, or link it to the open issue that
                                                       already holds its signature (health/filing.py)
-    POST /v1/sysadmin/health/{signature}/fix          file it first when it has no open issue, then start a sysadmin goal on
-                                                      its issue (health/fixing.py)
+    POST /v1/sysadmin/health/{signature}/send         send a filed problem that waits for a sysadmin to the
+                                                      Self-healing system goal: its issue gets System health's label,
+                                                      and that goal works on it again (store.send)
     PUT  /v1/sysadmin/health/{signature}/kind         set its kind, which every sweep keeps for the signature, or
                                                       give it back to the rules with none
 
@@ -17,7 +18,7 @@ The problems are the deployment's, so only a sysadmin reads or changes them: the
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import Depends, FastAPI, Query
@@ -25,9 +26,10 @@ from pydantic import BaseModel, Field
 
 from meta_harness.work import Work
 from meta_harness import auth, db, outbound, outside
-from meta_harness.health import causes, destination, filing, fixing, moves, rules, store, verifying
+from meta_harness.health import causes, destination, filing, moves, rules, store, verifying
 from meta_harness.health import settings as health_settings
-from meta_harness.planner import actions
+from meta_harness.planner import actions, aside_api, self_healing
+from meta_harness.tasks.client import TaskApiError
 from meta_harness import errors
 from meta_harness import inbound
 
@@ -79,22 +81,32 @@ def _filing() -> tuple[str, str]:
     return filing.mode(settings), health_settings.stopped(settings)
 
 
-def _fixing() -> str:
-    """Why Fix it is off now, saying what to fix: the settings, or no task slot kept for System health. Empty when a
-    goal may start."""
-    try:
-        settings = health_settings.current()
-    except Exception as err:  # noqa: BLE001 - nothing is started while the settings cannot be read
-        return f"the System health settings could not be read: {err}. {health_settings.FIX}"
-    return fixing.refusal(settings) or fixing.slots_refusal() or ""
+# Ended tasks the Self-healing system goal's retry sends back to work: a closed task was not left by a failure.
+RETRIED = ("failed", "canceled")
 
 
-def _auto_start() -> str:
-    """The auto_start setting, off when the settings cannot be read."""
-    try:
-        return health_settings.current().auto_start
-    except Exception:  # noqa: BLE001 - nothing starts on its own while the settings cannot be read
-        return "off"
+def _retry_ended(tasks: Any, ref: str, who: str) -> tuple[str, list[str]]:
+    """Sends the issue's ended tasks back to work when the Self-healing system goal holds it and every task of it
+    ended without a merged change: through the Task API, as the sysadmin pressing Retry on each would
+    (aside_api.restart). Returns the goal that watches System health's label ("" when none does) and the tasks sent
+    back.
+
+    Raises:
+        TaskApiError: The Task API refused a task or did not answer.
+        errors.NotNow: A task has nothing of its own to try.
+    """
+    watching = self_healing.watching()
+    if watching is None:
+        return "", []
+    found = verifying.work_on(ref)
+    if found.goal != watching["id"] or not found.ended:
+        return watching["id"], []
+    retried = []
+    for task_id, status in found.tasks:
+        if status in RETRIED:
+            aside_api.restart(tasks, tasks.get(task_id), who)
+            retried.append(task_id)
+    return watching["id"], retried
 
 
 def register(
@@ -102,13 +114,13 @@ def register(
     operator: Callable[..., str],
     tracker: Any = None,
     events: Any = None,
-    started: Callable[[dict, str], Awaitable[None]] | None = None,
+    tasks: Any = None,
     apps: Any = None,
 ) -> None:
     """Adds the Health page's routes. The edge lets only a sysadmin reach them; admin_only holds the rule too.
-    tracker and events: what File issue writes to and records on. started: what sets a goal Fix it started going,
-    as a goal a person creates is (its first sweep); None leaves it to the next timed sweep. apps: the
-    deployment's GitHub Apps, whose own pages a card's button opens; None leaves the button on the general page."""
+    tracker and events: what File issue and Send to the self-healing goal write to and record on. tasks: the Task
+    API, which a send asks to retry the Self-healing system goal's ended task. apps: the deployment's GitHub Apps,
+    whose own pages a card's button opens; None leaves the button on the general page."""
 
     def _app_pages() -> dict[str, str]:
         # A route that works in a thread has no event loop of its own: the read runs in one made for it.
@@ -153,13 +165,11 @@ def register(
             titles = filing.titles(
                 sorted({n for p in (*found, *quiet) for n in (*p["tasks"], *p["goals"])}), with_names=True
             )
-        fixing_off = _fixing()
-        auto = _auto_start() if not fixing_off else "off"
         # The GitHub App's own page is asked for only when a card's button goes there.
         to_app = any(str(p.get("fix_at") or "").startswith(destination.APP) for p in (*found, *quiet))
         pages = _app_pages() if to_app else {}
         for problem in (*found, *quiet):
-            _final(problem, how, fixing_off, auto)
+            store.final(problem, how == filing.OFF)
             # The buttons best first, with the recommended one and why (health/moves.py).
             moves.rank(problem, fixes)
             # A setup problem whose log call named where it is fixed gets a button there, first (health/destination.py).
@@ -178,9 +188,6 @@ def register(
             "dismiss_for": list(rules.DISMISS_FOR),
             # How suggested defects are filed (ask, automatic or off), and why filing is off when it is.
             "filing": {"mode": how, "off_because": off_because},
-            # Whether a filed high defect starts its fix on its own (health/starting.py): high, or off while the
-            # setting is off or nothing may start. A row's auto_start says whether it starts, or why it waits.
-            "auto_start": auto,
             # The title of each task and goal a problem names, by its id, with a task's short name after its title:
             # what the page's search finds a problem by.
             "titles": titles,
@@ -213,48 +220,33 @@ def register(
             ) from None
         return {"signature": signature, "state": rules.FILED, **filed}
 
-    @app.post("/v1/sysadmin/health/{signature}/fix", dependencies=[Depends(auth.admin_only)])
-    async def fix_it(signature: str, who: str = Depends(operator)) -> dict:
-        """Starts a sysadmin goal on the filed problem's issue, with System health's goal budget as a hard cap, and
-        moves the problem to fixing."""
+    @app.post("/v1/sysadmin/health/{signature}/send", dependencies=[Depends(auth.admin_only)])
+    async def send(signature: str, who: str = Depends(operator)) -> dict:
+        """Sends a filed problem that waits for a sysadmin to the Self-healing system goal: the row stops holding it
+        (store.send), the goal's ended task on its issue goes back to work, and the issue gets System health's
+        label. goal_id: the goal that watches the label, "" when none does, so the page opens New goal with the
+        Self-healing system card picked."""
         try:
             signature = await asyncio.to_thread(_current, signature)
-            await _filed_first(signature, who)
-            goal = await asyncio.to_thread(fixing.start, signature, events, who)
+            if why := await asyncio.to_thread(_refusal):
+                raise errors.NotNow(why)
+            moved, row = await asyncio.to_thread(_send, signature)
         except store.NotFound:
             raise errors.NotThere(_gone(signature)) from None
-        except store.Refused as err:
-            raise errors.NotNow(str(err)) from None
-        except outbound.Blocked as err:
-            raise errors.YoursToFix(f"{err}. Nothing was filed") from None
+        _recorded(events, [moved], "a sysadmin sent it to the self-healing goal")
+        ref = str(row["issue_ref"])
+        try:
+            goal_id, retried = await asyncio.to_thread(_retry_ended, tasks, ref, who)
+        except TaskApiError as err:
+            raise errors.OutsideError(
+                f"the task service did not send the task for {ref} back to work: {err.detail}. Open the task and "
+                "press Retry"
+            ) from None
+        try:
+            await filing.send(tracker, row)
         except filing.FilingError as err:
             raise errors.OutsideError(str(err)) from None
-        except Exception as err:  # noqa: BLE001 - every failure answers with what to do
-            log.error(
-                "Fix it failed for problem %s: %s: %s", signature, type(err).__name__, err, extra={"problem": "defect"}
-            )
-            raise errors.Fault(
-                "Muxxy could not start a goal on the problem. The planner's log says why. Try Fix it again later"
-            ) from None
-        if started is not None:
-            try:
-                await started(goal, who)
-            except Exception as err:  # noqa: BLE001 - the goal is made and active: the next timed sweep starts it
-                log.warning(
-                    "goal %s: its first sweep could not start now, and the next one starts it: %s", goal["id"], err,
-                    extra={"problem": "defect"},
-                )  # fmt: skip
-        return {"signature": signature, "state": rules.FIXING, "goal_id": goal["id"]}
-
-    async def _filed_first(signature: str, who: str) -> None:
-        """Files the problem when Fix it is pressed on one with no open issue, so one press files it and starts
-        its goal. A problem already filed with an open issue goes straight to its goal."""
-        with db.session(autocommit=True) as conn:
-            problem = store.one(conn, signature)
-        if "file_issue" in store.buttons(problem):
-            if why := await asyncio.to_thread(fixing.slots_refusal):
-                raise store.Refused(why)  # before filing: no issue is left with no goal to fix it
-            await filing.file(signature, tracker, events, who)
+        return {"signature": signature, "state": moved.state, "goal_id": goal_id, "retried": retried}
 
     @app.post("/v1/sysadmin/health/{signature}/dismiss", dependencies=[Depends(auth.admin_only)])
     def dismiss(signature: str, body: Dismissal, who: str = Depends(operator)) -> dict:
@@ -330,9 +322,20 @@ def _card(conn: Any, signature: str) -> list[str]:
     return [signature]
 
 
-def _final(problem: dict, how: str, fixing_off: str, auto: str) -> None:
-    """The problem as the page shows it now (store.final). Every problem the page serves goes through here."""
-    store.final(problem, how == filing.OFF, fixing_off, auto, filing_auto=how == filing.AUTOMATIC)
+def _refusal() -> str:
+    """Why no issue may get the label now: filing's refusal (suggestions or System health off), saying what to fix.
+    Empty when one may."""
+    try:
+        settings = health_settings.current()
+    except Exception as err:  # noqa: BLE001 - nothing is sent while the settings cannot be read
+        return f"the System health settings could not be read: {err}. {health_settings.FIX}"
+    return filing.refusal(settings) or ""
+
+
+def _send(signature: str) -> tuple[store.Moved, dict]:
+    """store.send, as the deployment: another person's goal may hold the problem's issue."""
+    with Work.for_deployment("the problems System health lists").run(), db.session(autocommit=True) as conn:
+        return store.send(conn, signature)
 
 
 def _summaries_wait() -> dict[str, str]:

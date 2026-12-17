@@ -264,7 +264,7 @@ def test_the_logs_are_searched_by_what_every_time_the_line_was_logged_has_in_com
 def _row(**given: Any) -> dict:
     return {
         "state": rules.SEEN, "priority": rules.NORMAL, "kind": rules.WORK, "buttons": ["open_logs"], "message": "",
-        "filing_error": "", "fix_error": "", "auto_start": {"state": "none", "why": ""}, "goal_id": "", "refiled": "",
+        "filing_error": "", "fix_error": "", "goal_id": "", "refiled": "",
         **given,
     }  # fmt: skip
 
@@ -281,13 +281,12 @@ def _row(**given: Any) -> dict:
         {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.FILED},
         {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.REGRESSED},
         {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.FILED, "goal_id": "g-1", "refiled": "regressed"},
-        # Something failed or was held.
+        # Something failed.
         {"filing_error": "the tracker refused it"},
         {"kind": rules.DEFECT, "state": rules.FIXING, "fix_error": "the code host refused the branch"},
-        {"kind": rules.DEFECT, "state": rules.FILED, "auto_start": {"state": "held", "why": "a limit"}},
-        # An action is offered.
+        # An action is offered: here, one held for a sysadmin is offered Send to the self-healing goal.
         {"kind": rules.DEFECT, "state": rules.SUGGESTED, "buttons": ["file_issue", "dismiss"]},
-        {"kind": rules.DEFECT, "state": rules.FILED, "buttons": ["fix_it", "dismiss"]},
+        {"kind": rules.DEFECT, "state": rules.FILED, "buttons": ["send", "dismiss"]},
     ],
 )
 def test_a_problem_that_needs_a_sysadmin_is_marked_for_attention(given: dict) -> None:

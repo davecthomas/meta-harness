@@ -15,7 +15,6 @@ GIVEN = {"load"}
 NOT_MOVED = {
     "base_fix.py",
     "github_api.py",
-    "health_api.py",
     "intake.py",
     "lessons.py",
     "plan_api.py",

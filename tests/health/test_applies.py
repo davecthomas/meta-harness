@@ -30,7 +30,7 @@ class Recorded:
 def _served(conn: psycopg.Connection, now=NOW) -> dict[str, dict[str, Any]]:
     rows = store.listed(conn, now=now)
     for row in rows:
-        store.final(row, False, "", "off")
+        store.final(row, False)
         destination.apply(row, row.get("fix_at"))
     return {row["signature"]: row for row in rows}
 
@@ -258,7 +258,6 @@ def test_a_defect_quiet_for_a_day_is_filed_by_nobody(conn: psycopg.Connection) -
     assert [p["signature"] for p in changed] == ["sig-a"]
     row = _served(conn, day_on)["sig-a"]
     assert row["state"] == rules.SUGGESTED and row["buttons"] == ["open_logs"]
-    assert not store._files_itself({**row, "priority": rules.HIGH})
 
 
 def test_a_settings_place_may_name_its_setting_and_still_opens_its_page() -> None:

@@ -217,8 +217,8 @@ def _old_row(conn, signature: str, path: str, **columns) -> None:
 
 @pytest.fixture
 def goal(conn):
-    """A sysadmin goal made for OLD_A, and the tables resign moves with a row, empty."""
-    conn.execute("TRUNCATE planner.health_auto_start, planner.health_spend")
+    """A System health goal made for OLD_A, and the tables resign moves with a row, empty."""
+    conn.execute("TRUNCATE planner.health_spend")
     made = f"g-{uuid.uuid4().hex[:12]}"
     goal_rows.insert(
         conn,
@@ -235,7 +235,7 @@ def goal(conn):
     )
     yield made
     conn.execute("DELETE FROM planner.goal WHERE id = %s", (made,))
-    conn.execute("TRUNCATE planner.health_auto_start, planner.health_spend")
+    conn.execute("TRUNCATE planner.health_spend")
 
 
 def test_a_row_keyed_before_signatures_held_the_file_moves_whole_with_what_names_it(conn, goal):
@@ -252,9 +252,6 @@ def test_a_row_keyed_before_signatures_held_the_file_moves_whole_with_what_names
         (OLD_A, NOW),
     )
     conn.execute(
-        "INSERT INTO planner.health_auto_start (goal_id, signature, started_at) VALUES ('g-x', %s, %s)", (OLD_A, NOW)
-    )
-    conn.execute(
         "INSERT INTO planner.health_spend (at, signature, what, usd) VALUES (%s, %s, 'draft', 1)", (NOW, OLD_A)
     )
     assert store.resign(conn) == 1
@@ -266,7 +263,7 @@ def test_a_row_keyed_before_signatures_held_the_file_moves_whole_with_what_names
         "dismissed", "setup", "not ours", "jira:VL-9",
     )  # fmt: skip
     assert (moved["goal_id"], moved["regressed_count"]) == ("g-000000000abc", 2)
-    for table in ("health_sighting", "health_auto_start", "health_spend"):
+    for table in ("health_sighting", "health_spend"):
         assert conn.execute(f"SELECT signature FROM planner.{table}").fetchall() == [(new,)], table
     assert conn.execute("SELECT source FROM planner.goal WHERE id = %s", (goal,)).fetchone() == (
         ["system_health", new],
@@ -312,9 +309,6 @@ def test_two_rows_of_one_problem_are_merged_keeping_every_choice(conn, goal):
             (signature, position, NOW - timedelta(hours=1)),
         )
     conn.execute(
-        "INSERT INTO planner.health_auto_start (goal_id, signature, started_at) VALUES ('g-x', %s, %s)", (OLD_A, NOW)
-    )
-    conn.execute(
         "INSERT INTO planner.health_spend (at, signature, what, usd) VALUES (%s, %s, 'draft', 1)", (NOW, OLD_A)
     )
     assert store.resign(conn) == 1
@@ -333,7 +327,7 @@ def test_two_rows_of_one_problem_are_merged_keeping_every_choice(conn, goal):
     assert conn.execute("SELECT sum(count) FROM planner.health_sighting WHERE signature = %s", (new,)).fetchone() == (
         6,
     )
-    for table in ("health_auto_start", "health_spend"):
+    for table in ("health_spend",):
         assert conn.execute(f"SELECT signature FROM planner.{table}").fetchall() == [(new,)], table
     assert conn.execute("SELECT source FROM planner.goal WHERE id = %s", (goal,)).fetchone() == (
         ["system_health", new],
@@ -451,7 +445,7 @@ def test_a_warning_three_tasks_shared_is_kept_as_a_pattern_and_offers_no_fix(con
     found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
     shared, own = found["sig-shared"], found["sig-own"]
     assert (shared["kind"], shared["shared_work"], store.pattern(shared)) == (rules.DEFECT, True, True)
-    assert "fix_it" not in store.buttons(shared) and "file_issue" in store.buttons(shared)
+    assert "send" not in store.buttons(shared) and "file_issue" in store.buttons(shared)
     assert (own["shared_work"], store.pattern(own)) == (False, False) and "file_issue" in store.buttons(own)
     kept = conn.execute("SELECT shared_work FROM planner.health_problem WHERE signature = 'sig-shared'").fetchone()
     assert kept[0] is True
@@ -499,7 +493,7 @@ def test_a_problem_seen_only_while_a_deploy_restarted_the_services_is_the_deploy
     cut = found["sig-cut"]
     assert (cut["kind"], cut["priority"], cut["state"]) == (rules.DEPLOY, rules.NORMAL, rules.SEEN)
     assert not store.attention({**cut, "buttons": store.buttons(cut)})
-    assert "file_issue" not in store.buttons(cut) and "fix_it" not in store.buttons(cut)
+    assert "file_issue" not in store.buttons(cut) and "send" not in store.buttons(cut)
 
 
 def test_a_problem_that_goes_on_after_the_deploy_is_judged_by_what_came_after(conn):

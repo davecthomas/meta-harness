@@ -16,14 +16,11 @@ afterEach(() => {
 const DOC = {
   suggestions: true,
   file_issues: "ask",
-  auto_start: "off",
   tracker: "jira",
   project: "VL",
   issue_type: "Bug",
   assignee: "",
   high: { per_day: 20, spread: 3, hours: 6 },
-  monthly_budget: "200.00",
-  level: "standard",
 };
 
 const JIRA = {
@@ -89,7 +86,7 @@ test("the settings show the tracker, project and person by name, and say filing 
   expect(await screen.findByText("Jira")).toBeTruthy();
   expect(await screen.findByText("Voltron (VL)")).toBeTruthy();
   expect(screen.getByText("Bug")).toBeTruthy();
-  expect((await screen.findByTestId("assignee-unmatched")).textContent).toBe("No account on VL matches your email. Filing and starting fixes wait until you pick someone.");
+  expect((await screen.findByTestId("assignee-unmatched")).textContent).toBe("No account on VL matches your email. Filing waits until you pick someone.");
   // The lists are asked of the tracker for the project picked.
   await waitFor(() => expect(asked).toContain("/v1/trackers/jira/choices/issue_type?project=VL"));
   expect(asked).toContain("/v1/trackers/jira/choices/assignee?project=VL");
@@ -126,12 +123,10 @@ test("a list that cannot be read says why, and the value can still be typed", as
 test("a refused save's reasons show beside the setting each names", async () => {
   const reasons = [
     "high.per_day must be a whole number above 0: how many times a day a defect is seen before it is high",
-    "level must be one of ask (Chill), standard (Standard), full (Assertive), yolo (YOLO), not 'turbo'",
-    "monthly_budget must be an amount above 0 and at most 1000.00: what System health may spend by itself in a month",
+    "issue_type is the name of one of the project's issue types, such as Bug, or empty until you pick one",
   ];
   expect(reasonTarget("system_health", DOC, reasons[0])).toBe("high.per_day");
-  expect(reasonTarget("system_health", DOC, reasons[1])).toBe("level");
-  expect(reasonTarget("system_health", DOC, reasons[2])).toBe("monthly_budget");
+  expect(reasonTarget("system_health", DOC, reasons[1])).toBe("issue_type");
   show(DOC, reasons);
   for (const reason of reasons) expect(await screen.findByText(reason)).toBeTruthy();
 });
@@ -162,17 +157,12 @@ test("a tracker with no projects shows no issue type, and its person is typed wi
   expect(screen.queryByTestId("unlisted-assignee")).toBeNull();
 });
 
-test("the level is picked on the scale every goal uses, and Assertive says a fix merges on its own", async () => {
-  const staged: [unknown[], unknown][] = [];
-  show(DOC, [], "ok", staged);
-  expect(await screen.findByTestId("autonomy-yolo")).toBeTruthy();
-  expect(screen.getByTestId("autonomy-says").textContent).toMatch(/you merge each pull request/i);
-  fireEvent.click(screen.getByTestId("autonomy-full"));
-  expect(staged[staged.length - 1]).toEqual([["level"], "full"]);
-  cleanup();
-  vi.unstubAllGlobals();
-  show({ ...DOC, level: "full" });
-  expect((await screen.findByTestId("autonomy-says")).textContent).toMatch(/it merges each pull request/);
+test("the tab sets no fix: no Starting a fix, Monthly budget or Level, which the self-healing goal holds", async () => {
+  show({ ...DOC, auto_start: "high", monthly_budget: "200.00", level: "full" });
+  await screen.findByTestId("high-preview");
+  for (const gone of ["Starting a fix", "Monthly budget", "Level"]) expect(screen.queryByText(gone)).toBeNull();
+  expect(screen.queryByTestId("autonomy-full")).toBeNull();
+  expect(screen.getByTestId("fixing-none")).toBeTruthy();
 });
 
 test("no field sets the repo or a goal's budget, and the repo shown is the one Muxxy runs from", async () => {
@@ -187,16 +177,6 @@ test("no field sets the repo or a goal's budget, and the repo shown is the one M
   expect(await screen.findByText("Not registered yet")).toBeTruthy();
 });
 
-test("the monthly budget reads in dollars and cents, and says when it is not set", async () => {
-  show({ ...DOC, monthly_budget: "200" });
-  expect(await screen.findByText("Each month: $200.00")).toBeTruthy();
-  cleanup();
-  vi.unstubAllGlobals();
-  const { monthly_budget: _, ...unset } = DOC;
-  show(unset);
-  expect(await screen.findByText("Each month: not set")).toBeTruthy();
-});
-
 test("a GitHub assignee is picked from Muxxy's own repo's people", async () => {
   const asked = show({ ...DOC, tracker: "github", project: "", issue_type: "" });
   await waitFor(() => expect(asked).toContain("/v1/trackers/github/choices/assignee?repo=o%2Fr"));
@@ -205,13 +185,20 @@ test("a GitHub assignee is picked from Muxxy's own repo's people", async () => {
 test("a stored document's removed settings are dropped by the next change", async () => {
   const staged: [unknown[], unknown][] = [];
   const schedule = { timezone: "America/Chicago", off_hours: { from: 19, to: 5 }, quiet: { from: 0, to: 4 } };
-  const old = { ...DOC, repo: "o/gone", goal_budget: "25.00", goal_budget_mode: "block", autonomy: "standard", auto_merge: false, starts_per_day: 3, schedule, label: "fix-me" };
+  const old = {
+    ...DOC, repo: "o/gone", goal_budget: "25.00", goal_budget_mode: "block", autonomy: "standard", auto_merge: false, starts_per_day: 3, schedule, label: "fix-me",
+    auto_start: "high", level: "yolo", monthly_budget: "200.00",
+  };
   show(old, [], "ok", staged);
-  fireEvent.click(await screen.findByTestId("autonomy-ask"));
+  await screen.findByText("Voltron (VL)");
+  fireEvent.click(screen.getByRole("button", { name: "Edit Issue tracker" }));
+  fireEvent.click(await screen.findByRole("option", { name: "GitHub Issues", hidden: true }));
+  await waitFor(() => expect(staged.length).toBeGreaterThan(0));
   const [path, value] = staged[staged.length - 1] as [unknown[], Record<string, unknown>];
   expect(path).toEqual([]);
-  expect(value).toEqual({ ...DOC, level: "ask" });
+  expect(value).toEqual({ ...DOC, tracker: "github", project: "", issue_type: "", assignee: "" });
   for (const key of REMOVED) expect(key in value).toBe(false);
+  for (const key of ["auto_start", "level", "monthly_budget"]) expect(REMOVED).toContain(key);
 });
 
 test("when a defect is high reads as one sentence, each line with its number, unit and time span", async () => {

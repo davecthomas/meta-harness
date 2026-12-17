@@ -23,6 +23,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
 import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
+import { SELF_HEALING_START } from "./steps/sources";
 import { PLAN } from "./planCommands";
 import { useData } from "../../data";
 
@@ -157,27 +158,30 @@ function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () 
   );
 }
 
-// Fix it, for a high problem filed as an issue: starts a sysadmin goal on that issue. A refusal says why beside it.
-// label: File and fix it while the problem has no issue, as the planner says it (health/store.py, fix_label).
-function StartHealthGoal({ signature, label, onDone }: { signature: string; label: string; onDone: () => void }) {
+// Send to the self-healing goal, for a filed problem that waits for a sysadmin: its issue gets System health's label,
+// so the goal that watches the label fixes it. With no goal watching it, New goal opens with the Self-healing system
+// card picked. A refusal says why beside it.
+function SendToSelfHealing({ signature, onDone }: { signature: string; onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
   return (
     <Group gap="xs" wrap="wrap">
       <ActionButton
         size="xs"
         color="teal"
-        doing="Starting…"
+        doing="Sending…"
         run={async (run) => {
           try {
-            await run(described(HEALTH.fix, { problem: signature }));
+            const sent = await run(described(HEALTH.send, { problem: signature }));
             setError(null);
             onDone();
+            if (!sent.goal_id) navigate(SELF_HEALING_START);
           } catch (err) {
             setError(errorText(err));
           }
         }}
       >
-        {label}
+        {buttonLabel(HEALTH.send)}
       </ActionButton>
       {error && (
         <>
@@ -216,7 +220,7 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, sho
 
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
-  | "approve_plan" | "accept_fix" | "build_plan" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "start_health_goal" | "fix_task_policy"
+  | "approve_plan" | "accept_fix" | "build_plan" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "send_to_self_healing"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github" | "no_repo_found" | "resume"
   // A check's time limit that is too low in a repo, listed once for the repo (planner/check_limits.py).
   | "raise_check_limit"
@@ -247,7 +251,7 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // the code is not to blame. A need from before it was served shows Fix it.
 // search: for fix_problem and check_events, the words the Logs page looks for to show the problem.
 // scope, issues: for grant_github, the GitHub permission asked for and the refs of the issues held until it is given.
-// signature: for file_health_issue and start_health_goal, the problem its button files or starts a goal for.
+// signature: for file_health_issue and send_to_self_healing, the problem its button files or sends.
 // awaited_id: for awaited_stopped, the goal that stopped, which its button opens.
 // key: the need's name in GET /v1/needs (planner/needs.py key_of). A link to the need and its Board card name it
 // by this key, so two needs with one action each open at their own card. None for a need read another way.
@@ -409,12 +413,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     // A high defect System health suggests: filed as an issue in the System health settings' tracker.
     case "file_health_issue":
       return <FileHealthIssue signature={need.signature ?? ""} onDone={onDone} />;
-    // A high defect filed as an issue: a sysadmin goal starts on the issue.
-    case "start_health_goal":
-      return <StartHealthGoal signature={need.signature ?? ""} label={need.label || "Fix it"} onDone={onDone} />;
-    // The task policy keeps no task slot for System health's goals: set system_parallel there.
-    case "fix_task_policy":
-      return <Button size="xs" variant="default" component={Link} to="/config?kind=task_policy">Open the task policy</Button>;
+    // A filed problem that waits for a sysadmin: its issue gets System health's label.
+    case "send_to_self_healing":
+      return <SendToSelfHealing signature={need.signature ?? ""} onDone={onDone} />;
     // An issue Muxxy filed that did not reach its project's pick-up status: Issue trackers, where the pick-up
     // status is chosen, then the issue itself, whose workflow may lack the move.
     case "move_filed_issue": {

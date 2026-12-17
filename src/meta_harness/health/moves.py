@@ -5,9 +5,9 @@ one recommended. The planner picks it here from the problem's own facts and how 
 the facts it picked from (`why`), and names where the problem stands to match (`standing`), so the badge, the
 filled button and the sentence under them never disagree.
 
-A move is something a button does in full. Its button names no amount: what a fix may spend is the task
-policy's goal limit, a setting, shown where it is set. Reading is never a move: the logs stay on the card, beside
-what a service logged.
+A move is something a button does in full. Filing a defect's issue is its fix too: the issue gets System health's
+label, and the Self-healing system goal fixes it, unless the problem waits for a sysadmin (store.auto_hold). Then
+SEND gives it the label. Reading is never a move: the logs stay on the card, beside what a service logged.
 """
 
 from dataclasses import dataclass
@@ -20,8 +20,8 @@ from meta_harness.health import rules
 
 # The moves, with what each button does, in the order the card draws them.
 MOVES = {
-    "fix_it": "File its issue when it has none, then start a goal that fixes it in Muxxy's own repo.",
-    "file_issue": "File its issue in the tracker, for a person to fix, and start nothing.",
+    "send": "Give its issue System health's label, so the goal that watches the label fixes it.",
+    "file_issue": "File its issue in the tracker, with System health's label unless it waits for a sysadmin.",
     "dismiss": "Stop suggesting a fix for it, for the time picked.",
     "undismiss": "Undo its dismissal.",
 }
@@ -30,11 +30,11 @@ LOUD_PER_DAY = 20
 # How much a problem must need a fix before a fix is recommended over letting it go: a normal defect seen 4 times
 # in a day.
 WORTH_FIXING = Decimal("0.5")
-# Fixes of one problem that did not hold, after which a person fixes it: the next is filed, not started.
+# Fixes of one problem that did not hold, after which a person fixes it: SEND is not recommended.
 FAILED_FIXES = 2
 # Fixes checked across the deployment, past which a record of fixes that rarely hold sends a fix to a person too.
 KNOWN_FIXES = 4
-# The share of Muxxy's fixes that must hold for it to start the next one on a normal defect.
+# The share of Muxxy's fixes that must hold for SEND to be recommended on a normal defect.
 HOLDS = Decimal("0.3")
 
 
@@ -86,20 +86,21 @@ def times(count: int) -> str:
 
 
 def pick(problem: dict[str, Any], offered: list[str], fixes: Record) -> str:
-    """The move recommended among those offered. A fix when the problem needs one and Muxxy's fixes of it hold;
-    filing it for a person when it needs a fix Muxxy should not start (a pattern across tasks, fixes of it that did
-    not hold, or a deployment whose fixes rarely hold on a normal defect); letting it go when it hardly happens."""
+    """The move recommended among those offered. Filing its issue when it needs a fix; sending a held one to the
+    Self-healing system goal when it needs a fix and Muxxy's fixes of it hold (no fixes of it that did not hold, and
+    no deployment whose fixes rarely hold on a normal defect); letting it go when it hardly happens, or when a held
+    one's fixes do not hold."""
     needed = need(problem) >= WORTH_FIXING
     trusted = failed_here(problem) < FAILED_FIXES and (
         problem["priority"] == rules.HIGH or fixes.tried < KNOWN_FIXES or fixes.chance >= HOLDS
     )
     for move, fits in (
-        ("fix_it", needed and trusted),
+        ("send", needed and trusted),
         ("file_issue", needed),
         ("dismiss", True),
         ("undismiss", True),
         ("file_issue", True),
-        ("fix_it", True),
+        ("send", True),
     ):
         if fits and move in offered:
             return move
@@ -113,7 +114,7 @@ def why(first: str, problem: dict[str, Any], fixes: Record) -> str:
     day = int((problem.get("counts") or {}).get("day") or 0)
     week = int((problem.get("counts") or {}).get("week") or 0)
     failed = failed_here(problem)
-    if first == "dismiss":
+    if first == "dismiss" and need(problem) < WORTH_FIXING:
         if not day:
             return "It has not happened in the last day."
         return f"It happened {times(day)} in the last day, too seldom to start a fix."
@@ -126,9 +127,11 @@ def why(first: str, problem: dict[str, Any], fixes: Record) -> str:
         if store.pattern(problem):
             return f"{seen} Many tasks ended this way, so it needs a person to fix it."
         if failed >= FAILED_FIXES:
-            return f"{seen} {failed} of Muxxy's fixes of it did not hold, so a person fixes it."
-        return f"{seen} Muxxy's fixes held {fixes.held} of {fixes.tried} times, so a person fixes it."
-    if first == "fix_it":
+            return f"{seen} {failed} of Muxxy's fixes of it did not hold, so a sysadmin decides on its fix."
+        if problem.get("held"):
+            return f"{seen} It waits for a sysadmin, so its issue gets no label."
+        return f"{seen} Its issue gets System health's label, so the goal that watches the label fixes it."
+    if first == "send":
         held = (
             f"Muxxy's fixes held {fixes.held} of {fixes.tried} times."
             if fixes.tried
@@ -137,12 +140,17 @@ def why(first: str, problem: dict[str, Any], fixes: Record) -> str:
         again = " Its last fix did not hold." if failed else ""
         hit = f" It hit {len(problem.get('tasks') or [])} tasks this week." if foundational(problem) else ""
         return f"{seen}{hit} {held}{again}"
+    if first == "dismiss":
+        # It needs a fix, and Muxxy's fixes of it do not hold (pick): a sysadmin decides whether to send it again.
+        if failed >= FAILED_FIXES:
+            return f"{seen} {failed} of Muxxy's fixes of it did not hold, so a sysadmin decides on its fix."
+        return f"{seen} Muxxy's fixes held {fixes.held} of {fixes.tried} times, so a sysadmin decides on its fix."
     return ""
 
 
 # What a suggested problem's badge says, by the move recommended: the badge agrees with the filled button, and the
 # buttons' text stays the same on every card.
-STANDING = {"fix_it": "Suggested for a fix", "file_issue": "Suggested for an issue", "dismiss": "Watching"}
+STANDING = {"file_issue": "Suggested for an issue", "dismiss": "Watching"}
 # A failure the work stands on: a high defect, no pattern, that named this many tasks in the week. Its badge says
 # Fix first.
 STOPS_TASKS = 3
@@ -165,7 +173,7 @@ def standing(problem: dict[str, Any], first: str) -> str:
     """Where a suggested problem stands, as its badge says it; "" for any other state, whose badge says its state."""
     if problem.get("state") != rules.SUGGESTED:
         return ""
-    if first == "fix_it" and foundational(problem):
+    if first == "file_issue" and foundational(problem):
         return FIX_FIRST
     return STANDING.get(first, "")
 
@@ -173,15 +181,10 @@ def standing(problem: dict[str, Any], first: str) -> str:
 def rank(problem: dict[str, Any], fixes: Record) -> None:
     """Puts the problem's moves in the card's order and picks the one recommended, with why and the badge to match.
     problem: as the Health page shows it, after store.final."""
-    from meta_harness.health import store
-
     offered = [b for b in MOVES if b in problem["buttons"]]
     problem["buttons"] = offered + [b for b in problem["buttons"] if b not in MOVES]
     first = pick(problem, offered, fixes)
-    # A problem Muxxy fixes on its own asks nothing of the sysadmin, so no button is filled; its card says what Muxxy
-    # does next (store.next_step). Every other card that offers a move fills one; one move alone needs no reason.
-    on_its_own = (problem.get("auto_start") or {}).get("state") == "starts"
-    problem["recommended"] = "" if on_its_own else first
-    problem["why_first"] = why(first, problem, fixes) if len(offered) > 1 and not on_its_own else ""
+    # Every card that offers a move fills one; one move alone needs no reason.
+    problem["recommended"] = first
+    problem["why_first"] = why(first, problem, fixes) if len(offered) > 1 else ""
     problem["standing"] = standing(problem, first)
-    problem["fix_label"] = store.fix_label(problem)

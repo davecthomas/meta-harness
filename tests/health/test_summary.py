@@ -12,10 +12,9 @@ import httpx
 import psycopg
 import pytest
 
-from meta_harness import outbound, owners
-from meta_harness.health import filing, fixing, spend, starting, store, summary
+from meta_harness import outbound
+from meta_harness.health import filing, spend, store, summary
 from meta_harness.outbound import credentials
-from meta_harness.planner.store import OPEN_GOAL_STATUSES
 from meta_harness.run_service import writing
 
 from .test_filing import HEALTH, TITLE, TOKEN, Emitted, Tracker
@@ -66,9 +65,8 @@ class Model:
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch, conn):
-    """No writing pass, the task policy's redaction off, a gateway address the fake answers at, the month's costs
-    harvested, and no spend recorded yet: no other test's sysadmin goal has spent this month or may spend the task
-    policy's max_goal_usd against it."""
+    """No writing pass, the task policy's redaction off, a gateway address the fake answers at, and no call counted
+    yet."""
     passed: list[str] = []
 
     async def check_all(texts, transport=None, **how):
@@ -80,22 +78,13 @@ def offline(monkeypatch, conn):
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "k")
     monkeypatch.setattr(filing, "titles", lambda named: {"g-073fb2a27c1c": TITLE} if named else {})
-    monkeypatch.setattr(starting, "harvest_holds", lambda conn, now: None)
-    monkeypatch.setattr(starting, "month_drafting", lambda events, now: (Decimal(0), None))
-    monkeypatch.setattr(fixing, "slots_refusal", lambda: None)
     conn.execute("TRUNCATE planner.health_spend")
-    conn.execute(
-        "UPDATE planner.goal SET status = 'canceled' WHERE audience = %s AND status = ANY(%s)",
-        (owners.SYSADMIN, list(OPEN_GOAL_STATUSES)),
-    )
-    conn.execute("UPDATE planner.goal SET spent_usd = 0 WHERE audience = %s", (owners.SYSADMIN,))
-    conn.execute("DELETE FROM costs.daily_cost WHERE operator = %s", (owners.SYSTEM,))
     yield passed
     conn.execute("UPDATE planner.health_cursor SET summary_held = NULL, summary_held_config = NULL")
 
 
-def _run(model: Model, at=NOW, health=HEALTH) -> list[str]:
-    return asyncio.run(summary.run(None, health, model.transport(), at))
+def _run(model: Model, at=NOW) -> list[str]:
+    return asyncio.run(summary.run(model.transport(), at))
 
 
 def _seed(conn: psycopg.Connection) -> None:
@@ -129,31 +118,33 @@ def test_a_problem_gets_a_summary_and_a_next_step_on_its_card_and_a_dismissed_on
     assert _run(model) == ["sig-loud"]
     shown = store.one(conn, "sig-loud", NOW)
     assert shown["summary"] == SAID and shown["row"]["summary_at"] == NOW
-    # The next step is code's, worked out from where the problem stands when it is shown.
-    store.final(shown, False, "", "off")
-    assert shown["next_step"] == "File and fix it here files its issue and starts a fix."
-    # With filing automatic and auto start high, Muxxy does both itself, and the card says so.
-    on_its_own = store.one(conn, "sig-loud", NOW)
-    assert on_its_own["priority"] == "high"
-    store.final(on_its_own, False, "", "high", filing_auto=True)
-    assert on_its_own["auto_start"] == {"state": "starts", "why": ""}
-    assert on_its_own["next_step"] == "Muxxy files its issue and starts a fix on its own at its next pass."
-    asked = store.one(conn, "sig-loud", NOW)
-    store.final(asked, False, "", "high", filing_auto=False)
-    assert asked["auto_start"]["state"] == "none", "filed by the button, nothing starts until it is filed"
-    # With no fix to start (here, why nothing starts), filing is the step.
-    unfixable = store.one(conn, "sig-loud", NOW)
-    store.final(unfixable, False, "no task slot is kept", "off")
-    assert unfixable["next_step"] == "A sysadmin can file an issue for it here, so a fix can start."
+    # The next step is code's, worked out from where the problem stands when it is shown: filing is the step.
+    store.final(shown, False)
+    assert shown["next_step"] == "A sysadmin can file an issue for it here, so a fix can start."
+    # Filed and held for a sysadmin, sending it to the self-healing goal is the step.
+    conn.execute(
+        "UPDATE planner.health_problem SET state = 'filed', issue_ref = 'jira:VL-9', first_dismissed_at = %s "
+        "WHERE signature = 'sig-loud'",
+        (NOW,),
+    )
+    held = store.one(conn, "sig-loud", NOW)
+    store.final(held, False)
+    assert held["next_step"] == (
+        "Its issue is filed and waits for a sysadmin. Press Send to the self-healing goal here so the goal fixes it."
+    )
+    conn.execute(
+        "UPDATE planner.health_problem SET state = 'suggested', issue_ref = NULL, first_dismissed_at = NULL "
+        "WHERE signature = 'sig-loud'"
+    )
     # The dismissed problem has none, and the card says nothing of one.
     quiet = store.one(conn, "sig-quiet", NOW)
-    store.final(quiet, False, "", "off")
+    store.final(quiet, False)
     assert (quiet["summary"], quiet["next_step"]) == ("", "")
     assert SAID in offline
     # Every kind reads in plain words, each with its own next step: here the defect is someone's work.
     conn.execute("UPDATE planner.health_problem SET kind_chosen = 'work', kind = 'work' WHERE signature = 'sig-loud'")
     work = store.one(conn, "sig-loud", NOW)
-    store.final(work, False, "", "off")
+    store.final(work, False)
     assert work["summary"] == SAID
     assert work["next_step"] == "It belongs to the work it names, whose own page says what that work waits for."
     # A problem that stops qualifying loses its summary: here it is dismissed.
@@ -162,10 +153,13 @@ def test_a_problem_gets_a_summary_and_a_next_step_on_its_card_and_a_dismissed_on
     assert _run(Model()) == [] and _row(conn)["summary"] is None
 
 
-def test_summaries_are_written_while_filing_and_system_health_are_off(conn) -> None:
+def test_summaries_are_written_while_filing_and_system_health_are_off(conn, monkeypatch) -> None:
+    from meta_harness.health import settings as health_settings
+
     _seed(conn)
     off = replace(HEALTH, enabled=False, suggestions=False, off_because=("assignee is not set yet",))
-    assert _run(Model(), health=off) == ["sig-loud"]
+    monkeypatch.setattr(health_settings, "current", lambda: off)
+    assert _run(Model()) == ["sig-loud"]
 
 
 def test_the_model_reads_scrubbed_fenced_facts_and_its_words_are_scrubbed_too(conn, monkeypatch) -> None:
@@ -213,25 +207,16 @@ def test_a_pass_writes_every_summary_due_and_a_day_writes_at_most_its_cap(conn, 
     assert summary.held() == {"why": "", "config": ""}
 
 
-def test_each_call_that_answered_is_recorded_at_its_cost_and_the_budget_holds_the_next(conn) -> None:
+def test_each_call_that_answered_is_counted_at_its_cost_and_no_monthly_budget_holds_the_next(conn) -> None:
     _seed(conn)
     _run(Model())
+    # The call is counted, and the writing pass over its text is not: only calls count toward the day's cap.
     assert _spent(conn) == [("sig-loud", spend.SUMMARY, Decimal("0.002"))]
-    spent, _ = starting.month_spend(conn, Decimal(0), NOW)
-    assert spent == Decimal("0.002")
-    # The next summary is reserved at no less than the margin, so a budget a cent from spent holds it.
-    assert summary.reserve(NOW) == spend.FAILED_SUMMARY_USD
     conn.execute("UPDATE planner.health_problem SET summary = NULL")
     model = Model()
-    assert _run(model, health=replace(HEALTH, monthly_budget=Decimal("0.03"))) == [] and model.asked == []
-    assert summary.held() == {"why": summary.held()["why"], "config": summary.SYSTEM_HEALTH}
-    assert "monthly_budget" in summary.held()["why"]
-    # The reserve follows what summaries cost lately.
-    conn.execute(
-        "INSERT INTO planner.health_spend (at, signature, what, usd) VALUES (%s, 's', %s, 0.2), (%s, 's', %s, 0.1)",
-        (NOW, spend.SUMMARY, NOW, spend.SUMMARY_WRITING),
-    )
-    assert summary.reserve(NOW) == Decimal("0.101") + Decimal("0.1")
+    # No monthly budget holds a summary: the day's cap is the one limit.
+    assert _run(model) == ["sig-loud"] and len(model.asked) == 1
+    assert summary.held() == {"why": "", "config": ""}
 
 
 def test_a_call_that_answered_is_paid_even_when_its_text_is_refused_and_one_never_sent_costs_nothing(
@@ -282,8 +267,8 @@ def test_a_failed_summary_leaves_the_card_without_one_and_is_tried_again_an_hour
     row = _row(conn)
     assert row["summary"] is None and row["summary_failed_at"] == NOW
     assert [r for r in caplog.records if "could not summarize" in r.getMessage()][0].problem == "defect"
-    # A call sent that failed is counted at the margin.
-    assert _spent(conn) == [("sig-loud", spend.SUMMARY_FAILED, spend.FAILED_SUMMARY_USD)]
+    # A call sent that failed is counted, at no cost: the gateway gives none for it.
+    assert _spent(conn) == [("sig-loud", spend.SUMMARY_FAILED, Decimal(0))]
     assert _run(failing, NOW + timedelta(minutes=30)) == [] and len(failing.asked) == 1
     # A summary that cannot be kept after its call is paid for waits an hour too, and the pass goes on.
     monkeypatch.setattr(summary, "_keep", lambda *a: (_ for _ in ()).throw(RuntimeError("no database")))
@@ -371,13 +356,3 @@ def test_a_summary_written_to_other_rules_is_written_again(conn, monkeypatch) ->
     assert _run(Model()) == ["sig-loud"] and _run(Model()) == []
     monkeypatch.setattr(summary, "skill_text", lambda: "Use short words.")
     assert _run(Model()) == ["sig-loud"]
-
-
-def test_the_fix_button_says_it_files_while_the_problem_has_no_issue():
-    from meta_harness.health import store
-
-    assert store.fix_label({"issue_ref": None}) == "File and fix it"
-    assert store.fix_label({"issue_ref": "VL-1"}) == "Fix it"
-    # The Health page serves the issue under `issue`: a filed problem's button once said File and fix it there.
-    assert store.fix_label({"issue": {"ref": "VL-1", "url": ""}}) == "Fix it"
-    assert store.fix_label({"issue": None}) == "File and fix it"
