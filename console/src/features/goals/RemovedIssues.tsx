@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
-import { api, refLabel } from "../../api";
+import { api } from "../../api";
 import { IssueLink } from "../../components/ui";
 import { ReadFailed } from "../../components/ReadFailed";
 import { ActionButton } from "../../components/ActionButton";
@@ -30,17 +30,16 @@ export function RemovedIssues({ goalId, readOnly, onChanged }: { goalId: string;
         <Stack gap="sm" mt="xs">
           <Text size="sm" c="dimmed">The goal's label doesn't bring these back. Add one back to take it in again.</Text>
           {removed.map((issue) => {
-            const name = issue.title || refLabel(issue.ref);
             return (
               <Group key={issue.ref} justify="space-between" wrap="nowrap" align="flex-start">
                 <Text size="sm" fw={500} style={{ minWidth: 0 }}>
-                  {name} <IssueLink issueRef={issue.ref} mono />
+                  {issue.title} <IssueLink issueRef={issue.ref} mono />
                 </Text>
                 {!readOnly && (
                   <ActionButton
                     size="xs"
                     variant="default"
-                    aria-label={`Add back: ${name}`}
+                    aria-label={`Add back: ${issue.title ?? issue.ref}`}
                     style={{ flexShrink: 0 }}
                     doing="Adding…"
                     run={async (run) => {
