@@ -1806,10 +1806,18 @@ def _person_step(reason: str | None) -> str:
     return words[0].lower() + words[1:] if words[1:2].islower() else words
 
 
-def held_text(hold: str, voice: dict[str, Any] | None = None, reason: str | None = None) -> str:
+# What a hold says instead on a goal that plans its new issues by an intake (planner/intake.py): its issue that
+# waits for a plan is being planned at every level, whether or not a plan was approved before.
+HELD_WATCHING: dict[str, Kind] = {
+    "after_plan": Kind("Muxxy is planning this issue.", "It runs once its plan is approved."),
+}
+
+
+def held_text(hold: str, voice: dict[str, Any] | None = None, reason: str | None = None, watching: bool = False) -> str:
     """The sentence for a kind of hold at this voice; empty for a hold `HELD` does not know. A `person` hold names
-    the step its `reason` holds, when it names one."""
-    known = HELD.get(hold)
+    the step its `reason` holds, when it names one. watching: the issue's goal takes in its new issues by an
+    intake (HELD_WATCHING)."""
+    known = (HELD_WATCHING.get(hold) if watching else None) or HELD.get(hold)
     if known is None:
         return ""
     step = _person_step(reason) if hold == "person" else ""
@@ -1835,22 +1843,22 @@ def stated(text: str, raw: str | None = None, raw_by: str | None = None) -> dict
     }
 
 
-def held_served(raw: str | None, hold: str, raw_by: str | None = None) -> dict[str, Any] | None:
+def held_served(raw: str | None, hold: str, raw_by: str | None = None, watching: bool = False) -> dict[str, Any] | None:
     """What an issue's card draws for its hold, in `served`'s shape: the hold's sentence at every voice, and the
     recorded reason whole as `raw`, marked by `raw_by` (Muxxy's when none). A hold `HELD` does not know is the reason
-    cleaned. None when nothing holds it."""
+    cleaned. None when nothing holds it. watching: as `held_text` says."""
     raw = (raw or "").strip()
     if not raw:
         return None
     if hold not in HELD:
         return {**served(raw, raw_by=raw_by), "kind": None}
     every = {
-        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw)
+        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching)
         for tone in voice_settings.TONES
         for detail in voice_settings.DETAILS
     }
     return {
-        "text": held_text(hold, None, raw),
+        "text": held_text(hold, None, raw, watching),
         "raw": raw,
         "raw_by": _author(raw_by),
         "kind": f"held_{hold}",

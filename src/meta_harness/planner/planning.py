@@ -37,6 +37,7 @@ from meta_harness.planner import (
     filings,
     goal_changes,
     follow_on,
+    intake,
     issue_repo,
     later_work,
     planning_spend,
@@ -810,6 +811,8 @@ async def _collect(
     if plan is None:
         return None
     emit_saved(events, plan, "planner")
+    # An issue that left the goal while the run planned it leaves the plan the run wrote.
+    plan = await asyncio.to_thread(follow, goal["id"], "planner", events) or plan
     if issues_of is not None and await revise_for_waiting(goal, plan, tasks, events, issues_of):
         return plan
     if stopped and issues_of is not None and not _CONTINUES.search(str(task.get("external_ref") or "")):
@@ -1011,6 +1014,26 @@ def emit_saved(events: Events, plan: dict, who: str) -> None:
     )
 
 
+def _verdict(
+    goal: dict,
+    drafts: list[dict[str, Any]],
+    items: list[dict[str, Any]],
+    issues: list[dict[str, Any]],
+    may_be_empty: bool = False,
+) -> list[str]:
+    """Why a plan saved over an earlier version cannot be approved, against the goal as it is now: its repos, the
+    split rule's limit and whether it is a watching goal's intake."""
+    return plans.validate(
+        drafts,
+        goal["repos"],
+        items,
+        issues,
+        split_rule.max_parts(settings()),
+        bool(goal.get("intake_at")),
+        may_be_empty=may_be_empty,
+    )
+
+
 def edit(
     goal: dict,
     drafts: list[dict[str, Any]],
@@ -1020,22 +1043,25 @@ def edit(
 ) -> dict:
     """Saves an operator's edited plan as the goal's next version, valid or not: its new tasks, and its
     decisions on the goal's issues when given (items; None keeps those of the version before). The summary,
-    the gaps and the issues the plan was made over are the planner's, and carry over."""
+    the gaps and the issues the plan was made over are the planner's, and carry over. An issue the edit no
+    longer splits takes its new tasks with it (plans.unsplit), and the plan follows the goal (plans.left)."""
     cleaned = [plans.clean(d) for d in drafts]
     with db.session(autocommit=True) as conn:
         before = plans.latest(conn, goal["id"]) or {}
-        issues = list(before.get("issues") or [])
+        gone = store.gone_refs(conn, goal["id"])
         decided = plans.complete(
-            [plans.clean_item(i) for i in items] if items is not None else list(before.get("items") or []), issues
+            [plans.clean_item(i) for i in items] if items is not None else list(before.get("items") or []),
+            list(before.get("issues") or []),
         )
-        invalid = plans.validate(
-            cleaned, goal["repos"], decided, issues, split_rule.max_parts(settings()), bool(goal.get("intake_at"))
+        cleaned, decided = plans.unsplit(before, cleaned, decided)
+        cleaned, decided, issues = plans.left(
+            {"drafts": cleaned, "items": decided, "issues": list(before.get("issues") or [])}, gone
         )
         plan = plans.save(
             conn,
             goal["id"],
             cleaned,
-            invalid,
+            _verdict(goal, cleaned, decided, issues),
             "edited",
             who,
             items=decided,
@@ -1044,6 +1070,67 @@ def edit(
             gap_choices=dict(before.get("gap_choices") or {}),
             issues=issues,
         )
+    emit_saved(events, plan, who)
+    return plan
+
+
+def follow(goal_id: str, who: str, events: Events) -> dict | None:
+    """Brings the goal's waiting plan up to date with the goal, as its next version: without the issues that
+    left it (plans.left), and with its verdict worked out again. A watching goal's intake that has no issue left
+    to plan ends, and the goal goes on watching. Returns the version saved, or None when no plan waits or the
+    plan already matches the goal.
+
+    Every change to a goal's issues comes here: a person removing one (service.drop, Change goal), a planning
+    run that ends after one left (collect) and the sweep, which sees an issue close in its tracker. A plan
+    once kept the verdict it was saved with, so its warning, its need in Needs you and the Inbox, and YOLO's
+    stop stayed for an issue the goal no longer had."""
+    # plan_pass imports plan_review, which imports this module.
+    from meta_harness.planner import plan_pass
+
+    with db.session(autocommit=True) as conn:
+        goal = store.get(conn, goal_id)
+        if not plan_pass.planning(goal) or goal.get("plan_task_id") or plans.approval(conn, goal_id)["approving"]:
+            return None
+        before = plans.latest(conn, goal_id)
+        if before is None or intake.starting(goal, before):
+            return None
+        gone = store.gone_refs(conn, goal_id)
+    drafts, items, issues = plans.left(before, gone)
+    if (drafts, items, issues) == (before["drafts"], before["items"], list(before.get("issues") or [])):
+        return None
+    # An intake whose every issue left has nothing to decide: it ends, and its plan is no one's to approve.
+    emptied = intake.opened_at(goal) is not None and not issues and not drafts
+    ids = {d["draft_id"] for d in drafts}
+    # A reason the plan's own validation did not make (a task's size, a run that stopped) stays while its task does.
+    carried = {
+        reason: facts
+        for reason, facts in dict(before.get("invalid_facts") or {}).items()
+        if reason in before["invalid"] and ("draft_id" not in facts or facts["draft_id"] in ids)
+    }
+    invalid = [*_verdict(goal, drafts, items, issues, may_be_empty=emptied), *carried]
+    went = [plans.issue_name(i["ref"], before["issues"]) for i in before["issues"] if i not in issues]
+    them = "them" if len(went) > 1 else "it"
+    with db.session(autocommit=True) as conn:
+        plan = plans.save(
+            conn,
+            goal_id,
+            drafts,
+            invalid,
+            "edited",
+            who,
+            note=f"{plans.listed(went)} left the goal, so this version takes {them} out, with any tasks that "
+            f"replaced {them}."
+            if went
+            else None,
+            items=items,
+            summary=str(before.get("summary") or ""),
+            gaps=list(before.get("gaps") or []),
+            gap_choices=dict(before.get("gap_choices") or {}),
+            issues=issues,
+            invalid_facts=carried,
+        )
+    if emptied:
+        intake.close(goal_id)
     emit_saved(events, plan, who)
     return plan
 

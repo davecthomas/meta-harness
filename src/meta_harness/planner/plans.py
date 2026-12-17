@@ -21,6 +21,7 @@ checks a plan and stores its versions; it calls nothing outside the database.
 
 import re
 from datetime import datetime
+from collections.abc import Collection
 from typing import Any
 
 import psycopg
@@ -253,6 +254,66 @@ def replaced(
         for i in decisions
         if i["ref"] in was and i["ref"] not in by_id and i["decision"] in (SPLIT, LEAVE_OUT)
     }
+
+
+def _split_names(items: list[dict[str, Any]]) -> set[str]:
+    """The new tasks the plan's split issues name."""
+    return {name for i in items if i.get("decision") == SPLIT for name in i.get("replaced_by") or []}
+
+
+def _without_drafts(
+    drafts: list[dict[str, Any]], items: list[dict[str, Any]], names: set[str]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The plan's tasks and decisions with the named tasks or issues gone: nothing waits on them, and no decision
+    names them as a replacement."""
+
+    def unnamed(entry: dict[str, Any], key: str) -> dict[str, Any]:
+        found = list(entry.get(key) or [])
+        return {**entry, key: [n for n in found if n not in names]} if names & set(found) else entry
+
+    kept = [unnamed(d, "depends_on") for d in drafts if d["draft_id"] not in names]
+    return kept, [unnamed(unnamed(i, "depends_on"), "replaced_by") for i in items]
+
+
+def left(
+    plan: dict[str, Any], gone: Collection[str]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """The plan as the goal stands now: its tasks, its decisions and the issues it was made over, without the
+    issues that left the goal (`gone`: removed from it, or closed before any task worked on them).
+
+    An issue that left takes its decision with it, and the new tasks that replaced it when it was split, unless a
+    split issue that stays names them too. An issue the plan already leaves out keeps that decision, which is
+    still true. Nothing waits on what went.
+
+    A waiting plan was once frozen when it was saved: removing an issue from the goal left the plan splitting
+    it, with the plan's warning, its need and YOLO's stop, for an issue the goal no longer had."""
+    items = list(plan.get("items") or [])
+    issues = list(plan.get("issues") or [])
+    out = {i["ref"] for i in items if i["decision"] == LEAVE_OUT}
+    leaving = {ref for ref in [*(i["ref"] for i in items), *(i.get("ref") for i in issues)] if ref in gone} - out
+    staying = [i for i in items if i["ref"] not in leaving]
+    parts = {n for i in items if i["ref"] in leaving and i["decision"] == SPLIT for n in i.get("replaced_by") or []}
+    drafts, decided = _without_drafts(
+        list(plan.get("drafts") or []), staying, (parts - _split_names(staying)) | leaving
+    )
+    return drafts, decided, [i for i in issues if i.get("ref") not in leaving]
+
+
+def unsplit(
+    before: dict[str, Any], drafts: list[dict[str, Any]], items: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """A person's edit of the plan with the new tasks of each issue it no longer splits gone: an issue switched
+    from Split to Run as it is or Leave out takes the tasks that replaced it in `before`, unless a split still
+    names them. A decision that is not a split names no replacements."""
+    now_split = {i["ref"] for i in items if i["decision"] == SPLIT}
+    parts = {
+        name
+        for i in before.get("items") or []
+        if i.get("decision") == SPLIT and i["ref"] not in now_split
+        for name in i.get("replaced_by") or []
+    }
+    drafts, items = _without_drafts(drafts, items, parts - _split_names(items))
+    return drafts, [{**i, "replaced_by": []} if i["decision"] != SPLIT and i.get("replaced_by") else i for i in items]
 
 
 def renamed(items: list[dict[str, Any]], removed: dict[str, list[str]]) -> list[dict[str, Any]]:
