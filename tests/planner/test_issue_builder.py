@@ -207,10 +207,12 @@ def _refused_then_rechecked(client, events, tracker, tasks, goal: dict, refs: li
     where it is (TASKED)."""
     waiting = {item["ref"]: item for item in filings.unmoved(events)}
     assert set(refs) <= set(waiting) and all(waiting[r]["state"] == filings.REFUSED for r in refs)
+    # A split's goal takes its parts in with the pass that makes their tasks, which runs behind the request: until
+    # then its page knows nothing of them.
+    assert _tasked(refs, wait=tasked) == (set(refs) if tasked else set())
     [need] = _asked_of(client, goal, tasks, events)
     assert need["ref"] in refs and "Move the issue in Jira" in need["what"]
     assert not set(refs) & _sysadmin_asked(client), "an open goal holds them: its owner is asked"
-    assert _tasked(refs, wait=tasked) == (set(refs) if tasked else set())
 
     tracker.refusal = ""
     assert set(asyncio.run(filings.recheck(tracker, events))) == set(refs)
