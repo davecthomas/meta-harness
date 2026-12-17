@@ -41,6 +41,13 @@ def test_a_cause_no_rule_writes_names_its_sentence_and_its_move(cause: str):
     found = explain.diagnose(task)
     lift = failures.of(task).lift
     assert found["summary"] == "The task failed"
+    permission = failures.of(task).permission
+    if permission:
+        # What only a person gives is said in the entry of the situation the Task Manager asks about it in.
+        situation = failures.PERMISSION_SITUATIONS[permission]
+        assert found["cause"] == said.happened(situation, task["reason_facts"])
+        assert found["fix"] == said.next_of(situation, task["reason_facts"])
+        return
     assert found["cause"] == said.happened(task["reason_kind"], task["reason_facts"])
     if lift == failures.RUN:
         assert found["fix"] == explain.RETRY
@@ -74,7 +81,7 @@ def test_a_disk_limit_names_the_disk_and_the_issue_to_edit():
 def test_a_missing_model_key_names_the_setting_that_adds_one():
     found = explain.diagnose(_task("NoModelKey"))
     assert found["cause"] == "The task has no model key to run with."
-    assert found["fix"] == "Open Settings at Model keys, to add a model key. Then retry the task."
+    assert found["fix"] == "Add a model key in Settings, under Model keys, then retry the task."
 
 
 def test_a_spend_limit_recorded_with_words_no_rule_matches_gets_the_spend_limits_card():

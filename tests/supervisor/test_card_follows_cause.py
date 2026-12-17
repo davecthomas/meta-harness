@@ -83,7 +83,9 @@ def test_a_sandbox_that_refused_a_host_is_never_said_as_a_system_that_stopped_an
         "reason_kind": "sandbox_blocked",
         "reason_facts": {"run": 1, "what": "the egress proxy refused api.example.com", "needs": "egress to it"},
     }
-    assert failures.from_words(task["status_reason"]).diagnosis == "infrastructure"
+    # The words carry "sandbox", which once read as Muxxy's infrastructure too: the permission is the diagnosis.
+    words = failures.from_words(task["status_reason"])
+    assert (words.permission, words.diagnosis) == ("sandbox", "")
     for facts in ({**task["reason_facts"], "block": failures.REFUSED}, task["reason_facts"]):
         recorded = {**task, "reason_facts": facts}
         card = explain.diagnose(recorded)

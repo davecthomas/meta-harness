@@ -101,8 +101,8 @@
     "kind": "needs_model_key",
     "facts": {},
     "served": {
-      "standard": "The task has no model key to run with. Add a model key, then retry the task.",
-      "yolo": "Add a model key, then retry the task."
+      "standard": "The task has no model key to run with. Add a model key in Settings, under Model keys, then retry the task.",
+      "yolo": "Add a model key in Settings, under Model keys, then retry the task."
     }
   },
   {

@@ -68,7 +68,10 @@ def test_chill_and_standard_send_what_was_sent_before(autonomy):
 
 def test_the_one_sentence_says_what_muxxy_does_or_what_is_the_persons():
     assert said.served("", "retry_due", {}, "yolo")["text"] == "Muxxy retries it now."
-    assert said.served("", "needs_model_key", {}, "full")["text"] == "Add a model key, then retry the task."
+    assert (
+        said.served("", "needs_model_key", {}, "full")["text"]
+        == "Add a model key in Settings, under Model keys, then retry the task."
+    )
     assert said.served("", "merged", {"number": 9}, "yolo")["text"] == "Pull request #9 merged."
 
 

@@ -268,6 +268,10 @@ def of_reason(
         return {"kind": read.cause, "detail": detail, **_check_stop(read, facts)}
     if read.cause == failures.CHECKS_STILL_FAIL:
         return {"kind": read.cause, "detail": detail, **_still_fail(facts)}
+    if read.permission:
+        # What only a person gives: said in the words of the situation the Task Manager asks about it in
+        # (failures.PERMISSION_SITUATIONS), so the card, the tracker, the run's status and the task's page agree.
+        return _permission(read, detail, kind, facts)
     writers = dict(RULES)
     if diagnosis in writers and (words.diagnosis == diagnosis or diagnosis in WORDLESS):
         return {"kind": diagnosis, "detail": detail, **writers[diagnosis](found, detail)}
@@ -356,6 +360,25 @@ def _unmatched(
         "cause": cause,
         "fix": fix,
         "remedies": ["issue", "task", "retry"] if issue else ["task", "retry"],
+        "detail": detail,
+    }
+
+
+def _permission(read: "Read", detail: str, kind: str | None, facts: dict[str, Any] | None) -> Diagnosis:
+    """A failure that lacks what only a person gives, in the one entry said.py has for the situation the Task
+    Manager asks about it in. Its kind is the cause the record names, else that situation."""
+    from meta_harness import said
+    from meta_harness.supervisor import failures
+
+    permission = str(read.permission)
+    situation = failures.PERMISSION_SITUATIONS[permission]
+    named = {"what": (facts or {}).get("what") or "", "needs": (facts or {}).get("needs") or ""}
+    return {
+        "kind": read.cause or failures.cause_of(kind, facts) or situation,
+        "summary": "The task failed",
+        "cause": said.happened(situation, named),
+        "fix": said.next_of(situation, named),
+        "remedies": ["issue", "task", "retry"] if permission == "sandbox" else ["task", "retry"],
         "detail": detail,
     }
 

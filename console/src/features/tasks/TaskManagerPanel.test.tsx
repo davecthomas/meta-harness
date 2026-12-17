@@ -209,7 +209,7 @@ test("what only the person's own account settles opens Settings at its section",
 
   expect(screen.getByRole("link", { name: "Reconnect GitHub (recommended)" }).getAttribute("href")).toBe("/settings#github");
   expect(screen.getByRole("link", { name: "Add a model key" }).getAttribute("href")).toBe("/settings#model-keys");
-  expect(screen.getByRole("link", { name: "Install the GitHub App" }).getAttribute("href")).toBe("/settings#github");
+  expect(screen.getByRole("link", { name: "Open the GitHub App" }).getAttribute("href")).toBe("/settings#github");
 });
 
 test("a task waiting on its checks says so once, with the pull request a link and no Details control", () => {
