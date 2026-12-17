@@ -343,7 +343,7 @@ export function GoalBoard(props: {
   return (
     // Split windows live above the columns: a card that changes column keeps its open window and drafts.
     <IssueOpensProvider issues={props.all ?? props.issues}>
-    <SplitWindows issues={props.all ?? props.issues}>
+    <SplitWindows>
       <SimpleGrid cols={{ base: 1, sm: 3, lg: 5 }} spacing="sm" mb="lg">
         {COLUMNS.map((c) => {
           const cards = withCards.filter((i) => column.get(i.ref) === c.key);

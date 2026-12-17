@@ -9,22 +9,23 @@ with open dependencies in `blocked`. A sweep also records issues that closed,
 and moves a blocked task to `queued` once every issue it depends on is
 closed. An issue already in another goal stays there.
 
-Before an issue becomes a task it is sized, once, when the sweep first sees
-it (sizing.py): one cheap model call, recorded as `issue_sized`. A large
-issue is held instead, its link's held_reason saying why with the suggested
-split, until an operator runs it anyway or splits it; so is one missing
-acceptance checks, paths or a testable outcome when its goal sets
-strict_issues, and otherwise that one runs with the gap on its card: one with
-no acceptance checks, its own or the repo's defaults, runs with none, and its
-run asks the agent to run the repo's tests. With sizing off, an issue with no
-checks is refused, as before sizing, and looked at again on every sweep, so
-adding the checks is all it takes. An issue whose first sizing call fails
-waits, with no task, for the next sweep to size it again. A held issue
-edited since its sizing is sized again, unless an operator split it: a split
-issue stays held, saying what it was split into, until it is closed or run
-anyway. The size is stored on the task
-as its complexity, and the task's spend limit is its issue's own `Spend
-limit:` line, else the task policy's limit for its size.
+An issue no plan of the goal decided on is made ready by the issue builder
+first, once it is in its pick-up status (taking_in.py): what it lacks is
+written into it, it is sized, and one too large for one run is split into
+parts, which the goal takes in. One it could not make ready is held, saying
+why. Then it waits for a plan, as below. An issue a plan decided on is sized
+with the builder's sizing step, once, when the sweep first sees it: one cheap
+model call, recorded as `issue_sized`. It runs with what it lacks on its card:
+one with no acceptance checks, its own or the repo's defaults, runs with none,
+and its run asks the agent to run the repo's tests. With sizing off, an issue
+with no checks is refused, as before sizing, and looked at again on every
+sweep, so adding the checks is all it takes. One whose sizing fails runs
+unsized: its plan already judged what one task can do. A held issue edited
+since its sizing is sized again, unless it was split: a split issue stays
+held, saying what it was split into, until it is closed or run anyway. The
+size is stored on the task as its complexity, and the task's spend limit is
+its issue's own `Spend limit:` line, else the task policy's limit for its
+size.
 
 Each sweep refreshes
 the title and labels it keeps of every issue it holds that has a task, open
@@ -155,11 +156,12 @@ class SweepResult:
     goal_id: str
     joined: list[str] = field(default_factory=list)
     refused: list[str] = field(default_factory=list)
-    # Issues held for an operator instead of made tasks: sized large, or missing what a strict goal asks for.
+    # Issues held instead of made tasks, each saying why (failures.HOLDS).
     held: list[str] = field(default_factory=list)
     # Issues left where they are, in another status than their project asks for (ready.py).
     waiting: list[str] = field(default_factory=list)
-    # Held issues the planner split itself after the sweep (auto_split.py).
+    # Issues the planner split itself: as the goal took them in (taking_in.py), or after their task failed for being
+    # too large for one run (auto_split.py).
     split: list[str] = field(default_factory=list)
     # Issues the goal's approved plan does not cover: each is planned before it runs (no-plan-no-start.md).
     unplanned: list[str] = field(default_factory=list)
@@ -616,7 +618,11 @@ async def _take_in_one(
         await _retake(existing["task_id"], goal, issue, tasks, result, existing.get("split_undone"))
         return
     if existing and existing.get("split_into") is not None and not existing.get("run_anyway"):
-        # Split by an operator: it stays held, saying what it was split into, and is neither sized nor split again.
+        # Split by an operator or by Muxxy: it stays held, saying what it was split into, and is neither sized nor
+        # split again. A split the issue builder began as the goal took it in, and was cut short, is finished.
+        from meta_harness.planner import taking_in  # not at module level: it reads goal_tracker from here
+
+        await taking_in.finish(goal, issue, existing, tracker, events, result)
         result.held.append(issue.ref)
         return
     # An issue held for its repo keeps the goal's first repo on its link as a stand-in. The repo the tracker gives
@@ -751,7 +757,22 @@ async def _take_in_one(
     # (docs/technical-design.md, "Creating a goal"). An issue that joins after the plan was approved (its label put on later,
     # assigned or picked later) is planned before it runs. A watching goal plans it by an intake, at every level
     # (intake.py). Any other goal that asks nobody plans again itself (service.sweep_one); any other asks its owner to.
-    if not await asyncio.to_thread(_plan_covers, goal["id"], issue.ref):
+    covered = await asyncio.to_thread(_plan_covers, goal["id"], issue.ref)
+    # First the issue builder makes it ready, as it makes ready every issue Muxxy writes: completed, sized, and split
+    # when it is too large for one run (taking_in.py). A plan's run completed the issues it decided on.
+    from meta_harness.planner import taking_in  # not at module level: it reads goal_tracker from here
+
+    if not covered and taking_in.builds(issue, existing):
+        made = await taking_in.made_ready(goal, issue, existing, tracker, events, sizer, result)
+        if made is None:
+            return
+        issue, existing = made, await asyncio.to_thread(_link, issue.ref)
+        if existing is None or existing.get("split_into") is not None:
+            # A person removed or split it as it was made ready: theirs stands.
+            if existing is not None:
+                result.held.append(issue.ref)
+            return
+    if not covered:
         if intake.takes_in(goal):
             reason = intake.HELD
         elif aside.asks_nobody(goal):
@@ -771,24 +792,10 @@ async def _take_in_one(
     # whose repo was given default checks, becomes a task without anyone dropping and adding it.
     # The repo's checks as the goal's owner set them, else the registry's (repos.settings).
     checks = issue.checks or repos.settings(issue.repo).default_checks
-    found = await _size(goal, issue, existing, sizer, events)
+    found = await _size(goal, issue, existing, tracker, sizer, events)
     if found is None:
         return
     size, sized = found
-    was_held = (existing or {}).get("held_reason")
-    # An issue its goal's approved plan took in is not held for its size or its gaps: the plan was the review. Nor
-    # is a part of a split: it was cut to size already.
-    if (
-        not (existing or {}).get("run_anyway")
-        and not (existing or {}).get("planned_at")
-        and not splits.is_part(issue.body)
-    ):
-        held = sizing.hold_reason(size, sized, bool(goal.get("strict_issues")))
-        if held and not await asyncio.to_thread(aside.runs_anyway, goal, issue.ref, aside.hold_kind(size)):
-            if held != was_held:
-                await asyncio.to_thread(_hold, issue.ref, held, aside.hold_kind(size))
-            result.held.append(issue.ref)
-            return
     if not checks and not size:
         # Unsized, with sizing off or failing, an issue with no checks is refused as it was before sizing. A sized
         # one runs with no checks and the gap on its card: the run asks its agent to run the repo's tests.
@@ -1002,21 +1009,22 @@ async def _retake(
 
 
 async def _size(
-    goal: dict, issue: Issue, existing: dict | None, sizer: sizing.Sizer | None, events: Events
+    goal: dict, issue: Issue, existing: dict | None, tracker: Tracker, sizer: sizing.Sizer | None, events: Events
 ) -> tuple[str | None, dict | None] | None:
-    """The issue's size and its sizing record: the one its link holds, the one the issue builder kept as it filed an
-    issue the link has none for while the issue says what it wrote, or a new one from the sizer for an issue not
-    sized yet, or held and edited since it was sized. None when another goal, or an operator's removal, took
-    the link while the sizer ran; the sizing is recorded as `issue_sized` all the same, since it was paid for. A
-    sizer that fails leaves the issue with the size it had, or none: its goal's approved plan already judged
-    what one task can do."""
+    """The size and sizing record of an issue its goal's plan decided on: the one its link holds, the one the issue
+    builder kept as it filed an issue the link has none for while the issue says what it wrote, or a new one from
+    the builder's sizing step for an issue not sized yet, or held and edited since it was sized (taking_in.sized).
+    None when another goal, or an operator's removal, took the link while it was sized. A sizing that fails leaves
+    the issue with the size it had, or none: its goal's approved plan already judged what one task can do."""
+    from meta_harness.planner import issue_builder, taking_in  # not at module level: they read goal_tracker from here
+
     size = (existing or {}).get("size")
     recorded = (existing or {}).get("sizing")
     edited = bool(
         size
         and (existing or {}).get("held_reason")
         and not (existing or {}).get("run_anyway")
-        and _edited_since(recorded or {}, issue)
+        and taking_in.edited_since(recorded or {}, issue)
     )
     if sizer is None or (size and not edited):
         return size, recorded
@@ -1025,21 +1033,16 @@ async def _size(
         record = await sizing.saved(goal["id"], issue.ref, issue.repo, issue, filed)
         return None if record is None else (record["size"], record)
     try:
-        sized = await sizer(issue)
-    except Exception as err:  # noqa: BLE001 - one issue the sizer fails on waits; the sweep goes on to the next
-        log.warning("could not size %s: %s", issue.ref, err, extra={"problem": "outside"})
+        return await taking_in.sized(goal, issue, tracker, events, sizer)
+    except issue_builder.Incomplete as err:
+        # One issue the sizer fails on goes on with the size it had; the sweep goes on to the next. A try within the
+        # wait after one that failed paid for nothing, and is not logged again.
+        if err.paid:
+            log.warning("could not size %s: %s", issue.ref, err.reason, extra={"problem": "outside"})
         if size:
             return size, recorded
         # Its approved plan already judged what one task can do: the issue runs unsized.
         return None, None
-    if sized is None:
-        return size, recorded
-    record = await sizing.save(events, goal["id"], issue.ref, issue.repo, issue, sized)
-    if record is None:
-        # Another goal holds the issue now, or an operator removed it or its repo: this goal neither holds nor
-        # runs it.
-        return None
-    return sized.size, record
 
 
 async def _unended_task_ids(goal: dict, tasks: TaskClient, result: SweepResult) -> set[str] | None:
@@ -1347,15 +1350,6 @@ async def _is_open(ref: str, tracker: Tracker) -> bool:
     except (TrackerError, ValueError):
         # An issue the app cannot read still blocks, so a typo never lets work run early.
         return True
-
-
-def _edited_since(recorded: dict, issue: Issue) -> bool:
-    """Whether the issue's own words changed since it was sized. By a hash of its title and body, not by when
-    it was last updated: a comment moves that time, and the planner's own comment on a held issue would send
-    it back to be sized, again and again. A record from before the hash was kept is judged by the time."""
-    if recorded.get("text_hash"):
-        return recorded["text_hash"] != copies.text_hash(issue.title, issue.body)
-    return recorded.get("updated_at") != issue.updated_at
 
 
 def _split_part(goal_id: str, ref: str) -> bool:

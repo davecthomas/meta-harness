@@ -117,7 +117,7 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
         goal = budget.view(dict(goal), goal.get("budget_policy") or "block")
     from meta_harness.planner import base_fix, check_limits
 
-    found = for_reader(
+    return for_reader(
         goal,
         without_steps_muxxy_takes(
             goal,
@@ -136,13 +136,6 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
             ),
         ),
     )
-    # Muxxy splits a held issue itself while it has tries left (auto_split.py).
-    if any(need["action"] == "split_or_run" for need in found):
-        from meta_harness.planner import auto_split
-
-        splitting = auto_split.will_split(goal)
-        found = [need for need in found if not (need["action"] == "split_or_run" and need.get("ref") in splitting)]
-    return found
 
 
 def without_steps_muxxy_takes(goal: dict, found: list[dict]) -> list[dict]:

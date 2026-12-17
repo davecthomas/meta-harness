@@ -357,6 +357,7 @@ def test_a_cause_names_a_diagnosis_where_the_words_found_none():
 
 # --- what holds an issue, and what a task's own kind says ---
 
+# A reason of each hold, in the words of a link held before its kind was recorded.
 HELD = {
     "reread": "octo, who has no write access to o/r, changed it after an operator read it. Read the issue again",
     "no_repo": "it names none of the goal's repos (o/a, o/b): add a line `Repo: <owner/name>` to its description",
@@ -379,7 +380,7 @@ def test_every_hold_has_a_reason_here_and_its_words_name_it():
     assert set(HELD) == set(failures.HOLDS)
     for kind, reason in HELD.items():
         assert failures.hold_of({"held_reason": reason}) == kind, kind
-    assert HELD["size"].startswith(aside.LARGE) and aside.ACCESS in HELD["access"]
+    assert aside.ACCESS in HELD["access"]
     assert HELD["split"].startswith(splits.SPLIT) and HELD["by_plan"].startswith(splits.BY_PLAN)
 
 

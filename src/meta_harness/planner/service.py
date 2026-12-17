@@ -259,7 +259,8 @@ class GoalIn(BaseModel):
     # The most of its tasks that run at once, no more than the system's. None: the system's.
     max_parallel: int | None = Field(default=None, ge=1)
     priority: int = 0
-    # True: an issue missing acceptance checks, paths or a testable outcome is held, not run (sizing.py).
+    # True: a plan whose new task lacks acceptance checks, paths or a testable outcome cannot be approved
+    # (draft_sizes.py).
     strict_issues: bool = False
     # Whether the files its runs create take a provenance header. None: config/provenance.json decides.
     provenance: bool | None = None
@@ -348,7 +349,7 @@ class GoalPatch(BaseModel):
     budget_overage_percent: int | None = Field(default=None, ge=0, le=1000)
     # Sent as null: the goal goes back to the system's limit.
     max_parallel: int | None = Field(default=None, ge=1)
-    # An issue it has not made a task yet is held, or let go, at the next sweep.
+    # Applies to the next plan's new tasks (draft_sizes.py).
     strict_issues: bool | None = None
     # Whether the files its runs create from now on take a provenance header. Sent as null:
     # config/provenance.json decides again.
@@ -538,11 +539,11 @@ def create_app(
                     err,
                     extra={"problem": "defect"},
                 )
-            # An issue the sweep held for its size is split by the planner itself, within its tries; the next
-            # sweep takes the parts in.
+            # The issue of a task that failed for being too large for one run is split by the planner itself, within
+            # its tries; the next sweep takes the parts in. One the sweep split as it took it in is among these already.
             try:
-                result.split = await auto_split.run(goal, tracker, events, tasks)
-            except Exception as err:  # noqa: BLE001 - logged; the held issue keeps its Split and Run anyway
+                result.split += await auto_split.run(goal, tracker, events, tasks)
+            except Exception as err:  # noqa: BLE001 - logged; the issue's card offers Split
                 # auto_split handles the task service's and a tracker's failures itself: what reaches here is unexpected.
                 log.error(
                     "goal %s: the planner could not split its held issues: %s: %s",
@@ -2800,7 +2801,6 @@ def create_app(
     async def goal_issues(goal_id: str, who: str = Depends(operator)) -> dict:
         """Each of the goal's issues with its task's status, pull request URL, pull request state and checks,
         the goal's status, and for a goal no sweep covers, when its issues' states were read from the tracker.
-        Each held issue Muxxy splits itself says so (muxxy_split, auto_split.mark).
 
         The task's facts come from the Task API and the events recorded on it, never from the task
         service's tables.
@@ -2809,8 +2809,6 @@ def create_app(
         states = await current_states(goal)
         shown = await asyncio.to_thread(issues_view, goal_id, goal)
         await read_missing_titles(goal, shown)
-        # Whether Muxxy is splitting each held issue itself, so its card hides Split and Run anyway.
-        await asyncio.to_thread(auto_split.mark, goal, shown)
         return {"goal_id": goal_id, "goal_status": goal["status"], **states, "issues": shown}
 
     @app.get("/v1/goals/{goal_id}/cancel-effects")

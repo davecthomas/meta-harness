@@ -45,7 +45,6 @@ class Events:
 def world(monkeypatch):
     split: list = []
     recorded: list = []
-    monkeypatch.setattr(auto_split, "_held_large", lambda goal_id: [])
     monkeypatch.setattr(auto_split.store, "links", lambda conn, goal_id: [LINK])
     monkeypatch.setattr(auto_split.db, "session", lambda *_, **kw: __import__("contextlib").nullcontext(None))
     monkeypatch.setattr(auto_split.ledger, "tries_for_issue", lambda ref, remedy: 0)

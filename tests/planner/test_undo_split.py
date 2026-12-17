@@ -8,15 +8,18 @@ from .test_planner import OPERATOR, _number, migrated, registry  # noqa: F401
 from .test_sizing import CHECKS, REPO, _goal, _payloads, _shown, _sweep, _task, world  # noqa: F401
 
 
-def _split(client, tracker, sizer, parts: int) -> tuple[dict, str, list[str]]:
-    """An active goal with a large issue split into `parts` parts, each with a queued task after a sweep."""
+def _split(client, tracker, sizer, parts: int, by_hand, unplanned: set[str]) -> tuple[dict, str, list[str]]:
+    """An active goal with a large issue a person split into `parts` parts, each with a queued task after a sweep:
+    the goal's plan took it in once it was split."""
     goal = _goal(client)
     ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: console\n\n{CHECKS}", labels=[goal["label"]])
     sizer.answers[ref] = {"size": "large", "reasons": ["22 files"], "missing": [], "split": []}
+    by_hand(ref)
     _sweep(client, goal)
     drafts = [{"title": f"Part {n}", "body": f"Part {n}.\n\nPaths: console\n\n{CHECKS}"} for n in range(parts)]
     split = client.post(f"/v1/goals/{goal['id']}/issues/split", json={"ref": ref, "issues": drafts}, headers=OPERATOR)
     assert split.status_code == 201, split.text
+    unplanned.discard(ref)
     _sweep(client, goal)
     return goal, ref, split.json()["created"]
 
@@ -34,9 +37,13 @@ def _closing(tracker) -> list[str]:
     return closed
 
 
-def test_undoing_a_split_closes_the_waiting_parts_and_gives_the_original_one_task_naming_the_done_ones(world):  # noqa: F811
+def test_undoing_a_split_closes_the_waiting_parts_and_gives_the_original_one_task_naming_the_done_ones(
+    world,  # noqa: F811
+    split_by_hand,
+    unplanned,
+):
     client, events, tracker, tasks, sizer = world
-    goal, ref, parts = _split(client, tracker, sizer, 5)
+    goal, ref, parts = _split(client, tracker, sizer, 5, split_by_hand, unplanned)
     closed = _closing(tracker)
     done, waiting = parts[:2], parts[2:]
     for part in done:
@@ -82,9 +89,9 @@ def test_undoing_a_split_closes_the_waiting_parts_and_gives_the_original_one_tas
     assert [t for t in tasks.tasks.values() if t["external_ref"] == ref] == [task], "still one task"
 
 
-def test_the_route_refuses_while_a_part_runs_and_names_it(world):  # noqa: F811
+def test_the_route_refuses_while_a_part_runs_and_names_it(world, split_by_hand, unplanned):  # noqa: F811
     client, events, tracker, tasks, sizer = world
-    goal, ref, parts = _split(client, tracker, sizer, 3)
+    goal, ref, parts = _split(client, tracker, sizer, 3, split_by_hand, unplanned)
     closed = _closing(tracker)
     tasks.set_status(_task(tasks, parts[1])["id"], "running")
     wait = f"Wait for {splits.short(parts[1])} to finish, or cancel it."
@@ -98,11 +105,11 @@ def test_the_route_refuses_while_a_part_runs_and_names_it(world):  # noqa: F811
     assert all(_task(tasks, part)["status"] != "canceled" for part in parts)
 
 
-def test_a_part_whose_close_is_refused_keeps_its_comment_and_is_never_told_it_twice(world):  # noqa: F811
+def test_a_part_whose_close_is_refused_keeps_its_comment_and_is_never_told_it_twice(world, split_by_hand, unplanned):  # noqa: F811
     """The tracker took a part's "Taken back" comment and refused the close: the part's link keeps the comment
     (closing.py). Close removed then closes it with its own reason, and the first comment is not posted again."""
     client, events, tracker, tasks, sizer = world
-    goal, ref, parts = _split(client, tracker, sizer, 2)
+    goal, ref, parts = _split(client, tracker, sizer, 2, split_by_hand, unplanned)
     refuse = [True]
 
     async def close_unplanned(part: str) -> bool:

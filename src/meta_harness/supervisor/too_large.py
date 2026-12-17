@@ -4,6 +4,7 @@
 is too large for one run. All read it here, so the Task Manager never hands a task to the Goal Planner that the
 planner then leaves alone, and a person's Split takes exactly the tasks Muxxy's own would."""
 
+import asyncio
 from typing import Any
 
 from meta_harness.config.kinds import remedy_tries
@@ -52,3 +53,16 @@ def too_large(task: dict, events: Any, ref: str | None = None) -> bool:
     if not ref or not _out_of_run(task) or not tries_left(ref):
         return False
     return _larger(task, events)
+
+
+async def recorded(events: Any, record: dict[str, Any]) -> None:
+    """Records one of Muxxy's own splits of an issue, done or failed, in the supervisor's ledger, which counts the
+    tries (`tries_left`), and as `remedy_applied` under the issue's goal: why, what Muxxy did and what comes next.
+    The planner's split of an issue a goal took in (planner/taking_in.py) and of a failed task's issue
+    (planner/auto_split.py) both record theirs here."""
+    await asyncio.to_thread(ledger.write, record)
+    payload = {k: record[k] for k in ("situation", "remedy", "try", "outcome", "because", "did", "next")}
+    payload |= {"of": record["of"] or 0, "ref": record["ref"]}
+    if record.get("error"):
+        payload["error"] = record["error"]
+    events.emit("remedy_applied", payload, actor="planner", tags={"goal_id": record["goal_id"]})

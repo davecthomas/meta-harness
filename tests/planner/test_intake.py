@@ -384,7 +384,8 @@ def test_two_issues_that_join_during_an_open_intake_go_into_one_later_intake(cli
     first = _joins(client, tracker, label)
     [run] = _planning(tasks, goal)
 
-    second, third = _joins(client, tracker, label), _joins(client, tracker, label)
+    # Titled apart: the issue builder writes the same sections into each, so alike they would be copies.
+    second, third = _joins(client, tracker, label, title="Fix this"), _joins(client, tracker, label, title="Fix that")
     _sweep(client, goal)
 
     assert _planning(tasks, goal) == [run], "no intake starts while one is open"

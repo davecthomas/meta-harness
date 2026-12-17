@@ -450,14 +450,23 @@ def shown_of(
     return "paused_with_goal" if paused else None
 
 
+# The holds of an issue no plan of its goal decided on (sweep.py, taking_in.py): the issue builder fills in what it
+# lacks as the goal takes it in, so Fix with AI is not offered on it.
+UNPLANNED_HOLDS = ("after_plan", "gaps", "size")
+
+
 def fix_offer(row: dict, held: str | None) -> bool:
     """Whether Fix with AI is offered on the issue: while it is open and its sizing marks something to draft, and
     not for work an outside system holds. Not while its task has not ended either: the run read the issue already,
     so a fix now changes nothing for this work, and a person has no step to take. Once the task ends without a
-    merge, the fix can help the next run, so the button comes back."""
+    merge, the fix can help the next run, so the button comes back. Not for an issue no plan decided on, which
+    the issue builder completes itself (UNPLANNED_HOLDS), nor for one that waits for its status, which it completes
+    once it is in it."""
     if held or row.get("state") == "closed" or row.get("pr_state") == "merged":
         return False
     if not (row.get("missing") or row.get("doubts")):
+        return False
+    if not row.get("task_id") and (row.get("held_kind") in UNPLANNED_HOLDS or row.get("waits_for_status")):
         return False
     status = row.get("task_status")
     return not (row.get("task_id") and status and status not in shown.OVER)

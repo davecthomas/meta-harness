@@ -1775,8 +1775,13 @@ def served(
 # what lifts it (planner/actions.py LIFTS). The hold's recorded reason names authors, paths and errors for the log,
 # and is served only as `raw`, which a page shows under Details. tests/planner/test_lifts.py fails a hold missing here.
 HELD: dict[str, Kind] = {
-    "size": Kind("Muxxy judged this issue too large for one pull request.", "Press Split, or Run as one task."),
-    "gaps": Kind("This issue lacks parts its goal asks every issue to have.", "Edit the issue to add them."),
+    "size": Kind(
+        "This issue is too large for one pull request, and Muxxy did not split it.", "Press Split, or Run as one task."
+    ),
+    "gaps": Kind(
+        "Muxxy could not get this issue ready to run yet.",
+        "It tries again by itself, or you can edit the issue to add what it lacks.",
+    ),
     "access": Kind(
         "This issue changes a workflow file, and Muxxy may not change one in its repo.",
         "It starts once Muxxy has the GitHub permission to change workflow files.",

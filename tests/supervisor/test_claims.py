@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import budget_request, said
-from meta_harness.planner import auto_split, yolo
+from meta_harness.planner import yolo
 from meta_harness.supervisor import moves, rules
 from meta_harness.supervisor.remedies import raise_limit
 from meta_harness.supervisor.rules import Facts, decide, over
@@ -36,10 +36,10 @@ def _standing(facts: Facts, checked_at: datetime = NOW) -> dict:
 
 
 def test_every_claim_has_one_window():
-    """The Task Manager's raise and retry, and the planner's own split and YOLO step, all give a person the step
-    back after the same 2 minutes, by the one rule."""
+    """The Task Manager's raise and retry, and the planner's YOLO step, all give a person the step back after the
+    same 2 minutes, by the one rule."""
     assert raise_limit.RAISES_WITHIN == rules.STARTS_WITHIN == moves.CLAIMED_FOR == timedelta(minutes=2)
-    for window in (raise_limit.RAISES_WITHIN, rules.STARTS_WITHIN, auto_split.SPLITS_WITHIN, yolo.STARTS_WITHIN):
+    for window in (raise_limit.RAISES_WITHIN, rules.STARTS_WITHIN, yolo.STARTS_WITHIN):
         assert window is moves.CLAIMED_FOR, "each reads the one window, so none can drift from it"
     began = NOW - moves.CLAIMED_FOR
     assert moves.claim_holds(began + timedelta(seconds=1), NOW)

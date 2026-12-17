@@ -1,4 +1,5 @@
-"""Issue sizing: an issue is sized before it becomes a task, and a large one is held to split (sizing.py)."""
+"""Issue sizing: an issue is sized before it becomes a task, and one too large for one run is split or held
+(sizing.py, taking_in.py)."""
 
 import dataclasses
 import json
@@ -74,7 +75,6 @@ def test_checks_the_issue_has_that_the_model_calls_missing_are_a_doubt_with_its_
         {"part": "paths", "reason": "The checks run the old parser only."},
     ]
     assert sized.record(issue)["doubts"] == sized.doubts, "the issue link keeps the doubts"
-    assert sizing.hold_reason("small", sized.record(issue), strict=True) is None, "a doubt holds nothing"
     # A testable outcome stays the model's call, and an answer with no reason still parses.
     outcome = sizing.parse({**data, "missing": ["testable_outcome"], "missing_reason": None}, issue, "m", "0")
     assert (outcome.missing, outcome.doubts) == (["testable_outcome"], [])
@@ -87,7 +87,6 @@ def test_an_issue_with_no_checks_section_is_missing_them_whatever_the_model_says
         sized = sizing.parse(data, issue, "m", "0")
         assert sized.missing == ["acceptance_checks"], said
         assert [d["part"] for d in sized.doubts] == (["paths"] if "paths" in said else []), said
-    assert "missing acceptance checks" in sizing.hold_reason("small", sized.record(issue), strict=True)
 
 
 def test_an_issue_with_no_paths_line_is_missing_it_whatever_the_model_says():
@@ -97,25 +96,12 @@ def test_an_issue_with_no_paths_line_is_missing_it_whatever_the_model_says():
         sized = sizing.parse(data, issue, "m", "0")
         assert sized.missing == ["paths"], said
         assert [d["part"] for d in sized.doubts] == (["acceptance_checks"] if "acceptance_checks" in said else []), said
-        assert "missing a Paths: line" in sizing.hold_reason("small", sized.record(issue), strict=True), said
 
 
 def test_a_sizing_stored_before_doubts_still_reads():
     stored = {"size": "small", "reasons": ["one file"], "missing": ["paths"], "split": [], "model": "m"}
     view = progress._sizing_view({"size": "small", "sizing": stored})
     assert (view["missing"], view["doubts"], view["size_reasons"]) == (["paths"], [], ["one file"])
-    assert "missing a Paths: line" in sizing.hold_reason("small", stored, strict=True)
-
-
-def test_a_large_issue_is_held_with_its_split_and_a_gap_holds_only_a_strict_goals_issue():
-    large = {"reasons": ["22 files"], "missing": [], "split": ["Edit titles", "Edit labels"]}
-    held = sizing.hold_reason("large", large, strict=False)
-    assert held and "sized large: 22 files" in held and "Suggested split: Edit titles; Edit labels" in held
-
-    gap = {"reasons": [], "missing": ["paths"], "split": []}
-    assert sizing.hold_reason("small", gap, strict=False) is None
-    assert "missing a Paths: line" in sizing.hold_reason("small", gap, strict=True)
-    assert sizing.hold_reason(None, None, strict=True) is None, "an issue not sized is never held"
 
 
 def test_an_issue_names_its_own_spend_limit_on_a_line():
@@ -263,11 +249,33 @@ def _sized(events, ref: str) -> list[tuple[str, str]]:
     return [(p["goal_id"], p["usd_cost"]) for p in kept if p["ref"] == ref]
 
 
-def test_a_large_issue_is_held_with_its_split_until_an_operator_runs_it_anyway(world):
+@pytest.fixture
+def held_large(world, unplanned, monkeypatch):
+    """Adds an issue too large for one run, with the goal's label, that joined the goal after its plan was approved
+    and that Muxxy splits no more: the sweep holds it for its size, with Split and Run as one task (taking_in.py).
+    Called with the goal, and the issue's body and the split its sizing suggests; returns the issue's ref. A plan
+    takes it in once its ref leaves `unplanned`."""
+    from meta_harness.supervisor import too_large
+
+    client, events, tracker, tasks, sizer = world
+    monkeypatch.setattr(too_large, "tries_left", lambda ref: False)
+
+    def add(goal: dict, body: str = f"Everything.\n\nPaths: console\n\n{CHECKS}", split=("Titles", "Labels")) -> str:
+        labels = [goal["label"]] if goal.get("label") else []
+        ref = tracker.add(REPO, _number(), body=body, labels=labels)
+        unplanned.add(ref)
+        sizer.answers[ref] = {"size": "large", "reasons": ["22 files"], "missing": [], "split": list(split)}
+        return ref
+
+    return add
+
+
+def test_a_large_issue_muxxy_does_not_split_is_held_with_its_split_until_an_operator_runs_it_as_one(
+    world, held_large, unplanned
+):
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: console\n\n{CHECKS}", labels=[goal["label"]])
-    sizer.answers[ref] = {"size": "large", "reasons": ["22 files"], "missing": [], "split": ["Titles", "Labels"]}
+    ref = held_large(goal)
 
     swept = _sweep(client, goal)
 
@@ -281,14 +289,17 @@ def test_a_large_issue_is_held_with_its_split_until_an_operator_runs_it_anyway(w
     )
     card = _shown(client, goal)[ref]
     assert card["size"] == "large" and card["split"] == ["Titles", "Labels"] and card["paths"] == ["console"]
-    assert "Suggested split: Titles; Labels" in card["held_reason"]
+    assert card["held_kind"] == "size" and card["held_buttons"] == ["split", "run_anyway"]
+    assert "too large for one run" in card["held_reason"]
 
     _sweep(client, goal)
     assert sizer.calls == [ref], "an issue is sized once"
-    assert _task(tasks, ref) is None, "it stays held"
+    assert _task(tasks, ref) is None and _shown(client, goal)[ref]["held_kind"] == "size", "it stays held"
 
     ran = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": ref}, headers=OPERATOR)
     assert ran.status_code == 200, ran.text
+    # It runs as one once a plan takes it in, as any issue that joined after the plan.
+    unplanned.discard(ref)
     _sweep(client, goal)
 
     task = _task(tasks, ref)
@@ -339,31 +350,6 @@ def test_a_strict_goal_runs_an_issue_the_model_doubts_and_its_card_shows_the_dou
     assert card["doubts"] == [{"part": "acceptance_checks", "reason": reason}]
 
 
-def test_a_strict_goal_holds_an_issue_with_a_gap_until_the_issue_is_edited_or_the_goal_relents(world):
-    client, events, tracker, tasks, sizer = world
-    goal = _goal(client, strict_issues=True)
-    assert goal["strict_issues"] is True
-    ref = tracker.add(REPO, _number(), body=f"Fix it.\n\n{CHECKS}", labels=[goal["label"]])
-
-    assert _sweep(client, goal)["held"] == [ref]
-    assert "the goal is strict" in _shown(client, goal)[ref]["held_reason"]
-
-    # Edited, with its paths: sized again, and it runs.
-    tracker.issues[ref].body += "\n\nPaths: docs"
-    tracker.issues[ref].paths = ["docs"]
-    tracker.issues[ref].updated_at = "2026-11-12T10:00:00Z"
-    _sweep(client, goal)
-    assert sizer.calls == [ref, ref]
-    assert _task(tasks, ref) is not None and _shown(client, goal)[ref]["held_reason"] is None
-
-    other = tracker.add(REPO, _number(), body=f"Fix that.\n\n{CHECKS}", labels=[goal["label"]])
-    assert _sweep(client, goal)["held"] == [other]
-    patched = client.patch(f"/v1/goals/{goal['id']}", json={"strict_issues": False}, headers=OPERATOR)
-    assert patched.status_code == 200 and patched.json()["strict_issues"] is False
-    _sweep(client, goal)
-    assert _task(tasks, other) is not None
-
-
 def test_a_strict_goal_runs_an_issue_whose_checks_the_model_doubts_with_the_doubt_on_its_card(world):
     client, events, tracker, tasks, sizer = world
     goal = _goal(client, strict_issues=True)
@@ -412,7 +398,6 @@ def test_an_issue_is_run_unsized_when_sizing_is_off(world):
 
 
 def test_an_issue_another_goal_takes_while_the_sweep_sizes_it_stays_that_goals(world):
-    from meta_harness import db
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
@@ -433,14 +418,12 @@ def test_an_issue_another_goal_takes_while_the_sweep_sizes_it_stays_that_goals(w
     assert (link["goal_id"], link["size"]) == (other["id"], None), "the other goal's link is left as it was"
 
 
-def test_an_issue_removed_while_the_sweep_sizes_it_makes_no_task(world):
-    from meta_harness import db
+def test_an_issue_removed_while_the_sweep_sizes_it_makes_no_task(world, held_large):
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
-    sizer.answers[ref] = {"size": "large", "reasons": [], "missing": [], "split": ["Titles", "Labels"]}
+    ref = held_large(goal, f"Everything.\n\nPaths: docs\n\n{CHECKS}")
     assert _sweep(client, goal)["held"] == [ref]
 
     # Edited, so the next sweep sizes it again, small now; while it waits on the model, an operator removes it.
@@ -462,7 +445,6 @@ def test_an_issue_removed_while_the_sweep_sizes_it_makes_no_task(world):
 
 
 def test_an_issue_is_released_for_a_task_only_to_the_goal_that_holds_it(world):
-    from meta_harness import db
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
@@ -482,7 +464,6 @@ def test_an_issue_is_released_for_a_task_only_to_the_goal_that_holds_it(world):
 
 
 def test_an_issue_whose_repo_is_removed_while_the_sweep_sizes_it_makes_no_task(world, monkeypatch):
-    from meta_harness import db
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
@@ -508,7 +489,6 @@ def test_an_issue_whose_repo_is_removed_while_the_sweep_sizes_it_makes_no_task(w
 def test_an_issue_whose_repo_is_removed_while_the_model_sizes_it_makes_no_task_and_records_its_cost(world):
     """The sizing was paid for, but the sweep returned before it recorded issue_sized, so the Costs page never
     counted it."""
-    from meta_harness import db
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
@@ -530,32 +510,34 @@ def test_an_issue_whose_repo_is_removed_while_the_model_sizes_it_makes_no_task_a
         assert store.link(conn, ref) is None, "the sizing does not put the removed repo's issue back on the goal"
 
 
-async def test_a_sizing_whose_save_fails_still_records_its_cost(monkeypatch):
-    from meta_harness.planner import sweep
+def test_a_sizing_whose_save_fails_still_records_its_cost(world, monkeypatch):
+    import asyncio
+
+    from meta_harness.planner import taking_in
+
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body=f"Fix it.\n\n{CHECKS}")
 
     def broken(*args) -> bool:
         raise RuntimeError("the database went away")
 
     monkeypatch.setattr(sizing, "_save_sizing", broken)
-    events, sizer = Events(), FakeSizer()
 
     with pytest.raises(RuntimeError, match="went away"):
-        await sweep._size({"id": "g-save"}, _issue(f"Fix it.\n\n{CHECKS}"), None, sizer, events)
+        asyncio.run(taking_in.sized(goal, tracker.issues[ref], tracker, events, sizer))
 
-    assert _sized(events, f"github:{REPO}#1") == [("g-save", "0.0002")], "the paid sizing is recorded all the same"
+    assert _sized(events, ref) == [(goal["id"], "0.0002")], "the paid sizing is recorded all the same"
 
 
-def test_an_issue_taken_in_again_after_its_repo_came_back_records_its_new_sizing_and_its_cost(world):
-    """An issue held for its size loses its link when the goal's repo is removed. Taken in again, it is sized
-    again, which is paid for again. The issue had not changed, so the event had the first sizing's id, and the
-    event service dropped it with its cost."""
-    from meta_harness import db
+def test_an_issue_taken_in_again_after_its_repo_came_back_keeps_the_sizing_it_paid_for(world, held_large):
+    """An issue held for its size loses its link when the goal's repo is removed. Taken in again with the same
+    words, it has the size the issue builder kept for them, and nothing is paid twice."""
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: console\n\n{CHECKS}", labels=[goal["label"]])
-    sizer.answers[ref] = {"size": "large", "reasons": ["22 files"], "missing": [], "split": ["Titles", "Labels"]}
+    ref = held_large(goal)
     _sweep(client, goal)
     _sweep(client, goal)
     with db.connect(autocommit=True) as conn:
@@ -563,18 +545,17 @@ def test_an_issue_taken_in_again_after_its_repo_came_back_records_its_new_sizing
         assert store.link(conn, ref) is None
         store.update(conn, goal["id"], repos=[REPO])
 
-    _sweep(client, goal)
+    assert _sweep(client, goal)["held"] == [ref]
 
-    assert sizer.calls == [ref, ref], "sized once for each time the goal took it in"
-    stored = [e for e in events.stored.values() if e["event_type"] == "issue_sized"]
-    assert [e["payload"]["usd_cost"] for e in stored] == ["0.0002", "0.0002"], "each sizing is recorded"
+    assert sizer.calls == [ref], "sized once for its words"
+    assert _sized(events, ref) == [(goal["id"], "0.0002")], "the one sizing is recorded"
+    assert _shown(client, goal)[ref]["size"] == "large"
 
 
-def test_split_creates_the_suggested_issues_with_the_goals_label_and_their_paths(world):
+def test_split_creates_the_suggested_issues_with_the_goals_label_and_their_paths(world, held_large):
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Everything.\n\n{CHECKS}", labels=[goal["label"]])
-    sizer.answers[ref] = {"size": "large", "reasons": [], "missing": [], "split": ["Titles", "Labels"]}
+    ref = held_large(goal, f"Everything.\n\nPaths: console\n\n{CHECKS}")
     _sweep(client, goal)
     url = f"/v1/goals/{goal['id']}/issues/split"
 
@@ -623,14 +604,13 @@ def test_split_creates_the_suggested_issues_with_the_goals_label_and_their_paths
     assert _task(tasks, ref) is None
 
 
-def test_a_split_github_refused_partway_is_recorded_with_its_events(world):
+def test_a_split_github_refused_partway_is_recorded_with_its_events(world, held_large):
     client, events, tracker, tasks, sizer = world
-    ref = tracker.add(REPO, _number(), body=f"Everything.\n\n{CHECKS}")
+    ref = held_large({"label": None})
     body = {"statement": "Fix bugs", "repos": [REPO], "label": None, "refs": [ref]}
     created = client.post("/v1/goals", json=body, headers=OPERATOR)
     assert created.status_code == 201, created.text
     goal = created.json()
-    sizer.answers[ref] = {"size": "large", "reasons": [], "missing": [], "split": ["Titles", "Labels"]}
     assert _sweep(client, goal)["held"] == [ref]
     added_before = len(_payloads(events, "issue_added"))
 
@@ -644,23 +624,6 @@ def test_a_split_github_refused_partway_is_recorded_with_its_events(world):
     added = _payloads(events, "issue_added")[added_before:]
     assert added == [{"ref": made, "goal_id": goal["id"]}], "a labelless goal takes the created issue by ref"
     assert _shown(client, goal)[ref]["split_into"] == [made]
-
-
-def test_an_issue_refused_unsized_and_then_held_by_a_strict_goal_says_only_held(world, no_default_checks):
-    client, events, tracker, tasks, sizer = world
-    sizer.off = True
-    goal = _goal(client, strict_issues=True)
-    ref = tracker.add(REPO, _number(), body="Fix it.\n\nPaths: docs", labels=[goal["label"]])
-    assert _sweep(client, goal)["refused"] == [ref]
-    assert _shown(client, goal)[ref]["refused_reason"]
-
-    sizer.off = False
-    swept = _sweep(client, goal)
-
-    assert swept["held"] == [ref] and swept["refused"] == [] and _task(tasks, ref) is None
-    card = _shown(client, goal)[ref]
-    assert "missing acceptance checks" in card["held_reason"]
-    assert card["refused_reason"] is None, "the refusal from before it was sized is cleared"
 
 
 @pytest.fixture
@@ -690,24 +653,6 @@ def test_an_issue_with_no_checks_anywhere_is_sized_and_runs_with_the_gap_shown(w
     assert card["missing"] == ["acceptance_checks"] and card["refused_reason"] is None
 
 
-def test_a_strict_goal_holds_an_issue_with_no_checks_anywhere_until_it_is_run_anyway(world, no_default_checks):
-    client, events, tracker, tasks, sizer = world
-    goal = _goal(client, strict_issues=True)
-    ref = tracker.add(REPO, _number(), body="Fix it.\n\nPaths: docs", labels=[goal["label"]])
-
-    swept = _sweep(client, goal)
-
-    assert swept["held"] == [ref] and swept["refused"] == [] and _task(tasks, ref) is None
-    assert [p["ref"] for p in _payloads(events, "issue_sized")] == [ref]
-    card = _shown(client, goal)[ref]
-    assert "missing acceptance checks" in card["held_reason"] and card["refused_reason"] is None
-
-    ran = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": ref}, headers=OPERATOR)
-    assert ran.status_code == 200, ran.text
-    _sweep(client, goal)
-    assert _task(tasks, ref)["acceptance_checks"] == []
-
-
 def test_an_unsized_issue_with_no_checks_anywhere_is_refused_as_before_sizing(world, no_default_checks):
     client, events, tracker, tasks, sizer = world
     sizer.off = True
@@ -731,15 +676,10 @@ def test_only_a_held_issue_of_the_goal_is_run_anyway_or_split(world):
     assert missing.status_code == 404
 
 
-def test_a_removed_or_closed_held_issue_is_neither_run_anyway_nor_split(world):
+def test_a_removed_or_closed_held_issue_is_neither_run_anyway_nor_split(world, held_large):
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
-    removed, closed = (
-        tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
-        for _ in range(2)
-    )
-    for ref in (removed, closed):
-        sizer.answers[ref] = {"size": "large", "reasons": [], "missing": [], "split": ["Titles", "Labels"]}
+    removed, closed = (held_large(goal) for _ in range(2))
     assert sorted(_sweep(client, goal)["held"]) == sorted([removed, closed])
     run_url, split_url = (f"/v1/goals/{goal['id']}/issues/{action}" for action in ("run-anyway", "split"))
     drafts = [{"title": "Titles", "body": "Paths: docs"}]
@@ -807,14 +747,12 @@ def test_a_person_splits_an_issue_whose_task_ran_out_of_turns_once_muxxys_split_
     assert tasks.tasks[_task(tasks, with_pr)["id"]]["status"] == "failed" and len(tracker.created) == 2
 
 
-def test_run_anyway_waits_while_the_issue_is_being_split(world):
-    from meta_harness import db
+def test_run_anyway_waits_while_the_issue_is_being_split(world, held_large, unplanned):
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
-    sizer.answers[ref] = {"size": "large", "reasons": [], "missing": [], "split": ["Titles", "Labels"]}
+    ref = held_large(goal)
     _sweep(client, goal)
     url = f"/v1/goals/{goal['id']}/issues/run-anyway"
 
@@ -831,18 +769,17 @@ def test_run_anyway_waits_while_the_issue_is_being_split(world):
         store.record_split(conn, ref, [], None)
     ran = client.post(url, json={"ref": ref}, headers=OPERATOR)
     assert ran.status_code == 200, ran.text
+    unplanned.discard(ref)
     _sweep(client, goal)
     assert _task(tasks, ref) is not None
 
 
-def test_an_issue_split_while_the_sweep_sizes_it_makes_no_task_and_keeps_its_split(world):
-    from meta_harness import db
+def test_an_issue_split_while_the_sweep_sizes_it_makes_no_task_and_keeps_its_split(world, held_large):
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
-    sizer.answers[ref] = {"size": "large", "reasons": [], "missing": [], "split": ["Titles", "Labels"]}
+    ref = held_large(goal)
     assert _sweep(client, goal)["held"] == [ref]
 
     # Edited, so the next sweep sizes it again, small now; while it waits on the model, an operator splits it.
@@ -887,7 +824,6 @@ def _while_creating(client, monkeypatch, tasks, meanwhile) -> None:
 
 def test_an_issue_whose_repo_is_removed_while_its_task_is_made_has_its_task_canceled_and_no_link(world, monkeypatch):
     # #293: the last window #258's review found. The task was made, then save_link put the deleted link back.
-    from meta_harness import db
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
@@ -911,7 +847,6 @@ def test_an_issue_whose_repo_is_removed_while_its_task_is_made_has_its_task_canc
 def test_an_issue_removed_from_its_goal_while_its_task_is_made_has_its_task_canceled_and_stays_removed(
     world, monkeypatch
 ):
-    from meta_harness import db
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
@@ -974,7 +909,6 @@ def test_a_task_the_kill_switch_stopped_is_not_sent_back_to_work(world):
 
 
 def test_a_failed_task_and_an_issue_removed_from_the_goal_are_not_retaken(world):
-    from meta_harness import db
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
@@ -1225,7 +1159,7 @@ async def test_a_sizing_answer_cut_short_is_asked_for_once_more_with_room_to_fin
 
 
 def test_a_split_drafts_complete_parts_links_both_ways_and_closes_the_original_once_its_parts_are_done(
-    world, monkeypatch
+    world, monkeypatch, held_large
 ):
     client, events, tracker, tasks, sizer = world
     statuses: list[tuple[str, str]] = []
@@ -1237,8 +1171,7 @@ def test_a_split_drafts_complete_parts_links_both_ways_and_closes_the_original_o
 
     tracker.set_status = set_status
     goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: console, src\n\n{CHECKS}", labels=[goal["label"]])
-    sizer.answers[ref] = {"size": "large", "reasons": [], "missing": [], "split": ["Titles", "Labels"]}
+    ref = held_large(goal, f"Everything.\n\nPaths: console, src\n\n{CHECKS}")
     _sweep(client, goal)
 
     # Split asks the planner for complete parts to edit: what to change, an outcome, paths and checks.
@@ -1280,7 +1213,8 @@ def test_a_split_drafts_complete_parts_links_both_ways_and_closes_the_original_o
     [comment] = [b for r, b in tracker.comments if r == ref and b.startswith(announced)]
     assert provenance.parse(comment)[-1]["goal"] == goal["id"]
 
-    # The parts are sized large too, but a part is not held for its size: it was cut to size already.
+    # The parts are sized large too, but a part is not held for its size: the plan took them in, as it took in
+    # the issue they were split from.
     for issue in tracker.created:
         issue.paths, issue.checks = ["console"], ["make test"]
         sizer.answers[issue.ref] = {"size": "large", "reasons": ["still big"], "missing": [], "split": ["a", "b"]}
@@ -1340,11 +1274,10 @@ async def test_a_split_draft_names_for_each_part_the_earlier_parts_it_waits_for(
     assert len(asked) == 1
 
 
-def test_a_split_files_each_part_waiting_for_the_earlier_parts_it_needs_and_the_sweep_holds_it(world):
+def test_a_split_files_each_part_waiting_for_the_earlier_parts_it_needs_and_the_sweep_holds_it(world, held_large):
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: console, src\n\n{CHECKS}", labels=[goal["label"]])
-    sizer.answers[ref] = {"size": "large", "reasons": [], "missing": [], "split": ["Reads", "Sends", "Docs"]}
+    ref = held_large(goal, f"Everything.\n\nPaths: console, src\n\n{CHECKS}", ("Reads", "Sends", "Docs"))
     _sweep(client, goal)
     create = tracker.create_issue
 
@@ -1409,180 +1342,12 @@ def test_a_split_issue_is_never_asked_about_and_counts_done_once_its_parts_are()
     assert splits.is_part("Do it.\n\nSplit from VL-1\n") and not splits.is_part("Do it.")
 
 
-def test_the_planner_splits_an_issue_it_held_as_too_large_itself_once_and_records_it(world, monkeypatch):
-    from meta_harness.supervisor import ledger
-
-    client, events, tracker, tasks, sizer = world
-    goal = _goal(client)
-    big = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: console\n\n{CHECKS}", labels=[goal["label"]])
-    stubborn = tracker.add(REPO, _number(), body=f"All of it.\n\nPaths: src\n\n{CHECKS}", labels=[goal["label"]])
-    for ref in (big, stubborn):
-        sizer.answers[ref] = {"size": "large", "reasons": ["too much"], "missing": [], "split": ["Titles", "Labels"]}
-
-    async def draft(issue, titles):
-        if issue.ref == stubborn:
-            raise splits.SplitError("the HTTP Gateway answered 503: busy. Try Split again")
-        parts = [
-            {"title": t, "body": splits.compose(f"Do {t}.", f"{t} show.", ["console"], ["make test"], issue.ref)}
-            for t in titles
-        ]
-        return parts, "claude:test-model", "0.001"
-
-    monkeypatch.setattr(splits, "draft", draft)
-    swept = _sweep(client, goal)
-
-    assert swept["split"] == [big]
-    created = _shown(client, goal)[big]["split_into"]
-    assert len(created) == 2 and all(f"\nSplit from #{big.rsplit('#', 1)[-1]}\n" in i.body for i in tracker.created)
-    [done] = ledger.read(ref=big)
-    assert (done["remedy"], done["outcome"], done["try"], done["of"]) == ("auto_split", "done", 1, 1)
-    assert done["did"].startswith("split it into 2 smaller issues") and "closes once" in done["next"]
-    [failed] = ledger.read(ref=stubborn)
-    assert failed["outcome"] == "failed" and failed["next"] == "split it, or run it as one, from the goal's page"
-
-    # Its one try is used: the stubborn issue waits for an operator, and is not drafted again each sweep.
-    _sweep(client, goal)
-    assert len(ledger.read(ref=stubborn)) == 1 and not _shown(client, goal)[stubborn]["split_into"]
-
-    # With its try used, the operator is asked to split it or run it. While Muxxy has a try left, nobody is.
-    from meta_harness.planner import auto_split, needs
-    from meta_harness.planner import store as goal_store
-    from meta_harness import db
-
-    with db.connect(autocommit=True) as conn:
-        fresh = goal_store.get(conn, goal["id"])
-    asked = lambda: [n["ref"] for n in needs.of_goal(fresh, []) if n["action"] == "split_or_run"]  # noqa: E731
-    assert asked() == [stubborn]
-    monkeypatch.setattr(auto_split, "remedy_tries", lambda policy, remedy: 2)
-    assert auto_split.will_split(fresh) == {stubborn} and asked() == []
-
-
-def _held_for_muxxy(client, tracker, sizer, monkeypatch) -> tuple[dict, str, object]:
-    """A goal with one issue held for its size while auto split is off, and a way to set its tries."""
-    from meta_harness.planner import auto_split
-
-    tries = {"most": 0}
-    monkeypatch.setattr(auto_split, "remedy_tries", lambda policy, remedy: tries["most"])
-    goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: console\n\n{CHECKS}", labels=[goal["label"]])
-    sizer.answers[ref] = {"size": "large", "reasons": ["too much"], "missing": [], "split": ["Titles", "Labels"]}
-    assert ref in _sweep(client, goal)["held"]
-    return goal, ref, tries
-
-
-def _asked(goal: dict) -> list[str]:
-    """The held issues the needs list asks the operator to split or run."""
-    from meta_harness.planner import needs
-    from meta_harness.planner import store as goal_store
-
-    with db.connect(autocommit=True) as conn:
-        fresh = goal_store.get(conn, goal["id"])
-    return [n["ref"] for n in needs.of_goal(fresh, []) if n["action"] == "split_or_run"]
-
-
-def test_a_held_issue_muxxy_splits_itself_shows_no_split_or_run_anyway_until_its_split_is_late(world, monkeypatch):
-    from datetime import UTC, datetime, timedelta
-
-    from meta_harness.planner import auto_split, store
-
-    client, events, tracker, tasks, sizer = world
-    goal, ref, tries = _held_for_muxxy(client, tracker, sizer, monkeypatch)
-
-    # Auto split off: the buttons and the need are the operator's.
-    assert _shown(client, goal)[ref]["muxxy_split"] is None and _asked(goal) == [ref]
-
-    # Before the split: Muxxy has a try left, so the card says it is splitting and nobody is asked.
-    tries["most"] = 1
-    assert _shown(client, goal)[ref]["muxxy_split"] == {"splitting": True, "says": auto_split.SPLITTING}
-    assert _asked(goal) == []
-
-    # During: Muxxy has claimed the split and is making the parts.
-    with db.connect(autocommit=True) as conn:
-        assert store.claim_split(conn, goal["id"], ref)
-    assert _shown(client, goal)[ref]["muxxy_split"] == {"splitting": True, "says": auto_split.SPLITTING}
-    assert _asked(goal) == []
-
-    # After: the parts run in its place, and the card offers nothing.
-    with db.connect(autocommit=True) as conn:
-        store.record_split(conn, ref, ["github:o/r#900001"], splits.reason(["github:o/r#900001"]))
-    card = _shown(client, goal)[ref]
-    assert card["muxxy_split"] is None and card["was_split"] and _asked(goal) == []
-
-    # A split that never happens: 2 minutes after Muxxy first said so, the buttons and the need come back, with why.
-    late, ref2, tries = _held_for_muxxy(client, tracker, sizer, monkeypatch)
-    tries["most"] = 1
-    assert _shown(client, late)[ref2]["muxxy_split"]["splitting"] is True
-    first = auto_split.promised_at(ref2, 1)
-    assert auto_split.promised_at(ref2, 1) == first, "the 2 minutes count from the first time Muxxy said so"
-    monkeypatch.setattr(auto_split, "promised_at", lambda r, attempt: datetime.now(UTC) - timedelta(minutes=3))
-    assert _shown(client, late)[ref2]["muxxy_split"] == {"splitting": False, "says": auto_split.NOT_SPLIT}
-    assert _asked(late) == [ref2]
-
-
-def test_a_button_pressed_as_muxxy_splits_leads_to_one_split(world, monkeypatch):
-    import asyncio
-
-    from meta_harness.planner import store
-    from meta_harness.supervisor import ledger
-
-    client, events, tracker, tasks, sizer = world
-    goal, ref, tries = _held_for_muxxy(client, tracker, sizer, monkeypatch)
-    url = f"/v1/goals/{goal['id']}/issues"
-    parts = [{"title": t, "body": f"Do {t}.\n\nPaths: console\n\n{CHECKS}"} for t in ("Mine one", "Mine two")]
-
-    # Muxxy takes the split first: Split and Run anyway pressed then are refused, and nothing more is created.
-    with db.connect(autocommit=True) as conn:
-        assert store.claim_split(conn, goal["id"], ref)
-    ran = client.post(f"{url}/run-anyway", json={"ref": ref}, headers=OPERATOR)
-    assert ran.status_code == 409 and "is being split" in ran.json()["detail"]
-    split = client.post(f"{url}/split", json={"ref": ref, "issues": parts}, headers=OPERATOR)
-    assert split.status_code == 409 and tracker.created == []
-    with db.connect(autocommit=True) as conn:
-        store.record_split(conn, ref, [], None)
-
-    # The operator presses Split while Muxxy drafts the parts: theirs is the one split, and Muxxy's try is not used.
-    tries["most"] = 1
-
-    async def draft(issue, titles):
-        pressed = await asyncio.to_thread(
-            client.post, f"{url}/split", json={"ref": ref, "issues": parts}, headers=OPERATOR
-        )
-        assert pressed.status_code == 201, pressed.text
-        body = splits.compose("Do it.", "It shows.", ["console"], ["make test"], issue.ref)
-        return [{"title": "Muxxy's part", "body": body}], "claude:test-model", "0.001"
-
-    monkeypatch.setattr(splits, "draft", draft)
-    swept = _sweep(client, goal)
-    assert swept["split"] == []
-    assert [i.title for i in tracker.created] == ["Mine one", "Mine two"]
-    assert len(_shown(client, goal)[ref]["split_into"]) == 2 and ledger.read(ref=ref) == []
-
-    # The operator presses Run anyway while Muxxy drafts: it runs as one, and Muxxy splits nothing.
-    other, ref2, tries = _held_for_muxxy(client, tracker, sizer, monkeypatch)
-    tries["most"] = 1
-
-    async def draft_as_run(issue, titles):
-        pressed = await asyncio.to_thread(
-            client.post, f"/v1/goals/{other['id']}/issues/run-anyway", json={"ref": ref2}, headers=OPERATOR
-        )
-        assert pressed.status_code == 200, pressed.text
-        body = splits.compose("Do it.", "It shows.", ["console"], ["make test"], issue.ref)
-        return [{"title": "Muxxy's part", "body": body}], "claude:test-model", "0.001"
-
-    monkeypatch.setattr(splits, "draft", draft_as_run)
-    assert _sweep(client, other)["split"] == []
-    assert [i.title for i in tracker.created] == ["Mine one", "Mine two"] and ledger.read(ref=ref2) == []
-    _sweep(client, other)
-    assert _task(tasks, ref2) is not None
-
-
-def test_a_comment_on_a_held_issue_does_not_send_it_to_be_sized_again(world):
+def test_a_comment_on_a_held_issue_does_not_send_it_to_be_sized_again(world, held_large):
     """The planner comments on an issue it holds, which moves the issue's update time. Sizing an issue again
     whenever that time moved made the planner's own comment a reason to size it, at every sweep."""
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Everything.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
-    sizer.answers[ref] = {"size": "large", "reasons": [], "missing": [], "split": ["Titles", "Labels"]}
+    ref = held_large(goal)
     assert _sweep(client, goal)["held"] == [ref]
 
     # A comment: the time moves, the words do not.

@@ -15,16 +15,10 @@ missing that the planner reads in the issue, it most likely means they do not
 prove or cover the change: the sizing records that as a doubt, with the
 model's reason. A doubt is shown on the card and holds nothing.
 
-What the sweep does with a size (sweep.py):
-
-- A large issue is held, not made a task, with the suggested split, until an
-  operator runs it anyway or splits it.
-- An issue missing something runs, with the gap on its card, unless its goal
-  sets strict_issues, which holds it.
-- The size is stored on the task as its complexity (small: low, medium:
-  medium, large: high), and a task's spend limit is the one its issue names
-  on a `Spend limit: $N` line, else the task policy's max_usd_by_size for its
-  size.
+Who sizes: the issue builder, with this module's call, before it files an issue and as a goal takes one in
+(issue_builder.py, taking_in.py). One too large for one run is split. The size is stored on the task as its
+complexity (small: low, medium: medium, large: high), and a task's spend limit is the one its issue names on a
+`Spend limit: $N` line, else the task policy's max_usd_by_size for its size.
 
 Sizing calls start at most issue_sizing.max_per_minute a minute (30 when left out), across every goal, and
 one the gateway turns away for its rate limit waits as long as the gateway asks, then is sent again: a plan
@@ -393,22 +387,6 @@ async def _written(sized: Sized) -> Sized:
     for doubt in sized.doubts:
         doubt["reason"] = await one(doubt["reason"])
     return sized
-
-
-def hold_reason(size: str | None, sizing: dict[str, Any] | None, strict: bool) -> str | None:
-    """Why an issue of this size and sizing waits for an operator instead of becoming a task; None when it runs."""
-    sizing = sizing or {}
-    if size == "large":
-        # Each as the model wrote it, less its own full stop: they are joined into one sentence here.
-        reasons = "; ".join(str(r).strip().rstrip(".") for r in sizing.get("reasons") or [])
-        split = "; ".join(str(s).strip().rstrip(".") for s in sizing.get("split") or [])
-        why = "sized large" + (f": {reasons}" if reasons else "")
-        return why + (f". Suggested split: {split}" if split else "") + ". Split it, or run it anyway"
-    missing = sizing.get("missing") or []
-    if strict and missing:
-        words = ", ".join(MISSING_WORDS.get(m, m) for m in missing)
-        return f"the goal is strict and the issue is missing {words}. Add them, or run it anyway"
-    return None
 
 
 def issue_limit(body: str) -> str | None:

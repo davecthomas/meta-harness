@@ -4,7 +4,7 @@ import { type ReactNode } from "react";
 import { Group, Text } from "@mantine/core";
 import { ActsAs } from "../ActsAs";
 import { ProvenanceEdit } from "../provenanceHeaders";
-import { StrictIssuesEdit } from "../sizing";
+import { STRICT_LABEL, StrictIssuesEdit } from "../sizing";
 import { AssigneeField, ParentField } from "../GoalFields";
 import { ChangePencil } from "../ChangePencil";
 import { parallelLabel } from "../parallel";
@@ -46,7 +46,7 @@ export function SettingsTab({ goal, open, saveField }: GoalTabProps) {
               <Text size="sm">{parallelLabel(goal.max_parallel, systemParallel)}</Text>
             </Pencilled>
           )],
-          ["Don't start incomplete issues", <StrictIssuesEdit goal={goal} readOnly={!open} save={(fields) => saveField(fields as Partial<Goal>)} />],
+          [STRICT_LABEL, <StrictIssuesEdit goal={goal} readOnly={!open} save={(fields) => saveField(fields as Partial<Goal>)} />],
           ["Mark new files with their run", <ProvenanceEdit goal={goal} readOnly={!open} save={(fields) => saveField(fields as Partial<Goal>)} />],
           ["Created", <Text size="sm">{goal.created_by}, {when(goal.created_at)}</Text>],
           ...(goal.closed_at ? [[goal.status === "met" ? "Met" : "Ended", <Text size="sm">{when(goal.closed_at)}</Text>] as [string, ReactNode]] : []),

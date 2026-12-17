@@ -43,6 +43,11 @@ alerts' issues (security_alerts.py), and a goal's own issues (goal_issue.py). `w
 An epic is filed the same way and is neither completed, sized, split, moved nor assigned: no goal takes one in as a
 task (epics.without).
 
+`take_in` runs the same steps, in place, on an issue a person wrote that a goal takes in (taking_in.py): what it
+lacks is drafted as in (a) and written into the issue, it is sized as in (b), and one too large for one run is split
+as in (c) into parts filed as above, each recorded by the caller before its move. `take_in` with `complete=False` only
+sizes it, for an issue whose plan decided on it.
+
 `write` raises only when no issue was made for the part it was at. Once the tracker has made one, nothing after raises
 but what `filed` raises: a move or an assignment the tracker refuses is logged and recorded, and the person can
 finish it in the tracker.
@@ -66,7 +71,7 @@ from meta_harness.outbound import credentials
 from meta_harness.planner import assignees, completing, copies, filings, ready, sizing, splits
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 from meta_harness.run_service import provenance, writing
-from meta_harness.trackers.base import TrackerError, with_section
+from meta_harness.trackers.base import TrackerError, has_section, with_section
 
 log = logging.getLogger("meta_harness.planner")
 # How long a draft the builder could not make ready waits before its next paid try, doubled for each failed try in
@@ -79,17 +84,26 @@ LARGE = "large"
 # Where a filing's `drafted` keeps the split of a draft too large for one run: the words it split, the model, and
 # each part's title, body and what was kept as it was made ready; `filing` once its parts are being filed.
 SPLIT = "split"
+# The steps of making a draft ready, as an Incomplete names the one that failed.
+COMPLETE, SIZE, SPLITTING = "complete", "size", "split"
 
 
 class Incomplete(TrackerError):
     """The builder could not make the draft ready, so no issue was made for it. A TrackerError, so each creator goes
     on past it as it goes on past a tracker that refused the issue, and its next pass tries again. `what` says why;
     `do` is the failure's own next step (a setting, a spend limit) or "", and `later` when the next paid try is due,
-    for a creator a person waits on to say its own next step."""
+    for a creator a person waits on to say its own next step.
 
-    def __init__(self, what: str, do: str, later: str) -> None:
+    For an issue a goal took in (`take_in`), which says it its own way: `step` is the step that failed (COMPLETE,
+    SIZE or SPLIT), `reason` the failure's own words, `due` when the next paid try is due (ISO, "" for none), and
+    `paid` False when no try was paid for now, since the last one's wait is not over."""
+
+    def __init__(
+        self, what: str, do: str, later: str, step: str = "", reason: str = "", due: str = "", paid: bool = True
+    ) -> None:
         super().__init__(f"{what} {do or f'Muxxy tries again {later}.'}")
         self.what, self.do, self.later = what, do, later
+        self.step, self.reason, self.due, self.paid = step, reason.strip().rstrip("."), due, paid
 
 
 @dataclass(frozen=True)
@@ -133,6 +147,8 @@ class Draft:
     look_in: tuple[str, ...] = ()
     # The sizing draft_sizes gave a plan's task: the issue is filed with it, not sized again.
     sized: sizing.Sized | None = None
+    # The ref of the issue a goal took in, which `take_in` makes ready in place; "" for an issue to file.
+    ref: str = ""
 
 
 @dataclass(frozen=True)
@@ -342,35 +358,202 @@ async def _ready(draft: Draft, where: str, events: Any) -> _Made:
     if (split := kept.values["drafted"].get(SPLIT)) and split.get("filing"):
         return _Made(draft.body, None, _parts_of(split), split["model"])
     name = _named(draft)
-    body, sized = await _completed(draft, kept, where, events, name)
-    if sized is None or sized["size"] != LARGE:
-        return _Made(body, sized)
+    done = await _completed(draft, kept, where, events, name)
+    if done.sized is None or done.sized["size"] != LARGE:
+        return _Made(done.body, done.sized)
     if splits.is_part(draft.body):
         raise Incomplete(
             f"Muxxy did not file {name} because it is too large for one run. It is already a part of a split.",
             "Change it to do less, then try again.",
             "",
         )
-    return await _split(draft, body, sized, kept, where, events)
+    made = await _split(draft, done.body, done.sized, kept, where, events)
+    await _filing(kept)
+    return made
+
+
+@dataclass(frozen=True)
+class TakenIn:
+    """What the builder made of an issue a goal took in (`take_in`)."""
+
+    # Its sizing record as the goal's link keeps it (sizing.Sized's record, less the parts the builder added after
+    # sizing it); None when sizing is off.
+    sized: dict[str, Any] | None = None
+    # The sizing paid for now, for the caller to record once the link keeps it (sizing.emit_sized); None when an
+    # earlier try's was used.
+    paid: sizing.Sized | None = None
+    # The parts written into the issue (completing.PARTS).
+    added: tuple[str, ...] = ()
+    # The issues it was split into, in order, when it was too large for one run.
+    parts: tuple[Any, ...] = ()
+    # Why an issue too large for one run was not split, when its split failed.
+    unsplit: Incomplete | None = None
+
+    @property
+    def large(self) -> bool:
+        """Whether it is too large for one run."""
+        return (self.sized or {}).get("size") == LARGE
+
+
+async def take_in(
+    draft: Draft,
+    writer: Any,
+    events: Any,
+    filed: Filed,
+    sizer: sizing.Sizer | None = None,
+    claim: Callable[[], Awaitable[bool]] | None = None,
+    complete: bool = True,
+) -> TakenIn:
+    """Makes the issue a goal took in (DRAFT, whose `ref` names it) ready in place, with the steps `write` makes a
+    draft ready with: what it lacks is drafted and written into it as sections, through outbound.prepare, and it is
+    sized. One too large for one run is split into parts filed as `write` files a split's, each recorded by FILED
+    before its move, and nothing is written into it. CLAIM, called once every part is ready and before the first is
+    filed, claims the split for the builder; with None it is not split, and a claim that answers False leaves it to
+    whoever split it. A split whose parts began to be filed is finished as it was made, once CLAIM answers True.
+    SIZER sizes it (sizing.size_issue by default). With COMPLETE False it is only sized: a plan decided on it, and
+    wrote into it what the plan added. What the builder paid for is kept on the draft's filing, so a later try pays
+    for nothing twice.
+
+    Raises:
+        Incomplete: What the issue lacks could not be drafted, or it could not be sized. Nothing was written.
+        TrackerError: The tracker refused a section or a part. What was written stays, and the next try goes on
+            from there.
+        outbound.Blocked: A text could not be checked for credentials.
+    """
+    await asyncio.to_thread(filings.begin, draft.key, draft.repo, draft.goal_id)
+    kept = await _kept(draft.key)
+    where = outbound.destination_of(getattr(writer, "scheme", "") or draft.where or "github")
+    if (split := kept.values["drafted"].get(SPLIT)) and split.get("filing") and not split.get("filed"):
+        # Its parts began to be filed: the rest are filed as they were made.
+        if claim is None or not await claim():
+            return TakenIn()
+        return TakenIn(parts=await _file_split(draft, split, kept, writer, events, filed))
+    done = await _completed(draft, kept, where, events, _named(draft), sizer, complete)
+    sized = None if done.sized is None else _as_linked(done.sized)
+    unsplit = None
+    if done.sized is not None and done.sized["size"] == LARGE and claim is not None:
+        try:
+            await _split(draft, done.body, done.sized, kept, where, events, sizer)
+        except Incomplete as err:
+            unsplit = err
+        else:
+            if await claim():
+                await _filing(kept)
+                parts = await _file_split(draft, kept.values["drafted"][SPLIT], kept, writer, events, filed)
+                return TakenIn(sized, done.paid, parts=parts)
+            return TakenIn(sized, done.paid)
+    added = await write_sections(writer, draft.ref, _sections(draft.body, done.added), signed_in(draft.goal_id))
+    return TakenIn(sized, done.paid, added=tuple(added), unsplit=unsplit)
+
+
+async def _filing(kept: _Kept) -> None:
+    """Keeps the split as it is from here on: its parts are being filed."""
+    split = kept.values["drafted"][SPLIT]
+    await kept.keep(drafted={**kept.values["drafted"], SPLIT: {**split, "filing": True}}, not_completed=None)
+
+
+async def _file_split(
+    draft: Draft, split: dict[str, Any], kept: _Kept, writer: Any, events: Any, filed: Filed
+) -> tuple[Any, ...]:
+    """Files the parts of the issue a goal took in, as `write` files a split's, and keeps that they all were."""
+    made = _Made(draft.body, None, _parts_of(split), split["model"])
+    written = await _write_parts(draft, made, writer, events, filed)
+    await kept.keep(drafted={**kept.values["drafted"], SPLIT: {**split, "filed": True}})
+    return written.issues
+
+
+def _as_linked(record: dict[str, Any]) -> dict[str, Any]:
+    """A sizing record the builder kept, as a goal's link keeps one: without the words it sized, and without what it
+    added after sizing among what the issue lacks (filings.sizing_of reads a filed issue's the same way)."""
+    added = set(record.get(filings.ADDED) or [])
+    kept = {k: v for k, v in record.items() if k not in (filings.SIZED_WORDS, filings.WRITTEN_WORDS, filings.ADDED)}
+    return {**kept, "missing": [m for m in kept.get("missing") or [] if m not in added]}
+
+
+def _sections(body: str, added: dict[str, str]) -> list[tuple[str, str]]:
+    """Each part the builder drafted as a section to add to an issue's body: under the heading the planner reads it
+    from, or its other heading when the body has that one already. A part whose headings it has both is left out."""
+    sections = []
+    for part in completing.PARTS:
+        if not (text := added.get(part)):
+            continue
+        heading = next((h for h in dict.fromkeys(completing.HEADINGS[part]) if not has_section(body, h)), None)
+        if heading is not None:
+            sections.append((heading, text))
+            body = with_section(body, heading, text)
+    return sections
+
+
+def signed_in(goal_id: str, by: str = "") -> provenance.Provenance:
+    """The provenance line of a section Muxxy writes into an issue it did not file, for the goal GOAL_ID: a
+    comment's, so the issue is never taken for one the goal created (cancel_issues.signed_by) and offered to close.
+    BY: the person who accepted the words, when one did."""
+    return provenance.Provenance(provenance.COMMENT, goal=goal_id, by=by)
+
+
+async def write_sections(
+    writer: Any,
+    ref: str,
+    sections: list[tuple[str, str]],
+    signed: provenance.Provenance,
+    source: str = outbound.FIXED,
+    added: list[str] | None = None,
+) -> list[str]:
+    """Adds each (heading, text) section to the end of the issue's description, each through outbound.prepare,
+    then marks the issue as Muxxy's. SOURCE: who wrote the texts (outbound.FIXED for words that had their writing
+    pass). Returns the headings added, kept in ADDED as each is, so a caller knows what was written before a
+    failure. Fix with AI writes what a person accepts this way too (fix_issue.py).
+
+    Raises:
+        TrackerError: The tracker refused a section. The ones before it stay added.
+        outbound.Blocked: A text could not be checked for credentials.
+    """
+    added = [] if added is None else added
+    for heading, text in sections:
+        title = await outbound.for_tracker(heading, ref, outbound.TITLE, outbound.FIXED)
+        said = await outbound.for_tracker(text, ref, outbound.BODY, source, provenance=signed)
+        await writer.add_section(ref, title, said)
+        added.append(heading)
+    if sections:
+        await writer.mark(ref)
+    return added
+
+
+@dataclass(frozen=True)
+class _Completed:
+    """A draft completed: its body with what it lacked, its sizing record as the filing keeps it (None for one
+    unsized), each part drafted for it by name, and the sizing paid for now for an issue a goal took in, which its
+    caller records (None when none was, or the builder recorded it itself)."""
+
+    body: str
+    sized: dict[str, Any] | None
+    added: dict[str, str]
+    paid: sizing.Sized | None = None
 
 
 async def _completed(
-    draft: Draft, kept: _Kept, where: str, events: Any, name: str
-) -> tuple[str, dict[str, Any] | None]:
-    """The draft's body, completed, and its sizing record as the filing keeps it; None for an issue filed unsized.
-    NAME: the draft as the error names it.
+    draft: Draft,
+    kept: _Kept,
+    where: str,
+    events: Any,
+    name: str,
+    sizer: sizing.Sizer | None = None,
+    complete: bool = True,
+) -> _Completed:
+    """The draft completed and sized. NAME: the draft as the error names it. SIZER: as `take_in` says. With COMPLETE
+    False it is only sized.
 
     Raises:
         Incomplete: What the draft lacks could not be drafted, or it could not be sized.
     """
-    lacks = issue_text.lacking(acceptance_checks(draft.body), issue_paths(draft.body))
+    lacks = issue_text.lacking(acceptance_checks(draft.body), issue_paths(draft.body)) if complete else []
     added = await _drafted(draft, draft.body, lacks, kept, where, events, name)
     body = _with(draft.body, added)
-    sized = await _sized(draft, body, kept, events, name)
-    if sized is not None and OUTCOME in sized.get("missing", []):
+    sized, paid = await _sized(draft, body, kept, events, name, sizer)
+    if complete and sized is not None and OUTCOME in sized.get("missing", []):
         outcome = await _drafted(draft, body, [OUTCOME], kept, where, events, name)
         body, added = _with(body, outcome), {**added, **outcome}
-    return body, None if sized is None else {**sized, filings.ADDED: list(added)}
+    return _Completed(body, None if sized is None else {**sized, filings.ADDED: list(added)}, added, paid)
 
 
 async def _drafted(
@@ -391,20 +574,32 @@ async def _drafted(
     because = f"it could not write what the issue lacks: {lacking}."
     text, now = copies.text_hash(draft.title, body), datetime.now(UTC)
     if failed := _waiting(kept, text, now):
-        raise _not_filed(name, f"{because} {failed['reason']}", failed["do"], failed["next_at"], now)
-    try:
-        drafted = await completing.complete(
-            _for_model(draft, body), dict.fromkeys(asked, ""), draft.goal_id, events, draft.by or "planner"
+        raise _not_filed(
+            name,
+            f"{because} {failed['reason']}",
+            failed["do"],
+            failed["next_at"],
+            now,
+            COMPLETE,
+            failed["reason"],
+            False,
         )
+    try:
+        with spend.recorded_on("issue_fix_drafted"):
+            drafted = await completing.complete(
+                _for_model(draft, body), dict.fromkeys(asked, ""), draft.goal_id, events, draft.by or "planner"
+            )
     except completing.FixError as err:
         failed = await _failed(kept, text, err.what, err.do, now)
-        log.warning(
-            "the planner did not file the issue %s: it could not draft what the issue lacks: %s",
-            draft.key,
-            err,
-            extra={"problem": "outside"},
-        )
-        raise _not_filed(name, f"{because} {err.what}", err.do, failed["next_at"], now) from err
+        # An issue a goal took in is logged by its caller (taking_in.py), which says what it was doing.
+        if not draft.ref:
+            log.warning(
+                "the planner did not file the issue %s: it could not draft what the issue lacks: %s",
+                draft.key,
+                err,
+                extra={"problem": "outside"},
+            )
+        raise _not_filed(name, f"{because} {err.what}", err.do, failed["next_at"], now, COMPLETE, err.what) from err
     for part, said in drafted.items():
         # A model's words get the writing pass. A draft of a model's words gets it as a whole when it is prepared.
         generated = draft.written == outbound.GENERATED
@@ -413,49 +608,68 @@ async def _drafted(
     return parts
 
 
-async def _sized(draft: Draft, body: str, kept: _Kept, events: Any, name: str) -> dict[str, Any] | None:
+async def _sized(
+    draft: Draft, body: str, kept: _Kept, events: Any, name: str, sizer: sizing.Sizer | None = None
+) -> tuple[dict[str, Any] | None, sizing.Sized | None]:
     """The sizing of the completed body: the one an earlier try kept while the words it sized are the same, the
-    size draft_sizes gave a plan's task, else one sizing call, recorded as `issue_sized` and kept. None when sizing
-    is off: the issue is filed unsized, and the sweep sizes it as a goal takes it in.
+    size draft_sizes gave a plan's task, else one sizing call (SIZER, sizing.size_issue by default), recorded as
+    `issue_sized` and kept. None when sizing is off: the issue is filed unsized, and the sweep sizes it as a goal
+    takes it in. With it, the sizing paid for now when the draft is an issue a goal took in: its caller records it
+    once its link keeps it.
 
     Raises:
         Incomplete: The sizing failed, now or on a try that failed less than its wait ago.
     """
     words = copies.words_hash(draft.title, body)
     if (known := kept.values["sizing"]) and known.get(filings.SIZED_WORDS) == words:
-        return known
+        return known, None
     issue = _for_model(draft, body)
     sized = draft.sized
+    paid = None
     if sized is None:
         text, now = copies.text_hash(draft.title, body), datetime.now(UTC)
         if failed := _waiting(kept, text, now):
-            raise _not_filed(name, _unsized(failed["reason"]), failed["do"], failed["next_at"], now)
+            raise _not_filed(
+                name, _unsized(failed["reason"]), failed["do"], failed["next_at"], now, SIZE, failed["reason"], False
+            )
         try:
-            sized = await sizing.size_issue(issue)
+            sized = await (sizer or sizing.size_issue)(issue)
         except Exception as err:  # noqa: BLE001 - the draft is not filed, and its creator tries again later
             reason, do = _why(err)
             failed = await _failed(kept, text, reason, do, now)
             # Most often the sizer's model call failed.
-            log.warning(
-                "the planner did not file the issue %s: it could not size it: %s",
-                draft.key,
-                err,
-                extra={"problem": "outside"},
-            )
-            raise _not_filed(name, _unsized(reason), do, failed["next_at"], now) from err
+            if not draft.ref:
+                log.warning(
+                    "the planner did not file the issue %s: it could not size it: %s",
+                    draft.key,
+                    err,
+                    extra={"problem": "outside"},
+                )
+            raise _not_filed(name, _unsized(reason), do, failed["next_at"], now, SIZE, reason) from err
         if sized is None:
-            return None
-        sizing.emit_sized(events, issue.ref, draft.goal_id, sized)
+            return None, None
+        if draft.ref:
+            paid = sized
+        else:
+            sizing.emit_sized(events, issue.ref, draft.goal_id, sized)
     record = {**sized.record(issue), filings.SIZED_WORDS: words}
     await kept.keep(sizing=record, not_completed=None)
-    return record
+    return record, paid
 
 
-async def _split(draft: Draft, body: str, sized: dict[str, Any], kept: _Kept, where: str, events: Any) -> _Made:
+async def _split(
+    draft: Draft,
+    body: str,
+    sized: dict[str, Any],
+    kept: _Kept,
+    where: str,
+    events: Any,
+    sizer: sizing.Sizer | None = None,
+) -> _Made:
     """The parts of a draft too large for one run, each completed and sized, in its place. The split an earlier try
     kept while the words it split are the same, else one model call (`_drafted_split`). Every part is made ready
-    before any is filed, and the split stays as it is from then on (`filing`). A part still too large leaves the draft
-    unfiled, and the next paid try drafts the split again.
+    before any is filed; its caller keeps the split as it is from then on (`_filing`). A part still too large leaves
+    the draft unfiled, and the next paid try drafts the split again.
 
     Raises:
         Incomplete: The split, or a part, could not be made ready.
@@ -466,21 +680,22 @@ async def _split(draft: Draft, body: str, sized: dict[str, Any], kept: _Kept, wh
     for place, one in enumerate(split["parts"]):
         part = _part(draft, place, one["title"], one["body"], split["model"])
         name = f'the part "{one["title"]}" of {_named(draft)}'
-        ready, part_sized = await _completed(part, kept.of_part(one), where, events, name)
-        if part_sized is not None and part_sized["size"] == LARGE:
+        done = await _completed(part, kept.of_part(one), where, events, name, sizer)
+        if done.sized is not None and done.sized["size"] == LARGE:
             reason = f'its part "{one["title"]}" is still too large for one run.'
             now = datetime.now(UTC)
             rest = {k: v for k, v in kept.values["drafted"].items() if k != SPLIT}
             failed = await _failed(kept, copies.text_hash(draft.title, body), reason, "", now, drafted=rest)
-            log.warning(
-                "the planner did not file the issue %s: a part of its split is still too large: %s",
-                draft.key,
-                one["title"],
-                extra={"problem": "outside"},
-            )
-            raise _not_filed(_named(draft), _unsplit(reason), "", failed["next_at"], now)
-        one["ready"] = {"body": ready, "sizing": part_sized}
-    await kept.keep(drafted={**kept.values["drafted"], SPLIT: {**split, "filing": True}}, not_completed=None)
+            if not draft.ref:
+                log.warning(
+                    "the planner did not file the issue %s: a part of its split is still too large: %s",
+                    draft.key,
+                    one["title"],
+                    extra={"problem": "outside"},
+                )
+            raise _not_filed(_named(draft), _unsplit(reason), "", failed["next_at"], now, SPLITTING, reason)
+        one["ready"] = {"body": done.body, "sizing": done.sized}
+    await kept.keep(drafted={**kept.values["drafted"], SPLIT: split}, not_completed=None)
     return _Made(body, sized, _parts_of(split), split["model"])
 
 
@@ -493,24 +708,34 @@ async def _drafted_split(draft: Draft, body: str, sized: dict[str, Any], kept: _
     """
     text, now = copies.text_hash(draft.title, body), datetime.now(UTC)
     if failed := _waiting(kept, text, now):
-        raise _not_filed(_named(draft), _unsplit(failed["reason"]), failed["do"], failed["next_at"], now)
+        raise _not_filed(
+            _named(draft),
+            _unsplit(failed["reason"]),
+            failed["do"],
+            failed["next_at"],
+            now,
+            SPLITTING,
+            failed["reason"],
+            False,
+        )
     # What the draft waits for is not the parts' to divide: each part waits for it (`_write_parts`).
     issue = _for_model(draft, splits.take_depends(body)[0])
+    # A part names the issue it was split from; a draft never filed has no ref, so its part names its title.
+    origin = splits.origin_of(draft.ref) if draft.ref else splits.origin_line(draft.title)
     try:
         with spend.recorded_on("split_drafted"):
-            drafts, model, cost = await splits.draft(
-                issue, list(sized.get("split") or []), origin=splits.origin_line(draft.title)
-            )
+            drafts, model, cost = await splits.draft(issue, list(sized.get("split") or []), origin=origin)
     except splits.SplitError as err:
         reason, do = _why(err)
         failed = await _failed(kept, text, reason, do, now)
-        log.warning(
-            "the planner did not file the issue %s: it could not split it: %s",
-            draft.key,
-            err,
-            extra={"problem": "outside"},
-        )
-        raise _not_filed(_named(draft), _unsplit(reason), do, failed["next_at"], now) from err
+        if not draft.ref:
+            log.warning(
+                "the planner did not file the issue %s: it could not split it: %s",
+                draft.key,
+                err,
+                extra={"problem": "outside"},
+            )
+        raise _not_filed(_named(draft), _unsplit(reason), do, failed["next_at"], now, SPLITTING, reason) from err
     events.emit(
         "split_drafted",
         {"goal_id": draft.goal_id, "ref": issue.ref, "parts": len(drafts), "model": model, "usd_cost": cost},
@@ -539,6 +764,7 @@ def _part(draft: Draft, place: int, title: str, body: str, model: str) -> Draft:
         written=outbound.GENERATED,
         title_written=outbound.FIXED,
         sized=None,
+        ref="",
     )
 
 
@@ -590,13 +816,14 @@ def _unsplit(reason: str) -> str:
 
 def _for_model(draft: Draft, body: str) -> Issue:
     """The draft as a model reads it to complete, size or split it, by the ref a draft goes by until it is an issue
-    (`draft:`, as draft_sizes names a plan's task). Its credentials are taken out wherever outbound's redact stage
-    takes them out of the tracker's text: System health's text, made from what the services logged, always."""
+    (`draft:`, as draft_sizes names a plan's task), or the ref of the issue a goal took in. Its credentials are
+    taken out wherever outbound's redact stage takes them out of the tracker's text: System health's text, made from
+    what the services logged, always."""
     title = draft.title
     if draft.redact or credentials.enabled():
         title, body = credentials.redact(title)[0], credentials.redact(body)[0]
     return Issue(
-        ref=f"draft:{draft.key}",
+        ref=draft.ref or f"draft:{draft.key}",
         repo=draft.repo,
         number=0,
         title=title,
@@ -616,13 +843,24 @@ def _with(body: str, parts: dict[str, str]) -> str:
     return body
 
 
-def _not_filed(name: str, because: str, do: str, due: str, now: datetime) -> Incomplete:
-    """Why the draft NAME was not filed, with the failure's own next step, and when the next paid try is due."""
+def _not_filed(
+    name: str,
+    because: str,
+    do: str,
+    due: str,
+    now: datetime,
+    step: str = "",
+    reason: str = "",
+    paid: bool = True,
+) -> Incomplete:
+    """Why the draft NAME was not filed, with the failure's own next step, and when the next paid try is due. STEP
+    and REASON: the step that failed and the failure's own words. PAID: False when this try paid for nothing, since
+    the last one's wait is not over."""
     later = ""
     if due:
         minutes = max(1, math.ceil((datetime.fromisoformat(due) - now).total_seconds() / 60))
         later = f"in {minutes} minutes" if minutes < 120 else f"in {round(minutes / 60)} hours"
-    return Incomplete(f"Muxxy did not file {name} because {because}", do, later)
+    return Incomplete(f"Muxxy did not file {name} because {because}", do, later, step, reason, due, paid)
 
 
 def _said(ref: str, settled: filings.Settled) -> None:

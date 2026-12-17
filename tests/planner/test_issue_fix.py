@@ -9,13 +9,22 @@ No model, no GitHub.
 
 from meta_harness.planner import issue_fix
 
-from .test_fix_issue import gateway, world  # noqa: F401
+from .test_fix_issue import _ended, gateway, world  # noqa: F401
 from .test_planner import OPERATOR, _number, migrated, registry  # noqa: F401
 from .test_sizing import REPO, _goal, _payloads, _sized, _sweep, _task
 
 
 def _url(goal: dict, route: str) -> str:
     return f"/v1/goals/{goal['id']}/issues/{route}"
+
+
+def _failed(client, tracker, tasks) -> tuple[dict, str]:
+    """A goal holding an issue its plan decided on that lacks acceptance checks, whose task failed."""
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body="Fix the sizing card.\n\nPaths: console/src", labels=[goal["label"]])
+    _sweep(client, goal)
+    _ended(tasks, ref)
+    return goal, ref
 
 
 def _running(client, tracker, tasks) -> tuple[dict, str, dict]:
@@ -30,9 +39,7 @@ def _running(client, tracker, tasks) -> tuple[dict, str, dict]:
 
 def test_a_draft_writes_nothing_to_the_tracker(world, gateway):  # noqa: F811
     client, events, tracker, tasks, sizer = world
-    goal = _goal(client, strict_issues=True)
-    ref = tracker.add(REPO, _number(), body="Fix the sizing card.\n\nPaths: console/src", labels=[goal["label"]])
-    _sweep(client, goal)
+    goal, ref = _failed(client, tracker, tasks)
     before = tracker.issues[ref]
 
     drafted = client.post(_url(goal, "fix-draft"), json={"ref": ref}, headers=OPERATOR)
@@ -46,9 +53,7 @@ def test_a_draft_writes_nothing_to_the_tracker(world, gateway):  # noqa: F811
 
 def test_accept_adds_the_section_labels_the_issue_and_sizes_it_again(world):  # noqa: F811
     client, events, tracker, tasks, sizer = world
-    goal = _goal(client, strict_issues=True)
-    ref = tracker.add(REPO, _number(), body="Fix the sizing card.\n\nPaths: console/src", labels=[goal["label"]])
-    _sweep(client, goal)
+    goal, ref = _failed(client, tracker, tasks)
     sized_before = len(_payloads(events, "issue_sized"))
 
     accepted = client.post(
@@ -72,9 +77,7 @@ def test_a_fix_whose_issue_left_the_goal_while_it_was_sized_records_the_sizing_a
     from meta_harness.planner import store
 
     client, events, tracker, tasks, sizer = world
-    goal = _goal(client, strict_issues=True)
-    ref = tracker.add(REPO, _number(), body="Fix the sizing card.\n\nPaths: console/src", labels=[goal["label"]])
-    _sweep(client, goal)
+    goal, ref = _failed(client, tracker, tasks)
     sized_before = _sized(events, ref)
 
     def removed(issue) -> None:
@@ -138,9 +141,7 @@ def test_a_running_tasks_issue_is_left_as_it_is_and_its_draft_is_kept_for_the_ne
 
 def test_a_model_failure_after_its_retries_changes_nothing(world, gateway):  # noqa: F811
     client, events, tracker, tasks, sizer = world
-    goal = _goal(client, strict_issues=True)
-    ref = tracker.add(REPO, _number(), body="Fix the sizing card.\n\nPaths: console/src", labels=[goal["label"]])
-    _sweep(client, goal)
+    goal, ref = _failed(client, tracker, tasks)
     before = tracker.issues[ref]
     sized_before = len(_payloads(events, "issue_sized"))
     gateway["status"] = 503

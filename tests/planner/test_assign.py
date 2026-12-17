@@ -96,11 +96,12 @@ def test_a_repo_that_cannot_assign_the_owner_is_reported_and_the_other_repos_iss
     assert "so it can be assigned" in reported["todo"]
 
 
-def test_a_split_part_is_assigned_when_it_is_created(world):
+def test_a_split_part_is_assigned_when_it_is_created(world, split_by_hand):
     client, events, tracker, tasks = world
     goal = _goal(client)
     ref = tracker.add(REPO, _number(), body=f"Everything.\n\n{CHECKS}", labels=[goal["label"]])
     tracker.sizer.large.add(ref)
+    split_by_hand(ref)
     _sweep(client, goal)
     parts = [{"title": t, "body": f"Part {t}.\n\nPaths: console\n\n{CHECKS}"} for t in ("Titles", "Labels")]
 
