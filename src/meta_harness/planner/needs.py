@@ -166,6 +166,14 @@ def plan_waits(found: list[dict]) -> bool:
 SETTINGS_REPORTS = 100
 
 
+def askable(needs: list[dict]) -> list[dict]:
+    """A goal's needs that the person asking can act on. Only a sysadmin chooses a project's pick-up status, in Issue
+    trackers, a sysadmin's page: the goal's plan tells anyone else why it waits (actions.PICKUP_SAID)."""
+    if owners.asking() is None or owners.asking_admin():
+        return needs
+    return [need for need in needs if need["action"] != actions.CHOOSE_PICKUP]
+
+
 def settings_reports(events: Any) -> list[dict]:
     """Each service's newest `settings_checked` report: which of its settings fell back to their default."""
     page = events.read(0, SETTINGS_REPORTS, before_position=2**62, event_type="settings_checked")["events"]
@@ -327,7 +335,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
                 extra={"problem": "outside"},
             )
             continue
-        found += [{**need, "goal": title} for need in needs]
+        found += [{**need, "goal": title} for need in askable(needs)]
         try:
             held += waiting_of_goal(goal, its_tasks)
         except Exception as err:  # noqa: BLE001 - the needs are still the answer
