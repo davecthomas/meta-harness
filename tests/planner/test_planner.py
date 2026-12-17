@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db, kept, migrations, passes
 from meta_harness.events.types import CHANGES
-from meta_harness.planner import label_watch
+from meta_harness.planner import label_watch, membership
 from meta_harness.planner import service as planner_service
 from meta_harness.planner import tracker as tracker_module
 from meta_harness.planner.service import create_app
@@ -1307,6 +1307,7 @@ def test_a_removed_issue_whose_task_failed_keeps_its_status_is_listed_as_removed
 
     assert removed.status_code == 200 and removed.json()["task_canceled"] is None
     assert task["status"] == "failed", "an ended task keeps its status: failed can only become queued or closed"
+    assert membership.current([task]) == [], "no reader of the goal's current work sees it"
     listed = api.get(f"/v1/goals/{goal['id']}/removed", headers=OPERATOR).json()["issues"]
     assert [i["ref"] for i in listed] == [ref]
     assert _sweep(api, goal)["joined"] == [], "its label does not bring it back"

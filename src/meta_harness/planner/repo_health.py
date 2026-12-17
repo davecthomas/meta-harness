@@ -23,6 +23,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, kept, owners, said
+from meta_harness.planner import membership
 from meta_harness.planner import base_fix, reach, repos, store
 from meta_harness.run_service import base_repair
 from meta_harness.supervisor.goals import goal_standing
@@ -195,7 +196,7 @@ def gather(
     work: dict[str, dict] = {}
     for goal in goals:
         try:
-            its_tasks = tasks.list(None, goal["id"], None)
+            its_tasks = membership.current(tasks.list(None, goal["id"], None))
         except Exception as err:  # noqa: BLE001 - one goal's tasks unread: its repos are still listed
             log.warning(
                 "repo health: could not list goal %s's tasks: %s", goal["id"], err, extra={"problem": "outside"}

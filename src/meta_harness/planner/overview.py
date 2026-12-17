@@ -56,6 +56,7 @@ from meta_harness import db, outbound, owners, spend
 from meta_harness import said as plain_words
 from meta_harness.events import pages
 from meta_harness.outbound import rules as writing_rules
+from meta_harness.planner import membership
 from meta_harness.planner import actions, drafting, planning, store, updates, voice
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
@@ -531,7 +532,7 @@ def gather(tasks: Any, events: Any, before: dict | None, since: datetime | None)
     for goal in running_goals():
         with db.session(autocommit=True) as conn:
             links = store.links(conn, goal["id"])
-        of_goal = counted(links, tasks.list(None, goal["id"], None))
+        of_goal = counted(links, membership.current(tasks.list(None, goal["id"], None)))
         update = next(iter(updates.latest(goal["id"], 1)), None)
         changes, read_to = _changes(events, of_goal, position)
         newest = max(newest, read_to)
@@ -604,7 +605,7 @@ def named_records(tasks: Any, events: Any, question: str, found: dict[str, Any])
             goals.append({"goal_id": goal_id, "in_record": False})
             continue
         with db.session(autocommit=True) as conn:
-            of_goal = counted(store.links(conn, goal_id), tasks.list(None, goal_id, None))
+            of_goal = counted(store.links(conn, goal_id), membership.current(tasks.list(None, goal_id, None)))
         goals.append(
             {
                 "goal_id": goal_id,

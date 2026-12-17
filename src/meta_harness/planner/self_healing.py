@@ -30,6 +30,7 @@ from pydantic import BaseModel
 
 from meta_harness import auth, errors, owners, shown
 from meta_harness.health import settings as health_settings
+from meta_harness.planner import membership
 from meta_harness.planner import cost_facts, planning_spend, store, watch
 from meta_harness.trackers import registry as tracker_registry
 
@@ -192,7 +193,7 @@ def _in_progress(tasks: Any, goal_id: str) -> int | None:
     """How many of the goal's issues have a task under way: its tasks that are not over, its planning runs and the
     reviews and fixes inside a task left out. None when the Task API could not say, which the row leaves out."""
     try:
-        found = cost_facts.every_task(tasks, goal_id, list(shown.NOT_OVER))
+        found = membership.current(cost_facts.every_task(tasks, goal_id, list(shown.NOT_OVER)))
     except Exception as err:  # noqa: BLE001 - the row shows the goal without the count
         log.warning("could not read the Self-healing system goal's tasks: %s", err, extra={"problem": "outside"})
         return None

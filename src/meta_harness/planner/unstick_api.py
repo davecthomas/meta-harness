@@ -23,6 +23,7 @@ from fastapi import Depends, FastAPI
 from meta_harness import db
 from meta_harness.supervisor import moves, standing
 from meta_harness.tasks.client import TaskApiError
+from meta_harness.planner import membership
 
 # The moves this action takes, and what each does in a few words. Any other first move is the operator's own.
 STEPS = {
@@ -105,7 +106,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     """Adds the two routes. load(goal_id) reads the goal or answers 404."""
 
     def stuck(goal_id: str) -> list[dict]:
-        found = tasks.list(None, goal_id, None)
+        found = membership.current(tasks.list(None, goal_id, None))
         with db.session(autocommit=True) as conn:
             stood = standing.for_tasks(conn, [task["id"] for task in found])
         return [task | {"standing": moves.served(stood.get(task["id"]), task)} for task in found]

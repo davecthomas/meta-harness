@@ -48,7 +48,7 @@ from typing import Any, Protocol
 
 from meta_harness import spend
 from meta_harness import acting, db, errors, fallback, outside, owners, said, shown, user_keys
-from meta_harness.planner import check_limits, cost_facts, store as goal_store
+from meta_harness.planner import check_limits, cost_facts, membership, store as goal_store
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing, stops, too_large
@@ -240,11 +240,15 @@ class Supervisor:
         admitted = await asyncio.to_thread(_admitted)
         goals: dict[str, dict | None] = {}
         by_id = {task["id"]: task for task in found}
+        # The tasks whose issue left their goal: for each of them, its goal has ended (rules.GOALS "left").
+        left = await asyncio.to_thread(membership.gone, found)
         for task in found:
             work.current().acting(await asyncio.to_thread(acting.of_goal, task.get("goal_id"))).begin()
             result.looked_at += 1
             try:
                 goal = await self._goal(task.get("goal_id"), goals)
+                if goal is not None and task["id"] in left:
+                    goal = {**goal, "status": "left"}
                 earlier = before.get(task["id"])
                 # A wait no outside system ends goes stale once it has lasted WAIT_LONGEST, and stays stale while
                 # it is still that wait's stop (rules.GOES_STALE): one rule for every such wait.

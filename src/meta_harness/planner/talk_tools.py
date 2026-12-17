@@ -25,6 +25,7 @@ from typing import Any
 
 from meta_harness import errors, passes, shown
 from meta_harness import said as plain_words
+from meta_harness.planner import membership
 from meta_harness.planner import goal_moves
 from meta_harness.planner import needs as needs_list
 
@@ -314,7 +315,9 @@ async def goal(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     if one is None:
         return instead or {}
     row = await asyncio.to_thread(reads(session).goal, one["id"])
-    its_tasks = await asyncio.to_thread(session.tasks.list, None, row["id"], None)
+    its_tasks = await asyncio.to_thread(
+        membership.current, await asyncio.to_thread(session.tasks.list, None, row["id"], None)
+    )
     asked = await _needs_of(session, goal=row["id"])
     session.on(goal=row["id"])
     stands = _standing(row)

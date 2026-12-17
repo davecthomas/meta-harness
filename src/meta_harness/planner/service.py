@@ -2579,7 +2579,9 @@ def create_app(
         if not wanted:
             return
         try:
-            found = cost_facts.every_task(tasks, wanted[0]["id"] if len(wanted) == 1 else None, list(OPEN_STATUSES))
+            found = membership.current(
+                cost_facts.every_task(tasks, wanted[0]["id"] if len(wanted) == 1 else None, list(OPEN_STATUSES))
+            )
         except Exception as err:  # noqa: BLE001 - a goal's page does not fail for want of its standing
             log.warning("could not read the tasks for the goals' standings: %s", err, extra={"problem": "outside"})
             return

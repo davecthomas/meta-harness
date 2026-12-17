@@ -114,8 +114,9 @@ def _driven(facts: Facts, decision) -> None:
     if decision.owner == "scheduler":
         assert facts.status == "queued" and facts.goal in ("none", *SWEPT), facts
     if decision.owner == "planner" and facts.status in ("blocked", "ready", "review_unresolved"):
-        # A parked task of a canceled goal is left to nobody: nothing more is done for it.
-        ended = decision.situation == "goal_ended" and facts.goal == "canceled"
+        # A parked task of a canceled goal, or of an issue its goal no longer holds, is left to nobody: nothing
+        # more is done for it.
+        ended = decision.situation == "goal_ended" and facts.goal in rules.STOPPED
         assert facts.goal in SWEPT or ended, f"{facts}: left to a sweep that does not cover its goal"
 
 
@@ -873,3 +874,13 @@ def test_a_ready_task_a_person_merges_says_how_its_pull_request_stands_now():
     assert conflict.moves[0] == "resolve_and_merge" and conflict.ask.startswith("Resolve the conflict")
     failed = mine("checks_failed")
     assert (failed.owner, failed.kind, failed.moves[0]) == ("operator", "ready_checks_failed", "merge")
+
+
+def test_a_task_whose_issue_left_its_goal_is_over_and_asks_nobody():
+    failed = decide(Facts(status="failed", goal="left", failure="permanent"))
+    assert (failed.owner, failed.situation, failed.kind) == ("planner", "failed_goal_ended", "failed_goal_ended")
+    assert failed.facts["ended"] == "no longer holds its issue" and not failed.ask
+    kept = decide(Facts(status="canceled", goal="left", pull="open"))
+    assert (kept.owner, kept.kind) == ("planner", "issue_left_pull_open") and not kept.ask
+    running = decide(Facts(status="running", goal="left", workflow="running"))
+    assert (running.owner, running.action, running.kind) == ("supervisor", "cancel_for_goal", "issue_left_running")

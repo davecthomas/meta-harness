@@ -233,6 +233,10 @@ KINDS: dict[str, Kind] = {
     "canceled_pull_open": Kind(
         "The task and its goal were canceled.", "{Pr} stays open on GitHub, and Muxxy does nothing more for it."
     ),
+    "issue_left_pull_open": Kind(
+        "The task was canceled when its issue left its goal.",
+        "{Pr} stays open on GitHub, and Muxxy does nothing more for it.",
+    ),
     "stopped_by_switch": Kind("The kill switch stopped this task.", "Retry it to carry on."),
     "canceled_with_pull_request": Kind(
         "The task was canceled, and {pr} is still open.",
@@ -304,6 +308,7 @@ KINDS: dict[str, Kind] = {
     ),
     "stopping": Kind("The task was asked to cancel.", "Its run is stopping."),
     "goal_ended_running": Kind("The task's goal was canceled.", "Muxxy stops its run."),
+    "issue_left_running": Kind("The task's issue left its goal.", "Muxxy stops its run."),
     "goal_ended_not_started": Kind("The task's goal {ended}.", "Muxxy cancels the task, which never started."),
     "budget_hold_raise": Kind(
         "The task reached its spend limit.",
@@ -1640,6 +1645,7 @@ SAYS_WHAT = frozenset(
         "waits_on_outside",
         "canceled",
         "canceled_pull_open",
+        "issue_left_pull_open",
         "failed_goal_ended",
         "working",
         "blocked_on_outside",
