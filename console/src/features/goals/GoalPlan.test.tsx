@@ -542,6 +542,20 @@ test("the plan shows the order across issues and new tasks, then each decision; 
   expect(screen.queryByText("Written by the planner. Created when you approve.")).toBeNull();
 });
 
+test("Select all, then Remove selected, removes every new task as one edit that Save sends and Discard drops", async () => {
+  const { asked } = show(planned());
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select all" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Remove selected \(3\)$/ }));
+  expect(await screen.findByText("Edits not saved yet")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(await screen.findByRole("button", { name: "Remove ui" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select ui" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Remove selected \(1\)$/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Save as version 2" }));
+  await waitFor(() => expect(asked.some((a) => a.method === "PUT")).toBe(true));
+  expect(asked.find((a) => a.method === "PUT")!.body.drafts.map((d: PlanDraft) => d.draft_id)).toEqual(["api", "store"]);
+});
+
 test("an operator changes a decision, which is saved with the plan as its next version", async () => {
   const { asked } = show(OVER_ISSUES(), JIRA_GOAL);
   const dup = await screen.findByTestId("plan-issue-jira:VL-3");
