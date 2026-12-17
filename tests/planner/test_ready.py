@@ -271,12 +271,13 @@ def test_a_project_with_no_pickup_status_takes_in_nothing_and_needs_you_says_why
 def test_only_a_sysadmin_is_asked_to_choose_a_pickup_status():
     """Issue trackers is a sysadmin's page: anyone else is asked nothing they cannot do there."""
     choose, approve = {"action": actions.CHOOSE_PICKUP}, {"action": "approve_plan"}
+    goal = {"acts_as": "ana@example.com"}
 
     with Work.as_user("ana@example.com").run():
-        assert needs.askable([choose, approve]) == [approve]
+        assert needs.for_reader(goal, [choose, approve]) == [approve]
     with Work.as_user("root@example.com", admin=True).run():
-        assert needs.askable([choose, approve]) == [choose, approve]
-    assert needs.askable([choose, approve]) == [choose, approve], "a service's own work lists every need"
+        assert needs.for_reader(goal, [choose, approve]) == [choose, approve]
+    assert needs.for_reader(goal, [choose, approve]) == [choose, approve], "a service's own work reads every need"
 
 
 def test_a_planning_goal_whose_project_loses_its_pickup_status_waits_and_its_plan_says_why(planned, make):  # noqa: F811
