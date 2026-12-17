@@ -373,7 +373,6 @@ export interface IssueProgress {
   need_key?: string | null;
   held_by_system?: string | null;
   fixable?: boolean;
-  fix_note?: string | null;
   remove_effect?: { text: string; leaves_pull_request: boolean };
   set_aside_retry?: boolean;
   // What its button says: Add to plan, Run again or Run as written (planner/actions.py).

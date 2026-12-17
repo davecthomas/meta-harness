@@ -2,6 +2,7 @@
 
 import pytest
 
+from meta_harness import shown
 from meta_harness.planner import board, needs
 from meta_harness.planner.store import AUTONOMY
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
@@ -283,11 +284,15 @@ def test_an_ended_goal_says_what_each_issue_was_left_as():
 
 
 @pytest.mark.parametrize("autonomy", AUTONOMY)
-def test_fix_with_ai_is_offered_on_an_open_marked_issue_and_says_when_its_task_has_read_it(autonomy):
+def test_fix_with_ai_is_offered_on_an_open_marked_issue_and_not_while_its_task_has_not_ended(autonomy):
     plain = _place([_row(missing=["paths"])], autonomy=autonomy)["github:o/r#1"]
-    assert (plain["fixable"], plain["fix_note"]) == (True, None)
-    running = _place([_row(missing=["paths"], task_id="t1", task_status="running")], autonomy=autonomy)
-    assert running["github:o/r#1"]["fixable"] and "Its task is running" in running["github:o/r#1"]["fix_note"]
+    assert plain["fixable"] and "fix_note" not in plain
+    for status in shown.NOT_OVER:
+        at_work = _place([_row(missing=["paths"], task_id="t1", task_status=status)], autonomy=autonomy)
+        assert not at_work["github:o/r#1"]["fixable"], f"a {status} task has read the issue already"
+    for status in ("failed", "canceled"):
+        ended = _place([_row(doubts=["paths"], task_id="t1", task_status=status)], autonomy=autonomy)
+        assert ended["github:o/r#1"]["fixable"], f"a fix can help the run after a {status} one"
     assert not _place([_row(missing=["paths"], state="closed")])["github:o/r#1"]["fixable"]
     assert not _place([_row()])["github:o/r#1"]["fixable"]
 
