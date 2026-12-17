@@ -1,0 +1,48 @@
+# System health files issues, and a goal that watches its label fixes them
+
+## Why
+
+System health starts and runs goals of its own: one per high defect, with its own start rules, its own limit on
+how many run at once, its own level and a monthly budget. A goal that watches a label already turns each new issue
+into a fix. Two ways to do one job means duplicate code, and two sets of rules for a sysadmin to learn.
+
+## What we want
+
+- **System health files; it doesn't fix.** It files its defects as issues with its label, as it does today: by
+  itself when "Filing an issue" says so, or when a sysadmin presses File issue.
+- **A goal that watches the label fixes them.** A sysadmin starts it the way they start any goal that watches a
+  label. System health starts no goal.
+- **The System health tab loses three settings:** "Starting a fix" (`auto_start`), "Level" (`level`) and
+  "Monthly budget" (`monthly_budget`). A saved document that still holds them loads, and the loader drops them,
+  as it drops other removed keys (`settings.REMOVED`).
+- **The tab shows the goal that watches the label,** beside the label, with a link to it. When no open goal
+  watches it, the tab says so, and a button opens New goal set to watch the label.
+- **What goes:**
+  - automatic starts (`health/starting.py`), with the rules that hold a problem back from one (`store.auto_hold`);
+  - the sysadmin goals System health makes (`health/goals.py`) and the code that starts one (`fixing.start`);
+  - Fix it on the Health page, and the `start_health_goal` and `fix_task_policy` needs;
+  - the monthly budget, and every check against it (`over_monthly_budget`, which automatic starts and summaries
+    call);
+  - the task policy's `system_parallel`, and the scheduler's slots kept for System health's goals;
+  - `docs/specs/system-health-spend-limit.md`, which only moves the monthly budget into a spend limit.
+- **Checking a fix stays** (`health/verifying.py`). Today a problem moves to fixing when its own goal starts, and
+  to fix merged when that goal is met. It moves to fixing when a goal takes in its issue instead, and to fix merged
+  when the task for its issue merges its pull request. From there it goes on as today: verified after the deploy
+  and a quiet day, or regressed, which reopens the issue. A goal that watches a label takes a reopened issue back,
+  as it does any closed issue it holds.
+- **The Health page links each problem to its issue's task,** where it now links the problem's goal. Where the
+  Health page or Needs you offered to start a goal for a problem, it opens the goal that watches the label, or New
+  goal set to watch it when none does.
+- **Goals already running.** A System health goal still open when this ships runs to its end. Muxxy checks its fix
+  the same way, by its issue's task. Its goal stays visible only to sysadmins: the `audience` field and the code
+  that reads it stay.
+
+## Tests
+
+- No code makes a goal owned by `system` or with the `sysadmin` audience.
+- A problem whose issue a goal takes in moves to fixing. The merge of its issue's task moves it to fix merged, then
+  to verified after a quiet day. A sighting after the deploy moves it to regressed and reopens the issue, and the
+  goal that watches the label takes the issue back.
+- A System health document that still holds `auto_start`, `level` or `monthly_budget` loads without them.
+- The System health tab shows the open goal that watches its label, or the button to start one when none does.
+- The Health page's row for a problem links its issue's task, and offers no Fix it.
