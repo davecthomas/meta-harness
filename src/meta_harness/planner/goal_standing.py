@@ -1,0 +1,98 @@
+"""Where a goal stands: moving, waiting on a person, waiting on a system outside Muxxy, held, idle or done.
+
+A goal's status says what a person set it to, or what the planner found. It does not say whether the goal is
+getting anywhere. This reads that from two things, each decided in one place: whether any of its current tasks
+moves (`actions.moving`, the rule the goal's needs use too) and what it needs from a person (the needs list,
+planner/needs.py). So the goal's banner and its list of needs never disagree: the banner says the goal waits on
+you exactly when nothing moves and the list asks for something (docs/specs/needs-one-place.md, "One decider").
+"""
+
+from typing import Any, Callable
+
+from meta_harness import outside, said
+from meta_harness.planner import actions, needs as needs_list
+from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
+
+# What a goal's standing can be.
+#   moving      at least one of its tasks is being worked, or will be, with no one's help
+#   needs_you   nothing in it moves, and its list of needs asks a person for something
+#   outside     nothing in it moves, and what is left waits on a system outside Muxxy that is down
+#   held        the goal itself is not running: paused, planning, stalled or stopped by its budget
+#   idle        it is active with nothing moving and nothing asked: its next sweep decides
+#   done        it is met or canceled
+STATES = ("moving", "needs_you", "outside", "held", "idle", "done")
+
+HELD = {
+    "paused": ("it is paused", "Resume the goal to let its tasks start."),
+    "planning": ("it is planning", "Approve its plan, or ask for a new one, on its page."),
+    "stalled": ("it is stalled", "Resume the goal."),
+    "budget_exhausted": ("it is stopped by its budget", "Raise its budget on its page to let it go on."),
+}
+
+
+def of(status: str, tasks: list[dict[str, Any]], needs: Callable[[], list[dict]]) -> dict[str, Any]:
+    """The goal's standing: {state, reason, ask, moving, outside, said}, from its status, its current tasks
+    (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
+    than the tasks. outside is the id of the system outside Muxxy most of its tasks wait on, or None."""
+    if status in ("met", "canceled"):
+        return _standing("done", f"it is {status}", "")
+    system = waits_on(tasks)
+    # A task that waits on a system outside Muxxy moves no one's work on: the goal says what it waits on.
+    moving = sum(1 for task in tasks if actions.moving(task) and not _waits_outside(task))
+    if status == "planning":
+        asked = needs()
+        if needs_list.plan_waits(asked):
+            return _standing("needs_you", "its plan waits for you", HELD["planning"][1], moving, system)
+    if status in HELD:
+        return _standing("held", *HELD[status], moving, system)
+    if moving:
+        return _standing(
+            "moving",
+            f"{_count(moving, 'task is', 'tasks are')} being worked on or waiting to start",
+            "",
+            moving,
+            system,
+        )
+    asked = needs()
+    if system and not asked:
+        # All that is left waits on a system that is down: said in the one sentence about it, and asked of nobody.
+        return _standing("outside", outside.says(system), "", 0, system)
+    if asked:
+        return _standing(
+            "needs_you",
+            f"nothing in it is moving, and it needs you for {_count(len(asked), 'thing', 'things')}",
+            "Each one says what to do. The goal goes on as soon as one of them is done.",
+            0,
+            system,
+        )
+    return _standing("idle", "it has no task in progress and nothing waits on you", "", 0)
+
+
+def waits_on(tasks: list[dict[str, Any]]) -> str | None:
+    """The id of the system outside Muxxy that most of these tasks wait on, or None when none waits on one."""
+    waits = [str(t["standing"].get("system") or t["standing"].get("outside") or "") for t in tasks if _waits_outside(t)]
+    waits = [w for w in waits if outside.get(w)]  # a stored id since removed from the registry is no system
+    return max(set(waits), key=waits.count) if waits else None
+
+
+def _waits_outside(task: dict[str, Any]) -> bool:
+    """Whether the Task Manager left the task to wait on a system outside Muxxy."""
+    owner = (task.get("standing") or {}).get("owner") or ""
+    return task.get("status") not in FINISHED and COUNTS_AS.get(owner) == "outside"
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def _standing(state: str, reason: str, ask: str, moving: int = 0, system: str | None = None) -> dict[str, Any]:
+    return {
+        "state": state,
+        "reason": reason,
+        "ask": ask,
+        # Kept empty for a console from before this change during a deploy; removed once none reads it.
+        "yours": [],
+        "moving": moving,
+        "outside": system or None,
+        "said": said.standing_served(reason, ask),
+    }

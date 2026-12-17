@@ -116,6 +116,7 @@ from meta_harness.planner import (
     intake,
     issue_repo,
     goal_moves,
+    goal_standing,
     board,
     merge_checks,
     naming,
@@ -197,7 +198,6 @@ from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import ASSIGNEE, Source
 from meta_harness.supervisor import explain, failures, ledger, pulls
-from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
 from meta_harness.health import assess as health_assess
@@ -2569,13 +2569,13 @@ def create_app(
         return goals
 
     def standings(goals: list[dict]) -> None:
-        """Give each goal its `standing`: whether it is moving, held, or waits on an operator, from where its
-        tasks stand in the supervisor's record. One read of the open tasks serves every goal asked for, and
-        one goal asked for alone reads its own tasks only. A Task API that does not answer leaves the standing
-        out: the goal is still shown."""
+        """Give each goal its `standing` (goal_standing.of): whether it moves, is held, or waits on a person, from
+        its current tasks and its needs. One read of the open tasks serves every goal asked for, and one goal asked
+        for alone reads its own tasks only. A Task API that does not answer leaves the standing out: the goal is
+        still shown."""
         wanted = [goal for goal in goals if goal["status"] not in ("met", "canceled")]
         for goal in goals:
-            goal["standing"] = goal_standing(goal["status"], []) if goal not in wanted else None
+            goal["standing"] = goal_standing.of(goal["status"], [], list) if goal not in wanted else None
         if not wanted:
             return
         try:
@@ -2588,16 +2588,11 @@ def create_app(
         by_goal: dict[str, list[dict]] = {}
         for task in found:
             by_goal.setdefault(task.get("goal_id") or "", []).append(task)
-        with app.state.pool.connection() as conn:
-            for goal in wanted:
-                refused = sum(
-                    1 for link in store.links(conn, goal["id"]) if link["refused_reason"] and link["state"] == "open"
-                )
-                of_goal = by_goal.get(goal["id"], [])
-                # Whether its plan waits on the operator comes from the one list of what does (needs.py), so
-                # the goal's badge and the Overview's Needs you say the same.
-                waits = plan_pass.planning(goal) and needs.plan_waits(needs.of_goal(goal, of_goal))
-                goal["standing"] = goal_standing(goal["status"], of_goal, refused, plan_waits=waits)
+        for goal in wanted:
+            of_goal = by_goal.get(goal["id"], [])
+            goal["standing"] = goal_standing.of(
+                goal["status"], of_goal, functools.partial(needs.of_goal, goal, of_goal)
+            )
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
     # every one could be read.

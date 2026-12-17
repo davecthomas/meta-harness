@@ -105,7 +105,11 @@ def test_a_task_whose_raise_or_retry_ran_out_needs_the_operator_in_a_goal_and_wi
     assert ("open_task", held["id"], goal["id"]) in found
     assert ("retry", failed["id"], "") in found
     standing = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["standing"]
-    assert standing["state"] == "needs_you" and [y["task_id"] for y in standing["yours"]] == [held["id"]]
+    # The goal's banner reads the same list: nothing moves, and it needs the person for the held task.
+    assert (standing["state"], standing["reason"]) == (
+        "needs_you",
+        "nothing in it is moving, and it needs you for 1 thing",
+    )
 
 
 @contextmanager

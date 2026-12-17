@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from meta_harness import db, outside, said
-from meta_harness.planner import actions, aside, yolo
+from meta_harness.planner import actions, aside, goal_standing, yolo
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.supervisor import failures, goals, moves, rules, standing
 from meta_harness.supervisor.loop import MERGE_ASKS_PER_HEAD, RETRY_WINDOW, Supervisor
@@ -517,10 +517,12 @@ def test_every_owner_is_handled_by_the_goals_standing_the_needs_and_the_served_s
         at = datetime.now(UTC).isoformat()
         waits = {"owner": owner, "situation": "s", "reason": "r", "ask": "a", "since": at, "system": "github_actions"}
         task = {"id": "t-1", "status": "failed", "title": "A task", "standing": waits}
-        found = goals.goal_standing("active", [task])
-        assert (
-            found["state"] == {"moving": "moving", "yours": "needs_you", "outside": "outside"}[goals.COUNTS_AS[owner]]
+        counts = goals.COUNTS_AS[owner]
+        # A person's task is asked for by the goal's needs: the standing reads them only when nothing moves.
+        found = goal_standing.of(
+            "active", [task], lambda: [{"what": "Do it.", "task_id": "t-1"}] if counts == "yours" else []
         )
+        assert found["state"] == {"moving": "moving", "yours": "needs_you", "outside": "outside"}[counts]
         assert actions.waits_on_operator(task) is (owner == "operator")
         assert rules.over(owner, "s") is False
     # The Task API lists the tasks of each owner (GET /v1/tasks?has_it=).
@@ -539,16 +541,16 @@ def test_a_goal_whose_work_all_waits_on_an_outage_asks_nothing_and_names_the_sys
         return {"id": name, "status": "failed", "title": name, "standing": waits}
 
     held = [task("a", "outside", system="github_actions"), task("b", "outside", system="github_actions")]
-    found = goals.goal_standing("active", held)
-    assert (found["state"], found["outside"], found["ask"], found["yours"]) == ("outside", "github_actions", "", [])
+    found = goal_standing.of("active", held, list)
+    assert (found["state"], found["outside"], found["ask"]) == ("outside", "github_actions", "")
     assert found["reason"] == outside.says("github_actions")
-    assert "outside" in goals.STATES
-    # A person's own task is still asked for, and the goal says both.
-    mixed = goals.goal_standing("active", [*held, task("c", "operator")])
-    assert (mixed["state"], mixed["outside"], len(mixed["yours"])) == ("needs_you", "github_actions", 1)
-    moving = goals.goal_standing("active", [*held, task("d", "workflow")])
+    assert "outside" in goal_standing.STATES
+    # A person's own task is still asked for by the goal's needs, and the goal says both.
+    mixed = goal_standing.of("active", [*held, task("c", "operator")], lambda: [{"what": "Do it.", "task_id": "c"}])
+    assert (mixed["state"], mixed["outside"]) == ("needs_you", "github_actions")
+    moving = goal_standing.of("active", [*held, task("d", "workflow")], list)
     assert (moving["state"], moving["outside"]) == ("moving", "github_actions")
-    assert goals.goal_standing("active", [task("e", "operator")])["outside"] is None
+    assert goal_standing.of("active", [task("e", "operator")], list)["outside"] is None
 
 
 def test_held_work_is_not_in_what_needs_you():

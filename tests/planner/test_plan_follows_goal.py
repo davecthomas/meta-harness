@@ -195,7 +195,7 @@ def test_a_goal_of_picked_issues_still_being_planned_drops_a_removed_issue_from_
 def test_a_watching_goals_issue_waiting_for_its_plan_says_muxxy_is_planning_it():
     link = {"ref": "VL-1", "held_reason": "Muxxy is planning it.", "held_kind": "after_plan"}
 
-    watching = actions.held_view(link, takes_in=True)
+    watching = actions.held_view(link, muxxy_lifts=True)
     other = actions.held_view(link)
 
     assert watching["held_said"]["text"].startswith("Muxxy is planning this issue.")
