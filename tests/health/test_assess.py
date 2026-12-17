@@ -123,6 +123,25 @@ def test_a_problem_its_check_finds_no_fault_in_files_nothing_and_its_card_says_w
     assert len(model.asked) == 1 and len(events.emitted) == 1 and _row(conn)["filing_tried_at"] == NOW
 
 
+def test_with_no_model_for_the_check_nothing_is_filed_asked_for_or_counted_as_failed(conn, monkeypatch) -> None:
+    _seed(conn)
+    monkeypatch.setattr(
+        assess, "settings", lambda: {"engine": "none", "max_response_tokens": 4000, "evidence_chars": 9}
+    )
+    tracker, events, model = Tracker(), Emitted(), Model()
+
+    assert filing.mode(AUTOMATIC) == filing.OFF and filing.refusal(HEALTH) == filing.CHECKS_OFF
+    assert _due(tracker, events, model) == [], "automatic filing stops"
+    with pytest.raises(store.Refused, match="Check a System health problem has no model"):
+        _file(tracker, events, model)
+    shown = store.one(conn, "sig-loud", NOW)
+    with pytest.raises(filing.FilingError) as raised:
+        asyncio.run(assess.checked(shown, {}, events, model.transport(), NOW))
+
+    assert not raised.value.sent and model.asked == [] and tracker.created == []
+    assert _row(conn)["check_failed_at"] is None, "a check nobody asked for is no failure"
+
+
 def test_a_problem_its_check_cannot_tell_about_files_nothing_and_needs_you_asks_with_why(conn) -> None:
     _seed(conn)
     tracker, model = Tracker(), Model(verdict=rules.UNSURE)

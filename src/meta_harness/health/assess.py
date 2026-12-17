@@ -157,6 +157,12 @@ def settings() -> dict[str, Any]:
     return ai_models.with_model(JOB, _file_settings())
 
 
+def off() -> bool:
+    """Whether checks are off: the job's engine is `none`. Muxxy files only what it checked, so filing is off too
+    (filing.mode), and no check is asked for or counted as failed."""
+    return str(settings().get("engine") or "") == "none"
+
+
 def check_settings() -> None:
     """Raises RuntimeError naming what is wrong with config/planner.json's health_check. At startup: a bad one stops
     the planner, since a check with it would call the wrong model or none."""
@@ -440,6 +446,9 @@ async def checked(
     kept = Check.of(store.checked(row, closed, any_close=closed is None))
     if kept is not None and not await asyncio.to_thread(due_again, kept, row, int(problem["counts"]["week"])):
         return kept, False
+    if await asyncio.to_thread(off):
+        # Not a failure: nothing was asked, so nothing counts toward the day's failures.
+        raise filing.FilingError(filing.CHECKS_OFF, sent=False)
     failed_at = row.get("check_failed_at")
     if failed_at is not None and now - failed_at < FAILURE_WAIT:
         raise filing.FilingError(

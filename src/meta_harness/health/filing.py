@@ -206,10 +206,17 @@ def check_settings() -> None:
             raise RuntimeError(f"{name}: health_issue.{key} must be a positive whole number")
 
 
+# Why nothing is filed while the check has no model: Muxxy files only a problem it checked (health/assess.py).
+CHECKS_OFF = (
+    "the job Check a System health problem has no model, and Muxxy files only problems it has checked. Pick a model "
+    "for it under Configuration, AI models"
+)
+
+
 def mode(health: health_settings.Settings) -> str:
     """How suggested defects are filed now: ASK (by the File issue button), AUTOMATIC (by the sweep, when high), or
-    OFF (suggestions or System health are off, so nothing is)."""
-    if not health.suggestions or not health.enabled:
+    OFF (suggestions or System health are off, or checks are, so nothing is: Muxxy files only what it checked)."""
+    if not health.suggestions or not health.enabled or assess.off():
         return OFF
     return AUTOMATIC if health.file_issues == AUTOMATIC else ASK
 
@@ -220,6 +227,8 @@ def refusal(health: health_settings.Settings) -> str | None:
         return "suggestions are off, so Muxxy files nothing. Turn them on under Configuration, System health"
     if not health.enabled:
         return f"System health is off: {health_settings.off_saying(health.off_because)}"
+    if assess.off():
+        return CHECKS_OFF
     return None
 
 
