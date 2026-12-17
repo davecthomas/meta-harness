@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from meta_harness.events.types import CHANGES
-from meta_harness.planner import actions, needs
+from meta_harness.planner import actions, filings, needs
 from meta_harness.supervisor import moves, rules
 from meta_harness.supervisor.goals import goal_standing
 from meta_harness.supervisor.remedies import raise_limit
@@ -66,6 +66,26 @@ def test_a_task_whose_raise_or_retry_ran_out_needs_the_operator_in_a_goal_and_wi
         expected = [("open_task", "t-1"), ("retry", "t-2")] if late else []
         assert in_goal == alone == expected, f"late: {late}"
         assert goal_standing("active", tasks)["state"] == ("needs_you" if late else "moving")
+
+
+def test_an_issue_muxxy_filed_and_could_not_move_says_the_trackers_reason_and_what_to_change():
+    refused = {"ref": "jira:VL-7", "state": "refused", "reason": "VL-7 has no move to 'Ready'."}
+    untried = {"ref": "jira:VL-8", "state": "untried", "reason": filings.UNASKED}
+
+    one, two = actions.for_unmoved([refused, untried])
+
+    assert (one["action"], one["asks"], one["title"], one["goal_id"]) == (
+        actions.MOVE_ISSUE,
+        "Move the issue",
+        "jira:VL-7",
+        "",
+    )
+    assert "The tracker would not move it: VL-7 has no move to 'Ready'." in one["what"]
+    assert "Change the issue's workflow, or the pick-up status under Configuration, Issue trackers." in one["what"]
+    # The tracker's own words are kept apart, under the sentence; Muxxy's own failure stays in it.
+    assert actions.said_of(one)["raw"] == "VL-7 has no move to 'Ready'"
+    assert f"Muxxy could not ask the tracker to move it: {filings.UNASKED}." in two["what"]
+    assert needs.key_of(one) == "move_filed_issue:jira:VL-7"
 
 
 def test_each_need_says_what_it_asks_and_a_task_of_no_goal_is_listed_too():
@@ -365,6 +385,7 @@ INPUTS = {
     ),
     "which outside systems are down, which holds work apart as waiting": ("outside_observed",),
     "the settings each service fell back from": ("settings_checked",),
+    "the issues Muxxy filed on its own and could not move to their pick-up status": ("filed_issue_pickup",),
     "System health's problems, and what informs a sysadmin": (
         "service_problem",
         "health_problem_changed",

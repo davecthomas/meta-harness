@@ -517,8 +517,10 @@ GitHub closes an issue through the pull request's `Closes` line.
 project's pick-up status when the move failed or a person moved it back. `planner/stuck_follow_ups.py` lists the open
 ones that are outside that status, skipping a project with no pick-up status, at `GET /v1/trackers/stuck-follow-ups`.
 Two sends act on one issue: move it to the pick-up status (`make_ready`) or close it as not to be done
-(`close_unplanned`). A tracker refusal comes back with its reason. Nothing moves until a person presses a button on
-the console's Stuck follow-ups page, which the Issue trackers configuration links to.
+(`close_unplanned`). A tracker refusal comes back with its reason. Nothing on this page moves until a person presses
+a button on the console's Stuck follow-ups page, which the Issue trackers configuration links to. A follow-up filed
+since `filings.settle` records what it could not move is also tried again on its own (`filings.recheck`) and listed
+on Needs you while the tracker refuses it.
 
 While a task works, `planner/tracker_progress.py` tells its Jira issue each change once, keyed on the issue's saved
 progress. Started, a pull request opened, in review, done, failed and canceled each post one comment. A comment names
@@ -1650,7 +1652,17 @@ cleared, and its first sweep builds the issues as they are in the tracker, with 
   and the issue's provenance line holds the key's mark (`filing`). A try cut between the tracker's answer and the
   record looks for the mark among the repo's open issues, and files only when none has it. An issue recorded but
   closed or deleted since is filed again. An issue Muxxy files on its own, with no goal to take it in, moves to its
-  project's pick-up status through `filings.settle`: System health's issues and the security alerts' alike.
+  project's pick-up status through `filings.settle`: System health's issues, the security alerts' and a review's
+  follow-ups alike. `settle` never raises. It records each issue it could not move as `filed_issue_pickup`, with
+  the state `refused` (the tracker said no), `untried` (Muxxy could not ask) or `unset` (the project names no pick-up
+  status). The planner installs its events for this as it starts (`filings.install`). `filings.recheck` runs every
+  10 minutes in the sweep turn. It reads each recorded issue again and tries the move again, recording `ready` or
+  `closed` once it moves or closes. Both read every `filed_issue_pickup` event a page at a time
+  (`filings.unmoved`), so an issue still waiting stays listed however many events came after it. Needs you lists each `refused` and `untried` issue as `move_filed_issue`
+  (`actions.for_unmoved`), for a sysadmin only. The need gives the tracker's reason and says to change the issue's
+  workflow or the pick-up status under Configuration, Issue trackers. A project with no pick-up status stays one
+  `fix_setting` need for the project. Before this, the move was tried once as the issue was filed. A follow-up filed
+  while its project named no pick-up status, or whose move failed, stayed in Draft with only a log line.
 - Approving a plan never replaces reading an outsider's issue.
 
 **YOLO** (`planner/yolo.py`) takes the Plan page's first button (`actions.plan_decision`) as the owner, with the

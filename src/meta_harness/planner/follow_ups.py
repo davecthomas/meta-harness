@@ -16,7 +16,8 @@ no goal label: the goal that made the pull request still finishes, and a person 
 - A finding already open in another follow-up issue is added to that issue as a comment, not filed again
   (`key`, `filings.holding`). An event records each issue the findings went on, filed or added to (`_record`).
 - A new issue moves to its project's pick-up status (`filings.settle`), as System health's and the security
-  alerts' do. It ends with acceptance checks and a `Paths:` line, so a goal can size it and take it in.
+  alerts' do. One that does not move is listed on Needs you and tried again (`filings.recheck`). It ends with
+  acceptance checks and a `Paths:` line, so a goal can size it and take it in.
 
 Each closed issue is looked at once. Its link remembers the first issue filed or added to (`follow_ups_ref`), or ''
 when the pull request left nothing to file. An issue opened again goes back to work, and its task opens a new pull
@@ -436,11 +437,14 @@ async def file(goal: dict, tracker: Any, events: Any, errors: list[str]) -> list
         except (TrackerError, ValueError) as err:
             errors.append(f"{link['ref']}: its follow-ups could not be filed: {err}")
             continue
-        except Exception as err:  # noqa: BLE001 - an event service that did not answer: the next sweep looks again
+        except Exception as err:  # noqa: BLE001 - said with what failed; the next sweep looks again
+            # Most often the event service did not answer as the reviews were read, so it is marked outside. The
+            # error says what failed. A move to the pick-up status never reaches here: filings.settle records it.
             log.warning(
-                "goal %s: the reviews of %s could not be read: %s",
+                "goal %s: the follow-ups of %s were not filed: %s: %s",
                 goal["id"],
                 link["ref"],
+                type(err).__name__,
                 err,
                 extra={"problem": "outside"},
             )

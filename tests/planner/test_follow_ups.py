@@ -8,8 +8,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import code_hosts, fallback, issue_text, outbound
-from meta_harness.planner import follow_ups, themes
-from meta_harness.trackers.base import MOVED, UNSET, Issue, Ready, TrackerError
+from meta_harness.planner import filings, follow_ups, themes
+from meta_harness.trackers.base import MOVED, THERE, UNSET, Issue, Ready, TrackerError
+
+from .test_planner import Events as Recorded
 
 PR = "https://github.com/o/r/pull/9"
 # The pull request a task's new work opened after the first one merged, or after it was closed.
@@ -342,6 +344,105 @@ def test_an_issue_filed_where_the_project_has_no_pickup_status_is_kept_and_logge
     assert "The Jira project VL has no pick-up status" in record.getMessage()
     assert record.problem == "setup" and record.fix_at == "config:trackers"
     assert list(fallback.DEFAULTED) == ["trackers.jira.projects.VL.pickup_status"]
+
+
+PICKUP = "trackers.jira.projects.VL.pickup_status"
+
+
+class Pickup(Tracker):
+    """A tracker whose projects have statuses, as Jira's do: a new issue starts in Draft, and make_ready moves it to
+    the project's pick-up status. pickup: that status, "" while the project names none. error: what make_ready
+    raises instead."""
+
+    def __init__(self, pickup: str = "Ready for Development", error: Exception | None = None) -> None:
+        super().__init__()
+        self.pickup, self.error = pickup, error
+        self.status: dict[str, str] = {}
+
+    async def create_issue(self, repo, title, body, labels):
+        made = await super().create_issue(repo, title, body, labels)
+        self.status[made.ref] = "Draft"
+        return made
+
+    async def make_ready(self, ref):
+        if self.error is not None:
+            raise self.error
+        if not self.pickup:
+            return Ready(UNSET, PICKUP, "The Jira project VL has no pick-up status")
+        if self.status[ref] == self.pickup:
+            return Ready(THERE, PICKUP)
+        self.status[ref] = self.pickup
+        return Ready(MOVED, PICKUP)
+
+
+@pytest.fixture
+def recorded(monkeypatch):
+    """Where filings.settle records an issue it could not move, as the planner installs it, with no project
+    listed as naming no pick-up status yet."""
+    events = Recorded()
+    monkeypatch.setattr(filings, "_events", events)
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", None)
+    return events
+
+
+def _pickups(events: Recorded) -> list[tuple[str, str]]:
+    return [(p["ref"], p["state"]) for t, p in events.events if t == filings.PICKUP_EVENT]
+
+
+def test_a_follow_up_filed_in_a_project_with_a_pickup_status_moves_there(world, recorded):
+    tracker = Pickup()
+
+    filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2])), []))
+
+    assert filed == ["github:o/r#50"] and tracker.status == {"github:o/r#50": "Ready for Development"}
+    assert _pickups(recorded) == [], "nothing to ask anyone about"
+
+
+def test_a_follow_up_filed_before_its_project_named_a_pickup_status_moves_once_it_names_one(world, recorded):
+    """About 40 follow-ups stayed in Draft in the Jira project VL (VL-16078 to VL-16365). The move was tried once,
+    as each was filed, and nothing tried again once the project named its pick-up status."""
+    tracker = Pickup(pickup="")
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, Events(_events([2])), []))
+    assert tracker.status == {"github:o/r#50": "Draft"} and _pickups(recorded) == [("github:o/r#50", "unset")]
+
+    tracker.pickup = "Ready for Development"
+    moved = asyncio.run(filings.recheck(tracker, recorded))
+
+    assert moved == ["github:o/r#50"] and tracker.status == {"github:o/r#50": "Ready for Development"}
+    assert _pickups(recorded)[-1] == ("github:o/r#50", "ready")
+    assert asyncio.run(filings.recheck(tracker, recorded)) == [], "nothing left to look at"
+
+
+def test_a_move_that_fails_with_an_unexpected_error_still_files_the_follow_up_and_is_recorded(world, recorded, caplog):
+    """An error from the move that was no TrackerError escaped settle after the issue was filed. The issue was
+    left unremembered, and the sweep logged that the reviews could not be read."""
+    tracker = Pickup(error=KeyError("fields"))
+    events = Events(_events([2]))
+
+    with caplog.at_level("WARNING"):
+        filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, events, []))
+
+    assert filed == ["github:o/r#50"] and world == [("github:o/r#1", "github:o/r#50")]
+    assert events.emitted[-1][0] == "follow_ups_filed"
+    assert _pickups(recorded) == [("github:o/r#50", "untried")]
+    (record,) = [r for r in caplog.records if "pick-up status" in r.getMessage()]
+    assert "fields" in record.getMessage() and not [r for r in caplog.records if "reviews" in r.getMessage()]
+
+
+def test_a_follow_up_that_could_not_be_filed_names_what_failed(world, caplog):
+    class Unread(Events):
+        def read(self, from_position, limit, **filters):
+            raise ConnectionError("the event service did not answer")
+
+    with caplog.at_level("WARNING"):
+        asyncio.run(follow_ups.file({"id": "g-1"}, Tracker(), Unread([]), []))
+
+    (record,) = caplog.records
+    assert record.getMessage() == (
+        "goal g-1: the follow-ups of github:o/r#1 were not filed: ConnectionError: the event service did not answer"
+    )
+    assert world == [], "the next sweep looks again"
 
 
 def test_a_pull_request_spanning_themes_files_one_issue_for_each_with_its_own_findings(world, monkeypatch):

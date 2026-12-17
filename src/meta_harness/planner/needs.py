@@ -36,7 +36,18 @@ from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, github_user, kept, outside, owners
 from meta_harness import said as plain_words
-from meta_harness.planner import actions, budget, goal_moves, informs, plan_pass, planning, plans, start_after, store
+from meta_harness.planner import (
+    actions,
+    budget,
+    filings,
+    goal_moves,
+    informs,
+    plan_pass,
+    planning,
+    plans,
+    start_after,
+    store,
+)
 from meta_harness.supervisor import failures
 
 log = logging.getLogger("meta_harness.planner")
@@ -349,6 +360,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             log.warning("could not read the services' settings reports: %s", err, extra={"problem": "outside"})
             found += [{**n, "goal": ""} for n in _unreadable("settings reports", err)]
+        found += [{**need, "goal": ""} for need in unmoved_part(events)]
     if owners.asking_admin():
         found += health_part()
     # Held work is in no need, whatever listed it: the served list is the last word.
@@ -360,6 +372,19 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     seen: set[str] = set()
     apart = [item for item in held if not (item["key"] in seen or seen.add(item["key"]))]
     return [{**need, "key": key_of(need), "said": actions.said_of(need)} for need in found], apart
+
+
+def unmoved_part(events: Any) -> list[dict]:
+    """The issues Muxxy filed on its own that wait before their project's pick-up status (filings.unmoved). Only
+    a sysadmin is told: the issues are the deployment's, and the fix is in the trackers configuration."""
+    if owners.asking() is not None and not owners.asking_admin():
+        return []
+    try:
+        return actions.for_unmoved(filings.unmoved(events))
+    except Exception as err:  # noqa: BLE001 - the rest of the list is still the answer
+        # The settings reports come from the same events, and their need already says the events cannot be read.
+        log.warning("could not read the issues Muxxy could not move: %s", err, extra={"problem": "outside"})
+        return []
 
 
 def one_each(found: list[dict]) -> list[dict]:
