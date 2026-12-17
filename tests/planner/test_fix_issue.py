@@ -18,9 +18,9 @@ from fastapi.testclient import TestClient
 
 from meta_harness import code_hosts, db, outbound
 from meta_harness.costs import model_source
-from meta_harness.planner import fix_issue
+from meta_harness.planner import completing, plans
 from meta_harness.planner.service import create_app
-from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
+from meta_harness.planner.tracker import acceptance_checks, issue_paths
 from meta_harness.run_service import provenance
 from meta_harness.trackers.base import check_section, with_section
 
@@ -90,7 +90,7 @@ def gateway(monkeypatch):
         return httpx.Response(200, json={"data": state["answer"], "finish_reason": "complete", "usd_cost": "0.0021"})
 
     monkeypatch.setattr(
-        fix_issue, "draft_fix", functools.partial(fix_issue.draft_fix, transport=httpx.MockTransport(handler))
+        completing, "draft_fix", functools.partial(completing.draft_fix, transport=httpx.MockTransport(handler))
     )
     return state
 
@@ -110,13 +110,6 @@ def _held_without_checks(client, tracker) -> tuple[dict, str]:
     return goal, ref
 
 
-def test_the_shipped_fixing_settings_pass_their_check(monkeypatch):
-    fix_issue.check_settings()
-    monkeypatch.setattr(fix_issue, "settings", lambda: {"engine": "claude", "model": "", "body_chars": 1})
-    with pytest.raises(RuntimeError, match="issue_fixing.model"):
-        fix_issue.check_settings()
-
-
 def test_fix_draft_returns_checks_for_an_issue_missing_them_and_writes_nothing(world, gateway):
     client, events, tracker, tasks, sizer = world
     goal, ref = _held_without_checks(client, tracker)
@@ -130,7 +123,7 @@ def test_fix_draft_returns_checks_for_an_issue_missing_them_and_writes_nothing(w
     assert draft["text"] == "- `uv run pytest -q tests/planner/test_fix_issue.py`\n- `uv run ruff check .`"
     # The model was asked for the missing part, with the issue and the paths the goal's other issues name.
     [asked] = gateway["seen"]
-    assert (asked["engine"], asked["model"]) == (fix_issue.settings()["engine"], fix_issue.settings()["model"])
+    assert (asked["engine"], asked["model"]) == (completing.settings()["engine"], completing.settings()["model"])
     assert "- acceptance_checks: missing" in asked["prompt"] and "Fix the sizing card." in asked["prompt"]
     assert "src/meta_harness/planner" in asked["prompt"]
     # Nothing was written to the tracker.
@@ -294,18 +287,6 @@ def test_a_part_with_nothing_in_it_or_an_issue_with_nothing_marked_is_refused(wo
     assert tracker.sections == [] and tracker.marked == []
 
 
-def test_a_doubted_part_goes_under_its_own_heading_and_paths_get_a_paths_line():
-    issue = Issue(ref="github:o/r#1", repo="o/r", number=1, title="t", body="", labels=[], state="open")
-    issue.checks = ["make test"]
-    assert fix_issue.heading_for("acceptance_checks", issue) == "More acceptance checks"
-    assert fix_issue.heading_for("paths", issue) == "Paths"
-    assert fix_issue.section_text("paths", "src/a,\n docs") == "Paths: src/a, docs"
-    assert fix_issue.section_text("paths", "Paths: src/a") == "Paths: src/a"
-    assert fix_issue.section_text("acceptance_checks", "make test\n* make lint") == "- make test\n* make lint"
-    sized = {"missing": ["testable_outcome"], "doubts": [{"part": "acceptance_checks", "reason": "old parser"}]}
-    assert fix_issue.marked_parts(sized) == {"acceptance_checks": "old parser", "testable_outcome": ""}
-
-
 def test_a_held_issue_with_no_task_shows_its_title_and_keeps_it(world):
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
@@ -377,7 +358,7 @@ def test_a_ticket_with_parts_the_plan_added_gets_them_with_no_model_call(world, 
     monkeypatch.setattr(code_hosts.GitHub, "tree", tree)
     goal, ref = _missing_paths(client, tracker, sizer)
     plan = {"items": [{"ref": ref, "decision": "keep", "checks": [], "paths": ["src/sizing_card.py"]}]}
-    monkeypatch.setattr(fix_issue.plans, "latest", lambda conn, goal_id: plan)
+    monkeypatch.setattr(plans, "latest", lambda conn, goal_id: plan)
 
     drafted = client.post(f"/v1/goals/{goal['id']}/issues/fix-draft", json={"ref": ref}, headers=OPERATOR)
 

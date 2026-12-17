@@ -36,7 +36,7 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, outbound, outside
+from meta_harness import db, issue_text, outbound, outside
 from meta_harness.planner import aside, check_limits, goal_issue, goal_moves, store, watch
 from meta_harness import said
 from meta_harness.said import capped
@@ -319,7 +319,7 @@ def body(row: dict) -> str:
     commands = [check["command"] for check in row["checks"] if not check.get("host")]
     if commands:
         # The code host's checks are no commands: they run on the fix's own pull request.
-        lines += ["## Acceptance checks", "", *(f"- `{command}`" for command in commands)]
+        lines += issue_text.checks_section(issue_text.check_items(commands))
     return "\n".join(lines).rstrip()
 
 

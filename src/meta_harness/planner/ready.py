@@ -12,8 +12,8 @@ nothing about work that has begun.
 
 from typing import Any
 
-from meta_harness import db, goal_repos
-from meta_harness.planner import store, yolo
+from meta_harness import db, goal_repos, issue_text
+from meta_harness.planner import sizing, store, yolo
 from meta_harness.planner.tracker import acceptance_checks, issue_paths
 from meta_harness.trackers.base import Issue
 
@@ -97,9 +97,9 @@ def incomplete(drafts: list[dict[str, Any]]) -> list[str]:
     said = []
     for draft in drafts:
         body = str(draft.get("body") or "")
-        parts = (("acceptance checks", acceptance_checks(body)), ("a Paths: line", issue_paths(body)))
-        if lacks := [name for name, has in parts if not has]:
-            said.append(f"the task {draft['draft_id']} lacks {' and '.join(lacks)}. Edit it to add what it lacks")
+        if lacks := issue_text.lacking(acceptance_checks(body), issue_paths(body)):
+            named = " and ".join(sizing.MISSING_WORDS[part] for part in lacks)
+            said.append(f"the task {draft['draft_id']} lacks {named}. Edit it to add what it lacks")
     return said
 
 

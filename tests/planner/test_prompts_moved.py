@@ -15,8 +15,8 @@ from meta_harness.run_service import writing
 from meta_harness.planner import (
     actions,
     drafting,
+    completing,
     enrich,
-    fix_issue,
     lessons,
     narratives,
     next_steps,
@@ -79,8 +79,8 @@ CASES: dict[str, Callable[[], prompts.Prompt | str]] = {
     "improve-goal-input": lambda: enrich.prompt(c.KNOWN, 1),
     "improve-goal-input-empty": lambda: enrich.prompt(enrich.Known(statement=""), 5),
     "fix-issue": lambda: prompts.render("fix-issue"),
-    "fix-issue-input": lambda: fix_issue.fix_prompt(c.ISSUE, c.PARTS, c.PATHS, c.CHECKS, 10),
-    "fix-issue-input-empty": lambda: fix_issue.fix_prompt(c.EMPTY, {}, [], [], 4000),
+    "fix-issue-input": lambda: completing.fix_prompt(c.ISSUE, c.PARTS, c.PATHS, c.CHECKS, 10),
+    "fix-issue-input-empty": lambda: completing.fix_prompt(c.EMPTY, {}, [], [], 4000),
     "goal-update": lambda: prompts.render(
         "goal-update",
         accept_fix="accept_fix",

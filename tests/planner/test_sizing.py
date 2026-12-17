@@ -536,11 +536,11 @@ async def test_a_sizing_whose_save_fails_still_records_its_cost(monkeypatch):
     def broken(*args) -> bool:
         raise RuntimeError("the database went away")
 
-    monkeypatch.setattr(sweep, "_save_sizing", broken)
+    monkeypatch.setattr(sizing, "_save_sizing", broken)
     events, sizer = Events(), FakeSizer()
 
     with pytest.raises(RuntimeError, match="went away"):
-        await sweep._size({"id": "g-save"}, _issue(f"Fix it.\n\n{CHECKS}"), None, sizer, events, "Fix it", [])
+        await sweep._size({"id": "g-save"}, _issue(f"Fix it.\n\n{CHECKS}"), None, sizer, events)
 
     assert _sized(events, f"github:{REPO}#1") == [("g-save", "0.0002")], "the paid sizing is recorded all the same"
 

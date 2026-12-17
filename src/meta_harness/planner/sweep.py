@@ -764,7 +764,7 @@ async def _take_in_one(
     # whose repo was given default checks, becomes a task without anyone dropping and adding it.
     # The repo's checks as the goal's owner set them, else the registry's (repos.settings).
     checks = issue.checks or repos.settings(issue.repo).default_checks
-    found = await _size(goal, issue, existing, sizer, events, title, labels)
+    found = await _size(goal, issue, existing, sizer, events)
     if found is None:
         return
     size, sized = found
@@ -996,13 +996,7 @@ async def _retake(
 
 
 async def _size(
-    goal: dict,
-    issue: Issue,
-    existing: dict | None,
-    sizer: sizing.Sizer | None,
-    events: Events,
-    title: str,
-    labels: list[str],
+    goal: dict, issue: Issue, existing: dict | None, sizer: sizing.Sizer | None, events: Events
 ) -> tuple[str | None, dict | None] | None:
     """The issue's size and its sizing record: the one its link holds, or a new one from the sizer for an issue
     not sized yet, or held and edited since it was sized. None when another goal, or an operator's removal, took
@@ -1029,20 +1023,8 @@ async def _size(
         return None, None
     if sized is None:
         return size, recorded
-    record = {
-        **sized.record(issue),
-        "updated_at": issue.updated_at,
-        "text_hash": copies.text_hash(issue.title, issue.body),
-    }
-    try:
-        saved = await asyncio.to_thread(
-            _save_sizing, issue.ref, goal["id"], issue.repo, issue.depends_on, sized.size, record, title, labels
-        )
-    finally:
-        # The goal paid for the sizing whether or not it still holds the issue, or the save failed, so its cost
-        # is recorded either way. After the save, so a page the event sends to read again finds the new size.
-        sizing.emit_sized(events, issue.ref, goal["id"], sized)
-    if not saved:
+    record = await sizing.save(events, goal["id"], issue.ref, issue.repo, issue, sized)
+    if record is None:
         # Another goal holds the issue now, or an operator removed it or its repo: this goal neither holds nor
         # runs it.
         return None
@@ -1406,22 +1388,6 @@ def _links(goal_id: str) -> list[dict]:
 def _save(ref, goal_id, repo, state, depends_on, task_id, refused_reason, title=None, labels=None) -> None:
     with db.session(autocommit=True) as conn:
         store.save_link(conn, ref, goal_id, repo, state, depends_on, task_id, refused_reason, title, labels)
-
-
-def _save_sizing(
-    ref: str,
-    goal_id: str,
-    repo: str,
-    depends_on: list[str],
-    size: str,
-    record: dict[str, Any],
-    title: str | None,
-    labels: list[str] | None,
-) -> bool:
-    """Saves the issue's sizing on the goal's link. False when nothing was saved: another goal holds the issue,
-    or an operator removed it."""
-    with db.session(autocommit=True) as conn:
-        return store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels)
 
 
 def _set_content(ref: str, goal_id: str, content: str) -> None:

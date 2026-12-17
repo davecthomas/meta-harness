@@ -59,3 +59,30 @@ def test_checks_are_read_under_the_headings_people_use():
     assert issue_text.checks_as_written("### Acceptance criteria:\n- a\n") == ["a"]
     assert issue_text.checks_as_written("Why.\n\n## Done when\n\n- [ ] a\n") == ["a"]
     assert issue_text.checks_as_written("## Notes\n\n- a\n") == []
+
+
+def test_an_issue_lacks_the_checks_or_the_paths_its_text_does_not_show():
+    assert issue_text.lacking([], []) == ["acceptance_checks", "paths"]
+    assert issue_text.lacking(["make test"], []) == ["paths"]
+    assert issue_text.lacking([], ["src"]) == ["acceptance_checks"]
+    assert issue_text.lacking(["make test"], ["src"]) == []
+
+
+def test_the_written_checks_and_paths_read_back_as_written():
+    body = "\n".join(
+        [
+            "Fix it.",
+            "",
+            issue_text.paths_line(["console/src", "src/meta_harness/planner"]),
+            "",
+            *issue_text.checks_section(["Each one passes.", "", *issue_text.check_items(["make test", "npm test"])]),
+        ]
+    )
+    assert body == (
+        "Fix it.\n\nPaths: console/src, src/meta_harness/planner\n\n"
+        "## Acceptance checks\n\nEach one passes.\n\n- `make test`\n- `npm test`"
+    )
+    assert issue_text.issue_paths(body) == ["console/src", "src/meta_harness/planner"]
+    assert issue_text.checks_as_written(body) == ["`make test`", "`npm test`"]
+    assert all(issue_text.is_command(check) for check in issue_text.checks_as_written(body))
+    assert issue_text.lacking(issue_text.acceptance_checks(body), issue_text.issue_paths(body)) == []
