@@ -480,9 +480,14 @@ def refresh(
         # A problem unseen for a week is over: one kept, then, always has a sighting in the week it is read over.
         # A sysadmin's choice outlives it: a chosen kind, or a dismissal for good, is kept for the signature.
         # So is a problem a fix is under way for, or waits on, and a verified one for the week after its verification.
+        # So is one whose issue is open and went without System health's label (labeled): no label finds that issue,
+        # so the row is the one way back to it when the problem comes back. Once the issue closes, or is gone from
+        # the tracker, the row goes.
         conn.execute(
             f"DELETE FROM planner.health_problem WHERE NOT {CURRENT} AND kind_chosen IS NULL "
-            "AND NOT (state = 'dismissed' AND dismissed_until IS NULL)",
+            "AND NOT (state = 'dismissed' AND dismissed_until IS NULL) "
+            "AND NOT (issue_labeled IS FALSE AND issue_ref IS NOT NULL AND issue_closed_at IS NULL "
+            "AND issue_missing_at IS NULL)",
             (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK),
         )
         conn.execute("DELETE FROM planner.health_sighting WHERE at < %s", (now - WEEK,))
@@ -1084,8 +1089,9 @@ def held(conn: psycopg.Connection, found: list[dict[str, Any]]) -> None:
 def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = False) -> list[dict[str, Any]]:
     """Every problem seen in the last week, as the Health page shows it, in its order: by kind, defect first, then
     a dismissed one after the rest, then high before normal, the newest first. `under` is what a work problem is
-    listed under. quiet: instead, the problems kept past their quiet week for a sysadmin's choice (a kind they
-    chose, or a dismissal for good), so the choice can still be undone."""
+    listed under. quiet: instead, the problems kept past their quiet week (refresh): a sysadmin's choice (a kind
+    they chose, or a dismissal for good), so the choice can still be undone, and an open issue left without System
+    health's label."""
     now = now or datetime.now(UTC)
     with conn.cursor(row_factory=dict_row) as cur:
         found = cur.execute(

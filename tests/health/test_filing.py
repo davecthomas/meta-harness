@@ -338,6 +338,38 @@ def test_a_problem_that_waits_for_a_sysadmin_is_filed_without_the_label(conn, he
     assert "\nRepo: o/muxxy\n" in body, "it still names the repo it is for"
 
 
+def test_a_held_problem_that_comes_back_after_a_quiet_week_stays_on_its_open_issue(conn) -> None:
+    """No label finds an issue filed without one. So its row outlives the quiet week while the issue is open, and
+    the problem comes back to the issue it has: nothing files a second one. A row whose issue closed goes, as
+    before."""
+    _seed(conn)
+    # Both wait for a sysadmin: the health code logged one, and a sysadmin dismissed the other before.
+    conn.execute("UPDATE planner.health_problem SET logger = 'meta_harness.health' WHERE signature = 'sig-loud'")
+    conn.execute("UPDATE planner.health_problem SET first_dismissed_at = %s WHERE signature = 'sig-quiet'", (NOW,))
+    tracker, model = Tracker(), Model()
+    _file(tracker, Emitted(), model)
+    _file(tracker, Emitted(), model, signature="sig-quiet")
+    assert [labels for _, _, labels in tracker.created] == [[], []]
+    tracker.close("jira:VL-101", CLOSED_DONE)
+    asyncio.run(filing.follow(tracker, NOW + timedelta(hours=2)))
+    later = NOW + timedelta(days=8)
+    store.refresh(conn, now=later)
+    kept = [row[0] for row in conn.execute("SELECT signature FROM planner.health_problem").fetchall()]
+    assert kept == ["sig-loud"], "the row whose issue closed went"
+    # It comes back: it lands on its own row, still filed on its open issue.
+    back = problem(3, -8 * 24 + 0.5, "sig-loud", level="ERROR", count=30, mark="defect")
+    store.ingest(conn, Events([back]), now=later)
+    store.refresh(conn, now=later)
+    row = _row(conn)
+    assert (row["state"], row["issue_ref"], row["issue_labeled"]) == (rules.FILED, "jira:VL-100", False)
+    assert row["applies"] and row["last_seen"] == later - timedelta(minutes=30)
+    with pytest.raises(store.Refused, match="only a suggested one is filed"):
+        _file(tracker, Emitted(), model)
+    automatic = replace(HEALTH, file_issues="automatic")
+    assert asyncio.run(filing.file_due(tracker, Emitted(), automatic, model.transport(), later)) == []
+    assert len(tracker.created) == 2
+
+
 def test_an_open_issue_filed_under_the_old_label_gains_the_new_one_once_unless_its_problem_waits(conn) -> None:
     """When the label stopped being a setting, System health's open issues carried the one it had. The follow pass
     gives each the fixed label once, so a goal that watches it finds them, and gives none to one whose problem

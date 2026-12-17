@@ -158,7 +158,8 @@ export interface HealthProblem {
 
 export interface HealthList {
   problems: HealthProblem[];
-  // Problems quiet for over a week, kept for a sysadmin's choice (a kind, or a dismissal for good).
+  // Problems quiet for over a week, kept for a sysadmin's choice (a kind, or a dismissal for good), or for an open
+  // issue left without System health's label.
   quiet: HealthProblem[];
   // The repo the services' code is in, for a link to the line that logged a problem; empty while none is set.
   repo: string;
