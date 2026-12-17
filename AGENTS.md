@@ -143,6 +143,11 @@ is. Its Classes section lists the main classes.
   `CodeHost`, and its GitHub adapter, which reads whose access to use from `Work.acts_as`. A test replaces a
   method on `code_hosts.GitHub`. No other code calls GitHub's API except the GitHub tracker and the two token
   modules; `tests/test_code_host_callers.py` fails code that does.
+- Every issue Muxxy files goes through the issue builder, `issue_builder.write`
+  (`src/meta_harness/planner/issue_builder.py`). It signs the issue, files it once for its key, moves it to its
+  project's pick-up status and assigns it. A move that did not happen goes on one retry list (`filings.move`).
+  Outside the tracker adapters, no other code asks a tracker to create an issue or an epic, and only
+  `planner/filings.py` asks one to move an issue; `tests/test_issue_writers.py` fails code that does.
 - Only the control plane writes to a code host. Nothing in a per-run sandbox
   may hold a code-host credential or write where the host will run it. A
   change to a workflow file is pushed only by `GitHub.publish`, and only

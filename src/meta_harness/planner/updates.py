@@ -38,6 +38,7 @@ from meta_harness.planner import (
     assignees,
     board,
     drafting,
+    filings,
     goal_moves,
     left_out,
     plan_pass,
@@ -627,8 +628,8 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
     # The issues the tracker would not assign to the person the goal names (assignees.py).
     if unassigned := await asyncio.to_thread(assignees.not_assigned, events, goal["id"], links):
         found["not_assigned"] = unassigned
-    # The issues Muxxy created that could not be moved to the status their project asks for (ready.py).
-    if unmoved := await asyncio.to_thread(ready.not_moved, events, goal["id"], links):
+    # The goal's issues Muxxy created that are on the retry list for the move to their pick-up status (filings.py).
+    if unmoved := await asyncio.to_thread(filings.unmoved_of, events, links):
         found["not_moved"] = unmoved
     from meta_harness.planner import base_fix, sound
 

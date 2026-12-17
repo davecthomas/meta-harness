@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, outbound
-from meta_harness.planner import follow_ups, service, sweep, themes
+from meta_harness.planner import follow_ups, issue_builder, service, sweep, themes
 from meta_harness.planner.service import create_app
 from meta_harness.trackers.base import TrackerError
 
@@ -56,7 +56,7 @@ def plain(monkeypatch):
 
     monkeypatch.setattr(follow_ups.outbound, "for_tracker", passed)
     monkeypatch.setattr(follow_ups.outbound, "writing_outcomes", lambda checked: [])
-    monkeypatch.setattr(follow_ups.writing, "record", lambda *a, **k: None)
+    monkeypatch.setattr(issue_builder.writing, "record", lambda *a, **k: None)
     monkeypatch.setattr(themes, "settings", lambda: {"security_alerts": "", "repos": {}})
 
 

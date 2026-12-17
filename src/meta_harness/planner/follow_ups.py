@@ -15,9 +15,9 @@ no goal label: the goal that made the pull request still finishes, and a person 
   request whose findings span themes files one issue for each.
 - A finding already open in another follow-up issue is added to that issue as a comment, not filed again
   (`key`, `filings.holding`). An event records each issue the findings went on, filed or added to (`_record`).
-- A new issue moves to its project's pick-up status (`filings.settle`), as System health's and the security
-  alerts' do. One that does not move is listed on Needs you and tried again (`filings.recheck`). It ends with
-  acceptance checks and a `Paths:` line, so a goal can size it and take it in.
+- A new issue is filed through the issue builder (issue_builder.py), which moves it to its project's pick-up status,
+  as it does every issue Muxxy files. One that does not move is listed on Needs you and tried again
+  (`filings.recheck`). It ends with acceptance checks and a `Paths:` line, so a goal can size it and take it in.
 
 Each closed issue is looked at once. Its link remembers the first issue filed or added to (`follow_ups_ref`), or ''
 when the pull request left nothing to file. An issue opened again goes back to work, and its task opens a new pull
@@ -29,18 +29,16 @@ pull request's issue and of its findings names that pull request (`_which`), so 
 """
 
 import asyncio
-import functools
 import hashlib
 import logging
 import re
 from datetime import datetime
 from typing import Any
 
-from meta_harness import spend
 from meta_harness import code_hosts, db, outbound
-from meta_harness.planner import filings, splits, themes
+from meta_harness.planner import filings, issue_builder, splits, themes
 from meta_harness.planner.sweep import goal_tracker
-from meta_harness.run_service import provenance, writing
+from meta_harness.run_service import provenance
 from meta_harness.tasks import reviews
 from meta_harness.trackers.base import TrackerError
 
@@ -250,15 +248,6 @@ def _by_ref(tracker: Any, writer: Any, ref: str) -> Any:
     return tracker.for_ref(ref) if hasattr(tracker, "for_ref") else writer
 
 
-@spend.records("writing_checked")
-async def _checked(text: str, where: str, kind: str, goal: dict, events: Any) -> outbound.Checked:
-    """The findings' words after the writing pass, with its record emitted."""
-    checked = await outbound.for_tracker(text, where, kind, outbound.GENERATED)
-    if payload := writing.record(kind, outbound.writing_outcomes([checked]), goal_id=goal["id"]):
-        events.emit("writing_checked", payload, actor="planner", tags={"goal_id": goal["id"]})
-    return checked
-
-
 async def _add(
     goal: dict, link: dict, ref: str, pr_url: str, findings: list[dict], tracker: Any, writer: Any, events: Any
 ) -> None:
@@ -267,7 +256,7 @@ async def _add(
     Raises:
         TrackerError: The tracker refused the comment.
     """
-    checked = await _checked(again(pr_url, findings), ref, outbound.COMMENT, goal, events)
+    checked = await issue_builder.checked(again(pr_url, findings), ref, goal["id"], events, outbound.COMMENT)
     signed = provenance.Provenance(provenance.COMMENT, goal=goal["id"], task=link["task_id"])
     text = await outbound.for_tracker(str(checked), ref, outbound.COMMENT, outbound.FIXED, provenance=signed)
     await _by_ref(tracker, writer, ref).comment(ref, text)
@@ -305,43 +294,28 @@ async def _file_theme(
     events: Any,
     several: bool,
 ) -> Any:
-    """Files one issue for the findings of one theme, under its label, and moves it to its project's pick-up
-    status. WHICH names the merged pull request in its key (`_which`). Returns the issue.
+    """Files one issue for the findings of one theme, under its label, through the issue builder, which moves it to
+    its project's pick-up status. No goal holds it, so it is assigned to nobody. WHICH names the merged pull request
+    in its key (`_which`). Returns the issue.
 
     Raises:
         TrackerError: The tracker refused the issue.
         ValueError: The tracker has no place for it.
     """
     where = getattr(writer, "scheme", "") or link["ref"]
-    key = f"follow-ups:{which}" + (f":{label}" if label else "")
-    signed = provenance.Provenance(provenance.ISSUE, goal=goal["id"], task=link["task_id"], filing=filings.mark(key))
-    checked = await _checked(body(pr_url, findings), where, outbound.BODY, goal, events)
-    whole = f"{checked}\n\n{ending(findings)}"
-    text = await outbound.for_tracker(whole, where, outbound.BODY, outbound.FIXED, provenance=signed)
+    checked = await issue_builder.checked(body(pr_url, findings), where, goal["id"], events)
     named = f"Follow-ups from: {link['title']}" + (f" ({label})" if several and label else "")
-    title = await outbound.for_tracker(named[:200], where, outbound.TITLE, outbound.FIXED)
-    labels = [label] if label else []
-    create = functools.partial(writer.create_issue, link["repo"], title, text, labels)
-    made = await filings.once(key, writer, link["repo"], text, create, goal["id"], label or None)
-    settled = await filings.settle(writer, made.ref)
-    if settled.moved is not None:
-        # Most often the project's workflow has no move to its pick-up status, a tracker setting.
-        log.warning(
-            "goal %s: the planner filed %s for follow-ups but could not move it to its project's pick-up status: %s",
-            goal["id"],
-            made.ref,
-            settled.moved,
-            extra={"problem": "setup", "fix_at": "config:trackers"},
-        )
-    if settled.unset:
-        log.warning(
-            "goal %s: the planner filed %s for follow-ups and could not move it to a pick-up status. %s",
-            goal["id"],
-            made.ref,
-            settled.unset,
-            extra={"problem": "setup", "fix_at": "config:trackers"},
-        )
-    return made
+    draft = issue_builder.Draft(
+        f"follow-ups:{which}" + (f":{label}" if label else ""),
+        link["repo"],
+        named[:200],
+        f"{checked}\n\n{ending(findings)}",
+        (label,) if label else (),
+        goal_id=goal["id"],
+        task=link["task_id"],
+        where=link["ref"],
+    )
+    return (await issue_builder.write(draft, writer, events)).issue
 
 
 async def _file_link(goal: dict, link: dict, tracker: Any, writer: Any, events: Any) -> tuple[str, list[str]]:
@@ -439,7 +413,7 @@ async def file(goal: dict, tracker: Any, events: Any, errors: list[str]) -> list
             continue
         except Exception as err:  # noqa: BLE001 - said with what failed; the next sweep looks again
             # Most often the event service did not answer as the reviews were read, so it is marked outside. The
-            # error says what failed. A move to the pick-up status never reaches here: filings.settle records it.
+            # error says what failed. A move to the pick-up status never reaches here: the issue builder records it.
             log.warning(
                 "goal %s: the follow-ups of %s were not filed: %s: %s",
                 goal["id"],

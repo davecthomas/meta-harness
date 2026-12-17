@@ -76,23 +76,6 @@ def test_an_issue_prepared_without_its_mark_is_refused_before_anything_is_filed(
     assert tracker.created == []
 
 
-def test_every_planner_filing_names_its_key_and_carries_its_mark():
-    """A filing that skips once() files twice when it is cut short: each place the planner files goes through it."""
-    from pathlib import Path
-
-    planner = Path(filings.__file__).parent
-    for name in ("planning", "goal_issue", "follow_ups", "security_alerts", "split_issue"):
-        text = (planner / f"{name}.py").read_text()
-        assert "filings.once(" in text and "filing=filings.mark(key)" in text, name
-        assert ".create_issue(" not in text.replace("writer.create_issue, ", "").replace(
-            "lambda: writer.create_issue(repo", ""
-        ), f"{name} files an issue outside filings.once"
-    # A base's fix and a repo's raised time limit are filed through goal_issue.file, which goes through it.
-    for name in ("base_fix", "check_limits"):
-        text = (planner / f"{name}.py").read_text()
-        assert "goal_issue.file(" in text and ".create_issue(" not in text, name
-
-
 def test_a_filing_whose_issue_was_closed_since_is_filed_again(key):
     """A split undone closes its parts: the same split asked for later files new ones."""
     tracker = WritingTracker()
@@ -357,6 +340,26 @@ def test_a_refused_move_leaves_needs_you_once_the_issue_closes(recording):
     assert ref not in _asked(client) and tracker.status[ref] == "Draft"
 
 
+def test_an_issue_the_tracker_cannot_read_now_stays_waiting_and_is_moved_at_a_later_recheck(recording):
+    client, events = recording
+    ref = f"jira:VL-{int(uuid.uuid4().hex[:5], 16)}"
+    tracker = Moving(ref)
+    asyncio.run(filings.settle(tracker, ref))
+    tracker.refusal = ""
+    read = tracker.read
+
+    async def down(ref: str) -> Issue:
+        raise TrackerError("Jira answered 503", retryable=True, status=503)
+
+    tracker.read = down
+    assert asyncio.run(filings.recheck(tracker, events)) == []
+    assert ref in _asked(client) and tracker.status[ref] == "Draft", "still asked, and no move tried"
+
+    tracker.read = read
+    assert asyncio.run(filings.recheck(tracker, events)) == [ref]
+    assert tracker.status[ref] == "Ready" and ref not in _asked(client)
+
+
 def test_a_project_with_no_pickup_status_shows_on_needs_you_and_its_issue_moves_once_it_names_one(recording):
     client, events = recording
     ref = f"jira:VL-{uuid.uuid4().int % 10**6}"
@@ -412,6 +415,8 @@ def test_an_issue_still_waiting_stays_listed_and_rechecked_after_many_later_even
     trying it, while it stayed open before its pick-up status."""
     events = PagedEvents()
     monkeypatch.setattr(filings, "_events", events)
+    # No goal holds these issues: no database to ask (test_issue_builder.py asks one).
+    monkeypatch.setattr(filings, "_begun", lambda refs: set())
     waiting = "jira:VL-1"
     tracker = Moving(waiting)
     asyncio.run(filings.settle(tracker, waiting))

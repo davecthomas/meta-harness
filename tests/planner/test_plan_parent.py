@@ -12,7 +12,7 @@ import json
 import httpx
 import pytest
 
-from meta_harness.planner import planning, plans, store
+from meta_harness.planner import issue_builder, planning, plans, store
 from meta_harness.planner.tracker import Issue
 from meta_harness.trackers import Source
 from meta_harness.trackers.jira import JiraTracker, Site
@@ -80,7 +80,7 @@ def approve(monkeypatch):
     noted: list[tuple[str, str]] = []
     monkeypatch.setattr(planning.db, "session", lambda *_, **kw: contextlib.nullcontext(None))
     # No database here: each filing is made at once (test_filings.py covers filing once).
-    monkeypatch.setattr(planning.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
+    monkeypatch.setattr(issue_builder.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
     monkeypatch.setattr(
         plans, "record_created", lambda conn, goal_id, version, draft_id, ref: noted.append((draft_id, ref))
     )

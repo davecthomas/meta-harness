@@ -1,7 +1,7 @@
-"""The theme label of an issue Muxxy files on its own, so a person finds the work of one area together.
+"""The theme label of an issue Muxxy files with no goal to take it in, so a person finds the work of one area together.
 
 A review's follow-ups and a security alert are filed with no goal to take them in (follow_ups.py,
-security_alerts.py). Each goes to its project's pick-up status (`filings.settle`) under one theme label, such as
+security_alerts.py). Each goes to its project's pick-up status (issue_builder.py) under one theme label, such as
 `muxxy-console`, and a person takes it into a later goal from there. The labels and the paths each one covers are
 kept in one file, config/theme_labels.json, never in code:
 

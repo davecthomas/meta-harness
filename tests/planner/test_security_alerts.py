@@ -11,6 +11,7 @@ from meta_harness.trackers.base import MOVED, UNSET, Ready
 from meta_harness.code_hosts import github as github_adapter
 from meta_harness.github_app import GitHubAppError
 
+from .test_issue_builder import spied
 from .test_planner import Events, migrated  # noqa: F401
 from .test_planning import WritingTracker
 
@@ -442,10 +443,12 @@ def test_one_cve_found_in_many_places_is_one_issue_and_a_new_alert_for_it_is_a_c
     2026-12-10)."""
     tracker, events = ReadyTracker(), Events()
     _serve(monkeypatch, [_scan(n, "CVE-2026-53613") for n in range(198, 230, 4)])
+    drafts = spied(monkeypatch)
 
     [ref] = asyncio.run(security_alerts.file_all(tracker, events))
 
     [issue] = tracker.created
+    assert [d.key.split(":")[0] for d in drafts] == ["security-alert"], "filed by the issue builder"
     assert issue.title.startswith("Code scanning alerts, high: CVE-2026-53613: ")
     assert issue.labels == [themes.alerts_label()] and tracker.ready == [ref]
     assert issue.body.count("- Alert: ") == 8 and "8 open security alerts that one change fixes" in issue.body

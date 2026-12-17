@@ -2,12 +2,15 @@
 
 """The follow-up issues stuck before their pick-up status, and the two moves a person makes on each."""
 
+import asyncio
 import uuid
+from typing import Any
 from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness import fallback
 from meta_harness.planner import filings
 from meta_harness.planner.service import create_app
 from meta_harness.trackers import TrackerError
@@ -28,6 +31,8 @@ class StatusTracker(FakeTracker):
         self.closed: list[str] = []
         self.refuse: str | None = None
         self.unset = False
+        # Where the planner records its events, for a test that reads the retry list.
+        self.events: Any = None
 
     def file(self, status: str) -> str:
         number = 1_000_000 + uuid.uuid4().int % 10**12
@@ -60,10 +65,13 @@ class StatusTracker(FakeTracker):
 
 
 @pytest.fixture
-def world(migrated):  # noqa: F811
-    tracker = StatusTracker()
+def world(migrated, monkeypatch):  # noqa: F811
+    tracker, events = StatusTracker(), Events()
+    # What needs the operator, fresh: a press on a project with no pick-up status lists it (filings.move).
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    tracker.events = events
     app = create_app(
-        Events(),
+        events,
         tracker,
         FakeTasks(),
         operator_keys={"op-key": "dave"},
@@ -114,6 +122,46 @@ def test_the_move_send_moves_the_issue_and_it_leaves_the_list(world):
     assert answer.status_code == 200, answer.text
     assert answer.json() == {"ref": ref, "moved": True}
     assert tracker.moved == [ref] and ref not in _listed(client)
+
+
+def _asked(client: TestClient) -> set[str]:
+    """The issues Needs you asks a sysadmin to move."""
+    needs = client.get("/v1/needs", headers=OPERATOR).json()["needs"]
+    return {n["ref"] for n in needs if n["action"] == "move_filed_issue"}
+
+
+def test_a_move_send_that_works_takes_the_issue_off_needs_you_at_once(world):
+    """The issue stayed on Needs you after the press moved it, until the next recheck ten minutes later."""
+    client, tracker = world
+    ref = tracker.file("Draft")
+    tracker.refuse = "no transition from Draft to Ready for Development"
+    filings.install(tracker.events)
+    try:
+        asyncio.run(filings.settle(tracker, ref))
+        assert ref in _asked(client)
+        tracker.refuse = None
+
+        answer = client.post(f"/v1/trackers/stuck-follow-ups/{quote(ref)}/ready", headers=OPERATOR)
+
+        assert answer.status_code == 200, answer.text
+        assert ref not in _asked(client) and ref not in _listed(client)
+    finally:
+        filings.install(None)
+
+
+def test_a_refused_move_send_puts_the_issue_on_the_retry_list(world):
+    client, tracker = world
+    ref = tracker.file("Draft")
+    tracker.refuse = "no transition from Draft to Ready for Development"
+    filings.install(tracker.events)
+    try:
+        answer = client.post(f"/v1/trackers/stuck-follow-ups/{quote(ref)}/ready", headers=OPERATOR)
+    finally:
+        filings.install(None)
+
+    assert answer.status_code == 502
+    [waiting] = [item for item in filings.unmoved(tracker.events) if item["ref"] == ref]
+    assert waiting["state"] == filings.REFUSED and tracker.refuse in waiting["reason"]
 
 
 def test_the_close_send_closes_the_issue(world):

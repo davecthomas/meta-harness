@@ -52,8 +52,8 @@ REOPEN = "reopen_pull_request"
 # A watching goal's budget is per month: its owner raises it, or stops watching so no more issues join. Only a raise
 # or the month's first check lifts the hold, so a goal that stopped watching is asked only to raise it.
 WATCH_BUDGET = "raise_or_stop_watching"
-# An issue Muxxy filed on its own that the tracker would not move to its project's pick-up status, or that Muxxy
-# could not ask it to move (filings.settle). No goal takes it in while it waits there (for_unmoved).
+# An issue Muxxy filed, which no open goal holds, that the tracker would not move to its project's pick-up status, or
+# that Muxxy could not ask it to move (filings.move). No goal takes it in while it waits there (for_unmoved).
 MOVE_ISSUE = "move_filed_issue"
 # A filed System health problem that waits for a sysadmin, whose button sends it to the Self-healing system goal: its
 # issue gets System health's label, which that goal watches (for_health).
@@ -1320,8 +1320,9 @@ def for_settings(reports: list[dict]) -> list[dict]:
 
 
 def for_unmoved(items: list[dict]) -> list[dict]:
-    """What each issue Muxxy filed and could not move to its project's pick-up status needs (filings.unmoved):
-    the tracker's reason, and what to change. It is gone once the issue moves there or closes (filings.recheck)."""
+    """What each issue Muxxy filed and could not move to its project's pick-up status needs (filings.unmoved), for
+    one no open goal holds (needs.unmoved_part): the tracker's reason, and what to change. It is gone once the issue
+    moves there, closes or its task starts (filings.recheck)."""
     found = []
     for item in items:
         ref, reason = item["ref"], item["reason"].rstrip(".")

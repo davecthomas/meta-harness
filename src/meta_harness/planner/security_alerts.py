@@ -12,8 +12,9 @@ it shows up in; every advisory of one package, since one upgrade fixes them; and
 An image scan reports a CVE once for each place it finds it, and a package's CVEs one by one, so an issue for each
 alert filed the same work many times. A new alert that shares one of these with an open issue goes on that issue as
 a comment. Each alert is recorded once (`planner.security_alert`), with what it fixes and the issue it went to. A new
-issue carries the security alerts' theme label (`themes.alerts_label`, config/theme_labels.json) and moves to its
-project's pick-up status (`filings.settle`), as System health's issues and a review's follow-ups do.
+issue carries the security alerts' theme label (`themes.alerts_label`, config/theme_labels.json) and is filed through
+the issue builder (issue_builder.py), which moves it to its project's pick-up status, as it does every issue Muxxy
+files.
 
 Code scanning and dependency alerts are read apart: a kind the GitHub App lacks the grant for is logged with what to
 grant, and the other kind is still read and filed. A repo whose alerts cannot be read for another reason has what
@@ -21,12 +22,11 @@ was read filed, the failure logged, and the other repos are still read.
 """
 
 import asyncio
-import functools
 import logging
 from typing import Any
 
 from meta_harness import db, errors, fallback, outbound
-from meta_harness.planner import filings, repos, themes
+from meta_harness.planner import filings, issue_builder, repos, themes
 from meta_harness.run_service import provenance
 from meta_harness import code_hosts
 from meta_harness.trackers.base import TrackerError
@@ -211,36 +211,18 @@ async def _file_group(repo: str, alerts: list[dict], tracker: Any, writer: Any, 
         text = await outbound.for_tracker(added(alerts), ref, outbound.COMMENT, outbound.FIXED, provenance=signed)
         await _by_ref(tracker, writer, ref).comment(ref, text)
         return ref
-    where = getattr(writer, "scheme", "") or "github"
     # Named by the group's first alert, which stays first however many join it before a cut try runs again.
     first = min(alerts, key=lambda a: (a["kind"], a["number"]))
-    key = f"security-alert:{repo.lower()}:{first['kind']}:{first['number']}"
-    signed = provenance.Provenance(provenance.ISSUE, filing=filings.mark(key))
-    text = await outbound.for_tracker(body(repo, alerts), where, outbound.BODY, outbound.FIXED, provenance=signed)
-    headed = await outbound.for_tracker(title(alerts), where, outbound.TITLE, outbound.FIXED)
     # The label every issue filed here carries, so a person can find them all.
     label = themes.alerts_label()
-    create = functools.partial(writer.create_issue, repo, headed, text, [label] if label else [])
-    made = await filings.once(key, writer, repo, text, create, label=label or None)
-    settled = await filings.settle(writer, made.ref)
-    if settled.moved is not None:
-        # Most often the project's workflow has no move to its pick-up status, a tracker setting.
-        log.warning(
-            "the planner filed %s for security alerts of %s but could not move it to its project's pick-up status: %s",
-            made.ref,
-            repo,
-            settled.moved,
-            extra={"problem": "setup", "fix_at": "config:trackers"},
-        )
-    if settled.unset:
-        log.warning(
-            "the planner filed %s for security alerts of %s and could not move it to a pick-up status. %s",
-            made.ref,
-            repo,
-            settled.unset,
-            extra={"problem": "setup", "fix_at": "config:trackers"},
-        )
-    return made.ref
+    draft = issue_builder.Draft(
+        f"security-alert:{repo.lower()}:{first['kind']}:{first['number']}",
+        repo,
+        title(alerts),
+        body(repo, alerts),
+        (label,) if label else (),
+    )
+    return (await issue_builder.write(draft, writer)).issue.ref
 
 
 async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:

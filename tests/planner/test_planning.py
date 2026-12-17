@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from meta_harness import db, outbound
 from meta_harness.trackers import TrackerError
 from meta_harness.trackers.base import NO_STATUS, Ready
-from meta_harness.planner import split_issue, yolo
+from meta_harness.planner import issue_builder, split_issue, yolo
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service import provenance
@@ -1672,7 +1672,9 @@ def jira_split(monkeypatch):
     monkeypatch.setattr(split_issue.db, "session", lambda *_, **kw: contextlib.nullcontext(None))
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
     monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
-    monkeypatch.setattr(split_issue.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
+    monkeypatch.setattr(issue_builder.filings, "once", lambda key, writer, repo, text, create, *a, **k: create())
+    # The mock site names no pick-up status, which the move lists in what needs the operator: kept to this test.
+    monkeypatch.setattr(issue_builder.filings.fallback, "DEFAULTED", {})
 
     async def split(jira: MockJira) -> tuple[list[str], Events]:
         site = Site(site=JIRA_SITE)

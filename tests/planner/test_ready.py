@@ -1,17 +1,18 @@
 """Issues in another status than their project asks for (planner/ready.py). A goal asks its owner about those
-issues and no others, and only when it has some."""
+issues and no others, and only when it has some. The issue builder moves each issue Muxxy creates for a goal to that
+status (tests/planner/test_issue_builder.py)."""
 
 import dataclasses
 from collections.abc import Callable
 
 import pytest
 
-from meta_harness.planner import ready
+from meta_harness.planner import filings, ready
 from meta_harness.trackers import TrackerError
 from meta_harness.trackers.base import MOVED, Ready
 from meta_harness.planner.sweep import issues_done
 
-from .test_planner import OPERATOR, Events, migrated, registry  # noqa: F401
+from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import _feature, _labeled, _planned, draft, planned, untracked, world  # noqa: F401
 
 READY = "Ready for Development"
@@ -215,9 +216,14 @@ def test_an_issue_the_tracker_will_not_move_stays_the_goals_and_its_page_says_wh
     _asks_for(tracker, [], refuses=True)
     goal = _feature(client)
     _planned(client, events, tasks, goal, [draft("store", body=COMPLETE)])
-    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    filings.install(events)
+    try:
+        assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    finally:
+        filings.install(None)
     [made] = tracker.created
-    [said] = [payload for kind, payload in events.events if kind == ready.EVENT]
+    # On the one retry list, which the goal's page reads for its own issues (filings.unmoved_of).
+    [said] = filings.unmoved_of(events, [{"ref": made.ref, "state": "open"}])
     assert said["ref"] == made.ref and "Move the issue in Jira" in said["reason"]
     assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
 
@@ -230,6 +236,5 @@ def test_the_page_asks_once_for_the_open_issues_that_were_not_moved() -> None:
     assert ready.needs(None, []) == []
 
 
-async def test_where_no_status_is_asked_for_nothing_is_moved_or_required(world) -> None:  # noqa: F811
+async def test_where_no_status_is_asked_for_nothing_is_required() -> None:
     assert await ready.asked_for(object()) == ""
-    assert await ready.make_ready({"id": "g-1"}, object(), "github:o/r#1", Events()) is False

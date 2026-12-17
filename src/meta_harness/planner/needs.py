@@ -367,12 +367,18 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
 
 
 def unmoved_part(events: Any) -> list[dict]:
-    """The issues Muxxy filed on its own that wait before their project's pick-up status (filings.unmoved). Only
-    a sysadmin is told: the issues are the deployment's, and the fix is in the trackers configuration."""
+    """The issues Muxxy filed that wait before their project's pick-up status (filings.unmoved), and that no open
+    goal holds. Only a sysadmin is told: the issues are the deployment's, and the fix is in the trackers
+    configuration. One an open goal holds is asked about on that goal's page, to its owner (filings.unmoved_of)."""
     if owners.asking() is not None and not owners.asking_admin():
         return []
     try:
-        return actions.for_unmoved(filings.unmoved(events))
+        found = filings.unmoved(events)
+        if found:
+            with db.session(autocommit=True) as conn:
+                held = store.holders(conn, [item["ref"] for item in found])
+            found = [item for item in found if item["ref"] not in held]
+        return actions.for_unmoved(found)
     except Exception as err:  # noqa: BLE001 - the rest of the list is still the answer
         # The settings reports come from the same events, and their need already says the events cannot be read.
         log.warning("could not read the issues Muxxy could not move: %s", err, extra={"problem": "outside"})

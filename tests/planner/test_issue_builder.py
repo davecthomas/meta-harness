@@ -1,0 +1,323 @@
+"""Every issue Muxxy files goes through one builder (planner/issue_builder.py): signed, filed once, recorded by its
+creator, moved to its project's pick-up status and assigned, with one retry list for a move that did not happen.
+
+A plan's issues and a split's parts were moved by their own code, which recorded a refused move apart from every
+other filer's: the move was never tried again, and a project with no pick-up status was never listed. A goal's own
+issues (a base's fix, a raised time limit) were never moved at all, so a strict goal never took them in."""
+
+import asyncio
+import logging
+import time
+import uuid
+from collections.abc import Iterator
+from typing import Any, cast
+
+import pytest
+from fastapi.testclient import TestClient
+
+from meta_harness import db, fallback
+from meta_harness.planner import filings, goal_issue, issue_builder, store, updates
+from meta_harness.planner.service import create_app
+from meta_harness.trackers import TrackerError
+from meta_harness.trackers.base import MOVED, THERE, UNSET, Issue, Ready
+
+from .test_assignees import OWNER, AssigningTracker, Sizer, _connected, _goal, _split
+from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
+from .test_planning import REPO, _feature, _planned, draft
+from .test_updates import Writer
+
+PICKUP = "Ready for Development"
+SETTING = "trackers.jira.projects.VL.pickup_status"
+NO_PICKUP = Ready(UNSET, SETTING, "The Jira project VL has no pick-up status")
+REFUSAL = "its workflow has no move to 'Ready for Development' from 'Draft'. Move the issue in Jira"
+
+
+def spied(monkeypatch: pytest.MonkeyPatch) -> list[issue_builder.Draft]:
+    """Each draft the issue builder is asked to write, in order: the builder still writes each one."""
+    drafts: list[issue_builder.Draft] = []
+    write = issue_builder.write
+
+    async def writing(draft, *args, **kwargs):
+        drafts.append(draft)
+        return await write(draft, *args, **kwargs)
+
+    monkeypatch.setattr(issue_builder, "write", writing)
+    return drafts
+
+
+class Pickup(AssigningTracker):
+    """A tracker with statuses, as a Jira project has: a new issue starts in Draft, and make_ready moves it to the
+    project's pick-up status. refusal: the workflow's answer while it refuses the move. pickup: "" while the project
+    names none. held: for each issue it moved, whether a goal held it when it was moved."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.status: dict[str, str] = {}
+        self.refusal = ""
+        self.pickup = PICKUP
+        self.held: dict[str, bool] = {}
+        self.epics: list[Issue] = []
+        self.sizer: Any = None
+
+    async def create_issue(self, repo, title, body, labels, parent=None):
+        issue = await super().create_issue(repo, title, body, labels, parent)
+        self.status[issue.ref] = "Draft"
+        return issue
+
+    async def create_epic(self, repo, title, body, labels):
+        number = self.next + 500_000 + len(self.epics)
+        epic = Issue(f"github:{repo}#{number}", repo, number, str(title), str(body), list(labels), "open")
+        self.epics.append(epic)
+        self.issues[epic.ref] = epic
+        self.status[epic.ref] = "Draft"
+        return epic
+
+    async def make_ready(self, ref: str) -> Ready:
+        if not self.pickup:
+            return NO_PICKUP
+        if self.refusal:
+            raise TrackerError(self.refusal, retryable=False, status=400)
+        with db.connect(autocommit=True) as conn:
+            found = conn.execute("SELECT 1 FROM planner.issue_link WHERE ref = %s AND NOT dropped", (ref,)).fetchone()
+        self.held[ref] = found is not None
+        moved, self.status[ref] = self.status.get(ref) != self.pickup, self.pickup
+        return Ready(MOVED if moved else THERE, SETTING)
+
+
+def _tasked(refs: list[str], wait: bool = True) -> set[str]:
+    """The refs whose link names a task, once the goal's pass that makes them has run (WAIT), or now."""
+    deadline = time.monotonic() + (10 if wait else 0)
+    while True:
+        with db.connect(autocommit=True) as conn:
+            rows = conn.execute(
+                "SELECT ref FROM planner.issue_link WHERE task_id IS NOT NULL AND ref = ANY(%s)", (refs,)
+            ).fetchall()
+        if len(rows) == len(refs) or time.monotonic() > deadline:
+            return {row[0] for row in rows}
+        time.sleep(0.05)
+
+
+@pytest.fixture
+def muxxy(monkeypatch) -> Iterator[tuple[TestClient, Events, Pickup, FakeTasks]]:
+    """The planner over a tracker with statuses, recording each move that did not happen on the retry list as it
+    does once it serves, with what needs the operator fresh."""
+    monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    events, tracker, tasks, sizer = Events(), Pickup(), FakeTasks(), Sizer()
+    tracker.sizer = sizer
+    app = create_app(
+        events,
+        cast(Any, tracker),
+        cast(Any, tasks),
+        operator_keys={"op-key": OWNER},
+        service_keys={},
+        sweep_seconds=0,
+        titler=_no_title,
+        sizer=sizer,
+    )
+    filings.install(events)
+    try:
+        with TestClient(app) as client, _connected(OWNER, "dave-gh"):
+            yield client, events, tracker, tasks
+    finally:
+        filings.install(None)
+
+
+def _approved(client, events, tasks, **fields) -> dict:
+    goal = _feature(client, **fields)
+    _planned(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
+    approved = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
+    assert approved.status_code == 200, approved.text
+    return goal
+
+
+def test_a_plans_issues_are_filed_through_the_builder_held_by_the_goal_moved_and_assigned(muxxy, monkeypatch):
+    client, events, tracker, tasks = muxxy
+    drafts = spied(monkeypatch)
+
+    goal = _approved(client, events, tasks)
+
+    refs = [issue.ref for issue in tracker.created]
+    assert [d.key.split(":")[0] for d in drafts] == ["plan", "plan"] and len(refs) == 2
+    assert tracker.status == dict.fromkeys(refs, PICKUP), "each ends in its project's pick-up status"
+    assert tracker.held == dict.fromkeys(refs, True), "the goal held each before it was moved"
+    assert tracker.assigned == dict.fromkeys(refs, "dave-gh")
+    assert filings.unmoved(events, filings.WAITING) == [], "nothing waits on the retry list"
+    shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert {i["ref"] for i in shown["issues"]} >= set(refs)
+
+
+def test_an_epic_is_filed_through_the_builder_and_neither_moved_nor_assigned(muxxy, monkeypatch):
+    client, events, tracker, tasks = muxxy
+    drafts = spied(monkeypatch)
+
+    _approved(client, events, tasks, create_epic=True)
+
+    [epic] = tracker.epics
+    assert drafts[0].epic and drafts[0].key.startswith("epic:")
+    assert tracker.status[epic.ref] == "Draft" and epic.ref not in tracker.held, "never moved"
+    assert epic.ref not in tracker.assigned and all(ref != epic.ref for ref, _ in tracker.assign_calls)
+    assert tracker.parents == [epic.ref, epic.ref], "the plan's issues are filed under it"
+    assert all(tracker.status[issue.ref] == PICKUP for issue in tracker.created)
+
+
+def test_a_splits_parts_are_filed_through_the_builder_moved_and_assigned(muxxy, monkeypatch):
+    client, _, tracker, _ = muxxy
+    goal = _goal(client)
+    drafts = spied(monkeypatch)
+
+    _, created = _split(client, goal, tracker)
+
+    assert [d.key.split(":")[0] for d in drafts] == ["split", "split"]
+    assert {ref: tracker.status[ref] for ref in created} == dict.fromkeys(created, PICKUP)
+    assert {ref: tracker.assigned.get(ref) for ref in created} == dict.fromkeys(created, "dave-gh")
+
+
+def test_a_goals_own_issue_is_filed_through_the_builder_held_before_its_move_and_assigned(muxxy, monkeypatch):
+    client, events, tracker, _ = muxxy
+    goal = _goal(client)
+    drafts = spied(monkeypatch)
+    with db.connect(autocommit=True) as conn:
+        row = store.get(conn, goal["id"])
+
+    ref = asyncio.run(
+        goal_issue.file(row, tracker, events, REPO, f"base-fix:{uuid.uuid4()}", "Fix the base", "Fix it.", OWNER)
+    )
+
+    assert [d.key.split(":")[0] for d in drafts] == ["base-fix"]
+    assert tracker.status[ref] == PICKUP and tracker.held[ref], "taken into the goal's plan before the move"
+    assert tracker.assigned[ref] == "dave-gh", "assigned to the goal's person as it is filed"
+
+
+def _asked_of(client, goal: dict, tasks, events) -> list[dict]:
+    """What the goal's page asks its owner about its issues Muxxy could not move."""
+    shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    written = asyncio.run(updates.write(shown, tasks, events, Writer()))
+    return [n for n in written["needs_you"] if "not moved to the status its project needs" in n["what"]]
+
+
+def _sysadmin_asked(client) -> set[str]:
+    needs = client.get("/v1/needs", headers=OPERATOR).json()["needs"]
+    return {n["ref"] for n in needs if n["action"] == "move_filed_issue"}
+
+
+def _refused_then_rechecked(client, events, tracker, tasks, goal: dict, refs: list[str], tasked: bool) -> None:
+    """Each ref the tracker refused to move: on the retry list, asked about on its goal's page and not in the
+    sysadmin's list, then gone from the page once a later recheck moves it, or, once its task is made, leaves it
+    where it is (TASKED)."""
+    waiting = {item["ref"]: item for item in filings.unmoved(events)}
+    assert set(refs) <= set(waiting) and all(waiting[r]["state"] == filings.REFUSED for r in refs)
+    [need] = _asked_of(client, goal, tasks, events)
+    assert need["ref"] in refs and "Move the issue in Jira" in need["what"]
+    assert not set(refs) & _sysadmin_asked(client), "an open goal holds them: its owner is asked"
+    assert _tasked(refs, wait=tasked) == (set(refs) if tasked else set())
+
+    tracker.refusal = ""
+    assert set(asyncio.run(filings.recheck(tracker, events))) == set(refs)
+
+    assert {tracker.status[r] for r in refs} == {"Draft" if tasked else PICKUP}
+    assert set(tracker.held) == (set() if tasked else set(refs)), "a move is asked for only with no task"
+    assert _asked_of(client, goal, tasks, events) == []
+    assert not set(refs) & {item["ref"] for item in filings.unmoved(events, filings.WAITING)}
+    assert asyncio.run(filings.recheck(tracker, events)) == [], "nothing left to look at"
+
+
+def test_a_plans_issue_the_tracker_will_not_move_is_retried_and_asked_about_on_its_goals_page(muxxy):
+    """A goal that only plans waits, paused, with its issues where the tracker put them, and no task made."""
+    client, events, tracker, tasks = muxxy
+    tracker.refusal = REFUSAL
+
+    goal = _approved(client, events, tasks, plan_only=True)
+
+    refs = [issue.ref for issue in tracker.created]
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "paused"
+    _refused_then_rechecked(client, events, tracker, tasks, goal, refs, tasked=False)
+
+
+def test_a_recheck_leaves_an_issue_whose_task_was_made_where_it_is_and_ends_its_wait(muxxy):
+    """A tracker moves an issue to its pick-up status from any status, In Progress too: Muxxy moves an issue it
+    works on through its statuses itself."""
+    client, events, tracker, tasks = muxxy
+    tracker.refusal = REFUSAL
+
+    goal = _approved(client, events, tasks)
+
+    _refused_then_rechecked(client, events, tracker, tasks, goal, [i.ref for i in tracker.created], tasked=True)
+
+
+def test_a_splits_part_the_tracker_will_not_move_is_retried_and_asked_about_on_its_goals_page(muxxy):
+    """The goal makes each part's task as the split takes them in."""
+    client, events, tracker, tasks = muxxy
+    goal = _goal(client)
+    tracker.refusal = REFUSAL
+
+    _, created = _split(client, goal, tracker)
+
+    _refused_then_rechecked(client, events, tracker, tasks, goal, created, tasked=True)
+
+
+def test_a_plan_where_the_project_names_no_pickup_status_is_still_filed_and_the_project_listed_once(
+    muxxy, monkeypatch, caplog
+):
+    client, events, tracker, tasks = muxxy
+    tracker.pickup = ""
+    sent: list[int] = []
+    monkeypatch.setattr(fallback, "_resend", lambda: sent.append(len(fallback.DEFAULTED)))
+
+    with caplog.at_level(logging.WARNING, "meta_harness.planner"):
+        _approved(client, events, tasks)
+
+    assert len(tracker.created) == 2 and set(tracker.status.values()) == {"Draft"}
+    assert [name for name in fallback.DEFAULTED if name.startswith("trackers.")] == [SETTING]
+    assert sent == [len(fallback.DEFAULTED)], "the project is listed once"
+    said = [r for r in caplog.records if "could not move it to a pick-up status" in r.getMessage()]
+    assert len(said) == 1 and NO_PICKUP.said in said[0].getMessage()
+    assert {item["ref"] for item in filings.unmoved(events, filings.WAITING)} == {i.ref for i in tracker.created}
+
+
+class Failing(Pickup):
+    """A tracker whose every step after the issue exists fails in a way no tracker means to."""
+
+    async def make_ready(self, ref: str) -> Ready:
+        raise KeyError("fields")
+
+    async def assign(self, ref, person):
+        raise RuntimeError("the adapter broke")
+
+
+def _draft(**fields) -> issue_builder.Draft:
+    return issue_builder.Draft(f"test:{uuid.uuid4()}", REPO, "Fix the build", "Fix it.", ("mh:test",), **fields)
+
+
+def test_nothing_raises_once_the_issue_exists_and_each_failure_is_returned(muxxy):
+    _, events, _, _ = muxxy
+    tracker = Failing()
+
+    written = asyncio.run(issue_builder.write(_draft(assignee="ana"), tracker, events))
+
+    assert [issue.ref for issue in tracker.created] == [written.issue.ref]
+    assert isinstance(written.settled.moved, KeyError) and isinstance(written.settled.assigned, RuntimeError)
+    [waiting] = filings.unmoved(events)
+    assert (waiting["ref"], waiting["state"]) == (written.issue.ref, filings.UNTRIED), "tried again later"
+
+
+def test_a_goals_issue_whose_person_the_tracker_breaks_on_is_still_filed_and_reported(muxxy):
+    client, events, _, _ = muxxy
+    goal = _goal(client)
+    tracker = Failing()
+
+    written = asyncio.run(issue_builder.write(_draft(goal_id=goal["id"], goal=goal), tracker, events))
+
+    assert written.settled.assigned is None, "a goal's person is assigned apart, and reported"
+    assert [p["ref"] for t, p in events.events if t == "issue_not_assigned"] == [written.issue.ref]
+
+
+def test_a_draft_the_tracker_refuses_raises_and_files_nothing(muxxy):
+    _, events, _, _ = muxxy
+    tracker = Pickup()
+    tracker.refuse_at = 1
+
+    with pytest.raises(TrackerError):
+        asyncio.run(issue_builder.write(_draft(), tracker, events))
+
+    assert tracker.created == [] and tracker.held == {}
