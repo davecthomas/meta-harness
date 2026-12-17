@@ -450,22 +450,17 @@ def shown_of(
     return "paused_with_goal" if paused else None
 
 
-def fix_offer(row: dict, held: str | None) -> tuple[bool, str | None]:
-    """Whether Fix with AI is offered on the issue, and what a person is told first when its task has already
-    read the issue. Offered while the issue is open and its sizing marks something to draft; not for work an
-    outside system holds."""
+def fix_offer(row: dict, held: str | None) -> bool:
+    """Whether Fix with AI is offered on the issue: while it is open and its sizing marks something to draft, and
+    not for work an outside system holds. Not while its task has not ended either: the run read the issue already,
+    so a fix now changes nothing for this work, and a person has no step to take. Once the task ends without a
+    merge, the fix can help the next run, so the button comes back."""
     if held or row.get("state") == "closed" or row.get("pr_state") == "merged":
-        return False, None
+        return False
     if not (row.get("missing") or row.get("doubts")):
-        return False, None
+        return False
     status = row.get("task_status")
-    if row.get("task_id") and status and status not in shown.OVER:
-        words = status.replace("_", " ")
-        return True, (
-            f"Its task is {words} and has already read the issue. If you accept a draft now, Muxxy saves it for the "
-            "task's next run."
-        )
-    return True, None
+    return not (row.get("task_id") and status and status not in shown.OVER)
 
 
 def remove_effect(row: dict, task: dict | None) -> dict[str, Any]:
@@ -529,7 +524,7 @@ def opens(row: dict, by_ref: dict[str, dict], why: str) -> dict[str, Any]:
 
 def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) -> list[dict]:
     """Give each of the goal's issue rows (progress.issues_progress) its decisions: column, says, says_shown, need_ref,
-    need_key, at_work, split_in_place, card, opens, held_by_system, fixable, fix_note, remove_effect, set_aside_retry,
+    need_key, at_work, split_in_place, card, opens, held_by_system, fixable, remove_effect, set_aside_retry,
     set_aside_button, already_done and undo_split. needs:
     the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same. A row
     in Needs attention loses its `set_aside`, so no page lists it as set aside too."""
@@ -575,7 +570,7 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
             row["set_aside"] = None
         open_split = row.get("state") != "closed" and row.get("pr_state") != "merged" and replaced(row)
         states = parts_of(row, by_ref, needed) if open_split else None
-        fixable, note = fix_offer(row, system)
+        fixable = fix_offer(row, system)
         # The ref whose need this card offers: a split issue offers its part's.
         need_ref = states["needs"][0] if states and states["needs"] else None
         offered = asked[need_ref or row["ref"]]
@@ -618,7 +613,6 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                 "opens": opens(row, by_ref, said.text),
                 "held_by_system": system,
                 "fixable": fixable,
-                "fix_note": note,
                 "remove_effect": remove_effect(row, task),
                 "set_aside_retry": set_aside_retry(row, goal.get("status") or "", system),
                 "set_aside_button": all_actions.set_aside_button(row),

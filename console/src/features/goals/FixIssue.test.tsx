@@ -37,7 +37,6 @@ const MARKED: IssueProgress = {
   fixable: true,
 };
 // What the planner says while the issue's task runs: its run has read the issue already.
-const RUNNING_NOTE = "Its task is running and has already read the issue. If you accept a draft now, Muxxy saves it for the task's next run.";
 
 const DRAFTS = {
   ref: REF,
@@ -195,19 +194,24 @@ test("a 409 for a running task shows its message and keeps the draft, which acce
   expect(accepts(asked)[1].body.parts[1]).toEqual({ part: "paths", text: "Paths: tests/test_save.py, docs/save.md" });
 });
 
-test("a running task's card says so, and a draft refused while it runs shows the planner's message", async () => {
-  const later = "Task t-9 read this issue and is still going. Fix with AI once the task ends";
-  const asked = stub({ [DRAFT_URL]: [{ status: 409, body: { detail: later, kind: "yours", error: "IssueInRun" } }] });
-  board(() => {}, { ...MARKED, task_id: "t-9", task_status: "running", column: "running", fix_note: RUNNING_NOTE });
+test("a card whose task has not ended offers no Fix with AI and says nothing about drafts", () => {
+  stub({});
+  board(() => {}, { ...MARKED, task_id: "t-9", task_status: "running", column: "running", fixable: false });
 
   const card = screen.getByTestId("column-running");
-  expect(within(card).getByTestId("fix-running").textContent).toContain("Its task is running");
-  expect(within(card).getByTestId("fix-running").textContent).toContain("Muxxy saves it for the task's next run");
+  expect(within(card).queryByRole("button", { name: "Fix with AI" })).toBeNull();
+  expect(within(card).queryByText(/draft/i)).toBeNull();
+});
 
-  fireEvent.click(within(card).getByRole("button", { name: "Fix with AI" }));
-  const shown = await within(card).findByTestId("fix-later");
+test("a card drawn before its task started shows the planner's message when the task has read the issue since", async () => {
+  const later = "Task t-9 read this issue and is still going. Fix with AI once the task ends";
+  const asked = stub({ [DRAFT_URL]: [{ status: 409, body: { detail: later, kind: "yours", error: "IssueInRun" } }] });
+  board();
+
+  fireEvent.click(screen.getByRole("button", { name: "Fix with AI" }));
+  const shown = await screen.findByTestId("fix-later");
   expect(shown.textContent).toContain(later);
-  expect(within(card).queryByTestId("action-failed")).toBeNull();
+  expect(screen.queryByTestId("action-failed")).toBeNull();
   expect(screen.queryByTestId("fix-draft")).toBeNull();
   expect(accepts(asked)).toHaveLength(0);
 });
@@ -216,7 +220,6 @@ test("an ended task's card says nothing about a run", () => {
   stub({});
   board(() => {}, { ...MARKED, task_id: "t-9", task_status: "failed", column: "stopped" });
   expect(screen.getByRole("button", { name: "Fix with AI" })).toBeTruthy();
-  expect(screen.queryByTestId("fix-running")).toBeNull();
 });
 
 test("a draft kept while the task ran is offered for the next run, and Draft again asks the model anew", async () => {

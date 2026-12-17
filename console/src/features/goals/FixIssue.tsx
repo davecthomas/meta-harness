@@ -3,9 +3,10 @@
 // Fix with AI on an issue the sizing marks as missing something or doubted: the planner drafts each marked part
 // (POST /v1/goals/{id}/issues/fix-draft), the operator edits the draft beside what the issue has now, and Accept
 // writes the edited parts to the issue (fix-accept), which is then sized again. Discard sends nothing.
-// While the issue's task has not ended, its run has read the issue already: the card says so (the planner's
-// fix_note), both routes answer 409 with the code IssueInRun, and an accept refused so is kept by the planner. Once the task ends, fix-draft offers that kept
-// draft for the next run, and Draft again asks the model anew (fresh).
+// While the issue's task has not ended, its run has read the issue already, so the planner offers no Fix with AI
+// (fixable false). A card drawn before the task started can still show the button: then both routes answer 409
+// with the code IssueInRun, and an accept refused so is kept by the planner. Once the task ends, fix-draft offers
+// that kept draft for the next run, and Draft again asks the model anew (fresh).
 // The routes are src/meta_harness/planner/fix_issue.py.
 
 import { refLabel } from "../trackers/refs";
@@ -28,7 +29,7 @@ const PART_WORDS: Record<IssueGap, string> = {
 
 // The issue as Fix with AI needs it: its ref, title, marks, and the paths and checks it names now.
 export type FixableIssue = Pick<IssueProgress, "ref" | "title" | "state" | "missing" | "doubts" | "paths" | "checks_named"> &
-  Partial<Pick<IssueProgress, "task_id" | "fixable" | "fix_note">>;
+  Partial<Pick<IssueProgress, "task_id" | "fixable">>;
 
 // Whether Fix with AI is offered on the issue: the planner decides (planner/board.py fix_offer).
 export function fixable(issue: FixableIssue): boolean {
@@ -127,7 +128,6 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
             Fix with AI
           </ActionButton>
         </Group>
-        {issue.fix_note && !later && <Text size="xs" c="orange" data-testid="fix-running">{issue.fix_note}</Text>}
         {later && <Text size="xs" c="orange" data-testid="fix-later">{later.replace(/\.$/, "")}.</Text>}
         {done && <Text size="xs" c="teal" data-testid="fix-done">{done}</Text>}
       </Stack>
