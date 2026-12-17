@@ -34,7 +34,7 @@ REASON = f"run 1 ended blocked: {WHAT}; it needs {NEEDS}"
 FACTS = {"run": 1, "what": WHAT, "needs": NEEDS}
 LEVELS = ("ask", "standard", "full", "yolo")
 # What the Task Manager's card and step said of it then: a system stopped answering, retry it.
-SAID_THEN = said.STOPS["infrastructure"][0]
+SAID_THEN = said.stopped("infrastructure")[0]
 
 
 @pytest.fixture(autouse=True)

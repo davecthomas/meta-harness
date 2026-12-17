@@ -18,7 +18,7 @@ TONE_DETAILS = [
 @pytest.mark.parametrize("stop", sorted(said.STOPS))
 @pytest.mark.parametrize("kind", ["failed", "set_aside"])
 def test_a_stopped_tasks_sentence_names_what_stopped_it_and_what_lets_it_go_on(kind: str, stop: str):
-    found, goes_on = said.STOPS[stop]
+    found, goes_on = said.stopped(stop)
     for voice in TONE_DETAILS:
         text = said.say("", voice, kind, {"stop": stop}).text
         assert said.breaks(text) == [], (kind, stop, text)

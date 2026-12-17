@@ -1014,42 +1014,75 @@ def _sentence(text: str) -> str:
 _OUTSIDE = frozenset(outside.says(system) for system in outside.SYSTEMS)
 
 
-# What stopped a failed task, by its diagnosis (supervisor/explain.py), and what would let it go on: its own work,
-# a system on Muxxy's side (infrastructure) or the model provider (model). The last is for a task with no diagnosis.
-# A diagnosis whose kind is not here says its own cause and fix (`stop`).
-STOPS: dict[str, tuple[str, str]] = {
-    "cut_off": (
+# What stopped a failed task, by its diagnosis (supervisor/explain.py): one entry per diagnosis, read by every page,
+# event and post that words a failure. `what` is what stopped it (the card's title too), `next` the one step that
+# lets it go on, and `more` the card's longer account, over the facts the diagnosis read (explain._facts). `what` and
+# `next` name no fact, so they read the same however much the record says. The last entry is for a task with no
+# diagnosis. A diagnosis whose kind is not here says its own cause and fix (`stop`).
+STOPS: dict[str, Kind] = {
+    "grant_spend_limit": Kind(
+        "The task's run could not start: the HTTP Gateway refused its spend limit.",
+        "Retry the task. If it fails the same way, ask an admin to check the last deploy.",
+        "The run asked for a {usd} spend limit, and the HTTP Gateway allows at most $999,999.99. Under the track "
+        "budget policy, Muxxy asked for one dollar too many. That bug is fixed. No model was called and nothing was "
+        "spent.",
+    ),
+    "grant_refused": Kind(
+        "The HTTP Gateway refused the run's request to call a model.",
+        "Ask a sysadmin to check that the gateway serves the engine and model set for the tier, then retry the task.",
+        "The HTTP Gateway answered {status} when the run asked for permission to call a model, so no model was "
+        "called. The recorded error says which field it refused.",
+    ),
+    "config": Kind(
+        "The task's run could not start: a setting is wrong.",
+        "Ask a sysadmin to fix the setting the error names, then retry the task.",
+        "A setting the run needs is wrong: a profile, a tier or the worker's environment. The details name it.",
+    ),
+    "spend_limit": Kind(
+        "The task used up its spend limit.",
+        "Retry it with a higher spend limit, or split the issue.",
+        "Its runs together reached the task's {limit} before the work was finished. What they changed is on the "
+        "task's page.",
+    ),
+    "cut_off": Kind(
         "The task's run was cut off: the model's reply hit its output limit before it made the change.",
         "Retry it. If it is cut off again, split the issue.",
+        "Muxxy published nothing from the run.",
     ),
-    "no_change": (
+    "no_change": Kind(
         "The task's run changed no files.",
         "Say in the issue what to change, with the file when you know it, then retry it.",
+        "The agent ended its run without changing the repo. {checked}",
     ),
-    "limit": (
+    "limit": Kind(
         "The task's run stopped at its turn or time limit before it finished.",
         "Split the issue, or raise the run's limit, then retry it.",
+        "Nothing from the run was published.",
     ),
-    "spend_limit": ("The task used up its spend limit.", "Retry it with a higher limit, or split the issue."),
-    "config": (
-        "The task's run could not start: a setting is wrong.",
-        "Ask a sysadmin to fix the setting, then retry it.",
+    "model": Kind(
+        "Every model tried for the task failed.",
+        "Retry the task once the provider answers again.",
+        "Each model's run ended on a model or provider error, so no model was left to try. The usual cause is a "
+        "provider outage or a rate limit.",
     ),
-    "fix_rounds": (
-        "The review still asked for changes after its fix rounds.",
-        "Merge it as it is, retry it for more fix rounds, or fix the findings on its branch.",
-    ),
-    "no_verdict": ("A review run ended without a verdict.", "Retry it to review it again."),
-    "grant_refused": (
-        "The HTTP Gateway refused the run's request to call a model.",
-        "Ask a sysadmin to check the gateway's models, then retry it.",
-    ),
-    "infrastructure": (
+    "infrastructure": Kind(
         "A system the task's run needs stopped answering.",
         "Retry the task. If it fails again, its page links the warnings and errors logged for it.",
+        "The run stopped on a fault on Muxxy's side: its sandbox, its harness server, the HTTP Gateway, a worker "
+        "restart or a lost heartbeat.",
     ),
-    "model": ("Every model tried for the task failed.", "Retry the task once the provider answers again."),
-    "": ("The task failed, and Muxxy could not tell why from its record.", "Retry it, or cancel it."),
+    "fix_rounds": Kind(
+        "The review still asked for changes after its fix rounds.",
+        "Merge it as it is, retry it for more fix rounds, or fix the findings on its branch.",
+        "The pull request is open, and the findings from the last review are not fixed. Muxxy stops after {rounds} "
+        "fix rounds to limit what the task spends.",
+    ),
+    "no_verdict": Kind(
+        "A review run ended without a verdict.",
+        "Retry it to review it again, or review the pull request yourself.",
+        "The pull request is open, but its review did not finish, so Muxxy does not know whether it can merge.",
+    ),
+    "": Kind("The task failed, and Muxxy could not tell why from its record.", "Retry it, or cancel it."),
 }
 
 
@@ -1158,9 +1191,14 @@ def stop(diagnosis: dict[str, Any] | None) -> tuple[str, str]:
     found = diagnosis or {}
     kind = str(found.get("kind") or "").split(":")[0]
     if kind in STOPS:
-        return STOPS[kind]
+        return stopped(kind)
     cause, fix = str(found.get("cause") or ""), str(found.get("fix") or "")
-    return (_sentence(cause), _sentence(fix)) if cause and fix else STOPS[""]
+    return (_sentence(cause), _sentence(fix)) if cause and fix else stopped("")
+
+
+def stopped(kind: str) -> tuple[str, str]:
+    """What stopped a task of this diagnosis and the step that lets it go on: its STOPS entry's `what` and `next`."""
+    return STOPS[kind].what, STOPS[kind].next
 
 
 def failure(task: dict) -> tuple[str, str]:
@@ -1427,6 +1465,11 @@ class _Facts(dict):
         found = CAUSES.get(cause)
         # A stop's own facts, such as the change a wait was for, fill its sentence.
         return (found[0].format_map(self).strip(), found[1].format_map(self).strip()) if found else stop(None)
+
+
+def fill(template: str, facts: dict[str, Any]) -> str:
+    """A template with its facts named in words (`_filled`): for a page's longer account of a diagnosis."""
+    return _filled(template, facts)
 
 
 def _filled(template: str, facts: dict[str, Any]) -> str:

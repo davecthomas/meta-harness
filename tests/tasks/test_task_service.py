@@ -169,8 +169,8 @@ def test_failed_status_event_carries_its_diagnosis_and_other_statuses_carry_null
     assert running[2]["schema_version"] == 5
     assert (running[1]["cause"], running[1]["next"], running[1]["summary"]) == (None, None, None)
     assert failure[2]["schema_version"] == 5
-    assert said.failure(failed) == said.STOPS["no_change"]
-    assert (failure[1]["cause"], failure[1]["next"]) == said.STOPS["no_change"]
+    assert said.failure(failed) == said.stopped("no_change")
+    assert (failure[1]["cause"], failure[1]["next"]) == said.stopped("no_change")
     assert failure[1]["summary"] is None, "only a review loop that stopped is titled by its card's summary"
 
 

@@ -383,7 +383,7 @@ async def test_after_the_waits_the_task_goes_back_to_the_queue_failing_outside_i
     }
     read = failures.of(task)
     assert (read.kind, read.cause, read.diagnosis) == (failures.TRANSIENT, cause, "infrastructure")
-    assert said.failure(task) == said.STOPS["infrastructure"], "the outcome names the cause, never 'could not tell'"
+    assert said.failure(task) == said.stopped("infrastructure"), "the outcome names the cause, never 'could not tell'"
     assert len(script.runs) == 1 + WORKER_RESTARTS
 
 

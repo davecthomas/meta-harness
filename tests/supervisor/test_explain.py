@@ -18,7 +18,7 @@ from meta_harness.supervisor import explain
         ("the gateway refused the run grant (403)", "grant_refused", ["retry", "config"]),
         ("HarnessConfigError: no profile 'x'", "config", ["config", "retry"]),
         ("the task spent its $10.00 spend limit", "spend_limit", ["retry_more", "task"]),
-        ("pi changed nothing", "no_change", ["task", "issue", "retry"]),
+        ("pi changed nothing", "no_change", ["issue", "task", "retry"]),
         ("run ended (max_turns)", "limit", ["retry", "config"]),
         ("every candidate failed", "model", ["retry", "task"]),
         ("SandboxUnavailable: the sandbox did not start", "infrastructure", ["retry", "task"]),
@@ -39,12 +39,15 @@ def test_each_rule_names_its_failure(reason, kind, remedies):
 
 
 def test_the_words_carry_what_the_reason_names():
+    # A card's title names no fact (said.STOPS), so it reads the same however much the record says: the facts the
+    # words carried are in its longer account.
     spent = explain.of_reason("the task spent its $12.50 spend limit")
-    assert spent["summary"] == "The task used up its $12.50"
+    assert spent["summary"] == "The task used up its spend limit" and "$12.50" in spent["cause"]
     grant = explain.of_reason("refused the run grant (422) spend_limit_usd 'input': '1000000.5'")
     assert "$1,000,000.50" in grant["cause"]
     rounds = explain.of_reason("used its 4 fix rounds")
-    assert rounds["summary"] == "The review still asked for changes after 4 fix rounds"
+    assert rounds["summary"] == "The review still asked for changes after its fix rounds"
+    assert "after 4 fix rounds" in rounds["cause"]
     missing = explain.of_reason("pi changed nothing; the base branch does not have the work yet: no tests for x")
     assert missing["cause"].endswith("no tests for x") and missing["remedies"][0] == "issue"
 

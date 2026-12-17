@@ -681,3 +681,12 @@ def test_a_task_blocked_on_an_issue_an_outage_holds_waits_on_it_too_and_asks_nob
         assert (found.owner, found.situation, found.system) == ("outside", "blocked_on_outside", "github_actions")
         assert not found.ask and found.action == "wait"
         assert "VL-14696" in found.reason and "GitHub Actions" in found.reason
+
+
+def test_each_move_only_a_persons_account_settles_has_one_label_served_with_its_standing():
+    """The task's page draws the label the standing serves, and the needs list asks with the same words."""
+    task = {"id": "t-1", "status": "failed"}
+    record = {"owner": "operator", "situation": "needs_github_app", "reason": "r", "ask": "a", "moves": ["install_app"]}
+    served = moves.served(record, task)
+    assert served["labels"] == {"install_app": moves.LABELS["install_app"]}
+    assert {lift: actions.LIFT_ASKS[lift] for lift in moves.LABELS} == moves.LABELS
