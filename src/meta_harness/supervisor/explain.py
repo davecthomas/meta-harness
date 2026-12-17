@@ -87,140 +87,54 @@ class _Found:
         return str(self.groups[index - 1] or "") if 0 < index <= len(self.groups) else ""
 
 
-def _no_change(found: _Found, detail: str) -> Diagnosis:
-    # A second model read the base branch and found the work missing: what it found is the thing to act on.
-    missing = found.missing
-    if missing:
-        return _said(
-            "The task's run changed no files, and the work is still not done",
-            "The agent ended its run without changing the repo. A second model then read the branch the task works "
-            f"from and found the work missing: {missing}",
-            "Say in the issue what to change, with the file when you know it, then retry. If the issue is too large, "
-            "split it.",
-            ["issue", "task", "retry"],
-        )
-    return _said(
-        "The task's run finished without changing any file",
-        "The agent ended its run without changing the repo, so there is no pull request. No second model checked "
-        "whether the work is already done.",
-        "Read the run's last turn on the task's page. Close the issue if it is done; otherwise say in the issue what "
-        "to change, then retry.",
-        ["task", "issue", "retry"],
-    )
+def _card(
+    kind: str, remedies: list[str], facts: Callable[["_Found", str], dict[str, str]] | None = None
+) -> Callable[["_Found", str], Diagnosis]:
+    """The card of a diagnosis: said.py's one entry for it (STOPS), its longer account filled with the facts its words
+    carried. The needs list, the tracker and the run's status say the same `what` and `next` (said.stop)."""
+
+    def write(found: "_Found", detail: str) -> Diagnosis:
+        from meta_harness import said
+
+        entry, named = said.STOPS[kind], (facts(found, detail) if facts else {})
+        return {
+            "summary": entry.what.rstrip("."),
+            "cause": said.fill(entry.more, named),
+            "fix": entry.next,
+            "remedies": remedies,
+            "facts": named,
+        }
+
+    return write
 
 
-# Each diagnosis, in the order failures.DIAGNOSES checks their words: (kind, what it says). The groups are what
-# the words carried (failures.Read.found), such as an amount or a status.
+def _checked(found: "_Found", _detail: str) -> dict[str, str]:
+    """What a second model found of a run that changed nothing: the work missing, or no check made."""
+    if found.missing:
+        return {
+            "checked": "A second model then read the branch the task works from and found the work missing: "
+            f"{found.missing}"
+        }
+    return {"checked": "No second model checked whether the work is already done."}
+
+
+# Each diagnosis, in the order failures.DIAGNOSES checks their words: (kind, its card). A card's words are said.py's
+# (STOPS); here are only the facts it reads from what the words carried (failures.Read.found) and the remedies it offers.
 RULES: list[tuple[str, Callable[["_Found", str], Diagnosis]]] = [
-    (
-        "grant_spend_limit",
-        lambda m, _: _said(
-            "The task's run could not start: the HTTP Gateway refused its spend limit",
-            f"The run asked for a {_usd(m[1])} spend limit, and the HTTP Gateway allows at most $999,999.99. Under "
-            "the track budget policy, Muxxy asked for one dollar too many. That bug is fixed. No model was called "
-            "and nothing was spent.",
-            "Retry the task. If it fails the same way, this Muxxy deployment is older than the fix. Ask an admin to "
-            "check the last deploy.",
-            ["retry"],
-        ),
-    ),
-    (
-        "grant_refused",
-        lambda m, _: _said(
-            "The task's run could not start: the HTTP Gateway refused it",
-            f"The HTTP Gateway answered {m[1]} when the run asked for permission to call a model, so no model was "
-            "called. The recorded error says which field it refused.",
-            "Check that the HTTP Gateway serves the engine and model set for the tier, then retry the task.",
-            ["retry", "config"],
-        ),
-    ),
-    (
-        "config",
-        lambda _, detail: _said(
-            "The task's run could not start: a setting is wrong",
-            "Muxxy could not start the run because a setting it needs is wrong. The details name the setting.",
-            "Fix the setting the error names (a profile, a tier or the worker's environment), then retry the task.",
-            ["config", "retry"],
-        ),
-    ),
-    (
-        "spend_limit",
-        lambda m, _: _said(
-            f"The task used up its {m[1] or 'spend limit'}",
-            "Its runs together reached the task's spend limit before the work was finished. What they changed is on "
-            "the task's page.",
-            "Retry with a higher spend limit, or split the issue into smaller ones if it is too large for one task.",
-            ["retry_more", "task"],
-        ),
-    ),
-    (
-        "cut_off",
-        lambda _m, _d: _said(
-            "The task's run was cut off before it made the change",
-            "The model's reply hit its output limit before the run changed any file. Muxxy published "
-            "nothing from the run.",
-            "Retry the task. If it is cut off again, split the issue into smaller ones.",
-            ["retry", "task", "issue"],
-        ),
-    ),
-    ("no_change", _no_change),
-    (
-        "limit",
-        lambda _m, _d: _said(
-            "The task's run stopped at its turn or time limit before it finished",
-            "The profile's turn or time limit ended the run before it finished. Nothing from the run was published.",
-            "Retry the task. If it stops again, the issue is too large for one run: split it, or raise the profile's "
-            "turn or time limit.",
-            ["retry", "config"],
-        ),
-    ),
-    (
-        "model",
-        lambda _m, _d: _said(
-            "Every model tried for the task failed",
-            "Each model's run ended on a model or provider error, so there were no models left to try. The usual "
-            "cause is a provider outage or a rate limit.",
-            "Retry the task once the provider answers again. If it keeps failing, check the HTTP Gateway's health on "
-            "the Overview.",
-            ["retry", "task"],
-        ),
-    ),
-    (
-        "infrastructure",
-        lambda _m, _d: _said(
-            "A system the task's run needs stopped answering",
-            "The run stopped on a fault on Muxxy's side: its sandbox, its harness server, the HTTP Gateway, a worker "
-            "restart or a lost heartbeat.",
-            "Retry the task. If it fails again, its page links the warnings and errors logged for it.",
-            ["retry", "task"],
-        ),
-    ),
+    ("grant_spend_limit", _card("grant_spend_limit", ["retry"], lambda m, _: {"usd": _usd(m[1])})),
+    ("grant_refused", _card("grant_refused", ["retry", "config"], lambda m, _: {"status": m[1]})),
+    ("config", _card("config", ["config", "retry"])),
+    ("spend_limit", _card("spend_limit", ["retry_more", "task"], lambda m, _: {"limit": m[1] or "spend limit"})),
+    ("cut_off", _card("cut_off", ["retry", "task", "issue"])),
+    ("no_change", _card("no_change", ["issue", "task", "retry"], _checked)),
+    ("limit", _card("limit", ["retry", "config"])),
+    ("model", _card("model", ["retry", "task"])),
+    ("infrastructure", _card("infrastructure", ["retry", "task"])),
     # The review passed, and the merge found the pull request conflicting with its base, with no fix round left
     # to resolve it: what is left is the conflict, not the review (failures.clean_blocked).
-    (
-        "clean_conflict",
-        lambda _m, _d: CLEAN_CONFLICT,
-    ),
-    (
-        "fix_rounds",
-        lambda m, _: _said(
-            f"The review still asked for changes after {m[1]} fix rounds",
-            "The pull request is open, and the findings from the last review are not fixed. Muxxy stops after that "
-            "many fix rounds to limit what the task spends.",
-            "Read the last review on the task's page. Then merge the pull request as it is, retry for another set of "
-            "rounds, or fix the findings on the branch yourself.",
-            ["task", "retry"],
-        ),
-    ),
-    (
-        "no_verdict",
-        lambda _m, _d: _said(
-            "A review run ended without a verdict",
-            "The pull request is open, but its review did not finish, so Muxxy does not know whether it can merge.",
-            "Retry to review it again, or review the pull request yourself on the task's page.",
-            ["retry", "task"],
-        ),
-    ),
+    ("clean_conflict", lambda _m, _d: CLEAN_CONFLICT),
+    ("fix_rounds", _card("fix_rounds", ["task", "retry"], lambda m, _: {"rounds": m[1] or "its"})),
+    ("no_verdict", _card("no_verdict", ["retry", "task"])),
 ]
 
 # The failures that end a task: what a diagnosis is about, besides a budget hold.
@@ -403,7 +317,7 @@ def _lifted(read: "Read", unresolved: bool = False) -> str:
         return f"Retry the task once {called} answers again."
     if read.lift == failures.PERSON:
         if read.diagnosis and read.diagnosis in said.STOPS:
-            return said.STOPS[read.diagnosis][1]
+            return said.STOPS[read.diagnosis].next
         # A cause with a sentence of its own says the person's step, such as raising the goal's budget.
         return said.KINDS[read.cause].next if read.cause in said.KINDS else PERSONS_STEP
     if read.lift != failures.RUN and read.lift in moves.MOVES:

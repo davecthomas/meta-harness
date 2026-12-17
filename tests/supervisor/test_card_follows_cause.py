@@ -90,7 +90,7 @@ def test_a_sandbox_that_refused_a_host_is_never_said_as_a_system_that_stopped_an
         recorded = {**task, "reason_facts": facts}
         card = explain.diagnose(recorded)
         assert card["kind"] == "sandbox_blocked"
-        assert said.failure(recorded)[0] != said.STOPS["infrastructure"][0]
+        assert said.failure(recorded)[0] != said.stopped("infrastructure")[0]
         assert "egress proxy refused api.example.com" in card["cause"]
 
 

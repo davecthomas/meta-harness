@@ -543,7 +543,7 @@ def test_raw_by_marks_who_wrote_the_raw_in_every_served_shape() -> None:
 
 
 def test_the_cut_off_stop_has_its_sentence_and_next_step() -> None:
-    sentence, step = said.STOPS["cut_off"]
+    sentence, step = said.stopped("cut_off")
     assert sentence == "The task's run was cut off: the model's reply hit its output limit before it made the change."
     assert step == "Retry it. If it is cut off again, split the issue."
 
@@ -570,8 +570,8 @@ def test_a_failure_no_rule_writes_has_its_cards_cause_and_fix():
     assert said.failure(DISK_LIMIT) == (found["cause"], found["fix"])
     assert said.failure(DISK_LIMIT)[0] == DISK_CAUSE
     # A kind STOPS has keeps its own sentence, and only a task with no diagnosis gets STOPS[""].
-    assert said.stop({"kind": "limit", "cause": "x", "fix": "y"}) == said.STOPS["limit"]
-    assert said.stop(None) == said.stop({"kind": "other:x"}) == said.STOPS[""]
+    assert said.stop({"kind": "limit", "cause": "x", "fix": "y"}) == said.stopped("limit")
+    assert said.stop(None) == said.stop({"kind": "other:x"}) == said.stopped("")
 
 
 def test_the_needs_list_and_the_task_manager_say_the_cards_cause():
@@ -615,7 +615,7 @@ def test_a_stop_with_no_sentence_of_its_own_is_said_in_its_diagnosis_words():
     for kind in ("set_aside", "yolo_first_move"):
         assert said.kind_text(kind, {**words, "cause": "failed"}).startswith(cause), kind
     # A stop recorded before its words were: the sentence for a task with no diagnosis, and no other fallback.
-    assert said.kind_text("failed", {"stop": "other"}) == " ".join(said.STOPS[""])
+    assert said.kind_text("failed", {"stop": "other"}) == " ".join(said.stopped(""))
 
 
 def test_a_failed_record_no_rule_reads_names_its_line_as_its_card_does():
