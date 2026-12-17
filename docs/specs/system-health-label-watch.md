@@ -10,17 +10,19 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
 
 - **System health files; it doesn't fix.** It files its defects as issues with its label, as it does today: by
   itself when "Filing an issue" says so, or when a sysadmin presses File issue.
-- **A goal that watches the label fixes them.** A sysadmin starts it the way they start any goal that watches a
-  label. System health starts no goal.
-- **The label marks the goal as the system's own.** The label in System health's settings is what tells Muxxy a
-  goal fixes Muxxy itself. Only a sysadmin may start a goal that watches it. That goal gets the `sysadmin`
-  audience, so only sysadmins see it, its tasks and its costs. New goal says so when a sysadmin picks that label,
-  and refuses it for anyone else.
+- **A goal that watches the label fixes them.** System health starts no goal.
+- **New goal gets a "Self-healing system" card** in "What does the goal start from?", beside "Watch a label".
+  Only a sysadmin sees it. It starts a goal that watches System health's label, filled in from System health's
+  settings and not editable. The goal gets the `sysadmin` audience, so only sysadmins see it, its tasks and its
+  costs. The rest of the page (budget, level) is the same as for "Watch a label". When an open goal already
+  watches the label, the card says so and links to it.
+- **That card is the one way to start this goal.** "Watch a label" doesn't offer System health's label, and the
+  route refuses a goal that watches it unless the request comes from the card and the person is a sysadmin.
 - **The System health tab loses three settings:** "Starting a fix" (`auto_start`), "Level" (`level`) and
   "Monthly budget" (`monthly_budget`). A saved document that still holds them loads, and the loader drops them,
   as it drops other removed keys (`settings.REMOVED`).
 - **The tab shows the goal that watches the label,** beside the label, with a link to it. When no open goal
-  watches it, the tab says so, and a button opens New goal set to watch the label.
+  watches it, the tab says so, and a button opens New goal with the "Self-healing system" card picked.
 - **What goes:**
   - automatic starts (`health/starting.py`), with the rules that hold a problem back from one (`store.auto_hold`);
   - the sysadmin goals System health makes (`health/goals.py`) and the code that starts one (`fixing.start`);
@@ -38,7 +40,7 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
   other issue.
 - **The Health page links each problem to its issue's task,** where it now links the problem's goal. Where the
   Health page or Needs you offered to start a goal for a problem, it opens the goal that watches the label, or New
-  goal set to watch it when none does.
+  goal with the "Self-healing system" card picked when none does.
 - **Goals already running.** A System health goal still open when this ships runs to its end. Muxxy checks its fix
   the same way, by its issue's task. Its goal stays visible only to sysadmins: the `audience` field and the code
   that reads it stay.
@@ -47,7 +49,10 @@ into a fix. Two ways to do one job means duplicate code, and two sets of rules f
 
 - No code makes a goal owned by `system`. Only a goal that watches System health's label gets the `sysadmin`
   audience.
-- A sysadmin can start a goal that watches System health's label, and New goal refuses anyone else.
+- A sysadmin sees the "Self-healing system" card and starts the goal from it. Anyone else sees no card, and the
+  route refuses their goal that watches System health's label.
+- "Watch a label" doesn't offer System health's label.
+- With an open goal already watching the label, the card links to that goal and starts no other.
 - A problem whose issue a goal takes in moves to fixing. The merge of its issue's task moves it to fix merged, then
   to verified after a quiet day. A sighting after the deploy moves it to regressed and reopens the issue, and the
   goal that watches the label takes the issue back.
