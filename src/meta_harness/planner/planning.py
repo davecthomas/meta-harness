@@ -1258,12 +1258,8 @@ async def approve(
         raise TrackerRefused(f"{REFUSED}{made}: {err}. Approve again to carry on") from err
     repo_of = {issue["ref"]: issue["repo"] for issue in plan.get("issues") or []}
 
-    def told() -> set[str]:
-        with db.session(autocommit=True) as conn:
-            return store.dropped_refs(conn, goal["id"])
-
-    # Issues already left out were told by an earlier approval of this plan: the second one tells nobody twice.
-    already = await asyncio.to_thread(told)
+    # Issues this approval newly left out. One left out by an earlier approval of this plan was told then.
+    removed: set[str] = set()
 
     def settle() -> None:
         with db.session(autocommit=True) as conn:
@@ -1283,7 +1279,9 @@ async def approve(
                     # placed in a repo since then. Approving the plan changes neither.
                     continue
                 elif item["decision"] == plans.LEAVE_OUT:
-                    store.plan_leave_out(conn, goal["id"], ref, repo)
+                    was_out = ref in store.dropped_refs(conn, goal["id"])
+                    if store.plan_leave_out(conn, goal["id"], ref, repo) and not was_out:
+                        removed.add(ref)
                 elif item["decision"] == plans.SPLIT:
                     into = [created[d] for d in item["replaced_by"] if d in created]
                     store.plan_split(
@@ -1305,7 +1303,6 @@ async def approve(
             await splits.announce(originals or writer, item["ref"], into, goal_id=goal["id"], by=who)
     # Each issue the plan left out has readers who never saw the goal look at it.
     # Only one this approval removed: not one told before, and not one whose task is under way.
-    removed = await asyncio.to_thread(told) - already
     for left in left_out.of_plan(plan):
         if left.ref in removed:
             await left_out.announce(originals or writer, left, goal, who)
