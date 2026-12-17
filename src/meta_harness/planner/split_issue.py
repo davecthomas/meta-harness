@@ -134,6 +134,10 @@ async def split_issue(
     except TrackerError as err:
         # What was created is recorded as the split, so a retry never creates it twice; none: it may be split again.
         audit(created, await asyncio.to_thread(record, created))
+        if isinstance(err, issue_builder.Incomplete):
+            done = f" It created {', '.join(created)} first." if created else ""
+            then = err.do or ("" if created else f"Split it again {err.later}.")
+            raise SplitRefused(502, f"{err.what}{done} {then}".strip()) from err
         done = f"; created before it refused: {', '.join(created)}" if created else ""
         raise SplitRefused(502, f"the tracker refused an issue: {err}{done}") from err
     except BaseException:

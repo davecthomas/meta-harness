@@ -38,13 +38,20 @@ _ROUND = re.compile(r":resize(\d+)$")
 LACKS = {**sizing.MISSING_WORDS, "testable_outcome": "an outcome a test can prove"}
 
 
+def known(goal_id: str, draft: dict[str, Any]) -> sizing.Sized | None:
+    """The sizing the plan's task was last given (`findings`); None when it was not sized, its text changed since,
+    or the planner restarted since. The issue builder files the task with it, so it is not sized twice."""
+    return _sized.get(goal_id, {}).get(
+        copies.text_hash(draft.get("title") or draft["draft_id"], draft.get("body") or "")
+    )
+
+
 def with_sizes(goal: dict, drafts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The drafts, each with the size it was last given (`findings`), so the plan can say what it may spend.
+    """The drafts, each with the size it was last given (`known`), so the plan can say what it may spend.
     One that was not sized, or whose text changed since, has none."""
-    known = _sized.get(goal["id"], {})
     out = []
     for draft in drafts:
-        sized = known.get(copies.text_hash(draft.get("title") or draft["draft_id"], draft.get("body") or ""))
+        sized = known(goal["id"], draft)
         rest = {k: v for k, v in draft.items() if k != "size"}
         out.append({**rest, "size": sized.size} if sized is not None else rest)
     return out

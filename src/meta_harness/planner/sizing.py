@@ -197,19 +197,22 @@ async def save(events: Events, goal_id: str, ref: str, repo: str, issue: Issue, 
 
     The event is recorded whether or not the save happened or failed, since the goal paid for the sizing, and after
     the save, so a page the event sends to read again finds the new size."""
-    record = {
-        **sized.record(issue),
-        "updated_at": issue.updated_at,
-        "text_hash": copies.text_hash(issue.title, issue.body),
-    }
-    title, labels = issue.title[:300], list(dict.fromkeys(issue.labels))
     try:
-        saved = await asyncio.to_thread(
-            _save_sizing, ref, goal_id, repo, issue.depends_on, sized.size, record, title, labels
-        )
+        return await saved(goal_id, ref, repo, issue, sized.record(issue))
     finally:
         emit_sized(events, ref, goal_id, sized)
-    return record if saved else None
+
+
+async def saved(goal_id: str, ref: str, repo: str, issue: Issue, record: dict[str, Any]) -> dict[str, Any] | None:
+    """Saves a sizing RECORD (Sized.record) on the goal's link to the issue, as `save` does, and records no
+    `issue_sized`: for a sizing recorded when it was paid for, such as the one the issue builder kept as it filed
+    the issue (filings.sizing_of). Returns the record saved; None when nothing was saved."""
+    record = {**record, "updated_at": issue.updated_at, "text_hash": copies.text_hash(issue.title, issue.body)}
+    title, labels = issue.title[:300], list(dict.fromkeys(issue.labels))
+    done = await asyncio.to_thread(
+        _save_sizing, ref, goal_id, repo, issue.depends_on, str(record["size"]), record, title, labels
+    )
+    return record if done else None
 
 
 def _save_sizing(

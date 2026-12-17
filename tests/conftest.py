@@ -107,6 +107,42 @@ def no_retry_waits(monkeypatch):
     monkeypatch.setattr(sizing, "_pace", sizing._Pace())
 
 
+# What a test's issues are completed with when no model is asked (no_model_for_issues).
+DRAFTED = {
+    "acceptance_checks": "- `make test`",
+    "paths": "Paths: src",
+    "testable_outcome": "The change shows in the tests.",
+}
+
+
+@pytest.fixture(autouse=True)
+def no_model_for_issues(monkeypatch):
+    """The issue builder completes and sizes every issue Muxxy files, with model calls (planner/completing.py,
+    planner/sizing.py). No test reaches a model or the code host for that. The parts an issue lacks are DRAFTED, as
+    a model would draft them, free, and the repo lists no files. Sizing answers as when it is turned off, and the
+    issue is filed unsized. A test that hands either call a transport, as Fix with AI's and sizing's tests do, gets
+    its own fake gateway's answer, and one that serves a tree of its own gets it."""
+    from meta_harness import code_hosts
+    from meta_harness.planner import completing, sizing
+
+    async def tree(self, repo):
+        return {}
+
+    monkeypatch.setattr(code_hosts.GitHub, "tree", tree)
+    real_draft, real_size = completing.draft_fix, sizing.size_issue
+
+    async def draft_fix(issue, parts, known_paths, checks, transport=None, tree=None):
+        if transport is not None:
+            return await real_draft(issue, parts, known_paths, checks, transport=transport, tree=tree)
+        return {part: DRAFTED[part] for part in parts}, "test:drafter", "0"
+
+    async def size_issue(issue, transport=None, **how):
+        return None if transport is None else await real_size(issue, transport, **how)
+
+    monkeypatch.setattr(completing, "draft_fix", draft_fix)
+    monkeypatch.setattr(sizing, "size_issue", size_issue)
+
+
 @pytest.fixture(autouse=True)
 def spend_in_memory(monkeypatch):
     """What model calls cost is kept in memory, so a test of a feature that calls a model needs no database

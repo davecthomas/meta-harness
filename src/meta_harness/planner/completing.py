@@ -1,8 +1,10 @@
 """Completing an issue: drafting the parts it lacks (its acceptance checks, its `Paths:` line, its testable outcome)
-as the text of the sections the planner reads. Fix with AI's routes (fix_issue.py) draft and write with it.
+as the text of the sections the planner reads. Fix with AI's routes (fix_issue.py) and the issue builder
+(issue_builder.py), before it files an issue, draft with it the same way (`complete`).
 
-Which parts to draft is what the issue's sizing marks missing or doubted (`marked_parts`, sizing.py). One model
-call drafts them (`draft_fix`). It reads the issue's text, the paths the goal's other issues in the same repo name
+Which parts to draft is what the issue's sizing marks missing or doubted (`marked_parts`, sizing.py), or, for an
+issue to be filed, what its text lacks. One model call drafts them (`draft_fix`), recorded as `issue_fix_drafted`
+with its cost. It reads the issue's text, the paths the goal's other issues in the same repo name
 (`known_paths`), the repo registry's default checks, and the repo's files nearest the issue's words
 (`code_hosts.of(work).tree`, cut to `body_chars`), and answers each part as the text of a section. Its model and
 limits are config/planner.json's `issue_fixing` (`settings`). A path the model drafts that is not in the repo's tree
@@ -15,6 +17,7 @@ under another (`heading_for`), as the person's text (`section_text`) or the mode
 Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness calls.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -25,7 +28,7 @@ import httpx
 
 from meta_harness import ai, charter, code_hosts, db, errors, issue_text, outbound, prompts, work
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import sizing, store
+from meta_harness.planner import repos, sizing, store
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 
 log = logging.getLogger("meta_harness.planner")
@@ -66,7 +69,8 @@ FIX_SCHEMA = {
 
 
 class FixError(errors.OutsideError, RuntimeError):
-    """A fix could not be drafted. The message says why and what to do."""
+    """A fix could not be drafted. `what` says why. `do` is what to do when the failure names its own next step (a
+    setting, a spend limit), else "": each caller says its own, since Fix with AI and the issue builder differ."""
 
 
 @cache
@@ -234,11 +238,11 @@ async def draft_fix(
             transport=transport,
         )
     except errors.MuxxyError as err:
-        raise FixError(ai.then(err, "Try Fix with AI again.")) from err
+        raise FixError(err.what, "" if isinstance(err, ai.AiError) else err.do) from err
     result = answer.raw
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise FixError(f"the model did not finish ({result.get('finish_reason')}). Try Fix with AI again")
+        raise FixError(f"The model did not finish ({result.get('finish_reason')}).")
     if tree is not None:
         data = {**data, "paths": existing(data.get("paths") or [], tree)}
     drafts = {part: text for part in parts if (text := draft_text(part, data))}
@@ -247,10 +251,32 @@ async def draft_fix(
         [plain] = await outbound.plain([outcome], reader=outbound.ENGINEER)
         drafts["testable_outcome"] = " ".join(str(plain).split()) or outcome
     if not drafts:
-        raise FixError("the model drafted none of the parts. Try Fix with AI again, or write them in the tracker")
+        raise FixError("The model drafted none of the parts.")
     if left := [part for part in parts if part not in drafts]:
-        raise FixError(f"the model left {', '.join(left)} empty. Try Fix with AI again, or write them in the tracker")
+        raise FixError(f"The model left {', '.join(left)} empty.")
     return drafts, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0")
+
+
+async def complete(issue: Issue, parts: dict[str, str], goal_id: str, events: Any, actor: str) -> dict[str, str]:
+    """Drafts the PARTS of the issue, each "" when missing or the reason it is doubted, with one model call, and
+    records it as `issue_fix_drafted` with its cost under GOAL_ID ("" for none) and the issue's ref. It reads what
+    Fix with AI and the issue builder both give the model: the paths the goal's other issues in the repo name, the
+    repo's default checks, and the repo's files when paths are asked. Returns the text of each part.
+
+    Raises:
+        FixError: The model could not draft them. Its `do` is "" unless the failure names its own next step.
+    """
+    known = await asyncio.to_thread(known_paths, goal_id, issue.repo, issue.ref) if goal_id else []
+    checks = repos.settings(issue.repo).default_checks
+    tree = await repo_tree(issue.repo) if "paths" in parts else None
+    drafts, model, cost = await draft_fix(issue, parts, known, checks, tree=tree)
+    events.emit(
+        "issue_fix_drafted",
+        {"goal_id": goal_id, "ref": issue.ref, "parts": list(drafts), "model": model, "usd_cost": cost},
+        actor=actor,
+        tags={"goal_id": goal_id},
+    )
+    return drafts
 
 
 def _words(text: str) -> set[str]:

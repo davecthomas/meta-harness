@@ -900,6 +900,9 @@ async def _file(
         cost = (
             f" Its check cost ${found.usd_cost} and is kept, so filing it again pays for no new check." if paid else ""
         )
+        if isinstance(err, issue_builder.Incomplete):
+            press = "Muxxy tries again" if by == AUTOMATIC else "Press File issue again"
+            raise FilingError(f"{err.what} {err.do or f'{press} {err.later}.'}{cost}") from err
         raise FilingError(f"the tracker refused the issue: {err}.{cost}") from err
     made = written.issue
     if written.settled.assigned is not None:

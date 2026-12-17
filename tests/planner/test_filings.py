@@ -32,7 +32,7 @@ def _text(key: str, mark: str | None = None) -> outbound.Checked:
 
 def _file(key: str, tracker: WritingTracker, text: outbound.Checked) -> object:
     return asyncio.run(
-        filings.once(key, tracker, REPO, text, lambda: tracker.create_issue(REPO, "Fix the build", text, ["muxxy"]))
+        filings.once(key, tracker, REPO, lambda: tracker.create_issue(REPO, "Fix the build", text, ["muxxy"]))
     )
 
 
@@ -67,15 +67,6 @@ def test_a_filing_cut_before_the_tracker_answered_files_the_issue(key):
     assert len(tracker.created) == 2 and made.ref == tracker.created[-1].ref
 
 
-def test_an_issue_prepared_without_its_mark_is_refused_before_anything_is_filed(key):
-    tracker = WritingTracker()
-
-    with pytest.raises(filings.Unmarked):
-        _file(key, tracker, _text(key, mark="another"))
-
-    assert tracker.created == []
-
-
 def test_a_filing_whose_issue_was_closed_since_is_filed_again(key):
     """A split undone closes its parts: the same split asked for later files new ones."""
     tracker = WritingTracker()
@@ -95,7 +86,7 @@ def test_an_issue_found_by_its_mark_is_returned_under_the_parent_asked_for(key):
     tracker.issues = {ref: replace(issue, parent=None) for ref, issue in tracker.issues.items()}
     create = lambda: tracker.create_issue(REPO, "Fix the build", _text(key), ["muxxy"])  # noqa: E731
 
-    found = asyncio.run(filings.once(key, tracker, REPO, _text(key), create, parent="github:o/filings#1"))
+    found = asyncio.run(filings.once(key, tracker, REPO, create, parent="github:o/filings#1"))
 
     assert found.parent == "github:o/filings#1" and len(tracker.created) == 1
 

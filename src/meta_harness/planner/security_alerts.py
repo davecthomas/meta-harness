@@ -199,7 +199,7 @@ async def _open_issue(tracker: Any, writer: Any, refs: list[str]) -> str:
     return ""
 
 
-async def _file_group(repo: str, alerts: list[dict], tracker: Any, writer: Any, refs: list[str]) -> str:
+async def _file_group(repo: str, alerts: list[dict], tracker: Any, writer: Any, refs: list[str], events: Any) -> str:
     """Adds the alerts to the open issue for what they fix, or files a new one for them. Returns the issue's ref.
 
     Raises:
@@ -222,7 +222,7 @@ async def _file_group(repo: str, alerts: list[dict], tracker: Any, writer: Any, 
         body(repo, alerts),
         (label,) if label else (),
     )
-    return (await issue_builder.write(draft, writer)).issue.ref
+    return (await issue_builder.write(draft, writer, events)).issue.ref
 
 
 async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
@@ -258,7 +258,7 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
     for alerts in together[:MOST]:
         refs = list(dict.fromkeys(ref for alert in alerts for key in fixes(alert) for ref in issues.get(key, [])))
         try:
-            ref = await _file_group(repo, alerts, tracker, writer, refs)
+            ref = await _file_group(repo, alerts, tracker, writer, refs, events)
         except (TrackerError, ValueError) as err:
             # A setting error that names no place asks for a goal's own setting, and this filing is for no goal:
             # no sysadmin page fixes it, so it is Muxxy's own fault. Said as text, so the error's kind does not
