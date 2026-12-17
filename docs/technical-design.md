@@ -701,17 +701,17 @@ standing. `tests/tasks/test_task_rows.py` and `tests/planner/test_goal_rows.py` 
 other lacks.
 
 **When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
-rule, served as each issue's column (`finished` in `planner/board.py`). An issue with a task is Done only when the task has ended
-as done. After its pull request merges, the task stays In review while it waits for the merge commit's checks or fixes
-them. An issue is in Needs attention only when `GET /v1/needs` asks about it, by its
-ref or its task. Its card and the Graph show that need's button (`needOf` in `GoalBoard.tsx`). A task that failed or
-was canceled, with no need, is in Stopped, which shows only when it has a card. An issue with no task is Done
-when it is closed or its pull request has merged. A card offers no Fix with AI once its pull request has merged.
-A task Muxxy holds for its repo's time limit for a check (`actions.held_by_muxxy`) sits in In review, as work an
-outside system holds does, with the Task Manager's sentence. A card shows its line under its status only when
-`says_shown` is true: checks failed, a check stopped, a held task, or a wait on an issue that needs you. The card's
-checks badge knows `stopped` and `replaced`, both gray. `pull_request_view` (`planner/progress.py`) passes
-`replaced` through, with the newer commit in `head`.
+rule, served as each issue's column (`finished` in `planner/board.py`). An issue with a task is Done only when the task
+has ended as done. After its pull request merges, the task stays In review while it waits for the merge commit's checks
+or fixes them. An issue is in Needs attention only when `GET /v1/needs` asks about it, by its ref or its task. Its card
+and the Graph show that need's button (`needOf` in `GoalBoard.tsx`). A task that failed or was canceled, with no need,
+is in Stopped, which shows only when it has a card. An issue with no task is Done when it is closed or its pull request
+has merged. A card offers no Fix with AI once its pull request has merged. Nor does an issue no plan decided on: the
+issue builder completes it itself (`board.fix_offer`). A task Muxxy holds for its repo's time limit for a check
+(`actions.held_by_muxxy`) sits in In review, as work an outside system holds does, with the Task Manager's sentence. A
+card shows its line under its status only when `says_shown` is true: checks failed, a check stopped, a held task, or a
+wait on an issue that needs you. The card's checks badge knows `stopped` and `replaced`, both gray. `pull_request_view`
+(`planner/progress.py`) passes `replaced` through, with the newer commit in `head`.
 
 **A split issue** stands where its parts do (`split_column` in `planner/board.py`). It is Done once every part is
 done, in Needs attention while a part needs a person, Stopped when a part stopped and none is running or in review,
@@ -1283,10 +1283,11 @@ A tracker's `ready_status()` gives its project's pick-up state as one of three a
   waits for `NOT_CHOSEN` (`(no pick-up status)`) in its `awaits_status`.
 - **Chosen** (`CHOSEN`): the status by name. An open issue in another status waits for it.
 
-One test decides for every goal whether it takes an issue in: `ready.waits`. An issue that waits stays where it is,
-gets no task and is in no plan. Only work that has begun settles an issue whatever its status: one with a task, and
-one the goal's approved plan took in (`planned_at`), since Muxxy moves an issue through its statuses as it works. A
-part of an issue this goal split is not held: the issue builder wrote it in its pick-up status.
+One test decides for every goal whether it takes an issue in: `ready.waits`. An issue that waits stays where it is, gets
+no task and is in no plan. Muxxy writes nothing into it either: the issue builder makes it ready once it is in its
+pick-up status ([Taking in an issue](#taking-in-an-issue)). Only work that has begun settles an issue whatever its
+status: one with a task, and one the goal's approved plan took in (`planned_at`), since Muxxy moves an issue through its
+statuses as it works. A part of an issue this goal split is not held: the issue builder wrote it in its pick-up status.
 
 A person's choice moves the issue first, then Muxxy takes it in from its pick-up status like any other issue
 (`ready.move_in`, one try through `filings.move_chosen`):
@@ -1417,14 +1418,15 @@ new plan returns an `active` goal to `planning`, so no coding task starts until 
 **What a kept issue gains.** A planning run may add to a kept issue the commands that prove it done and the files it
 touches: `issue_planned` v2 carries `checks` and `paths` beside v1's fields, and `plans.clean_item` keeps them for a
 `keep` only. A v1 event reads as before. `plan_view.added` lists them for each kept issue, and every page that draws a
-plan's issues (`IssueDecisions`) shows them under the issue as "Muxxy added". Approving the plan, by a person or by
-a YOLO goal's own decision, writes them to the ticket before it becomes a task (`plan_api.add_planned_parts`). The
-writer is the one Fix with AI uses (`fix_issue.Fixer`): `Tracker.add_section` through `outbound.prepare`, as Muxxy's
-words with the goal as provenance. Checks go under `Acceptance checks`, or `More acceptance checks` when the ticket
-has that heading, and paths under `Paths` or `More paths`. A check or path the ticket holds already is not written
-twice (`completing.plan_adds`, which Fix with AI's draft uses too). The issue is then sized again so its card
-updates. A ticket whose task has not ended is left as it is, as
-Fix with AI leaves it (`IssueInRun`). A ticket the tracker refuses is logged and left as it was: the approval goes on.
+plan's issues (`IssueDecisions`) shows them under the issue as "Muxxy added". Approving the plan, by a person or by a
+YOLO goal's own decision, writes them to the ticket before it becomes a task (`plan_api.add_planned_parts`). The writer
+is the issue builder's (`issue_builder.write_sections`), which Fix with AI and an issue a goal takes in use too:
+`Tracker.add_section` through `outbound.prepare`, as Muxxy's words. Their provenance line names the goal as a comment's
+does (`issue_builder.signed_in`), so the issue never reads as one the goal created. Checks go under `Acceptance checks`,
+or `More acceptance checks` when the ticket has that heading, and paths under `Paths` or `More paths`. A check or path
+the ticket holds already is not written twice (`completing.plan_adds`, which Fix with AI's draft uses too). The issue is
+then sized again so its card updates. A ticket whose task has not ended is left as it is, as Fix with AI leaves it
+(`IssueInRun`). A ticket the tracker refuses is logged and left as it was: the approval goes on.
 
 **Fix with AI drafts from the repo.** `fix_issue.fix_draft` first offers what the goal's latest plan added to the ticket
 (`plan_view.added`) and the ticket lacks, with no model call. The model drafts only the marked parts that leaves.
@@ -1730,15 +1732,12 @@ or again if another approval was running. Any other refusal leaves the plan for 
 - When YOLO will take the step, the Plan page draws no decision box, and the needs list drops the plan's needs.
   One check decides both, with the step's own rules (`yolo.next_step`, `yolo.for_page`). The buttons come back at
   once when Muxxy's press is refused (`planner.yolo_step.failed`), and after 2 minutes when the step hasn't happened.
-- A held issue that Muxxy will split itself asks nobody to split it until its tries run out. The goal's issues
-  carry `muxxy_split` for it (`auto_split.promises`), so its Board card shows one line in place of Split and Run
-  anyway. The needs list uses the same check (`auto_split.will_split`). The 2 minutes start when Muxxy first says it
-  will make a try (`planner.auto_split_promise`). If the issue isn't split by then, the buttons and the need come
-  back with the reason. Muxxy and a pressed button both claim the split (`store.claim_split`, `store.run_anyway`),
-  so only one split happens. If the person wins, Muxxy drops its try and does not count it.
-  A Split window the operator opened before Muxxy's try stays open with its drafts until they close it, also when
-  the card moves to another Board column (the Board keeps open windows, `SplitWindows` in `sizing.tsx`). It warns
-  that Muxxy's split may go first, and a refused Create (409) says the drafts were not saved.
+- Muxxy splits an issue too large for one run as its goal takes it in, before any card or need offers Split
+  ([Taking in an issue](#taking-in-an-issue)). Muxxy and a pressed button both claim the split (`store.claim_split`,
+  `store.run_anyway`), so only one split happens. If the person wins, Muxxy drops its try and does not count it. A
+  Split window stays open with its drafts until the operator closes it, also when the card moves to another Board
+  column (the Board keeps open windows, `SplitWindows` in `sizing.tsx`). A refused Create (409) says the drafts were
+  not saved.
 
 ### Filing an issue
 
@@ -1881,13 +1880,15 @@ Before making a task, a sweep holds an issue if:
   in. A watching goal takes it in with an intake ("The intake", above). For any other goal, at Assertive and
   YOLO the sweep presses Plan again itself; YOLO approves the new plan as it approves any,
   and an Assertive goal's plan waits for its owner.
-- It's large, or has gaps and the goal sets `strict_issues`. Kept plan issues and split parts are exempt.
+- Its goal's plan never decided on it, and the issue builder could not make it ready, or it is too large for one run
+  and was not split ([Taking in an issue](#taking-in-an-issue)). The builder runs before the hold for a plan.
 
-Run anyway (`POST /v1/goals/{id}/issues/run-anyway`) lets the next sweep make the task, but can't lift the first two holds or one the plan
-doesn't cover. Its button is named by the hold (`actions.RUN_LABELS`): Run as one task, Run it too, or Run as
+Run anyway (`POST /v1/goals/{id}/issues/run-anyway`) lets the next sweep make the task, but can't lift the first two
+holds or one the plan doesn't cover, except one held for its size: Run as one task keeps it whole, and the plan then
+takes it in. Its button is named by the hold (`actions.RUN_LABELS`): Run as one task, Run it too, or Run as
 written. A sweep makes a goal's task only through `sweep.new_task`, which refuses an issue the plan doesn't cover
-and a goal that isn't `active`; `tests/planner/test_starting_work.py` fails code that makes one another way. At `full` and `yolo`, issues with
-gaps run, and so do large ones after their automatic split tries.
+and a goal that isn't `active`; `tests/planner/test_starting_work.py` fails code that makes one another way. At
+`full` and `yolo`, an issue held for its size is set aside, and the goal goes on without it (`aside.why`).
 
 **Outsiders' issues.** Anyone may open an issue, and its text becomes an agent's instructions. An outsider's issue is
 a GitHub issue whose `author_association` is given and isn't OWNER, MEMBER or COLLABORATOR. An operator must read it,
@@ -1901,18 +1902,64 @@ raw text included, then pick it by ref or press Run as written.
 - For task and planning prompts, `tracker.task_text` removes hidden HTML comments. It also changes lines that look
   like the prompt's `--- task ---` markers.
 
+### Taking in an issue
+
+An issue a person wrote gets the issue builder's steps as its goal takes it in, the steps `write` runs on a draft
+([Filing an issue](#filing-an-issue)). The sweep runs them on an issue no plan of the goal decided on, once it is in
+its pick-up status and past the holds before the hold for a plan ([Checking issues](#checking-issues)), at every
+autonomy level and with no button to press (`taking_in.made_ready`, `planner/taking_in.py`).
+`issue_builder.take_in` runs them in place:
+
+1. Completes it. The model drafts what it lacks of its acceptance checks and its `Paths:` line
+   (`completing.complete`), and a testable outcome when the sizing says it lacks one. The builder writes each part into
+   the issue as a section (`issue_builder.write_sections`: `Tracker.add_section` through `outbound.prepare`, then
+   `Tracker.mark`). No one approves it. The section's provenance line names the goal as a comment's does, so the
+   issue never reads as one the goal created.
+2. Sizes it as it reads then, once for its words. The sweep saves the sizing on the goal's link, then records it as
+   `issue_sized`.
+3. Splits it when it is too large for one run, as `write` splits a draft: one model call drafts the parts, each is
+   completed and sized, and they are filed in order with the goal's label and under the issue's parent. Each opens
+   with a `Split from` line naming the issue. The builder claims the split (`store.claim_split`) once every part is
+   ready, and records each part on the goal and in the split before its move (`split_issue.recorder`). Nothing is
+   written into the issue, which then waits as split, as after a person's Split. Muxxy splits an issue itself at most
+   the task policy's `remedies.auto_split` tries (1 by default). Each try is a remedy in the supervisor's ledger and a
+   `remedy_applied` event (`too_large.recorded`, situation `held_large`).
+
+The builder keeps what it paid for on a filing of its own, keyed `taken-in:`, the goal and the issue's ref
+(`filings.begin`), so a later sweep pays for nothing twice while the words are the same. The next sweep finishes a
+split that a refused part or a restart cut short (`taking_in.finish`). Then the goal goes on as with any issue
+that joined after its plan: it waits for a plan.
+
+A step that fails holds the issue:
+
+- **Not made ready** (`gaps`): the model could not draft a part, or the sizing failed. The reason says why and when
+  Muxxy tries again: at the builder's next paid try, 10 minutes after the first failure, doubled for each failure in
+  a row, up to a day. Muxxy lifts this hold itself at every level, so no one is asked (`actions.LIFTED_BY_MUXXY`).
+  Its author can edit the issue meanwhile, and Muxxy tries new words at once. The reason changes only after a paid
+  try, so the issue's tracker hears of each try once.
+- **Too large and not split** (`size`): its split failed, Muxxy has no try left on it, or it is a part of a split
+  already. Its card offers Split and Run as one task, and the needs list asks its owner (`split_or_run`). Run as one
+  task keeps it whole, and the plan then takes it in.
+
+The planning run completed each issue its plan decided on, so the sweep only sizes one, with the builder's sizing
+step (`taking_in.sized`). A large one runs as one task, since its plan already judged what one task can do. A failed
+sizing leaves it unsized. The builder leaves as written an outsider's issue an operator read, and one a person ran as
+one or whose split they undid (`taking_in.builds`). A card offers no Fix with AI on an issue no plan decided on
+(`board.fix_offer`).
+
 ### Sizing and splitting issues
 
 A large issue can spend a task's whole limit without finishing. So one model call sizes each issue and lists its gaps
 (`planner/sizing.py`). The issue builder sizes every issue Muxxy files before it files it, and keeps the sizing on
 the filing ([Filing an issue](#filing-an-issue)): the sweep saves that one on the goal's link, while the issue says
-what was written, and pays for no other. The sweep and Fix with AI keep a sizing they pay for the same way
-(`sizing.save`): on the goal's link, then recorded as `issue_sized`, even when the link is no longer the goal's,
-since the call was paid for. The planner or an
-operator can split a large issue into parts that replace it. Once any part is
-recorded, the issue can't be split again, even if the tracker refused the others (`planner/split_issue.py`). An issue
-Muxxy writes is split before it is filed, so the sweep's hold for size and `auto_split`'s split of a held issue meet
-only the issues a goal takes in. A task that stopped too large for one run is split as below, whoever wrote its issue.
+what was written, and pays for no other. The sweep sizes an issue a goal takes in with the builder's
+sizing step ([Taking in an issue](#taking-in-an-issue)), and Fix with AI sizes again with the same step after a fix
+(`taking_in.sized`). Each keeps a sizing it pays for the same way (`sizing.saved`): on the goal's link, then recorded
+as `issue_sized`, even when the link is no longer the goal's, since the call was paid for. The planner or an operator
+can split a large issue into parts that replace it. Once any part is recorded, the issue can't be split again, even if
+the tracker refused the others (`planner/split_issue.py`). An issue Muxxy writes is split before it is filed, and one a
+person wrote as its goal takes it in. A task that stopped too large for one run is split as below, whoever wrote its
+issue.
 
 The planner reads an issue's acceptance checks as the list items under a heading named Acceptance checks, More
 acceptance checks, Acceptance criteria, Tests, Checks, Done when or Definition of done, in any case and with or without
@@ -1940,10 +1987,11 @@ won't do (`close_unplanned`) after a comment "Taken back into <original>". Its w
 the goal. The original loses its split and gets a comment naming the parts it took back. It runs as one task whatever
 its size (`run_anyway`). Its link records the parts done (`split_undone`), and its task's brief names them
 (`splits.with_done_parts`), so the task does not redo them. Muxxy does not split it again by itself: `auto_split` skips
-an issue with `split_undone`. While a part's run or pull request is under way the undo is refused (409), naming that
-part, and the card says "Wait for <part> to finish, or cancel it." The confirm says how many parts the original takes
-back. Both come from one decision (`splits.undo_offer`, served by `board.place`). An original whose own task closed is
-not offered the undo: an issue has one task, and a closed task is never made over.
+an issue with `split_undone`, and the issue builder leaves an issue a person ran as one (`taking_in.builds`). While a
+part's run or pull request is under way the undo is refused (409), naming that part, and the card says "Wait for <part>
+to finish, or cancel it." The confirm says how many parts the original takes back. Both come from one decision
+(`splits.undo_offer`, served by `board.place`). An original whose own task closed is not offered the undo: an issue has
+one task, and a closed task is never made over.
 
 ### Making tasks
 
