@@ -14,7 +14,7 @@ import pytest
 from meta_harness import fallback
 from meta_harness.planner import actions, filings, needs, ready, splits
 from meta_harness.trackers import TrackerError
-from meta_harness.trackers.base import CHOSEN, MOVED, NO_STATUS, NOT_CHOSEN, THERE, UNSET, Pickup, Ready
+from meta_harness.trackers.base import CHOSEN, MOVED, NO_STATUS, NOT_CHOSEN, THERE, UNSET, Issue, Pickup, Ready
 from meta_harness.planner.sweep import issues_done
 from meta_harness.work import Work
 
@@ -182,6 +182,29 @@ def test_only_work_that_has_begun_settles_an_issue_whatever_its_status(settled: 
     assert ready.waiting(WAITING) and not ready.waiting({**WAITING, settled: "yes"})
     # No way in of its own: a pick by hand, a Run as written or an old Include still waits for its status.
     assert ready.waiting({**WAITING, "picked": True, "run_anyway": True, "status_choice": "include"})
+
+
+def test_an_issue_muxxy_could_not_move_waits_whatever_its_plan_or_split_recorded() -> None:
+    """The plan's record and the split's are written before the move: on the retry list, only a task settles it."""
+    draft = Issue("jira:X-1", REPO, 1, "t", "b", [], "open", awaits_status=READY)
+    planned_link = {**WAITING, "planned_at": "yes"}
+
+    assert ready.recorded_only(draft, planned_link) and ready.recorded_only(draft, None, part=True)
+    assert not ready.recorded_only(draft, {**planned_link, "task_id": "t-1"})
+    assert not ready.recorded_only(dataclasses.replace(draft, awaits_status=""), planned_link)
+    assert ready.waits(draft, planned_link, unmoved=True) and ready.waits(draft, None, part=True, unmoved=True)
+    assert not ready.waits(draft, planned_link) and not ready.waits(draft, None, part=True)
+    assert not ready.waits(draft, {**planned_link, "task_id": "t-1"}, unmoved=True)
+
+
+def test_a_retry_list_that_cannot_be_read_holds_the_issue_for_the_next_look(monkeypatch) -> None:
+    def unreadable(_: Any) -> set[str]:
+        raise RuntimeError("the events service is down")
+
+    monkeypatch.setattr(filings, "waiting_refs", unreadable)
+    assert ready.unmoved(None, "jira:X-1")
+    monkeypatch.setattr(filings, "waiting_refs", lambda _: {"jira:X-2"})
+    assert not ready.unmoved(None, "jira:X-1") and ready.unmoved(None, "jira:X-2")
 
 
 def test_a_goal_is_met_without_the_issues_left_out_and_a_yolo_goal_without_any_that_wait() -> None:
