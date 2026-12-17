@@ -98,6 +98,13 @@ is. Its Classes section lists the main classes.
   `Fault` (Muxxy is wrong). The kind sets the API's status, whether an activity is retried and the mark for
   Muxxy Health, so no route, activity or log call decides those again. `tests/test_errors.py` fails a class
   outside the family.
+- An issue leaves a goal only through `planner/membership.py` (`leave`, `end_task`, `left`), and code that reads a
+  goal's current work takes its tasks through `membership.current`, which leaves out the tasks whose issue left.
+  Spend and history read every task by `goal_id`; `tests/planner/test_membership_readers.py` names each such reader
+  and fails any other.
+- A failure's cause has one classifier (`supervisor/failures.py` `of`) and each fact one sentence in `said.py`: a
+  diagnosis in `STOPS`, a decision's kind in `KINDS` (an operator's ask is its kind's step), a hold in `HELD`.
+  `tests/supervisor/test_one_wording.py` fails a second wording.
 - Who a piece of work is for, who pays for it and who it acts as on the code host are said with a `Work`
   (`src/meta_harness/work.py`): `Work.from_request`, `Work.for_goal`, `Work.for_task`, `Work.as_user` or
   `Work.for_deployment`, then `run()`. Nothing else sets those values; `tests/test_work.py` fails code that does.
@@ -258,7 +265,8 @@ from colliding:
   `console/src/features/overview/needsYou.ts` and draws the shared `NeedButton`.
   No page, control or prompt works it out from a task's or a goal's fields: that
   is how the Overview came to say a plan waited while the list under it said
-  nothing did. A new kind of need is a new action in `planner/actions.py`, with
+  nothing did. The goal's banner (`planner/goal_standing.py`), the Tasks page's
+  Waits on you, Unstick and the Activity tab read it too. A new kind of need is a new action in `planner/actions.py`, with
   its sentence (`said`) and its label (`ASKS`). A send that can change the list
   names `needs` among the kinds it changes. The store reads the list again, and
   every page showing it changes together. `tests/planner/test_needs.py` fails a page that reads the
