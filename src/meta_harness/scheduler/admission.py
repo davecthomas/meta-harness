@@ -7,12 +7,10 @@ Every MH_ADMISSION_SECONDS the meta-harness scheduler runs one admission pass:
    hours keeps its lock. A lock row is a task slot in use: a task that ends
    `ready` or `review_unresolved` gives its row back, and its open pull
    request keeps its paths (step 3).
-2. It takes queued tasks by priority, then age, in two lanes. A sysadmin
-   goal's task starts while fewer such tasks hold locks than the task
-   policy's system_parallel, and every other task while fewer others hold
-   locks than its max_parallel. A sysadmin goal's task never takes a user's
-   slot. Both limits are read each pass, so a saved change applies at the
-   next one.
+2. It takes queued tasks by priority, then age, users taking turns
+   (fair_order). A task starts while fewer tasks hold locks than the task
+   policy's max_parallel, a sysadmin goal's as any other. The limit is read
+   each pass, so a saved change applies at the next one.
 3. It holds a task whose goal is not active, whose `block` goal has spent
    to its blocking line (its `max_usd` plus its allowed overage; a `warn`
    goal is never held for budget), whose goal already runs its
@@ -51,7 +49,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
-from meta_harness import db, local_repos, outside, owners, shown
+from meta_harness import db, local_repos, outside, shown
 from meta_harness.tasks import spend as spend_sum
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
@@ -68,10 +66,6 @@ MARK_SECONDS = 5.0
 # The lock row of a task that takes no area: it only counts the task as running.
 NO_AREA = ""
 LOCK_TTL = timedelta(hours=6)
-# The task slots a task runs in: a sysadmin goal's in the task policy's system_parallel, any other in its
-# max_parallel.
-USER_LANE = "user"
-SYSTEM_LANE = "system"
 # The statuses of a task that ended with its pull request open. A goal sweep watches that pull request and moves the
 # task on when it merges (closed) or closes unmerged (canceled): planner/sweep.py.
 AT_PULL_REQUEST = ("ready", "review_unresolved")
@@ -168,7 +162,6 @@ class Admission:
         events: Any,
         start: Callable[[str], Awaitable[None]],
         max_running: int | Callable[[], int] = 2,
-        system_running: int | Callable[[], int] = 0,
         cancel: Callable[[str], Awaitable[None]] | None = None,
         signal: Callable[[str, dict], Awaitable[None]] | None = None,
         health: Callable[[], Awaitable[outside.Health]] | None = None,
@@ -180,9 +173,6 @@ class Admission:
         self.cancel = cancel
         self.signal = signal
         self.max_running = max_running
-        # The slots kept for sysadmin goals' tasks, beyond max_running: the task policy's system_parallel. Their
-        # tasks run only in these.
-        self.system_running = system_running
         # Which outside systems are down (outside.health): no run is started into one it needs.
         self.health = health or outside.health
         # Each task holding a lock, with its goal (None for a task with no goal), from the last release pass.
@@ -221,7 +211,6 @@ class Admission:
             await self._save_holds(found, result)
             return result
         limit = await _read(self.max_running)
-        system_limit = await _read(self.system_running)
         opened = await self._open_pull_requests(queued)
         locked = await asyncio.to_thread(_locks)
         in_flight = {row["task_id"] for row in locked}
@@ -232,18 +221,8 @@ class Admission:
             if goal_id := self._running_goal.get(task_id):
                 per_goal[goal_id] = per_goal.get(goal_id, 0) + 1
         ordered = await self._in_turn(queued, in_flight, goals)
-        # Each lane's running tasks. A running task whose goal cannot be read this pass counts against both,
-        # so a lane never runs more than its slots on a guess.
-        user_flight: set[str] = set()
-        system_flight: set[str] = set()
-        for task_id in in_flight:
-            running_lane = await self._lane(self._running_goal.get(task_id), goals)
-            if running_lane != SYSTEM_LANE:
-                user_flight.add(task_id)
-            if running_lane != USER_LANE:
-                system_flight.add(task_id)
 
-        async def admit(task: dict, task_lane: str) -> None:
+        async def admit(task: dict) -> None:
             """Starts the task if its goal, its budget and its repo's areas let it; else records why it waits."""
             hold = await self._goal_hold(task, goals, spend)
             if hold is None:
@@ -271,7 +250,6 @@ class Admission:
                 return
             outside.worked("temporal")
             in_flight.add(task["id"])
-            (system_flight if task_lane == SYSTEM_LANE else user_flight).add(task["id"])
             self._running_goal[task["id"]] = task.get("goal_id")
             # A task held behind this one later in the pass names it as the next passes will.
             self._holding[task["id"]] = task
@@ -293,37 +271,24 @@ class Admission:
                 continue
             # A deploy's smoke task runs whatever is running: it is tiny, and the deploy waits on it.
             smoke = task.get("task_type") == "smoke"
-            task_lane = USER_LANE if smoke else await self._lane(task.get("goal_id"), goals)
-            if task_lane is None:
+            if not smoke and not await self._goal_read(task.get("goal_id"), goals):
                 found[task["id"]] = Hold(
                     "goal_unread",
-                    f"Muxxy could not read goal {task['goal_id']}, so it does not know which task slots this task "
-                    "may use. The scheduler tries again by itself",
+                    f"Muxxy could not read goal {task['goal_id']}, so it does not know whether this task may start. "
+                    "The scheduler tries again by itself",
                     {"goal_id": task["goal_id"]},
                 )
                 continue
-            if task_lane == SYSTEM_LANE and len(system_flight) >= system_limit:
-                found[task["id"]] = _system_lane_hold(system_flight, system_limit)
-                continue
-            if task_lane == USER_LANE and len(user_flight) >= limit and not smoke:
+            if len(in_flight) >= limit and not smoke:
                 found[task["id"]] = Hold(
-                    # The user lane's hold keeps its name from before the system lane: see holds.KINDS.
+                    # Its name is from before System health's slots: see holds.KINDS.
                     "system_parallel",
-                    f"{_tasks(len(user_flight))} {'is' if len(user_flight) == 1 else 'are'} running, the most "
-                    "users' tasks Muxxy runs at once. This one starts when one ends",
-                    {"holders": sorted(user_flight)},
-                )
-                continue
-            # However the lanes count, no more run than both lanes' slots together: the sandboxes the VM holds.
-            if len(in_flight) >= limit + system_limit and not smoke:
-                found[task["id"]] = Hold(
-                    "system_parallel",
-                    f"{_tasks(len(in_flight))} {'is' if len(in_flight) == 1 else 'are'} running, every task slot "
-                    "Muxxy has. This one starts when one ends",
+                    f"{_tasks(len(in_flight))} {'is' if len(in_flight) == 1 else 'are'} running, the most Muxxy "
+                    "runs at once. This one starts when one ends",
                     {"holders": sorted(in_flight)},
                 )
                 continue
-            await admit(task, task_lane)
+            await admit(task)
         await self._save_holds(found, result)
         return result
 
@@ -529,17 +494,16 @@ class Admission:
                 running[who] = running.get(who, 0) + 1
         return fair_order(queued, owner_of, running)
 
-    async def _lane(self, goal_id: str | None, goals: dict) -> str | None:
-        """Which slots a task of this goal runs in: SYSTEM_LANE for a sysadmin goal's, USER_LANE for any other,
-        a task with no goal included. None when the goal cannot be read, so its lane is not known."""
-        if not goal_id or self.goals is None:
-            return USER_LANE
-        if goal_id not in goals:
-            try:
-                goals[goal_id] = await asyncio.to_thread(self.goals.get, goal_id)
-            except Exception:  # noqa: BLE001 - a queued task waits with goal_unread, a running one counts in both
-                return None
-        return SYSTEM_LANE if owners.for_sysadmin(goals[goal_id] or {}) else USER_LANE
+    async def _goal_read(self, goal_id: str | None, goals: dict) -> bool:
+        """Reads the task's goal into this pass's goals, for its holds; False when it cannot be read, so whether
+        the task may start is not known. A task with no goal has none to read."""
+        if not goal_id or self.goals is None or goal_id in goals:
+            return True
+        try:
+            goals[goal_id] = await asyncio.to_thread(self.goals.get, goal_id)
+        except Exception:  # noqa: BLE001 - the task waits with goal_unread, and the next pass reads it again
+            return False
+        return True
 
     def _goal_parallel_hold(self, task: dict, goals: dict, per_goal: dict[str, int]) -> Hold | None:
         """Why the task waits for its goal's own parallel limit, when the goal sets one and runs that many."""
@@ -620,24 +584,6 @@ class Admission:
 async def _read(limit: int | Callable[[], int]) -> int:
     """A limit given as a number, or read each pass from the function that reads the task policy."""
     return limit if isinstance(limit, int) else await asyncio.to_thread(limit)
-
-
-def _system_lane_hold(lane: set[str], limit: int) -> Hold:
-    """Why a sysadmin goal's task waits: the slots kept for system health are full, or the task policy keeps
-    none (system_parallel 0). Its tasks run only in those slots."""
-    if limit <= 0:
-        return Hold(
-            "system_lane",
-            "no task slots are kept for system health: the task policy's system_parallel is 0. This one starts "
-            "when a sysadmin raises it",
-            {"holders": sorted(lane), "slots": limit},
-        )
-    running = f"{len(lane)} system task{'' if len(lane) == 1 else 's'} {'is' if len(lane) == 1 else 'are'}"
-    return Hold(
-        "system_lane",
-        f"{running} running, the most kept for system health. This one starts when one ends",
-        {"holders": sorted(lane), "slots": limit},
-    )
 
 
 def _tasks(count: int) -> str:

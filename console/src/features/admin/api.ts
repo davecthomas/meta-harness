@@ -227,15 +227,14 @@ export interface HarnessCompare {
   marks?: SizeMark[];
 }
 
-// One machine type on the Scale and cost page (GET /v1/costs/scale, costs/scale.py): its run slots, how many are for
-// users, what Muxxy would cost on it, and how many user tasks would have waited at the week's busiest moment.
+// One machine type on the Scale and cost page (GET /v1/costs/scale, costs/scale.py): its run slots, what Muxxy would
+// cost on it, and how many tasks would have waited at the week's busiest moment.
 export interface ScaleSize {
   machine_type: string;
   vcpus: number;
   memory_gib: number;
   usd_per_hour: number;
   slots: number;
-  user_slots: number;
   vm_per_day: number;
   per_day: number;
   per_month: number;
@@ -277,7 +276,6 @@ export interface Scale {
   other_per_day: number;
   delivered: number | null;
   busiest: { at: string; tasks: number } | null;
-  system_slots: number;
   current: { machine_type: string; slots: number | null } | null;
   region: string;
   // The newest ask in the days, and how many deploys may try one.

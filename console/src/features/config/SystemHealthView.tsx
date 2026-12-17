@@ -7,9 +7,8 @@ import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { Facts } from "../../components/ui";
 import { adminApi } from "../admin/api";
-import { changed, type Staging } from "./ConfigViews";
+import { changed, droppingRemoved, type Staging } from "./ConfigViews";
 import { FixingRow } from "./FixingRow";
-import { setIn } from "./staging";
 import { useData } from "../../data";
 
 // Settings the kind no longer has (health/settings.py's REMOVED). The planner ignores them in a stored document;
@@ -17,13 +16,6 @@ import { useData } from "../../data";
 // the monthly budget and the level went once the self-healing goal fixed System health's issues: that goal has its
 // own budget per month and level.
 export const REMOVED = ["repo", "autonomy", "auto_merge", "goal_budget", "goal_budget_mode", "starts_per_day", "schedule", "label", "auto_start", "level", "monthly_budget"];
-
-// The staging with every change also dropping the removed settings, so the next save leaves them out.
-function droppingRemoved(s: Staging): Staging {
-  if (!REMOVED.some((key) => key in s.document)) return s;
-  const without = (doc: Record<string, any>) => Object.fromEntries(Object.entries(doc).filter(([key]) => !REMOVED.includes(key)));
-  return { ...s, stage: (path, value) => s.stage([], without(setIn(s.document, path, value))) };
-}
 
 type Choice = { value: string; label: string };
 // A list a service gives: null while it loads; error says why it could not be read. none: there is no list to
@@ -132,7 +124,7 @@ const FILE_ISSUES = [
 // defect is high. Each value that must match a list is picked from it. The goal that watches the label fixes the
 // issues, with its own budget per month and level: neither is set here (Fixing).
 export function SystemHealthView({ staging }: { staging: Staging }) {
-  const s = droppingRemoved(staging);
+  const s = droppingRemoved(staging, REMOVED);
   const doc = s.document;
   const tracker: string = doc.tracker ?? "";
   const project: string = doc.project ?? "";

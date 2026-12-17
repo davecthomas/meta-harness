@@ -10,10 +10,9 @@ is that average and its own machine's price for a day. The bill's Compute Engine
 each day, after any discount Google gave, so the price list prices every size alike and a resize inside the 7 days
 moves nothing.
 
-A size's run slots come from the one rule, capacity.slots, at the memory the kernel gives of the machine's.
-System health keeps the slots the scheduler keeps for it (kinds.system_parallel: the task policy's
-system_parallel, or the default when it names none), and the rest are for users. The busiest moment of
-the 7 days, the most user tasks that ran at once, says how many would have waited at each size.
+A size's run slots come from the one rule, capacity.slots, at the memory the kernel gives of the machine's. Every
+task runs in them, a sysadmin goal's as any other. The busiest moment of the 7 days, the most tasks that ran at
+once, says how many would have waited at each size.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ from typing import Any, Callable
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness import capacity, db, inbound, owners
+from meta_harness import capacity, db, inbound
 from meta_harness.costs import compare, machine
 from meta_harness.work import Work
 
@@ -120,27 +119,14 @@ def _profiles() -> dict[str, Any]:
     return routing.profiles()
 
 
-def _system_slots() -> int:
-    """The run slots the task policy keeps for System health's goals, by the scheduler's own rule
-    (kinds.system_parallel), so a policy that names none keeps the default here as it does there. Not capped at
-    this VM's sandboxes as config_store.system_parallel is: the page prices other machine sizes."""
-    from meta_harness.config import kinds
-    from meta_harness.config import store as config
-
-    return kinds.system_parallel(config.current_document("task_policy"))
-
-
 def busiest(conn: psycopg.Connection, first: date, last: date) -> dict[str, Any] | None:
-    """The most user tasks that ran at once from the start of one day to the end of another, and the hour it
-    happened in; None when none ran. System health's own goals are left out, since slots of their own run them."""
+    """The most tasks that ran at once from the start of one day to the end of another, and the hour it happened
+    in; None when none ran."""
     start = datetime.combine(first, time(), UTC)
     end = datetime.combine(last + timedelta(days=1), time(), UTC)
     rows = conn.execute(
-        "SELECT s.first_at, s.last_at FROM costs.run_span s "
-        "LEFT JOIN tasks.task t ON t.id = split_part(s.run_id, ':', 1) "
-        "LEFT JOIN planner.goal g ON g.id = t.goal_id "
-        "WHERE s.last_at >= %s AND s.first_at < %s AND coalesce(g.created_by, '') <> %s",
-        (start, end, owners.SYSTEM),
+        "SELECT s.first_at, s.last_at FROM costs.run_span s WHERE s.last_at >= %s AND s.first_at < %s",
+        (start, end),
     ).fetchall()
     # Each run's start and end, an end before a start at the same moment, so two runs that meet never count as two.
     moments = sorted([(max(a, start), 1) for a, _ in rows] + [(min(b, end), -1) for _, b in rows])
@@ -180,7 +166,6 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
     other = (ai + cloud - compute) / DAYS
     tasks = delivered(first, last)
     peak = busiest(conn, first, last)
-    kept = _system_slots()
     sandbox = capacity.largest_sandbox_gb(_profiles())
     now = machine.last(conn)
     from meta_harness.costs import restart
@@ -190,7 +175,6 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
     sizes = []
     for entry in listed:
         slots = capacity.slots(entry["memory_gib"] * capacity.KERNEL_SHARE, sandbox)
-        for_users = max(slots - kept, 0)
         per_day = other + entry["usd_per_hour"] * 24
         sizes.append(
             {
@@ -199,12 +183,11 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
                 "memory_gib": entry["memory_gib"],
                 "usd_per_hour": float(entry["usd_per_hour"]),
                 "slots": slots,
-                "user_slots": for_users,
                 "vm_per_day": round(float(entry["usd_per_hour"] * 24), 2),
                 "per_day": round(float(per_day), 2),
                 "per_month": round(float(per_day * DAYS_A_MONTH), 2),
                 "per_task": round(float(per_day * DAYS / tasks), 2) if tasks else None,
-                "waits": max(peak["tasks"] - for_users, 0) if peak else 0,
+                "waits": max(peak["tasks"] - slots, 0) if peak else 0,
                 "current": bool(now and now.machine_type == entry["machine_type"]),
             }
         )
@@ -219,7 +202,6 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
         "other_per_day": round(float(other), 2),
         "delivered": tasks,
         "busiest": peak,
-        "system_slots": kept,
         "current": {"machine_type": now.machine_type, "slots": now.slots} if now else None,
         "region": str(document.get("region") or ""),
         "ask": asked.said() if asked else None,
@@ -234,7 +216,7 @@ def register(app: FastAPI, admin: Callable[..., bool], delivered: Callable[[date
 
     @app.get("/v1/costs/scale")
     def scale(is_admin: bool = Depends(admin)) -> dict:
-        """Each machine type Muxxy may run on: its run slots, how many are for users, and what Muxxy would cost
+        """Each machine type Muxxy may run on: its run slots, and what Muxxy would cost
         per day, per month and per task on it, from the last 7 days' costs. Only an admin sees it, since it counts
         every user's work and the cloud bill."""
         if not is_admin:

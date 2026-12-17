@@ -291,14 +291,16 @@ export interface Task {
 // detail names what the reason is about: goal_id, the tasks holding the places (holders), shared paths.
 export interface TaskHold {
   reason: string;
-  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "system_lane" | "goal_unread" | "repo_area" | "kill_switch" | "draining" | "start_failed";
+  // system_parallel: running tasks fill the task policy's max_parallel (the name is older than the slots once kept
+  // for System health's goals).
+  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "goal_unread" | "repo_area" | "kill_switch" | "draining" | "start_failed";
   since: string;
   last_checked: string;
   detail: Record<string, unknown>;
   // Whose it is to lift (scheduler/holds.py whose): a person's, with the move that lifts it (null where the
   // page's banner holds it), and whether its goal is starting again, which lifts it in a moment.
   yours?: boolean;
-  move?: "raise_goal_budget" | "open_goal" | "open_task_policy" | null;
+  move?: "raise_goal_budget" | "open_goal" | null;
   restarting?: boolean;
   // The hold as a person reads it, at every voice, and in a few words for a list's row (said.py WAITS).
   said?: (Served & { short?: string }) | null;

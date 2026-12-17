@@ -386,12 +386,8 @@ def test_a_goal_with_no_sweep_time_promises_no_time() -> None:
 
 def _waits_cases() -> dict:
     """Every wait as the Task API serves it, with no reason: the console's tests draw these (holdFixture.ts)."""
-    details = {
-        "goal_status": {"status": "paused"},
-        "goal_restarting": {"status": "active"},
-        "system_lane_none": {"slots": 0},
-    }
-    kinds = {"goal_restarting": "goal_status", "system_lane_none": "system_lane"}
+    details = {"goal_status": {"status": "paused"}, "goal_restarting": {"status": "active"}}
+    kinds = {"goal_restarting": "goal_status"}
     return {
         name: said.waits_served("", kinds.get(name, name), details.get(name, {}), name == "goal_restarting")
         for name in said.WAITS
@@ -417,7 +413,6 @@ def test_a_hold_is_served_by_its_kind_with_the_schedulers_reason_as_its_raw():
     assert paused["raw"] == "goal g-1 is paused" and paused["short"] == "goal is paused"
     again = said.waits_served("goal g-1 is active", "goal_status", {"status": "active"}, restarting=True)
     assert again["kind"] == "waits_goal_restarting" and said.refused(again["text"]) == []
-    assert said.waits_served("r", "system_lane", {"slots": 0})["kind"] == "waits_system_lane_none"
     # A kind the table lacks is the scheduler's reason, cleaned.
     unknown = said.waits_served("the lane is closed", "some_new_kind")
     assert unknown["kind"] is None and unknown["text"] == "The lane is closed." and unknown["short"] == "waiting"

@@ -121,8 +121,7 @@ test("a refused save's reason about a task policy switch or the modes lands on i
   expect(reasonTarget("task_policy", {}, "writing_pass must be true or false: false posts what a run wrote")).toBe("writing_pass");
   expect(reasonTarget("task_policy", {}, "credential_redaction must be true or false. True replaces tokens")).toBe("credential_redaction");
   expect(reasonTarget("task_policy", {}, "review.hold_minutes must be a whole number of minutes, 0 or more")).toBe("hold_minutes");
-  expect(reasonTarget("task_policy", {}, "max_parallel 6 plus system_parallel 3 is more than the 8 sandboxes")).toBe("max_parallel");
-  expect(reasonTarget("task_policy", {}, "system_parallel must be a whole number, 0 or more")).toBe("system_parallel");
+  expect(reasonTarget("task_policy", {}, "max_parallel 9 is more than the 8 sandboxes this deployment's VM holds")).toBe("max_parallel");
 });
 
 test("shapeProblems names each container a kind's view can't read, and passes a document it can", () => {

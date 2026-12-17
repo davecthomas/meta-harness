@@ -17,7 +17,6 @@ from psycopg.types.json import Jsonb
 from meta_harness import db, errors
 from meta_harness.config.kinds import KINDS, ConfigError, check_size_limits, check_task_policy
 from meta_harness.config.kinds import sandbox_ceiling
-from meta_harness.config.kinds import system_parallel as kinds_system_parallel
 from meta_harness import environment
 
 log = logging.getLogger("meta_harness.settings")
@@ -617,8 +616,8 @@ def _checked_policy() -> dict[str, Any]:
 
 
 def max_parallel(*, report: bool = False) -> int:
-    """The most users' tasks that run at once: the task policy's max_parallel, or the room the VM leaves beside
-    system_parallel when that is less, as after the VM shrank. So a smaller VM never stops the scheduler.
+    """The most tasks that run at once: the task policy's max_parallel, or the sandboxes the VM holds when that is
+    less, as after the VM shrank. So a smaller VM never stops the scheduler.
 
     report True, for the scheduler: a policy over the room is logged and listed in what needs the operator until it
     fits (fallback.note). Other readers, such as the planner's goal limits, leave report False.
@@ -629,7 +628,7 @@ def max_parallel(*, report: bool = False) -> int:
     """
     asked = int(_checked_policy()["max_parallel"])
     ceiling = sandbox_ceiling()
-    room = None if ceiling is None else max(0, ceiling - system_parallel())
+    room = ceiling
     if room is None or asked <= room:
         if report:
             _fits_the_vm()
@@ -639,32 +638,16 @@ def max_parallel(*, report: bool = False) -> int:
     return room
 
 
-def system_parallel() -> int:
-    """The task slots kept for sysadmin goals' tasks, beyond max_parallel: the task policy's system_parallel, and
-    never more than the VM holds.
-
-    Raises:
-        ConfigError: The task policy is one the save check would refuse for another reason, or MH_MAX_SANDBOXES
-            is not a positive whole number.
-    """
-    slots = kinds_system_parallel(_checked_policy())
-    ceiling = sandbox_ceiling()
-    return slots if ceiling is None else min(slots, ceiling)
-
-
 MORE_THAN_THE_VM = "task_policy.max_parallel"
 
 
 def _more_than_the_vm(asked: int, room: int) -> None:
-    """Records that the task policy asks for more tasks at once than the VM has room for beside the System health
-    slots, as after the VM shrank: the scheduler runs on the room, and logs the error and lists it in what needs
-    the operator once for each pair of numbers (fallback.note)."""
+    """Records that the task policy asks for more tasks at once than the VM has room for, as after the VM shrank:
+    the scheduler runs on the room, and logs the error and lists it in what needs the operator once for each pair
+    of numbers (fallback.note)."""
     from meta_harness import fallback
 
-    if room:
-        fix = f"Set Parallel tasks in the task policy (Configuration) to {room} or fewer"
-    else:
-        fix = "Lower System health tasks in the task policy (Configuration), or give the VM more memory"
+    fix = f"Set Parallel tasks in the task policy (Configuration) to {room} or fewer"
     entry = {"setting": MORE_THAN_THE_VM, "value": str(asked), "default": str(room), "fix": fix}
     if not fallback.note(MORE_THAN_THE_VM, entry):
         return

@@ -42,10 +42,10 @@ FILE_ISSUES = ("ask", "automatic")
 # Settings this kind no longer has, since the system holds them already: a document that names one still loads,
 # and the key is ignored. The repo is the deployment's own, the budget the task policy's, and the level replaced
 # autonomy and auto_merge.
-# starts_per_day went first, and then the schedule: the slots kept for fix goals run them at all times, and a fix
-# merges as soon as it is ready. The label went once it was fixed (LABEL). Then System health stopped starting
-# goals of its own, and auto_start, level and monthly_budget went with them: the Self-healing system goal fixes its
-# issues, with its own budget per month and level.
+# starts_per_day went first, and then the schedule: a fix runs at any hour, and merges as soon as it is ready. The
+# label went once it was fixed (LABEL). Then System health stopped starting goals of its own, and auto_start, level
+# and monthly_budget went with them: the Self-healing system goal fixes its issues, with its own budget per month
+# and level.
 REMOVED = frozenset(
     {
         "repo",

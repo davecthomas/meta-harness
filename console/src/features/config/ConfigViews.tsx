@@ -4,7 +4,7 @@ import { AUTONOMY, type Autonomy } from "../goals/autonomy";
 import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
 import { MOST_TRIES, REMEDIES, remedySays, remedyTries } from "./remedies";
-import { isChanged, type Path } from "./staging";
+import { isChanged, setIn, type Path } from "./staging";
 
 // A kind's view edits in place against a staged copy of its document. Every commit stages; nothing saves
 // until the operator reviews the changes and saves them as one version.
@@ -30,6 +30,14 @@ export function changed(s: Staging, path: Path): boolean {
   return isChanged(s.original, s.document, path);
 }
 
+// The staging with every change also dropping the settings a kind no longer has (removed), so the next save leaves
+// them out. The service ignores them in a stored document.
+export function droppingRemoved(s: Staging, removed: readonly string[]): Staging {
+  if (!removed.some((key) => key in s.document)) return s;
+  const without = (doc: Record<string, any>) => Object.fromEntries(Object.entries(doc).filter(([key]) => !removed.includes(key)));
+  return { ...s, stage: (path, value) => s.stage([], without(setIn(s.document, path, value))) };
+}
+
 // Staged as one value: an empty list or text removes the key, so the document says nothing rather than "".
 export function stageOptional(s: Staging, path: Path, value: unknown) {
   const empty = value === null || value === "" || (Array.isArray(value) && value.length === 0);
@@ -45,22 +53,16 @@ export function Reasons({ reasons }: { reasons: string[] }) {
   );
 }
 
-// The line under the parallel limit: the VM's ceiling, less the system health slots, which a save above it is
-// refused by.
-function ceilingLine(maxSandboxes: number | null, system: number): string {
-  if (maxSandboxes && !system) return `At most ${maxSandboxes}, the number of sandboxes this deployment's VM can run. A goal can set a lower number for itself.`;
+// The line under the parallel limit: the VM's ceiling, which a save above it is refused by.
+function ceilingLine(maxSandboxes: number | null): string {
   return maxSandboxes
-    ? `At most ${Math.max(maxSandboxes - system, 0)}: the ${maxSandboxes} sandboxes this deployment's VM can run, less the ${system} kept for system health. A goal can set a lower number for itself.`
+    ? `At most ${maxSandboxes}, the number of sandboxes this deployment's VM can run. A goal can set a lower number for itself.`
     : "This deployment sets no maximum (MH_MAX_SANDBOXES). A goal can set a lower number for itself.";
 }
 
-// The slots kept for system health's tasks: the policy's system_parallel when it names one, else systemDefault,
-// what the server keeps for a policy that names none (GET /v1/config, default_system_parallel). The console keeps
-// no default of its own, so it shows what the scheduler keeps (config/kinds.py, system_parallel). null: the
-// server did not say, as an older one during a deploy.
-export function systemSlots(doc: Record<string, any>, systemDefault: number | null): number | null {
-  return Number.isInteger(doc.system_parallel) && doc.system_parallel >= 0 ? doc.system_parallel : systemDefault;
-}
+// Settings the task policy no longer has (config/kinds.py check_task_policy ignores them). system_parallel kept
+// slots for System health's goals, whose tasks now run in the same slots as every other.
+export const TASK_POLICY_REMOVED = ["system_parallel"];
 
 // A row for each remedy the task policy sets (remedies.ts), staged at ["remedies", <name>]: a switch that stages 1
 // or 0 for one that is on or off, else a count of tries from 0 to MOST_TRIES. 0 turns a remedy off.
@@ -91,12 +93,9 @@ function remedyRows(s: Staging): [string, ReactNode, string][] {
 }
 
 // The reviewers are under AI models.
-export function TaskPolicyView({ policy, maxSandboxes, systemDefault = null, staging }: { policy: Record<string, any>; maxSandboxes: number | null; systemDefault?: number | null; staging?: Staging }) {
-  const s = staging ?? viewOnly(policy);
+export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging }) {
+  const s = droppingRemoved(staging ?? viewOnly(policy), TASK_POLICY_REMOVED);
   const doc = s.document;
-  const kept = systemSlots(doc, systemDefault);
-  // The limits below count unknown slots as none: a save above the VM is still refused by the server.
-  const system = kept ?? 0;
   return (
     <Facts
       items={[
@@ -108,7 +107,7 @@ export function TaskPolicyView({ policy, maxSandboxes, systemDefault = null, sta
               label="Parallel tasks"
               value={doc.max_parallel ?? null}
               min={1}
-              max={maxSandboxes ? Math.max(maxSandboxes - system, 1) : undefined}
+              max={maxSandboxes || undefined}
               decimalScale={0}
               display={<Text size="sm" fw={600}>{doc.max_parallel} at a time, across all goals</Text>}
               changed={changed(s, ["max_parallel"])}
@@ -116,26 +115,9 @@ export function TaskPolicyView({ policy, maxSandboxes, systemDefault = null, sta
               readOnly={s.readOnly}
               onCommit={(v) => s.stage(["max_parallel"], v)}
             />
-            <Text size="sm" c="dimmed">{ceilingLine(maxSandboxes, system)}</Text>
+            <Text size="sm" c="dimmed">{ceilingLine(maxSandboxes)}</Text>
           </Stack>,
           "How many tasks run at the same time across all goals.",
-        ],
-        [
-          "System health tasks",
-          <InlineField
-            kind="number"
-            label="System health tasks"
-            value={kept}
-            min={0}
-            max={maxSandboxes ? Math.max(maxSandboxes - (doc.max_parallel ?? 0), 0) : undefined}
-            decimalScale={0}
-            display={<Text size="sm" fw={600}>{kept === null ? "Not known. Reload the page." : kept ? `${kept} at a time` : "None: system health starts no tasks"}</Text>}
-            changed={changed(s, ["system_parallel"])}
-            reasons={s.reasons("system_parallel")}
-            readOnly={s.readOnly}
-            onCommit={(v) => s.stage(["system_parallel"], v)}
-          />,
-          "How many tasks system health's goals run at once, in slots of their own beside the parallel tasks.",
         ],
         [
           "Modes users may pick",
