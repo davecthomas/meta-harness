@@ -446,7 +446,9 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
         return
     left = {link["task_id"] for link in links if link.get("set_aside") and link.get("task_id")}
     try:
-        unfinished = await asyncio.to_thread(tasks.list, list(shown.NOT_OVER), goal["id"], None if left else 1)
+        unfinished = await asyncio.to_thread(
+            membership.current, await asyncio.to_thread(tasks.list, list(shown.NOT_OVER), goal["id"], None)
+        )
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return

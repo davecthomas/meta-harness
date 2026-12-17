@@ -173,8 +173,13 @@ OPEN_STATUSES = tuple(status for status in (*shown.NOT_OVER, *shown.OVER) if sta
 WORKFLOWS = ("running", "ended", "none", "unknown")
 # What a pull request is on the code host. none: the task has none. unknown: the code host could not be asked.
 PULLS = ("none", "open", "merged", "closed", "unknown")
-# A goal's status, or "none" for a task of no goal.
-GOALS = ("none", "planning", "active", "paused", "stalled", "budget_exhausted", "met", "canceled")
+# A goal's status, or "none" for a task of no goal, or "left" for a task whose issue its goal no longer holds
+# (planner/membership.py gone): for that task, its goal has ended.
+GOALS = ("none", "planning", "active", "paused", "stalled", "budget_exhausted", "met", "canceled", "left")
+# How a task's goal ended, in the words its decisions use: one table, so each says it the same way.
+ENDED = {"canceled": "was canceled", "met": "was completed", "left": "no longer holds its issue"}
+# The ended goals whose work is stopped, whatever it was doing: canceled, or no longer holding the task's issue.
+STOPPED = ("canceled", "left")
 # The goals whose sweep moves their tasks.
 SWEPT = ("active", "budget_exhausted")
 WAITING_ON = ("", "budget", "review", "operator_review", "workflow_change")
@@ -726,21 +731,18 @@ def _decide(facts: Facts) -> Decision:
     if status == "failed":
         return _failed(facts)
     if status == "canceled":
-        if facts.pull == "open" and facts.goal == "canceled":
-            # Whoever canceled the goal chose to stop its work. Its pull requests stay open on the code host,
-            # and none of them is something the operator is asked to act on.
+        if facts.pull == "open" and facts.goal in STOPPED:
+            # Whoever canceled the goal, or took the issue out of it, chose to stop its work. Its pull requests stay
+            # open on the code host, and none of them is something the operator is asked to act on.
             return Decision(
                 "planner",
                 "canceled",
-                "the task and its goal were canceled, and its pull request stays open on the code host",
-                kind="canceled_pull_open",
+                f"the task was canceled and its goal {ENDED[facts.goal]}, and its pull request stays open on the "
+                "code host",
+                kind="canceled_pull_open" if facts.goal == "canceled" else "issue_left_pull_open",
                 facts=_named(facts),
             )
-        if (
-            facts.stopped_by_switch
-            and facts.goal not in ("canceled", "met")
-            and facts.pull in ("none", "open", "unknown")
-        ):
+        if facts.stopped_by_switch and facts.goal not in ENDED and facts.pull in ("none", "open", "unknown"):
             return Decision(
                 "operator",
                 "stopped_by_switch",
@@ -772,8 +774,8 @@ def _failed(facts: Facts) -> Decision:
     once (_failed_ask): a cause only a person lifts, what only a person gives, a full disk, a conflict to resolve. The
     work's own causes, and a record whose cause the table lacks, take the branches below as before: a stronger model
     once, then the planner's split for a task too large for one run, then a person."""
-    if facts.goal in ("canceled", "met"):
-        ended = "was canceled" if facts.goal == "canceled" else "was completed"
+    if facts.goal in ENDED:
+        ended = ENDED[facts.goal]
         return Decision(
             "planner",
             "failed_goal_ended",
@@ -1046,15 +1048,16 @@ def _running(facts: Facts) -> Decision:
             kind="pull_request_ended_running",
             facts={"state": facts.pull, **_named(facts)},
         )
-    if facts.goal == "canceled":
+    if facts.goal in STOPPED:
         # A canceled goal's work stops, whatever its task was doing: mid-run, or waiting on a budget nobody
-        # will raise now. Its pull request, if it has one, stays open on the code host.
+        # will raise now. So does the work of an issue its goal no longer holds. Its pull request, if it has one,
+        # stays open on the code host.
         return Decision(
             "supervisor",
             "goal_ended",
-            "its goal was canceled, so its run is stopped",
+            f"its goal {ENDED[facts.goal]}, so its run is stopped",
             action="cancel_for_goal",
-            kind="goal_ended_running",
+            kind="goal_ended_running" if facts.goal == "canceled" else "issue_left_running",
         )
     if facts.waiting_on == "budget" and facts.raise_left:
         return Decision(
@@ -1159,8 +1162,8 @@ def _queued(facts: Facts) -> Decision:
             kind="pull_request_ended",
             facts={"state": facts.pull, **_named(facts)},
         )
-    if facts.goal in ("canceled", "met"):
-        ended = "was canceled" if facts.goal == "canceled" else "was completed"
+    if facts.goal in ENDED:
+        ended = ENDED[facts.goal]
         return Decision(
             "supervisor",
             "goal_ended",
@@ -1195,8 +1198,8 @@ def _queued(facts: Facts) -> Decision:
 
 
 def _blocked(facts: Facts) -> Decision:
-    if facts.goal in ("canceled", "met"):
-        ended = "was canceled" if facts.goal == "canceled" else "was completed"
+    if facts.goal in ENDED:
+        ended = ENDED[facts.goal]
         return Decision(
             "supervisor",
             "goal_ended",
@@ -1265,11 +1268,12 @@ def _blocked(facts: Facts) -> Decision:
 
 def _parked(facts: Facts) -> Decision:
     """A task whose workflow ended with its pull request open: ready, or review_unresolved."""
-    if facts.goal == "canceled" and facts.pull not in ("merged", "closed"):
+    if facts.goal in STOPPED and facts.pull not in ("merged", "closed"):
         return Decision(
             "planner",
             "goal_ended",
-            "its goal was canceled, so nothing more is done for it: its pull request stays open on the code host",
+            f"its goal {ENDED[facts.goal]}, so nothing more is done for it: its pull request stays open on the code "
+            "host",
             kind="canceled_pull_open",
             facts=_named(facts),
         )
@@ -1854,6 +1858,7 @@ RULES: dict[str, Rule] = {
     "needs_github_app": Rule(("needs_github_app",), _OP),
     "needs_sandbox_change": Rule(("needs_sandbox_change",), _OP),
     "canceled_pull_open": Rule(("canceled", "goal_ended"), _PLAN),
+    "issue_left_pull_open": Rule(("canceled",), _PLAN),
     "stopped_by_switch": Rule(("stopped_by_switch",), _OP),
     "canceled_with_pull_request": Rule(("canceled_with_pull_request",), _OP),
     "canceled": Rule(("canceled",), _PLAN),
@@ -1878,6 +1883,7 @@ RULES: dict[str, Rule] = {
     "no_workflow_admitted": Rule(("no_workflow",), _SUP),
     "stopping": Rule(("stopping",), _WF),
     "goal_ended_running": Rule(("goal_ended",), _SUP),
+    "issue_left_running": Rule(("goal_ended",), _SUP),
     "goal_ended_not_started": Rule(("goal_ended",), _SUP),
     "budget_hold_raise": Rule(("budget_hold_raise",), _SUP, "", "raise_left"),
     "budget_hold_ceiling_ended": Rule(("budget_hold_ceiling",), _SUP),

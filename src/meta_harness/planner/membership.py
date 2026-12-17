@@ -82,6 +82,33 @@ def leave(goal_id: str, ref: str, force: bool, who: str, tasks: TaskClient, even
     return {"goal_id": goal_id, "dropped": ref, "task_canceled": ended}
 
 
+def gone(tasks: list[dict]) -> set[str]:
+    """The ids of the tasks whose issue left the goal the task was made for: the goal removed the issue, or
+    another goal holds it now. One read of the links, for any number of tasks of any goals. A task with no issue
+    (a planning run's) or whose issue no goal has a link for is not among them."""
+    refs = {t["external_ref"] for t in tasks if t.get("goal_id") and t.get("external_ref")}
+    if not refs:
+        return set()
+    with db.session(work.current(), autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT ref, goal_id, dropped FROM planner.issue_link WHERE ref = ANY(%s)", (list(refs),)
+        ).fetchall()
+    holder = {ref: (goal_id, dropped) for ref, goal_id, dropped in rows}
+    return {
+        t["id"]
+        for t in tasks
+        if (found := holder.get(t.get("external_ref") or "")) and (found[0] != t.get("goal_id") or found[1])
+    }
+
+
+def current(tasks: list[dict]) -> list[dict]:
+    """The tasks that are still their goal's work: every reader of a goal's current work (what needs a person,
+    its standing, its progress, the Task Manager's moves) takes its tasks through here. Spend and history read
+    every task by its goal_id."""
+    left = gone(tasks)
+    return [t for t in tasks if t["id"] not in left]
+
+
 def removed(goal_id: str) -> list[dict[str, Any]]:
     """The issues taken out of the goal, by a person or by its plan, newest first, each with its title as the
     goal last read it: what the goal's page offers to add back."""

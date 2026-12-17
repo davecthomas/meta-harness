@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import auth, db, github_user, kept, outside, owners
 from meta_harness import said as plain_words
+from meta_harness.planner import membership
 from meta_harness.planner import (
     actions,
     budget,
@@ -153,7 +154,7 @@ def by_id(goal_id: str, tasks: Any, most: int = ALL) -> tuple[dict, list[dict]]:
     """The goal, and what it needs now. tasks: the Task API client."""
     with db.session(autocommit=True) as conn:
         goal = store.get(conn, goal_id)
-    return goal, of_goal(goal, tasks.list(None, goal_id, None), most)
+    return goal, of_goal(goal, membership.current(tasks.list(None, goal_id, None)), most)
 
 
 def plan_waits(found: list[dict]) -> bool:
@@ -314,7 +315,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     for goal in goals:
         title = goal.get("title") or (goal.get("statement") or "")[:120]
         try:
-            its_tasks = tasks.list(None, goal["id"], None)
+            its_tasks = membership.current(tasks.list(None, goal["id"], None))
             needs = of_goal(goal, its_tasks)
         except Exception as err:  # noqa: BLE001 - one goal's trouble does not hide the others' needs
             # Most often the task API did not answer.
