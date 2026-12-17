@@ -4,9 +4,10 @@ After=docker.service
 Requires=docker.service
 
 [Service]
-EnvironmentFile=/etc/meta-harness/env
+# The user, the password and the database come from a file only root reads (deploy/vm/boot.sh), never the
+# command line: the journal records a process's command line, and the Ops Agent sends the journal to Cloud Logging.
 ExecStartPre=-/usr/bin/docker rm -f mh-postgres
-ExecStart=/usr/bin/docker run --rm --name mh-postgres -p 127.0.0.1:5444:5432 -v /var/lib/meta-harness/postgres:/var/lib/postgresql/data -e POSTGRES_USER=mh -e POSTGRES_PASSWORD=${MH_POSTGRES_PASSWORD} -e POSTGRES_DB=mh postgres:16.4@sha256:e62fbf9d3e2b49816a32c400ed2dba83e3b361e6833e624024309c35d334b412
+ExecStart=/usr/bin/docker run --rm --name mh-postgres -p 127.0.0.1:5444:5432 -v /var/lib/meta-harness/postgres:/var/lib/postgresql/data --env-file /etc/meta-harness/postgres.env postgres:16.4@sha256:e62fbf9d3e2b49816a32c400ed2dba83e3b361e6833e624024309c35d334b412
 ExecStop=/usr/bin/docker stop mh-postgres
 Restart=always
 RestartSec=3
