@@ -29,11 +29,10 @@ won't do is left as it is. A sighting after the deploy, verified or not, is a re
 counts, so records a reporter held from before the deploy never regress. The issue opens again with a comment saying
 when and how often, unless a person closed it as won't do (the problem is then dismissed for good, as filing does
 for such a close) or a goal other than the one whose task fixed it holds it (it is left alone and the row says so).
-It loses System health's label
-before it opens, so a goal that watches the label leaves it to a sysadmin. The problem is filed again on it, with
-its count of regressions, which keeps it from ever starting a goal on its own; a return after an assumed
-deploy is reported the same way but not counted, since the fix may not have been live. Needs you then asks the
-sysadmin to fix it (actions.for_health).
+It loses System health's label before it opens, so a goal that watches the label leaves it to a sysadmin. The
+problem is filed again on it, with its count of regressions, which keeps it from ever starting a goal on its own; a
+return after an assumed deploy is reported the same way but not counted, since the fix may not have been live.
+Needs you then asks the sysadmin to fix it (actions.for_health).
 
 A step the tracker or the code host refused is tried at the next pass. An outage is logged for the outage rules
 (outside.py) and tried until it ends. A refusal for good is kept on the row (`fix_error`), logged once, and after
