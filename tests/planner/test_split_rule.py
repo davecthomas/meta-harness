@@ -65,7 +65,9 @@ def test_the_planner_and_the_sizer_are_told_the_same_rule_and_no_longer_to_prefe
 
     for told in (prompt, sizer):
         assert "The same edit repeated across many files is one change" in told
-        assert f"at most {split_rule.max_parts()} tasks" in told
+        assert "An issue stays one task unless one coding run cannot finish it" in told
+        assert f"at most {split_rule.max_parts()}." in told
         assert "Where an issue says how its work is divided" in told
     assert "Prefer several small" not in prompt
+    assert "stays one task: it names the files it touches" in prompt
     assert "several separable changes" not in str(sizing.SIZE_SCHEMA)

@@ -1,1 +1,1 @@
-Split one issue into at most $parts tasks. Fewer is better: each task is a pull request with its own checks and review. A task of a line or two joins the task beside it.
+An issue stays one task unless one coding run cannot finish it. Only then split it, into as few tasks as the work needs and at most $parts. Each task is a pull request with its own checks and review. A task of a line or two joins the task beside it.
