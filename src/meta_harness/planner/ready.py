@@ -6,7 +6,8 @@ that waits where it is, makes no task for it and plans nothing over it. How the 
 nothing. An issue a person chose (Include, a pick by hand, Run as written) is moved to its pick-up status first
 (`move_in`), and taken in from there. Only work that has begun settles an issue whatever its status: one with a
 task, and one the goal's approved plan took in, since Muxxy moves an issue through its statuses as it works. A part
-of an issue the goal split was written in its pick-up status by the issue builder.
+of an issue the goal split was written in its pick-up status by the issue builder. An issue whose move there failed
+is on the retry list (filings.py), and waits for the move whatever the plan or the split recorded of it.
 
 A project with statuses whose pick-up status nobody chose has nothing ready: each of its issues waits for
 `NOT_CHOSEN`, Needs you asks a sysadmin to choose one, and the goal says why. `chosen` is the one check that refuses
@@ -19,6 +20,7 @@ written it, still holds it.
 """
 
 import logging
+from collections.abc import Collection
 from typing import Any
 
 from meta_harness import db, goal_repos, issue_text
@@ -42,13 +44,35 @@ LEAVE_OUT = "leave_out"
 SETTLED = ("task_id", "planned_at")
 
 
-def waits(issue: Issue, link: dict[str, Any] | None, part: bool = False) -> bool:
+def waits(issue: Issue, link: dict[str, Any] | None, part: bool = False, unmoved: bool = False) -> bool:
     """Whether the goal leaves the issue where it is, for its status: the one test of every goal. link: the goal's
-    link to it, None before it has one. part: it is a part of an issue this goal split."""
+    link to it, None before it has one. part: it is a part of an issue this goal split. unmoved: it is on the retry
+    list (filings.waiting_refs): Muxxy filed it and its move to the pick-up status failed. Then only its task settles
+    it: the plan's record of it and its place in a split were written before the move, and say nothing of its status.
+    Taken in from Draft, it would start a task, and the retry list would stop trying to move it."""
     link = link or {}
-    if not issue.awaits_status or part:
+    if not issue.awaits_status or link.get("task_id"):
         return False
-    return not any(link.get(key) for key in SETTLED)
+    if unmoved:
+        return True
+    return not (part or link.get("planned_at"))
+
+
+def unmoved(events: Any, refs: Collection[str]) -> set[str]:
+    """Which of REFS are on the retry list (filings.waiting_refs), for `waits`: read once for them all, and only when
+    there is one to look up. A list that cannot be read counts each as on it: an issue out of its pick-up status then
+    waits for the next look, rather than start from Draft."""
+    if not refs:
+        return set()
+    try:
+        return set(refs) & filings.waiting_refs(events)
+    except Exception as err:  # noqa: BLE001 - the issues wait for the next look
+        log.warning(
+            "could not read which issues wait to be moved to their pick-up status: %s",
+            err,
+            extra={"problem": "outside"},
+        )
+        return set(refs)
 
 
 def waiting(link: dict[str, Any]) -> bool:

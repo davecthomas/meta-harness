@@ -197,6 +197,7 @@ from meta_harness.planner.tracker import Tracker, TrackerError, outside_author, 
 from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import ASSIGNEE, Source
+from meta_harness.trackers.base import Issue as TrackerIssue
 from meta_harness.supervisor import explain, failures, ledger, pulls
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
@@ -691,7 +692,17 @@ def create_app(
             for i in found.values()
             if i.state == "open" and i.ref not in under_way and holders.get(i.ref, goal["id"]) == goal["id"]
         ]
-        waiting = [i for i in open_issues if ready.waits(i, mine.get(i.ref), i.ref in parts)]
+
+        # The retry list decides only for an issue out of its pick-up status that a plan's record or a split would
+        # settle: each such issue is looked up on it.
+        def settles(i: TrackerIssue) -> bool:
+            link = mine.get(i.ref) or {}
+            return (
+                bool(i.awaits_status) and not link.get("task_id") and (i.ref in parts or bool(link.get("planned_at")))
+            )
+
+        unmoved = await asyncio.to_thread(ready.unmoved, events, [i.ref for i in open_issues if settles(i)])
+        waiting = [i for i in open_issues if ready.waits(i, mine.get(i.ref), i.ref in parts, i.ref in unmoved)]
         left_out = {i.ref for i in waiting}
         planned = [
             # Anyone may open an issue, and the planning agent reads these as its instructions' material. So an

@@ -267,6 +267,17 @@ def unmoved(events: Any, states: Sequence[str] = ASKED) -> list[dict[str, str]]:
     return [item for item in reversed(last.values()) if item["state"] in states]
 
 
+def waiting_refs(events: Any) -> set[str]:
+    """The refs on the retry list: issues Muxxy filed and could not move to their pick-up status, that no try since
+    moved. Read as the deployment, whoever asks: the list's events name no goal.
+
+    Raises:
+        Exception: The events could not be read.
+    """
+    with LIST_READER.run():
+        return {item["ref"] for item in unmoved(events, WAITING)}
+
+
 def _pickup_events(events: Any) -> list[dict[str, Any]]:
     """Every PICKUP_EVENT event, oldest first, read forward a page at a time until a page comes back short."""
     found: dict[int, dict[str, Any]] = {}

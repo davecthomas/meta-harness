@@ -1288,6 +1288,9 @@ no task and is in no plan. Muxxy writes nothing into it either: the issue builde
 pick-up status ([Taking in an issue](#taking-in-an-issue)). Only work that has begun settles an issue whatever its
 status: one with a task, and one the goal's approved plan took in (`planned_at`), since Muxxy moves an issue through its
 statuses as it works. A part of an issue this goal split is not held: the issue builder wrote it in its pick-up status.
+Muxxy writes the plan's record and the split's before it moves the issue, so neither settles an issue on the retry list
+(`filings.waiting_refs`). That issue waits, with no task, until a recheck moves it. With a task, the recheck would
+stop trying (`started`). A list that cannot be read counts each such issue as on it (`ready.unmoved`).
 
 A person's choice moves the issue first, then Muxxy takes it in from its pick-up status like any other issue
 (`ready.move_in`, one try through `filings.move_chosen`):
