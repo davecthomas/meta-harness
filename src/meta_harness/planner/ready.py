@@ -1,34 +1,54 @@
 """Issues that are not in the status their project asks for before a goal takes them in.
 
 A tracker says which status an issue waits for (`Issue.awaits_status`; for Jira, its project's pick-up status).
-A goal leaves such an issue where it is: no task is made for it, and no plan is made over it. It is kept on the
-goal's list as one that waits, for the goal's owner to include or leave out. Their answer is for the status
-alone. Every other reason to hold an issue, such as an outsider having written it, still holds it.
+Muxxy picks up only issues in their pick-up status, by one test for every goal (`waits`): a goal leaves an issue
+that waits where it is, makes no task for it and plans nothing over it. How the issue joined the goal changes
+nothing. An issue a person chose (Include, a pick by hand, Run as written) is moved to its pick-up status first
+(`move_in`), and taken in from there. Only work that has begun settles an issue whatever its status: one with a
+task, and one the goal's approved plan took in, since Muxxy moves an issue through its statuses as it works. A part
+of an issue the goal split was written in its pick-up status by the issue builder.
 
-Some issues wait for no status: one picked by hand or run anyway, one the goal's plan covers, a part of an
-issue the goal split, and one that has a task. Muxxy moves an issue through its statuses as it works, so the status says
-nothing about work that has begun.
+A project with statuses whose pick-up status nobody chose has nothing ready: each of its issues waits for
+`NOT_CHOSEN`, Needs you asks a sysadmin to choose one, and the goal says why. `chosen` is the one check that refuses
+such a project before Muxxy files an issue there or starts a goal on it. A tracker with no statuses (GitHub, Muxxy's
+own) has an open issue ready.
+
+An issue that waits for a chosen status is kept on the goal's list, for its owner to include, which moves it, or to
+leave out. Their answer is for the status alone. Every other reason to hold an issue, such as an outsider having
+written it, still holds it.
 """
 
+import logging
 from typing import Any
 
 from meta_harness import db, goal_repos, issue_text
-from meta_harness.planner import sizing, store, yolo
+from meta_harness.planner import filings, sizing, store, yolo
 from meta_harness.planner.tracker import acceptance_checks, issue_paths
-from meta_harness.trackers.base import Issue
+from meta_harness.trackers.base import (
+    NO_STATUS,
+    NOT_CHOSEN,
+    UNSET,
+    Issue,
+    NoPickupStatus,
+    Pickup,
+    TrackerError,
+    TrackerSettingError,
+)
 
-INCLUDE, LEAVE_OUT = "include", "leave_out"
-# What settles an issue whatever its status: work that has begun, or someone having chosen it already.
-SETTLED = ("task_id", "picked", "run_anyway", "planned_at")
+log = logging.getLogger("meta_harness.planner")
+
+LEAVE_OUT = "leave_out"
+# What settles an issue whatever its status: work that has begun.
+SETTLED = ("task_id", "planned_at")
 
 
 def waits(issue: Issue, link: dict[str, Any] | None, part: bool = False) -> bool:
-    """Whether the goal leaves the issue where it is, for its status. link: the goal's link to it, None before
-    it has one. part: it is a part of an issue this goal split."""
+    """Whether the goal leaves the issue where it is, for its status: the one test of every goal. link: the goal's
+    link to it, None before it has one. part: it is a part of an issue this goal split."""
     link = link or {}
     if not issue.awaits_status or part:
         return False
-    return not any(link.get(key) for key in SETTLED) and link.get("status_choice") != INCLUDE
+    return not any(link.get(key) for key in SETTLED)
 
 
 def waiting(link: dict[str, Any]) -> bool:
@@ -38,8 +58,13 @@ def waiting(link: dict[str, Any]) -> bool:
         and link.get("state") == "open"
         and not any(link.get(key) for key in SETTLED)
         and not link.get("dropped")
-        and link.get("status_choice") != INCLUDE
     )
+
+
+def unchosen(found: Any) -> bool:
+    """Whether an issue, or a goal's link to one, waits because its project's pick-up status is not chosen."""
+    awaits = found.get("awaits_status") if isinstance(found, dict) else getattr(found, "awaits_status", "")
+    return awaits == NOT_CHOSEN
 
 
 def record(goal: dict[str, Any], issues: list[Issue]) -> list[dict[str, Any]]:
@@ -68,8 +93,16 @@ def record(goal: dict[str, Any], issues: list[Issue]) -> list[dict[str, Any]]:
 
 
 def undecided(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The issues that wait for a status and that the goal's owner has chosen nothing for."""
-    return [link for link in links if waiting(link) and not link.get("status_choice")]
+    """The issues that wait for a chosen status and that the goal's owner has not left out: what Choose issues asks
+    about. One whose project has no pick-up status is a sysadmin's to settle (unchosen_of), so nobody is asked to
+    include it."""
+    return [link for link in links if waiting(link) and not unchosen(link) and link.get("status_choice") != LEAVE_OUT]
+
+
+def unchosen_of(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The issues that wait because their project's pick-up status is not chosen: the goal takes in none of them
+    until a sysadmin chooses one."""
+    return [link for link in links if waiting(link) and unchosen(link)]
 
 
 def waits_for_choice(goal_id: str) -> bool:
@@ -78,17 +111,87 @@ def waits_for_choice(goal_id: str) -> bool:
         return bool(undecided(store.links(conn, goal_id)))
 
 
+def waits_for_pickup(goal_id: str) -> bool:
+    """Whether the goal has an issue that waits for its project's pick-up status to be chosen, as it was last
+    found."""
+    with db.session(autocommit=True) as conn:
+        return bool(unchosen_of(store.links(conn, goal_id)))
+
+
 def set_aside(link: dict[str, Any], goal: dict[str, Any]) -> bool:
     """Whether the goal goes on without the issue, so it can be met while the issue stays open: its owner left
-    it out, or the goal is yolo, which asks nobody."""
-    return waiting(link) and (link.get("status_choice") == LEAVE_OUT or goal.get("autonomy") == yolo.YOLO)
+    it out, or the goal is yolo, which asks nobody. Never one whose project has no pick-up status: the goal waits
+    for a sysadmin to choose one, and Needs you says so."""
+    if not waiting(link) or unchosen(link):
+        return False
+    return link.get("status_choice") == LEAVE_OUT or goal.get("autonomy") == yolo.YOLO
 
 
-async def asked_for(tracker: Any) -> str:
-    """The status the goal's project asks for, "" when any open issue will do. The issue builder moves each
-    issue Muxxy creates there to it, so each has to be complete before it is created."""
+async def pickup(tracker: Any) -> Pickup:
+    """The pick-up state of the project TRACKER is bound to (Tracker.ready_status): no statuses, not chosen, or a
+    status by name. Wherever Muxxy finds a project whose pick-up status is not chosen, what needs the operator lists
+    it for a sysadmin, once, until one is chosen (filings.pickup_read). A tracker with no such read has no
+    statuses."""
     read = getattr(tracker, "ready_status", None)
-    return str(await read() or "") if read else ""
+    found = await read() if read is not None else Pickup(NO_STATUS)
+    if said := filings.pickup_read(found):
+        log.warning(
+            "Muxxy found a project with no pick-up status. %s",
+            said,
+            extra={"problem": "setup", "fix_at": "config:trackers"},
+        )
+    return found
+
+
+async def chosen(tracker: Any) -> Pickup:
+    """The one check before Muxxy files an issue in a project or starts a goal on it: the project's pick-up state,
+    refused while nobody chose its pick-up status, since nothing there would ever be ready. A tracker with no
+    statuses (GitHub, Muxxy's own) passes: an issue there is written open, which is ready.
+
+    Raises:
+        NoPickupStatus: The project has statuses and no pick-up status. Its text says where a sysadmin chooses one.
+    """
+    found = await pickup(tracker)
+    if found.state == UNSET:
+        raise NoPickupStatus(found.said)
+    return found
+
+
+async def move_in(tracker: Any, ref: str) -> Pickup:
+    """Moves an issue a person chose (Include, a pick by hand, Run as written) to its project's pick-up status, so
+    Muxxy takes it in from there as it takes any issue. One already there, or of a tracker with no statuses, stays
+    as it is. Returns its project's pick-up state.
+
+    Raises:
+        NoPickupStatus: Its project has no pick-up status to move it to.
+        TrackerError: It did not move, saying why; it still waits. A setting error when the tracker's workflow
+            refused the move.
+    """
+    found = await chosen(tracker)
+    if found.state == NO_STATUS:
+        return found
+    tried = await filings.move_chosen(tracker, ref)
+    if tried.state in ("", filings.READY):
+        return found
+    status = found.status or "its pick-up status"
+    said = f"The tracker didn't move it to {status}, so Muxxy can't pick it up: {tried.reason}"
+    if tried.state == filings.NO_PICKUP:
+        raise NoPickupStatus(tried.reason)
+    if isinstance(tried.error, TrackerSettingError):
+        raise TrackerSettingError(said, fix_at=tried.error.fix_at)
+    raise TrackerError(said, retryable=isinstance(tried.error, TrackerError) and tried.error.retryable)
+
+
+async def move_picked(tracker: Any, refs: list[str]) -> list[str]:
+    """Moves each issue a person picked by hand to its project's pick-up status (move_in). Returns a sentence for
+    each one that did not move, which waits on the goal until it is in that status or its owner includes it."""
+    said = []
+    for ref in refs:
+        try:
+            await move_in(tracker, ref)
+        except (TrackerError, ValueError) as err:
+            said.append(f"{ref}: {str(err).rstrip('.')}.")
+    return said
 
 
 def incomplete(drafts: list[dict[str, Any]]) -> list[str]:

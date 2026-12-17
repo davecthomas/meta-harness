@@ -71,10 +71,15 @@ class TrackerSettingError(errors.SettingError, TrackerError):
 
 
 # What `make_ready` did with an issue: moved it to the status its project asks for, or found it there already.
-# NO_STATUS: the tracker has no status to wait for (GitHub, the own tracker), so any open issue will do. UNSET:
-# the issue's project names no pick-up status though its tracker has statuses, so the issue stays in the status
-# the tracker first gave it until a person moves it.
+# NO_STATUS: the tracker has no status to wait for (GitHub, the own tracker), so an open issue is ready. UNSET:
+# the issue's project names no pick-up status though its tracker has statuses, so nothing in it is ready and the
+# issue stays in the status the tracker first gave it.
 MOVED, THERE, NO_STATUS, UNSET = "moved", "there", "no_status", "unset"
+# A project's pick-up state (`ready_status`) is one of three: NO_STATUS, UNSET, or CHOSEN, with the status by name.
+CHOSEN = "chosen"
+# What an issue's `awaits_status` holds while its project's pick-up status is not chosen (UNSET): a value of its own,
+# never a status's name, so the issue waits like any other that is not ready.
+NOT_CHOSEN = "(no pick-up status)"
 
 
 @dataclass(frozen=True)
@@ -90,6 +95,27 @@ class Ready:
     setting: str = ""
     # With UNSET: what the empty setting leaves undone and where to set it, in the tracker's words.
     said: str = ""
+
+
+@dataclass(frozen=True)
+class Pickup:
+    """A project's pick-up state, as `ready_status` reads it: one of three answers, never an empty string for two."""
+
+    # NO_STATUS: the tracker has no statuses, so an open issue is ready. UNSET: the project has statuses and nobody
+    # chose its pick-up status, so nothing in it is ready. CHOSEN: `status` names the status an issue needs.
+    state: str
+    status: str = ""
+    # The setting that names it, as `Ready.setting` does; "" for a tracker with no statuses.
+    setting: str = ""
+    # With UNSET: what the empty setting leaves undone and where a sysadmin sets it, as `Ready.said` says it.
+    said: str = ""
+
+
+class NoPickupStatus(TrackerSettingError):
+    """A project with statuses whose pick-up status nobody chose: Muxxy files nothing there and starts no goal on it,
+    since nothing in it would be ready. The text is the tracker's `Pickup.said`, which names the setting."""
+
+    fix_at = "config:trackers"
 
 
 @dataclass
@@ -117,8 +143,8 @@ class Issue:
     # The issue's status by the tracker's own name for it (Jira: Draft, Ready for Development). Empty where the
     # tracker has none but open and closed.
     status: str = ""
-    # The status the issue needs before a goal takes it in, when it is in another. Empty when it is in that
-    # status, or its project asks for none.
+    # The status the issue needs before a goal takes it in, when it is in another; NOT_CHOSEN while its project's
+    # pick-up status is not chosen. Empty when it is in that status, or its tracker has no statuses.
     awaits_status: str = ""
     # How a closed issue was closed (CLOSED_DONE or CLOSED_WONT_DO). Empty while it is open, and where the tracker
     # does not say.
@@ -253,9 +279,9 @@ class Tracker(Protocol):
         already. Raises TrackerError when the tracker has no such move for the issue, saying what to do."""
         ...
 
-    async def ready_status(self) -> str:
-        """The status an issue needs before the bound goal takes it in, by the tracker's own name for it. ""
-        when any open issue will do."""
+    async def ready_status(self) -> Pickup:
+        """The bound goal's project's pick-up state: NO_STATUS for a tracker with no statuses, UNSET while nobody
+        chose the project's pick-up status, else CHOSEN with the status by the tracker's own name for it."""
         ...
 
     async def make_ready(self, ref: str) -> Ready:

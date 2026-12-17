@@ -108,7 +108,8 @@ def approve(monkeypatch, filed_without_a_database):
 
 
 def jira_for(the_goal: dict, jira: MockJira) -> JiraTracker:
-    site = Site(site="https://example.atlassian.net")
+    # A project with a pick-up status: Muxxy files nothing in one with none (ready.chosen).
+    site = Site(site="https://example.atlassian.net", projects={"VL": {"pickup_status": "Ready for Development"}})
     adapter = JiraTracker("bot@example.com", "t", site=lambda: site, transport=httpx.MockTransport(jira))
     return adapter.bound(Source(repos=tuple(the_goal["repos"]), settings=the_goal["tracker_settings"]))
 

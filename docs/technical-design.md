@@ -1264,8 +1264,8 @@ tracker](#issue-trackers).
   goal holds is left out of a new goal, and the answer says so. A goal started from another goal's
   [What's left](#whats-left) takes every issue it was given or is not saved. An ended goal's issue moves to the new
   goal. A goal of another person is told of as "another person's goal", never by name (`owners.named_goal`).
-- A Jira project's `pickup_status` can hold back issues in other statuses (`planner/ready.py`). The issue builder
-  moves every issue Muxxy files to it ([Filing an issue](#filing-an-issue)).
+- Muxxy picks up only issues in their pick-up status ([Picking up](#picking-up)). The issue builder moves every issue
+  Muxxy files to it ([Filing an issue](#filing-an-issue)).
 - Removing an issue cancels its unfinished task. If the task has an open pull request, removal needs `force` and
   leaves the pull request open.
 - The Remove dialog can also close the issue as won't do (`planner/close_removed.py`), after a comment that says who
@@ -1273,6 +1273,51 @@ tracker](#issue-trackers).
   without doing it", or to Won't Do when the project sets none.
 - Jira's sign-in goes only to an https `*.atlassian.net` host, or one in `MH_JIRA_ALLOWED_HOSTS`. Muxxy checks this on
   save and before each request.
+
+### Picking up
+
+A tracker's `ready_status()` gives its project's pick-up state as one of three answers (`trackers.base.Pickup`):
+
+- **No statuses** (`NO_STATUS`): GitHub and Muxxy's own tracker. An open issue is ready.
+- **Not chosen** (`UNSET`): a Jira project whose `pickup_status` is empty. Nothing in it is ready. An open issue there
+  waits for `NOT_CHOSEN` (`(no pick-up status)`) in its `awaits_status`.
+- **Chosen** (`CHOSEN`): the status by name. An open issue in another status waits for it.
+
+One test decides for every goal whether it takes an issue in: `ready.waits`. An issue that waits stays where it is,
+gets no task and is in no plan. Only work that has begun settles an issue whatever its status: one with a task, and
+one the goal's approved plan took in (`planned_at`), since Muxxy moves an issue through its statuses as it works. A
+part of an issue this goal split is not held: the issue builder wrote it in its pick-up status.
+
+A person's choice moves the issue first, then Muxxy takes it in from its pick-up status like any other issue
+(`ready.move_in`, one try through `filings.move_chosen`):
+
+- **Include**, on the goal's issues that aren't ready (`POST /v1/goals/{id}/issues/statuses`). An issue that did not
+  move still waits. `not_moved` gives the reason, which the dialog shows beside its button. Leave out keeps the issue
+  waiting, and the goal goes on without it. A YOLO goal asks nobody and goes on without them.
+- **A pick by hand**, in New goal and Add issues. An issue that did not move waits, and `said` says why.
+- **Run as written** on a held issue, also as a set-aside issue's button. When the move fails, the hold stays and the
+  error says why.
+
+A move that worked takes the issue off the retry list ([Filing an issue](#filing-an-issue)). One that failed is not
+added to it: the person who pressed sees the reason.
+
+While a project's pick-up status is not chosen, a goal on it takes in nothing and plans nothing, whatever its autonomy:
+
+- `plan_one` waits, and the goal stays in planning. The plan says why (`stopped`).
+- Its Needs you has `choose_pickup`, a need its owner sees.
+- The deployment's Needs you lists the project's setting once (`filings.pickup_read`, `fallback.unset`), also as
+  `choose_pickup`. Its button opens Issue trackers.
+
+`ready.chosen` is the one check that refuses such a project. It raises `NoPickupStatus`, a tracker setting error whose
+text says where a sysadmin chooses one. These call it:
+
+- the issue builder, before it files or pays for anything;
+- a plan's approval when the plan has new tasks;
+- New goal, which the Self-healing system card saves through.
+
+The console shows an Open Issue trackers button beside that error (`components/Failed.tsx`). Change goal cannot change
+a goal's tracker or project, so no other step checks it. The Jira setting shows an empty pick-up status as
+"None, so Muxxy picks up nothing".
 
 ### Picking repos
 
@@ -1576,7 +1621,7 @@ thing, read from its records by `plan_pass.waits_on`:
 
 | It waits on | The turn |
 |---|---|
-| Its first planning run, or its owner's choice among issues that are not ready | Starts the first run, once the choice is made |
+| Its first planning run, or its owner's choice among issues that are not ready | Starts the first run, once the choice is made and its project has a pick-up status |
 | A planning task | Saves the task's plan when it has ended |
 | A review that is due | Starts the review |
 | A running review | Reads it when it has ended, and sends the planner back for what blocks |
@@ -1702,7 +1747,10 @@ and epic (`planning.py`), a split's parts (`split_issue.py`), a goal's own issue
 (`goal_issue.py`), a review's follow-ups (`follow_ups.py`), the security alerts' issues (`security_alerts.py`) and
 System health's issues (`health/filing.py`). Each creator writes a `Draft`: its filing key, repo, title, body, labels,
 parent, who and what it names in its provenance, who wrote the body, and the goal that holds it or the person to
-assign. `write` does the same steps for each, in order:
+assign. `write` first checks the project's pick-up state (`ready.chosen`, [Picking up](#picking-up)). Before anything
+is made or paid for, a project with statuses and no pick-up status gets nothing, and `write` raises `NoPickupStatus`,
+a `TrackerError` each creator goes on past. A tracker with no statuses gets the issue open, which is ready. Then
+`write` does the same steps for each draft, in order:
 
 1. Signs it: the provenance line names the goal, the task, who filed it, the model and the filing key's mark.
 2. Files it once for its key (`filings.once`). It records the key before it asks the tracker. A try cut between
@@ -1794,7 +1842,7 @@ Muxxy asks about each `refused` and `untried` issue on the list in one place. Fo
 goal's page asks its owner (`filings.unmoved_of`, `ready.needs`). Needs you lists every other one as
 `move_filed_issue`, for a sysadmin only (`needs.unmoved_part`, `actions.for_unmoved`). The need gives the tracker's
 reason and says to change the issue's workflow or the pick-up status under Configuration, Issue trackers. A project
-with no pick-up status stays one `fix_setting` need for the project.
+with no pick-up status stays one `choose_pickup` need for the project, whose button opens Issue trackers.
 
 ### Picking issues
 

@@ -62,6 +62,7 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   send_to_self_healing: { needs: [about("send_to_self_healing", { signature: "s-1" })] },
   // With no ref: one with a ref reads the goal's issues in the check below, and this need is about no goal.
   move_filed_issue: { needs: [about("move_filed_issue")] },
+  choose_pickup: { needs: [about("choose_pickup"), about("choose_pickup", { goal_id: "" })] },
   check_events: { needs: [about("check_events", { search: "could not read" }), about("check_events")] },
   fix_problem: { needs: [about("fix_problem", { search: "could not read" })] },
   stuck_goal: { needs: [about("stuck_goal"), about("stuck_goal", { ref: ISSUE })] },

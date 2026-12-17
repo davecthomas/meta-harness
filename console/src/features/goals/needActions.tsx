@@ -235,6 +235,8 @@ export type NeedAction =
   // An issue Muxxy filed on its own that its tracker would not move to its project's pick-up status
   // (planner/actions.py MOVE_ISSUE).
   | "move_filed_issue"
+  // A project with no pick-up status, so Muxxy picks up none of its issues (planner/actions.py CHOOSE_PICKUP).
+  | "choose_pickup"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
   | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step" | "choose_repo";
 // The needs that ask to raise a goal's budget: a goal its budget stopped, and a watching goal its month's budget
@@ -371,7 +373,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       const issues = <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
       return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={issues} shown={heldShown} onDone={onDone} /> : issues;
     }
-    // Issues that are not in the status their project needs: which of them to include anyway.
+    // Issues that are not in the status their project needs: which of them to move there and include.
     case "choose_issues":
       return <ChooseIssues goalId={goalId} onDone={onDone} />;
     case "grant_github":
@@ -416,6 +418,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     // A filed problem that waits for a sysadmin: its issue gets System health's label.
     case "send_to_self_healing":
       return <SendToSelfHealing signature={need.signature ?? ""} onDone={onDone} />;
+    // A project with no pick-up status: Issue trackers, where a sysadmin chooses one.
+    case "choose_pickup":
+      return <Button size="xs" variant="default" component={Link} to="/config?kind=trackers">Open Issue trackers</Button>;
     // An issue Muxxy filed that did not reach its project's pick-up status: Issue trackers, where the pick-up
     // status is chosen, then the issue itself, whose workflow may lack the move.
     case "move_filed_issue": {

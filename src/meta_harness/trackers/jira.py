@@ -52,6 +52,7 @@ from meta_harness import outbound
 from meta_harness import remote
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.trackers.base import (
+    CHOSEN,
     CLOSED_DONE,
     CLOSED_WONT_DO,
     ASSIGNEE,
@@ -59,6 +60,7 @@ from meta_harness.trackers.base import (
     IN_PROGRESS,
     IN_REVIEW,
     MOVED,
+    NOT_CHOSEN,
     STATUSES,
     THERE,
     TODO,
@@ -67,6 +69,7 @@ from meta_harness.trackers.base import (
     Listed,
     Listing,
     Marked,
+    Pickup,
     Ready,
     Setting,
     Source,
@@ -151,7 +154,8 @@ class Site:
         return dict((self.projects.get(project) or {}).get("statuses") or self.statuses)
 
     def pickup_status_of(self, project: str) -> str:
-        """The status an issue of the project needs before a goal takes it in: empty when any open one will do."""
+        """The status an issue of the project needs before a goal takes it in: empty while nobody chose one, and
+        then nothing in the project is ready."""
         return str((self.projects.get(project) or {}).get(PICKUP) or "").strip()
 
     def unplanned_status_of(self, project: str) -> str:
@@ -734,7 +738,7 @@ class JiraTracker:
             author=(fields.get("reporter") or {}).get("displayName") or "",
             parent=ref_for(key) if (key := (fields.get("parent") or {}).get("key")) else None,
             status=status,
-            awaits_status=wanted if not done and wanted.lower() != status.strip().lower() else "",
+            awaits_status=_awaits(wanted, status) if not done else "",
             # A done status with a name for work that will not be done (WONT_DO) was closed undone.
             closed_as=(CLOSED_WONT_DO if status.strip().lower() in WONT_DO else CLOSED_DONE) if done else "",
         )
@@ -1066,9 +1070,14 @@ class JiraTracker:
         self._open.clear()
         return True
 
-    async def ready_status(self) -> str:
-        """The goal's project's pick-up status; "" when it asks for none."""
-        return self._site().pickup_status_of(self._project())
+    async def ready_status(self) -> Pickup:
+        """The goal's project's pick-up status, or UNSET while nobody chose one: a Jira project always has
+        statuses."""
+        project = self._project()
+        wanted = self._site().pickup_status_of(project)
+        if not wanted:
+            return Pickup(UNSET, setting=_pickup_setting(project), said=_no_pickup(project))
+        return Pickup(CHOSEN, wanted, _pickup_setting(project))
 
     async def make_ready(self, ref: str) -> Ready:
         """Moves an issue to its project's pick-up status, so a goal can take it in. Returns what it did, with
@@ -1080,14 +1089,10 @@ class JiraTracker:
         """
         key = parse_ref(ref)
         project = key.rsplit("-", 1)[0]
-        setting = f"trackers.{SCHEME}.projects.{project}.{PICKUP}"
+        setting = _pickup_setting(project)
         wanted = self._site().pickup_status_of(project)
         if not wanted:
-            said = (
-                f"The Jira project {project} has no pick-up status, so issues Muxxy files there stay where Jira "
-                f"first puts them. Choose one under Configuration, Issue trackers, Jira, in the project {project}"
-            )
-            return Ready(UNSET, setting, said)
+            return Ready(UNSET, setting, _no_pickup(project))
         await self._check_name(project, PICKUP, wanted)
         now = (await self._call("GET", f"/issue/{key}", params={"fields": "status"}))["fields"]["status"]
         if str(now.get("name") or "").strip().lower() == wanted.lower():
@@ -1357,6 +1362,29 @@ class JiraTracker:
         return f"{prefix}{match['key']}" if match and prefix else None
 
 
+def _awaits(wanted: str, status: str) -> str:
+    """What an open issue in STATUS waits for, its project's pick-up status being WANTED: NOT_CHOSEN while the
+    project has none, so it waits like any issue that is not ready; "" once it is in it."""
+    if not wanted:
+        return NOT_CHOSEN
+    return wanted if wanted.lower() != status.strip().lower() else ""
+
+
+def _pickup_setting(project: str) -> str:
+    """The setting that names the project's pick-up status, by its place in the trackers configuration: what needs
+    the operator lists it under while it is empty (Ready.setting, Pickup.setting)."""
+    return f"trackers.{SCHEME}.projects.{project}.{PICKUP}"
+
+
+def _no_pickup(project: str) -> str:
+    """What a project with no pick-up status leaves undone, and where a sysadmin chooses one: the same words for
+    the move and the read, so what needs the operator lists it once."""
+    return (
+        f"The Jira project {project} has no pick-up status, so Muxxy picks up none of its issues and files none "
+        f"there. A sysadmin chooses one under Configuration, Issue trackers, Jira, in the project {project}"
+    )
+
+
 def _quoted(text: str) -> str:
     """A string as JQL takes one."""
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -1496,8 +1524,9 @@ SPEC = Supported(
                     PICKUP,
                     "Pick-up status",
                     kind="choice",
-                    empty="Any open issue",
-                    help="The status an issue needs before Muxxy picks it up.",
+                    empty="None, so Muxxy picks up nothing",
+                    help="The status an issue needs before Muxxy picks it up. Muxxy files nothing in a project "
+                    "with none.",
                 ),
                 Setting(
                     UNPLANNED,

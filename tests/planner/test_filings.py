@@ -229,9 +229,9 @@ def reported(monkeypatch, api, parts):  # noqa: F811
 
 
 def _unset_listed(client) -> set[str]:
-    """The settings Needs you lists, by name."""
+    """The projects' pick-up statuses Needs you asks a sysadmin to choose, by setting name."""
     needs = client.get("/v1/needs", headers=OPERATOR).json()["needs"]
-    return {n["title"] for n in needs if n["action"] == "fix_setting"}
+    return {n["title"] for n in needs if n["action"] == "choose_pickup"}
 
 
 def _settle_unset(*refs: str) -> None:

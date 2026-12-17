@@ -1,15 +1,19 @@
 import { IssueLink } from "../../components/ui";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Alert, Button, Checkbox, Group, List, Loader, Modal, Paper, Stack, Text } from "@mantine/core";
 import { api, type IssueProgress } from "../../api";
 import { ReadFailed } from "../../components/ReadFailed";
 import { Failed } from "../../components/Failed";
+import { Said } from "../../components/Said";
 import { fresh, useData } from "../../data";
 import { useAction } from "../../action";
 
 // The goal's issues that stay where they are because they are not in the status their project needs. The
 // planner decides which those are (planner/ready.py).
 export const notReady = (issues: IssueProgress[]): IssueProgress[] => issues.filter((i) => i.waits_for_status);
+// Of those, the ones Include can move: an issue whose project has no pick-up status waits for a sysadmin to choose one.
+const choosable = (issues: IssueProgress[]): IssueProgress[] => notReady(issues).filter((i) => !i.pickup_unset);
 
 function Issue({ issue }: { issue: IssueProgress }) {
   return (
@@ -21,9 +25,10 @@ function Issue({ issue }: { issue: IssueProgress }) {
   );
 }
 
-// The dialog: only the issues that are not ready, each with a checkbox. A checked one is included, and the rest
-// are left out. It reads them when it opens, so it never offers one that became ready since: a tracker sends no
-// event when an issue's status changes, and the page may hold a copy read before that.
+// The dialog: only the issues that are not ready, each with a checkbox. A checked one is moved to the status its
+// project needs and included, and the rest are left out. It reads them when it opens, so it never offers one that
+// became ready since: a tracker sends no event when an issue's status changes, and the page may hold a copy read
+// before that.
 function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: () => void; onDone: () => void }) {
   const read = useData(api.goalIssuesChecked(goalId));
   // How the read begun as the dialog opened ended. Until it lands, the list is not offered. After it fails, the
@@ -40,22 +45,28 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
     };
   }, [goalId]);
   const current = opening === "landed" || (opening === "failed" && read.error === null);
-  const issues: IssueProgress[] | null = current && read.data ? notReady(read.data.issues) : null;
+  const issues: IssueProgress[] | null = current && read.data ? choosable(read.data.issues) : null;
   const readFailed = opening === "failed" && !issues ? read.error : null;
   // A failed save is said above the dialog's buttons, with what to do next (action.ts).
   const { busy: saving, failed, act } = useAction();
   // The choice was saved, and left the goal nothing to plan, so it did not start.
   const [unplanned, setUnplanned] = useState(false);
+  // The included issues the tracker did not move, each with its reason: they still wait.
+  const [notMoved, setNotMoved] = useState<{ ref: string; reason: string }[]>([]);
   const [included, setIncluded] = useState<string[]>([]);
 
   const save = () =>
     act(async (run) => {
       setUnplanned(false);
+      setNotMoved([]);
       // The store reads the goal, its issues and the needs again before the button lets go.
       const answer = await run(api.chooseStatuses(goalId, included, issues!.map((i) => i.ref).filter((ref) => !included.includes(ref))));
       onDone();
-      if (answer.planned) onClose();
-      else setUnplanned(true);
+      const stuck = answer.not_moved ?? [];
+      setNotMoved(stuck);
+      setIncluded([]);
+      if (!answer.planned) setUnplanned(true);
+      else if (!stuck.length) onClose();
     });
 
   const needs = [...new Set((issues ?? []).map((i) => i.awaits_status))].join(" or ");
@@ -67,13 +78,25 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
         {issues?.length === 0 && <Text size="sm">Every issue is ready now.</Text>}
         {issues && issues.length > 0 && (
           <>
-            <Text size="sm">These aren't in {needs}. Check the ones to include anyway.</Text>
-            <Checkbox.Group aria-label="Issues to include anyway" value={included} onChange={setIncluded}>
+            <Text size="sm">These aren't in {needs}. Check the ones to move there and include.</Text>
+            <Checkbox.Group aria-label="Issues to include" value={included} onChange={setIncluded}>
               <Stack gap="xs">
                 {issues.map((issue) => <Checkbox key={issue.ref} value={issue.ref} label={<Issue issue={issue} />} />)}
               </Stack>
             </Checkbox.Group>
           </>
+        )}
+        {notMoved.length > 0 && (
+          <Alert color="red" variant="light" role="alert" data-testid="not-moved">
+            <Text size="sm">These didn't move, so they still wait:</Text>
+            <List size="sm" spacing={2}>
+              {notMoved.map((item) => (
+                <List.Item key={item.ref}>
+                  <IssueLink issueRef={item.ref} mono /> <Said raw={item.reason} inline />
+                </List.Item>
+              ))}
+            </List>
+          </Alert>
         )}
         {unplanned && (
           <Alert color="yellow" variant="light">
@@ -105,16 +128,22 @@ export function ChooseIssues({ goalId, onDone }: { goalId: string; onDone: () =>
   );
 }
 
-// On the goal's page: its issues that are not ready, off the board, so they can be included at any time.
+// On the goal's page: its issues that are not ready, off the board, so they can be included at any time. Those
+// whose project has no pick-up status wait for a sysadmin to choose one in Issue trackers.
 export function NotReadyIssues({ goalId, issues, readOnly, onChanged }: { goalId: string; issues: IssueProgress[]; readOnly: boolean; onChanged: () => void }) {
   const waiting = notReady(issues);
   if (!waiting.length) return null;
+  const unset = waiting.some((issue) => issue.pickup_unset);
   return (
     <Paper withBorder p="md" radius="md" mb="md" data-testid="not-ready">
       <Group justify="space-between" mb="xs">
         <Text fw={600}>Issues that aren't ready ({waiting.length})</Text>
-        {!readOnly && <ChooseIssues goalId={goalId} onDone={onChanged} />}
+        <Group gap="xs">
+          {unset && <Button size="xs" variant="default" component={Link} to="/config?kind=trackers">Open Issue trackers</Button>}
+          {!readOnly && choosable(issues).length > 0 && <ChooseIssues goalId={goalId} onDone={onChanged} />}
+        </Group>
       </Group>
+      {unset && <Text size="sm" mb="xs">This goal's project has no pick-up status, so Muxxy picks up none of its issues. A sysadmin chooses one in Issue trackers.</Text>}
       <List size="sm" spacing={2}>{waiting.map((issue) => <List.Item key={issue.ref}><Issue issue={issue} /></List.Item>)}</List>
     </Paper>
   );

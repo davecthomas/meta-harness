@@ -396,7 +396,7 @@ def test_on_jira_an_alert_is_filed_in_the_sites_default_project_and_waits_while_
 
     monkeypatch.setattr(JiraTracker, "create_issue", create_issue)
     monkeypatch.setattr(JiraTracker, "list_open", list_open)
-    jira = JiraTracker("bot@example.com", "t", site=lambda: Site(site=site["site"]))
+    jira = JiraTracker("bot@example.com", "t", site=lambda: Site(site=site["site"], projects=site["projects"]))
     trackers = Trackers([GitHubTracker(None), jira], default=registry.default)
     _serve_kinds(monkeypatch, [CODE_ALERT], [])
 
@@ -406,7 +406,19 @@ def test_on_jira_an_alert_is_filed_in_the_sites_default_project_and_waits_while_
     assert problems.mark(record) == "defect" and "no Jira project is named" in record.getMessage()
     assert created == [] and security_alerts._known(repo) == set()
 
+    # A project with no pick-up status gets nothing filed: nothing there would be picked up (ready.chosen).
     site["default_project"] = "PROJ"
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(security_alerts.file_all(trackers, Events())) == []
+    [record] = [r for r in caplog.records if "could not be filed" in r.getMessage()]
+    assert "The Jira project PROJ has no pick-up status" in record.getMessage() and created == []
+
+    async def make_ready(self, ref):
+        return Ready(MOVED, "trackers.jira.projects.PROJ.pickup_status")
+
+    monkeypatch.setattr(JiraTracker, "make_ready", make_ready)
+    site["projects"] = {"PROJ": {"pickup_status": "Ready for Development"}}
     [ref] = asyncio.run(security_alerts.file_all(trackers, Events()))
 
     assert ref.startswith("jira:PROJ-") and [project for project, _ in created] == ["PROJ"]

@@ -719,7 +719,7 @@ def create_app(
 
     async def must_be_complete(goal: dict) -> bool:
         """Whether the goal's project asks for a status, so each issue Muxxy creates there must be complete."""
-        return bool(await ready.asked_for(goal_tracker(tracker, goal)))
+        return bool((await ready.pickup(goal_tracker(tracker, goal))).status)
 
     # Why each goal's first planning run last could not start, so the same failure is logged once.
     start_failures: dict[str, str] = {}
@@ -730,9 +730,11 @@ def create_app(
         by Plan again, or by a bounded step of the planner's own. A failure is logged when it changes, and the
         planner tries again on its next pass. While issues wait for a status and the goal's owner has chosen
         nothing for them, it waits for that choice: they are asked once, before the run is paid for. A yolo goal
-        asks nobody, and plans the rest. A goal that plans over issues that exist, and has none open yet, is
-        not planned: a planning run would spend on nothing. It goes back to not started, and False comes back.
-        A watching goal with none stays as it is, since the label watch brings its issues (watch.py)."""
+        asks nobody, and plans the rest. While its project has no pick-up status, nothing is ready and the goal
+        waits for a sysadmin to choose one, whatever its autonomy. A goal that plans over issues that exist, and
+        has none open yet, is not planned: a planning run would spend on nothing. It goes back to not started, and
+        False comes back. A watching goal with none stays as it is, since the label watch brings its issues
+        (watch.py)."""
         if not await asyncio.to_thread(plan_pass.first_run_missing, await asyncio.to_thread(load, goal["id"])):
             return True
         try:
@@ -762,6 +764,11 @@ def create_app(
                     return True
             issues, waiting = await issues_found(goal)
             undecided = await asyncio.to_thread(ready.record, goal, waiting)
+            if any(ready.unchosen(issue) for issue in waiting):
+                # Needs you asks a sysadmin to choose the project's pick-up status (ready.pickup), and the goal
+                # says why (actions.CHOOSE_PICKUP).
+                await ready.pickup(goal_tracker(tracker, goal))
+                return True
             if undecided and goal.get("autonomy") != yolo.YOLO:
                 return True
             from_text = await asyncio.to_thread(plans_from_text, goal)
@@ -2453,8 +2460,9 @@ def create_app(
             watched = watch.new(own_repo if healing else await goal_repos(body.watch.repos, who))
         # One tracker for all the goal's issues: the one it names, else the default, fixed from here on.
         scheme = getattr(tracker_named(body.tracker), "scheme", "") or None
-        # What the tracker asks of a goal is checked before the goal exists: a Jira goal names its project.
-        bound_tracker(scheme, names, body.tracker_settings)
+        # What the tracker asks of a goal is checked before the goal exists: a Jira goal names its project, and a
+        # project with statuses has its pick-up status chosen, or nothing in it would ever be ready (ready.chosen).
+        await ready.chosen(bound_tracker(scheme, names, body.tracker_settings))
         loaded = await loaded_spec(body, scheme, names)
         pairs = checked_refs(body.refs, names, scheme, body.tracker_settings)
         if watched is not None and not healing:
@@ -2535,14 +2543,18 @@ def create_app(
             watch.announce_start(events, goal, *started, who)
             # The open issues that already have its label join now.
             look_at_once(goal)
+        # The issues picked by hand go to their pick-up status first, so the goal takes them in as any issue that
+        # is ready. One that did not move waits, and said says why.
+        unmoved = await ready.move_picked(goal_tracker(tracker, goal), held) if held else []
         if goal["status"] == "planning":
             # Before the answer goes back, so the goal it shows already names its planning task.
             await plan_one(goal, who)
             goal = await asyncio.to_thread(load, goal["id"])
         if not goal["title"]:
             passes.once("titling of a goal", title_one(goal))
-        # What happened to the issues another goal had, for the console to say once the goal is saved.
-        return {**goal, "said": said or []}
+        # What happened to the issues another goal had, and to each picked one that did not move, for the console
+        # to say once the goal is saved.
+        return {**goal, "said": [*(said or []), *unmoved]}
 
     @app.get("/v1/goals")
     def list_goals(
@@ -2905,6 +2917,8 @@ def create_app(
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         said: list[str] = []
         added = await asyncio.to_thread(add, goal, who, body.refs, said)
+        # Each to its pick-up status first, so the goal takes it in as it takes an issue that is ready.
+        said += await ready.move_picked(goal_tracker(tracker, goal), added)
         if added and goal["status"] == "active":
             passes.once("sweep of one goal", sweep_one(goal))
         # What happened to an issue another goal had, for the console to say.
@@ -3314,10 +3328,10 @@ def create_app(
     # An operator waits on this sizing (Fix with AI sizes the changed issue), so it keeps the default deadline.
     size_now = sizer or functools.partial(sizing.size_issue, policy=retrying.DEFAULT)
     sizing_api.register(app, operator, load, events, tracker, sweep_one, tasks=tasks, sizer=size_now)
-    ready_api.register(app, operator, load, events, plan_one, sweep_one)
+    ready_api.register(app, operator, load, events, plan_one, sweep_one, tracker)
     stuck_follow_ups.register(app, operator, tracker)
     unstick_api.register(app, operator, load, tasks)
-    aside_api.register(app, operator, load, move, tasks, events, sweep_one)
+    aside_api.register(app, operator, load, move, tasks, events, sweep_one, tracker)
     specs.register(app, operator, load)
     cancel_issues.register(app, operator, load, tracker, tasks)
     goal_edits.register(app, operator, goal_repos)

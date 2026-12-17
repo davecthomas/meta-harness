@@ -1224,6 +1224,7 @@ async def approve(
 
     Raises:
         PlanError: The goal has no plan, the plan is invalid, or the tracker refused: its reason is given.
+        NoPickupStatus: The plan has new tasks and the project has no pick-up status to file them in.
     """
 
     def load() -> dict | None:
@@ -1235,8 +1236,9 @@ async def approve(
         raise PlanError("the goal has no plan yet: its planning task has not ended")
     if plan["invalid"]:
         raise PlanError(f"the plan cannot be approved: {'; '.join(plan['invalid'])}")
-    # Looked at again here: a draft may have been edited since its planning run ended.
-    status = await ready.asked_for(writer)
+    # Looked at again here: a draft may have been edited since its planning run ended. New issues go nowhere while
+    # the project's pick-up status is not chosen (ready.chosen).
+    status = (await ready.chosen(writer)).status if plan["drafts"] else ""
     if status and (lacking := ready.incomplete(plan["drafts"])):
         raise PlanError(
             f"the plan cannot be approved: its new issues go to {status}, so each must be complete, and "

@@ -90,4 +90,5 @@ def test_an_empty_setting_with_nothing_to_stand_in_says_what_it_leaves_undone_an
     [need] = actions.for_settings([fallback.checked("planner")])
 
     assert need["what"] == f"{said}." and need["title"] == "trackers.jira.projects.VL.pickup_status"
-    assert need["action"] == "fix_setting"
+    # Chosen in Issue trackers, which its button opens (actions.CHOOSE_PICKUP).
+    assert (need["action"], need["asks"]) == ("choose_pickup", "Choose a pick-up status")

@@ -25,7 +25,7 @@ export class ApiError extends Error {
 
 // The error codes a page tells one refusal from another by. Each is the name of an error class in the services,
 // and the class keeps its name. tests/test_console_error_codes.py fails a code here that no such class has.
-export const ERROR_CODES = ["IssueInRun", "ApprovalRunning"] as const;
+export const ERROR_CODES = ["IssueInRun", "ApprovalRunning", "NoPickupStatus"] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
 // Whether a request was refused with this error. A page branches on the code alone, never on `detail`: the words

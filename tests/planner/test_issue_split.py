@@ -25,6 +25,14 @@ from .test_planning import REPO, WritingTracker, _feature, _planned, draft
 TWO = ["Add the table", "Serve the table"]
 
 
+def _plan_drafts() -> list[dict]:
+    """A plan of two tasks, store and then api, each complete, as a project with a pick-up status asks of each."""
+    return [
+        draft(name, after, body=f"Build {name}.\n\nPaths: src/{name}.py\n\n## Acceptance checks\n\n- make test")
+        for name, after in (("store", ()), ("api", ("store",)))
+    ]
+
+
 class Sizes:
     """The builder's model calls: what each sizing reads, and each split it asks for. LARGE: what is sized large, by
     the start of the text sized (every draft's text, unless a part's is named); TOO_LARGE_PART: the part titles
@@ -248,7 +256,7 @@ def test_an_approved_plans_task_that_splits_is_filed_as_its_parts_and_what_waite
         draft_sizes, "known", lambda goal_id, d: None if d["draft_id"] == "store" else known(goal_id, d)
     )
 
-    goal = _approved(client, events, tasks)
+    goal = _approved(client, events, tasks, _plan_drafts())
 
     first, last, api = tracker.created
     assert [first.title, last.title] == TWO and api.title == "Build api"
@@ -271,7 +279,7 @@ def test_an_approval_asked_again_after_a_part_was_refused_files_the_rest_once(mu
     monkeypatch.setattr(draft_sizes, "known", lambda goal_id, d: None)
     tracker.refuse_at = 2
     goal = _feature(client)
-    _planned(client, events, tasks, goal, [draft("store"), draft("api", ("store",))])
+    _planned(client, events, tasks, goal, _plan_drafts())
 
     refused = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
     assert refused.status_code == 502, refused.text
