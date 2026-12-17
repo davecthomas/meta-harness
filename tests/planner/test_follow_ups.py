@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import code_hosts, fallback, issue_text, outbound
-from meta_harness.planner import filings, follow_ups, issue_builder, themes
+from meta_harness.planner import filings, follow_ups, issue_builder, sizing, splits, themes
 from meta_harness.trackers.base import MOVED, THERE, UNSET, Issue, Ready, TrackerError
 
 from .test_issue_builder import spied
@@ -281,6 +281,27 @@ def test_a_merged_pull_request_with_follow_ups_gets_one_issue_ready_to_pick_up_w
         "follow_ups_filed",
         {"ref": "github:o/r#50", "from_ref": "github:o/r#1", "goal_id": "g-1", "pr_url": PR, "findings": 2},
     )
+
+
+def test_a_follow_up_too_large_for_one_run_is_filed_as_its_parts_and_each_is_recorded(world, monkeypatch):
+    """A finding raised again goes on the last part, which holds them all."""
+
+    async def size_issue(issue, transport=None, **how):
+        size = "small" if splits.is_part(issue.body) else "large"
+        return sizing.parse({"size": size, "reasons": [], "missing": [], "split": []}, issue, "test:sizer", "0")
+
+    monkeypatch.setattr(sizing, "size_issue", size_issue)
+    tracker, events, errors = Tracker(), Events(_events([2, 3])), []
+
+    filed = asyncio.run(follow_ups.file({"id": "g-1"}, tracker, events, errors))
+
+    assert filed == ["github:o/r#50", "github:o/r#51"] and errors == [] and tracker.ready == filed
+    assert [p["ref"] for kind, p in events.emitted if kind == "follow_ups_filed"] == filed
+    other = {"ref": "github:o/r#2", "repo": "o/r", "task_id": "t-1", "title": "Another fix"}
+    monkeypatch.setattr(follow_ups, "_unfiled", lambda goal_id: [other])
+    again = Events(_rounds(([{"path": "app.py", "line": 9, "body": "The rule misses a case."}], [1])))
+    asyncio.run(follow_ups.file({"id": "g-1"}, tracker, again, errors))
+    assert [ref for ref, _ in tracker.comments] == ["github:o/r#51"]
 
 
 class Outbox(Events):

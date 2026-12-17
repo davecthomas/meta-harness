@@ -5,9 +5,11 @@ Each part must be a complete issue (splits.lacking), gets the goal's label, a `S
 `Depends on:` line naming the earlier parts it waits for (splits.order), and is created in the held issue's repo,
 under the held issue's parent when it has one (a Jira epic, say), through the issue builder (issue_builder.py), which
 moves it to its project's pick-up status and assigns it. A parent the tracker refuses is left off the part
-and recorded as an `issue_parent_refused` event, which says to set it by hand; the split goes on. The split is claimed first, so it happens once, and what was created is
-recorded as the split even when the tracker refuses partway, so nothing is created twice. The original gets a
-comment naming its parts (splits.announce).
+and recorded as an `issue_parent_refused` event, which says to set it by hand; the split goes on. The split is
+claimed first, so it happens once. Each part is recorded in the split, and taken in by a goal with no label, in one
+step as soon as it exists and before the builder moves it, so the goal's page and its sweep know it once it is in
+its pick-up status, and nothing is created twice when the tracker refuses partway. The original gets a comment naming
+its parts (splits.announce).
 """
 
 import asyncio
@@ -60,9 +62,10 @@ async def split_issue(
             return store.claim_split(conn, goal_id, ref, failed_task)
 
     def record(created: list[str]) -> list[str]:
-        with db.session(autocommit=True) as conn:
-            # A goal with no label takes the new issues by ref, as an operator's pick.
-            added = [] if label or not created else store.add_refs(conn, goal_id, [(r, repo) for r in created])
+        """Records the parts created so far as the split, and a goal with no label takes the newest in by ref, as an
+        operator's pick, in one step. None created lets the claim go, so the issue may be split again."""
+        with db.session(autocommit=True) as conn, conn.transaction():
+            added = [] if label or not created else store.add_refs(conn, goal_id, [(created[-1], repo)])
             store.record_split(conn, ref, created, splits.reason(created) if created else None)
             return added
 
@@ -70,10 +73,8 @@ async def split_issue(
         done = ", ".join(link.get("split_into") or [])
         raise SplitRefused(409, f"{ref} was split already" + (f" into {done}" if done else ""))
 
-    def audit(created: list[str], added: list[str]) -> None:
-        """The events of a recorded split: each issue a labelless goal took in, then the split itself."""
-        for made in added:
-            events.emit("issue_added", {"ref": made, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
+    def told(created: list[str]) -> None:
+        """The split's event, naming each part it created."""
         if created:
             events.emit(
                 "issue_split", {"ref": ref, "goal_id": goal_id, "issues": created}, actor=who, tags={"goal_id": goal_id}
@@ -88,9 +89,14 @@ async def split_issue(
         # Each part goes where the original is in the tracker's hierarchy: under its parent, if it has one.
         parent = getattr(await writer.read(ref), "parent", None) or ""
 
-        async def made(part: Any) -> None:
-            """Records the part as created the moment it exists, so a split cut short records it as made."""
+        async def made(part: Any, _: issue_builder.Part | None) -> None:
+            """Records the part in the split the moment it exists, before the builder moves it to its pick-up status,
+            so a split cut short records it as made."""
+            if part.ref in created:
+                return
             created.append(part.ref)
+            for taken in await asyncio.to_thread(record, list(created)):
+                events.emit("issue_added", {"ref": taken, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
             if parent and part.parent != parent:
                 issue_builder.parent_refused(
                     events,
@@ -114,7 +120,7 @@ async def split_issue(
             # short and asked again with the same part finds the issue it filed (filings.py). The title had its
             # writing pass when the parts were drafted (splits.draft), and the operator may have edited it since:
             # it is filed as it stands. Its parts are complete already: a split without checks and paths is refused
-            # above, so each moves to its project's pick-up status and is assigned to the goal's person.
+            # above. A part is not split again (splits.is_part): one too large is refused by the builder.
             draft = issue_builder.Draft(
                 f"split:{goal_id}:{ref}:{index}:{title.strip()}",
                 repo,
@@ -132,8 +138,11 @@ async def split_issue(
         if created:
             await assignees.assign_original(goal, writer, ref, events, who)
     except TrackerError as err:
-        # What was created is recorded as the split, so a retry never creates it twice; none: it may be split again.
-        audit(created, await asyncio.to_thread(record, created))
+        # Each part created is recorded as the split already, so a retry never creates it twice; none: the claim is
+        # let go, and it may be split again.
+        if not created:
+            await asyncio.to_thread(record, [])
+        told(created)
         if isinstance(err, issue_builder.Incomplete):
             done = f" It created {', '.join(created)} first." if created else ""
             then = err.do or ("" if created else f"Split it again {err.later}.")
@@ -141,11 +150,13 @@ async def split_issue(
         done = f"; created before it refused: {', '.join(created)}" if created else ""
         raise SplitRefused(502, f"the tracker refused an issue: {err}{done}") from err
     except BaseException:
-        # Any other stop, a planner's restart too: what was created is the split, and its claim is let go. Left
-        # claimed, the issue could never be split again.
-        audit(created, await asyncio.shield(asyncio.to_thread(record, created)))
+        # Any other stop, a planner's restart too: what was created is the split, and with none its claim is let go.
+        # Left claimed, the issue could never be split again.
+        if not created:
+            await asyncio.shield(asyncio.to_thread(record, []))
+        told(created)
         raise
-    audit(created, await asyncio.to_thread(record, created))
+    told(created)
     await splits.announce(writer, ref, created, goal_id=goal_id, by=who)
     return created
 

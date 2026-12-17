@@ -534,7 +534,7 @@ def _decision(
     if plan is not None and plan.get("approving") and plan_pass.planning(goal):
         # An approval is running: it writes each new task, which takes minutes. Nothing is asked meanwhile, so
         # no button is offered that would be refused.
-        made, drafts = len(plan.get("created") or {}), len(plan.get("drafts") or [])
+        made, drafts = plans.drafts_made(plan), len(plan.get("drafts") or [])
         progress = f" Creating its tasks: {made} of {drafts} so far." if drafts else ""
         return {"state": "approving", "says": f"Starting the goal.{progress}", "buttons": []}
     again = f" (up to {_usd(planning_usd)})" if planning_usd is not None else ""

@@ -498,7 +498,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             <Loader size="xs" />
             <Text size="sm">
               {plan && plan.drafts.length > 0
-                ? `Creating its tasks: ${Object.keys(plan.created ?? {}).length} of ${plan.drafts.length} so far.`
+                ? `Creating its tasks: ${plan.drafts.filter((d) => d.draft_id in (plan.created ?? {})).length} of ${plan.drafts.length} so far.`
                 : "Starting its tasks."}
             </Text>
           </Group>

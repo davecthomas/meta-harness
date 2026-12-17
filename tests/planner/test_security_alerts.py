@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 
-from meta_harness.planner import repos, security_alerts, themes
+from meta_harness.planner import repos, security_alerts, sizing, splits, themes
 from meta_harness import code_hosts, db, fallback, issue_text, problems
 from meta_harness.trackers.base import MOVED, UNSET, Ready
 from meta_harness.code_hosts import github as github_adapter
@@ -475,6 +475,25 @@ def test_one_cve_found_in_many_places_is_one_issue_and_a_new_alert_for_it_is_a_c
     [(told, said)] = tracker.comments
     assert told == ref and "/code-scanning/240" in said and "The same change fixes it." in said
     assert "/code-scanning/198" not in said
+
+
+def test_an_alerts_issue_too_large_for_one_run_is_filed_as_its_parts_and_the_last_holds_the_alerts(repo, monkeypatch):
+    async def size_issue(issue, transport=None, **how):
+        size = "small" if splits.is_part(issue.body) else "large"
+        return sizing.parse({"size": size, "reasons": [], "missing": [], "split": []}, issue, "test:sizer", "0")
+
+    monkeypatch.setattr(sizing, "size_issue", size_issue)
+    tracker, events = ReadyTracker(), Events()
+    _serve(monkeypatch, [_scan(n, "CVE-2026-53613") for n in (198, 202)])
+
+    filed = asyncio.run(security_alerts.file_all(tracker, events))
+
+    first, last = tracker.created
+    assert filed == [first.ref, last.ref] and tracker.ready == filed
+    assert {p["ref"] for kind, p in events.events if kind == "security_alert_filed"} == {last.ref}
+    _serve(monkeypatch, [_scan(n, "CVE-2026-53613") for n in (198, 202, 206)])
+    assert asyncio.run(security_alerts.file_all(tracker, events)) == [last.ref]
+    assert [told for told, _ in tracker.comments] == [last.ref]
 
 
 def test_every_cve_of_one_package_is_one_issue(repo, monkeypatch):

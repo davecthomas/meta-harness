@@ -293,10 +293,10 @@ async def _file_theme(
     writer: Any,
     events: Any,
     several: bool,
-) -> Any:
+) -> list[Any]:
     """Files one issue for the findings of one theme, under its label, through the issue builder, which moves it to
     its project's pick-up status. No goal holds it, so it is assigned to nobody. WHICH names the merged pull request
-    in its key (`_which`). Returns the issue.
+    in its key (`_which`). Returns the issue, or the parts the builder split it into for being too large for one run.
 
     Raises:
         TrackerError: The tracker refused the issue.
@@ -315,7 +315,7 @@ async def _file_theme(
         task=link["task_id"],
         where=link["ref"],
     )
-    return (await issue_builder.write(draft, writer, events)).issue
+    return list((await issue_builder.write(draft, writer, events)).issues)
 
 
 async def _file_link(goal: dict, link: dict, tracker: Any, writer: Any, events: Any) -> tuple[str, list[str]]:
@@ -382,12 +382,14 @@ async def _file_pull(
         made = await _file_theme(goal, link, which, label, pr_url, group, writer, events, len(grouped) > 1)
         ids = {id(finding) for finding in group}
         picked = [n for n in fresh if id(findings[n]) in ids]
-        await filings.hold([keys[n] for n in picked] + [marks[n] for n in picked], repo, made.ref)
-        _record(events, FILED, goal, link, made.ref, pr_url, len(group))
-        log.info(
-            "goal %s: filed %s for the %d follow-ups of %s", goal["id"], splits.short(made.ref), len(group), pr_url
-        )
-        filed.append(made.ref)
+        # Parts each hold some of the findings: the last part holds them all for a finding raised again, which is
+        # added to it as a comment.
+        await filings.hold([keys[n] for n in picked] + [marks[n] for n in picked], repo, made[-1].ref)
+        for issue in made:
+            _record(events, FILED, goal, link, issue.ref, pr_url, len(group))
+        names = ", ".join(splits.short(issue.ref) for issue in made)
+        log.info("goal %s: filed %s for the %d follow-ups of %s", goal["id"], names, len(group), pr_url)
+        filed += [issue.ref for issue in made]
     return next(iter([*filed, *touched]), ""), filed
 
 

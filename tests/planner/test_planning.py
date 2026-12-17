@@ -6,6 +6,7 @@ model, no GitHub and no run is called: the planning task's drafts are events the
 
 import asyncio
 import contextlib
+from types import SimpleNamespace
 import json
 import uuid
 from datetime import UTC, datetime
@@ -1669,7 +1670,8 @@ class MockJira:
 def jira_split(monkeypatch, filed_without_a_database):
     """split_issue against the mock Jira, with the split's claim and record kept in memory."""
     recorded: list[list[str]] = []
-    monkeypatch.setattr(split_issue.db, "session", lambda *_, **kw: contextlib.nullcontext(None))
+    conn = SimpleNamespace(transaction=contextlib.nullcontext)
+    monkeypatch.setattr(split_issue.db, "session", lambda *_, **kw: contextlib.nullcontext(conn))
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
     monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
     # The mock site names no pick-up status, which the move lists in what needs the operator: kept to this test.
@@ -1681,7 +1683,7 @@ def jira_split(monkeypatch, filed_without_a_database):
         events = Events()
         bound = adapter.bound(Source(repos=(REPO,), settings={"project": "VL"}))
         made = await split_issue.split_issue(SPLIT_GOAL, SPLIT_LINK, SPLIT_PARTS, bound, events, "dave")
-        assert recorded == [made]
+        assert recorded == [made[: n + 1] for n in range(len(made))], "each part is recorded as it is made"
         return made, events
 
     return split

@@ -15,7 +15,7 @@ import pytest
 from meta_harness import outbound, problems
 from meta_harness.health import assess, filing, rules, store
 from meta_harness.health.settings import LABEL, OLD_LABEL, Settings
-from meta_harness.planner import completing, issue_builder, label_watch
+from meta_harness.planner import completing, issue_builder, label_watch, sizing, splits
 from meta_harness.outbound import credentials
 from meta_harness.run_service import writing
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, MOVED, UNSET, Issue, Ready, TrackerError
@@ -574,6 +574,24 @@ def test_the_tracker_is_checked_before_a_draft_is_paid_for(conn) -> None:
         _file(Tracker(types=("Task", "Story")), Emitted(), model)
     assert model.asked == []
     assert "has no issue type Bug" in _row(conn)["filing_error"]
+
+
+def test_a_problems_issue_too_large_for_one_run_is_filed_as_its_parts_and_the_last_is_its_issue(
+    conn, monkeypatch
+) -> None:
+    async def size_issue(issue, transport=None, **how):
+        size = "small" if splits.is_part(issue.body) else "large"
+        return sizing.parse({"size": size, "reasons": [], "missing": [], "split": []}, issue, "test:sizer", "0")
+
+    monkeypatch.setattr(sizing, "size_issue", size_issue)
+    _seed(conn)
+    tracker = Tracker()
+
+    filed = _file(tracker, Emitted(), Model())
+
+    assert [labels for _, _, labels in tracker.created] == [[LABEL], [LABEL]], "each part carries the label"
+    assert filed["ref"] == "jira:VL-101" and _row(conn)["issue_ref"] == "jira:VL-101"
+    assert tracker.ready == ["jira:VL-100", "jira:VL-101"]
 
 
 def test_a_refused_issue_keeps_its_check_and_the_retry_pays_for_no_other(conn) -> None:
