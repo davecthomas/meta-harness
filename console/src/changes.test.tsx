@@ -209,3 +209,54 @@ test("nobody signed in opens no stream", async () => {
   await act(() => vi.advanceTimersByTimeAsync(10));
   expect(FakeStream.opened).toHaveLength(0);
 });
+
+test("a stream whose ticket is refused with 403 stops reconnecting instead of looping", async () => {
+  let ticketCalls = 0;
+  let ticketStatus = 200;
+  vi.stubGlobal("fetch", (url: string) => {
+    const path = String(url);
+    if (path.includes("stream-ticket")) {
+      ticketCalls++;
+      return Promise.resolve(
+        new Response(JSON.stringify(ticketStatus === 200 ? { base: "https://edge.test", ticket: "t1" } : { detail: "not allowed" }), {
+          status: ticketStatus,
+        }),
+      );
+    }
+    return Promise.resolve(new Response(JSON.stringify(path), { status: 200 }));
+  });
+
+  render(<Frame />);
+  const first = await opened();
+  expect(ticketCalls).toBe(1);
+
+  ticketStatus = 403;
+  act(() => first.onerror?.());
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(ticketCalls).toBe(2);
+  expect(FakeStream.opened).toHaveLength(1);
+});
+
+test("a stream whose ticket fails with 401 recovers once a fresh sign-in succeeds", async () => {
+  let ticketStatus = 401;
+  vi.stubGlobal("fetch", (url: string) => {
+    const path = String(url);
+    if (path.includes("stream-ticket")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify(ticketStatus === 200 ? { base: "https://edge.test", ticket: "t2" } : { detail: "not signed in" }),
+          { status: ticketStatus },
+        ),
+      );
+    }
+    return Promise.resolve(new Response(JSON.stringify(path), { status: 200 }));
+  });
+
+  render(<Frame />);
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect(FakeStream.opened).toHaveLength(0);
+
+  ticketStatus = 200;
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(FakeStream.opened).toHaveLength(1);
+});
