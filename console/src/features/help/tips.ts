@@ -7,11 +7,11 @@
 export const TIPS = {
   // A goal and its pages.
   repos: "The repositories this goal changes. Each task works in one of them.",
-  issuesFrom: "Where the goal gets its issues: the tracker it reads, and the label it watches if it has one.",
+  issuesFrom: "Where the goal gets its issues: the tracker it reads, and the label if it has one.",
   autonomy: "How much Muxxy does before it asks you. Chill asks the most and YOLO asks the least.",
   budget: "The most the goal should spend. The goal stops when it spends the budget plus the allowed overage.",
   overage: "How far over the budget the goal may go before it stops, as a percent of the budget. 0 stops at the budget.",
-  label: "Issues with this label in the tracker join the goal.",
+  label: "Issues with this label in the tracker join the goal. Issues that get the label later join too, until the goal is met. A goal that watches its label keeps taking them.",
   cost: "What the goal has spent so far on its tasks, reviews and fixes.",
   planOnly: "Muxxy plans the work and makes the issues, then the goal stops. Muxxy builds nothing until you press Build this plan.",
 

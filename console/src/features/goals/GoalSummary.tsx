@@ -78,6 +78,9 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
               <Editable goalId={goal.id} step={labelStep(goal)} what="label" field={labelStep(goal) === 4 ? "label" : undefined} open={open}>
                 {label}
               </Editable>
+              {goal.label && !goal.watch && (
+                <Text size="sm" c="dimmed">Open issues with this label in the goal's repos join it until the goal is met.</Text>
+              )}
             </Stack>,
             TIPS.issuesFrom,
           ],
