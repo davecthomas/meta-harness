@@ -1435,7 +1435,7 @@ async def _sweep(tracker: Any, events: Any, host: Any = None) -> None:
         await back_from_left_out(tracker, events)
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         log.error(
-            "system health could not check the problems a plan left out this pass: %s. It tries at the next",
+            "system health could not check the problems a plan left out this pass: %s. It tries again at the next pass",
             err,
             extra={"problem": "defect"},
         )
