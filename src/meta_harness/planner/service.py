@@ -1840,12 +1840,17 @@ def create_app(
                 raise inbound.Refused([f"{sha[:12]} is not a commit this task's checks ran on."])
         else:
             sha = newest
-        checks = await code_hosts.of().check_details(repo, sha) if sha else []
+
+        async def details() -> list[dict]:
+            return await code_hosts.of().check_details(repo, sha) if sha else []
+
+        # The commit's checks and how long the default branch's usually take are read side by side: neither needs
+        # the other, and one after the other kept the page waiting on both.
+        checks, usual = await asyncio.gather(details(), branch_checks.usual_seconds(repo))
         # A merged task's run that a newer merge canceled or replaced counts by the newer run, as the task's
         # own wait counts it.
         if sha == pull.merge_sha and checks:
             checks = await merge_checks.judged(repo, pull.merge_sha, checks)
-        usual = await branch_checks.usual_seconds(repo)
         for check in checks:
             # One this commit skipped is waited on by nobody.
             check["usual_seconds"] = None if check.get("skipped") else usual.get(check["name"])
@@ -2922,11 +2927,17 @@ def create_app(
         goal = load(goal_id)
         with inbound.reading("the goal's tasks", "Reload the page to try again"):
             found = tasks.list(None, goal_id, None)
+        # Every task's spend events in one read for many tasks, not a read for each.
+        with inbound.reading("the tasks' events", "Reload the page to try again"):
+            every = pages.for_tasks(
+                events.read, [str(task["id"]) for task in found], event_type=",".join(spend.SPEND_EVENT_TYPES)
+            )
+        by_task: dict[str, list[dict]] = {}
+        for event in every:
+            by_task.setdefault(str(event.get("task_id") or ""), []).append(event)
         rows = []
         for task in found:
-            with inbound.reading("the tasks' events", "Reload the page to try again"):
-                recorded = pages.every(events.read, task_id=task["id"], event_type=",".join(spend.SPEND_EVENT_TYPES))
-            runs = spend.runs(recorded)
+            runs = spend.runs(by_task.get(str(task["id"]), []))
             rows.append(
                 {
                     "task_id": task["id"],

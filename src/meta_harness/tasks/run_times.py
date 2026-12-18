@@ -4,7 +4,7 @@
 
 A run starts at its `run_prompt` event and ends at its `attempt_finished` event, as `performance.run_spans` pairs
 them for every reader. The page's events are read in full, every page of them, since the newest hold the run going
-now. One read covers up to IDS_PER_READ tasks; a larger page takes one read per that many, so the URL stays short.
+now. One read covers up to pages.IDS_PER_READ tasks; a larger page takes one read per that many, so the URL stays short.
 """
 
 from datetime import datetime
@@ -16,7 +16,6 @@ from meta_harness.events.client import Events
 from meta_harness.tasks import performance
 
 EVENT_TYPES = performance.RUN_EVENT_TYPES
-IDS_PER_READ = 200  # keeps the events URL far below the 16 KB the events service accepts
 
 
 def for_tasks(events: Events, task_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -30,9 +29,7 @@ def for_tasks(events: Events, task_ids: list[str]) -> dict[str, dict[str, Any]]:
         return found
     recorded: list[dict[str, Any]] = []
     try:
-        for start in range(0, len(task_ids), IDS_PER_READ):
-            ids = ",".join(task_ids[start : start + IDS_PER_READ])
-            recorded += pages.every(events.read, task_id=ids, event_type=",".join(EVENT_TYPES))
+        recorded += pages.for_tasks(events.read, task_ids, event_type=",".join(EVENT_TYPES))
     except remote.Unreachable:
         return {task_id: {"run_seconds": None, "running_since": None} for task_id in task_ids}
     newest: dict[str, datetime] = {}

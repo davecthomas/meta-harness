@@ -43,24 +43,34 @@ _UNASKED = re.compile(r"(:continue|:resize\d+|:review\d+|:later)$|^plan-fix:|^pl
 _LATER = re.compile(r":later$")
 
 
-def is_unasked(task: dict, events: Any = None) -> bool:
-    """Whether Muxxy started this planning task itself, using its recorded requester when available."""
-    if events is not None:
-        event_type = (
-            "plan_review_started" if str(task.get("external_ref") or "").startswith("plan-review") else "plan_requested"
-        )
-        try:
-            found = [
-                event
-                for event in pages.every(events.read, event_type=event_type)
-                if str((event.get("payload") or {}).get("task_id") or "") == str(task.get("id") or "")
-            ]
-        except AssertionError:
-            # Older event test doubles only know about attempt events. Keep the external ref fallback for them.
-            found = []
-        if found:
-            return str(found[-1].get("actor") or "") == "planner"
+def is_unasked(task: dict, requester: str | None = None) -> bool:
+    """Whether Muxxy started this planning task itself: by who its request event names (requesters), else by its
+    external ref."""
+    if requester is not None:
+        return requester == "planner"
     return bool(_UNASKED.search(str(task.get("external_ref") or "")))
+
+
+# The events that say who asked for a planning run: a plan, or a review of one.
+REQUESTS = ("plan_requested", "plan_review_started")
+
+
+def requesters(goal_id: str, events: Any) -> dict[str, str]:
+    """Who asked for each of the goal's planning runs, by the run's task id, from one read of the goal's request
+    events: the last one for a task names it. Every run was once read with a read of every request in the
+    deployment, so a plan's page got slower with each run any goal had."""
+    found: dict[str, str] = {}
+    for event in pages.every(events.read, goal_id=goal_id, event_type=",".join(REQUESTS)):
+        if task_id := str((event.get("payload") or {}).get("task_id") or ""):
+            found[task_id] = str(event.get("actor") or "")
+    return found
+
+
+def spent_by(task_ids: list[str], events: Any) -> Decimal:
+    """What these runs spent, from one read of their attempts' ends: a read for each run made a goal that plans
+    often slower to show with each run."""
+    ended = pages.for_tasks(events.read, task_ids, event_type="attempt_finished")
+    return sum((Decimal(str((e.get("payload") or {}).get("spent_usd") or 0)) for e in ended), Decimal(0))
 
 
 def limit(config: dict[str, Any]) -> Decimal:
@@ -93,11 +103,17 @@ def _started(task: dict) -> datetime | None:
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
-def runaway(goal_id: str, tasks: Any, now: datetime | None = None) -> str | None:
+def runs(goal_id: str, tasks: Any) -> list[dict]:
+    """The goal's planning runs, from one list of its tasks."""
+    return [t for t in tasks.list(None, goal_id, None) if t.get("task_type") in PLANNING_TYPES]
+
+
+def runaway(goal_id: str, tasks: Any, now: datetime | None = None, planning: list[dict] | None = None) -> str | None:
     """Why no planning run may start for the goal now, whoever asks; None when one may. A goal that started
-    more planning runs in the last hour than any goal should is planning itself over and over."""
+    more planning runs in the last hour than any goal should is planning itself over and over. planning: the
+    goal's runs (runs), when the caller has read them."""
     since = (now or datetime.now(UTC)) - timedelta(hours=1)
-    planning = [t for t in tasks.list(None, goal_id, None) if t.get("task_type") in PLANNING_TYPES]
+    planning = runs(goal_id, tasks) if planning is None else planning
     recent = sum(1 for t in planning if (at := _started(t)) is not None and at >= since)
     if recent < MAX_RUNS_AN_HOUR:
         return None
@@ -108,27 +124,34 @@ def runaway(goal_id: str, tasks: Any, now: datetime | None = None) -> str | None
     )
 
 
-def unasked(goal_id: str, tasks: Any, events: Any, since: datetime | None = None, from_later: bool = False) -> Decimal:
+def unasked(
+    goal_id: str,
+    tasks: Any,
+    events: Any,
+    since: datetime | None = None,
+    from_later: bool = False,
+    planning: list[dict] | None = None,
+) -> Decimal:
     """What the planner's own runs have spent on the goal since the last planning run an operator asked for.
     since: when the goal's open intake started, before which no run is counted (intake.py). from_later: the
-    count also starts again at the newest run that planned the goal's later work, that run included."""
-    planning = [t for t in tasks.list(None, goal_id, None) if t.get("task_type") in PLANNING_TYPES]
+    count also starts again at the newest run that planned the goal's later work, that run included. planning:
+    the goal's runs (runs), when the caller has read them. Two event reads, whatever the number of runs."""
+    planning = runs(goal_id, tasks) if planning is None else list(planning)
     if since is not None:
         # A run whose start is unknown is counted: a limit errs toward stopping.
         planning = [t for t in planning if (at := _started(t)) is None or at >= since]
     planning.sort(key=lambda t: str(t.get("created_at") or ""))
-    last_asked = max((i for i, t in enumerate(planning) if not is_unasked(t, events)), default=-1)
+    asked_by = requesters(goal_id, events) if planning else {}
+    last_asked = max(
+        (i for i, t in enumerate(planning) if not is_unasked(t, asked_by.get(str(t.get("id") or "")))), default=-1
+    )
     first = last_asked + 1
     if from_later:
         first = max(
             first,
             max((i for i, t in enumerate(planning) if _LATER.search(str(t.get("external_ref") or ""))), default=0),
         )
-    spent = Decimal(0)
-    for task in planning[first:]:
-        ended = pages.every(events.read, task_id=task["id"], event_type="attempt_finished")
-        spent += sum((Decimal(str((e.get("payload") or {}).get("spent_usd") or 0)) for e in ended), Decimal(0))
-    return spent
+    return spent_by([str(t["id"]) for t in planning[first:]], events)
 
 
 def refusal(goal: dict, config: dict[str, Any], tasks: Any, events: Any, later: bool = False) -> str | None:
@@ -136,13 +159,14 @@ def refusal(goal: dict, config: dict[str, Any], tasks: Any, events: Any, later: 
     started more planning runs than any goal should (runaway), planning has spent what it may without asking,
     or the goal's budget is used up. later: the run asked about plans the goal's later work, which starts the
     count again for a goal with a budget, so only the first and the last can refuse it."""
-    if why := runaway(goal["id"], tasks):
+    planning = runs(goal["id"], tasks)
+    if why := runaway(goal["id"], tasks, planning=planning):
         return why
     budgeted = goal.get("max_usd") is not None
     if later and budgeted:
         return over_budget(goal)
     most = limit(config)
-    spent = unasked(goal["id"], tasks, events, _intake_start(goal), from_later=budgeted)
+    spent = unasked(goal["id"], tasks, events, _intake_start(goal), from_later=budgeted, planning=planning)
     if spent >= most:
         return (
             f"planning has spent ${spent.quantize(Decimal('0.01'))} of the ${most} it may spend on this goal "

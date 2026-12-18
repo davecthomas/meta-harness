@@ -117,7 +117,8 @@ def goal_costs(
     admission, the planner's check and the run service's hold.
 
     A goal that watches a label counts the runs that ended since the first of the month, in one read of the goal's
-    events from then on, however many tasks it has had. Any other goal counts every run of the tasks it is given.
+    events from then on, however many tasks it has had. Any other goal counts every run of the tasks it is given,
+    in one read for many tasks (pages.for_tasks).
     read: the event client's read. tasks: the goal's tasks, as the Task API serves them.
     """
     costs: dict[str, Decimal] = {}
@@ -127,9 +128,10 @@ def goal_costs(
             task_id = str(event.get("task_id") or "")
             costs[task_id] = costs.get(task_id, Decimal(0)) + _spent(event)
         return costs
-    for task in tasks:
-        ended = pages.every(read, task_id=task["id"], event_type="attempt_finished")
-        costs[task["id"]] = sum((_spent(event) for event in ended), Decimal(0))
+    costs = {str(task["id"]): Decimal(0) for task in tasks}
+    for event in pages.for_tasks(read, list(costs), event_type="attempt_finished"):
+        if (task_id := str(event.get("task_id") or "")) in costs:
+            costs[task_id] += _spent(event)
     return costs
 
 

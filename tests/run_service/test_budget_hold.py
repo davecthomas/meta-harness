@@ -259,7 +259,9 @@ def test_tasks_asking_one_after_another_are_never_granted_more_than_the_goal_has
             pass
 
         def read(self, from_position, limit, task_id=None, event_type=None):
-            return {"events": [{"payload": {"spent_usd": spent[task_id]}}] if task_id in spent else []}
+            # The event service takes several task ids at once, and each event names its task.
+            ids = (task_id or "").split(",")
+            return {"events": [{"task_id": one, "payload": {"spent_usd": spent[one]}} for one in ids if one in spent]}
 
     monkeypatch.setattr(planner_client, "GoalsClient", Goals)
     monkeypatch.setattr(events_client, "EventClient", Events)
@@ -340,7 +342,10 @@ def test_the_goals_budget_is_read_with_its_blocking_line_and_a_warn_goal_has_non
             pass
 
         def read(self, from_position, limit, task_id=None, event_type=None):
-            return {"events": [{"payload": {"spent_usd": "5.25"}}]}
+            # The event service takes several task ids at once, and each event names its task.
+            return {
+                "events": [{"task_id": one, "payload": {"spent_usd": "5.25"}} for one in (task_id or "").split(",")]
+            }
 
     monkeypatch.setattr(planner_client, "GoalsClient", Goals)
     monkeypatch.setattr(events_client, "EventClient", Events)

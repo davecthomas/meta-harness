@@ -76,7 +76,14 @@ class Events:
         self.stored.setdefault(fields.get("event_id") or str(uuid.uuid4()), (event_type, fields.get("task_id")))
 
     def read(self, from_position, limit, task_id=None, event_type=None):
-        return {"events": [{"payload": {"spent_usd": str(s)}} for s in self.spent.get(task_id, [])]}
+        # The event service takes several task ids at once, separated by commas, and each event names its task.
+        return {
+            "events": [
+                {"task_id": one, "payload": {"spent_usd": str(s)}}
+                for one in (task_id or "").split(",")
+                for s in self.spent.get(one, [])
+            ]
+        }
 
 
 @pytest.fixture

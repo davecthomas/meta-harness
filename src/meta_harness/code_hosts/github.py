@@ -526,6 +526,9 @@ NO_NOTES_SECONDS = 20.0
 # them. A step that writes on its own job through the Checks API can add more. Ten pages, 1,000 notes, read such a
 # job too, and one read of a job costs ten calls at most.
 NOTES_PAGES_MOST = 10
+# How many jobs' notes one read of a commit's checks reads at a time (_endings): side by side, and few enough that
+# GitHub's limit on requests at once is never near.
+NOTES_AT_ONCE = 6
 # The most items GitHub gives on one page of a list (_pages).
 PAGE_SIZE = 100
 # The clock that times each read of notes: one that only moves forward.
@@ -1615,13 +1618,19 @@ class GitHub:
 
         A newer run that replaces a GitHub Actions workflow run cancels all of its jobs, and GitHub says why on the
         first only: the others had not started, and carry no word. So a canceled job of a workflow run another of
-        whose jobs was replaced was replaced too, for the same reason."""
-        found = [
-            _ending(run.get("conclusion"), await self._runner_notes(repo, run))
-            if run.get("status") == "completed"
-            else _facts(None)
-            for run in runs
-        ]
+        whose jobs was replaced was replaced too, for the same reason.
+
+        What GitHub wrote on each job is read side by side, NOTES_AT_ONCE at a time: read one after another, a
+        commit with a few failed jobs kept its checks' page waiting on each read in turn."""
+        room = asyncio.Semaphore(NOTES_AT_ONCE)
+
+        async def ended(run: dict[str, Any]) -> dict[str, Any]:
+            if run.get("status") != "completed":
+                return _facts(None)
+            async with room:
+                return _ending(run.get("conclusion"), await self._runner_notes(repo, run))
+
+        found = list(await asyncio.gather(*(ended(run) for run in runs)))
         workflow_runs = [_actions_run(run.get("details_url") or run.get("html_url") or "") for run in runs]
         replaced: dict[int, str] = {}
         for workflow_run, ending in zip(workflow_runs, found):
@@ -1752,8 +1761,11 @@ class GitHub:
         ran, and where its log is. `conclusion` is GitHub's own word, kept for a console page loaded before the
         console read `ended`: no reader outside code_hosts/ reads it (tests/test_check_endings.py). Commit statuses are
         included as checks of their own, with no times. The jobs of Dependabot updates are left out, as check_runs
-        does. Read only."""
-        runs = await self._commit_check_runs(repo, ref)
+        does. Read only. The check runs and the commit's statuses are read side by side."""
+        runs, combined = await asyncio.gather(
+            self._commit_check_runs(repo, ref),
+            self._github(repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{ref}/status"),
+        )
         found = [
             {
                 "name": run["name"],
@@ -1767,7 +1779,6 @@ class GitHub:
             }
             for run, ending in zip(runs, await self._endings(repo, runs))
         ]
-        combined = await self._github(repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{ref}/status")
         for status in (combined or {}).get("statuses", []):
             pending = status["state"] == "pending"
             found.append(
