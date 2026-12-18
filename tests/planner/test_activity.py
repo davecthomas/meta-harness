@@ -18,7 +18,14 @@ class Reader:
 
     def __init__(self, *events: tuple[str, str, float, dict]) -> None:
         self.events = [
-            {"position": n, "task_id": task_id, "event_type": kind, "time_utc": at(hours), "payload": payload}
+            {
+                "position": n,
+                "task_id": task_id,
+                "event_type": kind,
+                "time_utc": at(hours),
+                "payload": payload,
+                "goal_id": payload.get("goal_id"),
+            }
             for n, (task_id, kind, hours, payload) in enumerate(events, start=1)
         ]
 
@@ -89,10 +96,11 @@ def test_a_busy_repo_never_hides_a_quiet_one_and_each_says_how_many_it_leaves_ou
     tasks = [task("t-quiet", "o/quiet", 100), *[task(f"t-{n}", "o/busy", 10 - n) for n in range(4)]]
     # A pull request the limit leaves out still counts toward when its repo was last contributed to.
     found = activity.activity(tasks, Reader(("t-0", "pull_request_merged", 1, {})), 91, NOW)
-    assert found["repos"] == [
-        {"repo": "o/busy", "contributed_at": at(1), "total": 4, "left_out": 2},
-        {"repo": "o/quiet", "contributed_at": at(100), "total": 1, "left_out": 0},
+    assert [(r["repo"], r["contributed_at"], r["total"], r["left_out"]) for r in found["repos"]] == [
+        ("o/busy", at(1), 4, 2),
+        ("o/quiet", at(100), 1, 0),
     ]
+    assert found["repos"][0]["states"]["waiting"] == 4, "the states cover the pull requests the limit leaves out"
     assert [p["task_id"] for p in found["prs"]] == ["t-quiet", "t-2", "t-3"], "each repo's newest, oldest first"
     assert (found["total"], found["left_out"]) == (5, 2)
 
@@ -121,3 +129,72 @@ def test_a_reopened_tasks_pull_request_is_shown_by_its_own_opening_and_end_not_t
     [shown] = activity.activity([reopened], reader, 91, NOW)["prs"]
 
     assert (shown["state"], shown["opened_at"], shown["state_at"]) == ("waiting", at(3), at(10))
+
+
+CHICAGO = "America/Chicago"
+
+
+def day_of(found: dict, repo: str = "o/r") -> dict[str, dict]:
+    [shown] = [r for r in found["repos"] if r["repo"] == repo]
+    return {d["date"]: d for d in shown["days"]}
+
+
+def test_days_are_dated_in_the_viewers_zone() -> None:
+    # NOW is 2026-11-30 12:00 UTC. 23:00 UTC on the 29th is 17:00 in Chicago, 00:30 UTC on the 30th is 18:30 on the 29th.
+    reader = Reader(
+        ("t-1", "pull_request_opened", 12.5 - 0.5 + 0.0, {}),
+        ("t-1", "pull_request_merged", 11.5, {}),
+    )
+    found = activity.activity([task("t-1", "o/r", 20)], reader, 91, NOW, CHICAGO)
+    assert set(day_of(found)) == {"2026-11-29"}, "00:00 UTC on the 30th is the evening of the 29th in Chicago"
+    assert set(day_of(activity.activity([task("t-1", "o/r", 20)], reader, 91, NOW))) == {"2026-11-30"}
+
+
+def test_each_kind_has_its_own_count_and_a_fix_that_changed_nothing_is_no_push() -> None:
+    reader = Reader(
+        ("t-1", "pull_request_opened", 30, {}),
+        ("t-1", "pull_request_summary", 29, {"fix_round": 1}),
+        ("t-1", "pull_request_summary", 28, {"fix_round": 2, "changed": False}),
+        ("t-1", "pull_request_summary", 27, {"fix_round": 0}),
+        ("t-1", "pull_request_reviewed", 5, {"round": 1}),
+        ("t-1", "pull_request_reviewed", 4, {"round": 2}),
+        ("t-1", "pull_request_merged", 3, {}),
+        ("t-2", "pull_request_closed", 3, {}),
+    )
+    tasks = [task("t-1", "o/r", 40), task("t-2", "o/r", 40)]
+    days = day_of(activity.activity(tasks, reader, 91, NOW))
+    assert days["2026-11-29"] == {
+        "date": "2026-11-29", "pushes": 2, "opened": 1, "merged": 0, "closed": 0, "reviews": 0, "goals_met": 0,
+    }  # fmt: skip
+    assert days["2026-11-30"] == {
+        "date": "2026-11-30", "pushes": 0, "opened": 0, "merged": 1, "closed": 1, "reviews": 2, "goals_met": 0,
+    }  # fmt: skip
+
+
+def test_a_goal_met_counts_in_each_repo_where_the_goal_has_a_pull_request() -> None:
+    reader = Reader(("", "goal_met", 2, {"goal_id": "g-1"}), ("", "goal_met", 2, {"goal_id": "g-other"}))
+    tasks = [
+        task("t-1", "o/a", 40, goal_id="g-1"),
+        task("t-2", "o/b", 40, goal_id="g-1"),
+        task("t-3", "o/c", 40, goal_id="g-3"),
+    ]
+    found = activity.activity(tasks, reader, 91, NOW)
+    assert [day_of(found, r).get("2026-11-30", {}).get("goals_met") for r in ("o/a", "o/b", "o/c")] == [1, 1, None]
+
+
+def test_states_count_every_pull_request_and_a_held_one_is_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(activity, "REPO_LIMIT", 2)
+    tasks = [task(f"t-{n}", "o/r", 10 + n) for n in range(5)]
+    tasks[0]["status"] = "closed"
+    monkeypatch.setattr(activity, "held_by", lambda t: "github" if t["id"] == "t-1" else None)
+    found = activity.activity(tasks, Reader(), 91, NOW)
+    [shown] = found["repos"]
+    assert len(found["prs"]) == 2
+    assert shown["states"] == {
+        "blocked": 0, "waiting": 3, "in_review": 0, "left_open": 0, "merged": 1, "closed": 0, "held": 1,
+    }  # fmt: skip
+
+
+def test_a_zone_that_names_none_is_refused() -> None:
+    with pytest.raises(activity.UnknownZone, match="Reload the page"):
+        activity.activity([], Reader(), 91, NOW, "Mars/Olympus")

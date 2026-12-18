@@ -1432,7 +1432,11 @@ def test_activity_lists_each_tasks_pull_request_with_its_state_and_latest_run(ap
     assert "usd" not in by_task["t-a"], "what the work cost is the Performance page's"
     assert set(shown) == {"days", "total", "left_out", "repos", "prs"}
     assert [(r["repo"], r["total"], r["left_out"]) for r in shown["repos"]] == [(REPO, 4, 0)]
+    assert shown["repos"][0]["states"]["merged"] == 1 and "days" in shown["repos"][0]
     assert api.get("/v1/activity", params={"days": 0}, headers=OPERATOR).status_code == 422
+    bad = api.get("/v1/activity", params={"tz": "Mars/Olympus"}, headers=OPERATOR)
+    assert bad.status_code == 422 and "Mars/Olympus" in bad.text and "Reload the page" in bad.text
+    assert api.get("/v1/activity", params={"tz": "America/Chicago"}, headers=OPERATOR).status_code == 200
 
 
 def test_a_tasks_cost_facts_are_its_issues_labels_as_each_sweep_sees_them_and_its_pull_requests_outcome(api, parts):

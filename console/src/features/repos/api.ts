@@ -62,11 +62,26 @@ export interface PullRequestCell {
 
 // A repo on the Activity tab. contributed_at: when one of its pull requests was last opened, fixed, merged or
 // closed. left_out: how many of its older pull requests prs leaves out.
+// One day of a repo's activity, dated in the viewer's zone. Only days with activity are listed.
+export interface ActivityDay {
+  date: string;
+  pushes: number;
+  opened: number;
+  merged: number;
+  closed: number;
+  reviews: number;
+  goals_met: number;
+}
+
+// days: the days with activity. states: how many of the repo's pull requests are in each state, past the newest
+// few hundred prs holds.
 export interface RepoActivity {
   repo: string;
   contributed_at: string;
   total: number;
   left_out: number;
+  days: ActivityDay[];
+  states: Record<"blocked" | "waiting" | "in_review" | "left_open" | "merged" | "closed" | "held", number>;
 }
 
 // GET /v1/activity: the pull requests of the last days, oldest first, each repo's newest few hundred, and
@@ -81,10 +96,10 @@ export interface PullRequests {
 
 export const reposApi = {
   pullRequests: (days = 91) =>
-    read<PullRequests>("/v1/activity" + query({ days }), { on: ["task", "repo"] }, (found: PullRequests) => {
+    read<PullRequests>("/v1/activity" + query({ days, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), { on: ["task", "repo", "goal"] }, (found: PullRequests) => {
       // During a deploy, a planner from before this tab answers with no repos. Shown as it is, that would say
       // there are no pull requests, so it is a failed read.
-      if (!Array.isArray(found?.repos)) throw new ApiError(502, "Muxxy is being updated");
+      if (!Array.isArray(found?.repos) || found.repos.some((r) => !r.states)) throw new ApiError(502, "Muxxy is being updated");
       return found;
     }),
   reposHealth: () => read<ReposHealth>("/v1/repos/health", { on: ["repo"] }),

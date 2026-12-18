@@ -743,7 +743,11 @@ The last deploy is running, passed, failed or stopped. A stopped deploy ended be
 of the change. A check's usual time is its newest passing run's, as the wait for a pull request's checks reads it
 (`CodeHost.usual_seconds`). The check names it shows are `CodeHost.check_names`, which a run's and a plan's prompts read
 too. The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. A repeating pass, every 30 seconds, reads the checks from the code host, so a page never waits on it once a repo has been read, and an unreachable code host leaves the last answer in place. The Activity tab
-shows each repo's pull requests from `GET /v1/activity`, and the Settings tab holds the repositories' configuration.
+draws each repo from `GET /v1/activity` as a grid of days (a column for each week from Sunday), shaded in four greens by
+the day's count against the repo's busiest day. A popup lists the day's pushes, pull requests opened, merged and closed,
+code reviews and goals met, from Muxxy's own task and event records; days follow the `tz` the console sends (UTC without
+it, 422 for an unknown zone). Each repo also carries `states`, its pull requests counted by state past the newest 500 in
+`prs`, and the Settings tab holds the repositories' configuration.
 The sidebar counts the repos whose base fails, and leaves out a stopped one. New goal and a goal's fields show the
 same base marker beside each repo (`RepoMarker.tsx`). For a stopped base it says how many checks stopped on the
 default branch, in gray with a stop icon.
