@@ -250,9 +250,9 @@ function IssueCard(props: {
               {(issue.split ?? []).length > 0 ? "Split creates those as separate issues, and Muxxy works on them in place of this one. " : ""}{issue.run_label || "Run as one task"} makes one larger pull request, which is more likely to need fixes after review.
             </Text>
           </Stack>
-        ) : held ? (
+        ) : held && !(issue.set_aside && !props.system && !props.need) ? (
           // The hold in its one served sentence. The reason as recorded, with its author and its files, opens from
-          // the button after it.
+          // the button after it. A set-aside issue says it once, in its set-aside line below, beside its button.
           <div data-testid="held-reason">
             <Text size="xs" c="orange"><Said served={issue.held_said} raw={held} inline /></Text>
           </div>

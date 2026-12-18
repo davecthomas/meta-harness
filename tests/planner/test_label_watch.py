@@ -382,7 +382,7 @@ def test_an_issue_held_for_its_repo_is_placed_again_once_it_names_one(api, app, 
     _owner_can_push_to(monkeypatch, REPO, OTHER)
     calls = _places(monkeypatch, None)
     label = _label()
-    goal = _made(api, label, repos=[REPO])
+    goal = _made(api, label, repos=[REPO, OTHER])
     ref = tracker.jira(f"WATCH-{_number()}", label)
     _turn(app)
     _turn(app)
@@ -447,10 +447,10 @@ def test_a_jira_issue_with_no_pick_or_a_repo_its_owner_cannot_push_to_is_held_as
     api, app, parts, swept, monkeypatch
 ):
     _, tracker, _ = parts
-    _owner_can_push_to(monkeypatch, REPO)
+    _owner_can_push_to(monkeypatch, REPO, OTHER)
     _places(monkeypatch, None)
     label = _label()
-    goal = _made(api, label, repos=[REPO])
+    goal = _made(api, label, repos=[REPO, OTHER])
     nothing = tracker.jira(f"WATCH-{_number()}", label)
     forbidden = tracker.jira(f"WATCH-{_number()}", label, body="Repo: someone/else\n")
 
@@ -459,16 +459,54 @@ def test_a_jira_issue_with_no_pick_or_a_repo_its_owner_cannot_push_to_is_held_as
     assert _link(nothing)["held_kind"] == "no_repo" and "picked" in _link(nothing)["held_reason"]
     assert _link(forbidden)["held_kind"] == "no_repo" and "someone/else" in _link(forbidden)["held_reason"]
     assert "cannot push" in _link(forbidden)["held_reason"]
-    assert _goal(goal["id"])["repos"] == [REPO], "a held issue adds no repo"
+    assert _goal(goal["id"])["repos"] == [REPO, OTHER], "a held issue adds no repo"
 
 
-@pytest.mark.parametrize("repos", [[REPO], [REPO, OTHER]], ids=["one-repo", "two-repos"])
+def test_an_issue_that_names_no_repo_works_in_the_one_repo_its_goal_works_in(api, app, parts, monkeypatch):
+    """VL-16462: a labeled issue that names no repo, on a goal that works in one repo, was held as Muxxy not knowing
+    its repo when the model picked none. The goal's one repo is where it works, as jira.repo_for says."""
+    _, tracker, tasks = parts
+    _owner_can_push_to(monkeypatch, REPO, OTHER)
+    _places(monkeypatch, None)
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    tracker.goal_repos = (REPO,)
+    ref = tracker.jira(f"WATCH-{_number()}", label, title="Pencils open the right field", body="Fix it.")
+
+    _turn(app)
+    _post(api, f"/v1/goals/{goal['id']}/sweep")
+
+    link = _link(ref)
+    assert (link["repo"], link["held_kind"]) == (REPO, None), link["held_reason"]
+    assert [t["repo"] for t in tasks.tasks.values() if t["external_ref"] == ref] == [REPO]
+
+
+def test_an_issue_held_for_its_repo_on_a_one_repo_goal_is_let_go_by_the_next_sweep(api, app, parts, monkeypatch):
+    """One held before this fix (VL-16462), with no task yet, goes on at the next sweep, in the goal's one repo."""
+    _, tracker, tasks = parts
+    _owner_can_push_to(monkeypatch)
+    _places(monkeypatch, None)
+    label = _label()
+    goal = _made(api, label, repos=[REPO])
+    tracker.goal_repos = (REPO,)
+    ref = tracker.jira(f"WATCH-{_number()}", label, body="Fix it.")
+    _turn(app)
+    assert (_link(ref)["held_kind"], _link(ref)["task_id"]) == ("no_repo", None)
+    _owner_can_push_to(monkeypatch, REPO)
+
+    _post(api, f"/v1/goals/{goal['id']}/sweep")
+
+    link = _link(ref)
+    assert (link["repo"], link["held_kind"]) == (REPO, None), link["held_reason"]
+    assert [t["repo"] for t in tasks.tasks.values() if t["external_ref"] == ref] == [REPO]
+
+
+@pytest.mark.parametrize("repos", [[REPO, OTHER]], ids=["two-repos"])
 def test_a_jira_goal_keeps_the_watchs_hold_for_an_issues_repo_until_its_text_names_one(
     api, app, parts, monkeypatch, repos
 ):
-    """Jira's tracker gives an issue of a goal with one repo that repo only when the issue names none
-    (jira.repo_for). That repo is a default, not the issue's own: the sweep keeps the watch's hold, and runs
-    nothing there, until the issue's text names a repo its owner can push to. The watch's reason stays: it says
+    """A goal with several repos gives an issue that names none no repo (jira.repo_for): the sweep keeps the
+    watch's hold, and runs nothing, until the issue's text names a repo its owner can push to. The watch's reason stays: it says
     what the owner can push to, which the sweep does not know."""
     _, tracker, tasks = parts
     _owner_can_push_to(monkeypatch, REPO)
