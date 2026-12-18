@@ -137,7 +137,7 @@ def test_the_launcher_imports_nothing_the_gateways_image_lacks():
         if isinstance(node, (ast.Import, ast.ImportFrom))
         for alias in (node.names if isinstance(node, ast.Import) else [ast.alias(node.module or "")])
     }
-    assert imported <= {"argparse", "socket", "typing", "uvicorn"}, imported
+    assert imported <= {"argparse", "socket", "sys", "typing", "uvicorn"}, imported
 
 
 def test_every_service_on_the_vm_serves_through_the_launcher_and_the_ones_with_work_of_their_own_bid_to_lead():
@@ -149,3 +149,27 @@ def test_every_service_on_the_vm_serves_through_the_launcher_and_the_ones_with_w
         assert "own: int | None" in body and "_run(" in body and ", own)" in body, name
     assert "create_app(events_client, tracker, tasks_client, lead=True)" in cli
     assert "create_app(_admission(), lead=True)" in cli
+
+
+def test_a_copy_whose_app_never_starts_exits_with_a_failure(tmp_path):
+    """systemd and Cloud Run read the exit: one that said success hid a service that never started."""
+    (tmp_path / "app.py").write_text(
+        "from contextlib import asynccontextmanager\n"
+        "from fastapi import FastAPI\n\n\n"
+        "@asynccontextmanager\n"
+        "async def broken(app):\n"
+        "    raise RuntimeError('no database')\n"
+        "    yield\n\n\n"
+        "def create_app() -> FastAPI:\n"
+        "    return FastAPI(lifespan=broken)\n"
+    )
+    run = subprocess.run(
+        [sys.executable, "-P", str(LAUNCHER), str(_free_port()), "1", "--app", "app:create_app"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert run.returncode == 3, run.stderr[-500:]

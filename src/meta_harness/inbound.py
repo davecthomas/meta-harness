@@ -24,8 +24,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
+from starlette.requests import HTTPConnection
 
-from meta_harness import auth, errors, owners, retrying
+from meta_harness import auth, errors, owners, passes, retrying
 from meta_harness.work import Work
 
 
@@ -190,6 +191,25 @@ class NotReady(errors.MuxxyError):
     answers_with = 503
     marks = None
     retried = True
+
+
+# How long a request that changes something waits for this copy to lead its service. A deploy's old copy lets the
+# lead go once its work has ended, within its unit's fifteen-second stop (deploy/vm/units), and the new copy takes
+# over what it left in a few seconds more.
+LEAD_WAIT_SECONDS = 30.0
+READS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+async def changes_wait_for_the_lead(connection: HTTPConnection) -> None:
+    """Holds a request that may change something until this copy leads its service (passes.lead), so two copies a
+    deploy runs side by side never change the same thing at once. A read and a WebSocket go on at once. Past
+    LEAD_WAIT_SECONDS the caller is told to ask again (NotReady): nothing has acted on the request."""
+    if connection.scope["type"] != "http" or connection.scope.get("method") in READS:
+        return
+    try:
+        await asyncio.wait_for(passes.leading(), LEAD_WAIT_SECONDS)
+    except TimeoutError:
+        raise NotReady("Muxxy is restarting this service. Try again in a few seconds.") from None
 
 
 class Missing(errors.NotThere):

@@ -341,8 +341,11 @@ if [ "$MODE" = boot ]; then
   # A boot starts everything.
   systemctl restart mh-postgres mh-temporal
   systemctl restart mh-images mh-egress mh-migrate
-  swap_gateway "$GW_REL"
-  swap_services
+  # A boot has nothing to roll back to: a service that does not start is logged, and the rest start all the same,
+  # so the drain below still ends. The boot then fails, naming it.
+  started=0
+  swap_gateway "$GW_REL" || { log "the gateway did not start in a slot"; started=1; }
+  swap_services keep-going || started=1
   systemctl restart mh-worker
   # Every service started at once: what they logged meanwhile is the boot's, and never a defect.
   deploy_window started "" "$STARTED_AT"
@@ -361,3 +364,5 @@ ops_agent || log "ops agent: not installed or not configured; logs stay in the V
 serving=
 for name in gateway $SLOTTED; do serving+="$name slot $(serving_slot "$name"), "; done
 log "done: $serving$(systemctl is-active mh-postgres mh-temporal mh-worker | tr '\n' ' ')"
+# A boot whose services did not all start fails last, once everything that could start has.
+[ "${started:-0}" = 0 ] || { log "a service did not start in a slot: see above"; exit 1; }

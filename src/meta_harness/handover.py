@@ -17,11 +17,14 @@ meta-harness, so a gateway slot runs this file as a script, with the gateway's o
 
 import argparse
 import socket
+import sys
 from typing import Any
 
 import uvicorn
 
 GATEWAY = "ai_api_unified_http.app:create_app"
+# The status uvicorn.run exits with when the app never started.
+STARTUP_FAILED = 3
 
 
 def _socket(host: str, port: int, shared: bool) -> socket.socket:
@@ -41,7 +44,11 @@ def serve(app: Any, host: str, port: int, grace: int, own: int | None = None, **
     sockets = [_socket(host, port, shared=own is not None)]
     if own is not None:
         sockets.append(_socket("127.0.0.1", own, shared=False))
-    uvicorn.Server(uvicorn.Config(app, timeout_graceful_shutdown=grace, **config)).run(sockets=sockets)
+    server = uvicorn.Server(uvicorn.Config(app, timeout_graceful_shutdown=grace, **config))
+    server.run(sockets=sockets)
+    if not server.started:
+        # The app never started: exit as uvicorn.run does, so systemd and Cloud Run see a failure.
+        sys.exit(STARTUP_FAILED)
 
 
 if __name__ == "__main__":

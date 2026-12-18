@@ -26,6 +26,9 @@ RETIRE_WAIT=${RETIRE_WAIT:-60}
 # no call waits on a restart. A service's slot runs the release CURRENT names when it starts. A gateway slot runs
 # the release its slot's file names: the gateway's image, by version and digest (deploy/vm/gateway.ref).
 SLOTTED="events tasks planner scheduler"
+# How long a swap waits for the new copy of a service that bids for its lead to lead: the old copy lets it go once
+# its work has ended, within its unit's fifteen-second stop, and the new one takes over what it left.
+LEAD_TRIES=${LEAD_TRIES:-90}
 # How long a swap waits for a slot to finish the calls of an earlier swap: the longest TimeoutStopSec of a slot's
 # unit, the gateway's.
 STOP_WAIT=${STOP_WAIT:-660}
@@ -343,6 +346,8 @@ swap_slot() {
   if [ $# -gt 0 ]; then
     "$@" "$new" || return 1
   fi
+  # Recorded before the unit from before slots stops, so a rollback puts that unit back if the slot never serves.
+  RESTARTED+=("mh-$name@$new")
   # The unit from before slots starts at no boot.
   systemctl disable -q "mh-$name" 2>/dev/null || true
   if systemctl is-active -q "mh-$name"; then
@@ -350,23 +355,45 @@ swap_slot() {
     systemctl stop --no-block "mh-$name"
     port_free "$port" || return 1
   fi
-  RESTARTED+=("mh-$name@$new")
   systemctl start "mh-$name@$new" || return 1
   listens "mh-$name@$new" "$port" || return 1
   healthy "mh-$name@$new" "$(own_port "$name" "$new")" || return 1
   systemctl enable -q "mh-$name@$new"
   stop_slot "mh-$name@$([ "$new" = 1 ] && echo 2 || echo 1)"
+  takes_lead "mh-$name@$new" "$(own_port "$name" "$new")" || return 1
   log "$name serves from slot $new"
 }
 
-# swap_services: swaps each service the edge calls onto the release CURRENT names, one at a time, each serving
-# before the next.
-swap_services() {
-  local name
-  for name in $SLOTTED; do
-    swap_slot "$name"
+# takes_lead UNIT PORT: waits up to LEAD_TRIES seconds for a copy that bids to lead its service, as the planner and
+# the scheduler do (src/meta_harness/passes.py), to lead once the copy it replaced has stopped. Its /health says
+# whether it leads. A copy whose /health says nothing of a lead passes at once.
+takes_lead() {
+  local body
+  for _ in $(seq 1 "$LEAD_TRIES"); do
+    body=$(curl -fs "http://127.0.0.1:$2/health" || true)
+    [[ "$body" == *'"leads":false'* ]] || return 0
+    sleep 1
   done
-  return 0
+  log "$1 did not take its service's lead: read journalctl -u $1 for why"
+  return 1
+}
+
+# swap_services [keep-going]: swaps each service the edge calls onto the release CURRENT names, one at a time, each
+# serving before the next. An update stops at the first that fails, and rolls back. A boot, with nothing to roll
+# back to, goes on to the next with keep-going, and fails once all have had their turn.
+swap_services() {
+  local name failed=0
+  for name in $SLOTTED; do
+    if [ "${1:-}" = keep-going ]; then
+      swap_slot "$name" || {
+        log "$name did not start in a slot: read journalctl -u mh-$name@1 and mh-$name@2 for why"
+        failed=1
+      }
+    else
+      swap_slot "$name"
+    fi
+  done
+  return "$failed"
 }
 
 # unswap NAME: true when the unit that served NAME before its last swap still serves, as when the swap failed

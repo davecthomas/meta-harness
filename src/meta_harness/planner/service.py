@@ -1265,9 +1265,6 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.pool = db.pool(database_url)
-        # A deploy starts this copy beside the one it replaces, and both serve for those seconds. The planner's own
-        # work, whose effects are shared, runs only in the copy that leads (passes.lead); this one serves at once.
-        bid = passes.lead("planner") if lead else None
         started: list[asyncio.Task | None] = []
         if interval > 0:
             # Where each issue that did not reach its pick-up status is recorded: the retry list (filings.move).
@@ -1291,15 +1288,20 @@ def create_app(
         if config_store.from_database():
             await asyncio.to_thread(add_shipped_configuration, app.state.pool, events)
 
-        async def own_work() -> None:
-            """The planner's own work, in the copy that leads: what a planner that stopped left, then its passes.
-            Each pass is named, and a turn that fails is recorded and logged under its name while the next still
-            runs (meta_harness/passes.py). Off wherever the sweeps are (tests)."""
+        async def take_over() -> None:
+            """What a planner that stopped left, taken over before this one changes anything: its stranded intakes,
+            and its approvals, let go or carried on. The one that stopped has ended all its work by now
+            (passes.resign), so nothing found here is still running."""
             # When this planner began its own work, by the database's clock: an intake opened before then may be
             # stranded. Only now: until then the planner it replaces was still doing its own.
             await asyncio.to_thread(intake.begin)
             await asyncio.to_thread(end_orphaned_approvals)
             await resume_approvals()
+
+        async def own_work() -> None:
+            """The planner's own passes, in the copy that leads. Each pass is named, and a turn that fails is recorded
+            and logged under its name while the next still runs (meta_harness/passes.py). Off wherever the sweeps are
+            (tests)."""
             if interval <= 0:
                 return
             started.append(passes.every("sweep", interval, sweep_turn))
@@ -1333,10 +1335,15 @@ def create_app(
             )
             started.append(passes.once("check of System health's lists", health_settings.check_lists(tracker)))
 
-        if bid is None:
-            await own_work()
-        else:
+        if lead:
+            # A deploy starts this copy beside the one it replaces, and both serve for those seconds. The planner's
+            # own work, whose effects are shared, runs only in the copy that leads (passes.lead), and so does a
+            # request that changes something (inbound.changes_wait_for_the_lead); this one serves reads at once.
+            passes.lead("planner", take_over)
             started.append(passes.once("the planner's own work", own_work()))
+        else:
+            await take_over()
+            await own_work()
         try:
             yield
         finally:
@@ -1345,7 +1352,7 @@ def create_app(
             filings.install(None)
             # Before the database goes: a running approval keeps its claim, and the next planner carries it on.
             app.state.stop_approvals()
-            await passes.ended(bid)
+            await passes.resign()
             app.state.pool.close()
 
     async def resume_approvals() -> None:
@@ -1391,7 +1398,9 @@ def create_app(
                 tags={"goal_id": goal_id},
             )
 
-    app = FastAPI(title="meta-harness planner", lifespan=lifespan)
+    app = FastAPI(
+        title="meta-harness planner", lifespan=lifespan, dependencies=[Depends(inbound.changes_wait_for_the_lead)]
+    )
     said.install_scrubber(app)
 
     @app.exception_handler(user_keys.NoKeys)
@@ -1715,10 +1724,11 @@ def create_app(
     app.include_router(config_api.router(lambda: app.state.pool, operator, events, in_use, filings.pickup_saved))
 
     @app.get("/health")
-    def health() -> dict[str, str]:
+    def health() -> dict[str, Any]:
         with app.state.pool.connection() as conn:
             conn.execute("SELECT 1")
-        return {"status": "ok"}
+        # Whether this copy leads: a deploy waits for the new copy to lead once the old one stops (services.sh).
+        return {"status": "ok", "leads": passes.leads()}
 
     @app.get("/v1/repos")
     async def registered_repos(
@@ -3432,7 +3442,7 @@ def create_app(
             change_with=change_with,
             add=add,
             check_refs=checked_refs,
-            locks=locks,
+            lock=goal_lock,
             served=served,
             apply_change=apply_change,
             events=events,

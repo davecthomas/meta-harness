@@ -722,6 +722,70 @@ def test_a_rollback_to_a_commit_from_before_slots_starts_its_unit_once_the_slots
     assert states["mh-planner"] == "active" and states["mh-planner@1"] == "inactive"
 
 
+def test_a_swap_waits_for_a_service_that_bids_to_take_its_lead_once_the_old_copy_stops(tmp_path):
+    """The planner's and the scheduler's /health say whether the copy leads (passes.lead)."""
+    body = """
+# Runs in a subshell, $(...): it counts its asks in the calls file.
+curl() {
+  echo "health ${2#http://127.0.0.1:}" >>"$CALLS"
+  if [ "$(grep -c '^health ' "$CALLS")" -lt 3 ]; then echo '{"status":"ok","leads":false}'
+  else echo '{"status":"ok","leads":true}'; fi
+}
+swap_slot planner && echo swapped
+"""
+    run, calls, states = _slots(tmp_path, body, {"mh-planner@1": "active"})
+
+    assert "swapped" in run.stdout, run.stdout + run.stderr
+    stopped = calls.index("stop --no-block mh-planner@1")
+    assert len([c for c in calls[stopped:] if c == "health 8323/health"]) >= 1, "it asks again once the old one stops"
+    assert states == {"mh-planner@1": "inactive", "mh-planner@2": "active"}
+
+
+def test_a_new_copy_that_never_leads_fails_the_swap(tmp_path):
+    body = """
+curl() { echo "health ${2#http://127.0.0.1:}" >>"$CALLS"; echo '{"status":"ok","leads":false}'; }
+LEAD_TRIES=2
+swap_slot planner || echo failed
+"""
+    run, _calls, _states = _slots(tmp_path, body, {"mh-planner@1": "active"})
+
+    assert "failed" in run.stdout and "mh-planner@2 did not take its service's lead" in run.stdout, run.stdout
+
+
+def test_a_first_swap_that_cannot_free_the_port_is_put_back_by_the_rollback(tmp_path):
+    """The unit from before slots was stopped and disabled before the swap recorded anything, so a rollback that
+    said all was well left that service down."""
+    body = f"""
+frees=0
+port_free() {{ frees=$((frees + 1)); [ "$frees" -gt 1 ]; }}
+swap_slot planner || echo failed
+echo "restarted=${{RESTARTED[*]}}"
+rollback_slot planner {tmp_path} && echo back
+"""
+    run, calls, states = _slots(tmp_path, body, {"mh-planner": "active"})
+
+    assert "failed" in run.stdout and "restarted=mh-planner@1" in run.stdout, run.stdout + run.stderr
+    assert "back" in run.stdout and states["mh-planner"] == "active"
+    assert calls.index("disable mh-planner") < calls.index("enable mh-planner"), "it starts at boot again"
+
+
+def test_a_boot_swaps_every_service_even_when_one_fails_and_says_which(tmp_path):
+    """A boot has nothing to roll back to: one service that does not start left the rest, the worker and the end of
+    the drain undone."""
+    body = """
+swap_slot() { echo "swap $1" >>"$CALLS"; [ "$1" != tasks ]; }
+swap_services keep-going || echo "failed=$?"
+"""
+    run, calls, _states = _slots(tmp_path, body)
+
+    assert [c for c in calls if c.startswith("swap ")] == [f"swap {name}" for name in SERVICES_NAMES]
+    assert "failed=1" in run.stdout and "tasks did not start in a slot" in run.stdout, run.stdout + run.stderr
+    boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+    assert "swap_services keep-going || started=1" in boot
+    assert boot.index("swap_services keep-going") < boot.index('bash "$MH/deploy/vm/drain.sh" off')
+    assert boot.rstrip().endswith("exit 1; }"), "the boot fails last, once everything that could start has"
+
+
 def test_a_swap_to_an_image_runs_it_as_mh_svc_with_the_slots_own_launcher(tmp_path):
     run, calls, states = _slots(
         tmp_path, f'swap_gateway {IMAGE}; echo "replaced=$GATEWAY_REPLACED"', {"mh-gateway@1": "active"}, {1: OLD_IMAGE}

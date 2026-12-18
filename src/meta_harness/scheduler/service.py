@@ -75,17 +75,20 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        bid = passes.lead("scheduler") if lead else None
+        if lead:
+            passes.lead("scheduler")
         # Each turn waits for this copy to lead (passes.every).
         loop = passes.every("admission", every, admit_turn) if every > 0 else None
         try:
             yield
         finally:
-            # The admission ends before the lead goes, so the next copy never admits beside it.
             await passes.ended(loop)
-            await passes.ended(bid)
+            # Last: the lead goes once nothing this copy started still runs, so the next copy never admits beside it.
+            await passes.resign()
 
-    app = FastAPI(title="meta-harness scheduler", lifespan=lifespan)
+    app = FastAPI(
+        title="meta-harness scheduler", lifespan=lifespan, dependencies=[Depends(inbound.changes_wait_for_the_lead)]
+    )
     said.install_scrubber(app)
 
     async def operator(who: inbound.Caller = Depends(inbound.identify(services, operators))) -> str:
@@ -93,7 +96,8 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict:
-        return {"status": "ok", **state}
+        # Whether this copy leads: a deploy waits for the new copy to lead once the old one stops (services.sh).
+        return {"status": "ok", "leads": passes.leads(), **state}
 
     @app.get("/v1/kill-switch")
     def read_kill_switch(who: str = Depends(operator)) -> dict:

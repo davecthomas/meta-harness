@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+import time
 import uuid
 from pathlib import Path
 
@@ -254,7 +255,7 @@ async def test_a_copy_started_beside_the_one_that_leads_does_its_own_work_only_o
     async def own() -> None:
         ran.append("own")
 
-    bid = passes.lead(service)
+    passes.lead(service)
     try:
         every = passes.every("a shared pass", 0.01, shared)
         cache = passes.every("this copy's cache", 0.01, own, everywhere=True)
@@ -270,8 +271,8 @@ async def test_a_copy_started_beside_the_one_that_leads_does_its_own_work_only_o
         assert passes.leads() and "shared" in ran
         await passes.ended(every, cache)
     finally:
-        await passes.ended(bid)
-    assert passes.leads(), "a process that stopped bidding does its work at once, as one that never bid"
+        await passes.resign()
+    assert passes.leads(), "a process that resigned holds no bid: a test's next app may bid again"
 
 
 @pytest.mark.db
@@ -279,12 +280,62 @@ async def test_a_copy_that_stops_hands_its_lead_on_and_one_that_never_bid_leads_
     monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
     service = f"test-{uuid.uuid4().hex[:8]}"
     assert passes.leads(), "a test's or a command's process never bids, and leads at once"
-    bid = passes.lead(service)
+    passes.lead(service)
     await asyncio.wait_for(passes.leading(), 2)
     other = db.session(work.Work.for_deployment("the next copy"), autocommit=True)
     try:
         assert not passes.take_lead(other, service)
-        await passes.ended(bid)
+        await passes.resign()
         assert passes.take_lead(other, service), "the lead went on"
     finally:
         other.close()
+
+
+@pytest.mark.db
+async def test_a_copy_lets_its_lead_go_only_once_its_work_and_the_threads_it_left_have_ended(monkeypatch):
+    """A sweep started behind a request, cancelled as the service stops, left a thread writing: the next copy's sweep
+    of the same goal ran beside it. The lead now goes only once nothing of this copy's still runs."""
+    import threading
+
+    monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
+    service = f"test-{uuid.uuid4().hex[:8]}"
+    passes.lead(service)
+    await asyncio.wait_for(passes.leading(), 2)
+    writing, written = threading.Event(), threading.Event()
+
+    def write() -> None:
+        writing.set()
+        time.sleep(0.3)
+        written.set()
+
+    async def sweep_behind_a_request() -> None:
+        await asyncio.to_thread(write)
+
+    passes.once("sweep of one goal", sweep_behind_a_request())
+    await asyncio.to_thread(writing.wait, 2)
+    other = db.session(work.Work.for_deployment("the next copy"), autocommit=True)
+    try:
+        await passes.resign()
+        assert written.is_set(), "the thread the cancelled sweep left returned before the lead went"
+        assert passes.take_lead(other, service), "then the lead went on"
+    finally:
+        other.close()
+
+
+@pytest.mark.db
+async def test_a_copy_takes_over_what_the_last_one_left_before_it_leads_and_bids_once(monkeypatch):
+    monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
+    service = f"test-{uuid.uuid4().hex[:8]}"
+    seen: list[str] = []
+
+    async def takeover() -> None:
+        seen.append(f"took over, leading: {passes.leads()}")
+
+    passes.lead(service, takeover)
+    try:
+        await asyncio.wait_for(passes.leading(), 2)
+        assert seen == ["took over, leading: False"], "nothing that waits for the lead runs until the takeover ends"
+        with pytest.raises(passes.SecondLead):
+            passes.lead(service)
+    finally:
+        await passes.resign()
