@@ -7,6 +7,7 @@ and records `issue_added` for each. Each issue a person or System health picked 
 status, so the goal takes it in as it takes an issue that is ready.
 """
 
+import asyncio
 from typing import Any
 
 import psycopg
@@ -43,8 +44,10 @@ async def take_back(goal: dict, who: str, pairs: list[tuple[str, str]], events: 
     """
     from meta_harness.planner.sweep import goal_tracker
 
-    said: list[str] = []
-    with db.session(work.current()) as conn:
-        added = hold(conn, goal["id"], who, pairs, events, said)
+    def held() -> list[str]:
+        with db.session(work.current()) as conn:
+            return hold(conn, goal["id"], who, pairs, events, [])
+
+    added = await asyncio.to_thread(held)
     await pick_up(goal_tracker(tracker, goal), added)
     return added
