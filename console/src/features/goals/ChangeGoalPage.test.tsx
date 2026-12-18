@@ -483,3 +483,36 @@ test("Change goal on the Self-healing system goal offers only its budget per mon
   expect(saved.bodies[0]).toMatchObject({ refs: [], drop: [], text: "" });
   expect(saved.bodies[0].fields).toEqual({ max_usd: "30" });
 });
+
+// A goal from a spec or a description keeps both fields under More. Picked issues keep the budget there, not a label.
+const FROM = {
+  spec: { ...GOAL, label: null, spec: { name: "spec.md", chars: 10 } },
+  described: { ...GOAL, label: null, source: ["prompt"] },
+};
+
+for (const [name, goal] of Object.entries(FROM)) {
+  for (const [field, input] of [["budget", "Budget"], ["label", "Label"]]) {
+    test(`a link to the ${field} of a goal from ${name} opens More with the field focused`, async () => {
+      stub(goal);
+      show(`/goals/g-1/change?step=4&field=${field}`);
+      const step = await screen.findByTestId("step-4");
+      expect(within(step).getByTestId("more-settings").getAttribute("aria-expanded")).toBe("true");
+      await waitFor(() => expect(document.activeElement).toBe(within(step).getByLabelText(new RegExp(`^${input}`))));
+    });
+  }
+}
+
+test("a link to the budget of a goal from picked issues opens More with the budget focused", async () => {
+  stub({ ...GOAL, label: null, source: ["issues"] });
+  show("/goals/g-1/change?step=4&field=budget");
+  const step = await screen.findByTestId("step-4");
+  expect(within(step).getByTestId("more-settings").getAttribute("aria-expanded")).toBe("true");
+  await waitFor(() => expect(document.activeElement).toBe(within(step).getByLabelText(/^Budget/)));
+});
+
+test("a link with no field leaves More closed", async () => {
+  stub(FROM.spec);
+  show("/goals/g-1/change?step=4");
+  const step = await screen.findByTestId("step-4");
+  expect(within(step).getByTestId("more-settings").getAttribute("aria-expanded")).toBe("false");
+});

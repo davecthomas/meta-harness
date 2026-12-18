@@ -29,6 +29,14 @@ export function runsFields(form: GoalForm): string[] {
   ];
 }
 
+// Whether a field of step 4 sits under More for this source, so a link to it opens More. Only the budget of a
+// watching goal is drawn outside it.
+export function inMore(field: string, source: GoalForm["source"], watching: boolean): boolean {
+  if (!offers(source, "more")) return false;
+  if (field === "budget") return !watching;
+  return ["label", "priority", "parallel", "overage", "reviews"].includes(field);
+}
+
 // Step 4, "How should it run?": autonomy, budget, allowed overage, priority, parallel tasks, plan review and
 // Start after. Its fields carry those names ("autonomy", "budget", "overage", "priority", "parallel", "reviews",
 // "startAfter"), and "label" for the optional label under More. A locked field shows its saved value, and the step
@@ -103,6 +111,7 @@ export function RunsStep(props: {
             value={budget}
             onChange={form.setBudget}
             data-testid="watch-budget"
+            data-field="budget"
           />
         ))}
       {offers(source, "start_after") && (startAfter.length > 0 || !locked.has("startAfter")) &&
@@ -151,6 +160,7 @@ export function RunsStep(props: {
                     maw={260}
                     value={budget}
                     onChange={form.setBudget}
+                    data-field="budget"
                   />
                 )}
                 {budget !== "" &&
@@ -178,7 +188,7 @@ export function RunsStep(props: {
                   {locked.has("priority") ? (
                     <LockedValue lead="Priority.">{String(priority)}</LockedValue>
                   ) : (
-                    <NumberInput label="Priority" description="A goal with a higher number runs first." value={priority} onChange={form.setPriority} />
+                    <NumberInput label="Priority" description="A goal with a higher number runs first." value={priority} onChange={form.setPriority} data-field="priority" />
                   )}
                   {locked.has("parallel") ? (
                     <LockedValue lead="Parallel tasks.">{parallel === "" ? "System setting" : String(parallel)}</LockedValue>
@@ -192,6 +202,7 @@ export function RunsStep(props: {
                       allowDecimal={false}
                       value={parallel}
                       onChange={form.setParallel}
+                      data-field="parallel"
                     />
                   )}
                 </Group>
@@ -205,7 +216,7 @@ export function RunsStep(props: {
                       repos={chosen}
                       source={props.readable ? props.issueSource : null}
                       required={false}
-                      fieldProps={{ description: "Optional. If you leave it empty, the goal gets its own label for the issues it creates." }}
+                      fieldProps={{ description: "Optional. If you leave it empty, the goal gets its own label for the issues it creates.", ...({ "data-field": "label" } as object) }}
                     />
                   ))}
               </Stack>

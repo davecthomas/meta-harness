@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-c6a75019b11a:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ActionIcon, Alert, Anchor, Badge, Breadcrumbs, Button, Center, Group, Loader, Stack, Text, Textarea, TextInput, Title, VisuallyHidden } from "@mantine/core";
 import { IconPencil } from "@tabler/icons-react";
@@ -18,7 +18,7 @@ import { sayEach } from "./sayEach";
 import { ImproveGoal } from "./ImproveGoal";
 import { IssuesPicker } from "./IssuesPicker";
 import { MadeOfStep } from "./steps/MadeOfStep";
-import { RunsStep } from "./steps/RunsStep";
+import { RunsStep, inMore } from "./steps/RunsStep";
 import { SourceStep } from "./steps/SourceStep";
 import { SelfHealingSet } from "./steps/SelfHealingSet";
 import { WhereStep } from "./steps/WhereStep";
@@ -93,7 +93,18 @@ function ChangeForm({ goal }: { goal: Goal }) {
   // card set and offers those two, as New goal does, in the same steps.
   const selfHealing = source === "self_healing";
   const [editingTitle, setEditingTitle] = useState(false);
-  const [more, setMore] = useState(false);
+  // A link to a field under More opens More, so the field is drawn and can take focus.
+  const field = params.get("field");
+  const [more, setMore] = useState(() => field !== null && inMore(field, form.source, form.watching));
+  const focused = useRef(false);
+  useEffect(() => {
+    if (focused.current || !field || !/^\w+$/.test(field) || step !== 4) return;
+    const input = document.querySelector<HTMLElement>(`[data-field="${field}"]`);
+    if (!input) return;
+    focused.current = true;
+    input.scrollIntoView?.({ block: "center" });
+    input.focus();
+  });
   const [picking, setPicking] = useState(false);
   const improver = useAction();
   const picker = useAction();

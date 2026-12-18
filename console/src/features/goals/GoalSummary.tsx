@@ -23,11 +23,11 @@ function labelStep(goal: Goal): ChangeStep {
 }
 
 // One row's value, with the pencil that opens the Change goal page at its step. A goal that has ended has none.
-function Editable({ goalId, step, what, open, children }: { goalId: string; step: ChangeStep; what: string; open: boolean; children: ReactNode }) {
+function Editable({ goalId, step, what, field, open, children }: { goalId: string; step: ChangeStep; what: string; field?: string; open: boolean; children: ReactNode }) {
   return (
     <Group gap="xs" wrap="nowrap" align="flex-start" justify="space-between">
       <div style={{ minWidth: 0 }}>{children}</div>
-      {open && <ChangePencil goalId={goalId} step={step} what={what} />}
+      {open && <ChangePencil goalId={goalId} step={step} what={what} field={field} />}
     </Group>
   );
 }
@@ -75,7 +75,7 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
                 {tracker}
               </Text>
               <Text size="sm" c="dimmed">{LOCKED_SENTENCE}</Text>
-              <Editable goalId={goal.id} step={labelStep(goal)} what="label" open={open}>
+              <Editable goalId={goal.id} step={labelStep(goal)} what="label" field={labelStep(goal) === 4 ? "label" : undefined} open={open}>
                 {label}
               </Editable>
             </Stack>,
@@ -83,7 +83,7 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
           ],
           [
             "How much Muxxy does without asking",
-            <Editable goalId={goal.id} step={4} what="how much Muxxy does without asking" open={open}>
+            <Editable goalId={goal.id} step={4} what="how much Muxxy does without asking" field="autonomy" open={open}>
               <Text size="sm">{AUTONOMY[autonomyOf(goal)].label}: {AUTONOMY[autonomyOf(goal)].says}</Text>
             </Editable>,
             TIPS.autonomy,

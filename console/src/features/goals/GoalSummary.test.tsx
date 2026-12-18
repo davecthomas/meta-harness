@@ -59,14 +59,14 @@ test("each row's pencil opens the page at its step", () => {
   show(goal());
   expect(href("Change repos")).toBe("/goals/g-1/change?step=2");
   expect(href("Change label")).toBe("/goals/g-1/change?step=3");
-  expect(href("Change how much Muxxy does without asking")).toBe("/goals/g-1/change?step=4");
-  expect(href("Change budget")).toBe("/goals/g-1/change?step=4");
+  expect(href("Change how much Muxxy does without asking")).toBe("/goals/g-1/change?step=4&field=autonomy");
+  expect(href("Change budget")).toBe("/goals/g-1/change?step=4&field=budget");
   expect(screen.getAllByRole("link")).toHaveLength(4);
 });
 
 test("a label kept under More opens step 4", () => {
   show(goal({ spec: { name: "spec.md", chars: 10 }, label: null }));
-  expect(href("Change label")).toBe("/goals/g-1/change?step=4");
+  expect(href("Change label")).toBe("/goals/g-1/change?step=4&field=label");
   expect(screen.getByText("The spec")).toBeTruthy();
 });
 
