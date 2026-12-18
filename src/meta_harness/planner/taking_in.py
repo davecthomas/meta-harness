@@ -26,7 +26,7 @@ from typing import Any
 from meta_harness import db, outbound
 from meta_harness.planner import assignees, copies, filings, issue_builder, sizing, splits, store
 from meta_harness.planner.split_issue import record, recorder, told
-from meta_harness.planner.tracker import Issue, outside_author
+from meta_harness.planner.tracker import Issue
 from meta_harness.said import capped
 from meta_harness.supervisor import too_large
 from meta_harness.trackers.base import TrackerError
@@ -44,11 +44,11 @@ def key(goal_id: str, ref: str) -> str:
     return f"{KEY}:{goal_id}:{ref}"
 
 
-def builds(issue: Issue, link: dict | None) -> bool:
+def builds(issue: Issue, link: dict | None, outside: bool) -> bool:
     """Whether the builder may change the issue as its goal takes it in: no person ran it as written or undid its
-    split, and its author has write access, so no operator approved it by its words."""
+    split, and it is no outsider's (outside, as muxxy_devs.outsider says), so no operator approved it by its words."""
     link = link or {}
-    return not link.get("run_anyway") and not outside_author(issue)
+    return not link.get("run_anyway") and not outside
 
 
 def edited_since(recorded: dict, issue: Issue) -> bool:

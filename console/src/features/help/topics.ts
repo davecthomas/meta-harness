@@ -711,7 +711,8 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["Regular user", "Creates and runs their own goals."],
-          ["Admin", "Can also open the sysadmin pages, save configuration and use the kill switch. When `MH_SYSADMINS` is set, it must list their account too."],
+          ["Muxxy dev", "A regular user who can also start goals on Muxxy's own repository. Muxxy works on the issues they write there right away. An issue anyone else writes there waits until a Muxxy dev reads it and presses Run as written."],
+          ["Admin", "Can also open the sysadmin pages, save configuration and use the kill switch. An admin can do what a Muxxy dev does. When `MH_SYSADMINS` is set, it must list their account too."],
           ["End access", "The person can no longer use Muxxy. It also pauses their goals that are planning or active, and removes their model keys and GitHub connection. Before someone first signs in, the button is Remove. Muxxy asks you to confirm."],
         ],
       },

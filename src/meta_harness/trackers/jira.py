@@ -736,6 +736,7 @@ class JiraTracker:
             updated_at=fields.get("updated") or "",
             paths=issue_paths(body),
             author=(fields.get("reporter") or {}).get("displayName") or "",
+            author_email=(fields.get("reporter") or {}).get("emailAddress") or "",
             parent=ref_for(key) if (key := (fields.get("parent") or {}).get("key")) else None,
             status=status,
             awaits_status=_awaits(wanted, status) if not done else "",

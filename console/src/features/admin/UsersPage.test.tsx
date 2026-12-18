@@ -106,6 +106,26 @@ test("the dialog's button makes the admin a regular user", async () => {
   await waitFor(() => expect(screen.queryByRole("button", { name: "Make regular user" })).toBeNull());
 });
 
+test("a sysadmin makes a user a Muxxy dev, and the dialog says what they may then do", async () => {
+  const asked = show();
+  await screen.findByTestId("user-pat@example.com");
+  fireEvent.change(screen.getByLabelText("Role of pat@example.com"), { target: { value: "muxxy_dev" } });
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Make this user a Muxxy dev?");
+  expect(dialog.textContent).toContain("start goals that change Muxxy's own code");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Make Muxxy dev" }));
+  await waitFor(() => expect(asked).toEqual([{ method: "PATCH", url: "/v1/admin/users/pat%40example.com", body: { role: "muxxy_dev" } }]));
+});
+
+test("a Muxxy dev made a regular user is told their issues on Muxxy's repo will wait", async () => {
+  show([USERS[0], { ...USERS[1], role: "muxxy_dev" }]);
+  await screen.findByTestId("user-pat@example.com");
+  expect((screen.getByLabelText("Role of pat@example.com") as HTMLSelectElement).value).toBe("muxxy_dev");
+  fireEvent.change(screen.getByLabelText("Role of pat@example.com"), { target: { value: "user" } });
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("will wait for a Muxxy dev to read them");
+});
+
 test("an admin who makes themselves a regular user is told they lose this page", async () => {
   show(TWO_ADMINS);
   await screen.findByTestId("user-sam@example.com");
