@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import type { PullRequestCell, PullRequests } from "../../api";
+import type { ActivityDay, PullRequestCell, PullRequests, RepoActivity } from "../../api";
 import { theme } from "../../theme";
 import { changed, forget } from "../../data";
 import { Activity } from "./Activity";
@@ -16,22 +16,24 @@ const pr = (task: string, repo: string, state: PullRequestCell["state"], run: st
   task_id: task, latest_run_id: run, title: `Task ${task}`, repo, pr_url: `https://github.com/${repo}/pull/${task.slice(2)}`,
   opened_at: "2026-11-09T10:00:00Z", state, state_at: "2026-11-09T11:00:00Z", fix_rounds: 1,
 });
-const repo = (name: string, total: number, left_out = 0) => ({ repo: name, contributed_at: "2026-11-09T11:00:00Z", total, left_out });
+const NO_STATES: RepoActivity["states"] = { blocked: 0, waiting: 0, in_review: 0, left_open: 0, merged: 0, closed: 0, held: 0 };
+const day = (date: string, counts: Partial<ActivityDay> = {}): ActivityDay => ({ date, pushes: 0, opened: 0, merged: 0, closed: 0, reviews: 0, goals_met: 0, ...counts });
+const repo = (name: string, total: number, states: Partial<RepoActivity["states"]> = {}, days: ActivityDay[] = []): RepoActivity => ({
+  repo: name, contributed_at: "2026-11-09T11:00:00Z", total, left_out: 0, days, states: { ...NO_STATES, ...states },
+});
+
+const TODAY = new Date(2026, 10, 30, 12);
+const WEB_DAYS = [day("2026-11-29", { pushes: 1, opened: 1 }), day("2026-11-30", { pushes: 2, opened: 1, merged: 1, reviews: 3, goals_met: 1 })];
 
 const FOUND: PullRequests = {
   days: 91, total: 10, left_out: 6,
-  repos: [repo("o/web", 2), repo("o/api", 8, 6)],
-  prs: [pr("t-1", "o/api", "merged"), pr("t-2", "o/web", "blocked", "r 9"), pr("t-3", "o/api", "left_open"), pr("t-4", "o/web", "waiting")],
+  repos: [repo("o/web", 2, { blocked: 1, waiting: 1 }, WEB_DAYS), repo("o/api", 8, { left_open: 5, merged: 3 })],
+  prs: [pr("t-1", "o/api", "merged"), pr("t-2", "o/web", "blocked", "r 9")],
 };
 const NONE: PullRequests = { days: 91, total: 0, left_out: 0, repos: [], prs: [] };
 
 const json = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
-
-function Where() {
-  const at = useLocation();
-  return <p data-testid="where">{at.pathname + at.search}</p>;
-}
 
 function show(answer: () => Promise<Response>) {
   const asked: string[] = [];
@@ -46,7 +48,6 @@ function show(answer: () => Promise<Response>) {
       <MemoryRouter initialEntries={["/repos?tab=activity"]}>
         <Routes>
           <Route path="/repos" element={<Activity />} />
-          <Route path="*" element={<Where />} />
         </Routes>
       </MemoryRouter>
     </MantineProvider>,
@@ -54,43 +55,61 @@ function show(answer: () => Promise<Response>) {
   return asked;
 }
 
-test("each repo has its own pull requests and counts, in the planner's order", async () => {
+test("each repo has its own grid and counts of states, in the planner's order", async () => {
   const asked = show(() => json(FOUND));
 
   const boxes = await screen.findAllByTestId(/^repo-activity-/);
-  expect(asked).toEqual(["/v1/activity?days=91"]);
+  expect(asked).toEqual([`/v1/activity?days=91&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`]);
   expect(screen.getByRole("heading", { level: 2, name: "GitHub activity from Muxxy" })).toBeTruthy();
   expect(boxes.map((box) => within(box).getByRole("heading").textContent)).toEqual(["o/web", "o/api"]);
-  expect(boxes.map((box) => within(box).getAllByTestId(/^cell-/).map((cell) => cell.getAttribute("data-state")))).toEqual([
-    ["blocked", "waiting"],
-    ["merged", "left_open"],
-  ]);
 
   const [web, api] = boxes.map((box) => within(box));
   for (const said of ["Blocked 1", "Waiting 1", "In review 0", "Left open 0", "Merged 0", "Closed 0"]) expect(web.getByText(said)).toBeTruthy();
-  for (const said of ["Blocked 0", "Waiting 0", "In review 0", "Left open 1", "Merged 1", "Closed 0"]) expect(api.getByText(said)).toBeTruthy();
-  expect(web.queryByText(/not shown/)).toBeNull();
-  expect(api.getByText("6 older not shown")).toBeTruthy();
+  for (const said of ["Blocked 0", "Waiting 0", "In review 0", "Left open 5", "Merged 3", "Closed 0"]) expect(api.getByText(said)).toBeTruthy();
+  expect(web.queryByText(/Waiting on a service/)).toBeNull();
+  expect(api.queryByText(/not shown/)).toBeNull();
   expect(web.getByText(/^2 pull requests · last contribution /)).toBeTruthy();
   expect(api.getByText(/^8 pull requests · last contribution /)).toBeTruthy();
   expect(web.getByRole("link", { name: "o/web" }).getAttribute("href")).toBe("https://github.com/o/web");
+  expect(web.getByText("Less")).toBeTruthy();
+  expect(web.getByText("More")).toBeTruthy();
 });
 
-test("a cell says what its pull request is on hover", async () => {
-  show(() => json(FOUND));
-  fireEvent.mouseEnter(await screen.findByTestId("cell-t-2"));
-  expect(await screen.findByText("o/web #2 · blocked")).toBeTruthy();
-  expect(screen.getByText("Task t-2")).toBeTruthy();
-  expect(screen.getByText("1 fix round")).toBeTruthy();
+test("the grid has a cell for each day of the window, and a busier day has a higher level", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: TODAY });
+  try {
+    show(() => json(FOUND));
+    const box = await screen.findByTestId("repo-activity-o/web");
+    expect(within(box).getAllByTestId(/^day-\d{4}-/)).toHaveLength(91);
+    expect(within(box).getByText("Mon")).toBeTruthy();
+    expect(within(box).getByText("Fri")).toBeTruthy();
+    // 2 actions of the busiest 8 is level 1, and the busiest day is level 4. A day with none is level 0.
+    expect(within(box).getByTestId("day-2026-11-29").getAttribute("data-level")).toBe("1");
+    expect(within(box).getByTestId("day-2026-11-30").getAttribute("data-level")).toBe("4");
+    expect(within(box).getByTestId("day-2026-11-28").getAttribute("data-level")).toBe("0");
+    expect(within(box).getByTestId("day-2026-11-30").getAttribute("aria-label")).toBe("Monday, November 30, 2026: 8 actions");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
-test.each([
-  ["a click", "t-2", (cell: HTMLElement) => fireEvent.click(cell), "/tasks/t-2?run=r%209"],
-  ["Enter", "t-4", (cell: HTMLElement) => fireEvent.keyDown(cell, { key: "Enter" }), "/tasks/t-4"],
-])("%s on a cell opens its task, at its latest run when it has one", async (_, task, press, to) => {
-  show(() => json(FOUND));
-  press(await screen.findByTestId(`cell-${task}`));
-  expect((await screen.findByTestId("where")).textContent).toBe(to);
+test("a day's popup lists only the counts above zero, and an empty day says so", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: TODAY });
+  try {
+    show(() => json(FOUND));
+    const box = await screen.findByTestId("repo-activity-o/web");
+    fireEvent.focus(within(box).getByTestId("day-2026-11-29"));
+    expect(await screen.findByText("Pushes: 1")).toBeTruthy();
+    expect(screen.getByText("Pull requests opened: 1")).toBeTruthy();
+    expect(screen.queryByText(/^Merged:/)).toBeNull();
+    expect(screen.queryByText(/^Code reviews:/)).toBeNull();
+    expect(screen.getByText("Sunday, November 29, 2026")).toBeTruthy();
+
+    fireEvent.focus(within(box).getByTestId("day-2026-11-28"));
+    expect(await screen.findByText("No activity on Saturday, November 28, 2026")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("it says it is loading, then that there are no pull requests and when a repo shows here", async () => {
@@ -132,12 +151,12 @@ test("an answer with no repos, from a planner not yet updated, is a failed read 
   expect(screen.queryByTestId("no-repo-activity")).toBeNull();
 });
 
-test("a task event shows a new pull request in the list without a reload", async () => {
+test("a task event shows a new count without a reload", async () => {
   let answer: PullRequests = FOUND;
   show(() => json(answer));
-  expect((await screen.findByTestId("repo-activity-o/web")).querySelectorAll("[data-testid^=cell-]")).toHaveLength(2);
+  expect((await screen.findByTestId("repo-activity-o/web")).textContent).toContain("Blocked 1");
 
-  answer = { ...FOUND, prs: [...FOUND.prs, pr("t-5", "o/web", "in_review")], repos: [repo("o/web", 3), repo("o/api", 8, 6)] };
+  answer = { ...FOUND, repos: [repo("o/web", 3, { blocked: 1, in_review: 1 }, WEB_DAYS), FOUND.repos[1]] };
   await act(async () => void (await changed({ kinds: ["task"], task: "t-5" })));
-  await vi.waitFor(() => expect(screen.getByTestId("cell-t-5").getAttribute("data-state")).toBe("in_review"));
+  await vi.waitFor(() => expect(screen.getByText("In review 1")).toBeTruthy());
 });

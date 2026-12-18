@@ -7,9 +7,11 @@ it. No query reads another component's tables. What the work cost is the
 Performance page's, from GET /v1/costs.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from meta_harness import errors
 from meta_harness.planner import actions
 from meta_harness.planner.needs import held_by
 from meta_harness.planner.progress import EventReader
@@ -19,7 +21,22 @@ from meta_harness.supervisor import pulls
 # each repo's own: one limit for them all let a busy repo push a quiet one's pull requests off the page.
 REPO_LIMIT = 500
 END_TYPES = ("pull_request_merged", "pull_request_closed")
-EVENT_TYPES = ("attempt_finished", "pull_request_opened", "pull_request_summary", *END_TYPES)
+EVENT_TYPES = (
+    "attempt_finished",
+    "pull_request_opened",
+    "pull_request_reviewed",
+    "pull_request_summary",
+    *END_TYPES,
+)
+STATES = ("blocked", "waiting", "in_review", "left_open", "merged", "closed", "held")
+# The counts a day holds, each from the event kind that makes it.
+COUNTS = ("pushes", "opened", "merged", "closed", "reviews", "goals_met")
+
+
+class UnknownZone(errors.YoursToFix):
+    """The time zone the console sent names no zone the planner knows."""
+
+
 TASKS_PER_READ = 100
 EVENTS_PER_READ = 5000
 
@@ -42,6 +59,62 @@ def _events(reader: EventReader, task_ids: list[str]) -> dict[str, list[dict]]:
     for events in by_task.values():
         events.sort(key=lambda e: e["position"])
     return by_task
+
+
+def _goal_met_events(reader: EventReader, goal_ids: list[str]) -> list[dict]:
+    """Every goal_met event of these goals."""
+    found: list[dict] = []
+    for start in range(0, len(goal_ids), TASKS_PER_READ):
+        chunk = ",".join(goal_ids[start : start + TASKS_PER_READ])
+        position = 0
+        while True:
+            page = reader.read(from_position=position, limit=EVENTS_PER_READ, goal_id=chunk, event_type="goal_met")
+            found += page["events"]
+            if len(page["events"]) < EVENTS_PER_READ:
+                break
+            position = page["next_position"]
+    return found
+
+
+def zone_of(name: str | None) -> tzinfo:
+    """The time zone a day is read in: UTC when none was sent, and a refusal when the name is no zone."""
+    if not name:
+        return timezone.utc
+    try:
+        return ZoneInfo(name)
+    except (ValueError, OSError, KeyError) as err:
+        raise UnknownZone(f"The time zone {name!r} is not one Muxxy knows. Reload the page to try again") from err
+
+
+def _is_push(event: dict) -> bool:
+    """Whether an event is a push: the one that opened a pull request, or a fix that changed code."""
+    payload = event["payload"]
+    fixed = (
+        event["event_type"] == "pull_request_summary"
+        and payload.get("fix_round")
+        and payload.get("changed") is not False
+    )
+    return bool(fixed) or event["event_type"] == "pull_request_opened"
+
+
+def _tally(days: dict[str, dict[str, int]], event: dict, zone: tzinfo, first: date, last: date) -> None:
+    """Add an event to the counts of its day, in the viewer's zone, when the day is in the window."""
+    if not event.get("time_utc"):
+        return
+    day = datetime.fromisoformat(event["time_utc"]).astimezone(zone).date()
+    if not first <= day <= last:
+        return
+    mine = days.setdefault(day.isoformat(), dict.fromkeys(COUNTS, 0))
+    kind = event["event_type"]
+    mine["pushes"] += _is_push(event)
+    for key, kinds in (
+        ("opened", ("pull_request_opened",)),
+        ("merged", ("pull_request_merged",)),
+        ("closed", ("pull_request_closed",)),
+        ("reviews", ("pull_request_reviewed",)),
+        ("goals_met", ("goal_met",)),
+    ):
+        mine[key] += kind in kinds
 
 
 def pr_state(task: dict, events: list[dict]) -> str:
@@ -92,7 +165,9 @@ def contributed_at(opened_at: str, events: list[dict]) -> str:
     return max(times, key=datetime.fromisoformat)
 
 
-def _by_repo(prs: list[dict], contributed: dict[str, str]) -> tuple[list[dict], list[dict]]:
+def _by_repo(
+    prs: list[dict], contributed: dict[str, str], days: dict[str, dict[str, dict[str, int]]]
+) -> tuple[list[dict], list[dict]]:
     """The repos, the most recent contribution first and then by name, and the pull requests they show.
 
     prs is oldest first, and so are the ones shown. A repo's name is the same in any case, so all its pull
@@ -113,6 +188,11 @@ def _by_repo(prs: list[dict], contributed: dict[str, str]) -> tuple[list[dict], 
                 "contributed_at": max((contributed[pr["task_id"]] for pr in mine), key=datetime.fromisoformat),
                 "total": len(mine),
                 "left_out": max(0, len(mine) - REPO_LIMIT),
+                "days": [{"date": d, **counts} for d, counts in sorted(days.get(name.lower(), {}).items())],
+                "states": {
+                    state: sum(1 for pr in mine if (pr["held_by"] and "held" or pr["state"]) == state)
+                    for state in STATES
+                },
             }
         )
     repos.sort(key=lambda r: r["repo"].lower())
@@ -120,16 +200,30 @@ def _by_repo(prs: list[dict], contributed: dict[str, str]) -> tuple[list[dict], 
     return repos, [pr for pr in prs if pr["task_id"] in shown]
 
 
-def activity(tasks: list[dict], reader: EventReader, days: int, now: datetime | None = None) -> dict[str, Any]:
+def activity(
+    tasks: list[dict], reader: EventReader, days: int, now: datetime | None = None, tz: str | None = None
+) -> dict[str, Any]:
     """The pull requests of the tasks started in the last days, oldest first, each with its state and latest
-    run, and their repos, the most recent contribution first."""
-    since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    run, and their repos, the most recent contribution first. Each repo also has its days of activity, dated
+    in the viewer's zone (tz, UTC when none), and how many of its pull requests are in each state."""
+    zone = zone_of(tz)
+    now = now or datetime.now(timezone.utc)
+    since = now - timedelta(days=days)
+    last = now.astimezone(zone).date()
+    first = last - timedelta(days=days - 1)
     recent = [t for t in tasks if t.get("pr_url") and datetime.fromisoformat(t["created_at"]) >= since]
     events = _events(reader, [t["id"] for t in recent]) if recent else {}
     prs = []
     contributed: dict[str, str] = {}
+    counted: dict[str, dict[str, dict[str, int]]] = {}
+    goal_repos: dict[str, set[str]] = {}
     for task in recent:
         mine = events.get(task["id"], [])
+        repo_days = counted.setdefault(task["repo"].lower(), {})
+        for event in mine:
+            _tally(repo_days, event, zone, first, last)
+        if task.get("goal_id"):
+            goal_repos.setdefault(str(task["goal_id"]), set()).add(task["repo"].lower())
         attempts = [e for e in mine if e["event_type"] == "attempt_finished"]
         # The opening and the end of the pull request the task holds now, not of one it had before.
         own = pulls.of_pull_request(mine, task["pr_url"])
@@ -152,6 +246,15 @@ def activity(tasks: list[dict], reader: EventReader, days: int, now: datetime | 
                 "held_by": held_by(task),
             }
         )
+    # A goal met counts in each repo where it has a pull request.
+    seen: set[str] = set()
+    for event in _goal_met_events(reader, sorted(goal_repos)) if goal_repos else []:
+        goal = str((event.get("payload") or {}).get("goal_id") or event.get("goal_id") or "")
+        key = str(event.get("event_id") or event.get("position"))
+        if goal in goal_repos and key not in seen:
+            seen.add(key)
+            for repo in goal_repos[goal]:
+                _tally(counted.setdefault(repo, {}), event, zone, first, last)
     prs.sort(key=lambda p: (datetime.fromisoformat(p["opened_at"]), p["task_id"]))
-    repos, shown = _by_repo(prs, contributed)
+    repos, shown = _by_repo(prs, contributed, counted)
     return {"days": days, "total": len(prs), "left_out": len(prs) - len(shown), "repos": repos, "prs": shown}

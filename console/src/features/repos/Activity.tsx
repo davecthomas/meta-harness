@@ -1,12 +1,11 @@
-import { useMemo } from "react";
-import { useNavigate } from "react-router-dom";
-import { Anchor, Box, Center, Group, Loader, Paper, Stack, Text, Title, Tooltip } from "@mantine/core";
+import { Anchor, Box, Center, Group, Loader, Paper, Stack, Text, Title } from "@mantine/core";
 import { api } from "../../api";
 import { useData } from "../../data";
+import { useNow } from "../../clock";
 import { when } from "../../components/ui";
-import type { PullRequestCell, RepoActivity } from "./api";
+import type { RepoActivity } from "./api";
 import { ReadFailed } from "../../components/ReadFailed";
-import { heldBy, useOutside } from "../../components/Outside";
+import { DayGrid } from "./DayGrid";
 
 // What each pull request state means, and its color: the two that need an operator are the strongest. Blocked
 // and waiting count the pull requests whose tasks the Task Manager says the operator has, as Needs you does.
@@ -21,44 +20,9 @@ export const PR_STATES = [
 ] as const;
 // A pull request whose task an outside system holds: it asks nothing of anyone, whatever state it was in.
 const HELD = { key: "held", label: "Waiting on a service", color: "var(--mantine-color-gray-4)" } as const;
-const STATE_COLOR = Object.fromEntries([...PR_STATES, HELD].map((s) => [s.key, s.color])) as Record<string, string>;
-// The state a cell draws: held, for a task in the set an outside system holds.
-const drawn = (pr: PullRequestCell, held: ReadonlySet<string>): string => (held.has(pr.task_id) ? HELD.key : pr.state);
-const CELL = 14;
-
-function Cell({ pr, open, held }: { pr: PullRequestCell; open: (pr: PullRequestCell) => void; held: ReadonlySet<string> }) {
-  const shown = drawn(pr, held);
-  const state = shown === HELD.key ? "waiting on a service" : pr.state.replace("_", " ");
-  const label = (
-    <Stack gap={2}>
-      <Text size="xs" fw={600}>{pr.title}</Text>
-      <Text size="xs">{pr.repo} #{pr.pr_url.split("/").pop()} · {state}</Text>
-      <Text size="xs">Opened {when(pr.opened_at)}, {state} since {when(pr.state_at)}</Text>
-      <Text size="xs">{pr.fix_rounds} fix round{pr.fix_rounds === 1 ? "" : "s"}</Text>
-    </Stack>
-  );
-  return (
-    <Tooltip label={label} withArrow>
-      <Box
-        role="link"
-        tabIndex={0}
-        aria-label={`${pr.title}: ${state}`}
-        data-testid={`cell-${pr.task_id}`}
-        data-state={shown}
-        onClick={() => open(pr)}
-        onKeyDown={(e) => e.key === "Enter" && open(pr)}
-        style={{ width: CELL, height: CELL, borderRadius: 3, background: STATE_COLOR[shown], cursor: "pointer" }}
-      />
-    </Tooltip>
-  );
-}
-
-// One repo's pull requests, oldest on the left, colored by state, with how many are in each state.
-function RepoPullRequests({ repo, prs, held }: { repo: RepoActivity; prs: PullRequestCell[]; held: ReadonlySet<string> }) {
-  const navigate = useNavigate();
-  const open = (pr: PullRequestCell) =>
-    navigate(`/tasks/${pr.task_id}` + (pr.latest_run_id ? `?run=${encodeURIComponent(pr.latest_run_id)}` : ""));
-  const count = (state: string) => prs.filter((p) => drawn(p, held) === state).length;
+// One repo's days of activity as a grid shaded by how much Muxxy did, with how many pull requests are in each state.
+function RepoPullRequests({ repo, today, window }: { repo: RepoActivity; today: Date; window: number }) {
+  const states = repo.states;
   return (
     <Paper p="md" radius="md" withBorder data-testid={`repo-activity-${repo.repo}`}>
       <Group justify="space-between" gap="xs" mb="sm">
@@ -67,34 +31,27 @@ function RepoPullRequests({ repo, prs, held }: { repo: RepoActivity; prs: PullRe
         </Title>
         <Text size="xs" c="dimmed">{repo.total} pull request{repo.total === 1 ? "" : "s"} · last contribution {when(repo.contributed_at)}</Text>
       </Group>
-      <Group gap={3}>
-        {prs.map((pr) => <Cell key={pr.task_id} pr={pr} open={open} held={held} />)}
-      </Group>
+      <DayGrid days={repo.days ?? []} window={window} today={today} />
       <Group gap="md" mt="sm">
-        {[...PR_STATES, ...(count(HELD.key) ? [HELD] : [])].map((s) => (
+        {[...PR_STATES, ...(states.held ? [HELD] : [])].map((s) => (
           <Group key={s.key} gap={4}>
             <Box w={10} h={10} style={{ borderRadius: 2, background: s.color }} />
-            <Text size="xs">{s.label} {count(s.key)}</Text>
+            <Text size="xs">{s.label} {states[s.key]}</Text>
           </Group>
         ))}
-        {repo.left_out > 0 && <Text size="xs" c="dimmed">{repo.left_out} older not shown</Text>}
       </Group>
     </Paper>
   );
 }
 
-// Each repo's pull requests of the last 13 weeks, the repos in the planner's order: the most recent
-// contribution first. A cell opens its task's latest run. A failed read keeps what the last one found.
+// Each repo's days of the last 13 weeks, the repos in the planner's order: the most recent
+// contribution first. A failed read keeps what the last one found.
 export function Activity() {
   const { data: found, error: failed, more } = useData(api.pullRequests());
-  // While an outside system is down, the tasks it holds: their cells are drawn as waiting on it.
-  const down = useOutside().length;
-  const outside = useData(down ? api.tasks({ hasIt: "outside" }, 0, 200) : null).data;
-  const held = useMemo<ReadonlySet<string>>(
-    () => new Set(down && outside ? outside.items.filter((t) => heldBy(t)).map((t) => t.id) : []),
-    [down, outside],
-  );
+  // The grid ends on today in the viewer's zone, which is the zone the read asked the planner for.
+  const now = useNow(true, 60_000);
   if (!found && !failed) return <Center h={200}><Loader aria-label="Loading the pull requests" /></Center>;
+  const today = new Date(now);
   return (
     <>
       <Title order={2} fz="lg" mb="sm">GitHub activity from Muxxy</Title>
@@ -106,9 +63,7 @@ export function Activity() {
         </Paper>
       )}
       <Stack gap="md">
-        {found?.repos.map((repo) => (
-          <RepoPullRequests key={repo.repo} repo={repo} prs={found.prs.filter((pr) => pr.repo === repo.repo)} held={held} />
-        ))}
+        {found?.repos.map((repo) => <RepoPullRequests key={repo.repo} repo={repo} today={today} window={found.days} />)}
       </Stack>
     </>
   );
