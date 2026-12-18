@@ -104,7 +104,7 @@ test("the budget and its overage share one row, with the most one goal may spend
 
 test("the budget's pencil opens Change goal at step 4, and an ended goal has none", () => {
   const { unmount } = inPage(<BudgetRow goal={goal()} readOnly={false} />);
-  expect(screen.getByRole("link", { name: "Change budget" }).getAttribute("href")).toBe("/goals/g-1/change?step=4");
+  expect(screen.getByRole("link", { name: "Change budget" }).getAttribute("href")).toBe("/goals/g-1/change?step=4&field=budget");
   unmount();
   inPage(<BudgetRow goal={goal({ status: "met" })} readOnly />);
   expect(screen.queryByRole("link", { name: "Change budget" })).toBeNull();

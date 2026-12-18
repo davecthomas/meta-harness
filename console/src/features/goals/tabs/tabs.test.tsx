@@ -308,8 +308,8 @@ test("Settings shows Priority and Parallel tasks as values with a pencil to step
   renderPage(goal("active", { plan_approved_at: "2026-11-08T21:00:00Z", planned: true }));
   fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
   const settings = screen.getByTestId("goal-settings");
-  for (const what of ["priority", "parallel tasks"]) {
-    expect(within(settings).getByRole("link", { name: `Change ${what}` }).getAttribute("href")).toBe("/goals/g-1/change?step=4");
+  for (const [what, field] of [["priority", "priority"], ["parallel tasks", "parallel"]]) {
+    expect(within(settings).getByRole("link", { name: `Change ${what}` }).getAttribute("href")).toBe(`/goals/g-1/change?step=4&field=${field}`);
   }
   expect(within(settings).queryByLabelText("Priority")).toBeNull();
   expect(within(settings).queryByRole("button", { name: "Edit priority" })).toBeNull();

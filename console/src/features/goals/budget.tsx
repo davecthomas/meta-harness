@@ -92,7 +92,7 @@ export function BudgetMark({ goal }: { goal: Pick<Goal, "budget_alert"> }) {
 // it, at or below the most one goal may spend (budget_ceiling). Its pencil opens Change goal at step 4, where the
 // budget is set and the overage sits under More. A goal that has ended has no pencil.
 export function BudgetRow({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
-  const pencil = !readOnly && <ChangePencil goalId={goal.id} step={4} what="budget" />;
+  const pencil = !readOnly && <ChangePencil goalId={goal.id} step={4} what="budget" field="budget" />;
   if (!goal.max_usd) {
     return (
       <Group gap="xs" wrap="nowrap" align="center" data-testid="budget-row">

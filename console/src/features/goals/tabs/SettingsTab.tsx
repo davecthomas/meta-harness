@@ -14,11 +14,11 @@ import type { GoalTabProps } from "./types";
 import { useData } from "../../../data";
 
 // A value shown as text, with the pencil that opens Change goal at step 4. A goal that has ended has none.
-function Pencilled({ goalId, what, open, children }: { goalId: string; what: string; open: boolean; children: ReactNode }) {
+function Pencilled({ goalId, what, field, open, children }: { goalId: string; what: string; field: string; open: boolean; children: ReactNode }) {
   return (
     <Group gap="xs" wrap="nowrap" align="flex-start">
       {children}
-      {open && <ChangePencil goalId={goalId} step={4} what={what} />}
+      {open && <ChangePencil goalId={goalId} step={4} what={what} field={field} />}
     </Group>
   );
 }
@@ -35,14 +35,14 @@ export function SettingsTab({ goal, open, saveField }: GoalTabProps) {
           ...(goal.tracker === "jira" ? [["Parent", <ParentField goal={goal} />] as [string, ReactNode]] : []),
           ["GitHub access", <ActsAs goal={goal} readOnly={!open} />],
           ["Priority", (
-            <Pencilled goalId={goal.id} what="priority" open={open}>
+            <Pencilled goalId={goal.id} what="priority" field="priority" open={open}>
               <Text size="sm">
                 {goal.priority} <Text span size="sm" c="dimmed">A goal with a higher number runs first.</Text>
               </Text>
             </Pencilled>
           )],
           ["Parallel tasks", (
-            <Pencilled goalId={goal.id} what="parallel tasks" open={open}>
+            <Pencilled goalId={goal.id} what="parallel tasks" field="parallel" open={open}>
               <Text size="sm">{parallelLabel(goal.max_parallel, systemParallel)}</Text>
             </Pencilled>
           )],
