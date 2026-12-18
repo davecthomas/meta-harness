@@ -29,10 +29,11 @@ that never bid, such as a test's or a command's, leads at once.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import logging
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any, TypeVar, overload
 
@@ -48,6 +49,8 @@ RESTART_SECONDS = 30.0
 # How often a copy that does not lead asks again, and how often the leader checks the connection that holds its lead.
 LEAD_ASK_SECONDS = 1.0
 LEAD_CHECK_SECONDS = 5.0
+# How often a copy that resigns looks whether its requests that change something have ended.
+CHANGES_ASK_SECONDS = 0.05
 
 
 @dataclass
@@ -284,6 +287,22 @@ async def _let_go(bid: _Lead) -> None:
         await asyncio.to_thread(conn.close)
 
 
+# Requests that may change something, running now in this process (`changing`).
+_changing = 0
+
+
+@contextlib.asynccontextmanager
+async def changing() -> AsyncIterator[None]:
+    """Counts a request that may change something while it runs, so `resign` lets the lead go only once none runs:
+    a request's thread runs on after its stop cuts it short."""
+    global _changing
+    _changing += 1
+    try:
+        yield
+    finally:
+        _changing -= 1
+
+
 async def resign() -> None:
     """Lets this process's lead go as its service stops, once nothing it started still runs: every pass and piece of
     work it started is ended, and every thread they left running has returned. Only then can the next copy lead,
@@ -294,6 +313,9 @@ async def resign() -> None:
     if bid is None:
         return
     bid.now.clear()
+    # Requests already changing something end first: their work may start more, which ends below.
+    while _changing:
+        await asyncio.sleep(CHANGES_ASK_SECONDS)
     loop = asyncio.get_running_loop()
     work = [task for task in list(_running) if task is not asyncio.current_task() and task.get_loop() is loop]
     for task in work:
@@ -365,12 +387,15 @@ async def settled(seconds: float = SETTLE_SECONDS, since: int = 0) -> None:
         await asyncio.wait(waiting, timeout=left)
 
 
-def awaited(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+def awaited(name: str, work: Coroutine[Any, Any, Any], everywhere: bool = False) -> asyncio.Task[Any]:
     """Starts work whose answer the caller waits for, beside other work or under a time limit, and returns its
     task. It keeps the `Work` in effect where it is started. A failure is recorded under the name and raised to
-    whoever awaits the task, which reports it: it is logged there, once."""
+    whoever awaits the task, which reports it: it is logged there, once. It runs once this process leads its service
+    (`lead`), unless it changes nothing another copy shares (everywhere), such as a search or a conversation."""
 
     async def body() -> Any:
+        if not everywhere:
+            await leading()
         turn = _Run(status(name))
         try:
             result = await work
@@ -382,7 +407,9 @@ def awaited(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
         turn.ended(None)
         return result
 
-    return _keep(asyncio.create_task(body(), name=name))
+    task = _keep(asyncio.create_task(body(), name=name))
+    task.add_done_callback(lambda done: work.close() if done.cancelled() else None)
+    return task
 
 
 def every(name: str, seconds: float, turn: Callable[[], Awaitable[Any]], everywhere: bool = False) -> asyncio.Task[Any]:

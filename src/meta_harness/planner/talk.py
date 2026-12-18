@@ -320,8 +320,9 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
             try:
                 async with talk:
                     held.talk = talk
-                    up = up or passes.awaited("talk: what the person sends", _from_person(held, first))
-                    down = passes.awaited("talk: what the model sends", _from_model(held, talk))
+                    # This copy's own conversation: its frames run wherever the person's socket is.
+                    up = up or passes.awaited("talk: what the person sends", _from_person(held, first), everywhere=True)
+                    down = passes.awaited("talk: what the model sends", _from_model(held, talk), everywhere=True)
                     try:
                         await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
                         if down.done():

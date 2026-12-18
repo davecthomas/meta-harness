@@ -152,3 +152,34 @@ def test_every_goal_lock_in_the_planner_waits_for_the_lead():
     source = inspect.getsource(service.create_app)
     assert source.count("locks.setdefault") == 1, "one lock helper holds every goal"
     assert "await passes.leading()" in source.split("async def goal_lock", 1)[1].split("yield", 1)[0]
+
+
+@pytest.mark.overlapping
+def test_a_read_of_the_plan_on_the_copy_that_does_not_lead_starts_no_collecting(monkeypatch):
+    """A read collected a finished planning run's drafts into the plan: on the copy that did not lead yet, beside the
+    old copy's sweep, both sized every draft and could save the plan twice."""
+    from meta_harness.planner import planning
+
+    monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
+    events, tracker, tasks = Events(), FakeTracker(), FakeTasks()
+    with TestClient(_app(events, tracker, tasks, lead=False)) as before:
+        goal = _feature(before)
+    assert goal.get("plan_task_id"), "the new goal plans"
+    collected: list[str] = []
+
+    async def collect(goal: dict, *args, **kwargs) -> None:
+        collected.append(goal["id"])
+
+    monkeypatch.setattr(planning, "collect", collect)
+    old = _old_copy_leads()
+    try:
+        with TestClient(_app(events, tracker, tasks)) as client:
+            assert client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).status_code == 200
+            assert collected == [], "the copy that does not lead shows the plan as it stands"
+            old.close()
+            client.portal.call(asyncio.wait_for, passes.leading(), 2)
+            client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR)
+            assert collected == [goal["id"]], "once it leads, it collects"
+    finally:
+        if not old.closed:
+            old.close()

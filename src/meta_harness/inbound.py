@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import Awaitable, Callable, Coroutine, MutableMapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, MutableMapping
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -200,16 +200,32 @@ LEAD_WAIT_SECONDS = 30.0
 READS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-async def changes_wait_for_the_lead(connection: HTTPConnection) -> None:
+class NotLeading(NotReady):
+    """A change waited for this copy to lead its service, and it did not in time. Nothing acted on it, so the caller
+    sends it again (retrying.NOT_SENT_HEADER)."""
+
+    def answer_headers(self) -> dict[str, str]:
+        return {"Retry-After": "2", retrying.NOT_SENT_HEADER: "1"}
+
+
+async def changes_wait_for_the_lead(connection: HTTPConnection) -> AsyncIterator[None]:
     """Holds a request that may change something until this copy leads its service (passes.lead), so two copies a
-    deploy runs side by side never change the same thing at once. A read and a WebSocket go on at once. Past
-    LEAD_WAIT_SECONDS the caller is told to ask again (NotReady): nothing has acted on the request."""
-    if connection.scope["type"] != "http" or connection.scope.get("method") in READS:
+    deploy runs side by side never change the same thing at once, and counts it while it runs, so the copy lets its
+    lead go only once none runs (passes.resign). A read, a WebSocket and a change its sender marks harmless to send
+    twice (retrying.REPEATABLE) go on at once. Past LEAD_WAIT_SECONDS the caller is told to send it again."""
+    if (
+        connection.scope["type"] != "http"
+        or connection.scope.get("method") in READS
+        or connection.headers.get(retrying.REPEATABLE) == "1"
+    ):
+        yield
         return
     try:
         await asyncio.wait_for(passes.leading(), LEAD_WAIT_SECONDS)
     except TimeoutError:
-        raise NotReady("Muxxy is restarting this service. Try again in a few seconds.") from None
+        raise NotLeading("Muxxy is restarting this service. Try again in a few seconds.") from None
+    async with passes.changing():
+        yield
 
 
 class Missing(errors.NotThere):

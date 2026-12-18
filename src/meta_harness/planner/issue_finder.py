@@ -230,7 +230,7 @@ def register(
 
         if (before := searching.get(who)) and not before.done():
             before.cancel()
-        task = searching[who] = passes.awaited("issue search", run())
+        task = searching[who] = passes.awaited("issue search", run(), everywhere=True)
         try:
             done, _ = await asyncio.wait({task}, timeout=SEARCH_SECONDS)
         finally:

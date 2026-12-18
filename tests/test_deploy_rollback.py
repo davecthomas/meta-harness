@@ -137,17 +137,18 @@ worker_polls() { :; }
 # /health answers on every port but those of the service BROKEN names, which fails while the new commit is
 # checked out, as a service whose new code cannot start would, or always with BROKEN_ALWAYS.
 curl() {
-  local port=${2#http://127.0.0.1:} slot
+  local url=${@: -1} port slot
+  port=${url#http://127.0.0.1:}
   echo "health $port" >>"$CALLS"
   port=${port%%/*}
-  [ -n "${BROKEN:-}" ] || return 0
-  for slot in 1 2; do
-    if [ "$port" = "$(shared_port "$BROKEN")" ] || [ "$port" = "$(own_port "$BROKEN" "$slot")" ]; then
-      [ -z "${BROKEN_ALWAYS:-}" ] && [ "$(git -C "$MH" rev-parse HEAD)" != "$NEW" ]
-      return $?
-    fi
-  done
-  return 0
+  if [ -n "${BROKEN:-}" ]; then
+    for slot in 1 2; do
+      if [ "$port" = "$(shared_port "$BROKEN")" ] || [ "$port" = "$(own_port "$BROKEN" "$slot")" ]; then
+        [ -z "${BROKEN_ALWAYS:-}" ] && [ "$(git -C "$MH" rev-parse HEAD)" != "$NEW" ] || return 1
+      fi
+    done
+  fi
+  echo '{"status":"ok"}'
 }
 """
 
@@ -727,7 +728,8 @@ def test_a_swap_waits_for_a_service_that_bids_to_take_its_lead_once_the_old_copy
     body = """
 # Runs in a subshell, $(...): it counts its asks in the calls file.
 curl() {
-  echo "health ${2#http://127.0.0.1:}" >>"$CALLS"
+  local url=${@: -1}
+  echo "health ${url#http://127.0.0.1:}" >>"$CALLS"
   if [ "$(grep -c '^health ' "$CALLS")" -lt 3 ]; then echo '{"status":"ok","leads":false}'
   else echo '{"status":"ok","leads":true}'; fi
 }
@@ -737,13 +739,13 @@ swap_slot planner && echo swapped
 
     assert "swapped" in run.stdout, run.stdout + run.stderr
     stopped = calls.index("stop --no-block mh-planner@1")
-    assert len([c for c in calls[stopped:] if c == "health 8323/health"]) >= 1, "it asks again once the old one stops"
+    assert calls[stopped:].count("health 8323/health") == 2, "it asks until the new copy leads, once the old one stops"
     assert states == {"mh-planner@1": "inactive", "mh-planner@2": "active"}
 
 
 def test_a_new_copy_that_never_leads_fails_the_swap(tmp_path):
     body = """
-curl() { echo "health ${2#http://127.0.0.1:}" >>"$CALLS"; echo '{"status":"ok","leads":false}'; }
+curl() { local url=${@: -1}; echo "health ${url#http://127.0.0.1:}" >>"$CALLS"; echo '{"status":"ok","leads":false}'; }
 LEAD_TRIES=2
 swap_slot planner || echo failed
 """

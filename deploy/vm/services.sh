@@ -353,6 +353,9 @@ swap_slot() {
   if systemctl is-active -q "mh-$name"; then
     log "$name moves to slots: its unit from before them stops first"
     systemctl stop --no-block "mh-$name"
+    # It closes its socket first and runs its work a few seconds more. It never bid to lead, so the slot would lead
+    # beside it: the slot starts once it has stopped.
+    stopped "mh-$name" || return 1
     port_free "$port" || return 1
   fi
   systemctl start "mh-$name@$new" || return 1
@@ -366,12 +369,15 @@ swap_slot() {
 
 # takes_lead UNIT PORT: waits up to LEAD_TRIES seconds for a copy that bids to lead its service, as the planner and
 # the scheduler do (src/meta_harness/passes.py), to lead once the copy it replaced has stopped. Its /health says
-# whether it leads. A copy whose /health says nothing of a lead passes at once.
+# whether it leads. A copy whose /health says nothing of a lead passes once it answers; one that stops answering,
+# as after a crash, never passes.
 takes_lead() {
   local body
   for _ in $(seq 1 "$LEAD_TRIES"); do
-    body=$(curl -fs "http://127.0.0.1:$2/health" || true)
-    [[ "$body" == *'"leads":false'* ]] || return 0
+    body=$(curl -fs --max-time 5 "http://127.0.0.1:$2/health" || true)
+    if [ -n "$body" ] && [[ "$body" != *'"leads":false'* ]]; then
+      return 0
+    fi
     sleep 1
   done
   log "$1 did not take its service's lead: read journalctl -u $1 for why"

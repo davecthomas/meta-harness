@@ -281,9 +281,9 @@ async def test_a_copy_that_stops_hands_its_lead_on_and_one_that_never_bid_leads_
     service = f"test-{uuid.uuid4().hex[:8]}"
     assert passes.leads(), "a test's or a command's process never bids, and leads at once"
     passes.lead(service)
-    await asyncio.wait_for(passes.leading(), 2)
     other = db.session(work.Work.for_deployment("the next copy"), autocommit=True)
     try:
+        await asyncio.wait_for(passes.leading(), 2)
         assert not passes.take_lead(other, service)
         await passes.resign()
         assert passes.take_lead(other, service), "the lead went on"
@@ -300,7 +300,6 @@ async def test_a_copy_lets_its_lead_go_only_once_its_work_and_the_threads_it_lef
     monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
     service = f"test-{uuid.uuid4().hex[:8]}"
     passes.lead(service)
-    await asyncio.wait_for(passes.leading(), 2)
     writing, written = threading.Event(), threading.Event()
 
     def write() -> None:
@@ -311,10 +310,11 @@ async def test_a_copy_lets_its_lead_go_only_once_its_work_and_the_threads_it_lef
     async def sweep_behind_a_request() -> None:
         await asyncio.to_thread(write)
 
-    passes.once("sweep of one goal", sweep_behind_a_request())
-    await asyncio.to_thread(writing.wait, 2)
     other = db.session(work.Work.for_deployment("the next copy"), autocommit=True)
     try:
+        await asyncio.wait_for(passes.leading(), 2)
+        passes.once("sweep of one goal", sweep_behind_a_request())
+        await asyncio.to_thread(writing.wait, 2)
         await passes.resign()
         assert written.is_set(), "the thread the cancelled sweep left returned before the lead went"
         assert passes.take_lead(other, service), "then the lead went on"
@@ -339,3 +339,29 @@ async def test_a_copy_takes_over_what_the_last_one_left_before_it_leads_and_bids
             passes.lead(service)
     finally:
         await passes.resign()
+
+
+@pytest.mark.db
+async def test_a_copy_lets_its_lead_go_only_once_its_changing_requests_have_ended(monkeypatch):
+    """A request's thread runs on after the stop cuts the request short: the lead waits for it."""
+    monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
+    service = f"test-{uuid.uuid4().hex[:8]}"
+    passes.lead(service)
+    other = db.session(work.Work.for_deployment("the next copy"), autocommit=True)
+    ended: list[str] = []
+
+    async def a_change() -> None:
+        async with passes.changing():
+            await asyncio.sleep(0.3)
+            ended.append("change")
+
+    try:
+        await asyncio.wait_for(passes.leading(), 2)
+        change = asyncio.ensure_future(a_change())
+        await asyncio.sleep(0.05)
+        await passes.resign()
+        assert ended == ["change"], "the lead waited for the change that was running"
+        assert passes.take_lead(other, service)
+        await change
+    finally:
+        other.close()

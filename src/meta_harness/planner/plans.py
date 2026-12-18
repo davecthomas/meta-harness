@@ -785,6 +785,12 @@ def _plan(row: dict) -> dict:
     return row
 
 
+def hold_goal(conn: psycopg.Connection, goal_id: str) -> None:
+    """Holds the goal's row until the transaction ends, so the plan saves of two collectors, or two processes, of one
+    goal take turns."""
+    conn.execute("SELECT id FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
+
+
 def save(
     conn: psycopg.Connection,
     goal_id: str,

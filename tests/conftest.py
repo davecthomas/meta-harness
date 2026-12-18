@@ -97,6 +97,17 @@ def plans_read_once_collected(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_lead_left():
+    """A test whose app bid to lead and failed before it resigned leaves no bid behind: every later change in the
+    worker would wait for a lead its closed loop can never give (passes.lead)."""
+    from meta_harness import passes
+
+    yield
+    passes._lead = None
+    passes._changing = 0
+
+
+@pytest.fixture(autouse=True)
 def requests_settle(request):
     """Each request waits for the work behind it (tests/settling.py), unless the test overlaps requests on purpose."""
     settling.enabled = request.node.get_closest_marker("overlapping") is None

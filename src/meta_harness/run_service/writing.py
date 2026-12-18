@@ -683,7 +683,11 @@ async def check_all(
 ) -> list[Outcome | None]:
     """Run the pass on the texts of one post, at once, within PASS_SECONDS in all. A text the pass did not
     finish in time is posted as it was, and its outcome says so."""
-    jobs = [passes.awaited("writing pass", check(text, transport, reader=reader, short=short)) for text in texts]
+    # A check of text that changes nothing shared: it runs in any copy, inside the work that posts it.
+    jobs = [
+        passes.awaited("writing pass", check(text, transport, reader=reader, short=short), everywhere=True)
+        for text in texts
+    ]
     if not jobs:
         return []
     _, late = await asyncio.wait(jobs, timeout=PASS_SECONDS)

@@ -760,7 +760,7 @@ class JiraTracker:
         search = self._open.get(label)
         if search is None:
             also = "" if label is None else f" AND labels = {_quoted(label)}"
-            search = self._open[label] = passes.awaited("Jira open issues", self._search(also))
+            search = self._open[label] = passes.awaited("Jira open issues", self._search(also), everywhere=True)
         try:
             return self._for_repo(await search, repo)
         except BaseException:
