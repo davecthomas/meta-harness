@@ -704,6 +704,43 @@ def _since_sent(problem: dict[str, Any], at: datetime | None) -> bool:
     return sent is None or (at is not None and at > sent)
 
 
+# Why a problem waits for a sysadmin after plans of the Self-healing system goal left its issue out: a plan did it a
+# second time, or the check made after a leave-out could not tell whether the problem is a fault.
+LEFT_OUT_TWICE = (
+    "A plan of the Self-healing goal left its issue out twice. A sysadmin decides if the goal takes it back."
+)
+LEFT_OUT_UNSURE = (
+    "A plan of the Self-healing goal left its issue out, and Muxxy could not tell if it is a fault. "
+    "A sysadmin decides if the goal takes it back."
+)
+LEFT_OUT_HOLDS = (LEFT_OUT_TWICE, LEFT_OUT_UNSURE)
+
+
+def _left_out_at(problem: dict[str, Any]) -> datetime | None:
+    """When a plan last left the problem's issue out (plan_left_out); None when none did or the time is unreadable."""
+    left = problem.get("plan_left_out")
+    try:
+        return datetime.fromisoformat(str(left.get("at"))) if isinstance(left, dict) else None
+    except ValueError:
+        return None
+
+
+def _left_out_hold(problem: dict[str, Any]) -> str:
+    """The hold (LEFT_OUT_HOLDS) a leave-out puts on the problem; "" for none. A second leave-out holds it, and so
+    does an unsure check made after the last one (health/filing.back_from_left_out). problem: its row as kept."""
+    left, at = problem.get("plan_left_out"), _left_out_at(problem)
+    if at is None or not isinstance(left, dict):
+        return ""
+    if int(left.get("times") or 1) >= 2:
+        return LEFT_OUT_TWICE
+    kept = checked(problem)
+    try:
+        after = kept is not None and datetime.fromisoformat(str(kept.get("at"))) > at
+    except ValueError:
+        return ""
+    return LEFT_OUT_UNSURE if after and kept is not None and kept["verdict"] == rules.UNSURE else ""
+
+
 def auto_hold(problem: dict[str, Any]) -> str | None:
     """Why this problem waits for a sysadmin; None when it does not. Its issue goes without System health's label
     (labeled), so the goal that watches the label leaves it alone until a sysadmin presses SEND, which the Health
@@ -719,6 +756,8 @@ def auto_hold(problem: dict[str, Any]) -> str | None:
         return "its merged fix was never deployed, so a sysadmin decides on the next fix"
     if problem.get("first_dismissed_at") is not None and _since_sent(problem, problem.get("first_dismissed_at")):
         return "a sysadmin dismissed it before, so a sysadmin decides on its fix"
+    if (why := _left_out_hold(problem)) and _since_sent(problem, _left_out_at(problem)):
+        return why
     if problem.get("auto_failed_at") is not None:
         # Its issue's task ended without a merged change (health/verifying.py). A press clears it, so the next task
         # that ends so holds it again.
@@ -1070,7 +1109,17 @@ def plan_left_out(conn: psycopg.Connection, issue_ref: str, goal_id: str, reason
     """An approved plan of the Self-healing system goal left the problem's issue out: its reason is kept on the
     problem, which the Health page shows and the problem's next check reads (health/assess.py). Nothing else
     changes: the problem stays as it is. False when no problem holds that issue."""
-    left = {"reason": reason.strip(), "goal_id": goal_id, "at": now.isoformat()}
+    before = conn.execute(
+        "SELECT plan_left_out FROM planner.health_problem WHERE issue_ref = %s", (issue_ref,)
+    ).fetchone()
+    last = before[0] if before and isinstance(before[0], dict) else {}
+    # How many times a plan left this issue out, so the second is told from the first (auto_hold).
+    left = {
+        "reason": reason.strip(),
+        "goal_id": goal_id,
+        "at": now.isoformat(),
+        "times": int(last.get("times") or 1) + 1 if last else 1,
+    }
     found = conn.execute(
         "UPDATE planner.health_problem SET plan_left_out = %s, updated_at = now() WHERE issue_ref = %s "
         "RETURNING signature",
@@ -1133,6 +1182,8 @@ def next_step(problem: dict[str, Any]) -> str:
         return f"Muxxy checked its code and {found}, so it {did}. A sysadmin can still press File issue here."
     if "file_issue" in problem["buttons"]:
         return "A sysadmin can file an issue for it here, so a fix can start."
+    if "send" in problem["buttons"] and problem.get("held") in LEFT_OUT_HOLDS:
+        return f"Press {SEND} here to put its issue back in the goal, or dismiss the problem."
     if "send" in problem["buttons"]:
         return f"Its issue is filed and waits for a sysadmin. Press {SEND} here so the goal fixes it."
     if problem.get("fix_error"):
@@ -1412,6 +1463,20 @@ def _unsent(problem: dict[str, Any]) -> str:
     if problem.get("issue_held_by"):
         return f"{ref} belongs to goal {problem['issue_held_by']}, which works on it. Open that goal"
     return f"{ref} needs no press: it gets System health's label on its own"
+
+
+def sendable(conn: psycopg.Connection, signature: str) -> dict[str, Any]:
+    """The problem's row as SEND would find it, so the caller can act on it before the press is saved.
+
+    Raises:
+        NotFound: No problem has that signature.
+        Refused: The row does not offer SEND; the message says why and what to do.
+    """
+    problem = _row(conn, current(conn, signature))
+    held(conn, [problem])
+    if "send" not in buttons(problem):
+        raise Refused(_unsent(problem))
+    return problem
 
 
 def send(conn: psycopg.Connection, signature: str, now: datetime | None = None) -> tuple[Moved, dict[str, Any]]:

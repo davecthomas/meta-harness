@@ -230,9 +230,17 @@ def register(
             signature = await asyncio.to_thread(_current, signature)
             if why := await asyncio.to_thread(_refusal):
                 raise errors.NotNow(why)
+            # The issue goes back into the goal before the press is saved: a failed take-back leaves the hold, and
+            # the card still offers Send.
+            before = await asyncio.to_thread(_sendable, signature)
+            await filing.take_back_sent(tracker, events, before)
             moved, row = await asyncio.to_thread(_send, signature)
         except store.NotFound:
             raise errors.NotThere(_gone(signature)) from None
+        except store.Refused as err:
+            raise errors.NotNow(str(err)) from None
+        except filing.FilingError as err:
+            raise errors.OutsideError(str(err)) from None
         _recorded(events, [moved], "a sysadmin sent it to the self-healing goal")
         ref = str(row["issue_ref"])
         try:
@@ -330,6 +338,12 @@ def _refusal() -> str:
     except Exception as err:  # noqa: BLE001 - nothing is sent while the settings cannot be read
         return f"the System health settings could not be read: {err}. {health_settings.FIX}"
     return filing.refusal(settings) or ""
+
+
+def _sendable(signature: str) -> dict:
+    """store.sendable, as the deployment."""
+    with Work.for_deployment("the problems System health lists").run(), db.session(autocommit=True) as conn:
+        return store.sendable(conn, signature)
 
 
 def _send(signature: str) -> tuple[store.Moved, dict]:
