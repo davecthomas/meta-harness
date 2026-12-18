@@ -746,8 +746,7 @@ too. The answer is kept by who may see it (`kept.py`) and dropped when an event 
 shows one calendar year at a time (the `year` in its address, the current one by default, with arrows to step back and forward) and draws each repo with a pull request contribution in it from `GET /v1/activity?year=&tz=` as a grid of days (a column for each week from Sunday, up to 53), shaded in four greens by
 the day's count against the repo's busiest day. A popup lists the day's pushes, pull requests opened, merged and closed,
 code reviews and goals met, from Muxxy's own task and event records; days follow the `tz` the console sends (UTC without
-it, 422 for an unknown zone or a year before 2000 or after this one). A pull request counts in each year it has a contribution in. The answer gives `year` and `first_year`, the year of the oldest task with a pull request, which ends the arrows. It is kept (`kept.py`) by year, zone and who may see it: this year's until a `task` or `goal` change, an earlier year's for an hour. `days=N` still answers the last N days. Each repo also carries `states`, its pull requests counted by state past the newest 500 in
-`prs`, and the Settings tab holds the repositories' configuration.
+it, 422 for an unknown zone or a year before 2000 or after this one). A pull request counts in each year it has a contribution in. The answer gives `year` and `first_year`, the year of the oldest task with a pull request, which ends the arrows. It is kept (`kept.py`) by year, zone and who may see it: this year's until a `task` or `goal` change, an earlier year's for an hour. `days=N` still answers the last N days. Each repo carries its pull request `total` and its `days`, and the Settings tab holds the repositories' configuration.
 The sidebar counts the repos whose base fails, and leaves out a stopped one. New goal and a goal's fields show the
 same base marker beside each repo (`RepoMarker.tsx`). For a stopped base it says how many checks stopped on the
 default branch, in gray with a stop icon.
@@ -2344,8 +2343,7 @@ For an admin, `GET /v1/needs` keeps System health's part in `kept.py`, dropped b
 
 `GET /v1/needs` serves the held work apart, as `waiting`: each item has a need's shape and `held_by`, the system's
 id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the held tasks. Repo health gives each
-repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base. Each pull request
-in `GET /v1/activity` has `held_by`.
+repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base.
 
 `GET /v1/needs` also serves `informs` to a sysadmin: what System health did on its own, such as an issue it filed
 or a goal it started. `planner/informs.py` decides each item from the event that records it. An item has a link

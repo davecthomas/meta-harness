@@ -89,34 +89,27 @@ def test_times_are_compared_as_times_and_a_tie_goes_by_name_in_whatever_order_th
     assert order([*reversed(tied), early], Reader()) == ["o/alpha", "o/Beta", "o/early"]
 
 
-def test_a_busy_repo_never_hides_a_quiet_one_and_each_says_how_many_it_leaves_out(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(activity, "REPO_LIMIT", 2)
+def test_a_busy_repo_never_hides_a_quiet_one() -> None:
     tasks = [task("t-quiet", "o/quiet", 100), *[task(f"t-{n}", "o/busy", 10 - n) for n in range(4)]]
-    # A pull request the limit leaves out still counts toward when its repo was last contributed to.
     found = activity.activity(tasks, Reader(("t-0", "pull_request_merged", 1, {})), 91, NOW)
-    assert [(r["repo"], r["contributed_at"], r["total"], r["left_out"]) for r in found["repos"]] == [
-        ("o/busy", at(1), 4, 2),
-        ("o/quiet", at(100), 1, 0),
+    assert [(r["repo"], r["contributed_at"], r["total"]) for r in found["repos"]] == [
+        ("o/busy", at(1), 4),
+        ("o/quiet", at(100), 1),
     ]
-    assert found["repos"][0]["states"]["waiting"] == 4, "the states cover the pull requests the limit leaves out"
-    assert [p["task_id"] for p in found["prs"]] == ["t-quiet", "t-2", "t-3"], "each repo's newest, oldest first"
-    assert (found["total"], found["left_out"]) == (5, 2)
+    assert found["total"] == 5
 
 
 def test_a_repo_named_in_two_cases_is_one_repo_with_its_newest_spelling() -> None:
     found = activity.activity([task("t-1", "Acme/API", 5), task("t-2", "acme/api", 2)], Reader(), 91, NOW)
     assert [(r["repo"], r["total"]) for r in found["repos"]] == [("acme/api", 2)]
-    assert {p["repo"] for p in found["prs"]} == {"acme/api"}
 
 
 def test_with_no_pull_request_there_is_no_repo() -> None:
     found = activity.activity([task("t-1", "o/r", 5, pr_url=None)], Reader(), 91, NOW)
-    assert found == {"days": 91, "year": None, "first_year": 2026, "total": 0, "left_out": 0, "repos": [], "prs": []}
+    assert found == {"days": 91, "year": None, "first_year": 2026, "total": 0, "repos": []}
 
 
-def test_a_reopened_tasks_pull_request_is_shown_by_its_own_opening_and_end_not_the_earlier_ones() -> None:
+def test_a_reopened_tasks_pull_request_counts_by_its_own_opening_not_the_earlier_ones() -> None:
     """Its issue opened again after its first pull request merged, and its new work opened a second one."""
     first, second = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
     reopened = task("t-r", "o/r", 10, pr_url=second)
@@ -126,9 +119,9 @@ def test_a_reopened_tasks_pull_request_is_shown_by_its_own_opening_and_end_not_t
         ("t-r", "pull_request_opened", 3, {"pr_url": second}),
     )
 
-    [shown] = activity.activity([reopened], reader, 91, NOW)["prs"]
+    [repo] = activity.activity([reopened], reader, 91, NOW)["repos"]
 
-    assert (shown["state"], shown["opened_at"], shown["state_at"]) == ("waiting", at(3), at(10))
+    assert (repo["total"], repo["contributed_at"]) == (1, at(3))
 
 
 CHICAGO = "America/Chicago"
@@ -182,17 +175,10 @@ def test_a_goal_met_counts_in_each_repo_where_the_goal_has_a_pull_request() -> N
     assert [day_of(found, r).get("2026-11-30", {}).get("goals_met") for r in ("o/a", "o/b", "o/c")] == [1, 1, None]
 
 
-def test_states_count_every_pull_request_and_a_held_one_is_held(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(activity, "REPO_LIMIT", 2)
-    tasks = [task(f"t-{n}", "o/r", 10 + n) for n in range(5)]
-    tasks[0]["status"] = "closed"
-    monkeypatch.setattr(activity, "held_by", lambda t: "github" if t["id"] == "t-1" else None)
-    found = activity.activity(tasks, Reader(), 91, NOW)
-    [shown] = found["repos"]
-    assert len(found["prs"]) == 2
-    assert shown["states"] == {
-        "blocked": 0, "waiting": 3, "in_review": 0, "left_open": 0, "merged": 1, "closed": 0, "held": 1,
-    }  # fmt: skip
+def test_the_answer_holds_no_pull_request_rows_and_no_states() -> None:
+    found = activity.activity([task("t-1", "o/r", 5)], Reader(), 91, NOW)
+    assert set(found) == {"days", "year", "first_year", "total", "repos"}
+    assert set(found["repos"][0]) == {"repo", "contributed_at", "total", "days"}
 
 
 def test_a_zone_that_names_none_is_refused() -> None:
@@ -216,7 +202,7 @@ def test_a_pull_request_opened_in_december_and_merged_in_january_counts_in_both_
     )
     for year, kind in ((2025, "opened"), (2026, "merged")):
         found = activity.activity([pull], reader, 91, NOW, year=year)
-        assert (found["year"], found["total"], found["repos"][0]["states"]["waiting"]) == (year, 1, 1)
+        assert (found["year"], found["total"]) == (year, 1)
         assert sum(d[kind] for d in found["repos"][0]["days"]) == 1
         assert all(d["date"].startswith(str(year)) for d in found["repos"][0]["days"])
 

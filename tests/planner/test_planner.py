@@ -1359,7 +1359,7 @@ def test_a_repos_open_issues_are_browsed_by_label_text_and_page(api, parts):
 # --- The Repos page's Activity tab -----------------------------------------------------------------------
 
 
-def test_activity_lists_each_tasks_pull_request_with_its_state_and_latest_run(api, parts):
+def test_activity_counts_each_repos_pull_requests(api, parts):
     from datetime import datetime, timezone
 
     events, _, tasks = parts
@@ -1418,22 +1418,10 @@ def test_activity_lists_each_tasks_pull_request_with_its_state_and_latest_run(ap
 
     shown = api.get("/v1/activity", headers=OPERATOR).json()
 
-    by_task = {p["task_id"]: p for p in shown["prs"]}
-    assert by_task["t-out"]["repo"] == "someone/unlisted"
-    assert {"t-a", "t-b"} <= set(by_task) and "t-c" not in by_task, "a task with no pull request is not a cell"
-    assert (by_task["t-a"]["state"], by_task["t-a"]["fix_rounds"], by_task["t-a"]["latest_run_id"]) == (
-        "merged",
-        1,
-        "r2",
-    )
-    assert by_task["t-b"]["state"] == "waiting"
-    assert by_task["t-d"]["state"] == "waiting", "canceled, but its pull request is still open"
-    assert by_task["t-e"]["state"] == "closed", "its pull request's end event says closed"
-    assert "usd" not in by_task["t-a"], "what the work cost is the Performance page's"
-    assert set(shown) == {"days", "year", "first_year", "total", "left_out", "repos", "prs"}
+    assert set(shown) == {"days", "year", "first_year", "total", "repos"}
     entries = {r["repo"]: r for r in shown["repos"]}
-    assert [(r["total"], r["left_out"]) for r in (entries[REPO], entries["someone/unlisted"])] == [(4, 0), (1, 0)]
-    assert entries[REPO]["states"]["merged"] == 1 and "days" in entries[REPO]
+    assert [r["total"] for r in (entries[REPO], entries["someone/unlisted"])] == [4, 1]
+    assert set(entries[REPO]) == {"repo", "contributed_at", "total", "days"}
     assert api.get("/v1/activity", params={"days": 0}, headers=OPERATOR).status_code == 422
     bad = api.get("/v1/activity", params={"tz": "Mars/Olympus"}, headers=OPERATOR)
     assert bad.status_code == 422 and "Mars/Olympus" in bad.text and "Reload the page" in bad.text

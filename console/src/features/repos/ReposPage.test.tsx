@@ -116,7 +116,7 @@ test("Settings is a tab of the page, and Add repository opens it with its dialog
 
 test.each([true, false])("Activity is a tab with its own address, for a sysadmin or anyone (sysadmin: %s)", async (admin) => {
   vi.stubGlobal("fetch", (url: string) => {
-    const body = url.startsWith("/v1/activity") ? { days: 91, year: new Date().getFullYear(), first_year: 2026, total: 0, left_out: 0, repos: [], prs: [] } : { repos: [GREEN], failing: 0 };
+    const body = url.startsWith("/v1/activity") ? { days: 91, year: new Date().getFullYear(), first_year: 2026, total: 0, repos: [] } : { repos: [GREEN], failing: 0 };
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(

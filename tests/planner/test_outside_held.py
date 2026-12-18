@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from meta_harness import said as plain_words
 from meta_harness import outside
 from meta_harness.edge import app as edge
-from meta_harness.planner import activity, needs, restart_checks_api
+from meta_harness.planner import needs, restart_checks_api
 from meta_harness.run_service import base_repair, checks_again
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.supervisor import ledger
@@ -87,27 +87,6 @@ def test_the_task_api_lists_the_tasks_an_outside_system_holds():
         line for line in inspect.getsource(service).splitlines() if "has_it: Literal[" in line
     ), "GET /v1/tasks?has_it=outside is accepted"
     assert "owner = %s" in inspect.getsource(list_tasks), "and filters by the standing's owner, whichever it is"
-
-
-def test_a_pull_request_in_the_activity_names_what_holds_its_task():
-    class Reader:
-        def read(self, from_position=0, limit=500, **filters):
-            return {"events": []}
-
-    def task(name: str, **more) -> dict:
-        return {
-            "id": name,
-            "title": name,
-            "repo": "o/r",
-            "status": "ready",
-            "pr_url": f"https://github.com/o/r/pull/{len(name)}",
-            "created_at": NOW,
-            "updated_at": NOW,
-            **more,
-        }
-
-    found = activity.activity([task("held", standing=_waits("github_actions")), task("free-one")], Reader(), 7)
-    assert {pr["task_id"]: pr["held_by"] for pr in found["prs"]} == {"held": "github_actions", "free-one": None}
 
 
 def test_the_edge_sends_restart_checks_to_the_planner_and_every_other_task_call_to_the_task_api(monkeypatch):
