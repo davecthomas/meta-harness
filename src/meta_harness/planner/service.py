@@ -2677,7 +2677,7 @@ def create_app(
         # How long the goal has run, worked out from its records so every open page agrees (running_time.py).
         await asyncio.to_thread(running_time.give, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
         # What the goal watches, with when it last took issues in, and which.
-        goal["watch"] = await asyncio.to_thread(watch.served, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
+        goal["watch"] = await asyncio.to_thread(watch_of, goal)
         if owners.for_sysadmin(goal):
             # The problem a sysadmin goal fixes, shown above its board so its reason is in view.
             def problem() -> dict | None:
@@ -2845,6 +2845,14 @@ def create_app(
         """Keeps an issue's title on its link (store.set_link_title), for a route to run with asyncio.to_thread."""
         with app.state.pool.connection() as conn:
             store.set_link_title(conn, ref, title)
+
+    def watch_of(goal: dict) -> dict | None:
+        """The goal's watch with how many issues it holds, counted as its board counts them (store.links)."""
+        if not goal.get("watch"):
+            return None
+        with app.state.pool.connection() as conn:
+            held = len(store.links(conn, goal["id"]))
+        return watch.served(goal, events.read, held)  # pyright: ignore[reportAttributeAccessIssue]
 
     def issues_view(goal_id: str, goal: dict | None = None) -> list[dict]:
         """The goal's issues with their tasks' facts and, given the goal, where each stands on its Board and

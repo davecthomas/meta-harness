@@ -18,6 +18,18 @@ export function WatchLine({ goal, open, onChanged }: { goal: Goal; open: boolean
   const stopped = !!watch.stopped_at;
   const label = goal.label ?? "its label";
   const count = watch.last?.refs.length ?? 0;
+  const held = watch.held ?? 0;
+  const holds = `It holds ${held} ${held === 1 ? "issue" : "issues"}.`;
+  // The line counts what the board holds. When the goal holds issues it never says it took in none.
+  const taken = watch.last
+    ? ` Took in ${count} ${count === 1 ? "issue" : "issues"} on ${when(watch.last.at)}.${held ? ` ${holds}` : ""}`
+    : watch.unread
+      ? ` Could not read what it took in.${held ? ` ${holds}` : ""}`
+      : held
+        ? ` ${holds}`
+        : labelRead(goal)
+          ? " It has taken in no issues yet."
+          : " It is reading the label's issues.";
   // The send names what it changes (goal, needs), so the store reads both again before the button is free.
   const given = { goal: goal.id };
   return (
@@ -27,7 +39,7 @@ export function WatchLine({ goal, open, onChanged }: { goal: Goal; open: boolean
       </Badge>
       <Text size="sm">
         {stopped ? `Stopped watching ${label}. The goal finishes the issues it holds.` : `Watching ${label}. Repos: ${watch.repos.length ? watch.repos.join(", ") : EVERY_REPO}.`}
-        {!stopped && (watch.last ? ` Took in ${count} ${count === 1 ? "issue" : "issues"} on ${when(watch.last.at)}.` : (labelRead(goal) ? " It has taken in no issues yet." : " It is reading the label's issues."))}
+        {!stopped && taken}
       </Text>
       {open && !stopped && (
         <CommandButton command={GOAL.stop_watching} given={given} size="compact-xs" variant="default" doing="Stopping…" leftSection={<IconEyeOff size={14} />} onDone={onChanged} />

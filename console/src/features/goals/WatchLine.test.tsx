@@ -111,3 +111,14 @@ test("a failure of Stop watching shows beside the button", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Stop watching" }));
   await waitFor(() => expect(screen.getByTestId("watch-line").textContent).toContain("The goal is locked."));
 });
+
+test("a goal that holds issues never says it took in none, and one that could not read says so", () => {
+  show(watched({ held: 13 }));
+  const line = screen.getByTestId("watch-line").textContent ?? "";
+  expect(line).toContain("It holds 13 issues.");
+  expect(line).not.toContain("no issues yet");
+  cleanup();
+  show(watched({ unread: true, held: 0 }));
+  expect(screen.getByTestId("watch-line").textContent).toContain("Could not read what it took in.");
+  expect(screen.getByTestId("watch-line").textContent).not.toContain("no issues yet");
+});
