@@ -170,6 +170,8 @@ STOPPED = {
     "SandboxUnavailable": "run_harness failed (SandboxUnavailable): the sandbox for t-1:run-3 did not start",
     "DiskLimit": "run_harness failed (DiskLimit): Muxxy stopped the run because its files held 11.0 GB",
     "NoModelKey": "run_harness failed (NoModelKey): the goal's owner has set no model key",
+    "GrantMissing": "run_harness failed (GrantMissing): the GitHub App lacks a permission (workflows: write)",
+    "RepoNotInstalled": "run_harness failed (RepoNotInstalled): the GitHub App's installation does not include the repo",
     "Boom": "run_harness failed (Boom): something nobody expected",
     failures.NO_GRANT: "the task spent its $5.00 spend limit",
     "completed": "ended FINISHED (completed)",

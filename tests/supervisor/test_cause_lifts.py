@@ -8,7 +8,7 @@ import pytest
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.supervisor.rules import Facts, decide
 
-from .test_causes import MEANT, RECORDED, REVIEWERS, _task
+from .test_causes import MEANT, PROVED, RECORDED, REVIEWERS, _task
 
 # The person's moves a cause may name: each is a button that does a step only a person can do.
 PERSONS = {"edit_issue", "add_model_key", "reconnect_github", "install_app"}
@@ -69,7 +69,7 @@ def test_a_cause_and_its_reasons_words_say_the_same_lift():
     for name, lift in RELIFTED.items():
         assert failures.of(_task(name)).lift == lift != failures.from_words(_task(name)["status_reason"]).lift
     for name in failures.CAUSES:
-        if name in WORDLESS or name in MEANT or name in RELIFTED or name in REVIEWERS:
+        if name in WORDLESS or name in MEANT or name in RELIFTED or name in REVIEWERS or name in PROVED:
             continue
         task = _task(name)
         assert failures.from_words(task["status_reason"]).lift == failures.of(task).lift, name

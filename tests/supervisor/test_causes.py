@@ -27,6 +27,15 @@ RECORDED = {
     "PlannerUnavailable": ("run_error", "PlannerUnavailable: the planner could not be asked"),
     "BudgetUnavailable": ("run_error", "BudgetUnavailable: the budget could not be read"),
     "NoModelKey": ("run_no_model_key", "NoModelKey: the goal's owner has set no model key"),
+    "GrantMissing": (
+        "run_code_host_error",
+        "GrantMissing: the GitHub App lacks a permission (workflows: write): GitHub POST /repos/o/r/git/refs answered "
+        "403: Resource not accessible by integration",
+    ),
+    "RepoNotInstalled": (
+        "run_code_host_error",
+        "RepoNotInstalled: the GitHub App's installation does not include the repo: GitHub answered 404",
+    ),
     "HarnessConfigError": ("run_config_error", "HarnessConfigError: the profile names no model"),
     "ImageMissing": (
         "run_config_error",
@@ -204,6 +213,9 @@ MEANT = {
     "pull_left_closed": "reopen_pull_request",
 }
 DECIDED = ("kind", "restart", "permission", "outside", "unmerged", "out_of_run", "clean_blocked")
+# The causes only the error a GitHub App's own call raised proves (code_hosts app_failed). GitHub's words in them read
+# the same through a person's GitHub connection, where no App is involved, so the words alone ask for no App.
+PROVED = {"GrantMissing": "github_app_permission", "RepoNotInstalled": "github_app"}
 # The facts a cause's record keeps beside its kind, where the cause alone does not settle it (failures.UNSETTLED): the
 # blocked tool said the sandbox refused what the work needs.
 KEPT = {"sandbox_blocked": {"block": failures.REFUSED}}
@@ -229,7 +241,23 @@ def test_every_cause_has_a_record_here_and_names_only_what_exists():
         assert RECORDED[name][0] in said.KINDS, f"{name}: recorded with a kind that has no sentence"
 
 
-@pytest.mark.parametrize("cause", sorted(set(failures.CAUSES) - set(REVIEWERS)))
+@pytest.mark.parametrize("cause", sorted(PROVED))
+def test_a_github_app_ask_is_proved_by_the_apps_own_error_never_by_githubs_words(cause: str):
+    task = _task(cause)
+    assert failures.of(task).permission == PROVED[cause]
+    assert failures.from_words(task["status_reason"]).permission is None, "the words alone ask for no App"
+
+
+def test_githubs_refusal_through_a_persons_connection_asks_for_no_github_app():
+    """VL-16486: a goal that acts as a person reaches GitHub through their connection. GitHub's refusal there says
+    "Resource not accessible by integration" too, and no App is involved."""
+    refused = "GitHub POST /repos/o/r/git/refs answered 403: Resource not accessible by integration"
+    task = {"status": "failed", "status_reason": refused, "reason_kind": "run_code_host_error",
+            "reason_facts": {"cause": "CodeHostError"}}  # fmt: skip
+    assert failures.of(task).permission not in ("github_app", "github_app_permission")
+
+
+@pytest.mark.parametrize("cause", sorted(set(failures.CAUSES) - set(REVIEWERS) - set(PROVED)))
 def test_a_cause_decides_what_its_reasons_words_decided(cause: str):
     """Reading the cause changes no decision for a reason the words already read right."""
     task = _task(cause)

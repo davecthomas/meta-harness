@@ -61,6 +61,8 @@ TABLE: dict[str, tuple[str, bool, str, str]] = {
     failures.GOAL_BUDGET_ENDED: ("review_no_verdict", False, ENDED, ENDED),
     # What only a person gives.
     "NoModelKey": ("fix_unfinished", False, "needs_model_key", "needs_model_key"),
+    "GrantMissing": ("fix_unfinished", False, "needs_github_app_permission", "needs_github_app_permission"),
+    "RepoNotInstalled": ("fix_unfinished", False, "needs_github_app", "needs_github_app"),
     # A problem outside the task: back to review while tries are left, then a person, with Retry first.
     **{end: ("fix_unfinished", False, "review", ENDED) for end in OUTSIDE_ENDS},
     # A review run that gave no verdict for a reason of its own: Muxxy reviews again, then asks.

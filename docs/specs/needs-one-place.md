@@ -130,9 +130,10 @@ it never takes a move on a task whose issue left. `actions.moving` is the one ru
 Manager's current record asking a person outranks the failure's cause, and a running task that waits on a budget moves
 only as its record says.
 
-**A permission ask comes from the failure's recorded cause or its words** (`failures.of`), never from a model's
-reading, which only says whether a failure is transient. "Resource not accessible by integration" means the App lacks
-a permission, not that it is not installed: part 4 gives the two their own sentences.
+**A GitHub App is asked for only when an error proves it is missing.** `GrantMissing` and `RepoNotInstalled` come only
+from the App's own call (`code_hosts/github.py` `app_failed`), and the run records them as its cause. GitHub's refusal
+words ("Resource not accessible by integration") prove nothing: a goal that acts as a person reaches GitHub through
+their connection, where no App is involved.
 
 ## Said: one cause, one sentence
 
