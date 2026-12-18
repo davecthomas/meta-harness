@@ -126,6 +126,24 @@ test("a set-aside issue is in Stopped with why and its button", () => {
   expect(within(stopped).getByRole("button", { name: "Run again: Set aside one" })).toBeTruthy();
 });
 
+test("a held issue that is also set aside says its hold once, in its set-aside line beside its button", () => {
+  // VL-16462: the card said "Muxxy doesn't know which repo this issue's work is in" twice.
+  const said = "Muxxy doesn't know which repo this issue's work is in.";
+  const aside = issue(11, {
+    column: "stopped", task_id: null, task_status: null,
+    held_reason: "it names no repo", held_kind: "no_repo", set_aside: "it names no repo",
+    set_aside_retry: true, set_aside_button: "Run as written", title: "Held and set aside",
+    held_said: { text: said, raw: "it names no repo", raw_by: "muxxy", kind: "held_no_repo", wordings: { "casual.low": said } },
+  });
+  renderIn(<GoalBoard issues={[aside]} tasks={{}} spend={{}} setAsideGoalId="g-1" />);
+  const column = screen.getByTestId("column-stopped");
+  const card = within(column);
+  expect(column.textContent!.split(said).length - 1).toBe(1);
+  expect(card.queryByTestId("held-reason")).toBeNull();
+  expect(card.getByTestId("card-set-aside").textContent).toContain(said);
+  expect(card.getByRole("button", { name: "Run as written: Held and set aside" })).toBeTruthy();
+});
+
 test("the dependency depth counts the longest chain to an issue, and a cycle does not loop", () => {
   const chain = [issue(1), issue(2, { depends_on: ["github:o/r#1"] }), issue(3, { depends_on: ["github:o/r#2", "github:o/r#1"] })];
   expect([...layout(chain).depth.values()]).toEqual([0, 1, 2]);

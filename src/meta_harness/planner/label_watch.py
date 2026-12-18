@@ -192,12 +192,12 @@ def _reload(goal: dict) -> dict:
 async def _route(hooks: Hooks, goal: dict, issue: Issue, limit: list[str], writable: "_Writable") -> bool:
     """Route one issue by its link. Returns whether the goal took it in, took it up again or gave it its repo,
     for a sweep."""
-    how = await asyncio.to_thread(_how, goal["id"], issue)
+    how = await asyncio.to_thread(_how, goal, issue)
     if how == LEAVE:
         return False
     if how == REOPEN:
         return await asyncio.to_thread(_reopen, goal["id"], issue.ref)
-    placed = await _place(goal, issue, limit, writable)
+    placed = await _place(goal, issue, limit, writable, again=how == PLACE)
     if placed is None:
         return False
     if placed.held is None and not _has(goal["repos"], placed.repo):
@@ -214,9 +214,9 @@ async def _route(hooks: Hooks, goal: dict, issue: Issue, limit: list[str], writa
     return True
 
 
-def _how(goal_id: str, issue: Issue) -> str:
+def _how(goal: dict, issue: Issue) -> str:
     """What the issue's link says to do with it, for this goal."""
-    ref = issue.ref
+    goal_id, ref = goal["id"], issue.ref
     with db.session(autocommit=True) as conn:
         found = store.link(conn, ref)
         if found is None:
@@ -227,18 +227,19 @@ def _how(goal_id: str, issue: Issue) -> str:
                 return LEAVE
             if found["state"] == "closed":
                 return REOPEN
-            return PLACE if _placed_again(found, issue) else LEAVE
+            return PLACE if _placed_again(found, issue, goal) else LEAVE
         # Another goal's: it stays there while that goal is open and has not dropped it.
         return LEAVE if ref in store.holders(conn, [ref]) else JOIN
 
 
-def _placed_again(link: dict[str, Any], issue: Issue) -> bool:
+def _placed_again(link: dict[str, Any], issue: Issue, goal: dict) -> bool:
     """Whether an issue the goal holds for its repo is placed again: only with something new to go on. Either
     the issue now names a repo, or the planner picked a repo for it that was never used, as the sweep once held
-    every picked issue of a goal with two repos. One with neither waits for its text to name a repo, so no
-    model is asked about it turn after turn."""
+    every picked issue of a goal with two repos, or the goal works in one repo, where it goes once its owner can
+    push there (VL-16462). One with none of these waits for its text to name a repo, and no model is asked about it
+    turn after turn (`_place` asks none when it places an issue again)."""
     waits = link["state"] == "open" and not link["task_id"] and link.get("held_kind") == store.NO_REPO
-    return waits and bool(link.get("repo_reason") or named_repo(issue))
+    return waits and bool(link.get("repo_reason") or named_repo(issue) or len(goal.get("repos") or []) == 1)
 
 
 def _reopen(goal_id: str, ref: str) -> bool:
@@ -303,9 +304,10 @@ def named_repo(issue: Issue) -> str:
     return next(iter(jira.repos_named(issue.body, issue.labels)), "")
 
 
-async def _place(goal: dict, issue: Issue, limit: list[str], writable: _Writable) -> Placed | None:
+async def _place(goal: dict, issue: Issue, limit: list[str], writable: _Writable, again: bool = False) -> Placed | None:
     """The repo the issue's work is done in. None leaves it alone: it is in, or names, a repo outside the goal's
-    limit."""
+    limit. again: the issue was held for its repo and is placed again, so the model is not asked a second time
+    about a goal that works in one repo."""
     scheme = issue.ref.partition(":")[0]
     # An issue in a code repo already, as a GitHub issue is: its `repo` is where its work is done.
     if not tracker_registry.repo_from_goal(issue.ref) and issue.repo:
@@ -329,7 +331,17 @@ async def _place(goal: dict, issue: Issue, limit: list[str], writable: _Writable
         if found:
             return Placed("", held=f"it names the repo {named}, which fits more than one repo {who} can push to")
         return Placed("", held=f"it names the repo {named}, which {who} cannot push to")
+    # A watch limited to one repo leaves nothing to pick: an issue that names none works there.
+    if len(limit) == 1 and pushable:
+        return Placed(pushable[0])
+    # A goal that works in one repo its owner can push to: an issue that names none works there, as jira.repo_for
+    # gives a goal with one repo, when the model picks no other repo for it.
+    works_in = [str(name) for name in goal.get("repos") or []]
+    one = next((r for r in pushable if len(works_in) == 1 and r.lower() == works_in[0].lower()), "")
+    held = "it names no repo, and none of the repos its owner can push to was picked for it"
+    if again and len(works_in) == 1:
+        return Placed(one) if one else Placed("", held=held)
     picked = await repo_pick.place(goal, issue, [r for r in await writable.repos() if _has(pushable, str(r["name"]))])
     if picked is not None:
         return Placed(picked[0], reason=picked[1])
-    return Placed("", held="it names no repo, and none of the repos its owner can push to was picked for it")
+    return Placed(one) if one else Placed("", held=held)

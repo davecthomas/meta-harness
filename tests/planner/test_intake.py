@@ -406,14 +406,14 @@ def test_two_issues_that_join_during_an_open_intake_go_into_one_later_intake(cli
 def test_an_issue_held_for_its_repo_stays_held_through_a_close_and_a_reopen_and_no_intake_plans_it(
     client, parts, monkeypatch
 ):
-    """Jira's tracker gives every issue of a goal with one repo that repo (jira.repo_for), which the issue never
-    named. The watch's hold stays through a sweep, a close and a reopen, and no intake plans the issue there."""
+    """An issue of a goal with several repos that names none is held for its repo. The hold stays through a sweep,
+    a close and a reopen, and no intake plans the issue in the goal's first repo."""
     _, tracker, tasks = parts
-    _owner_can_push_to(monkeypatch, REPO)
+    _owner_can_push_to(monkeypatch, REPO, OTHER)
     _places(monkeypatch, None)
-    tracker.goal_repos = (REPO,)
+    tracker.goal_repos = (REPO, OTHER)
     label = _label()
-    goal = _made(client, label)
+    goal = _made(client, label, repos=(REPO, OTHER))
     ref = tracker.jira(f"WATCH-{_number()}", label, body=CHECKS)
     _turn(client.app)
     assert _link(ref)["held_kind"] == "no_repo" and _planning(tasks, goal) == []
