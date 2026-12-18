@@ -1,6 +1,7 @@
 import { api, type GitHubConnection, type Trackers, type UserSettings } from "../../api";
 import type { ModelKeys } from "../keys/ModelKeys";
 import { useData } from "../../data";
+import { setupApi, type Pickup } from "./api";
 
 export type StepKey = "github" | "key" | "workspace" | "goal";
 export interface SetupStep {
@@ -50,6 +51,13 @@ function stepsOf(github: GitHubConnection, keys: ModelKeys, settings: UserSettin
     { key: "goal", done: started, title: "Create your first goal", next: "create your first goal" },
   ];
   return { steps, github: github.enabled ? github : null, keys: keys.enabled ? keys : null, settings, place };
+}
+
+// The pick-up state of the project the user works in, or null while it is unread, unread for good, or when the
+// user's tracker asks for no project. Muxxy picks up only issues in that status, where the tracker has statuses.
+export function usePickup(place: Place | null, settings: UserSettings): Pickup | null {
+  const project = place ? settings.planner.tracker_settings?.[place.scheme]?.project || place.fallback : "";
+  return useData(place && project ? setupApi.pickup(place.scheme, project) : null).data;
 }
 
 // The signed-in user's own setup, read from what is saved, so it is the same on every machine. A failed read is

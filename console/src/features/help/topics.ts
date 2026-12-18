@@ -101,7 +101,7 @@ export const TOPICS: Topic[] = [
           "Open the link and sign in with that Google account. A sign-in lasts 36 hours.",
           "For a regular user with setup left to do, the Overview opens [Set up Muxxy](/setup). If it doesn't open, press Continue setup on the Overview. A sysadmin can open it from this link. Press Connect GitHub and approve it on GitHub.",
           "Under Add your model keys, add a key for each provider it names. Paste the key and press Save.",
-          "Under Choose where you work, choose your repositories. If Muxxy uses Jira, also choose your Jira project and account.",
+          "Under Choose where you work, choose your repositories. If Muxxy uses Jira, also choose your Jira project and account. Where a tracker has statuses, Muxxy works only on issues in the project's pick-up status. If the step says the project has none, ask a sysadmin to choose it.",
           "Under Create your first goal, choose A label, An epic, A spec or A prompt. New goal opens with your choice. [Create a goal](#new-goal) explains each step.",
         ],
       },
