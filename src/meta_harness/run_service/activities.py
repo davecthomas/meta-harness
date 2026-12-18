@@ -2161,9 +2161,10 @@ async def _marks(repo: str, runs: list[code_hosts.CheckRun], wait: _Wait) -> dic
     given logs for, with a heartbeat after each read: a log read can take as long as its retries allow. A log that
     cannot be read names nothing: that check's re-run is judged by its name alone."""
     found: dict[str, set[str]] = {}
-    for run in runs[: code_hosts.JOB_LOGS_MOST]:
+    jobs = [(run, run.actions_run) for run in runs if run.actions_run is not None]
+    for run, run_id in jobs[: code_hosts.JOB_LOGS_MOST]:
         try:
-            found[run.name] = set(await code_hosts.of().failure_marks(repo, run.actions_run, run.name))
+            found[run.name] = set(await code_hosts.of().failure_marks(repo, run_id, run.name))
         except code_hosts.CodeHostError as err:
             activity.logger.warning(
                 "the log of the failed check %s could not be read: %s", run.name, err, extra={"problem": "outside"}
