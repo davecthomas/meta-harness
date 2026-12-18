@@ -15,7 +15,14 @@ import { useAction } from "../../action";
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
 // admin: the last one's row says why it cannot be changed, and the server refuses it too.
 
-const ROLES = [{ value: "user", label: "Regular user" }, { value: "admin", label: "Admin" }];
+// A Muxxy dev is a regular user who may also start goals on Muxxy's own repo, whose issues there need no one to read
+// them first (planner/muxxy_devs.py).
+const ROLES = [
+  { value: "user", label: "Regular user" },
+  { value: "muxxy_dev", label: "Muxxy dev" },
+  { value: "admin", label: "Admin" },
+];
+const ROLE_LABEL: Record<string, string> = Object.fromEntries(ROLES.map((r) => [r.value, r.label]));
 const STATUS_COLOR: Record<string, string> = { active: "teal", invited: "blue", deprovisioned: "gray" };
 const STATUS_NAME: Record<string, string> = { active: "Active", invited: "Invited", deprovisioned: "Access ended" };
 
@@ -30,8 +37,8 @@ export function UsersPage() {
   // The user whose Deprovision was clicked once: a second click does it.
   const [confirming, setConfirming] = useState<string | null>(null);
   // The role a pick of the select is waiting on, either way: it changes only when the admin confirms.
-  const [changing, setChanging] = useState<{ email: string; role: string } | null>(null);
-  const asking = changing && roleChange(changing.email, changing.role, me);
+  const [changing, setChanging] = useState<{ email: string; role: string; was: string } | null>(null);
+  const asking = changing && roleChange(changing.email, changing.was, changing.role, me);
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "email" ? "email" : "users";
 
@@ -55,7 +62,7 @@ export function UsersPage() {
       gone,
       name: <Text size="sm" fw={500} style={{ overflowWrap: "break-word" }}>{u.email}{u.email === me && <Text span size="xs" c="dimmed"> (you)</Text>}</Text>,
       role: gone ? (
-        <Text size="sm" c="dimmed">{u.role === "admin" ? "Admin" : "Regular user"}</Text>
+        <Text size="sm" c="dimmed">{ROLE_LABEL[u.role] ?? "Regular user"}</Text>
       ) : (
         <Stack gap={2}>
           <NativeSelect
@@ -67,7 +74,7 @@ export function UsersPage() {
             disabled={lastAdmin}
             onChange={(e) => {
               change.clear();
-              setChanging({ email: u.email, role: e.currentTarget.value });
+              setChanging({ email: u.email, role: e.currentTarget.value, was: u.role });
             }}
           />
           {lastAdmin && <Text size="sm" c="dimmed">The only admin: make someone else an admin first.</Text>}
@@ -122,7 +129,7 @@ export function UsersPage() {
           <Group justify="flex-end">
             <Button variant="default" disabled={change.busy} onClick={() => setChanging(null)}>Cancel</Button>
             <Button
-              color={changing?.role === "admin" ? undefined : "red"}
+              color={asking?.loses ? "red" : undefined}
               loading={change.busy}
               aria-busy={change.busy || undefined}
               onClick={async () => {
@@ -227,21 +234,49 @@ export function UsersPage() {
 
 // What the dialog asks before a role changes: what the user gains or loses. Either way a slip of the select
 // changes nothing until the admin confirms, and an admin who takes their own role away is told they lose this page.
-function roleChange(email: string, role: string, me: string): { title: string; says: string; confirm: string } {
+// loses: whether the change takes something away, which the confirm button shows in red.
+function roleChange(
+  email: string,
+  was: string,
+  role: string,
+  me: string,
+): { title: string; says: string; confirm: string; loses: boolean } {
   if (role === "admin") {
     return {
       title: "Make this user an admin?",
       says: `${email} will be able to change the configuration, use the kill switch and open the sysadmin pages.`,
       confirm: "Make admin",
+      loses: false,
     };
   }
-  const loses = "no longer be able to change the configuration, use the kill switch or open the sysadmin pages.";
-  if (email === me) {
+  const dev = "start goals that change Muxxy's own code, and Muxxy works on the issues they write there";
+  if (was === "admin") {
+    const loses = "no longer be able to change the configuration, use the kill switch or open the sysadmin pages.";
+    const keeps = role === "muxxy_dev" ? ` They can still ${dev}.` : "";
+    const confirm = role === "muxxy_dev" ? "Make Muxxy dev" : "Make regular user";
+    if (email === me) {
+      return {
+        title: role === "muxxy_dev" ? "Make yourself a Muxxy dev?" : "Make yourself a regular user?",
+        says: `You will ${loses}${keeps} You lose this page, and only another admin can make you an admin again.`,
+        confirm,
+        loses: true,
+      };
+    }
+    const title = role === "muxxy_dev" ? "Make this admin a Muxxy dev?" : "Make this user a regular user?";
+    return { title, says: `${email} will ${loses}${keeps}`, confirm, loses: true };
+  }
+  if (role === "muxxy_dev") {
     return {
-      title: "Make yourself a regular user?",
-      says: `You will ${loses} You lose this page, and only another admin can make you an admin again.`,
-      confirm: "Make regular user",
+      title: "Make this user a Muxxy dev?",
+      says: `${email} will be able to ${dev} without anyone reading them first.`,
+      confirm: "Make Muxxy dev",
+      loses: false,
     };
   }
-  return { title: "Make this user a regular user?", says: `${email} will ${loses}`, confirm: "Make regular user" };
+  return {
+    title: "Make this Muxxy dev a regular user?",
+    says: `${email} will no longer be able to start goals on Muxxy's own repo. Issues they write there will wait for a Muxxy dev to read them.`,
+    confirm: "Make regular user",
+    loses: true,
+  };
 }

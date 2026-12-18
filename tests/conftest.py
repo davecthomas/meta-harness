@@ -104,6 +104,15 @@ def requests_settle(request):
     settling.enabled = True
 
 
+@pytest.fixture(autouse=True)
+def no_goal_is_on_muxxys_own_repo(monkeypatch):
+    """No test's goal works on Muxxy's own repo unless the test says so: the tests name this checkout's repo as any
+    repo, and on Muxxy's own only a Muxxy dev's goals and issues run (planner/muxxy_devs.py)."""
+    from meta_harness.planner import muxxy_devs
+
+    monkeypatch.setattr(muxxy_devs, "own_repo", lambda: "")
+
+
 @pytest.fixture
 def conn():
     """A connection to the test database. Tests that use it skip when Postgres is not up."""

@@ -177,6 +177,7 @@ from meta_harness.planner import (
     shipped,
     filings,
 )
+from meta_harness.planner import muxxy_devs
 from meta_harness.planner import refs as ref_rule
 from meta_harness.planner import pickup_api
 from meta_harness.planner.watch import WatchIn
@@ -195,7 +196,7 @@ from meta_harness.planner.sweep import (
     goal_tracker,
     still_as_read,
 )
-from meta_harness.planner.tracker import Tracker, TrackerError, outside_author, parse_ref
+from meta_harness.planner.tracker import Tracker, TrackerError, parse_ref
 from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import ASSIGNEE, Source, read_each
@@ -685,7 +686,15 @@ def create_app(
         # An outsider's issue an operator has read: picked by ref, or run anyway.
         approved = {link["ref"]: link for link in links if link.get("picked") or link.get("run_anyway")}
         # And it still says what it said then: one its author changed since waits to be read again.
-        read = {ref for ref, link in approved.items() if ref in found and await still_as_read(found[ref], link)}
+        # Who wrote each issue decides whether a person reads it first (muxxy_devs.outsider): the Muxxy devs are read
+        # once for a goal on Muxxy's own repo.
+        devs = await asyncio.to_thread(muxxy_devs.devs) if muxxy_devs.works_on_muxxy(goal) else None
+        outsiders = {ref for ref, issue in found.items() if await muxxy_devs.outsider(issue, goal, devs, source)}
+        read = {
+            ref
+            for ref, link in approved.items()
+            if ref in found and await still_as_read(found[ref], link, ref in outsiders)
+        }
         mine = {link["ref"]: link for link in links}
         parts = {ref for link in links for ref in link.get("split_into") or []}
         open_issues = [
@@ -699,7 +708,7 @@ def create_app(
             # Anyone may open an issue, and the planning agent reads these as its instructions' material. So an
             # issue from someone with no write access reaches it by its title alone until an operator has read it,
             # as it reaches no task before then.
-            i if i.ref in read or not outside_author(i) else dataclasses.replace(i, body=planning.withheld())
+            i if i.ref in read or i.ref not in outsiders else dataclasses.replace(i, body=planning.withheld())
             for i in open_issues
             if i.ref not in left_out
         ]
@@ -1471,7 +1480,11 @@ def create_app(
 
     async def goal_repos(names: list[str], who: str) -> list[str]:
         """The repos a goal may name, each spelled as the registry or GitHub spells it: one in the registry, or
-        one the operator can push to with their own GitHub connection. 422 names each other one and what to do."""
+        one the operator can push to with their own GitHub connection. 422 names each other one and what to do.
+        Muxxy's own repo is named only by a Muxxy dev or an admin (muxxy_devs.may_name): 403 for anyone else.
+        An operator's key is the deployment's own, and may name it."""
+        if owners.asking() is not None and not await asyncio.to_thread(muxxy_devs.may_name, names, who):
+            raise inbound.NotAllowed(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
         found: list[str] = []
         unknown: list[str] = []
         reachable: dict[str, str] | None = None

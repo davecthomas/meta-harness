@@ -121,6 +121,7 @@ from meta_harness.planner import (
     issue_repo,
     later_work,
     membership,
+    muxxy_devs,
     repos,
     sizing,
     ready,
@@ -130,7 +131,7 @@ from meta_harness.planner import (
     tracker_replies,
     watch,
 )
-from meta_harness.planner.tracker import Issue, Tracker, outside_author, task_text
+from meta_harness.planner.tracker import Issue, Tracker, task_text
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.run_service import base_failures
@@ -605,12 +606,18 @@ async def _take_in_one(
     # Holding it again for its repo would ask the goal's owner what Muxxy already decided.
     if not issue.repo and (given := issue_repo.given(existing, goal["repos"])):
         issue = replace(issue, repo=given)
+    # Whether a person reads it before its words become an agent's: an outsider's, or on Muxxy's own repo one no
+    # Muxxy dev wrote (muxxy_devs.py). Asked once, for every check below.
+    outsider = await muxxy_devs.outsider(issue, goal, source=goal_tracker(tracker, goal))
     # An outsider's issue an operator let run is run as they read it. Its author can edit it afterwards: then
     # it waits to be read again, and no task is made, made over or split from the new text.
-    if existing and not await still_as_read(issue, existing):
+    if existing and not await still_as_read(issue, existing, outsider):
+        who = (
+            "who is not a Muxxy dev" if muxxy_devs.works_on_muxxy(goal) else f"who has no write access to {issue.repo}"
+        )
         reason = (
-            f"{issue.author or 'its author'}, who has no write access to {issue.repo}, changed it after an "
-            "operator read it. Read the issue again, including its raw text, then press Run as written"
+            f"{issue.author or 'its author'}, {who}, changed it after an operator read it. Read the issue again, "
+            "including its raw text, then press Run as written"
         )
         if reason != existing.get("held_reason"):
             await asyncio.to_thread(_hold, issue.ref, reason, "reread")
@@ -668,10 +675,14 @@ async def _take_in_one(
         return
     # An outsider's issue waits for an operator to read it: anyone may open an issue, and its text becomes an
     # agent's instructions. One an operator picked by ref, or ran anyway, has been read.
-    if outside_author(issue) and not (existing or {}).get("run_anyway") and not (existing or {}).get("picked"):
+    if outsider and not (existing or {}).get("run_anyway") and not (existing or {}).get("picked"):
         reason = (
-            f"opened by {issue.author or 'someone'}, who has no write access to {issue.repo}: read the issue, "
-            "including its raw text, then press Run as written"
+            muxxy_devs.why_held(issue)
+            if muxxy_devs.works_on_muxxy(goal)
+            else (
+                f"opened by {issue.author or 'someone'}, who has no write access to {issue.repo}: read the issue, "
+                "including its raw text, then press Run as written"
+            )
         )
         if not existing:
             await asyncio.to_thread(
@@ -766,7 +777,7 @@ async def _take_in_one(
     # when it is too large for one run (taking_in.py). A plan's run completed the issues it decided on.
     from meta_harness.planner import taking_in  # not at module level: it reads goal_tracker from here
 
-    if not covered and taking_in.builds(issue, existing):
+    if not covered and taking_in.builds(issue, existing, outsider):
         made = await taking_in.made_ready(goal, issue, existing, tracker, events, sizer, result)
         if made is None:
             return
@@ -1397,11 +1408,11 @@ def _set_content(ref: str, goal_id: str, content: str) -> None:
         store.set_link_content(conn, ref, goal_id, content)
 
 
-async def still_as_read(issue: Issue, link: dict) -> bool:
-    """Whether an issue an operator let run still says what it said then. True for an issue by someone with
-    write access, and for one no operator has let run: neither was approved by its text. What an approved
-    outsider's issue says is recorded the first time it is seen after the approval."""
-    if not (link.get("run_anyway") or link.get("picked")) or not outside_author(issue):
+async def still_as_read(issue: Issue, link: dict, outsider: bool) -> bool:
+    """Whether an issue an operator let run still says what it said then. True for one that is no outsider's
+    (outsider, as muxxy_devs.outsider says), and for one no operator has let run: neither was approved by its text.
+    What an approved outsider's issue says is recorded the first time it is seen after the approval."""
+    if not (link.get("run_anyway") or link.get("picked")) or not outsider:
         return True
     now = copies.text_hash(issue.title, issue.body)
     if link.get("approved_hash") is None:

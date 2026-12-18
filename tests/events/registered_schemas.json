@@ -2365,6 +2365,27 @@
     ],
     "type": "object"
   },
+  "user_invited v2": {
+    "type": "object",
+    "properties": {
+      "email": {
+        "type": "string"
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "admin",
+          "muxxy_dev",
+          "user"
+        ]
+      }
+    },
+    "required": [
+      "email",
+      "role"
+    ],
+    "additionalProperties": true
+  },
   "user_role_changed v1": {
     "additionalProperties": true,
     "properties": {

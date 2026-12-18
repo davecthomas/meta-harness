@@ -149,6 +149,9 @@ class Issue:
     # How a closed issue was closed (CLOSED_DONE or CLOSED_WONT_DO). Empty while it is open, and where the tracker
     # does not say.
     closed_as: str = ""
+    # The email of who opened the issue, where the tracker gives it (Jira: its reporter's, unless their profile hides
+    # it). Empty when the tracker does not say. Who may steer Muxxy's own code is decided by it (planner/muxxy_devs.py).
+    author_email: str = ""
 
 
 @dataclass(frozen=True)

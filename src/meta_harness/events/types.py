@@ -1239,6 +1239,15 @@ REGISTRY: list[EventType] = [
             {"email": {"type": "string"}, "role": {"type": "string", "enum": ["admin", "user"]}}, ["email", "role"]
         ),
     ),
+    # v2: a Muxxy dev, a user who may steer the agents that change Muxxy's own code (planner/users.py)
+    EventType(
+        "user_invited",
+        2,
+        _object(
+            {"email": {"type": "string"}, "role": {"type": "string", "enum": ["admin", "muxxy_dev", "user"]}},
+            ["email", "role"],
+        ),
+    ),
     EventType(
         "user_role_changed",
         1,

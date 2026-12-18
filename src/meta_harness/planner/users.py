@@ -1,4 +1,4 @@
-"""The console's users: who may sign in, and as an admin or a regular user.
+"""The console's users: who may sign in, and as an admin, a Muxxy dev or a regular user.
 
     GET    /v1/admin/users                 every user, with role, status, who invited them and their last sign-in
     POST   /v1/admin/users                 invite an email, with a role
@@ -13,6 +13,10 @@ console. The edge asks for the list and decides each request by it (meta_harness
 an admin reach these paths, and keeps the last two for itself.
 
 There is always an admin: the last one can be neither deprovisioned nor made a regular user.
+
+A Muxxy dev is a regular user a sysadmin lets steer the agents that change Muxxy's own code (planner/muxxy_devs.py).
+The role column keeps admin and user, which every check of an admin reads, and a flag beside it marks a Muxxy dev:
+the role the console shows and sets is one of the three (ROLES).
 """
 
 import logging
@@ -28,10 +32,15 @@ from pydantic import BaseModel, Field
 from meta_harness import errors
 from meta_harness import work
 
-ROLES = ("admin", "user")
+ROLES = ("admin", "muxxy_dev", "user")
+Role = Literal["admin", "muxxy_dev", "user"]
 log = logging.getLogger("meta_harness.planner")
 
-COLUMNS = "email, role, status, invited_by, invited_at, last_sign_in_at, updated_at, first_name"
+# The role a user is shown with: admin or user as kept, and muxxy_dev for a user so marked.
+COLUMNS = (
+    "email, CASE WHEN role = 'user' AND muxxy_dev THEN 'muxxy_dev' ELSE role END AS role, status, invited_by, "
+    "invited_at, last_sign_in_at, updated_at, first_name"
+)
 EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
 
@@ -45,7 +54,7 @@ class NotFound(errors.NotThere, LookupError):
 
 class InviteIn(BaseModel):
     email: str = Field(pattern=EMAIL, max_length=320)
-    role: Literal["admin", "user"] = "user"
+    role: Role = "user"
 
 
 class DomainsIn(BaseModel):
@@ -53,7 +62,22 @@ class DomainsIn(BaseModel):
 
 
 class RoleIn(BaseModel):
-    role: Literal["admin", "user"]
+    role: Role
+
+
+def _kept(role: str) -> tuple[str, bool]:
+    """A role as the table keeps it: admin or user, and whether the user is a Muxxy dev."""
+    return ("admin" if role == "admin" else "user"), role == "muxxy_dev"
+
+
+def is_muxxy_dev(conn: psycopg.Connection, email: str) -> bool:
+    """Whether the email is a user who may still sign in and is an admin or a Muxxy dev."""
+    found = conn.execute(
+        "SELECT 1 FROM planner.console_user WHERE lower(email) = lower(%s) AND status <> 'deprovisioned' "
+        "AND (role = 'admin' OR muxxy_dev)",
+        (email.strip(),),
+    ).fetchone()
+    return found is not None
 
 
 class SignedInIn(BaseModel):
@@ -126,31 +150,36 @@ def invite(conn: psycopg.Connection, email: str, role: str, by: str) -> dict:
         row = cur.fetchone()
         if row and row["status"] != "deprovisioned":
             raise UserError(f"{email} is already a user ({row['status']})")
+        kept, dev = _kept(role)
         cur.execute(
-            "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, %s, 'invited', %s) "
-            "ON CONFLICT (email) DO UPDATE SET role = EXCLUDED.role, status = 'invited', "
-            "invited_by = EXCLUDED.invited_by, invited_at = now(), last_sign_in_at = NULL, updated_at = now() "
-            f"RETURNING {COLUMNS}",
-            (email, role, by),
+            "INSERT INTO planner.console_user (email, role, muxxy_dev, status, invited_by) "
+            "VALUES (%s, %s, %s, 'invited', %s) "
+            "ON CONFLICT (email) DO UPDATE SET role = EXCLUDED.role, muxxy_dev = EXCLUDED.muxxy_dev, "
+            "status = 'invited', invited_by = EXCLUDED.invited_by, invited_at = now(), last_sign_in_at = NULL, "
+            f"updated_at = now() RETURNING {COLUMNS}",
+            (email, kept, dev, by),
         )
         return _user(cur.fetchone())
 
 
 def set_role(conn: psycopg.Connection, email: str, role: str) -> tuple[dict, str]:
-    """Set a user's role. Returns (user, the role before). The last admin stays one."""
+    """Set a user's role, one of ROLES. Returns (user, the role before). The last admin stays one."""
     email = email.strip().lower()
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT role, status FROM planner.console_user WHERE email = %s FOR UPDATE", (email,))
+        cur.execute("SELECT role, muxxy_dev, status FROM planner.console_user WHERE email = %s FOR UPDATE", (email,))
         row = cur.fetchone()
         if row is None or row["status"] == "deprovisioned":
             raise NotFound(email)
         if row["role"] == "admin" and role != "admin" and _other_admins(cur, email) == 0:
             raise UserError(f"{email} is the only admin: make someone else an admin first")
+        before = "muxxy_dev" if row["role"] == "user" and row["muxxy_dev"] else row["role"]
+        kept, dev = _kept(role)
         cur.execute(
-            f"UPDATE planner.console_user SET role = %s, updated_at = now() WHERE email = %s RETURNING {COLUMNS}",
-            (role, email),
+            "UPDATE planner.console_user SET role = %s, muxxy_dev = %s, updated_at = now() WHERE email = %s "
+            f"RETURNING {COLUMNS}",
+            (kept, dev, email),
         )
-        return _user(cur.fetchone()), row["role"]
+        return _user(cur.fetchone()), before
 
 
 def end_work(email: str, events: Any, who: str) -> dict:
@@ -221,10 +250,11 @@ def seed(conn: psycopg.Connection, users: list[tuple[str, str]], by: str) -> int
         for email, role in users:
             # An invitation waiting, like any other: a user is active once they have signed in. Marking the
             # whole first list active made 49 people who had never signed in read as users.
+            kept, dev = _kept(role)
             cur.execute(
-                "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, %s, 'invited', %s) "
-                "ON CONFLICT (email) DO NOTHING",
-                (email.strip().lower(), role, by),
+                "INSERT INTO planner.console_user (email, role, muxxy_dev, status, invited_by) "
+                "VALUES (%s, %s, %s, 'invited', %s) ON CONFLICT (email) DO NOTHING",
+                (email.strip().lower(), kept, dev, by),
             )
         return len(users)
 
@@ -261,7 +291,8 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
                 user = invite(conn, body.email, body.role, who)
         except UserError as err:
             raise refused(err) from err
-        events.emit("user_invited", {"email": user["email"], "role": user["role"]}, actor=who)
+        # Version 2 names a Muxxy dev among the roles (events/types.py).
+        events.emit("user_invited", {"email": user["email"], "role": user["role"]}, actor=who, schema_version=2)
         return user
 
     @app.get("/v1/admin/invite-domains", dependencies=[Depends(auth.admin_only)])

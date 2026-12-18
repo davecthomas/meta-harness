@@ -22,7 +22,7 @@ export interface LogPage {
 // One of the console's users, as the Users page shows it.
 export interface ConsoleUser {
   email: string;
-  role: "admin" | "user";
+  role: "admin" | "muxxy_dev" | "user";
   status: "invited" | "active" | "deprovisioned";
   invited_by: string;
   // The first name Google gave at the user's last sign-in; none until they sign in after it was first kept.

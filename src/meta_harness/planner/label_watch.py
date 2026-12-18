@@ -201,7 +201,14 @@ async def _route(hooks: Hooks, goal: dict, issue: Issue, limit: list[str], writa
     if placed is None:
         return False
     if placed.held is None and not _has(goal["repos"], placed.repo):
-        goal, _ = await asyncio.to_thread(hooks.change_with, goal["id"], "planner", repos=[*goal["repos"], placed.repo])
+        try:
+            goal, _ = await asyncio.to_thread(
+                hooks.change_with, goal["id"], "planner", repos=[*goal["repos"], placed.repo]
+            )
+        except store.GoalError as err:
+            # A repo this goal may not work in, such as Muxxy's own for a goal no Muxxy dev owns
+            # (muxxy_devs.may_hold): the issue waits, held with why, in the goal's first repo.
+            placed = Placed(goal_repos.item_repo(goal["repos"]), held=str(err))
     repo = placed.repo if placed.held is None else goal_repos.item_repo(goal["repos"])
     if how == PLACE:
         return await asyncio.to_thread(_place_again, goal["id"], issue.ref, repo, placed)
