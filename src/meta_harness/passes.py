@@ -174,8 +174,14 @@ def leads() -> bool:
     return _leads is None or _leads.is_set()
 
 
-def _take(conn: Any, key: str) -> bool:
-    return bool(conn.execute("SELECT pg_try_advisory_lock(hashtext(%s))", (key,)).fetchone()[0])
+# The advisory locks of leads: a pair of keys, so none can be the single key `mh migrate` locks (migrations.py).
+LEADS = 7_200_002
+
+
+def take_lead(conn: Any, service: str) -> bool:
+    """Takes SERVICE's lead on CONN when no other connection holds it: true when it did. Postgres holds it until the
+    connection ends or forgets its locks (db.FORGET)."""
+    return bool(conn.execute("SELECT pg_try_advisory_lock(%s, hashtext(%s))", (LEADS, service)).fetchone()[0])
 
 
 def _holds(conn: Any) -> bool:
@@ -194,14 +200,13 @@ def lead(service: str) -> asyncio.Task[Any]:
     (`ended`) last as it stops, after its other work, which gives the connection back and lets the lead go."""
     global _leads
     _leads = asyncio.Event()
-    key = f"meta-harness lead: {service}"
 
     async def hold() -> None:
         """One bid: takes the lead once it is free, and keeps it while its connection answers."""
         assert _leads is not None
         conn = await asyncio.to_thread(db.session, Work.for_deployment(f"the lead of the {service}"), autocommit=True)
         try:
-            while not await asyncio.to_thread(_take, conn, key):
+            while not await asyncio.to_thread(take_lead, conn, service):
                 await asyncio.sleep(LEAD_ASK_SECONDS)
             _leads.set()
             log.info("this %s leads: it does the %s's own work", service, service)
@@ -232,7 +237,10 @@ def lead(service: str) -> asyncio.Task[Any]:
                     extra={"problem": "outside"},
                 )  # fmt: skip
             else:
-                log.warning("the %s lost its lead: its connection to the database ended. It bids again", service)
+                log.warning(
+                    "the %s lost its lead: its connection to the database ended. It bids again", service,
+                    extra={"problem": "outside"},
+                )  # fmt: skip
             await asyncio.sleep(LEAD_CHECK_SECONDS)
 
     return _keep(asyncio.create_task(bid(), name=f"lead of the {service}"))

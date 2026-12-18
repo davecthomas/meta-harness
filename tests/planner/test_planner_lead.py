@@ -21,7 +21,7 @@ def test_a_planner_beside_the_one_that_leads_serves_at_once_and_does_its_own_wor
     began: list[str] = []
     monkeypatch.setattr(intake, "begin", lambda: began.append("begin"))
     old = db.session(work.Work.for_deployment("the planner a deploy replaces"), autocommit=True)
-    assert old.execute("SELECT pg_try_advisory_lock(hashtext('meta-harness lead: planner'))").fetchone()[0]
+    assert passes.take_lead(old, "planner")
     app = create_app(
         Events(), FakeTracker(), FakeTasks(), operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0,
         titler=_no_title, lead=True,

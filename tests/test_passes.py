@@ -235,7 +235,7 @@ async def test_a_part_when_due_runs_once_in_its_time_and_a_failed_read_is_its_ow
 def _other_copy_leads(service: str) -> psycopg.Connection:
     """A connection that holds SERVICE's lead, as the copy a deploy replaces does until it stops."""
     conn = db.session(work.Work.for_deployment("the other copy"), autocommit=True)
-    assert conn.execute("SELECT pg_try_advisory_lock(hashtext(%s))", (f"meta-harness lead: {service}",)).fetchone()[0]
+    assert passes.take_lead(conn, service)
     return conn
 
 
@@ -283,9 +283,8 @@ async def test_a_copy_that_stops_hands_its_lead_on_and_one_that_never_bid_leads_
     await asyncio.wait_for(passes.leading(), 2)
     other = db.session(work.Work.for_deployment("the next copy"), autocommit=True)
     try:
-        key = (f"meta-harness lead: {service}",)
-        assert not other.execute("SELECT pg_try_advisory_lock(hashtext(%s))", key).fetchone()[0]
+        assert not passes.take_lead(other, service)
         await passes.ended(bid)
-        assert other.execute("SELECT pg_try_advisory_lock(hashtext(%s))", key).fetchone()[0], "the lead went on"
+        assert passes.take_lead(other, service), "the lead went on"
     finally:
         other.close()
