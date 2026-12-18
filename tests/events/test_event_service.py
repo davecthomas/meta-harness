@@ -174,7 +174,7 @@ def test_a_stream_asked_for_what_changed_sends_only_that_and_one_not_asked_is_as
 
 class _Server:
     """The event service on a real port, in a thread, so a test can stop and restart it. It is served as production
-    serves it (cli.SERVE). It stops at once: it stops its readers, ends every open stream as a restart does, and
+    serves it (cli.GRACE_SECONDS). It stops at once: it stops its readers, ends every open stream as a restart does, and
     waits for its thread to end."""
 
     def __init__(self, port: int | None = None) -> None:
@@ -182,7 +182,11 @@ class _Server:
         self.url = f"http://127.0.0.1:{self.port}"
         self.server = uvicorn.Server(
             uvicorn.Config(
-                create_app(service_keys=KEYS), host="127.0.0.1", port=self.port, log_level="warning", **cli.SERVE
+                create_app(service_keys=KEYS),
+                host="127.0.0.1",
+                port=self.port,
+                log_level="warning",
+                timeout_graceful_shutdown=cli.GRACE_SECONDS,
             )
         )
         self.thread = threading.Thread(target=self.server.run, daemon=True)
@@ -213,7 +217,7 @@ class _Server:
 
     def _end_streams(self) -> None:
         """Closes every open connection now, as a restart or a lost network ends a stream. Without this the
-        server waits for each stream to end, for as long as cli.SERVE lets it."""
+        server waits for each stream to end, for as long as cli.GRACE_SECONDS lets it."""
         ended = threading.Event()
 
         def end() -> None:

@@ -276,7 +276,7 @@ def test_the_update_logs_in_until_the_vm_takes_the_jobs_key_and_starts_the_updat
     assert update.count("systemd-run") == 1, "the update itself is not in the retry loop"
 
 
-def test_an_update_keeps_the_databases_running_and_restarts_services_one_at_a_time():
+def test_an_update_keeps_the_databases_running_and_swaps_services_one_at_a_time():
     boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
     branch = boot[boot.index('if [ "$MODE" = boot ]; then') :]
     assert branch[branch.index("else") : branch.index("\nfi\n")] == "else\n  update_services"
@@ -285,8 +285,7 @@ def test_an_update_keeps_the_databases_running_and_restarts_services_one_at_a_ti
     update = services[start : services.index("\n}\n", start)]
     assert "mh-postgres" not in update.replace("systemctl start mh-postgres mh-temporal", "")
     assert "systemctl start mh-postgres mh-temporal" in update
-    assert "for unit in mh-events mh-tasks mh-planner mh-scheduler mh-worker; do" in update
-    assert 'restart "$unit"' in update
+    assert update.index("swap_services") < update.index("restart mh-worker")
     # A gateway or egress restart disturbs running sandbox model calls, so each restarts only when it changed.
     assert "if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile" in update
     assert "verify_egress" in update
@@ -605,7 +604,7 @@ def test_the_gateway_runs_in_its_image_as_mh_svc_with_no_capabilities():
     ):
         assert flag in run, flag
     services = (ROOT / "deploy" / "vm" / "services.sh").read_text()
-    assert '"$GATEWAY_SLOTS/gateway-$new-serve.py"' in services
+    assert '"$GATEWAY_SLOTS/gateway-$2-serve.py"' in services
     assert "GATEWAY_USER=%s:%s" in services
 
 
@@ -622,7 +621,7 @@ def test_the_smoke_check_starts_the_image_as_the_unit_does():
     ):
         assert flag in smoke, flag
     workflow = (ROOT / ".github" / "workflows" / "gateway-image.yml").read_text()
-    for path in ("deploy/vm/gateway.ref", "deploy/vm/gateway_serve.py", "deploy/vm/units/mh-gateway@.service"):
+    for path in ("deploy/vm/gateway.ref", "src/meta_harness/handover.py", "deploy/vm/units/mh-gateway@.service"):
         assert f"      - {path}\n" in workflow, f"a change to {path} runs the smoke check"
 
 
@@ -1080,7 +1079,7 @@ def test_only_the_units_that_run_containers_run_as_the_docker_user():
         "mh-worker", "mh-images", "mh-egress", "mh-temporal", "mh-migrate",
     }  # fmt: skip
     assert {name for name, user in users.items() if user == "mh-svc"} == {
-        "mh-planner", "mh-tasks", "mh-events", "mh-scheduler",
+        "mh-planner@", "mh-tasks@", "mh-events@", "mh-scheduler@",
     }  # fmt: skip
     assert users["mh-postgres"] == "root" and len(users) == 11
     assert users["mh-gateway@"] == "root"

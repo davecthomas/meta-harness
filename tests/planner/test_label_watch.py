@@ -751,7 +751,7 @@ def test_it_runs_every_300_seconds_and_a_bad_setting_falls_back_naming_it(monkey
 
 def test_the_planner_starts_the_pass_every_300_seconds(parts, monkeypatch):
     started = []
-    monkeypatch.setattr(passes, "every", lambda name, seconds, turn: started.append((name, seconds)))
+    monkeypatch.setattr(passes, "every", lambda name, seconds, turn, everywhere=False: started.append((name, seconds)))
     monkeypatch.delenv("MH_LABEL_WATCH_SECONDS", raising=False)
     events, tracker, tasks = parts
     app = create_app(

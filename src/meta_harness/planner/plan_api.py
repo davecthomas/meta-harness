@@ -613,7 +613,8 @@ def register(
                         "could not renew the approval claim on goal %s: %s", goal_id, err, extra={"problem": "outside"}
                     )
 
-        renewing = passes.once("plan approval claim", alive())
+        # This copy's own approval keeps its claim, whichever copy leads.
+        renewing = passes.once("plan approval claim", alive(), everywhere=True)
         try:
 
             def approvable() -> bool:

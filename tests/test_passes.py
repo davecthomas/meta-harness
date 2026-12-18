@@ -230,3 +230,62 @@ async def test_a_part_when_due_runs_once_in_its_time_and_a_failed_read_is_its_ow
         assert await passes.when_due(name, 0, body) is None
     assert runs == [name] and "the database is down" in passes.status(name).last_error
     assert any(name in r.name and "the database is down" in r.getMessage() for r in caplog.records)
+
+
+def _other_copy_leads(service: str) -> psycopg.Connection:
+    """A connection that holds SERVICE's lead, as the copy a deploy replaces does until it stops."""
+    conn = db.session(work.Work.for_deployment("the other copy"), autocommit=True)
+    assert conn.execute("SELECT pg_try_advisory_lock(hashtext(%s))", (f"meta-harness lead: {service}",)).fetchone()[0]
+    return conn
+
+
+@pytest.mark.db
+async def test_a_copy_started_beside_the_one_that_leads_does_its_own_work_only_once_that_one_stops(monkeypatch):
+    """A deploy starts a service's next copy beside the old one, and both serve for those seconds. Work whose effects
+    are shared, such as the planner's sweeps, ran in both once: it runs only in the copy that leads."""
+    monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
+    service = f"test-{uuid.uuid4().hex[:8]}"
+    old = _other_copy_leads(service)
+    ran: list[str] = []
+
+    async def shared() -> None:
+        ran.append("shared")
+
+    async def own() -> None:
+        ran.append("own")
+
+    bid = passes.lead(service)
+    try:
+        every = passes.every("a shared pass", 0.01, shared)
+        cache = passes.every("this copy's cache", 0.01, own, everywhere=True)
+        behind = passes.once("shared work behind a request", shared())
+        await asyncio.sleep(0.2)
+        assert not passes.leads()
+        assert ran and set(ran) == {"own"}, "this copy's own state stays fresh while it waits to lead"
+
+        old.close()  # the old copy stops, and Postgres lets its lead go
+        await asyncio.wait_for(passes.leading(), 2)
+        await asyncio.wait_for(behind, 2)
+        await asyncio.sleep(0.1)
+        assert passes.leads() and "shared" in ran
+        await passes.ended(every, cache)
+    finally:
+        await passes.ended(bid)
+    assert passes.leads(), "a process that stopped bidding does its work at once, as one that never bid"
+
+
+@pytest.mark.db
+async def test_a_copy_that_stops_hands_its_lead_on_and_one_that_never_bid_leads_at_once(monkeypatch):
+    monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
+    service = f"test-{uuid.uuid4().hex[:8]}"
+    assert passes.leads(), "a test's or a command's process never bids, and leads at once"
+    bid = passes.lead(service)
+    await asyncio.wait_for(passes.leading(), 2)
+    other = db.session(work.Work.for_deployment("the next copy"), autocommit=True)
+    try:
+        key = (f"meta-harness lead: {service}",)
+        assert not other.execute("SELECT pg_try_advisory_lock(hashtext(%s))", key).fetchone()[0]
+        await passes.ended(bid)
+        assert other.execute("SELECT pg_try_advisory_lock(hashtext(%s))", key).fetchone()[0], "the lead went on"
+    finally:
+        other.close()

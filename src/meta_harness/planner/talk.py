@@ -270,7 +270,8 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
             held.turns.call()
             name = str(frame.get("name") or "")
             if name == talk_commands.TOOL and held.console.commands:
-                run = passes.once("talk: a command", _does(held, talk, frame))
+                # A command of this copy's own conversation, which the person waits on.
+                run = passes.once("talk: a command", _does(held, talk, frame), everywhere=True)
                 held.runs.add(run)
                 run.add_done_callback(held.runs.discard)
                 continue

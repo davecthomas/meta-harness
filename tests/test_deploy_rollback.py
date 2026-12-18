@@ -31,11 +31,15 @@ def _git(*args: str, cwd: Path) -> str:
     ).stdout.strip()
 
 
-def _repo(path: Path, commits: int, touched: str = "") -> list[str]:
-    """A repo of COMMITS commits; TOUCHED, a file path, also changes in each commit after the first."""
+def _repo(path: Path, commits: int, touched: str = "", files: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """A repo of COMMITS commits; TOUCHED, a file path, also changes in each commit after the first; FILES, file
+    paths, are in every commit."""
     path.mkdir()
     _git("init", "--quiet", "--initial-branch=main", cwd=path)
     shas = []
+    for name in files:
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text("unit\n")
     for n in range(commits):
         (path / "app.py").write_text(f"version = {n}\n")
         if touched and n:
@@ -59,25 +63,65 @@ sudo() {
       echo "retire egress" >>"$CALLS"; [ -z "${RETIRE_FAILS:-}" ] ;;
     # A release is a real worktree of the test's clone.
     *" git "* | *" touch "*) shift 3; "$@" ;;
-    *poetry*) echo "gateway deps $(git -C "$GW" rev-parse HEAD)" >>"$CALLS" ;;
     *"uv sync"*) echo "deps $(git -C "$MH" rev-parse HEAD)" >>"$CALLS"; [ -z "${UV_FAILS:-}" ] ;;
     *) echo "deps $(git -C "$MH" rev-parse HEAD)" >>"$CALLS" ;;
   esac
 }
 trust() { echo "trust $1" >>"$CALLS"; }
 distrust() { echo "distrust $1" >>"$CALLS"; }
-install() { if [ "$1" = -d ]; then mkdir -p "${@: -1}"; fi; }
+install() { case "$1" in -d) mkdir -p "${@: -1}" ;; *) echo "install ${@: -1}" >>"$CALLS" ;; esac; }
 chown() { :; }
-systemctl() {
+id() { echo 990; }
+# A systemd that keeps each unit's state in a file. A unit that starts runs the commit the clone has checked out,
+# as a unit that starts from the link does; a gateway slot runs what its slot's file names.
+UNITS_STATE=${UNITS_STATE:-/nonexistent}
+state() { cat "$UNITS_STATE/$1" 2>/dev/null || echo inactive; }
+pid_of() { local sum; sum=$(printf %s "$1" | cksum); echo $(( ${sum%% *} % 90000 + 1000 )); }
+runs() {
   case "$1" in
-    is-active) return 0 ;;
-    restart) echo "restart $2 $(git -C "$MH" rev-parse HEAD)" >>"$CALLS" ;;
+    mh-gateway@*) cat "$GATEWAY_SLOTS/gateway-${1#mh-gateway@}.env" 2>/dev/null || true ;;
+    *) git -C "$MH" rev-parse HEAD 2>/dev/null || true ;;
   esac
-  return 0
 }
-# The proxy the update leaves running: its image and environment come from files a test writes.
+systemctl() {
+  local unit=${@: -1} running
+  case "$1" in
+    is-active) [ "$(state "$unit")" = active ] ;;
+    show)
+      case "$3" in
+        MainPID) if [ "$(state "$unit")" = active ]; then pid_of "$unit"; else echo 0; fi ;;
+        ActiveState) state "$unit" ;;
+      esac ;;
+    start | restart) running=$(runs "$unit")
+      echo "$1 $unit${running:+ $running}" >>"$CALLS"
+      echo active >"$UNITS_STATE/$unit" ;;
+    stop) echo "$*" >>"$CALLS"; echo inactive >"$UNITS_STATE/$unit" ;;
+    enable | disable) echo "$1 $unit" >>"$CALLS" ;;
+  esac
+}
+# Each active unit listens on its port: a gateway slot's socket is held inside its container, under a process of
+# its own, 90 plus the slot, never under the unit's own process (the docker client).
+ss() {
+  local file unit name port pid
+  for file in "$UNITS_STATE"/*; do
+    [ -f "$file" ] || continue
+    unit=${file##*/} name=${unit#mh-}
+    [ "$(state "$unit")" = active ] && [ "$unit" != "${NEVER_LISTENS:-}" ] || continue
+    port=$(shared_port "${name%@*}")
+    [ -n "$port" ] && [[ "$*" == *":$port"* ]] || continue
+    case "$unit" in mh-gateway@*) pid=9${unit#mh-gateway@} ;; *) pid=$(pid_of "$unit") ;; esac
+    echo "LISTEN 0 2048 0.0.0.0:$port 0.0.0.0:* users:((\"python\",pid=$pid,fd=6))"
+  done
+}
+# The gateway's images, and the proxy the update leaves running: its image and environment come from files a test
+# writes.
 docker() {
   case "$*" in
+    "top mh-gateway-"*) [ "$(state "mh-gateway@${2#mh-gateway-}")" = active ] && printf 'PID\n9%s\n' "${2#mh-gateway-}" ;;
+    "image inspect"*) [ -z "${IMAGE_GONE:-}" ] || return 1
+      case "${@: -1}" in *aaaa*) echo sha256:serving ;; *bbbb*) echo sha256:replaced ;; esac ;;
+    "image ls"*) printf '%s\n' "${IMAGES:-}" ;;
+    "image rm"*) echo "docker image rm $3" >>"$CALLS"; [ "$3" != "${REFUSED:-}" ] ;;
     *"{{.State.Running}}"*) echo "${PROXY_RUNNING:-true}" ;;
     *"{{.Image}}"*) cat "$RUNNING_IMAGE" ;;
     *) cat "$RUNNING_ENV" ;;
@@ -90,12 +134,36 @@ gateway_changed() { [ -n "${GATEWAY_CHANGES:-}" ]; }
 deploy_window() { echo "window $*" >>"$CALLS"; }
 # The worker polls at once: worker_polls has tests of its own, below.
 worker_polls() { :; }
+# /health answers on every port but those of the service BROKEN names, which fails while the new commit is
+# checked out, as a service whose new code cannot start would, or always with BROKEN_ALWAYS.
 curl() {
-  local port=${2#http://127.0.0.1:}
+  local port=${2#http://127.0.0.1:} slot
+  echo "health $port" >>"$CALLS"
   port=${port%%/*}
-  [ "$port" != "$BROKEN_PORT" ] || { [ -z "$BROKEN_ALWAYS" ] && [ "$(git -C "$MH" rev-parse HEAD)" != "$NEW" ]; }
+  [ -n "${BROKEN:-}" ] || return 0
+  for slot in 1 2; do
+    if [ "$port" = "$(shared_port "$BROKEN")" ] || [ "$port" = "$(own_port "$BROKEN" "$slot")" ]; then
+      [ -z "${BROKEN_ALWAYS:-}" ] && [ "$(git -C "$MH" rev-parse HEAD)" != "$NEW" ]
+      return $?
+    fi
+  done
+  return 0
 }
 """
+
+# The services the edge calls, and the units an update finds running: their units from before slots, or slot 1 of
+# each, as a commit with slot units runs them.
+SERVICES_NAMES = ("events", "tasks", "planner", "scheduler")
+SLOT_UNITS = [f"deploy/vm/units/mh-{name}@.service" for name in SERVICES_NAMES]
+
+
+def _running(units: Path, slots: bool) -> None:
+    """Marks the services, the worker and the egress proxy running, the services in slot 1 when SLOTS."""
+    units.mkdir(exist_ok=True)
+    for name in SERVICES_NAMES:
+        (units / (f"mh-{name}@1" if slots else f"mh-{name}")).write_text("active\n")
+    for unit in ("mh-worker", "mh-egress"):
+        (units / unit).write_text("active\n")
 
 
 def _releases(tmp_path: Path) -> str:
@@ -112,17 +180,24 @@ def _ready_release(tmp_path: Path, commit: str) -> Path:
 
 
 def _update(
-    tmp_path: Path, broken_port: str, broken_always: bool = False, releases: bool = False, extra: str = ""
+    tmp_path: Path,
+    broken: str = "",
+    broken_always: bool = False,
+    releases: bool = False,
+    extra: str = "",
+    slots: bool = False,
 ) -> tuple[int, list[str], str, str, str]:
-    """Runs update_services for the commit after PREVIOUS, with the ERR trap boot.sh sets. RELEASES: both commits
-    have a release, and the link points at the previous one, as once the deploy has releases. EXTRA: more
-    stand-ins."""
+    """Runs update_services for the commit after PREVIOUS, with the ERR trap boot.sh sets. BROKEN: the service whose
+    health check fails on the new commit. RELEASES: both commits have a release, and the link points at the previous
+    one, as once the deploy has releases. SLOTS: both commits run the services in slots, and slot 1 of each runs;
+    else the previous commit ran them from their units from before slots. EXTRA: more stand-ins."""
     mh, gw = tmp_path / "mh", tmp_path / "gw"
-    previous, new = _repo(mh, 2)
+    previous, new = _repo(mh, 2, files=SLOT_UNITS if slots else ())
     _repo(gw, 1)
     if releases:
         (tmp_path / "current").symlink_to(_ready_release(tmp_path, previous))
         _ready_release(tmp_path, new)
+    _running(tmp_path / "units", slots)
     calls = tmp_path / "calls"
     calls.touch()
     (tmp_path / "expected").write_text(EXPECTED)
@@ -130,8 +205,8 @@ def _update(
     (tmp_path / "env").write_text(PROXY_ENV)
     script = f"""
 set -eEuo pipefail
-MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT={broken_port} BROKEN_ALWAYS={"yes" if broken_always else ""}
-{_releases(tmp_path)} REL={tmp_path / "releases" / new}
+MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN={broken} BROKEN_ALWAYS={"yes" if broken_always else ""}
+{_releases(tmp_path)} REL={tmp_path / "releases" / new} UNITS_STATE={tmp_path / "units"}
 EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
 HEALTH_TRIES=2
 source {SERVICES}
@@ -144,27 +219,43 @@ update_services
     return run.returncode, calls.read_text().splitlines(), _git("rev-parse", "HEAD", cwd=mh), previous, new
 
 
-def test_a_healthy_update_restarts_each_service_once_on_the_new_commit(tmp_path):
-    code, calls, head, _previous, new = _update(tmp_path, broken_port="none")
+def _starts(calls: list[str]) -> list[str]:
+    """The services and the worker the update or its rollback started or restarted, each with the commit it ran."""
+    ours = {f"mh-{name}" for name in (*SERVICES_NAMES, "worker")}
+    return [c for c in calls if c.startswith(("start ", "restart ")) and c.split()[1].split("@")[0] in ours]
+
+
+@pytest.mark.parametrize("slots", [False, True])
+def test_a_healthy_update_starts_each_service_beside_its_old_copy_on_the_new_commit(tmp_path, slots):
+    code, calls, head, _previous, new = _update(tmp_path, slots=slots)
 
     assert code == 0
     assert head == new
-    restarts = [c for c in calls if c.startswith("restart mh-")]
-    assert restarts == [
-        f"restart {u} {new}" for u in ("mh-events", "mh-tasks", "mh-planner", "mh-scheduler", "mh-worker")
+    slot = 2 if slots else 1
+    assert _starts(calls) == [f"start mh-{name}@{slot} {new}" for name in SERVICES_NAMES] + [
+        f"restart mh-worker {new}"
     ], "and never mh-migrate: restarting it stops every service that requires it, all at once"
+    for name in SERVICES_NAMES:
+        old = f"mh-{name}@1" if slots else f"mh-{name}"
+        started, stopped = calls.index(f"start mh-{name}@{slot} {new}"), calls.index(f"stop --no-block {old}")
+        if slots:
+            assert started < stopped, f"{name}'s new copy serves before its old one stops"
+        else:
+            assert stopped < started, f"{name}'s unit from before slots holds its port alone, so it stops first"
+        assert f"enable mh-{name}@{slot}" in calls and f"disable mh-{name}" in calls
     assert calls[0] == "window started" and calls[-1] == "window ended updated", "System health knows the deploy"
 
 
 def test_an_update_applies_migrations_beside_the_running_services_and_a_stop_never_waits_long():
     services = SERVICES.read_text()
     update = services[services.index("update_services() {") :]
-    assert "apply_migrations" in update.split("local unit")[0] and "restart mh-migrate" not in services
-    for unit in ("events", "tasks", "planner", "scheduler"):
-        text = (ROOT / "deploy" / "vm" / "units" / f"mh-{unit}.service").read_text()
-        assert "TimeoutStopSec=15" in text, f"mh-{unit} could hold a deploy for systemd's 90 seconds"
+    assert "apply_migrations" in update.split("swap_services")[0] and "restart mh-migrate" not in services
+    for name in SERVICES_NAMES:
+        text = (ROOT / "deploy" / "vm" / "units" / f"mh-{name}@.service").read_text()
+        assert "TimeoutStopSec=15" in text, f"mh-{name} could hold a deploy for systemd's 90 seconds"
     cli = (ROOT / "src" / "meta_harness" / "cli.py").read_text()
-    assert cli.count("uvicorn.run(") == cli.count("**SERVE") == 5
+    assert "uvicorn.run(" not in cli, "every service is served through _run"
+    assert "handover.serve(_served(app), host, port, GRACE_SECONDS, own," in cli
 
 
 def test_every_return_in_the_update_says_its_status():
@@ -178,34 +269,45 @@ def test_every_return_in_the_update_says_its_status():
     assert not bare, f"deploy/vm/services.sh lines {bare}: write return $? or return 0"
 
 
-def test_a_service_that_fails_its_health_check_rolls_the_update_back(tmp_path):
-    code, calls, head, previous, new = _update(tmp_path, broken_port="8303")
+def test_a_service_that_fails_its_health_check_rolls_the_update_back_to_its_units_from_before_slots(tmp_path):
+    code, calls, head, previous, new = _update(tmp_path, broken="planner")
 
     assert code == 3, "3 tells the startup script the previous commit is back and healthy"
     assert head == previous
-    restarts = [c for c in calls if c.startswith("restart mh-") and "migrate" not in c]
     # The update stopped at the planner: the scheduler and worker never ran the new commit.
-    assert restarts[:3] == [f"restart {u} {new}" for u in ("mh-events", "mh-tasks", "mh-planner")]
-    # The rollback restarted those three, in order, on the previous commit, after reinstalling its dependencies.
-    assert restarts[3:] == [f"restart {u} {previous}" for u in ("mh-events", "mh-tasks", "mh-planner")]
+    assert _starts(calls) == [f"start mh-{name}@1 {new}" for name in ("events", "tasks", "planner")] + [
+        f"start mh-{name} {previous}" for name in ("events", "tasks", "planner")
+    ], "the rollback put those three back, in order, on the previous commit"
     assert f"deps {previous}" in calls
     assert not any("mh-scheduler" in c or "mh-worker" in c for c in calls)
     assert calls[0] == "window started" and calls[-1] == "window ended rolled_back"
 
 
+def test_a_rollback_to_a_commit_with_slots_starts_it_beside_the_new_one_and_a_failed_swap_keeps_the_old(tmp_path):
+    code, calls, head, previous, new = _update(tmp_path, broken="planner", slots=True)
+
+    assert code == 3, calls
+    assert head == previous
+    assert _starts(calls) == [f"start mh-{name}@2 {new}" for name in ("events", "tasks", "planner")] + [
+        f"start mh-{name}@1 {previous}" for name in ("events", "tasks")
+    ], "the planner's old copy never stopped, so it serves on, and nothing restarts it"
+    assert calls.index(f"start mh-events@1 {previous}") < calls.index("stop --no-block mh-events@2")
+    assert "stop --no-block mh-planner@1" not in calls and "stop --no-block mh-planner@2" in calls
+    assert calls[-1] == "window ended rolled_back"
+
+
 def test_a_rollback_to_a_kept_release_moves_the_link_back_and_installs_nothing(tmp_path):
-    code, calls, head, previous, _new = _update(tmp_path, broken_port="8303", releases=True)
+    code, calls, head, previous, _new = _update(tmp_path, broken="planner", releases=True)
 
     assert code == 3
     assert head == previous, "the clone matches what runs"
     assert (tmp_path / "current").resolve() == (tmp_path / "releases" / previous).resolve()
     assert f"deps {previous}" not in calls, "the kept release has its environment"
-    restarts = [c for c in calls if c.startswith("restart mh-")]
-    assert restarts[3:] == [f"restart {u} {previous}" for u in ("mh-events", "mh-tasks", "mh-planner")]
+    assert _starts(calls)[3:] == [f"start mh-{name} {previous}" for name in ("events", "tasks", "planner")]
 
 
 def test_an_update_moves_the_link_to_its_release_after_the_migrations(tmp_path):
-    code, calls, _head, _previous, new = _update(tmp_path, broken_port="none", releases=True)
+    code, calls, _head, _previous, new = _update(tmp_path, releases=True)
 
     assert code == 0
     assert (tmp_path / "current").resolve() == (tmp_path / "releases" / new).resolve()
@@ -218,7 +320,7 @@ def test_a_rollback_whose_release_cannot_be_made_stops_and_marks_nothing_ready(t
     """Its release is gone and its environment fails to install: a rollback runs without errexit, and once
     marked a half-made release ready, which every later deploy to that commit reused."""
     code, _calls, _head, previous, _new = _update(
-        tmp_path, broken_port="8303", extra="runs_from_releases() { return 0; }\nUV_FAILS=1"
+        tmp_path, broken="planner", extra="runs_from_releases() { return 0; }\nUV_FAILS=1"
     )
 
     assert code == 4, "a service may be down: the startup script hears so"
@@ -226,7 +328,7 @@ def test_a_rollback_whose_release_cannot_be_made_stops_and_marks_nothing_ready(t
 
 
 def test_a_rollback_to_a_commit_from_before_releases_runs_it_from_the_clone(tmp_path):
-    code, calls, _head, previous, _new = _update(tmp_path, broken_port="8303")
+    code, calls, _head, previous, _new = _update(tmp_path, broken="planner")
 
     assert code == 3
     assert f"deps {previous}" in calls, "the clone's environment is installed for the commit it goes back to"
@@ -344,7 +446,7 @@ def test_pruning_with_no_previous_commit_keeps_the_newest_other_release(tmp_path
 
 
 def test_a_rollback_that_cannot_make_the_service_healthy_says_so(tmp_path):
-    code, _calls, head, previous, _new = _update(tmp_path, broken_port="8303", broken_always=True)
+    code, _calls, head, previous, _new = _update(tmp_path, broken="planner", broken_always=True)
 
     assert code == 4, "4 tells the startup script a service is still down"
     assert head == previous
@@ -403,10 +505,11 @@ def _egress_update(
     (tmp_path / "expected").write_text(EXPECTED)
     (tmp_path / "image").write_text(image + "\n")
     (tmp_path / "env").write_text(env)
+    _running(tmp_path / "units", slots=False)
     script = f"""
 set -eEuo pipefail
-MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN_PORT=none BROKEN_ALWAYS=
-{_releases(tmp_path)} REL={tmp_path / "releases" / new}
+MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN= BROKEN_ALWAYS=
+{_releases(tmp_path)} REL={tmp_path / "releases" / new} UNITS_STATE={tmp_path / "units"}
 EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
 PROXY_RUNNING={proxy_running}
 HEALTH_TRIES=2
@@ -522,42 +625,10 @@ echo done
     assert "the next update tries again" in run.stdout
 
 
-# A systemd that keeps each unit's state in a file, and an ss that lists the active gateways' listeners.
-GATEWAY_STUBS = r"""
-pid_of() { case "$1" in mh-gateway) echo 100 ;; mh-gateway@1) echo 101 ;; mh-gateway@2) echo 102 ;; *) echo 0 ;; esac; }
-state() { cat "$UNITS_STATE/$1" 2>/dev/null || echo inactive; }
-systemctl() {
-  local unit=${@: -1}
-  case "$1" in
-    is-active) [ "$(state "$unit")" = active ] ;;
-    show)
-      case "$3" in
-        MainPID) if [ "$(state "$unit")" = active ]; then pid_of "$unit"; else echo 0; fi ;;
-        ActiveState) state "$unit" ;;
-      esac ;;
-    start) local env; env=$(cat "$GATEWAY_SLOTS/gateway-${unit#mh-gateway@}.env" 2>/dev/null || true)
-      echo "start $unit${env:+ $env}" >>"$CALLS"
-      echo active >"$UNITS_STATE/$unit" ;;
-    stop) echo "$*" >>"$CALLS"; echo inactive >"$UNITS_STATE/$unit" ;;
-    enable | disable) echo "$1 $unit" >>"$CALLS" ;;
-  esac
-}
-install() { case "$1" in -d) mkdir -p "${@: -1}" ;; *) echo "install ${@: -1}" >>"$CALLS" ;; esac; }
-curl() { echo "health ${2#http://127.0.0.1:}" >>"$CALLS"; }
-ss() {
-  local unit
-  for unit in mh-gateway mh-gateway@1 mh-gateway@2; do
-    if [ "$(state "$unit")" = active ] && [ "$unit" != "${NEVER_LISTENS:-}" ]; then
-      echo "LISTEN 0 2048 0.0.0.0:8080 0.0.0.0:* users:((\"python\",pid=$(pid_of "$unit"),fd=6))"
-    fi
-  done
-}
-"""
-
-
-def _gateway(tmp_path: Path, body: str, active: dict[str, str] | None = None, slots: dict[int, str] | None = None):
-    """Runs BODY with services.sh, the stand-ins and a systemd where ACTIVE units run, and each slot's file names
-    the release SLOTS gives it. Returns the run, its calls and each unit's state after it."""
+def _slots(tmp_path: Path, body: str, active: dict[str, str] | None = None, slots: dict[int, str] | None = None):
+    """Runs BODY with services.sh, the stand-ins and a systemd where ACTIVE units run, and each gateway slot's file
+    names the release SLOTS gives it. Returns the run, its calls and each
+    unit's state after it."""
     units = tmp_path / "units"
     units.mkdir()
     for unit, state in (active or {}).items():
@@ -566,16 +637,20 @@ def _gateway(tmp_path: Path, body: str, active: dict[str, str] | None = None, sl
     slot_dir.mkdir()
     for slot, release in (slots or {}).items():
         (slot_dir / f"gateway-{slot}.env").write_text(f"GATEWAY_RELEASE={release}\n")
+    # The clone, with the commit's slot units: a rollback swaps back into slots when the release it goes back to
+    # has them.
+    for name in [*SLOT_UNITS, "deploy/vm/units/mh-gateway@.service"]:
+        (tmp_path / "mh" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "mh" / name).touch()
     calls = tmp_path / "calls"
     calls.touch()
     script = f"""
 set -eEuo pipefail
-MH={tmp_path} GW={tmp_path} CALLS={calls} BROKEN_PORT=none BROKEN_ALWAYS= NEW=
+MH={tmp_path / "mh"} GW={tmp_path} CALLS={calls} NEW=
 UNITS_STATE={units} GATEWAY_SLOTS={slot_dir} GATEWAY_RELEASES={tmp_path / "gw-releases"} HEALTH_TRIES=2
 REL={tmp_path / "rel"}
 source {SERVICES}
 {STUBS}
-{GATEWAY_STUBS}
 # The real one, in place of the stand-in the other tests use.
 eval "$(sed -n '/^gateway_changed() {{/,/^}}/p' {SERVICES})"
 {body}
@@ -585,130 +660,185 @@ eval "$(sed -n '/^gateway_changed() {{/,/^}}/p' {SERVICES})"
     return run, calls.read_text().splitlines(), states
 
 
-def test_a_gateway_swap_starts_the_idle_slot_and_stops_the_serving_one_without_waiting(tmp_path):
-    run, calls, states = _gateway(
-        tmp_path, 'swap_gateway /r/new; echo "replaced=$GATEWAY_REPLACED"', {"mh-gateway@1": "active"}, {1: "/r/old"}
-    )
+GATEWAY_REPO = "ghcr.io/davecthomas/ai-api-unified-http"
+IMAGE = f"{GATEWAY_REPO}:2.3.0@sha256:{'a' * 64}"
+OLD_IMAGE = f"{GATEWAY_REPO}:2.2.0@sha256:{'b' * 64}"
+
+
+def test_a_service_swap_starts_the_idle_slot_beside_the_serving_one_and_stops_that_one_without_waiting(tmp_path):
+    run, calls, states = _slots(tmp_path, "swap_slot planner", {"mh-planner@1": "active"})
 
     assert run.returncode == 0, run.stdout + run.stderr
-    assert calls.index("start mh-gateway@2 GATEWAY_RELEASE=/r/new") < calls.index("stop --no-block mh-gateway@1")
-    assert "enable mh-gateway@2" in calls and "disable mh-gateway@1" in calls
-    assert states == {"mh-gateway@1": "inactive", "mh-gateway@2": "active"}
-    assert "replaced=/r/old" in run.stdout
-    assert "install /r/new/.mh-gateway-serve.py" in calls, "the slot runs the launcher in its own release"
-    assert "health 8082/health" in calls, "the health check reads the new slot on its own port"
+    assert calls.index("start mh-planner@2") < calls.index("stop --no-block mh-planner@1")
+    assert "enable mh-planner@2" in calls and "disable mh-planner@1" in calls
+    assert states == {"mh-planner@1": "inactive", "mh-planner@2": "active"}
+    assert "health 8323/health" in calls, "the health check reads the new slot on its own port"
+
+
+@pytest.mark.parametrize("name", SERVICES_NAMES)
+def test_each_service_slot_shares_its_port_and_listens_on_the_own_port_the_update_reads(tmp_path, name):
+    """The unit's ports and services.sh's are written twice: a slot whose own port the update does not read never
+    reads as healthy, and the update rolls back."""
+    unit = (ROOT / "deploy" / "vm" / "units" / f"mh-{name}@.service").read_text()
+    run, _calls, _states = _slots(tmp_path, f"shared_port {name}; own_port {name} 1; own_port {name} 2")
+    shared, one, two = run.stdout.split()
+
+    start = re.search(r"^ExecStart=(.*)$", unit, re.M).group(1)
+    assert start.startswith(f"/opt/meta-harness-current/.venv/bin/mh {name} serve --host 0.0.0.0 --port {shared} ")
+    own = re.search(r"--own (\S+)$", start).group(1)
+    assert (own.replace("%i", "1"), own.replace("%i", "2")) == (one, two)
+    assert len({shared, one, two}) == 3
 
 
 def test_a_swap_stops_a_slot_that_was_restarting_so_only_the_new_one_stays_enabled(tmp_path):
     """A slot between its crashes is not serving: the next update would wait on it and fail."""
-    run, calls, states = _gateway(tmp_path, "swap_gateway /r/new", {"mh-gateway@2": "activating"}, {2: "/r/old"})
+    run, calls, states = _slots(tmp_path, f"swap_gateway {IMAGE}", {"mh-gateway@2": "activating"}, {2: OLD_IMAGE})
 
     assert run.returncode == 0, run.stdout + run.stderr
     assert "disable mh-gateway@2" in calls and "stop --no-block mh-gateway@2" in calls
     assert states == {"mh-gateway@1": "active", "mh-gateway@2": "inactive"}
 
 
-def test_the_first_swap_stops_the_gateway_from_before_slots_and_starts_once_the_port_is_free(tmp_path):
+@pytest.mark.parametrize(("name", "body"), [("planner", "swap_slot planner"), ("gateway", f"swap_gateway {IMAGE}")])
+def test_the_first_swap_stops_the_unit_from_before_slots_and_starts_once_the_port_is_free(tmp_path, name, body):
     """The old unit's socket has no SO_REUSEPORT, so a slot cannot listen beside it."""
-    run, calls, states = _gateway(
-        tmp_path, 'swap_gateway /r/new; echo "replaced=$GATEWAY_REPLACED"', {"mh-gateway": "active"}
+    run, calls, states = _slots(tmp_path, body, {f"mh-{name}": "active"})
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert calls.index(f"disable mh-{name}") < calls.index(f"stop --no-block mh-{name}")
+    started = next(n for n, c in enumerate(calls) if c.startswith(f"start mh-{name}@1"))
+    assert calls.index(f"stop --no-block mh-{name}") < started
+    assert states[f"mh-{name}@1"] == "active" and states[f"mh-{name}"] == "inactive"
+
+
+def test_a_rollback_to_a_commit_from_before_slots_starts_its_unit_once_the_slots_stop(tmp_path):
+    run, calls, states = _slots(
+        tmp_path, f"swap_slot planner\nrollback_slot planner {tmp_path} && echo back", {"mh-planner": "active"}
+    )
+
+    assert "back" in run.stdout, run.stdout + run.stderr
+    assert calls.index("stop --no-block mh-planner@1") < calls.index("start mh-planner")
+    assert "enable mh-planner" in calls and "health 8303/health" in calls
+    assert states["mh-planner"] == "active" and states["mh-planner@1"] == "inactive"
+
+
+def test_a_swap_to_an_image_runs_it_as_mh_svc_with_the_slots_own_launcher(tmp_path):
+    run, calls, states = _slots(
+        tmp_path, f'swap_gateway {IMAGE}; echo "replaced=$GATEWAY_REPLACED"', {"mh-gateway@1": "active"}, {1: OLD_IMAGE}
     )
 
     assert run.returncode == 0, run.stdout + run.stderr
-    assert calls.index("disable mh-gateway") < calls.index("stop --no-block mh-gateway")
-    assert calls.index("stop --no-block mh-gateway") < calls.index("start mh-gateway@1 GATEWAY_RELEASE=/r/new")
-    assert states["mh-gateway@1"] == "active" and "replaced=legacy" in run.stdout
+    started = calls.index(f"start mh-gateway@2 GATEWAY_RELEASE={IMAGE}")
+    assert calls[started + 1] == "GATEWAY_USER=990:990", "the container runs as mh-svc, by number"
+    assert started < calls.index("stop --no-block mh-gateway@1")
+    assert f"install {tmp_path / 'slots' / 'gateway-2-serve.py'}" in calls, "the launcher is the slot's own copy"
+    assert "health 8082/health" in calls, "the health check reads the new slot on its own port"
+    assert states == {"mh-gateway@1": "inactive", "mh-gateway@2": "active"}
+    assert f"replaced={OLD_IMAGE}" in run.stdout
 
 
-def test_a_new_gateway_that_never_listens_fails_the_swap_and_the_serving_one_serves_on(tmp_path):
-    run, calls, states = _gateway(
+def test_a_gateway_slot_copies_the_launcher_of_the_release_that_runs_the_swap(tmp_path):
+    """A rollback to a release from before the launcher moved into the package copies the one that release has."""
+    new, old = tmp_path / "new", tmp_path / "old"
+    (new / "src" / "meta_harness").mkdir(parents=True)
+    (new / "src" / "meta_harness" / "handover.py").touch()
+    run, _calls, _states = _slots(tmp_path, f"handover_of {new}; handover_of {old}")
+
+    assert run.stdout.split() == [f"{new}/src/meta_harness/handover.py", f"{old}/deploy/vm/gateway_serve.py"]
+
+
+def test_a_slot_that_runs_an_image_listens_from_its_container_or_the_swap_fails_and_the_old_serves_on(tmp_path):
+    """The unit's own process is the docker client: the socket is held inside the container."""
+    run, calls, states = _slots(
         tmp_path,
-        "NEVER_LISTENS=mh-gateway@2\nswap_gateway /r/new || echo failed\nrollback_gateway && echo back",
+        f"NEVER_LISTENS=mh-gateway@2\nswap_gateway {IMAGE} || echo failed\nrollback_gateway {tmp_path / 'mh'} && echo back",
         {"mh-gateway@1": "active"},
-        {1: "/r/old"},
+        {1: OLD_IMAGE},
     )
 
     assert "failed" in run.stdout and "back" in run.stdout, run.stdout + run.stderr
-    assert "did not listen on port 8080" in run.stdout
+    assert "mh-gateway@2 did not listen on port 8080" in run.stdout
     assert not any(c.startswith("stop --no-block mh-gateway@1") for c in calls)
     assert states == {"mh-gateway@1": "active", "mh-gateway@2": "inactive"}
 
 
-def test_a_rollback_after_a_swap_puts_the_replaced_release_back_beside_the_new_one(tmp_path):
-    old = tmp_path / "gw-releases" / "old"
-    old.mkdir(parents=True)
-    (old / ".mh-release-ready").touch()
-    run, calls, states = _gateway(
-        tmp_path, "swap_gateway /r/new\nrollback_gateway && echo back", {"mh-gateway@1": "active"}, {1: str(old)}
+def test_a_rollback_after_a_swap_puts_the_replaced_image_back_beside_the_new_one(tmp_path):
+    run, calls, states = _slots(
+        tmp_path,
+        f"swap_gateway {IMAGE}\nrollback_gateway {tmp_path / 'mh'} && echo back",
+        {"mh-gateway@1": "active"},
+        {1: OLD_IMAGE},
     )
 
     assert "back" in run.stdout, run.stdout + run.stderr
-    assert "stop --no-block mh-gateway@2" in calls
-    assert f"start mh-gateway@1 GATEWAY_RELEASE={old}" in calls
+    assert calls.index(f"start mh-gateway@1 GATEWAY_RELEASE={OLD_IMAGE}") < calls.index("stop --no-block mh-gateway@2")
     assert states == {"mh-gateway@1": "active", "mh-gateway@2": "inactive"}
 
 
-def test_a_rollback_of_the_first_swap_starts_the_gateway_from_before_slots_again(tmp_path):
-    run, calls, states = _gateway(
-        tmp_path, "swap_gateway /r/new\nrollback_gateway && echo back", {"mh-gateway": "active"}
-    )
-
-    assert "back" in run.stdout, run.stdout + run.stderr
-    assert calls.index("stop --no-block mh-gateway@1") < calls.index("start mh-gateway")
-    assert states["mh-gateway"] == "active" and states["mh-gateway@1"] == "inactive"
-
-
-def test_a_rollback_of_the_first_swap_runs_the_old_gateway_at_the_commit_it_ran(tmp_path):
-    """The clone moved to the new gateway commit for the release; the old unit runs from the clone."""
-    gw = tmp_path / "gw"
-    gw.mkdir()
-    git = ["git", "-C", str(gw), "-c", "user.name=t", "-c", "user.email=t@t"]
-    subprocess.run([*git[:3], "init", "-q"], check=True)
-    for message in ("before", "after"):
-        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", message], check=True)
-    before = subprocess.run([*git[:3], "rev-parse", "HEAD~1"], capture_output=True, text=True).stdout.strip()
-
-    run, calls, _states = _gateway(
+def test_a_rollback_whose_image_is_gone_leaves_the_new_one_serving(tmp_path):
+    run, _calls, states = _slots(
         tmp_path,
-        f"GW={gw} GW_BEFORE={before}\nswap_gateway /r/new\nrollback_gateway && echo back",
-        {"mh-gateway": "active"},
+        f"swap_gateway {IMAGE}\nIMAGE_GONE=yes\nrollback_gateway {tmp_path / 'mh'} || echo stays",
+        {"mh-gateway@1": "active"},
+        {1: OLD_IMAGE},
     )
 
-    assert "back" in run.stdout, run.stdout + run.stderr
-    assert calls.index(f"gateway deps {before}") < calls.index("start mh-gateway")
+    assert "stays" in run.stdout and "is gone" in run.stdout, run.stdout + run.stderr
+    assert states == {"mh-gateway@1": "inactive", "mh-gateway@2": "active"}
 
 
 def test_a_rollback_puts_the_gateway_back_after_the_other_services():
     """Putting it back can wait minutes for its running calls, and the other services need none of it."""
     body = SERVICES.read_text().split("\nrollback() {", 1)[1].split("\n}\n", 1)[0]
 
-    assert body.index('for unit in ${RESTARTED[@]+"${RESTARTED[@]}"}') < body.index("rollback_gateway")
+    assert body.index('rollback_slot "${unit%@*}" "$back"') < body.index('rollback_gateway "$back"')
 
 
 @pytest.mark.parametrize(
-    ("serving", "changed", "swaps"), [("/r/a", "", False), ("/r/b", "", True), ("/r/a", "yes", True)]
+    ("serving", "changed", "swaps"), [(IMAGE, "", False), (OLD_IMAGE, "", True), (IMAGE, "yes", True)]
 )
 def test_the_gateway_is_swapped_when_its_release_its_unit_or_its_launcher_changed(tmp_path, serving, changed, swaps):
-    run, _calls, _states = _gateway(
+    run, _calls, _states = _slots(
         tmp_path,
-        f"GW_REL=/r/a\nchanged() {{ [ -n '{changed}' ]; }}\nif gateway_changed; then echo swap; else echo keep; fi",
+        f"GW_REL={IMAGE}\nchanged() {{ [ -n '{changed}' ]; }}\nif gateway_changed; then echo swap; else echo keep; fi",
         {"mh-gateway@1": "active"},
         {1: serving},
     )
 
     assert run.stdout.strip().endswith("swap" if swaps else "keep"), run.stdout + run.stderr
+    assert "src/meta_harness/handover.py" in SERVICES.read_text().split("gateway_changed() {")[1].split("\n}")[0]
 
 
-def test_pruning_keeps_the_release_of_each_slot(tmp_path):
+def test_pruning_removes_every_gateway_release_built_before_images_that_no_slot_names(tmp_path):
     releases = tmp_path / "gw-releases"
     for name in ("a", "b", "c"):
         (releases / name).mkdir(parents=True)
-    run, _calls, _states = _gateway(
-        tmp_path, "prune_gateway_releases", {}, {1: str(releases / "a"), 2: str(releases / "b")}
+    run, _calls, _states = _slots(tmp_path, "prune_gateway_releases", {}, {1: str(releases / "a"), 2: IMAGE})
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert sorted(path.name for path in releases.iterdir()) == ["a"]
+
+
+def test_pruning_removes_only_the_gateway_images_neither_slot_names(tmp_path):
+    """By image ID: a slot names the release's index digest, and Docker may list the image by its platform digest."""
+    images = "\n".join(["sha256:serving", "sha256:replaced", "sha256:old", "sha256:older"])
+    run, calls, _states = _slots(
+        tmp_path, f"IMAGES='{images}' REFUSED=sha256:old\nprune_gateway_releases", {}, {1: IMAGE, 2: OLD_IMAGE}
     )
 
     assert run.returncode == 0, run.stdout + run.stderr
-    assert sorted(path.name for path in releases.iterdir()) == ["a", "b"]
+    removed = [c for c in calls if c.startswith("docker image rm")]
+    assert removed == ["docker image rm sha256:old", "docker image rm sha256:older"], "a refusal stops nothing"
+    assert "could not remove the gateway image sha256:old" in run.stdout
+
+
+def test_pruning_removes_no_image_when_one_a_slot_names_cannot_be_read(tmp_path):
+    run, calls, _states = _slots(
+        tmp_path, "IMAGES='sha256:serving' IMAGE_GONE=yes\nprune_gateway_releases", {}, {1: IMAGE}
+    )
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert not [c for c in calls if c.startswith("docker image rm")]
 
 
 def _polls(tmp_path: Path, pollers: str) -> subprocess.CompletedProcess:
@@ -802,137 +932,4 @@ def test_a_boot_tells_system_health_its_window(tmp_path):
 
     started = boot.index('deploy_window started "" "$STARTED_AT"')
     assert boot.index("STARTED_AT=$(date") < boot.index("MODE=${MH_DEPLOY_MODE:-boot}")
-    assert boot.index("systemctl restart mh-events mh-tasks") < started < boot.index("deploy_window ended booted")
-
-
-GATEWAY_REPO = "ghcr.io/davecthomas/ai-api-unified-http"
-IMAGE = f"{GATEWAY_REPO}:2.3.0@sha256:{'a' * 64}"
-OLD_IMAGE = f"{GATEWAY_REPO}:2.2.0@sha256:{'b' * 64}"
-
-# A docker whose slot containers hold the gateway's socket under a process of their own, 90 plus the slot, never
-# under the unit's own process (the docker client); a slot on a directory release listens under its unit's process.
-# mh-svc's uid and gid are 990.
-IMAGE_STUBS = r"""
-id() { echo 990; }
-docker() {
-  case "$1 $2" in
-    "top mh-gateway-"*) [ "$(state "mh-gateway@${2#mh-gateway-}")" = active ] && printf 'PID\n9%s\n' "${2#mh-gateway-}" ;;
-    "image inspect") [ -z "${IMAGE_GONE:-}" ] || return 1
-      case "${@: -1}" in *aaaa*) echo sha256:serving ;; *bbbb*) echo sha256:replaced ;; esac ;;
-    "image ls") printf '%s\n' "${IMAGES:-}" ;;
-    "image rm") echo "docker image rm $3" >>"$CALLS"; [ "$3" != "${REFUSED:-}" ] ;;
-    *) return 0 ;;
-  esac
-}
-ss() {
-  local slot pid
-  for slot in 1 2; do
-    if [ "$(state "mh-gateway@$slot")" = active ] && [ "mh-gateway@$slot" != "${NEVER_LISTENS:-}" ]; then
-      if gateway_image "$(gateway_slot_release "$slot")"; then pid=9$slot; else pid=$(pid_of "mh-gateway@$slot"); fi
-      echo "LISTEN 0 2048 0.0.0.0:8080 0.0.0.0:* users:((\"python\",pid=$pid,fd=6))"
-    fi
-  done
-}
-"""
-
-
-def test_a_swap_to_an_image_runs_it_as_mh_svc_with_the_slots_own_launcher(tmp_path):
-    run, calls, states = _gateway(
-        tmp_path,
-        f'{IMAGE_STUBS}\nswap_gateway {IMAGE}; echo "replaced=$GATEWAY_REPLACED"',
-        {"mh-gateway@1": "active"},
-        {1: OLD_IMAGE},
-    )
-
-    assert run.returncode == 0, run.stdout + run.stderr
-    started = calls.index(f"start mh-gateway@2 GATEWAY_RELEASE={IMAGE}")
-    assert calls[started + 1] == "GATEWAY_USER=990:990", "the container runs as mh-svc, by number"
-    assert started < calls.index("stop --no-block mh-gateway@1")
-    assert f"install {tmp_path / 'slots' / 'gateway-2-serve.py'}" in calls, "the launcher is the slot's own copy"
-    assert states == {"mh-gateway@1": "inactive", "mh-gateway@2": "active"}
-    assert f"replaced={OLD_IMAGE}" in run.stdout
-
-
-def test_a_slot_that_runs_an_image_listens_from_its_container_or_the_swap_fails(tmp_path):
-    """The unit's own process is the docker client: the socket is held inside the container."""
-    run, calls, states = _gateway(
-        tmp_path,
-        f"{IMAGE_STUBS}\nNEVER_LISTENS=mh-gateway@2\nswap_gateway {IMAGE} || echo failed",
-        {"mh-gateway@1": "active"},
-        {1: OLD_IMAGE},
-    )
-
-    assert "failed" in run.stdout and "did not listen on port 8080" in run.stdout, run.stdout + run.stderr
-    assert not any(c.startswith("stop --no-block mh-gateway@1") for c in calls)
-    assert states["mh-gateway@1"] == "active"
-
-
-def test_a_rollback_after_a_swap_puts_the_replaced_image_back(tmp_path):
-    run, calls, states = _gateway(
-        tmp_path,
-        f"{IMAGE_STUBS}\nswap_gateway {IMAGE}\nrollback_gateway && echo back",
-        {"mh-gateway@1": "active"},
-        {1: OLD_IMAGE},
-    )
-
-    assert "back" in run.stdout, run.stdout + run.stderr
-    assert f"start mh-gateway@1 GATEWAY_RELEASE={OLD_IMAGE}" in calls
-    assert states == {"mh-gateway@1": "active", "mh-gateway@2": "inactive"}
-
-
-def test_a_rollback_whose_image_is_gone_leaves_the_new_one_serving(tmp_path):
-    run, _calls, states = _gateway(
-        tmp_path,
-        f"{IMAGE_STUBS}\nswap_gateway {IMAGE}\nIMAGE_GONE=yes\nrollback_gateway || echo stays",
-        {"mh-gateway@1": "active"},
-        {1: OLD_IMAGE},
-    )
-
-    assert "stays" in run.stdout and "is gone" in run.stdout, run.stdout + run.stderr
-    assert states == {"mh-gateway@1": "inactive", "mh-gateway@2": "active"}
-
-
-def test_the_first_swap_to_an_image_can_roll_back_to_the_release_built_from_a_clone(tmp_path):
-    """The update that moves to images replaces a directory release, which its rollback starts again."""
-    old = tmp_path / "gw-releases" / "old"
-    old.mkdir(parents=True)
-    (old / ".mh-release-ready").touch()
-    run, calls, states = _gateway(
-        tmp_path,
-        f"{IMAGE_STUBS}\nswap_gateway {IMAGE}\nrollback_gateway && echo back",
-        {"mh-gateway@1": "active"},
-        {1: str(old)},
-    )
-
-    assert "back" in run.stdout, run.stdout + run.stderr
-    assert f"start mh-gateway@1 GATEWAY_RELEASE={old}" in calls
-    assert f"install {old}/.mh-gateway-serve.py" in calls
-    assert states == {"mh-gateway@1": "active", "mh-gateway@2": "inactive"}
-
-
-def test_pruning_removes_only_the_gateway_images_neither_slot_names(tmp_path):
-    """By image ID: a slot names the release's index digest, and Docker may list the image by its platform digest."""
-    images = "\n".join(["sha256:serving", "sha256:replaced", "sha256:old", "sha256:older"])
-    run, calls, _states = _gateway(
-        tmp_path,
-        f"{IMAGE_STUBS}\nIMAGES='{images}' REFUSED=sha256:old\nprune_gateway_releases",
-        {},
-        {1: IMAGE, 2: OLD_IMAGE},
-    )
-
-    assert run.returncode == 0, run.stdout + run.stderr
-    removed = [c for c in calls if c.startswith("docker image rm")]
-    assert removed == ["docker image rm sha256:old", "docker image rm sha256:older"], "a refusal stops nothing"
-    assert "could not remove the gateway image sha256:old" in run.stdout
-
-
-def test_pruning_removes_no_image_when_one_a_slot_names_cannot_be_read(tmp_path):
-    run, calls, _states = _gateway(
-        tmp_path,
-        f"{IMAGE_STUBS}\nIMAGES='sha256:serving' IMAGE_GONE=yes\nprune_gateway_releases",
-        {},
-        {1: IMAGE},
-    )
-
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert not [c for c in calls if c.startswith("docker image rm")]
+    assert boot.index("swap_services") < started < boot.index("deploy_window ended booted")

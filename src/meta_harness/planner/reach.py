@@ -135,7 +135,7 @@ async def accounts(identity: str, transport: httpx.AsyncBaseTransport | None = N
         return {**await reachable(identity, False, transport), "repos": []}
     if identity not in _reading:
         _reading.add(identity)
-        passes.once("reachable repos", _read_behind(identity, transport))
+        passes.once("reachable repos", _read_behind(identity, transport), everywhere=True)
     chosen = await asyncio.to_thread(github_api.owners_of, identity)
     return {"repos": [], "owners": kept, "chosen": chosen, "age_seconds": None, "stale": False, "why": None}
 
@@ -163,7 +163,7 @@ async def offered(identity: str, transport: httpx.AsyncBaseTransport | None = No
         return await reachable(identity, False, transport)
     if age >= hold_seconds() and identity not in _reading:
         _reading.add(identity)
-        passes.once("reachable repos", _read_behind(identity, transport))
+        passes.once("reachable repos", _read_behind(identity, transport), everywhere=True)
     return _answer(identity, held, False, None)
 
 

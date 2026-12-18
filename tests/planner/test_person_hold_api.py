@@ -81,11 +81,11 @@ def test_an_approval_answers_once_its_tasks_are_made_so_plan_again_plans_only_th
     )
     started = passes.once
 
-    def never(name, work):
+    def never(name, work, everywhere=False):
         if name == "start of a goal":
             work.close()
             return started(name, asyncio.sleep(0))
-        return started(name, work)
+        return started(name, work, everywhere=everywhere)
 
     monkeypatch.setattr(passes, "once", never)
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200

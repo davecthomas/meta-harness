@@ -808,7 +808,8 @@ class JiraTracker:
                     finally:
                         under_way.pop(key, None)
 
-                under_way[key] = passes.once("Jira listing refresh", refresh())
+                # This copy's own kept listing.
+                under_way[key] = passes.once("Jira listing refresh", refresh(), everywhere=True)
         return Listing(kept, max(0.0, time.monotonic() - at), shared.failed.get(key, ""))
 
     def _keep(self, key: tuple[str, str, str], found: tuple[Listed, ...]) -> None:

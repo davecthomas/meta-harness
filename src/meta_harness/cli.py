@@ -9,10 +9,22 @@ import click
 
 from meta_harness import __version__, clients, db, migrations
 
-# How every service is served. On a stop, open requests get this many seconds to finish and are then closed:
-# without it a restart waits on any connection a client keeps open, such as the console's live event stream,
-# until systemd kills the service, and a deploy's restart of the event service took 90 seconds.
-SERVE = {"timeout_graceful_shutdown": 5}
+# How long a service that is told to stop gives its open requests to finish before it closes them. Without it a
+# stop waits on any connection a client keeps open, such as the console's live event stream, until systemd kills
+# the service, and a deploy's restart of the event service took 90 seconds.
+GRACE_SECONDS = 5
+
+# A service on the VM listens on a port it shares with its next copy, and on a loopback port of its own
+# (handover.py): a deploy starts the new copy beside the old one, so nothing waits on a restart.
+OWN = click.option("--own", type=int, default=None, help="Share the port with the next copy; this one's own port.")
+
+
+def _run(app: Any, host: str, port: int, own: int | None) -> None:
+    """Serves the service's app on HOST:PORT, with its own logging (_serve_logs), and beside its next copy when OWN
+    names its own port (handover.serve)."""
+    from meta_harness import handover
+
+    handover.serve(_served(app), host, port, GRACE_SECONDS, own, log_level="warning", log_config=None)
 
 
 def _served(app: Any) -> Any:
@@ -69,14 +81,13 @@ def events() -> None:
 @events.command("serve")
 @click.option("--host", default="127.0.0.1", show_default=True)
 @click.option("--port", default=8301, show_default=True)
-def events_serve(host: str, port: int) -> None:
+@OWN
+def events_serve(host: str, port: int, own: int | None) -> None:
     """Run the event service."""
-    import uvicorn
-
     from meta_harness.events.service import create_app
 
     _serve_logs("events")
-    uvicorn.run(_served(create_app()), host=host, port=port, log_level="warning", log_config=None, **SERVE)
+    _run(create_app(), host, port, own)
 
 
 @events.command("emit")
@@ -144,17 +155,14 @@ def _check_event_key() -> None:
 @tasks.command("serve")
 @click.option("--host", default="127.0.0.1", show_default=True)
 @click.option("--port", default=8302, show_default=True)
-def tasks_serve(host: str, port: int) -> None:
+@OWN
+def tasks_serve(host: str, port: int, own: int | None) -> None:
     """Run the task service and its Task API. Keys come from MH_TASK_API_KEYS and MH_SERVICE_KEYS."""
     _check_event_key()
-    import uvicorn
-
     from meta_harness.tasks.service import create_app
 
     _serve_logs("tasks")
-    uvicorn.run(
-        _served(create_app(clients.events("task"))), host=host, port=port, log_level="warning", log_config=None, **SERVE
-    )
+    _run(create_app(clients.events("task")), host, port, own)
 
 
 @main.group()
@@ -320,25 +328,19 @@ def _report_settings(events_client, service: str) -> None:
 @planner.command("serve")
 @click.option("--host", default="127.0.0.1", show_default=True)
 @click.option("--port", default=8303, show_default=True)
-def planner_serve(host: str, port: int) -> None:
-    """Run the planner service. It sweeps every active goal every MH_PLANNER_SWEEP_SECONDS."""
+@OWN
+def planner_serve(host: str, port: int, own: int | None) -> None:
+    """Run the planner service. It sweeps every active goal every MH_PLANNER_SWEEP_SECONDS. It bids to lead the
+    planner's own work (passes.lead): a copy started beside it serves at once and does that work once this one
+    stops."""
     _check_event_key()
-    import uvicorn
-
     from meta_harness.planner.service import create_app
 
     events_client, tracker, tasks_client = _planner_parts()
     _serve_logs("planner")
-    app = create_app(events_client, tracker, tasks_client)
+    app = create_app(events_client, tracker, tasks_client, lead=True)
     _report_settings(events_client, "planner")
-    uvicorn.run(
-        _served(app),
-        host=host,
-        port=port,
-        log_level="warning",
-        log_config=None,
-        **SERVE,
-    )
+    _run(app, host, port, own)
 
 
 @planner.command("sweep")
@@ -535,12 +537,10 @@ def edge_serve(host: str, port: int) -> None:
 
     MH_CONSOLE_DEV_IDENTITY is who is signed in; MH_CONSOLE_OPERATORS is the access list.
     """
-    import uvicorn
-
     from meta_harness.edge.app import create_app
 
     _serve_logs("console")
-    uvicorn.run(_served(create_app()), host=host, port=port, log_level="warning", log_config=None, **SERVE)
+    _run(create_app(), host, port, None)
 
 
 @main.group()
@@ -575,17 +575,17 @@ def _admission():
 @scheduler.command("serve")
 @click.option("--host", default="127.0.0.1", show_default=True)
 @click.option("--port", default=8304, show_default=True)
-def scheduler_serve(host: str, port: int) -> None:
-    """Run Muxxy's scheduler: an admission pass every MH_ADMISSION_SECONDS."""
+@OWN
+def scheduler_serve(host: str, port: int, own: int | None) -> None:
+    """Run Muxxy's scheduler: an admission pass every MH_ADMISSION_SECONDS. It bids to lead the admission
+    (passes.lead), since two copies admitting at once could start one task twice."""
     _check_event_key()
-    import uvicorn
-
     from meta_harness.scheduler.service import create_app
 
     _serve_logs("scheduler")
-    app = create_app(_admission())
+    app = create_app(_admission(), lead=True)
     _report_settings(clients.events("scheduler"), "scheduler")
-    uvicorn.run(_served(app), host=host, port=port, log_level="warning", log_config=None, **SERVE)
+    _run(app, host, port, own)
 
 
 @scheduler.command("drain")

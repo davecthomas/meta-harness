@@ -302,12 +302,12 @@ def test_a_held_issue_with_no_task_shows_its_title_and_keeps_it(world, monkeypat
     ref = tracker.add(REPO, _number(), title="Fix the sizing card", body="Done.")
     started = passes.once
 
-    def no_sweep(name, work):
+    def no_sweep(name, work, everywhere=False):
         # The issue has no task yet: the sweep the add starts has not run.
         if name == "sweep of one goal":
             work.close()
             return started(name, asyncio.sleep(0))
-        return started(name, work)
+        return started(name, work, everywhere=everywhere)
 
     monkeypatch.setattr(passes, "once", no_sweep)
     added = client.post(f"/v1/goals/{goal['id']}/issues", json={"refs": [ref]}, headers=OPERATOR)
