@@ -211,13 +211,10 @@ class NotLeading(NotReady):
 async def changes_wait_for_the_lead(connection: HTTPConnection) -> AsyncIterator[None]:
     """Holds a request that may change something until this copy leads its service (passes.lead), so two copies a
     deploy runs side by side never change the same thing at once, and counts it while it runs, so the copy lets its
-    lead go only once none runs (passes.resign). A read, a WebSocket and a change its sender marks harmless to send
-    twice (retrying.REPEATABLE) go on at once. Past LEAD_WAIT_SECONDS the caller is told to send it again."""
-    if (
-        connection.scope["type"] != "http"
-        or connection.scope.get("method") in READS
-        or connection.headers.get(retrying.REPEATABLE) == "1"
-    ):
+    lead go only once none runs (passes.resign). A read and a WebSocket go on at once. What counts as a change is
+    the method's alone: a header the caller sends never lets one through, so no client's mistake can run a change
+    on both copies. Past LEAD_WAIT_SECONDS the caller is told to send it again."""
+    if connection.scope["type"] != "http" or connection.scope.get("method") in READS:
         yield
         return
     try:

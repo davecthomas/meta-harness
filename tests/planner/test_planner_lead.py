@@ -183,3 +183,17 @@ def test_a_read_of_the_plan_on_the_copy_that_does_not_lead_starts_no_collecting(
     finally:
         if not old.closed:
             old.close()
+
+
+@pytest.mark.overlapping
+def test_no_header_lets_a_change_past_the_lead(monkeypatch):
+    """A change marked harmless to send twice once went past the gate: an Approve sent that way ran on both copies."""
+    monkeypatch.setattr(inbound, "LEAD_WAIT_SECONDS", 0.1)
+    old = _old_copy_leads()
+    try:
+        with TestClient(_app()) as client:
+            marked = {**OPERATOR, "X-MH-Repeatable": "1"}
+            answer = client.post("/v1/goals", headers=marked, json={"title": "t", "repos": ["acme/app"]})
+            assert answer.status_code == 503 and answer.headers["X-MH-Not-Sent"] == "1"
+    finally:
+        old.close()

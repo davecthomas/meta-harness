@@ -103,6 +103,9 @@ def no_lead_left():
     from meta_harness import passes
 
     yield
+    if passes._lead is not None and passes._lead.conn is not None:
+        # Its lock goes with its connection, so a later test in this worker can lead the same service.
+        passes._lead.conn.close()
     passes._lead = None
     passes._changing = 0
 

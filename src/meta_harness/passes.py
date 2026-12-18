@@ -314,7 +314,7 @@ async def resign() -> None:
         return
     bid.now.clear()
     # Requests already changing something end first: their work may start more, which ends below.
-    while _changing:
+    while _changing > 0:
         await asyncio.sleep(CHANGES_ASK_SECONDS)
     loop = asyncio.get_running_loop()
     work = [task for task in list(_running) if task is not asyncio.current_task() and task.get_loop() is loop]

@@ -139,7 +139,7 @@ ROUTES: list[tuple[str, str, str]] = [
 # long: a refused connection means the service never saw it, so even a change is safe to send again.
 RESTART_WAIT_SECONDS = 20.0
 # Request headers the edge passes on; it sets Authorization and X-MH-Actor itself.
-PASSED_HEADERS = {"content-type", "accept", "last-event-id", retrying.REPEATABLE.lower()}
+PASSED_HEADERS = {"content-type", "accept", "last-event-id"}
 # cache-control: the edge sets its own (no-store), so an upstream's cannot let Firebase Hosting cache.
 DROPPED_RESPONSE_HEADERS = {"content-length", "transfer-encoding", "connection", "content-encoding", "cache-control"}
 # Marks a change the console knows is harmless to send twice (retrying.REPEATABLE): one a service's restart cut

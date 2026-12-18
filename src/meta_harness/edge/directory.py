@@ -23,7 +23,6 @@ import httpx
 
 from meta_harness import owners
 from meta_harness import remote
-from meta_harness import retrying
 
 log = logging.getLogger("meta_harness.edge")
 # How long a read of the users serves requests before the edge reads again.
@@ -155,13 +154,7 @@ class Directory:
 
     def _record(self, who: str) -> None:
         try:
-            # Harmless twice: it records when someone last signed in, so a planner copy that does not lead yet
-            # records it at once (inbound.changes_wait_for_the_lead).
-            self.http.post(
-                f"/v1/admin/users/{who}/signed-in",
-                json={"first_name": self.first_names.get(who)},
-                headers={retrying.REPEATABLE: "1"},
-            )
+            self.http.post(f"/v1/admin/users/{who}/signed-in", json={"first_name": self.first_names.get(who)})
         except Exception as err:  # noqa: BLE001
             log.warning("could not record %s's sign-in: %s", who, err, extra={"problem": "outside"})
             self.unrecorded.add(who)
