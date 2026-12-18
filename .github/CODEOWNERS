@@ -1,6 +1,0 @@
-# What runs with the deploy's powers: the workflows, which get its Google Cloud sign-in on main, the deploy's
-# scripts and Terraform, and what keeps that sign-in out of an image build. The ruleset on main makes a pull
-# request that changes one of these wait for the owner's review, so Muxxy's GitHub key alone cannot merge one.
-/.github/ @davecthomas
-/deploy/ @davecthomas
-/.dockerignore @davecthomas
