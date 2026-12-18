@@ -180,3 +180,22 @@ def test_an_unsure_check_after_a_leave_out_leads_to_the_same_ask(conn) -> None:
     assert card["held"] == store.LEFT_OUT_UNSURE and "send" in card["buttons"]
     assert len(asked) == 1 and store.LEFT_OUT_UNSURE in asked[0]["what"]
     assert _removed(goal_id) == [ref]
+
+
+def test_a_failed_take_back_keeps_the_hold_and_the_send_button(conn, monkeypatch) -> None:
+    from meta_harness.planner import take_back
+
+    tracker = Tracker()
+    goal_id, ref = _left_out(conn, tracker)
+    assert store.plan_left_out(conn, ref, goal_id, WHY, LEFT + timedelta(hours=2))
+
+    async def broken(*args, **kwargs):
+        raise ValueError("the tracker did not answer")
+
+    monkeypatch.setattr(take_back, "take_back", broken)
+    row = store.sendable(conn, "sig-loud")
+    with work.Work.for_deployment("Muxxy Health").run(), pytest.raises(filing.FilingError, match="Press Send again"):
+        asyncio.run(filing.take_back_sent(tracker, Emitted(), row))
+
+    card, asked = _asked(conn)
+    assert "send" in card["buttons"] and len(asked) == 1 and _removed(goal_id) == [ref]

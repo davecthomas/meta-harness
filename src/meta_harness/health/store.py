@@ -706,8 +706,13 @@ def _since_sent(problem: dict[str, Any], at: datetime | None) -> bool:
 
 # Why a problem waits for a sysadmin after plans of the Self-healing system goal left its issue out: a plan did it a
 # second time, or the check made after a leave-out could not tell whether the problem is a fault.
-LEFT_OUT_TWICE = "plans left its issue out twice, so a sysadmin decides whether the goal takes it back"
-LEFT_OUT_UNSURE = "a plan left its issue out and Muxxy could not tell if it is a fault, so a sysadmin decides"
+LEFT_OUT_TWICE = (
+    "A plan of the Self-healing goal left its issue out twice. A sysadmin decides if the goal takes it back."
+)
+LEFT_OUT_UNSURE = (
+    "A plan of the Self-healing goal left its issue out, and Muxxy could not tell if it is a fault. "
+    "A sysadmin decides if the goal takes it back."
+)
 LEFT_OUT_HOLDS = (LEFT_OUT_TWICE, LEFT_OUT_UNSURE)
 
 
@@ -1458,6 +1463,20 @@ def _unsent(problem: dict[str, Any]) -> str:
     if problem.get("issue_held_by"):
         return f"{ref} belongs to goal {problem['issue_held_by']}, which works on it. Open that goal"
     return f"{ref} needs no press: it gets System health's label on its own"
+
+
+def sendable(conn: psycopg.Connection, signature: str) -> dict[str, Any]:
+    """The problem's row as SEND would find it, so the caller can act on it before the press is saved.
+
+    Raises:
+        NotFound: No problem has that signature.
+        Refused: The row does not offer SEND; the message says why and what to do.
+    """
+    problem = _row(conn, current(conn, signature))
+    held(conn, [problem])
+    if "send" not in buttons(problem):
+        raise Refused(_unsent(problem))
+    return problem
 
 
 def send(conn: psycopg.Connection, signature: str, now: datetime | None = None) -> tuple[Moved, dict[str, Any]]:
