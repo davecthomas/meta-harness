@@ -1,9 +1,8 @@
-"""Every pull request the meta-harness opened lately, by repo and state, for the Repos page's Activity tab.
+"""The repos' pull requests and days of activity, for the Repos page's Activity tab.
 
-A pull request is the one a task opened, with its review and fix runs. Its
-facts come from their owners: the task's status, pull request URL and times
-from the Task API, and its fix rounds and runs from the events recorded on
-it. No query reads another component's tables. What the work cost is the
+A pull request is the one a task opened. Its facts come from their owners:
+the task's pull request URL and times from the Task API, and its events from
+the events recorded on it. No query reads another component's tables. What the work cost is the
 Performance page's, from GET /v1/costs.
 """
 
@@ -13,13 +12,9 @@ from zoneinfo import ZoneInfo
 
 from meta_harness import errors
 from meta_harness.planner import actions
-from meta_harness.planner.needs import held_by
 from meta_harness.planner.progress import EventReader
 from meta_harness.supervisor import pulls
 
-# Each repo shows at most this many pull requests, its newest, and says how many it leaves out. The limit is
-# each repo's own: one limit for them all let a busy repo push a quiet one's pull requests off the page.
-REPO_LIMIT = 500
 END_TYPES = ("pull_request_merged", "pull_request_closed")
 EVENT_TYPES = (
     "attempt_finished",
@@ -28,7 +23,6 @@ EVENT_TYPES = (
     "pull_request_summary",
     *END_TYPES,
 )
-STATES = ("blocked", "waiting", "in_review", "left_open", "merged", "closed", "held")
 # The counts a day holds, each from the event kind that makes it.
 COUNTS = ("pushes", "opened", "merged", "closed", "reviews", "goals_met")
 
@@ -184,39 +178,28 @@ def _contribution_times(opened_at: str, events: list[dict]) -> list[str]:
     return times
 
 
-def _by_repo(
-    prs: list[dict], contributed: dict[str, str], days: dict[str, dict[str, dict[str, int]]]
-) -> tuple[list[dict], list[dict]]:
-    """The repos, the most recent contribution first and then by name, and the pull requests they show.
+def _by_repo(prs: list[dict], contributed: dict[str, str], days: dict[str, dict[str, dict[str, int]]]) -> list[dict]:
+    """The repos, the most recent contribution first and then by name.
 
-    prs is oldest first, and so are the ones shown. A repo's name is the same in any case, so all its pull
-    requests take the newest one's spelling, and the console finds them by it."""
+    A repo's name is the same in any case, so all its pull requests take the newest one's spelling, and the
+    console finds them by it."""
     grouped: dict[str, list[dict]] = {}
     for pr in prs:
         grouped.setdefault(pr["repo"].lower(), []).append(pr)
     repos: list[dict] = []
-    shown: set[str] = set()
     for mine in grouped.values():
         name = mine[-1]["repo"]
-        for pr in mine:
-            pr["repo"] = name
-        shown.update(pr["task_id"] for pr in mine[-REPO_LIMIT:])
         repos.append(
             {
                 "repo": name,
                 "contributed_at": max((contributed[pr["task_id"]] for pr in mine), key=datetime.fromisoformat),
                 "total": len(mine),
-                "left_out": max(0, len(mine) - REPO_LIMIT),
                 "days": [{"date": d, **counts} for d, counts in sorted(days.get(name.lower(), {}).items())],
-                "states": {
-                    state: sum(1 for pr in mine if (pr["held_by"] and "held" or pr["state"]) == state)
-                    for state in STATES
-                },
             }
         )
     repos.sort(key=lambda r: r["repo"].lower())
     repos.sort(key=lambda r: datetime.fromisoformat(r["contributed_at"]), reverse=True)
-    return repos, [pr for pr in prs if pr["task_id"] in shown]
+    return repos
 
 
 def activity(
@@ -227,11 +210,10 @@ def activity(
     tz: str | None = None,
     year: int | None = None,
 ) -> dict[str, Any]:
-    """The pull requests of the tasks started in the last days, oldest first, each with its state and latest
-    run, and their repos, the most recent contribution first. Each repo also has its days of activity, dated
-    in the viewer's zone (tz, UTC when none), and how many of its pull requests are in each state.
+    """The repos of the tasks started in the last days, the most recent contribution first. Each repo has its
+    pull request count and its days of activity, dated in the viewer's zone (tz, UTC when none).
 
-    With a year, the window is that calendar year in the viewer's zone, and a pull request is shown when it
+    With a year, the window is that calendar year in the viewer's zone, and a pull request counts when it
     has a contribution in it: one opened in December and merged in January shows in both years. The answer
     also gives first_year, the year of the oldest task with a pull request."""
     zone = zone_of(tz)
@@ -264,11 +246,9 @@ def activity(
             _tally(repo_days, event, zone, first, last)
         if task.get("goal_id"):
             goal_repos.setdefault(str(task["goal_id"]), set()).add(task["repo"].lower())
-        attempts = [e for e in mine if e["event_type"] == "attempt_finished"]
         # The opening and the end of the pull request the task holds now, not of one it had before.
         own = pulls.of_pull_request(mine, task["pr_url"])
         opened = next((e for e in own if e["event_type"] == "pull_request_opened"), None)
-        ended = next((e for e in reversed(own) if e["event_type"] in END_TYPES), None)
         opened_at = (opened or {}).get("time_utc") or task["created_at"]
         if year is not None and not any(
             first <= datetime.fromisoformat(t).astimezone(zone).date() <= last
@@ -276,21 +256,7 @@ def activity(
         ):
             continue
         contributed[task["id"]] = contributed_at(opened_at, mine)
-        prs.append(
-            {
-                "task_id": task["id"],
-                "latest_run_id": next((e.get("run_id") for e in reversed(attempts) if e.get("run_id")), None),
-                "title": task["title"],
-                "repo": task["repo"],
-                "pr_url": task["pr_url"],
-                "opened_at": opened_at,
-                "state": pr_state(task, mine),
-                "state_at": (ended or {}).get("time_utc") or task["updated_at"],
-                "fix_rounds": sum(1 for e in attempts if e["payload"].get("tier") == "fix"),
-                # The outside system the pull request's task waits on (planner/needs.py held_by), or None.
-                "held_by": held_by(task),
-            }
-        )
+        prs.append({"task_id": task["id"], "repo": task["repo"], "opened_at": opened_at})
     # A goal met counts in each repo where it has a pull request.
     seen: set[str] = set()
     for event in _goal_met_events(reader, sorted(goal_repos)) if goal_repos else []:
@@ -301,13 +267,11 @@ def activity(
             for repo in goal_repos[goal]:
                 _tally(counted.setdefault(repo, {}), event, zone, first, last)
     prs.sort(key=lambda p: (datetime.fromisoformat(p["opened_at"]), p["task_id"]))
-    repos, shown = _by_repo(prs, contributed, counted)
+    repos = _by_repo(prs, contributed, counted)
     return {
         "days": days,
         "year": year,
         "first_year": first_year,
         "total": len(prs),
-        "left_out": len(prs) - len(shown),
         "repos": repos,
-        "prs": shown,
     }

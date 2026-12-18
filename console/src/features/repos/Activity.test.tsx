@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ActivityDay, PullRequestCell, PullRequests, RepoActivity } from "../../api";
+import type { ActivityDay, PullRequests, RepoActivity } from "../../api";
 import { theme } from "../../theme";
 import { changed, forget } from "../../data";
 import { Activity } from "./Activity";
@@ -13,14 +13,9 @@ afterEach(() => {
   forget();
 });
 
-const pr = (task: string, repo: string, state: PullRequestCell["state"], run: string | null = null): PullRequestCell => ({
-  task_id: task, latest_run_id: run, title: `Task ${task}`, repo, pr_url: `https://github.com/${repo}/pull/${task.slice(2)}`,
-  opened_at: "2026-11-09T10:00:00Z", state, state_at: "2026-11-09T11:00:00Z", fix_rounds: 1,
-});
-const NO_STATES: RepoActivity["states"] = { blocked: 0, waiting: 0, in_review: 0, left_open: 0, merged: 0, closed: 0, held: 0 };
 const day = (date: string, counts: Partial<ActivityDay> = {}): ActivityDay => ({ date, pushes: 0, opened: 0, merged: 0, closed: 0, reviews: 0, goals_met: 0, ...counts });
-const repo = (name: string, total: number, states: Partial<RepoActivity["states"]> = {}, days: ActivityDay[] = []): RepoActivity => ({
-  repo: name, contributed_at: "2026-11-09T11:00:00Z", total, left_out: 0, days, states: { ...NO_STATES, ...states },
+const repo = (name: string, total: number, days: ActivityDay[] = []): RepoActivity => ({
+  repo: name, contributed_at: "2026-11-09T11:00:00Z", total, days,
 });
 
 function Where() {
@@ -32,11 +27,10 @@ const TODAY = new Date(2026, 10, 30, 12);
 const WEB_DAYS = [day("2026-11-29", { pushes: 1, opened: 1 }), day("2026-11-30", { pushes: 2, opened: 1, merged: 1, reviews: 3, goals_met: 1 })];
 
 const FOUND: PullRequests = {
-  days: 334, year: 2026, first_year: 2024, total: 10, left_out: 6,
-  repos: [repo("o/web", 2, { blocked: 1, waiting: 1 }, WEB_DAYS), repo("o/api", 8, { left_open: 5, merged: 3 })],
-  prs: [pr("t-1", "o/api", "merged"), pr("t-2", "o/web", "blocked", "r 9")],
+  days: 334, year: 2026, first_year: 2024, total: 10,
+  repos: [repo("o/web", 2, WEB_DAYS), repo("o/api", 8)],
 };
-const NONE: PullRequests = { days: 334, year: 2026, first_year: 2026, total: 0, left_out: 0, repos: [], prs: [] };
+const NONE: PullRequests = { days: 334, year: 2026, first_year: 2026, total: 0, repos: [] };
 
 const json = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -62,7 +56,7 @@ function show(answer: (url: string) => Promise<Response>, at = "/repos?tab=activ
   return asked;
 }
 
-test("each repo has its own grid and counts of states, in the planner's order", async () => {
+test("each repo has its own grid and no state labels, in the planner's order", async () => {
   const asked = show(() => json(FOUND));
 
   const boxes = await screen.findAllByTestId(/^repo-activity-/);
@@ -71,8 +65,10 @@ test("each repo has its own grid and counts of states, in the planner's order", 
   expect(boxes.map((box) => within(box).getByRole("heading").textContent)).toEqual(["o/web", "o/api"]);
 
   const [web, api] = boxes.map((box) => within(box));
-  for (const said of ["Blocked 1", "Waiting 1", "In review 0", "Left open 0", "Merged 0", "Closed 0"]) expect(web.getByText(said)).toBeTruthy();
-  for (const said of ["Blocked 0", "Waiting 0", "In review 0", "Left open 5", "Merged 3", "Closed 0"]) expect(api.getByText(said)).toBeTruthy();
+  for (const said of [/Blocked/, /Waiting/, /In review/, /Left open/, /Merged \d/, /Closed \d/]) {
+    expect(web.queryByText(said)).toBeNull();
+    expect(api.queryByText(said)).toBeNull();
+  }
   expect(web.queryByText(/Waiting on a service/)).toBeNull();
   expect(api.queryByText(/not shown/)).toBeNull();
   expect(web.getByText(/^2 pull requests · last contribution /)).toBeTruthy();
@@ -149,21 +145,26 @@ test("a failed read keeps what was found and says what to do, until a read succe
 });
 
 test("an answer with no repos, from a planner not yet updated, is a failed read and not an empty list", async () => {
-  show(() => json({ days: 91, year: 2026, total: 1, left_out: 0, prs: [pr("t-1", "o/api", "merged")] }));
+  show(() => json({ days: 91, year: 2026, total: 1 }));
   expect((await screen.findByTestId("read-failed")).textContent).toBe(
     "Could not read the pull requests: Muxxy is being updated. The page tries again in 30 seconds.",
   );
   expect(screen.queryByTestId("no-repo-activity")).toBeNull();
 });
 
+test("an answer whose repo has no days is a failed read", async () => {
+  show(() => json({ ...FOUND, repos: [{ repo: "o/web", contributed_at: "2026-11-09T11:00:00Z", total: 1 }] }));
+  expect((await screen.findByTestId("read-failed")).textContent).toContain("Muxxy is being updated");
+});
+
 test("a task event shows a new count without a reload", async () => {
   let answer: PullRequests = FOUND;
   show(() => json(answer));
-  expect((await screen.findByTestId("repo-activity-o/web")).textContent).toContain("Blocked 1");
+  expect((await screen.findByTestId("repo-activity-o/web")).textContent).toContain("2 pull requests");
 
-  answer = { ...FOUND, repos: [repo("o/web", 3, { blocked: 1, in_review: 1 }, WEB_DAYS), FOUND.repos[1]] };
+  answer = { ...FOUND, repos: [repo("o/web", 3, WEB_DAYS), FOUND.repos[1]] };
   await act(async () => void (await changed({ kinds: ["task"], task: "t-5" })));
-  await vi.waitFor(() => expect(screen.getByText("In review 1")).toBeTruthy());
+  await vi.waitFor(() => expect(screen.getByText(/^3 pull requests/)).toBeTruthy());
 });
 
 test("the arrows step to the year before and after, put it in the address, and keep the last grid until the new one lands", async () => {
