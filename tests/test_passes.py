@@ -127,6 +127,49 @@ async def test_of_two_sides_the_first_to_end_ends_both_and_its_failure_is_the_aw
     await passes.ended(other, None)
 
 
+async def test_reads_side_by_side_give_their_answers_in_order_and_the_first_failure_stops_the_rest():
+    """A page's reads of one code host: a failed read leaves no other calling the host in the background, and the
+    failure shown does not hang on which read ended first."""
+
+    async def answer(value: str, seconds: float) -> str:
+        await asyncio.sleep(seconds)
+        return value
+
+    assert await passes.together(answer("checks", 0.02), answer("statuses", 0)) == ("checks", "statuses")
+
+    stopped: list[str] = []
+
+    async def waits() -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            stopped.append("waits")
+            raise
+
+    async def fails() -> None:
+        raise RuntimeError("the code host is down")
+
+    # Raised as itself, not in a group, so its kind reads as it would of one read alone.
+    with pytest.raises(RuntimeError, match="the code host is down"):
+        await passes.together(waits(), fails())
+    assert stopped == ["waits"]
+
+    # Both failed before either was stopped: the earliest named's failure is the one raised, though the later
+    # failed first.
+    gate = asyncio.Event()
+
+    async def checks() -> None:
+        await gate.wait()
+        raise LookupError("the check runs could not be read")
+
+    async def statuses() -> None:
+        gate.set()
+        raise RuntimeError("the statuses could not be read")
+
+    with pytest.raises(LookupError, match="the check runs"):
+        await passes.together(checks(), statuses())
+
+
 async def test_run_raises_what_its_body_raised():
     async def fails() -> None:
         raise ValueError("bad")

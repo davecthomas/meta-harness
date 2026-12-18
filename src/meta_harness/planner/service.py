@@ -1845,8 +1845,9 @@ def create_app(
             return await code_hosts.of().check_details(repo, sha) if sha else []
 
         # The commit's checks and how long the default branch's usually take are read side by side: neither needs
-        # the other, and one after the other kept the page waiting on both.
-        checks, usual = await asyncio.gather(details(), branch_checks.usual_seconds(repo))
+        # the other, and one after the other kept the page waiting on both. When one fails the other stops, and a
+        # failed read of the checks is the failure shown.
+        checks, usual = await passes.together(details(), branch_checks.usual_seconds(repo))
         # A merged task's run that a newer merge canceled or replaced counts by the newer run, as the task's
         # own wait counts it.
         if sha == pull.merge_sha and checks:

@@ -1,7 +1,8 @@
 """Every piece of background work a service starts (AGENTS.md).
 
 A service starts a pass that repeats with `every`, and a piece of work behind a request with `once`. Work whose
-answer the caller waits for, beside other work or under a time limit, starts with `awaited`. A part of
+answer the caller waits for, beside other work or under a time limit, starts with `awaited`. Reads that need
+nothing of each other run side by side in `together`, which stops the rest when one fails. A part of
 a turn that must not stop the parts after it runs in `part`. Each runs
 under this module's care: it is named, its failure is caught, logged as that pass's own problem and kept, and
 `status` says when it last ran and why it last failed, so the page that shows its results can say so. A pass that
@@ -24,10 +25,14 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar, overload
 
 from meta_harness import db, said
 from meta_harness.work import Work
+
+A = TypeVar("A")
+B = TypeVar("B")
+T = TypeVar("T")
 
 # How long a pass that died is left before it is started again.
 RESTART_SECONDS = 30.0
@@ -287,6 +292,43 @@ async def ended(*tasks: asyncio.Task[Any] | None) -> None:
     what the caller is about to close. A failure of one stays in its task, for whoever reads its result."""
     stop(*tasks)
     await asyncio.gather(*(task for task in tasks if task is not None), return_exceptions=True)
+
+
+@overload
+async def together(one: Coroutine[Any, Any, A], two: Coroutine[Any, Any, B], /) -> tuple[A, B]: ...
+
+
+@overload
+async def together(*works: Coroutine[Any, Any, T]) -> tuple[T, ...]: ...
+
+
+async def together(*works: Coroutine[Any, Any, Any]) -> tuple[Any, ...]:
+    """Runs these side by side and gives their answers in the order named. For reads that need nothing of each
+    other, such as a page's reads of one code host.
+
+    The first to fail stops the others and waits until each has stopped, so none goes on calling another system
+    for a caller that already has its failure. The failure raised is that of the earliest named that failed, as
+    itself and not in a group, so a route or an activity reads its kind (errors.py) as it would of one read alone.
+    With asyncio.gather, the others ran on in the background, and the failure raised was whichever came first.
+
+    Raises:
+        Exception: The failure of the earliest named that failed.
+    """
+    tasks: list[asyncio.Task[Any]] = []
+    failure: BaseException | None = None
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(work) for work in works]
+    except BaseExceptionGroup:
+        failure = next(
+            (task.exception() for task in tasks if task.done() and not task.cancelled() and task.exception()), None
+        )
+        if failure is None:
+            raise
+    if failure is not None:
+        # Raised outside the handler, so the group does not become its context in the log.
+        raise failure
+    return tuple(task.result() for task in tasks)
 
 
 async def first(*tasks: asyncio.Task[Any]) -> asyncio.Task[Any]:

@@ -95,16 +95,12 @@ def test_a_pull_requests_checks_are_read_with_the_code_hosts_independent_reads_s
          "app": {"slug": "github-actions"}, "head_sha": "abc", "details_url": f"https://github.com/{REPO}/actions/runs/5{n}/job/1{n}"}
         for n in range(3)
     ]  # fmt: skip
-    at_once = {"now": 0, "most": 0}
-
-    async def reading() -> None:
-        at_once["now"] += 1
-        at_once["most"] = max(at_once["most"], at_once["now"])
-        await asyncio.sleep(0.05)
-        at_once["now"] -= 1
+    # Only the reads of the jobs' notes are counted: the check runs, the statuses and the usual times are read side
+    # by side as well, and would make the count with the notes read one after another.
+    notes = {"now": 0, "most": 0}
 
     async def call(self, repo, permissions, method, path, **kwargs):
-        await reading()
+        await asyncio.sleep(0.05)
         if path.endswith("/pulls/7"):
             return {"state": "open", "head": {"sha": "abc"}, "base": {"ref": "main"}}
         if path.endswith("abc/check-runs"):
@@ -112,7 +108,11 @@ def test_a_pull_requests_checks_are_read_with_the_code_hosts_independent_reads_s
         return {}
 
     async def pages(self, repo, permissions, path, most=None):
-        await reading()
+        noted = path.endswith("/annotations")
+        notes["now"] += noted
+        notes["most"] = max(notes["most"], notes["now"])
+        await asyncio.sleep(0.05)
+        notes["now"] -= noted
         return [], False
 
     monkeypatch.setattr(code_hosts.GitHub, "_github", call)
@@ -124,5 +124,5 @@ def test_a_pull_requests_checks_are_read_with_the_code_hosts_independent_reads_s
 
     assert checks.status_code == 200, checks.text
     assert checks.json()["failed"] == ["check 0", "check 1", "check 2"]
-    assert at_once["most"] >= 3, "the failed jobs' notes are read side by side"
+    assert notes["most"] >= 3, "the failed jobs' notes are read side by side"
     kept.reset()
