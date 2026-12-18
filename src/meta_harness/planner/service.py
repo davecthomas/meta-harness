@@ -3037,18 +3037,40 @@ def create_app(
         load(goal_id)
         return {"goal_id": goal_id, "issues": membership.removed(goal_id)}
 
+    activity_answers = kept.Answers()
+
     @app.get("/v1/activity")
     def pull_request_activity(
-        days: int = Query(91, ge=1, le=366), tz: str | None = None, who: str = Depends(operator)
+        days: int | None = Query(None, ge=1, le=366),
+        year: int | None = None,
+        tz: str | None = None,
+        who: str = Depends(operator),
     ) -> dict:
-        """Every pull request the meta-harness opened in the last days, and their repos by latest contribution,
-        for the Repos page's Activity tab. Every repo a task opened a pull request in is shown. Each repo has its days of
-        activity, dated in the time zone tz names (UTC when none), and its pull requests counted by state."""
-        activity.zone_of(tz)
-        with inbound.reading("the tasks", "Reload the page to try again"):
-            # Every repo a task opened a pull request in, whether or not it is in the registry (Repos, Settings):
-            # a user may have reached it with their own GitHub connection.
-            return activity.activity(cost_facts.every_task(tasks), events, days, tz=tz)
+        """Every pull request the meta-harness opened, and their repos by latest contribution, for the Repos
+        page's Activity tab. With a year (2000 to this year), the contributions dated in that calendar year in
+        the time zone tz names; with days (91 when neither is sent), the last days, as a console from before the
+        year did. Every repo a task opened a pull request in is shown. Each repo has its days of activity and its
+        pull requests counted by state. The answer is kept by year, zone and who may see it: this year's until a
+        task or goal changes, an earlier year's for an hour, since only a late merge or close changes its counts."""
+        zone = activity.zone_of(tz)
+
+        def build() -> tuple[dict, bool]:
+            with inbound.reading("the tasks", "Reload the page to try again"):
+                # Every repo a task opened a pull request in, whether or not it is in the registry (Repos,
+                # Settings): a user may have reached it with their own GitHub connection.
+                return activity.activity(cost_facts.every_task(tasks), events, days or 91, tz=tz, year=year), True
+
+        if year is None:
+            return build()[0]
+        activity.check_year(year, zone)
+        current = year == datetime.now(zone).year
+        return activity_answers.answer(
+            (year, tz or ""),
+            kept.audience(owners.asking_admin(), who),
+            build,
+            kinds=("task", "goal") if current else (),
+            seconds=None if current else 3600,
+        )
 
     @app.patch("/v1/goals/{goal_id}")
     async def patch(goal_id: str, body: GoalPatch, who: str = Depends(operator)) -> dict:

@@ -84,10 +84,13 @@ export interface RepoActivity {
   states: Record<"blocked" | "waiting" | "in_review" | "left_open" | "merged" | "closed" | "held", number>;
 }
 
-// GET /v1/activity: the pull requests of the last days, oldest first, each repo's newest few hundred, and
-// their repos, the most recent contribution first.
+// GET /v1/activity: the pull requests with a contribution in one calendar year, oldest first, each repo's newest
+// few hundred, and their repos, the most recent contribution first. year: the year asked for; first_year: the
+// year of the oldest task with a pull request the caller may see.
 export interface PullRequests {
   days: number;
+  year: number;
+  first_year: number;
   total: number;
   left_out: number;
   repos: RepoActivity[];
@@ -95,11 +98,11 @@ export interface PullRequests {
 }
 
 export const reposApi = {
-  pullRequests: (days = 91) =>
-    read<PullRequests>("/v1/activity" + query({ days, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), { on: ["task", "repo", "goal"] }, (found: PullRequests) => {
-      // During a deploy, a planner from before this tab answers with no repos. Shown as it is, that would say
-      // there are no pull requests, so it is a failed read.
-      if (!Array.isArray(found?.repos) || found.repos.some((r) => !r.states)) throw new ApiError(502, "Muxxy is being updated");
+  pullRequests: (year: number) =>
+    read<PullRequests>("/v1/activity" + query({ year, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), { on: ["task", "repo", "goal"] }, (found: PullRequests) => {
+      // During a deploy, a planner from before this tab answers with no repos, or with the last days and no year.
+      // Shown as it is, that would say there are no pull requests, or show another year's, so it is a failed read.
+      if (!Array.isArray(found?.repos) || found.repos.some((r) => !r.states) || found.year !== year) throw new ApiError(502, "Muxxy is being updated");
       return found;
     }),
   reposHealth: () => read<ReposHealth>("/v1/repos/health", { on: ["repo"] }),

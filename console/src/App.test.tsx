@@ -142,7 +142,7 @@ test.each([
   forgetRepoHealth();
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/me") return respond({ identity: "operator@example.com", roles });
-    if (url.startsWith("/v1/activity")) return respond({ days: 91, total: 0, left_out: 0, repos: [], prs: [] });
+    if (url.startsWith("/v1/activity")) return respond({ days: 91, year: new Date().getFullYear(), first_year: new Date().getFullYear(), total: 0, left_out: 0, repos: [], prs: [] });
     if (url.startsWith("/v1/repos/health")) return respond({ repos: [{ repo: "o/r", base: { state: "failing", commit: "4c1e9d0", failing: ["npm test"], checks: [] }, default_checks: [], goals: [], reruns: [] }], failing: 1 });
     if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
     return respond({ detail: "not stubbed" }, 404);
