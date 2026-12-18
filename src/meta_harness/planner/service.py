@@ -178,6 +178,7 @@ from meta_harness.planner import (
     filings,
 )
 from meta_harness.planner import refs as ref_rule
+from meta_harness.planner import pickup_api
 from meta_harness.planner.watch import WatchIn
 from meta_harness.planner.sweep import (
     FOLLOW_UP_SECONDS,
@@ -1659,6 +1660,7 @@ def create_app(
                     )
         return reasons
 
+    app.include_router(pickup_api.router(operator, bound_tracker))
     app.include_router(config_api.router(lambda: app.state.pool, operator, events, in_use, filings.pickup_saved))
 
     @app.get("/health")

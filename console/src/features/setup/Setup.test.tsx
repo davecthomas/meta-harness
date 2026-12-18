@@ -14,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-type Have = { github?: boolean | null; keys?: string[]; needed?: string[]; deployment?: boolean; repos?: string[]; account?: string | null; jira?: boolean; goals?: number; fails?: string };
+type Have = { github?: boolean | null; keys?: string[]; needed?: string[]; deployment?: boolean; repos?: string[]; account?: string | null; jira?: boolean; pickup?: "no_status" | "unset" | "chosen"; goals?: number; fails?: string };
 
 // A fake API over one user. sent: each change asked for, by method and address.
 function serve(have: Have) {
@@ -49,6 +49,10 @@ function serve(have: Have) {
     if (url === "/v1/trackers") {
       const jira = { scheme: "jira", title: "Jira", configured: true, signed_in: true, built_in: false, settings: [], goal_settings: [{ name: "project", label: "Project", kind: "choice", required: true, help: "" }], goal_defaults: { project: "ABC" } };
       return answer({ default: "jira", trackers: have.jira === false ? [] : [jira] });
+    }
+    if (url.startsWith("/v1/trackers/jira/pickup")) {
+      const state = have.pickup ?? "no_status";
+      return answer({ state, status: state === "chosen" ? "Ready for Development" : "", said: state === "unset" ? "The Jira project ABC has no pick-up status, so Muxxy picks up none of its issues and files none there. A sysadmin chooses one under Configuration, Issue trackers, Jira, in the project ABC" : "" });
     }
     if (url.includes("/choices/project")) return answer({ choices: [{ value: "ABC", label: "Apps (ABC)" }] });
     if (url.includes("/choices/assignee")) return answer({ choices: [{ value: "acc-pat", label: "Pat Lee (pat@example.com)" }], mine: "", suggested: "acc-pat" });
@@ -246,4 +250,32 @@ test("Use this account in setup is busy from the press, and a refusal shows unde
   expect(failed.textContent).toContain("That account can't be assigned issues in ABC.");
   expect(button.parentElement?.contains(failed)).toBe(true);
   expect(done("workspace")).toBe("false");
+});
+
+const LABEL = "Muxxy works on the open issues with that label.";
+
+test("a tracker with no statuses leaves the label card and the workspace step as they were", async () => {
+  serve({ ...FINISHED, goals: 0, pickup: "no_status" });
+  open("/setup?step=workspace");
+  await screen.findByTestId("setup-panel-workspace");
+  await screen.findByText("Apps (ABC)");
+  expect(screen.queryByTestId("no-pickup-status")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect((await screen.findByTestId("start-label")).textContent).toContain(`A label${LABEL}`);
+  expect(screen.getByTestId("start-label").textContent).not.toContain("pick-up");
+});
+
+test("a project with a pick-up status says on the label card that the issue must be in it", async () => {
+  serve({ ...FINISHED, goals: 0, pickup: "chosen" });
+  open("/setup?step=goal");
+  await waitFor(() => expect(screen.getByTestId("start-label").textContent).toContain("pick-up status, Ready for Development."));
+  expect(screen.getByTestId("start-label").textContent).toContain(LABEL);
+});
+
+test("a project with no pick-up status shows the tracker's refusal in the workspace step and says a sysadmin chooses it", async () => {
+  serve({ ...FINISHED, goals: 0, pickup: "unset" });
+  open("/setup?step=workspace");
+  const warning = await screen.findByTestId("no-pickup-status");
+  expect(warning.textContent).toContain("so Muxxy picks up none of its issues and files none there. A sysadmin chooses one under Configuration");
+  expect(warning.textContent).toContain("Ask a sysadmin to choose one.");
 });
