@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ActivityDay, PullRequests, RepoActivity } from "../../api";
@@ -18,9 +18,16 @@ const repo = (name: string, total: number, days: ActivityDay[] = []): RepoActivi
   repo: name, contributed_at: "2026-11-09T11:00:00Z", total, days,
 });
 
+// The address, and the browser's back button.
 function Where() {
   const where = useLocation();
-  return <div data-testid="where">{where.pathname + where.search}</div>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <div data-testid="where">{where.pathname + where.search}</div>
+      <button onClick={() => navigate(-1)}>Back</button>
+    </>
+  );
 }
 
 const TODAY = new Date(2026, 10, 30, 12);
@@ -78,11 +85,18 @@ test("each repo has its own grid and no state labels, in the planner's order", a
   expect(web.getByText("More")).toBeTruthy();
 });
 
-test("the grid has a cell for each day of the window, and a busier day has a higher level", async () => {
+test("the grid has a cell for each day from January 1 to December 31, and a busier day has a higher level", async () => {
   try {
     show(() => json(FOUND));
     const box = await screen.findByTestId("repo-activity-o/web");
-    expect(within(box).getAllByTestId(/^day-\d{4}-/)).toHaveLength(334);
+    const cells = within(box).getAllByTestId(/^day-\d{4}-/);
+    expect(cells).toHaveLength(365);
+    expect(cells[0].getAttribute("data-testid")).toBe("day-2026-01-01");
+    expect(cells[364].getAttribute("data-testid")).toBe("day-2026-12-31");
+    // A day after today is empty: no level and no popup.
+    expect(within(box).getByTestId("day-2026-12-01").hasAttribute("data-future")).toBe(true);
+    expect(within(box).getByTestId("day-2026-12-01").getAttribute("data-level")).toBeNull();
+    expect(within(box).getByTestId("day-2026-11-30").hasAttribute("data-future")).toBe(false);
     expect(within(box).getByText("Mon")).toBeTruthy();
     expect(within(box).getByText("Fri")).toBeTruthy();
     // 2 actions of the busiest 8 is level 1, and the busiest day is level 4. A day with none is level 0.
@@ -113,7 +127,7 @@ test("a day's popup lists only the counts above zero, and an empty day says so",
   }
 });
 
-test("it says it is loading, then that there are no pull requests and when a repo shows here", async () => {
+test("it says it is loading, then that the year has no activity and when a repo shows here", async () => {
   let answer: (response: Promise<Response>) => void = () => undefined;
   show(() => new Promise((resolve) => { answer = resolve; }));
   expect(screen.getByLabelText("Loading the pull requests")).toBeTruthy();
@@ -121,7 +135,7 @@ test("it says it is loading, then that there are no pull requests and when a rep
 
   answer(json(NONE));
   expect((await screen.findByTestId("no-repo-activity")).textContent).toBe(
-    "No pull requests in 2026A repository shows here once Muxxy opens a pull request in it.",
+    "No activity in 2026A repository shows here in any year Muxxy works on a pull request in it.",
   );
   expect(screen.queryByLabelText("Loading the pull requests")).toBeNull();
 });
@@ -184,6 +198,14 @@ test("the arrows step to the year before and after, put it in the address, and k
   await screen.findByTestId("repo-activity-o/api");
   expect(screen.queryByTestId("repo-activity-o/web")).toBeNull();
   expect((screen.getByLabelText("The year after") as HTMLButtonElement).disabled).toBe(false);
+
+  fireEvent.click(screen.getByLabelText("The year after"));
+  expect(screen.getByTestId("where").textContent).toBe("/repos?tab=activity&year=2026");
+  await screen.findByTestId("repo-activity-o/web");
+  fireEvent.click(screen.getByText("Back"));
+  expect(screen.getByTestId("where").textContent).toBe("/repos?tab=activity&year=2025");
+  await screen.findByTestId("repo-activity-o/api");
+  expect(screen.queryByTestId("repo-activity-o/web")).toBeNull();
 });
 
 test("a link opens on its year, and the arrow before is disabled on the first year with a pull request", async () => {
@@ -192,4 +214,16 @@ test("a link opens on its year, and the arrow before is disabled on the first ye
   expect(asked[0]).toContain("year=2024");
   expect((screen.getByLabelText("The year before") as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByLabelText("The year after") as HTMLButtonElement).disabled).toBe(false);
+  // 2024 is a leap year, all in the past: every day has its cell and none is empty.
+  const cells = within(screen.getByTestId("repo-activity-o/web")).getAllByTestId(/^day-\d{4}-/);
+  expect(cells).toHaveLength(366);
+  expect(cells[365].getAttribute("data-testid")).toBe("day-2024-12-31");
+  expect(cells.some((cell) => cell.hasAttribute("data-future"))).toBe(false);
+});
+
+test("an answer with no year, from a planner from before the year, is a failed read", async () => {
+  const { year: _, ...old } = FOUND;
+  show(() => json({ ...old, days: 91 }));
+  expect((await screen.findByTestId("read-failed")).textContent).toContain("Muxxy is being updated");
+  expect(screen.queryByTestId("repo-activity-o/web")).toBeNull();
 });

@@ -21,7 +21,7 @@
     GET        /v1/sysadmin/self-healing      the goal that fixes System health's issues, and what its card sets (self_healing.py)
     GET        /v1/costs                      costs over time, by source, goal, model and more (costs/api.py)
     GET, PUT   /v1/me/settings                the signed-in user's own settings
-    GET        /v1/activity                   every pull request opened lately, by repo, for the Repos page's Activity
+    GET        /v1/activity                   one year's activity on Muxxy's pull requests, by repo, for the Activity tab
     GET        /v1/overview/report            the planner's report on all running goals (overview.py)
     GET        /v1/overview/spend-today       what every task spent today (UTC), and the five that cost the most
     POST       /v1/overview/ask               answer the operator's question about the work from the same record
@@ -3041,28 +3041,26 @@ def create_app(
 
     @app.get("/v1/activity")
     def pull_request_activity(
-        days: int | None = Query(None, ge=1, le=366),
         year: int | None = None,
         tz: str | None = None,
         who: str = Depends(operator),
     ) -> dict:
-        """Every pull request the meta-harness opened, and their repos by latest contribution, for the Repos
-        page's Activity tab. With a year (2000 to this year), the contributions dated in that calendar year in
-        the time zone tz names; with days (91 when neither is sent), the last days, as a console from before the
-        year did. Every repo a task opened a pull request in is shown. Each repo has its days of activity and its
-        pull requests counted by state. The answer is kept by year, zone and who may see it: this year's until a
-        task or goal changes, an earlier year's for an hour, since only a late merge or close changes its counts."""
+        """The repos with activity on the meta-harness's pull requests in one calendar year (2000 to this year, this
+        year when none is sent), dated in the time zone tz names, by latest contribution, for the Repos page's
+        Activity tab. Every repo a task opened a pull request in can show. Each repo has its days of activity and
+        its pull request count. A console from before the year sends days, which is not read: it gets this year,
+        whose days field it draws as its window. The answer is kept by year, zone and who may see it: this year's
+        until a task or goal changes, an earlier year's for an hour, since only a late event changes its counts."""
         zone = activity.zone_of(tz)
+        year = datetime.now(zone).year if year is None else year
+        activity.check_year(year, zone)
 
         def build() -> tuple[dict, bool]:
             with inbound.reading("the tasks", "Reload the page to try again"):
                 # Every repo a task opened a pull request in, whether or not it is in the registry (Repos,
                 # Settings): a user may have reached it with their own GitHub connection.
-                return activity.activity(cost_facts.every_task(tasks), events, days or 91, tz=tz, year=year), True
+                return activity.activity(cost_facts.every_task(tasks), events, tz=tz, year=year), True
 
-        if year is None:
-            return build()[0]
-        activity.check_year(year, zone)
         current = year == datetime.now(zone).year
         return activity_answers.answer(
             (year, tz or ""),

@@ -43,17 +43,18 @@ function Popup({ date, day }: { date: Date; day: ActivityDay | undefined }) {
   );
 }
 
-// One calendar year, a column for each week from Sunday (up to 53, from the week holding January 1) and a row for
-// each weekday. A day after today or outside the year has no cell. Each day is shaded by its count against the
-// repo's busiest day. A day opens a popup of its counts on hover or focus. The grid scrolls sideways in its box.
+// One calendar year, January 1 to December 31, a column for each week from Sunday (up to 53, from the week holding
+// January 1) and a row for each weekday. Each day up to today is shaded by its count against the repo's busiest
+// day, and opens a popup of its counts on hover or focus. A day after today is an empty outline with no popup.
+// The grid scrolls sideways in its box.
 export function DayGrid({ days, year, today }: { days: ActivityDay[]; year: number; today: Date }) {
   const byDate = new Map(days.map((d) => [d.date, d]));
-  const end = new Date(Math.min(new Date(year, 11, 31).getTime(), new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()));
-  const window = Math.max(0, Math.round((end.getTime() - new Date(year, 0, 1).getTime()) / 86_400_000) + 1);
-  const dates = Array.from({ length: window }, (_, i) => new Date(year, 0, 1 + i));
+  const last = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const length = Math.round((new Date(year + 1, 0, 1).getTime() - new Date(year, 0, 1).getTime()) / 86_400_000);
+  const dates = Array.from({ length }, (_, i) => new Date(year, 0, 1 + i));
   const busiest = Math.max(0, ...dates.map((d) => sum(byDate.get(key(d)))));
   const offset = new Date(year, 0, 1).getDay();
-  const weeks = Math.ceil((offset + window) / 7);
+  const weeks = Math.ceil((offset + length) / 7);
   // A month is named over the week that holds its first day, and January over the first week. The first name is
   // left out when the next one would sit on top of it.
   const starts = dates.flatMap((d, i) => (i === 0 || d.getDate() === 1 ? [{ week: Math.floor((offset + i) / 7), name: MONTHS[d.getMonth()] }] : []));
@@ -69,6 +70,10 @@ export function DayGrid({ days, year, today }: { days: ActivityDay[]; year: numb
           <Text key={row} size="xs" c="dimmed" style={{ gridRow: row + 2, gridColumn: 1, lineHeight: `${CELL}px`, paddingRight: 4 }}>{["Mon", "Wed", "Fri"][(row - 1) / 2]}</Text>
         ))}
         {dates.map((d, i) => {
+          const place = { gridRow: ((offset + i) % 7) + 2, gridColumn: Math.floor((offset + i) / 7) + 2, width: CELL, height: CELL, borderRadius: 2 };
+          if (d > last) {
+            return <Box key={key(d)} aria-hidden data-testid={`day-${key(d)}`} data-future style={{ ...place, boxShadow: "inset 0 0 0 1px var(--day-0)" }} />;
+          }
           const day = byDate.get(key(d));
           const count = sum(day);
           const level = levelOf(count, busiest);
@@ -80,7 +85,7 @@ export function DayGrid({ days, year, today }: { days: ActivityDay[]; year: numb
                 aria-label={`${long(d)}: ${count} ${count === 1 ? "action" : "actions"}`}
                 data-testid={`day-${key(d)}`}
                 data-level={level}
-                style={{ gridRow: ((offset + i) % 7) + 2, gridColumn: Math.floor((offset + i) / 7) + 2, width: CELL, height: CELL, borderRadius: 2, background: `var(--day-${level})` }}
+                style={{ ...place, background: `var(--day-${level})` }}
               />
             </Tooltip>
           );

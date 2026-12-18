@@ -1416,13 +1416,16 @@ def test_activity_counts_each_repos_pull_requests(api, parts):
         "pr_url": "https://github.com/someone/unlisted/pull/1",
     }  # fmt: skip
 
-    shown = api.get("/v1/activity", headers=OPERATOR).json()
+    this = datetime.now(timezone.utc).year
+    shown = api.get("/v1/activity", params={"year": this, "tz": "UTC"}, headers=OPERATOR).json()
 
     assert set(shown) == {"days", "year", "first_year", "total", "repos"}
     entries = {r["repo"]: r for r in shown["repos"]}
     assert [r["total"] for r in (entries[REPO], entries["someone/unlisted"])] == [4, 1]
     assert set(entries[REPO]) == {"repo", "contributed_at", "total", "days"}
-    assert api.get("/v1/activity", params={"days": 0}, headers=OPERATOR).status_code == 422
+    # With no year it is the current one, in the viewer's zone. A console from before the year sends days, unread.
+    assert api.get("/v1/activity", headers=OPERATOR).json() == shown
+    assert api.get("/v1/activity", params={"days": 91}, headers=OPERATOR).json()["year"] == this
     bad = api.get("/v1/activity", params={"tz": "Mars/Olympus"}, headers=OPERATOR)
     assert bad.status_code == 422 and "Mars/Olympus" in bad.text and "Reload the page" in bad.text
     assert api.get("/v1/activity", params={"tz": "America/Chicago"}, headers=OPERATOR).status_code == 200
@@ -1436,6 +1439,9 @@ def test_activity_refuses_a_year_out_of_range_and_keeps_each_years_answer(api, p
 
     bad = api.get("/v1/activity", params={"year": 1999}, headers=OPERATOR)
     assert bad.status_code == 422 and "1999" in bad.text and "Pick a year" in bad.text
+    future = datetime.now(timezone.utc).year + 2
+    bad = api.get("/v1/activity", params={"year": future}, headers=OPERATOR)
+    assert bad.status_code == 422 and str(future) in bad.text
 
     monkeypatch.setattr(kept, "_heard", time.monotonic())
     built = []
