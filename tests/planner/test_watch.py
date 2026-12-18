@@ -475,6 +475,15 @@ def test_a_goals_read_says_when_it_last_took_issues_in_and_which(api, parts):
     assert api.get(f"/v1/goals/{plain.json()['id']}", headers=OPERATOR).json()["watch"] is None
 
 
+def test_a_failed_read_of_what_a_goal_took_in_is_said_and_the_held_count_is_given():
+    def broken(*args, **kwargs):
+        raise RuntimeError("down")
+
+    goal = {"id": "g-1", "watch": {"repos": [], "since": "x", "stopped_at": None}}
+    served = watch.served(goal, broken, 3)
+    assert served["last"] is None and served["unread"] is True and served["held"] == 3
+
+
 def test_goal_watch_set_is_a_registered_schema():
     schemas = json.loads((REPO_ROOT / "tests" / "events" / "registered_schemas.json").read_text())
     assert schemas["goal_watch_set v1"]["required"] == ["goal_id", "on", "by"]

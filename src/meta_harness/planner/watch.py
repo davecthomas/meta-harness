@@ -244,17 +244,20 @@ def _time(value: Any) -> datetime:
     return found if found.tzinfo else found.replace(tzinfo=UTC)
 
 
-def served(goal: dict[str, Any], read: Callable[..., dict[str, Any]]) -> dict[str, Any] | None:
-    """The goal's watch as its page shows it, with `last`; None for a goal that watches nothing. Events that
-    cannot be read leave `last` null, and the goal is still shown."""
+def served(goal: dict[str, Any], read: Callable[..., dict[str, Any]], held: int | None = None) -> dict[str, Any] | None:
+    """The goal's watch as its page shows it, with `last`; None for a goal that watches nothing. held: how many
+    issues the goal holds, counted where its board counts them, so the line and the board agree. Events that
+    cannot be read leave `last` null and `unread` true, and the goal is still shown."""
     if not goal.get("watch"):
         return None
     try:
         last = last_taken(read, goal["id"])
     except Exception as err:  # noqa: BLE001 - a goal's page does not fail for want of what it took in last
         log.warning("goal %s: could not read what it took in last: %s", goal["id"], err, extra={"problem": "outside"})
-        last = None
-    return {**goal["watch"], "read_at": goal["watch"].get("read_at"), "last": last}
+        last, unread = None, True
+    else:
+        unread = False
+    return {**goal["watch"], "read_at": goal["watch"].get("read_at"), "last": last, "held": held, "unread": unread}
 
 
 def register(

@@ -190,6 +190,10 @@ export interface GoalWatch {
   // When a look first read the label; empty until one has. A goal from before it has none.
   read_at?: string | null;
   last: { at: string; refs: string[] } | null;
+  // How many issues the goal holds, counted as its board counts them.
+  held?: number | null;
+  // True when what it took in could not be read.
+  unread?: boolean;
 }
 
 export interface IssueLink {
