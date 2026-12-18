@@ -156,6 +156,7 @@ from meta_harness.planner import (
     start_after,
     start_items,
     store,
+    take_back,
     themes,
     unstick_api,
     self_healing,
@@ -1571,10 +1572,7 @@ def create_app(
         and said gets a sentence for it and for each one moved from a goal that has ended."""
         pairs = checked_refs(refs, goal["repos"], goal.get("tracker") or "github", goal.get("tracker_settings"))
         with app.state.pool.connection() as conn:
-            added = store.add_refs(conn, goal["id"], pairs, said)
-        for ref in added:
-            events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
-        return added
+            return take_back.hold(conn, goal["id"], who, pairs, events, said)
 
     def goal_settings(given: str | None) -> dict:
         """A tracker's goal settings from a query string's JSON. 422 for anything but an object."""
@@ -2939,7 +2937,7 @@ def create_app(
         said: list[str] = []
         added = await asyncio.to_thread(add, goal, who, body.refs, said)
         # Each to its pick-up status first, so the goal takes it in as it takes an issue that is ready.
-        said += await ready.move_picked(goal_tracker(tracker, goal), added)
+        said += await take_back.pick_up(goal_tracker(tracker, goal), added)
         if added and goal["status"] == "active":
             passes.once("sweep of one goal", sweep_one(goal))
         # What happened to an issue another goal had, for the console to say.

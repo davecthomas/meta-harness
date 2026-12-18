@@ -230,6 +230,14 @@ class OwnTracker:
         await asyncio.to_thread(self._all, query, (row["id"],))
         return True
 
+    async def rewrite(self, ref: str, title: str, body: str) -> None:
+        """Replaces the issue's title and body."""
+        outbound.require(title, "an issue's title", outbound.OWN, title=True)
+        outbound.require(body, "an issue's body", outbound.OWN)
+        await asyncio.to_thread(self._one, ref)
+        query = "UPDATE planner.own_issue SET title = %s, body = %s, updated_at = now() WHERE id = %s"
+        await asyncio.to_thread(self._all, query, (title, body, parse_ref(ref)))
+
     async def set_status(self, ref: str, status: str) -> bool:
         if status not in STATUSES:
             raise ValueError(f"{status!r} is not one of {', '.join(STATUSES)}")

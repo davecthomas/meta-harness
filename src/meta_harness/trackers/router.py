@@ -109,6 +109,10 @@ class WithOwn:
     async def remove_label(self, ref: str, label: str) -> None:
         await self._of(ref).remove_label(ref, label)
 
+    async def rewrite(self, ref: str, title: str, body: str) -> None:
+        # The issue's own content, not its progress: written whatever the tracker shows by itself.
+        await self._of(ref).rewrite(ref, title, body)
+
     async def set_status(self, ref: str, status: str) -> bool:
         tracker = self._of(ref) if self.tells_status(ref, status) else None
         return await tracker.set_status(ref, status) if tracker else False
@@ -245,6 +249,9 @@ class Trackers:
 
     async def remove_label(self, ref: str, label: str) -> None:
         await self.for_ref(ref).remove_label(ref, label)
+
+    async def rewrite(self, ref: str, title: str, body: str) -> None:
+        await self.for_ref(ref).rewrite(ref, title, body)
 
     async def set_status(self, ref: str, status: str) -> bool:
         return await self.for_ref(ref).set_status(ref, status)

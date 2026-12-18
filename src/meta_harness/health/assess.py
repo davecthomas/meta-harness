@@ -14,6 +14,8 @@ of a problem already checked, filed or being fixed never starts one. The answer 
 (`assessment`), so a retry or a later pass pays for nothing. A kept not_a_bug or unsure answer is checked again only
 when a file it read changed, the week's count reached AGAIN_AT times the count it was made at, or a plan of the
 Self-healing system goal left the problem's issue out since (store.plan_left_out), whose reason it then reads.
+A problem that is logged again after a plan left its issue out is checked again whatever its kept verdict, once for
+each leave-out (filing.back_from_left_out): a bug has its issue written again and taken back into the goal.
 
 What the call reads is built by code, each part fenced and labeled as untrusted data: the facts and the newest
 messages scrubbed (filing.scrub) but not masked, the week's messages folded into shapes with their counts
@@ -378,18 +380,24 @@ async def _answer(
     )
 
 
+def left_out_since(kept: Check, row: dict[str, Any]) -> bool:
+    """Whether a plan of the Self-healing system goal left the problem's issue out after the check was made, so
+    its reason has not been read yet. Any verdict, a bug included. row: the problem's row as kept."""
+    left = row.get("plan_left_out")
+    try:
+        return isinstance(left, dict) and datetime.fromisoformat(str(left.get("at"))) > datetime.fromisoformat(kept.at)
+    except ValueError:
+        return False
+
+
 def due_again(kept: Check, row: dict[str, Any], week: int) -> bool:
     """Whether a kept answer is to be checked again: a not_a_bug or unsure one whose problem's issue a plan left out
     since, whose week count reached AGAIN_AT times the count it was made at, or a file it read changed. A bug is
     never checked again: it is filed. row: the problem's row as kept."""
     if kept.bug:
         return False
-    left = row.get("plan_left_out")
-    try:
-        if isinstance(left, dict) and datetime.fromisoformat(str(left.get("at"))) > datetime.fromisoformat(kept.at):
-            return True
-    except ValueError:
-        pass
+    if left_out_since(kept, row):
+        return True
     if week >= AGAIN_AT * max(kept.week, 1):
         return True
     return digests(kept.digests) != kept.digests
@@ -431,10 +439,12 @@ async def checked(
     transport: httpx.AsyncBaseTransport | None = None,
     now: datetime | None = None,
     closed: datetime | None = None,
+    left_out: bool = False,
 ) -> tuple[Check, bool]:
     """The problem's kept check while it holds, else a new one, kept at once and recorded on `events` (when given).
     closed: the issue close the problem came back after, which a check is made for once; None before filing, which
-    reuses any check kept. Returns the check and whether it was paid for now. problem: as store.one gives it, with
+    reuses any check kept. left_out: a plan left the problem's issue out, so a check made before that, a bug
+    included, is made again once (left_out_since). Returns the check and whether it was paid for now. problem: as store.one gives it, with
     its row.
 
     Raises:
@@ -444,8 +454,9 @@ async def checked(
     now = now or datetime.now(UTC)
     row, signature = problem["row"], str(problem["signature"])
     kept = Check.of(store.checked(row, closed, any_close=closed is None))
-    if kept is not None and not await asyncio.to_thread(due_again, kept, row, int(problem["counts"]["week"])):
-        return kept, False
+    if kept is not None and not (left_out and left_out_since(kept, row)):
+        if not await asyncio.to_thread(due_again, kept, row, int(problem["counts"]["week"])):
+            return kept, False
     if await asyncio.to_thread(off):
         # Not a failure: nothing was asked, so nothing counts toward the day's failures.
         raise filing.FilingError(filing.CHECKS_OFF, sent=False)

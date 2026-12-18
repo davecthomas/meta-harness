@@ -252,6 +252,15 @@ class Tracker(Protocol):
         """
         ...
 
+    async def rewrite(self, ref: str, title: str, body: str) -> None:
+        """Replaces the issue's title and description with these, both from `outbound.prepare` (a plain string is
+        refused, TypeError). For an issue Muxxy wrote and writes again, such as one System health drafts anew.
+
+        Raises:
+            TrackerError: The tracker refused the change; the message gives its reason.
+        """
+        ...
+
     async def mark(self, ref: str) -> None:
         """Makes the issue carry the meta-harness's label (MARK_LABEL, or the deployment's). An adapter calls
         it itself before every write to an issue (a comment, a status, a pull request's link) and creates

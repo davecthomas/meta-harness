@@ -61,6 +61,8 @@ class Tracker:
         self.ready: list[str] = []
         self.assigned: list[tuple[str, str]] = []
         self.reopened: list[str] = []
+        # Each issue written again: its ref, title and body.
+        self.rewritten: list[tuple[str, str, str]] = []
         self.refuse = refuse
         self.types = types
         self.gone: set[str] = set()
@@ -102,6 +104,12 @@ class Tracker:
         outbound.require(body, "a comment", outbound.JIRA)
         self.comments.append((ref, str(body)))
         return ""
+
+    async def rewrite(self, ref: str, title: str, body: str) -> None:
+        outbound.require(title, "an issue's title", outbound.JIRA, title=True)
+        outbound.require(body, "an issue's body", outbound.JIRA)
+        self.rewritten.append((ref, str(title), str(body)))
+        self.issues[ref] = replace(self.issues[ref], title=str(title), body=str(body))
 
     async def add_label(self, ref: str, label: str) -> None:
         self.relabeled.append((ref, "+", label))
