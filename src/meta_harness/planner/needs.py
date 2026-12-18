@@ -25,10 +25,12 @@ be stuck. The planner's `watch` pass reads the whole list on a pace and tells ea
 
 from meta_harness import inbound
 import asyncio
+import contextvars
 import json
 import logging
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from fastapi import Depends, FastAPI
@@ -59,6 +61,9 @@ log = logging.getLogger("meta_harness.planner")
 OPEN = ("planning", "active", "stalled", "budget_exhausted")
 # Every need of a goal, not the few a row on a page shows.
 ALL = 50
+# How many goals' needs are read at once (gather_both). Each goal waits on the Task API and the database, and one
+# after another, a deployment with many open goals made the list take seconds.
+GOALS_AT_ONCE = 6
 
 
 def missing_scopes(goal: dict) -> list[str]:
@@ -314,26 +319,14 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     held: list[dict] = []
     with db.session(autocommit=True) as conn:
         goals = [goal for goal in store.list_goals(conn, [*OPEN, "paused"]) if asks_of(goal)]
-    for goal in goals:
-        title = goal.get("title") or (goal.get("statement") or "")[:120]
-        try:
-            its_tasks = membership.current(tasks.list(None, goal["id"], None))
-            needs = of_goal(goal, its_tasks)
-        except Exception as err:  # noqa: BLE001 - one goal's trouble does not hide the others' needs
-            # Most often the task API did not answer.
-            log.warning(
-                "could not read what goal %s needs: %s: %s",
-                goal["id"],
-                type(err).__name__,
-                err,
-                extra={"problem": "outside"},
-            )
-            continue
-        found += [{**need, "goal": title} for need in needs]
-        try:
-            held += waiting_of_goal(goal, its_tasks)
-        except Exception as err:  # noqa: BLE001 - the needs are still the answer
-            log.info("goal %s: what an outage holds of it could not be read, and is read again: %s", goal["id"], err)
+    if goals:
+        # Each goal in a copy of the caller's context, so it is read as the same work, by the same reader.
+        with ThreadPoolExecutor(max_workers=GOALS_AT_ONCE, thread_name_prefix="needs") as pool:
+            parts = [pool.submit(contextvars.copy_context().run, _goal_part, goal, tasks) for goal in goals]
+            for part in parts:
+                its_needs, its_held = part.result()
+                found += its_needs
+                held += its_held
     try:
         for task in tasks.held_by("outside"):
             if not task.get("goal_id") and (system := held_by(task)):
@@ -367,6 +360,31 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     seen: set[str] = set()
     apart = [item for item in held if not (item["key"] in seen or seen.add(item["key"]))]
     return [{**need, "key": key_of(need), "said": actions.said_of(need)} for need in found], apart
+
+
+def _goal_part(goal: dict, tasks: Any) -> tuple[list[dict], list[dict]]:
+    """One goal's part of gather_both: its needs, each with the goal's title, and the work an outside system holds
+    of it. A goal that cannot be read is logged and has no part, so the other goals' needs are still listed."""
+    title = goal.get("title") or (goal.get("statement") or "")[:120]
+    try:
+        its_tasks = membership.current(tasks.list(None, goal["id"], None))
+        needs = of_goal(goal, its_tasks)
+    except Exception as err:  # noqa: BLE001 - one goal's trouble does not hide the others' needs
+        # Most often the task API did not answer.
+        log.warning(
+            "could not read what goal %s needs: %s: %s",
+            goal["id"],
+            type(err).__name__,
+            err,
+            extra={"problem": "outside"},
+        )
+        return [], []
+    held: list[dict] = []
+    try:
+        held = waiting_of_goal(goal, its_tasks)
+    except Exception as err:  # noqa: BLE001 - the needs are still the answer
+        log.info("goal %s: what an outage holds of it could not be read, and is read again: %s", goal["id"], err)
+    return [{**need, "goal": title} for need in needs], held
 
 
 def unmoved_part(events: Any) -> list[dict]:

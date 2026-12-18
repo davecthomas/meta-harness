@@ -196,7 +196,7 @@ from meta_harness.planner.sweep import (
 from meta_harness.planner.tracker import Tracker, TrackerError, outside_author, parse_ref
 from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
-from meta_harness.trackers.base import ASSIGNEE, Source
+from meta_harness.trackers.base import ASSIGNEE, Source, read_each
 from meta_harness.supervisor import explain, failures, ledger, pulls
 from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
@@ -2695,12 +2695,15 @@ def create_app(
         # An update is a model's words about the goal as it stood when written. Once the goal has moved (a plan
         # approved, a goal canceled, a task merged), those words are about a goal that is gone: the page is told
         # so at once, and the planner writes the new one now, not at its next pass.
-        moved = False
         # A goal that only planned gets one update after its approval, which says Build this plan starts it.
         planned = goal_moves.planned_only(goal)
-        if updates.settings()["enabled"] and (goal["status"] not in ("met", "canceled", "paused") or planned):
+
+        async def current() -> bool:
+            """Whether the goal has moved since its latest update; False when that cannot be told."""
+            if not updates.settings()["enabled"] or (goal["status"] in ("met", "canceled", "paused") and not planned):
+                return False
             try:
-                moved = await updates.stale(goal, tasks, events)
+                return await updates.stale(goal, tasks, events)
             except Exception as err:  # noqa: BLE001 - the page still shows the last update, as written
                 # updates.stale reads the event, task and tracker services, which are most often what failed.
                 log.error(
@@ -2709,9 +2712,23 @@ def create_app(
                     err,
                     extra={"problem": "outside"},
                 )
+                return False
+
+        def stored() -> tuple[bool, list[dict], dict | None]:
+            """Whether the goal has had its share of updates, its updates as written, and where its plan stands."""
+            return updates.at_cap(goal_id), updates.latest(goal_id), updates.plan_standing(goal)
+
+        def needed() -> list[dict]:
+            """What the goal needs now, from the one list every page reads."""
+            return needs.by_id(goal_id, tasks)[1] if goal["status"] not in ("met", "canceled") else []
+
+        # The page waits for each of these, and none needs another's answer: read one after another, the update's
+        # check and the needs each waited on the Task API and the event service in turn.
+        moved, (capped, written, standing), needed_now = await asyncio.gather(
+            current(), asyncio.to_thread(stored), asyncio.to_thread(needed)
+        )
         # A goal that has had all the updates the configuration allows gets no more: trying again on every read
         # of the page only logged the same refusal every 15 seconds (2026-12-02). A raised limit lets it write.
-        capped = await asyncio.to_thread(updates.at_cap, goal_id)
         if moved and goal_id not in app.state.updates_writing and not capped:
             app.state.updates_writing.add(goal_id)
 
@@ -2741,8 +2758,6 @@ def create_app(
             task = passes.once("rewrite of a goal's update", rewrite())
             app.state.update_tasks.add(task)
             task.add_done_callback(app.state.update_tasks.discard)
-        written = await asyncio.to_thread(updates.latest, goal_id)
-        standing = await asyncio.to_thread(updates.plan_standing, goal)
         most = int(updates.settings()["max_per_goal"])
         says = plain_words.updates_served(
             {
@@ -2769,9 +2784,7 @@ def create_app(
             # The panel's own sentences about its updates, as the server says them (said.py UPDATES).
             "says": says,
             # What the goal needs now, from the one list every page reads: the panel's rows and buttons.
-            "needs": (await asyncio.to_thread(needs.by_id, goal_id, tasks))[1]
-            if goal["status"] not in ("met", "canceled")
-            else [],
+            "needs": needed_now,
             "enabled": bool(updates.settings()["enabled"]),
             "error": app.state.update_errors.get(goal_id),
         }
@@ -2822,19 +2835,21 @@ def create_app(
 
     async def read_missing_titles(goal: dict, shown: list[dict]) -> None:
         """Give a row with no task and no title the issue's title, read from its tracker and kept on the link,
-        so a goal that started shows it before a sweep has read the issue. A failed read leaves the row as it was."""
-        source = goal_tracker(tracker, goal)
-        for row in shown:
-            if row["title"] or row["task_id"]:
-                continue
-            try:
-                issue = await source.read(row["ref"])
-            except Exception as err:  # noqa: BLE001 - a title is a convenience: the page loads without it
+        so a goal that started shows it before a sweep has read the issue. A failed read leaves the row as it was.
+        The page waits for these, so they are read together (read_each), not one after another."""
+        untitled = [row for row in shown if not (row["title"] or row["task_id"])]
+        if not untitled:
+            return
+        read = await read_each(goal_tracker(tracker, goal).read, [row["ref"] for row in untitled])
+        for row in untitled:
+            issue = read[row["ref"]]
+            if isinstance(issue, str):
+                # A title is a convenience: the page loads without it.
                 log.warning(
                     "goal %s: could not read the title of %s: %s",
                     goal["id"],
                     row["ref"],
-                    err,
+                    issue,
                     extra={"problem": "outside"},
                 )
                 continue

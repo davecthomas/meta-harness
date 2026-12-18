@@ -105,7 +105,7 @@ from meta_harness import db, errors, goal_repos, outside
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers import jira
-from meta_harness.trackers.base import TODO, TrackerError
+from meta_harness.trackers.base import TODO, TrackerError, read_each
 from meta_harness.health import store as health_store
 from meta_harness.planner import (
     person_steps,
@@ -333,16 +333,18 @@ async def follow_up_goal(
 async def refresh_states(goal: dict, tracker: Tracker, events: Events, result: SweepResult | None = None) -> list[str]:
     """Record each issue the goal holds as open that has closed on the tracker, as a sweep would, for a goal
     no sweep covers: without it the goal's record keeps the state its last sweep saw, and its page shows a
-    closed issue as open. Returns what could not be read; those keep the state they had."""
+    closed issue as open. Returns what could not be read; those keep the state they had.
+
+    A goal's page waits for this, so the issues are read together (read_each): read one at a time, the page
+    waited for each read in turn."""
     tracker = goal_tracker(tracker, goal)
     errors: list[str] = []
-    for link in await asyncio.to_thread(_links, goal["id"]):
-        if link["state"] != "open":
-            continue
-        try:
-            issue = await tracker.read(link["ref"])
-        except (TrackerError, ValueError) as err:
-            errors.append(f"{link['ref']}: {err}")
+    held = [link for link in await asyncio.to_thread(_links, goal["id"]) if link["state"] == "open"]
+    read = await read_each(tracker.read, [link["ref"] for link in held])
+    for link in held:
+        issue = read[link["ref"]]
+        if isinstance(issue, str):
+            errors.append(f"{link['ref']}: {issue}")
             continue
         if issue.state != "closed":
             continue
