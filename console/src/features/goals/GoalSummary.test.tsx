@@ -70,6 +70,24 @@ test("a label kept under More opens step 4", () => {
   expect(screen.getByText("The spec")).toBeTruthy();
 });
 
+test("a label with no watch says what it does; a watching goal and no label do not", () => {
+  const line = /join it until the goal is met/;
+  const { unmount } = render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalSummary goal={goal()} open />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(screen.getByText(line)).toBeTruthy();
+  unmount();
+  show(goal({ watch: { repos: [], since: "2026-11-08T20:41:00Z", stopped_at: null, last: null } }));
+  expect(screen.queryByText(line)).toBeNull();
+  document.body.innerHTML = "";
+  show(goal({ label: null }));
+  expect(screen.queryByText(line)).toBeNull();
+});
+
 test("picked issues with no label say so, and a goal not started says so", () => {
   show(goal({ label: null, started_at: null }));
   expect(screen.getByText("Picked issues")).toBeTruthy();

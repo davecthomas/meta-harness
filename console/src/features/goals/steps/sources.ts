@@ -7,10 +7,10 @@ import { IconEye, IconFileDescription, IconHeartbeat, IconListCheck, IconWriting
 export type Source = "issues" | "spec" | "describe" | "watch" | "self_healing";
 // sysadmin: only a sysadmin sees the card, and only a sysadmin may start its goal.
 export const SOURCES: { value: Source; label: string; says: string; icon: typeof IconListCheck; sysadmin?: boolean }[] = [
-  { value: "issues", label: "Issues that already exist", says: "Muxxy works on open issues as they are. Choose them by label, pick them by hand, or use the ones assigned to Muxxy.", icon: IconListCheck },
+  { value: "issues", label: "Issues that already exist", says: "Muxxy works on open issues as they are. With a label, issues that get the label later join too, until the goal is met. Choose them by label, pick them by hand, or use the ones assigned to Muxxy.", icon: IconListCheck },
   { value: "spec", label: "A spec or an epic", says: "A planner splits a document or an epic into tasks. Planning costs money. You approve the plan before any task runs.", icon: IconFileDescription },
   { value: "describe", label: "I'll describe it", says: "A planner splits your description into tasks. Planning costs money. You approve the plan before any task runs.", icon: IconWriting },
-  { value: "watch", label: "Watch a label", says: "Muxxy takes in each open issue with a label, now and later, and plans and fixes it. You set a budget for each month.", icon: IconEye },
+  { value: "watch", label: "Watch a label", says: "Muxxy takes in each open issue with a label, now and later, and plans and fixes it. The goal stays open after its issues close. You set a budget for each month.", icon: IconEye },
   { value: "self_healing", label: "Self-healing system", says: "Muxxy fixes the problems System health finds in Muxxy itself, and tests that each fix worked.", icon: IconHeartbeat, sysadmin: true },
 ];
 // The value a source has in the address (?from=), the server's name for the preset included.
