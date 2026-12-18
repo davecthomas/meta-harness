@@ -4281,6 +4281,16 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   problem for good, and reopened brings it back; any other close keeps the problem filed, and its return reopens
   the issue. An issue that is gone is offered to be filed again. `health_issue_filed` records each filing.
   Suggestions or System health off files nothing.
+  Code check (`health/assess.py`): before it files a problem, or opens a closed issue again, System health asks
+  the `health_check` job whether the code shows a fault in Muxxy (bug, not_a_bug or unsure). The answer is kept on
+  the problem. A kept not_a_bug or unsure answer is checked again when a file it read changed, when the week's count
+  grew by half, or when a plan of the Self-healing system goal left the problem's issue out
+  (`store.plan_left_out`), whose reason the check then reads. A problem logged again after that leave-out is
+  checked again whatever its kept answer, once for each leave-out (`filing.back_from_left_out`, in the sweep).
+  A bug rewrites the issue's title and body from the check (`Tracker.rewrite`) and takes the issue back into the goal
+  (`planner/take_back.py`, which Add back, `POST /v1/goals/{goal_id}/issues`, uses too), so it is no longer under
+  Removed, and records the move (`verifying.record`). Not a bug leaves the issue out, and the Health card says why
+  with the check's reason. Unsure changes nothing and keeps the verdict. The limits on failed checks hold.
   Summaries (`health/summary.py`): each sweep, the `health_issue` job writes two or three plain sentences on every
   undismissed problem, of any kind (`store.summarized`): what broke and what it affects. Summaries
   go on while filing or System health is off, and a problem that stops qualifying loses its summary. What happens

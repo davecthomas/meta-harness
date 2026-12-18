@@ -39,6 +39,10 @@ read once a day after that, and one that is gone is offered to be filed again. W
 changes, the open issue gains the label or loses it, once for each change, so a label a person adds or takes off by
 hand stays; an issue filed before the label was fixed gains it once, unless its problem is held.
 
+A problem logged again after a plan of the Self-healing system goal left its issue out is checked again, once for
+each leave-out (back_from_left_out): a bug has its issue written again and taken back into the goal; any other
+answer leaves it out.
+
 A problem's summary opens its issue's body under "In short": what its check says the line reports, else
 health/summary.py's. One written or rewritten after the issue was filed rides on the next comment; the first one an
 issue gets is posted by itself when no comment is due.
@@ -83,6 +87,8 @@ CHANGED_BY = 0.5
 # How long an automatic filing that failed waits before it is tried again.
 RETRY_AFTER = timedelta(hours=1)
 # How many problems one sweep files on its own: a sweep that finds many high at once spreads them over passes.
+# Who System health acts as when it takes an issue back into a goal.
+MUXXY_HEALTH = "Muxxy Health"
 MOST_PER_PASS = 3
 # How long a filing under way holds the problem before another may start: longer than any filing takes.
 FILING_HOLDS = timedelta(minutes=10)
@@ -1265,11 +1271,137 @@ async def _checked_back(
     return found
 
 
+def _logged_after_left_out() -> list[str]:
+    """The filed problems with an open issue that was logged again after a plan of the Self-healing system goal
+    left the issue out, newest first, at most MOST_PER_PASS of them. One whose kept check was made after the
+    leave-out and found no fault, or could not tell, was checked for it already: it is left as it is."""
+    with db.session(autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT signature, assessment, plan_left_out FROM planner.health_problem WHERE state = %s "
+            "AND issue_ref IS NOT NULL AND issue_closed_at IS NULL AND issue_missing_at IS NULL "
+            "AND plan_left_out IS NOT NULL AND last_seen > (plan_left_out->>'at')::timestamptz "
+            "ORDER BY last_seen DESC",
+            (rules.FILED,),
+        ).fetchall()
+    due = []
+    for signature, kept, left in rows:
+        found = assess.Check.of(kept)
+        if found is None or found.bug or assess.left_out_since(found, {"plan_left_out": left}):
+            due.append(str(signature))
+    return due[:MOST_PER_PASS]
+
+
+def _left_out_goal(goal_id: str, ref: str) -> tuple[dict[str, Any], str] | None:
+    """The goal a plan left the issue out of, and the repo its link names, while the goal is open and the issue
+    is still listed as removed from it (planner/membership.py); None otherwise."""
+    from meta_harness.planner import membership
+    from meta_harness.planner import store as planner_store
+
+    with db.session(autocommit=True) as conn:
+        try:
+            goal = planner_store.get(conn, goal_id)
+        except planner_store.NotFound:
+            return None
+    if goal["status"] in ("met", "canceled"):
+        return None
+    removed = {link["ref"]: link for link in membership.removed(goal_id)}
+    return (goal, str(removed[ref]["repo"])) if ref in removed else None
+
+
+async def _rewrite_and_take_back(
+    tracker: Any,
+    events: Any,
+    problem: dict[str, Any],
+    found: "assess.Check",
+    named: dict[str, str],
+    now: datetime,
+) -> bool:
+    """Writes the issue again from a check that found a bug, and takes it back into the goal whose plan left it
+    out, so it is the goal's again and no longer listed under Removed. Returns whether it was taken back."""
+    from meta_harness.planner import take_back
+
+    row, signature = problem["row"], str(problem["signature"])
+    ref, goal_id = str(row["issue_ref"]), str(row["plan_left_out"].get("goal_id") or "")
+    held = await asyncio.to_thread(_left_out_goal, goal_id, ref)
+    if held is None:
+        return False
+    goal, repo = held
+    health = await asyncio.to_thread(health_settings.current)
+    writer = _by_ref(tracker, ref)
+    problem["summary"] = found.reports
+    title = scrub(found.title or found.reports, named)[:TITLE_CHARS]
+    text = scrub(body(problem, found, health.repo, named), named)
+    await writer.rewrite(
+        ref,
+        await outbound.for_tracker(title, ref, outbound.TITLE, outbound.GENERATED),
+        await outbound.for_tracker(text, ref, outbound.BODY, outbound.GENERATED),
+    )
+    await asyncio.to_thread(_set, signature, summary_told=found.reports, summary_told_at=now)
+    added = await take_back.take_back(goal, MUXXY_HEALTH, [(ref, repo)], events, tracker)
+    if added:
+        _changed(
+            events, row, f"its check, made after the plan left its issue out, found a bug, so {goal_id} has it again"
+        )
+    return bool(added)
+
+
+async def back_from_left_out(
+    tracker: Any,
+    events: Any,
+    transport: httpx.AsyncBaseTransport | None = None,
+    now: datetime | None = None,
+) -> list[str]:
+    """For each filed problem logged again after a plan of the Self-healing system goal left its issue out: runs
+    the code check again, once for each leave-out (health/assess.py), which reads the plan's reason. A bug has its
+    issue's title and body written again from the check, and the issue goes back into the goal. A check that finds
+    no fault leaves the issue out, and the Health card says why. An unsure one leaves the problem as it is, with
+    the verdict kept. Returns the signatures taken back. One that fails is logged and tried at the next pass."""
+    from meta_harness.planner import store as planner_store
+
+    now = now or datetime.now(UTC)
+    taken: list[str] = []
+    for signature in await asyncio.to_thread(_logged_after_left_out):
+
+        def read(signature: str = signature) -> dict[str, Any]:
+            with db.session(autocommit=True) as conn:
+                return store.one(conn, signature, now)
+
+        try:
+            problem = await asyncio.to_thread(read)
+            named = await asyncio.to_thread(titles, [*problem["tasks"], *problem["goals"]])
+            found, paid = await assess.checked(problem, named, events, transport, now, left_out=True)
+            if not found.bug:
+                if paid:
+                    _changed(events, problem["row"], "its check, made after the plan left its issue out, was kept")
+                continue
+            if await _rewrite_and_take_back(tracker, events, problem, found, named, now):
+                taken.append(signature)
+        except store.NotFound:
+            continue
+        except FilingError as err:
+            if err.sent:
+                log.warning(
+                    "system health could not check problem %s, whose issue a plan left out: %s",
+                    signature,
+                    err,
+                    extra={"problem": "outside"},
+                )
+        except (TrackerError, ValueError, outbound.Blocked, planner_store.GoalError) as err:
+            log.warning(
+                "system health could not take the issue of problem %s back into its goal: %s. It tries again at "
+                "the next pass",
+                signature,
+                err,
+                extra={"problem": "outside"},
+            )
+    return taken
+
+
 async def sweep(tracker: Any, events: Any, host: Any = None) -> None:
     """System health's filing pass (`_sweep`), as the deployment's own work: its keys pay for the checks and the
     summaries the pass writes. With no payer named, each of those model calls was refused (user_keys.NoPayer), so
     production wrote no summary at all (2026-12-05)."""
-    with work.Work.for_deployment("Muxxy Health").run():
+    with work.Work.for_deployment(MUXXY_HEALTH).run():
         await _sweep(tracker, events, host)
 
 
@@ -1296,6 +1428,14 @@ async def _sweep(tracker: Any, events: Any, host: Any = None) -> None:
     except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
         log.error(
             "system health could not move its merged fixes on this pass: %s. It tries at the next",
+            err,
+            extra={"problem": "defect"},
+        )
+    try:
+        await back_from_left_out(tracker, events)
+    except Exception as err:  # noqa: BLE001 - the planner's sweep goes on whatever happens here
+        log.error(
+            "system health could not check the problems a plan left out this pass: %s. It tries at the next",
             err,
             extra={"problem": "defect"},
         )

@@ -339,6 +339,16 @@ class GitHubTracker:
         await self.mark(ref)
         await self._call(repo, WRITE_ISSUES, "PATCH", f"/repos/{repo}/issues/{number}", json={"body": body})
 
+    async def rewrite(self, ref: str, title: str, body: str) -> None:
+        """Replaces the issue's title and body."""
+        outbound.require(title, "an issue's title", outbound.GITHUB, title=True)
+        outbound.require(body, "an issue's body", outbound.GITHUB)
+        repo, number = parse_ref(ref)
+        await self.mark(ref)
+        await self._call(
+            repo, WRITE_ISSUES, "PATCH", f"/repos/{repo}/issues/{number}", json={"title": title, "body": body}
+        )
+
     async def set_status(self, ref: str, status: str) -> bool:
         """A GitHub issue is open or closed, nothing between: done closes it, todo opens it again, and a status
         in progress or in review changes nothing. A pull request's `Closes` line closes its issue by itself

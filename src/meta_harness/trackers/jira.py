@@ -1009,6 +1009,17 @@ class JiraTracker:
         # What was read before holds the old description.
         self._open.clear()
 
+    async def rewrite(self, ref: str, title: str, body: str) -> None:
+        """Replaces the issue's summary and description, the description in wiki markup like every one Muxxy
+        writes. A `Repo:` line a goal of several repos reads is part of the body the caller gives."""
+        outbound.require(title, "an issue's title", outbound.JIRA, title=True)
+        outbound.require(body, "an issue's body", outbound.JIRA)
+        key = parse_ref(ref)
+        await self.mark(ref)
+        await self._call("PUT", f"/issue/{key}", json={"fields": {"summary": title, "description": wiki(body)}})
+        # What was read before holds the old text.
+        self._open.clear()
+
     async def set_status(self, ref: str, status: str) -> bool:
         """Moves the issue through its workflow: to the status the site's settings name for ours; else to one
         with the usual name for it (In Progress, Done, any name with "review"); else to one of the matching

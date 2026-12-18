@@ -1037,6 +1037,19 @@ def _left_out(problem: dict[str, Any]) -> dict[str, Any] | None:
     return {"reason": str(left["reason"]), "goal_id": str(left.get("goal_id") or ""), "at": left.get("at") or None}
 
 
+def _checked_after_left_out(problem: dict[str, Any]) -> str:
+    """The reason of a check that found no fault and was made after a plan left the problem's issue out, which
+    the card gives; "" for any other problem. problem: as the Health page shows it."""
+    left, check = problem.get("left_out"), problem.get("check")
+    if not left or not check or check["verdict"] != rules.NOT_A_BUG or not check["reason"]:
+        return ""
+    try:
+        later = datetime.fromisoformat(str(check["at"])) > datetime.fromisoformat(str(left["at"]))
+    except ValueError:
+        return ""
+    return str(check["reason"]) if later else ""
+
+
 def reopens(problem: dict[str, Any]) -> bool:
     """Whether a sysadmin's File issue opens the defect's closed issue again: the problem came back after the close,
     and its check for that close found no fault or could not tell, so System health left the issue closed
@@ -1108,6 +1121,11 @@ def next_step(problem: dict[str, Any]) -> str:
         return "Many tasks ended this way, so it needs a person to fix it from its issue."
     if problem.get("filing_error"):
         return "Filing its issue failed. A sysadmin can file it again here."
+    if again := _checked_after_left_out(problem):
+        return (
+            "A plan left its issue out. The problem was logged again, so Muxxy checked its code again and found no "
+            f"fault. The issue stays out: {again}"
+        )
     verdict = (problem.get("check") or {}).get("verdict")
     if verdict in (rules.NOT_A_BUG, rules.UNSURE) and "file_issue" in problem["buttons"]:
         found = "found no fault" if verdict == rules.NOT_A_BUG else "could not tell whether it is a fault"
