@@ -488,6 +488,19 @@ async def test_a_repos_check_names_are_kept_as_long_as_the_read_they_come_from(m
     assert len(asked) == 2, "a change to the repo's checks reads them again"
     kept.reset()
 
+    down = True
+
+    async def flaky(repo, ref):
+        if down:
+            raise code_hosts.CodeHostError("GitHub answered 502")
+        return await check_details(repo, ref)
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(flaky))
+    assert await branch_checks.names(repo) == [], "a failed first read has no names"
+    down = False
+    assert await branch_checks.names(repo) == ["build (ubuntu)", "tests"], "the next good read names them at once"
+    kept.reset()
+
 
 async def test_the_renew_pass_reads_a_repo_the_deployments_app_does_not_reach_as_the_person_its_goal_acts_as(
     world,  # noqa: F811

@@ -76,15 +76,17 @@ async def usual_seconds(repo: str) -> dict[str, int]:
 async def names(repo: str) -> list[str]:
     """The names of the repo's own checks, as the code host's check_names gives them from the kept read: what Repo
     health shows and what the planning prompt says each repo runs. A local repo has none, which check_names says
-    without a read. They are kept as long as the read they come from, since finding a skipped check's name asks
-    the code host again (check_names), and Repo health's pass asks for them every turn."""
+    without a read. They are kept for the read they come from, by its commit and its checks' names, since finding a
+    skipped check's name asks the code host again (check_names) and Repo health's pass asks every turn. So a new
+    read, or one that stands in for a failed read, works them out again."""
     if code_hosts.is_local(repo):
         return await code_hosts.of().check_names(repo, None)
-    found = (await head(repo))[1]
+    _, found, commit = await head(repo)
 
     async def read() -> tuple[list[str], bool]:
         return await code_hosts.of().check_names(repo, found), True
 
+    of_read = (str(commit.get("sha") or ""), *sorted(str(check.get("name") or "") for check in found))
     return await _answers.answer_async(
-        ("names", repo), kept_for(), read, kinds=("repo",), seconds=checks_kept_for(found)
+        ("names", repo, *of_read), kept_for(), read, kinds=("repo",), seconds=checks_kept_for(found)
     )
