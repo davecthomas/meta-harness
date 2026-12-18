@@ -4,6 +4,8 @@ import { Badge, Code, Collapse, Group, Paper, Stack, Text, UnstyledButton } from
 import { IconChevronDown, IconChevronRight, IconFile, IconRobot, IconSettings } from "@tabler/icons-react";
 import type { MhEvent } from "../../api";
 import { usd } from "../../money";
+import { ToolCall } from "../../components/ToolCall";
+import { callTitle, modelCallText, took } from "../../toolCalls";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
 import { summaryLine } from "./summaries";
@@ -33,15 +35,6 @@ function recorded(payload: Record<string, unknown>, ...names: string[]): string 
 function short(value: unknown, n: number): string {
   const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
   return text.length > n ? `${text.slice(0, n)}…` : text;
-}
-
-// A tool call's arguments in one line: the path or command when it has one.
-export function summarize(args: unknown): string {
-  if (args && typeof args === "object") {
-    const a = args as Record<string, unknown>;
-    for (const key of ["command", "path", "pattern", "query"]) if (typeof a[key] === "string") return short(a[key], 120);
-  }
-  return short(args, 120);
 }
 
 // The task's events as turns, in order. Events of a turn are the ones between its turn_started and the next.
@@ -141,15 +134,14 @@ function ToolRow({ tool }: { tool: Tool }) {
         <Group gap={6} wrap="nowrap">
           {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
           <Code>{tool.tool}</Code>
-          <Text size="xs" ff="monospace" c="dimmed" truncate style={{ flex: 1 }}>{summarize(tool.args)}</Text>
-          {tool.duration_ms !== null && <Text size="xs" c="dimmed">{Math.round(tool.duration_ms)}ms</Text>}
+          <Text size="xs" ff="monospace" c="dimmed" truncate style={{ flex: 1 }}>{callTitle(tool.tool, tool.args)}</Text>
+          {tool.duration_ms !== null && <Text size="xs" c="dimmed">{took(tool.duration_ms)}</Text>}
           {tool.ok !== null && <Badge size="xs" variant="light" color={tool.ok ? "teal" : "red"}>{tool.ok ? "ok" : "error"}</Badge>}
         </Group>
       </UnstyledButton>
       <Collapse expanded={open}>
         <Stack gap={4} mt={4} ml={20}>
-          <Code block>{typeof tool.args === "string" ? tool.args : JSON.stringify(tool.args, null, 2)}</Code>
-          {tool.output !== null && <Code block>{typeof tool.output === "string" ? tool.output : JSON.stringify(tool.output, null, 2)}</Code>}
+          <ToolCall tool={tool.tool} args={tool.args} output={tool.output} error={tool.ok === false} />
         </Stack>
       </Collapse>
     </div>
@@ -182,7 +174,7 @@ function ModelLine({ e }: { e: MhEvent }) {
   return (
     <Group gap={8}>
       <IconRobot size={14} />
-      <Text size="xs" c="dimmed">Model call · {p.input_tokens} in · {p.output_tokens} out · {usd(p.usd)} · {p.latency_ms}ms</Text>
+      <Text size="xs" c="dimmed">Model call · {modelCallText(p)}</Text>
       <Details label="Model">{p.engine ? `${p.engine}:${p.model}` : p.model}</Details>
     </Group>
   );

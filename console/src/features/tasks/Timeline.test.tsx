@@ -3,7 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { MhEvent } from "../../api";
 import { theme } from "../../theme";
-import { Timeline, entries, summarize } from "./Timeline";
+import { Timeline, entries } from "./Timeline";
 
 let n = 0;
 const ev = (event_type: string, payload: Record<string, unknown>): MhEvent => ({
@@ -30,7 +30,6 @@ test("events become turns with their model calls, tool calls and files, between 
   expect(turn.text).toBe("I ran the tests; they pass.");
   expect(turn.tools.map((t) => [t.tool, t.ok])).toEqual([["bash", true], ["edit", false]]);
   expect(turn.files).toEqual(["src/app.py"]);
-  expect(summarize({ command: "uv run pytest -q" })).toBe("uv run pytest -q");
 });
 
 test("a tool row opens to its arguments and output", () => {
@@ -70,4 +69,27 @@ test("a model's id and a route's candidates are kept for Details, and the line s
   expect(routed?.hidden).toBe("pi-careful/claude:claude-opus-5-5");
   expect(attempt?.text).toBe("Attempt 1: finished, $0.40");
   expect(attempt?.hidden).toBe("pi-careful/claude:claude-opus-5-5");
+});
+
+test("an opened call shows the readable view first, the switch shows its raw JSON, and a long output folds", () => {
+  const long = Array.from({ length: 9 }, (_, n) => `row ${n + 1}`).join("\n");
+  const events = [
+    ev("turn_started", { turn: 1 }),
+    ev("tool_call", { tool_call_id: "c1", tool: "bash", args: { command: "echo a\necho b" } }),
+    ev("tool_result", { tool_call_id: "c1", tool: "bash", is_error: false, output: long, duration_ms: 300 }),
+  ];
+  render(
+    <MantineProvider theme={theme}>
+      <Timeline events={events} />
+    </MantineProvider>,
+  );
+  const turn = screen.getByTestId("turn-1");
+  fireEvent.click(within(turn).getByText("$ echo a (2 lines)"));
+  expect(within(turn).getByTestId("tool-call").textContent).toContain("echo a\necho b");
+  expect(within(turn).getByText(/row 6/)).toBeTruthy();
+  expect(within(turn).queryByText(/row 7/)).toBeNull();
+  fireEvent.click(within(turn).getByText("3 more lines"));
+  expect(within(turn).getByText(/row 9/)).toBeTruthy();
+  fireEvent.click(within(turn).getByText("Raw JSON"));
+  expect(within(turn).getByText(/"command": "echo a\\necho b"/)).toBeTruthy();
 });
