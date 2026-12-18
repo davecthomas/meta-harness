@@ -409,6 +409,64 @@ async def test_the_renew_pass_replaces_a_repos_check_times_and_a_failed_read_lea
     kept.reset()
 
 
+def test_a_repo_is_read_as_the_deployment_where_its_app_reaches_and_else_as_the_person_its_goal_acts_as():
+    goals = [
+        {"id": "g-2", "repos": ["acme/app", "them/site"], "acts_as": "pat@example.com"},
+        {"id": "g-1", "repos": ["Them/Site"], "acts_as": "lee@example.com"},
+        {"id": "g-3", "repos": ["them/other"], "acts_as": ""},
+    ]
+    asked: list[str] = []
+
+    def reaches(name: str) -> bool:
+        asked.append(name)
+        return name.lower().startswith("acme/")
+
+    found = repo_health.readers(goals, ["acme/listed", "them/listed"], reaches)
+
+    assert found == {
+        "acme/app": "",
+        "acme/listed": "",
+        "them/listed": "",
+        "them/other": "",
+        "Them/Site": "lee@example.com",
+    }, "the App where it reaches; else the person of the first goal by id that acts as one; else the deployment"
+    assert sorted(asked) == ["Them/Site", "acme/app"], "only a repo a goal acts as a person in is asked about"
+
+
+async def test_the_renew_pass_reads_a_repo_the_deployments_app_does_not_reach_as_the_person_its_goal_acts_as(
+    world,  # noqa: F811
+    named,
+    monkeypatch,
+):
+    from meta_harness import acting, work
+    from meta_harness.work import Work
+
+    client, _, _, _ = world
+    red, green = named
+    _kept_world()
+    for repo in (red, green):
+        acting.set_for(_feature(client, repos=[repo], statement="Tidy the docs")["id"], "pat@example.com")
+    read_as: dict[str, str] = {}
+
+    def check_repo(self, repo):
+        if repo != green:
+            raise code_hosts.CodeHostError(f"no GitHub App for {repo.split('/')[0]}", retryable=False)
+
+    async def check_details(repo, ref):
+        read_as[repo] = work.current().acts_as
+        return [{"name": "tests", "seconds": 300, **PASSED}]
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_repo", check_repo)
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    kept.drop("repo")
+    with Work.for_deployment("repo health").run():
+        await client.app.state.renew_repo_health()
+
+    assert read_as[red] == "pat@example.com", "no App reaches it, so its goal's person reads it"
+    assert read_as[green] == "", "the deployment's App reaches it, so the deployment reads it"
+    kept.reset()
+
+
 def test_an_answer_kept_for_an_admin_is_not_served_to_a_user(named, monkeypatch):
     import time
 
