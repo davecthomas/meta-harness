@@ -446,10 +446,11 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             heartbeats = 1
             # Watches the services the run was given. When one stops, the run is stopped: its agent is not
             # told its database is gone, and went on paying for turns against nothing (2026-11-29).
+            # A run's own watches, in the worker, which runs one copy and never bids to lead.
             watching = passes.awaited(
-                "service watch", _watch_services(client, tag, run_id, sandbox.services_for(profile))
+                "service watch", _watch_services(client, tag, run_id, sandbox.services_for(profile)), everywhere=True
             )
-            disk = passes.awaited("disk watch", disk_watch.watch(client, tag, run_id, ref))
+            disk = passes.awaited("disk watch", disk_watch.watch(client, tag, run_id, ref), everywhere=True)
             try:
                 async for event in harness_client.events_after(client, progress["last_event_id"]):
                     progress["last_event_id"] = event["id"]

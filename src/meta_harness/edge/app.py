@@ -142,9 +142,9 @@ RESTART_WAIT_SECONDS = 20.0
 PASSED_HEADERS = {"content-type", "accept", "last-event-id"}
 # cache-control: the edge sets its own (no-store), so an upstream's cannot let Firebase Hosting cache.
 DROPPED_RESPONSE_HEADERS = {"content-length", "transfer-encoding", "connection", "content-encoding", "cache-control"}
-# Marks a change the console knows is harmless to send twice, such as a draft that saves nothing: one a service's
-# restart cut short is sent again once the service is back. One that timed out is not: each try can cost a model call.
-REPEATABLE = "X-MH-Repeatable"
+# Marks a change the console knows is harmless to send twice (retrying.REPEATABLE): one a service's restart cut
+# short is sent again once the service is back. One that timed out is not: each try can cost a model call.
+REPEATABLE = retrying.REPEATABLE
 
 
 USERS_PATH = "/v1/admin/users"
@@ -537,7 +537,7 @@ def create_app(
             JSONResponse(
                 {"detail": NOT_READY},
                 status_code=503,
-                headers={"Retry-After": str(NOT_READY_RETRY_SECONDS), "X-MH-Not-Sent": "1"},
+                headers={"Retry-After": str(NOT_READY_RETRY_SECONDS), retrying.NOT_SENT_HEADER: "1"},
             )
         )
 
@@ -908,7 +908,7 @@ def create_app(
                         JSONResponse(
                             {"detail": "Muxxy is updating and is not back yet. Try again in a minute"},
                             status_code=503,
-                            headers={"Retry-After": "5", "X-MH-Not-Sent": "1"},
+                            headers={"Retry-After": "5", retrying.NOT_SENT_HEADER: "1"},
                         )
                     )
                 log.warning(

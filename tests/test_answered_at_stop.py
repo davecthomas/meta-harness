@@ -65,4 +65,6 @@ def test_every_service_is_served_with_its_stop_answered():
     from pathlib import Path
 
     cli = (Path(inbound.__file__).parent / "cli.py").read_text()
-    assert cli.count("uvicorn.run(") == cli.count("_served(") - 1 == 5
+    assert "uvicorn.run(" not in cli, "every service is served through _run"
+    assert cli.count("_served(") == 2 and "handover.serve(_served(app)," in cli
+    assert cli.count("    _run(") == 5, "the event, task and planner services, the edge and the scheduler"

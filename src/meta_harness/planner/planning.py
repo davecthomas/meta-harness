@@ -777,6 +777,8 @@ async def _collect(
     def save() -> dict | None:
         # One commit: the plan, the changes it took in and the goal's cleared planning task show together.
         with db.session(autocommit=True) as conn, conn.transaction():
+            # Held before the check, so two collectors of one run, in any process, save its plan once.
+            plans.hold_goal(conn, goal["id"])
             if plans.from_task(conn, goal["id"], task_id):
                 return None
             taken = goal_changes.pending(conn, goal["id"])

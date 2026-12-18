@@ -760,7 +760,7 @@ class JiraTracker:
         search = self._open.get(label)
         if search is None:
             also = "" if label is None else f" AND labels = {_quoted(label)}"
-            search = self._open[label] = passes.awaited("Jira open issues", self._search(also))
+            search = self._open[label] = passes.awaited("Jira open issues", self._search(also), everywhere=True)
         try:
             return self._for_repo(await search, repo)
         except BaseException:
@@ -808,7 +808,8 @@ class JiraTracker:
                     finally:
                         under_way.pop(key, None)
 
-                under_way[key] = passes.once("Jira listing refresh", refresh())
+                # This copy's own kept listing.
+                under_way[key] = passes.once("Jira listing refresh", refresh(), everywhere=True)
         return Listing(kept, max(0.0, time.monotonic() - at), shared.failed.get(key, ""))
 
     def _keep(self, key: tuple[str, str, str], found: tuple[Listed, ...]) -> None:

@@ -51,6 +51,9 @@ def create_app(
     interval: float | None = None,
     operator_keys: dict[str, str] | None = None,
     service_keys: dict[str, str] | None = None,
+    # Bid to lead the admission (passes.lead), as a served scheduler does: a deploy starts its next copy beside it,
+    # and two copies admitting at once could start one task twice.
+    lead: bool = False,
 ) -> FastAPI:
     every = interval if interval is not None else fallback.seconds("MH_ADMISSION_SECONDS", 3.0)
     operators = operator_keys if operator_keys is not None else auth.keys_from_env("MH_OPERATOR_KEYS")
@@ -72,13 +75,20 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        if lead:
+            passes.lead("scheduler")
+        # Each turn waits for this copy to lead (passes.every).
         loop = passes.every("admission", every, admit_turn) if every > 0 else None
         try:
             yield
         finally:
-            passes.stop(loop)
+            await passes.ended(loop)
+            # Last: the lead goes once nothing this copy started still runs, so the next copy never admits beside it.
+            await passes.resign()
 
-    app = FastAPI(title="meta-harness scheduler", lifespan=lifespan)
+    app = FastAPI(
+        title="meta-harness scheduler", lifespan=lifespan, dependencies=[Depends(inbound.changes_wait_for_the_lead)]
+    )
     said.install_scrubber(app)
 
     async def operator(who: inbound.Caller = Depends(inbound.identify(services, operators))) -> str:
@@ -86,7 +96,8 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict:
-        return {"status": "ok", **state}
+        # Whether this copy leads: a deploy waits for the new copy to lead once the old one stops (services.sh).
+        return {"status": "ok", "leads": passes.leads(), **state}
 
     @app.get("/v1/kill-switch")
     def read_kill_switch(who: str = Depends(operator)) -> dict:

@@ -176,7 +176,9 @@ def test_one_look_a_day_files_the_follow_ups_of_goals_that_ended_longer_ago(part
         looks.append((goal["id"], late))
         return sweep.SweepResult(goal["id"])
 
-    monkeypatch.setattr(service.passes, "every", lambda name, seconds, turn: turns.update({name: turn}))
+    monkeypatch.setattr(
+        service.passes, "every", lambda name, seconds, turn, everywhere=False: turns.update({name: turn})
+    )
     monkeypatch.setattr(tasks, "unnamed", lambda: [], raising=False)
     monkeypatch.setattr(tasks, "unnamed", lambda: [], raising=False)
     monkeypatch.setattr(service, "follow_up_goal", looked)

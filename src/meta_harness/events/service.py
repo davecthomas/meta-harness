@@ -72,7 +72,7 @@ class CommitSignal:
         self.task: asyncio.Task | None = None
 
     async def start(self) -> None:
-        self.task = passes.once("event listener", self._listen())
+        self.task = passes.once("event listener", self._listen(), everywhere=True)
 
     async def stop(self) -> None:
         if self.task:

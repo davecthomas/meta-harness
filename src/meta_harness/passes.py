@@ -15,19 +15,29 @@ turn by turn. Work behind a request keeps the request's `Work`.
 Work that runs by the clock, once an hour or once a day, asks `due` or runs in `when_due`. The time it last started
 is kept in the database, so a restart runs nothing before its time: every deploy restarts the services, and work
 timed in memory ran again on each one.
+
+A deploy starts a service's new copy beside the old one, and the old one stops once the new one serves
+(deploy/vm/services.sh, swap_slot). Both serve requests for those seconds, but a service's own work, whose effects
+are shared, runs in one copy at a time: the one that leads (`lead`). A service that does such work bids to lead when
+it starts. Its `every` and `once` work waits until it leads, and so does other work that must not run twice, through
+`leading` (the planner's goal lock and its requests that change something). Work that keeps this copy's own state,
+such as a cache or a claim this copy holds, runs in every copy (`everywhere`). A copy lets its lead go only once all
+it started has ended (`resign`), and the next copy takes over what it left before it changes anything. A process
+that never bid, such as a test's or a command's, leads at once.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import logging
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any, TypeVar, overload
 
-from meta_harness import db, said
+from meta_harness import db, errors, said
 from meta_harness.work import Work
 
 A = TypeVar("A")
@@ -36,6 +46,11 @@ T = TypeVar("T")
 
 # How long a pass that died is left before it is started again.
 RESTART_SECONDS = 30.0
+# How often a copy that does not lead asks again, and how often the leader checks the connection that holds its lead.
+LEAD_ASK_SECONDS = 1.0
+LEAD_CHECK_SECONDS = 5.0
+# How often a copy that resigns looks whether its requests that change something have ended.
+CHANGES_ASK_SECONDS = 0.05
 
 
 @dataclass
@@ -148,18 +163,186 @@ async def part(name: str, body: Callable[[], Awaitable[Any]]) -> Any:
         return None
 
 
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class _Lead:
+    """This process's bid to lead its service (`lead`)."""
+
+    service: str
+    # What a copy that stopped left, done once, before this one changes anything.
+    takeover: Callable[[], Awaitable[Any]] | None
+    # Set while this process leads. Cleared for good once it resigns, so nothing waiting for the lead starts then.
+    now: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task[Any] | None = None
+    # The connection that holds the lock while this process leads.
+    conn: Any = None
+    took_over: bool = False
+
+
+# This process's bid: None in a process that never bid, which leads at once (`leading`).
+_lead: _Lead | None = None
+
+
+async def leading() -> None:
+    """Waits until this process leads its service: at once in one that never bid (`lead`). In one that has resigned,
+    for ever: it is stopping, and the next copy does the work."""
+    if _lead is not None:
+        await _lead.now.wait()
+
+
+def leads() -> bool:
+    """Whether this process leads its service now."""
+    return _lead is None or _lead.now.is_set()
+
+
+# The advisory locks of leads: a pair of keys, so none can be the single key `mh migrate` locks (migrations.py).
+# Neither the pair nor `take_lead`'s key for a service ever changes: two releases with different keys would both
+# lead while a deploy runs them side by side.
+LEADS = 7_200_002
+
+
+def take_lead(conn: Any, service: str) -> bool:
+    """Takes SERVICE's lead on CONN when no other connection holds it: true when it did. Postgres holds it until the
+    connection ends or forgets its locks (db.FORGET)."""
+    return bool(conn.execute("SELECT pg_try_advisory_lock(%s, hashtext(%s))", (LEADS, service)).fetchone()[0])
+
+
+def _holds(conn: Any) -> bool:
+    try:
+        conn.execute("SELECT 1")
+    except Exception:  # noqa: BLE001 - a connection that answers nothing holds no lock
+        return False
+    return True
+
+
+class SecondLead(errors.Fault):
+    """A process bid to lead twice: each process runs one service, which bids once."""
+
+
+def lead(service: str, takeover: Callable[[], Awaitable[Any]] | None = None) -> None:
+    """Bids to lead SERVICE, and leads it once no other copy does, until the service stops (`resign`). The lead is a
+    Postgres advisory lock on a connection of the process's own, which Postgres lets go when the connection ends,
+    however the process ends. A copy that stops gives it up once nothing it started still runs (`resign`), and the
+    next copy takes it within LEAD_ASK_SECONDS. TAKEOVER, the service's work on what a copy that stopped left, runs
+    once the lock is taken and before this copy leads, so nothing this copy does meets it half done. A connection
+    that stops answering loses the lead, and the bid starts again."""
+    global _lead
+    if _lead is not None:
+        raise SecondLead(f"this process already bids to lead the {_lead.service}, and asked to lead the {service}")
+    bid = _Lead(service, takeover)
+    _lead = bid
+    bid.task = _keep(asyncio.create_task(_bids(bid), name=f"lead of the {service}"))
+
+
+async def _bids(bid: _Lead) -> None:
+    while True:
+        try:
+            await _hold(bid)
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001 - the bid starts again: a copy that never leads does no own work
+            log.warning(
+                "the %s could not hold its lead: %s: %s. It bids again", bid.service, type(err).__name__, err,
+                extra={"problem": "outside"},
+            )  # fmt: skip
+        else:
+            log.warning(
+                "the %s lost its lead: its connection to the database ended. It bids again", bid.service,
+                extra={"problem": "outside"},
+            )  # fmt: skip
+        await asyncio.sleep(LEAD_CHECK_SECONDS)
+
+
+async def _hold(bid: _Lead) -> None:
+    """One bid: takes the lead once it is free, takes over, and keeps the lead while its connection answers. Cancelled
+    as the service stops, it keeps the connection: `resign` lets the lead go once this process's work has ended."""
+    bid.conn = await asyncio.to_thread(
+        db.session, Work.for_deployment(f"the lead of the {bid.service}"), autocommit=True
+    )
+    try:
+        while not await asyncio.to_thread(take_lead, bid.conn, bid.service):
+            await asyncio.sleep(LEAD_ASK_SECONDS)
+        if bid.takeover is not None and not bid.took_over:
+            await bid.takeover()
+            bid.took_over = True
+        bid.now.set()
+        log.info("this %s leads: it does the %s's own work", bid.service, bid.service)
+        while await asyncio.to_thread(_holds, bid.conn):
+            await asyncio.sleep(LEAD_CHECK_SECONDS)
+    except asyncio.CancelledError:
+        raise
+    except BaseException:
+        await _let_go(bid)
+        raise
+    await _let_go(bid)
+
+
+async def _let_go(bid: _Lead) -> None:
+    """Gives the lead's connection back, which forgets its advisory locks (db.FORGET) and so lets the lead go."""
+    bid.now.clear()
+    conn, bid.conn = bid.conn, None
+    if conn is not None:
+        await asyncio.to_thread(conn.close)
+
+
+# Requests that may change something, running now in this process (`changing`).
+_changing = 0
+
+
+@contextlib.asynccontextmanager
+async def changing() -> AsyncIterator[None]:
+    """Counts a request that may change something while it runs, so `resign` lets the lead go only once none runs:
+    a request's thread runs on after its stop cuts it short."""
+    global _changing
+    _changing += 1
+    try:
+        yield
+    finally:
+        _changing -= 1
+
+
+async def resign() -> None:
+    """Lets this process's lead go as its service stops, once nothing it started still runs: every pass and piece of
+    work it started is ended, and every thread they left running has returned. Only then can the next copy lead,
+    so none of this copy's work ever runs beside the next copy's. The service calls it last as it stops. A process
+    that never bid has nothing to let go."""
+    global _lead
+    bid = _lead
+    if bid is None:
+        return
+    bid.now.clear()
+    # Requests already changing something end first: their work may start more, which ends below.
+    while _changing > 0:
+        await asyncio.sleep(CHANGES_ASK_SECONDS)
+    loop = asyncio.get_running_loop()
+    work = [task for task in list(_running) if task is not asyncio.current_task() and task.get_loop() is loop]
+    for task in work:
+        task.cancel()
+    await asyncio.gather(*work, return_exceptions=True)
+    # A task cancelled while it waited on a thread left that thread running. Nothing runs in threads after this.
+    await loop.shutdown_default_executor()
+    if bid.conn is not None:
+        bid.conn.close()
+    _lead = None
+
+
 def _keep(task: asyncio.Task[Any]) -> asyncio.Task[Any]:
     _running.add(task)
     task.add_done_callback(_running.discard)
     return task
 
 
-def once(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+def once(name: str, work: Coroutine[Any, Any, Any], everywhere: bool = False) -> asyncio.Task[Any]:
     """Starts a piece of work behind a request, or at startup, and returns its task. It keeps the `Work` in effect
     where it is started. A failure is recorded and logged under the pass's name, never lost, and the task ends
-    without raising."""
+    without raising. It runs once this process leads its service (`lead`), unless it keeps this copy's own state
+    (everywhere)."""
 
     async def body() -> Any:
+        if not everywhere:
+            await leading()
         return await work
 
     global _started
@@ -167,6 +350,8 @@ def once(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
     _started = number = next(_numbers)
     _behind[task] = number
     task.add_done_callback(lambda done: _behind.pop(done, None))
+    # Work cancelled before it began, such as work waiting for a lead its service stopped before it took, never ran.
+    task.add_done_callback(lambda done: work.close() if done.cancelled() else None)
     return task
 
 
@@ -202,12 +387,15 @@ async def settled(seconds: float = SETTLE_SECONDS, since: int = 0) -> None:
         await asyncio.wait(waiting, timeout=left)
 
 
-def awaited(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+def awaited(name: str, work: Coroutine[Any, Any, Any], everywhere: bool = False) -> asyncio.Task[Any]:
     """Starts work whose answer the caller waits for, beside other work or under a time limit, and returns its
     task. It keeps the `Work` in effect where it is started. A failure is recorded under the name and raised to
-    whoever awaits the task, which reports it: it is logged there, once."""
+    whoever awaits the task, which reports it: it is logged there, once. It runs once this process leads its service
+    (`lead`), unless it changes nothing another copy shares (everywhere), such as a search or a conversation."""
 
     async def body() -> Any:
+        if not everywhere:
+            await leading()
         turn = _Run(status(name))
         try:
             result = await work
@@ -219,17 +407,22 @@ def awaited(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
         turn.ended(None)
         return result
 
-    return _keep(asyncio.create_task(body(), name=name))
+    task = _keep(asyncio.create_task(body(), name=name))
+    task.add_done_callback(lambda done: work.close() if done.cancelled() else None)
+    return task
 
 
-def every(name: str, seconds: float, turn: Callable[[], Awaitable[Any]]) -> asyncio.Task[Any]:
+def every(name: str, seconds: float, turn: Callable[[], Awaitable[Any]], everywhere: bool = False) -> asyncio.Task[Any]:
     """Starts a service's own repeating work and returns its task, which the service cancels as it stops. `turn`
     runs, then the pass waits `seconds`, for as long as the service runs. Each turn is the deployment's own work
     by this name, and the turn's body names the goal it works for. A turn that fails is recorded and logged, and
-    the next still runs: a pass never stops for good without anyone knowing."""
+    the next still runs: a pass never stops for good without anyone knowing. Each turn waits until this process
+    leads its service (`lead`), unless the pass keeps this copy's own state (everywhere), such as a cache."""
 
     async def kept() -> None:
         while True:
+            if not everywhere:
+                await leading()
             with Work.for_deployment(name).run():
                 await part(name, turn)
             await asyncio.sleep(seconds)

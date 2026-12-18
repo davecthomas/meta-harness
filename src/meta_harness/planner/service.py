@@ -49,7 +49,7 @@ import functools
 import logging
 import json
 from contextlib import asynccontextmanager
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -489,6 +489,9 @@ def create_app(
     # What writes a goal's next steps from its prompt: a test's stand-in for the model call.
     next_steps_writer: Any = None,
     spec_drafter: Any = None,
+    # Bid to lead the planner's own work (passes.lead), as a served planner does: a deploy starts its next copy
+    # beside it. A test's app does its own work at once.
+    lead: bool = False,
 ) -> FastAPI:
     operators = operator_keys if operator_keys is not None else auth.keys_from_env("MH_OPERATOR_KEYS")
     services = service_keys if service_keys is not None else auth.keys_from_env("MH_SERVICE_KEYS")
@@ -498,11 +501,21 @@ def create_app(
 
     # One sweep per goal at a time: the timed sweep, a new goal's first sweep and a requested one never overlap.
     locks: dict[str, asyncio.Lock] = {}
+
+    @asynccontextmanager
+    async def goal_lock(goal_id: str) -> AsyncIterator[None]:
+        """Holds the goal for work that changes it: a sweep, a follow-up, a cancel. One at a time in this copy, and
+        only in the copy that leads (passes.leading): during a deploy the copy that replaces this one serves beside
+        it, and a lock held in one process would not stop the other."""
+        await passes.leading()
+        async with locks.setdefault(goal_id, asyncio.Lock()):
+            yield
+
     # Each issue is sized before it becomes a task: one model call, the first time a sweep sees it.
     size = sizer or sizing.size_issue
 
     async def sweep_one(goal: dict) -> SweepResult:
-        async with locks.setdefault(goal["id"], asyncio.Lock()):
+        async with goal_lock(goal["id"]):
             result = await sweep_goal(goal, tracker, tasks, events, host, size)
             # A waiting plan follows the goal's issues: one that closed in its tracker before any task took it
             # leaves the plan, and the plan's verdict is worked out again (planning.follow).
@@ -989,7 +1002,7 @@ def create_app(
         why = await asyncio.to_thread(plan_pass.empty_health_plan, fresh)
         if why is None:
             return False
-        async with locks.setdefault(goal["id"], asyncio.Lock()):
+        async with goal_lock(goal["id"]):
             await asyncio.to_thread(change, goal["id"], "planner", status="canceled")
         log.info("goal %s: canceled, its plan would do nothing: %s", goal["id"], why)
         return True
@@ -1000,7 +1013,7 @@ def create_app(
         await each(await listed(paused_drafting, "paused plans"), collect_paused, "collecting of its revised plan")
 
     async def follow_up_one(goal: dict, late: bool = False) -> SweepResult:
-        async with locks.setdefault(goal["id"], asyncio.Lock()):
+        async with goal_lock(goal["id"]):
             return await follow_up_goal(goal, tracker, tasks, events, host, late)
 
     def swept(goal_id: str, errors: list[str], source: str = SWEEP) -> None:
@@ -1252,18 +1265,45 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.pool = db.pool(database_url)
-        if config_store.from_database():
-            await asyncio.to_thread(add_shipped_configuration, app.state.pool, events)
-        # When this planner started, by the database's clock: an intake opened before then may be stranded.
-        await asyncio.to_thread(intake.begin)
-        await asyncio.to_thread(end_orphaned_approvals)
-        await resume_approvals()
-        # The planner's own passes, off wherever the sweeps are (tests). Each is named, and a turn that fails is
-        # recorded and logged under its name while the next still runs (meta_harness/passes.py).
         started: list[asyncio.Task | None] = []
         if interval > 0:
             # Where each issue that did not reach its pick-up status is recorded: the retry list (filings.move).
             filings.install(events)
+            # This copy's own state, kept fresh in every copy: its kept answers, and the code host's reads Repo health
+            # shows from this copy.
+            stream = clients.events("planner")
+            started.append(
+                passes.every("kept answers", kept.EVERY_SECONDS, lambda: kept.follow(stream), everywhere=True)
+            )
+            started.append(
+                passes.every("repo health", repo_health.RENEW_SECONDS, app.state.renew_repo_health, everywhere=True)
+            )
+        # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
+        # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
+        health_settings.install_report(lambda: events.emit("settings_checked", fallback.checked("planner")))
+
+        # What this release's files add to the configuration is saved before this copy serves, so its first request
+        # reads it: in every copy, as a deploy starts each one. The copy it replaces reads it for those seconds, as
+        # the worker does until it restarts.
+        if config_store.from_database():
+            await asyncio.to_thread(add_shipped_configuration, app.state.pool, events)
+
+        async def take_over() -> None:
+            """What a planner that stopped left, taken over before this one changes anything: its stranded intakes,
+            and its approvals, let go or carried on. The one that stopped has ended all its work by now
+            (passes.resign), so nothing found here is still running."""
+            # When this planner began its own work, by the database's clock: an intake opened before then may be
+            # stranded. Only now: until then the planner it replaces was still doing its own.
+            await asyncio.to_thread(intake.begin)
+            await asyncio.to_thread(end_orphaned_approvals)
+            await resume_approvals()
+
+        async def own_work() -> None:
+            """The planner's own passes, in the copy that leads. Each pass is named, and a turn that fails is recorded
+            and logged under its name while the next still runs (meta_harness/passes.py). Off wherever the sweeps are
+            (tests)."""
+            if interval <= 0:
+                return
             started.append(passes.every("sweep", interval, sweep_turn))
             started.append(passes.once("titling of goals", title_untitled()))
             if label_watch.every_seconds() > 0:
@@ -1274,9 +1314,6 @@ def create_app(
                 )
             if costs_api.harvest_seconds() > 0:
                 started.append(passes.every("cost harvest", costs_api.harvest_seconds(), app.state.harvest_costs))
-            stream = clients.events("planner")
-            started.append(passes.every("kept answers", kept.EVERY_SECONDS, lambda: kept.follow(stream)))
-            started.append(passes.every("repo health", repo_health.RENEW_SECONDS, app.state.renew_repo_health))
             # Which outside systems are down, and what needs the operator, read on a pace: each change no other
             # event says is told to every page (outside.watch, needs.watch).
             started.append(passes.every("outside watch", outside.WATCH_SECONDS, outside.watch))
@@ -1296,18 +1333,26 @@ def create_app(
                     "repo lessons", lessons.EVERY_SECONDS, lambda: lessons.turn(events, tasks, code_hosts.of())
                 )
             )
-        # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
-        # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
-        health_settings.install_report(lambda: events.emit("settings_checked", fallback.checked("planner")))
-        if interval > 0:
             started.append(passes.once("check of System health's lists", health_settings.check_lists(tracker)))
+
+        if lead:
+            # A deploy starts this copy beside the one it replaces, and both serve for those seconds. The planner's
+            # own work, whose effects are shared, runs only in the copy that leads (passes.lead), and so does a
+            # request that changes something (inbound.changes_wait_for_the_lead); this one serves reads at once.
+            passes.lead("planner", take_over)
+            started.append(passes.once("the planner's own work", own_work()))
+        else:
+            await take_over()
+            await own_work()
         try:
             yield
         finally:
-            passes.stop(*started)
+            # This copy's work ends before its lead goes, so the next copy never does the same work beside it.
+            await passes.ended(*started)
             filings.install(None)
             # Before the database goes: a running approval keeps its claim, and the next planner carries it on.
             app.state.stop_approvals()
+            await passes.resign()
             app.state.pool.close()
 
     async def resume_approvals() -> None:
@@ -1353,7 +1398,9 @@ def create_app(
                 tags={"goal_id": goal_id},
             )
 
-    app = FastAPI(title="meta-harness planner", lifespan=lifespan)
+    app = FastAPI(
+        title="meta-harness planner", lifespan=lifespan, dependencies=[Depends(inbound.changes_wait_for_the_lead)]
+    )
     said.install_scrubber(app)
 
     @app.exception_handler(user_keys.NoKeys)
@@ -1677,10 +1724,11 @@ def create_app(
     app.include_router(config_api.router(lambda: app.state.pool, operator, events, in_use, filings.pickup_saved))
 
     @app.get("/health")
-    def health() -> dict[str, str]:
+    def health() -> dict[str, Any]:
         with app.state.pool.connection() as conn:
             conn.execute("SELECT 1")
-        return {"status": "ok"}
+        # Whether this copy leads: a deploy waits for the new copy to lead once the old one stops (services.sh).
+        return {"status": "ok", "leads": passes.leads()}
 
     @app.get("/v1/repos")
     async def registered_repos(
@@ -2748,7 +2796,8 @@ def create_app(
         )
         # A goal that has had all the updates the configuration allows gets no more: trying again on every read
         # of the page only logged the same refusal every 15 seconds (2026-12-02). A raised limit lets it write.
-        if moved and goal_id not in app.state.updates_writing and not capped:
+        # Only the copy that leads writes: while a deploy runs two, the other's facts may be gone by then.
+        if moved and passes.leads() and goal_id not in app.state.updates_writing and not capped:
             app.state.updates_writing.add(goal_id)
 
             async def rewrite() -> None:
@@ -3187,7 +3236,7 @@ def create_app(
         each task whose pull request is still open, stopped or left. The goal then comes back with `issues`
         too: the refs closed, and each that could not be with why (cancel_issues.py)."""
         # Under the goal's sweep lock, so a sweep in progress makes no task after these are ended.
-        async with locks.setdefault(goal_id, asyncio.Lock()):
+        async with goal_lock(goal_id):
             goal = await asyncio.to_thread(change, goal_id, who, status="canceled")
             done = await cancel_goal_tasks(goal, tasks, who)
         for error in done["errors"]:
@@ -3394,7 +3443,7 @@ def create_app(
             change_with=change_with,
             add=add,
             check_refs=checked_refs,
-            locks=locks,
+            lock=goal_lock,
             served=served,
             apply_change=apply_change,
             events=events,

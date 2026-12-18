@@ -56,7 +56,7 @@ smoke() {
   trap "docker rm -f $SMOKE $SMOKE-redis >/dev/null 2>&1; rm -rf '$work'" EXIT
   # The container's user writes the cost log here, as mh-svc does on the VM.
   chmod 777 "$work"
-  cp "$ROOT/deploy/vm/gateway_serve.py" "$work/serve.py"
+  cp "$ROOT/src/meta_harness/handover.py" "$work/serve.py"
   docker pull -q "$ref" >/dev/null
   docker run -d --name "$SMOKE-redis" --network host "$REDIS" redis-server --port "$REDIS_PORT" --save '' >/dev/null
   # The VM unit's flags, with a short grace so the stop below ends quickly.

@@ -84,8 +84,12 @@ async def carry(
         async with planner.socket(PATH, headers=headers) as held:
             opened = True
             ended = await passes.first(
-                passes.awaited("talk: the console's frames to the planner", _pass(person.receive, held.send)),
-                passes.awaited("talk: the planner's frames to the console", _pass(held.receive, person.send)),
+                passes.awaited(
+                    "talk: the console's frames to the planner", _pass(person.receive, held.send), everywhere=True
+                ),
+                passes.awaited(
+                    "talk: the planner's frames to the console", _pass(held.receive, person.send), everywhere=True
+                ),
             )
             # A lost planner is this side's failure to report. A person who left is nobody's.
             ended.result()

@@ -270,7 +270,8 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
             held.turns.call()
             name = str(frame.get("name") or "")
             if name == talk_commands.TOOL and held.console.commands:
-                run = passes.once("talk: a command", _does(held, talk, frame))
+                # A command of this copy's own conversation, which the person waits on.
+                run = passes.once("talk: a command", _does(held, talk, frame), everywhere=True)
                 held.runs.add(run)
                 run.add_done_callback(held.runs.discard)
                 continue
@@ -319,8 +320,9 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
             try:
                 async with talk:
                     held.talk = talk
-                    up = up or passes.awaited("talk: what the person sends", _from_person(held, first))
-                    down = passes.awaited("talk: what the model sends", _from_model(held, talk))
+                    # This copy's own conversation: its frames run wherever the person's socket is.
+                    up = up or passes.awaited("talk: what the person sends", _from_person(held, first), everywhere=True)
+                    down = passes.awaited("talk: what the model sends", _from_model(held, talk), everywhere=True)
                     try:
                         await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
                         if down.done():

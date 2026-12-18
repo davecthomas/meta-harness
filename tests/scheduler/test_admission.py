@@ -1039,3 +1039,40 @@ async def test_a_sysadmin_goals_own_parallel_limit_holds(repo):
     admission, started = _admission(tasks, goals, max_running=3)
     await admission.pass_once()
     assert started == systems[:1], "the goal's own limit still holds"
+
+
+@pytest.mark.overlapping
+def test_a_scheduler_beside_the_one_that_leads_admits_nothing_until_that_one_stops(repo, monkeypatch):
+    """A deploy starts the scheduler's next copy beside the old one: two copies admitting at once could start one
+    task twice, so only the copy that leads admits (passes.lead)."""
+    import asyncio
+
+    from fastapi.testclient import TestClient
+
+    from meta_harness import db, passes, work
+    from meta_harness.scheduler.service import create_app
+
+    monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
+    admission, _ = _admission(Tasks(), events=Events())
+    turns: list[str] = []
+
+    async def counted() -> object:
+        turns.append("admit")
+        return type("Result", (), {"started": [], "canceled": []})()
+
+    admission.pass_once = counted
+    old = db.session(work.Work.for_deployment("the scheduler a deploy replaces"), autocommit=True)
+    assert passes.take_lead(old, "scheduler")
+    app = create_app(admission, interval=0.01, operator_keys={"op-key": "op@example.com"}, service_keys={}, lead=True)
+    try:
+        with TestClient(app) as client:
+            assert client.get("/health").json()["leads"] is False
+            client.portal.call(asyncio.sleep, 0.2)
+            assert turns == [], "it admits nothing while the old copy leads"
+            old.close()
+            client.portal.call(asyncio.wait_for, passes.leading(), 2)
+            client.portal.call(asyncio.sleep, 0.1)
+            assert turns and client.get("/health").json()["leads"] is True
+    finally:
+        if not old.closed:
+            old.close()

@@ -10,6 +10,7 @@ page and the save never differ. The issues and tasks left in a removed repo are 
 
 import asyncio
 import logging
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Literal
 
@@ -50,7 +51,8 @@ class Hooks:
     change_with: Callable[..., tuple[dict, dict]]
     add: Callable[[dict, str, list[str], list[str]], list[str]]
     check_refs: Callable[..., Any]
-    locks: dict[str, asyncio.Lock]
+    # Holds the goal while a save changes it (the planner's goal lock).
+    lock: Callable[[str], AbstractAsyncContextManager[None]]
     served: Callable[[str], Awaitable[dict]]
     apply_change: Callable[[str, str, str], Awaitable[list[str]]]
     events: Any
@@ -241,7 +243,7 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
         sent = body.fields
         done: dict[str, Any] = {"tasks_canceled": [], "pull_requests_closed": [], "issues_closed": [], "errors": []}
         said: list[str] = []
-        async with hooks.locks.setdefault(goal_id, asyncio.Lock()):
+        async with hooks.lock(goal_id):
             goal = await asyncio.to_thread(hooks.load, goal_id)
             label = (fields["label"] or "") if "label" in fields else (goal.get("label") or "")
             change = goal_edits.Change(

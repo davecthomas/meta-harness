@@ -1,0 +1,22 @@
+[Unit]
+Description=meta-harness event service, slot %i, on the VM's private address for the edge
+After=mh-migrate.service mh-temporal.service
+Requires=mh-migrate.service
+
+[Service]
+User=mh-svc
+# A slot runs the release the link names when it starts, and keeps it until it stops.
+WorkingDirectory=/opt/meta-harness-current
+EnvironmentFile=/etc/meta-harness/env
+# An update starts the slot that is not serving, beside the serving one, on the same port, then stops the other
+# (deploy/vm/services.sh, swap_slot): no request waits on a restart (src/meta_harness/handover.py). Each slot also
+# listens on a loopback port of its own, 83%i1, where an update reads its /health.
+ExecStart=/opt/meta-harness-current/.venv/bin/mh events serve --host 0.0.0.0 --port 8301 --own 83%i1
+Restart=always
+# A stop never waits long on a client that keeps a connection open, such as the console's live event stream: the
+# service gives its requests a few seconds (cli.py), and systemd ends it after fifteen.
+TimeoutStopSec=15
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

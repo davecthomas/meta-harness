@@ -312,7 +312,10 @@ def register(
         for, not only at the next sweep. Sizing a plan's tasks can take a minute, so the answer waits a moment
         for it and then says the planner is still working: the collecting goes on, and the page asks again."""
         goal = load(goal_id)
-        if (plan_pass.planning(goal) or goal["status"] == "paused") and goal.get("plan_task_id"):
+        # Only the copy that leads collects: while a deploy runs two, the other shows the plan as it stands, and the
+        # page asks again (passes.lead).
+        planning_ended = (plan_pass.planning(goal) or goal["status"] == "paused") and goal.get("plan_task_id")
+        if planning_ended and passes.leads():
             collecting = passes.awaited(
                 "plan collecting",
                 planning.collect(goal, tasks, events, sizer=sizer, issues_of=issues_of, complete_of=complete_of),
@@ -613,7 +616,8 @@ def register(
                         "could not renew the approval claim on goal %s: %s", goal_id, err, extra={"problem": "outside"}
                     )
 
-        renewing = passes.once("plan approval claim", alive())
+        # This copy's own approval keeps its claim, whichever copy leads.
+        renewing = passes.once("plan approval claim", alive(), everywhere=True)
         try:
 
             def approvable() -> bool:

@@ -17,15 +17,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import Awaitable, Callable, Coroutine, MutableMapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, MutableMapping
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
 from fastapi import Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
+from starlette.requests import HTTPConnection
 
-from meta_harness import auth, errors, owners, retrying
+from meta_harness import auth, errors, owners, passes, retrying
 from meta_harness.work import Work
 
 
@@ -190,6 +191,38 @@ class NotReady(errors.MuxxyError):
     answers_with = 503
     marks = None
     retried = True
+
+
+# How long a request that changes something waits for this copy to lead its service. A deploy's old copy lets the
+# lead go once its work has ended, within its unit's fifteen-second stop (deploy/vm/units), and the new copy takes
+# over what it left in a few seconds more.
+LEAD_WAIT_SECONDS = 30.0
+READS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+class NotLeading(NotReady):
+    """A change waited for this copy to lead its service, and it did not in time. Nothing acted on it, so the caller
+    sends it again (retrying.NOT_SENT_HEADER)."""
+
+    def answer_headers(self) -> dict[str, str]:
+        return {"Retry-After": "2", retrying.NOT_SENT_HEADER: "1"}
+
+
+async def changes_wait_for_the_lead(connection: HTTPConnection) -> AsyncIterator[None]:
+    """Holds a request that may change something until this copy leads its service (passes.lead), so two copies a
+    deploy runs side by side never change the same thing at once, and counts it while it runs, so the copy lets its
+    lead go only once none runs (passes.resign). A read and a WebSocket go on at once. What counts as a change is
+    the method's alone: a header the caller sends never lets one through, so no client's mistake can run a change
+    on both copies. Past LEAD_WAIT_SECONDS the caller is told to send it again."""
+    if connection.scope["type"] != "http" or connection.scope.get("method") in READS:
+        yield
+        return
+    try:
+        await asyncio.wait_for(passes.leading(), LEAD_WAIT_SECONDS)
+    except TimeoutError:
+        raise NotLeading("Muxxy is restarting this service. Try again in a few seconds.") from None
+    async with passes.changing():
+        yield
 
 
 class Missing(errors.NotThere):

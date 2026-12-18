@@ -4,8 +4,8 @@
 # any number of times.
 #
 # At boot it starts everything. A deploy's update (MH_DEPLOY_MODE=update) keeps the VM serving
-# (update_services in services.sh): Postgres and Temporal keep running, and the services restart one at a
-# time, each healthy before the next. Running sandboxes are containers, so they keep going, and the run
+# (update_services in services.sh): Postgres and Temporal keep running, and each service the edge calls starts
+# beside its old copy, one at a time, each serving before the next. Running sandboxes are containers, so they keep going, and the run
 # activity re-attaches to them when the worker comes back. When any step of an update fails, rollback
 # (services.sh) puts the previous commit back and restarts what the update restarted; the script then
 # exits 3, or 4 when the rollback could not make every service healthy.
@@ -126,8 +126,6 @@ fi
 
 MODE=${MH_DEPLOY_MODE:-boot}
 PREVIOUS=${MH_PREVIOUS_COMMIT:-}
-# What the gateway's clone held, which the unit from before slots ran: a rollback to it checks it out again.
-GW_BEFORE=$(git -C "$GW" rev-parse HEAD 2>/dev/null || true)
 # shellcheck source=deploy/vm/services.sh
 source "$(dirname "${BASH_SOURCE[0]}")/services.sh"
 # The commit the units run, once they run from releases: the clone's can be one that never ran.
@@ -324,8 +322,8 @@ install_dependencies
 # Before any service starts: a run's sandbox must not reach them on this machine (deploy/vm/host-firewall.sh).
 log "host firewall"
 "$MH/deploy/vm/host-firewall.sh"
-# Two gateways share a port while one replaces the other (deploy/vm/gateway_serve.py). A call waiting to be accepted
-# by the one that stops moves to the other, so no call is dropped as its socket closes.
+# Two copies of a service share a port while one replaces the other (src/meta_harness/handover.py). A call waiting
+# to be accepted by the one that stops moves to the other, so no call is dropped as its socket closes.
 echo "net.ipv4.tcp_migrate_req = 1" >/etc/sysctl.d/60-mh-gateway.conf
 sysctl -q -p /etc/sysctl.d/60-mh-gateway.conf
 
@@ -336,16 +334,19 @@ if [ "$MODE" = boot ] || [ ! -L "$CURRENT" ]; then
   use_release "$REL"
 fi
 install_units
-# The gateway's serving slot is enabled by swap_gateway.
-systemctl enable mh-postgres mh-temporal mh-images mh-egress mh-migrate \
-  mh-events mh-tasks mh-planner mh-scheduler mh-worker
+# The serving slot of the gateway and of each service is enabled by its swap (swap_slot).
+systemctl enable mh-postgres mh-temporal mh-images mh-egress mh-migrate mh-worker
 
 if [ "$MODE" = boot ]; then
   # A boot starts everything.
   systemctl restart mh-postgres mh-temporal
   systemctl restart mh-images mh-egress mh-migrate
-  swap_gateway "$GW_REL"
-  systemctl restart mh-events mh-tasks mh-planner mh-scheduler mh-worker
+  # A boot has nothing to roll back to: a service that does not start is logged, and the rest start all the same,
+  # so the drain below still ends. The boot then fails, naming it.
+  started=0
+  swap_gateway "$GW_REL" || { log "the gateway did not start in a slot"; started=1; }
+  swap_services keep-going || started=1
+  systemctl restart mh-worker
   # Every service started at once: what they logged meanwhile is the boot's, and never a defect.
   deploy_window started "" "$STARTED_AT"
   deploy_window ended booted
@@ -360,4 +361,8 @@ else
 fi
 # After the code is checked out, so the config is this commit's. In a || list, a failure stops nothing.
 ops_agent || log "ops agent: not installed or not configured; logs stay in the VM's journal"
-log "done: gateway slot $(serving_gateway), $(systemctl is-active mh-postgres mh-temporal mh-events mh-tasks mh-planner mh-scheduler mh-worker | tr '\n' ' ')"
+serving=
+for name in gateway $SLOTTED; do serving+="$name slot $(serving_slot "$name"), "; done
+log "done: $serving$(systemctl is-active mh-postgres mh-temporal mh-worker | tr '\n' ' ')"
+# A boot whose services did not all start fails last, once everything that could start has.
+[ "${started:-0}" = 0 ] || { log "a service did not start in a slot: see above"; exit 1; }

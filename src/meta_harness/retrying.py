@@ -51,6 +51,11 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
 # Marks a service's answer to a request its stop cut short (inbound.answered_at_stop): the edge sends a request
 # that is safe to repeat again once the service is back.
 RESTARTING = "X-MH-Restarting"
+# Marks a change its sender knows is harmless to send twice, such as a draft that saves nothing (console/src/client.ts,
+# SAVES_NOTHING): the edge passes it on, and one a service's restart cut short is sent again once it is back.
+REPEATABLE = "X-MH-Repeatable"
+# Marks an answer to a request nothing acted on, which the console sends again after Retry-After.
+NOT_SENT_HEADER = "X-MH-Not-Sent"
 # Never reached the service, so sending it again cannot do anything twice.
 NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 TURNED_AWAY = frozenset({429, 503})
