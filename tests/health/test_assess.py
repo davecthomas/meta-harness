@@ -48,7 +48,9 @@ def _seen(conn, position: int, hours: float, count: int) -> None:
 
 
 def _slow(conn) -> None:
-    """The edge's warning that reads of a page ran slow, logged for three pages: one line, one problem."""
+    """One problem whose lines name three routes, as the edge's slow-read warning did when every page shared one
+    logger. Each page now has a logger of its own (edge/slow.py), but a problem's lines can still take several
+    shapes, and the check must read each of them."""
     events = [
         problem(
             10 + n, 3 - n * 0.1, "sig-slow", level="WARNING", mark="defect", logger="meta_harness.edge",

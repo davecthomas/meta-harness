@@ -1049,7 +1049,9 @@ def _slow_edge(tmp_path, monkeypatch, limit="0"):
 
 
 def _slow_lines(caplog):
-    return [r for r in caplog.records if r.name == "meta_harness.edge" and "ran over" in r.getMessage()]
+    from meta_harness.edge import slow
+
+    return [r for r in caplog.records if r.name.startswith(slow.PAGES) and "ran over" in r.getMessage()]
 
 
 def test_one_warning_for_a_path_whose_reads_ran_over_and_none_for_one_within_time(tmp_path, monkeypatch, caplog):
@@ -1073,6 +1075,140 @@ def test_a_second_slow_read_of_the_path_in_the_hour_adds_no_line(tmp_path, monke
     assert len(_slow_lines(caplog)) == 1
 
 
+def test_each_page_s_slow_reads_are_a_system_health_problem_of_their_own(tmp_path, monkeypatch, caplog):
+    """A problem's signature reads its logger and not the page its message names: under one logger every page was
+    one problem, and a fix that made one page fast was judged by the others."""
+    from meta_harness import problems
+
+    client = _slow_edge(tmp_path, monkeypatch, "0")
+    client.get("/v1/goals/g-1/plan")
+    client.get("/v1/needs")
+    plan, needs = _slow_lines(caplog)
+    assert problems.signature(plan) != problems.signature(needs)
+    assert plan.getMessage().startswith("Reads of /v1/goals/{id}/plan ran over 0.0s: 1 since the last warning")
+    caplog.clear()
+    (tmp_path / "later").mkdir()
+    # Another goal's plan, in an edge that started again: the same page, so the same problem.
+    _slow_edge(tmp_path / "later", monkeypatch, "0").get("/v1/goals/g-2/plan")
+    [again] = _slow_lines(caplog)
+    assert problems.signature(again) == problems.signature(plan)
+
+
+def _upstream_edge(tmp_path, monkeypatch, upstream):
+    """An edge that times every read as slow, in front of UPSTREAM."""
+    from meta_harness.edge.app import create_app
+
+    monkeypatch.setenv("MH_EDGE_SLOW_READ_SECONDS", "0")
+    (tmp_path / "index.html").write_text("<div></div>")
+    app = create_app(
+        dist=tmp_path,
+        operators={"dave@example.com"},
+        identity="dave@example.com",
+        service_key="svc-key",
+        transport=httpx.MockTransport(upstream),
+    )
+    return TestClient(app)
+
+
+def test_a_stream_is_timed_until_it_opens_as_a_page_of_its_own(tmp_path, monkeypatch, caplog):
+    """The middleware times a read until its answer starts, so a stream counts only for the time it took to open, and
+    a slow open delays the console's live updates. Its own logger keeps it apart from every other page."""
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/events/tail":
+            return httpx.Response(
+                200, content=b"data: {}\n\n", headers={"content-type": "text/event-stream; charset=utf-8"}
+            )
+        return httpx.Response(200, json={})
+
+    client = _upstream_edge(tmp_path, monkeypatch, upstream)
+    client.get("/v1/events/tail")
+    client.get("/v1/goals")
+    tail, goals = _slow_lines(caplog)
+    assert tail.name.endswith("slow_reads.v1/events/tail") and goals.name.endswith("slow_reads.v1/goals")
+
+
+def test_a_refused_or_failed_read_counts_for_no_page(tmp_path, monkeypatch, caplog):
+    """Its path may be any text a caller sends, such as a scan of the public edge: each would be a page of its own."""
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        status = {"/v1/wp-admin": 404, "/v1/goals/g-1/plan": 500}.get(request.url.path, 200)
+        return httpx.Response(status, json={})
+
+    client = _upstream_edge(tmp_path, monkeypatch, upstream)
+    client.get("/v1/wp-admin")
+    client.get("/v1/goals/g-1/plan")
+    assert _slow_lines(caplog) == []
+    client.get("/v1/needs")
+    assert len(_slow_lines(caplog)) == 1, "an answered read still counts"
+
+
+def test_a_page_is_its_path_without_ids_or_a_repos_owner_and_name():
+    """Each repo's checks are one page, so a quiet repo cannot judge a fix that another repo's reads disprove, and
+    no logger or filed issue names a repo."""
+    from meta_harness.edge.slow import page_of
+
+    assert page_of("/v1/goals/g-12/plan") == page_of("/v1/goals/g-13/plan") == "/v1/goals/{id}/plan"
+    assert page_of("/v1/repos/davecthomas/meta-harness/checks") == "/v1/repos/{owner}/{name}/checks"
+    assert page_of("/v1/repos/acme/x1/spec-files/text") == "/v1/repos/{owner}/{name}/spec-files/text"
+    assert page_of("/v1/repos/health") == "/v1/repos/health" and page_of("/v1/repos") == "/v1/repos"
+
+
+def test_past_the_most_pages_a_new_path_counts_as_one_other_page(caplog):
+    from meta_harness.edge import slow
+
+    reads = slow.SlowReads(0.5, clock=lambda: 0.0)
+    for n in range(slow.MOST_PAGES):
+        reads.saw(f"/v1/page-{chr(97 + n % 26)}/{chr(97 + n // 26)}", 1.0)
+    assert len(reads.pages) == slow.MOST_PAGES
+    caplog.clear()
+    reads.saw("/v1/one-more", 1.0)
+    reads.saw("/v1/and-another", 1.0)
+    assert slow.OTHER in reads.pages and len(reads.pages) == slow.MOST_PAGES + 1
+    [line] = _slow_lines(caplog)
+    assert line.name == f"{slow.PAGES}.v1/{{other}}"
+    reads.saw("/v1/page-a/a", 1.0)
+    assert reads.pages["/v1/page-a/a"].over == 1, "a page it counts already is still its own"
+
+
+def _many_lines(caplog):
+    from meta_harness.edge import slow
+
+    return [r for r in caplog.records if r.name == slow.MANY]
+
+
+def test_many_pages_slow_within_the_hour_is_one_warning_of_its_own(caplog):
+    """A slowdown that touches every page a few times a day reaches no page's lines on its own: this warning is a
+    problem apart from each page's, so System health still files it."""
+    from meta_harness import problems
+    from meta_harness.edge import slow
+
+    now = [0.0]
+    reads = slow.SlowReads(0.5, clock=lambda: now[0])
+    reads.saw("/v1/goals/g-1/plan", 3.0)
+    now[0] = 600.0
+    reads.saw("/v1/needs", 1.0)
+    assert _many_lines(caplog) == [], "two pages are not many"
+    now[0] = 1200.0
+    reads.saw("/v1/spend", 2.0)
+    [many] = _many_lines(caplog)
+    assert many.getMessage() == (
+        "Reads of 3 pages ran over 0.5s in the last hour. The slowest: /v1/goals/{id}/plan 3.00s, /v1/spend 2.00s, "
+        "/v1/needs 1.00s"
+    )
+    assert many.problem == "defect"
+    assert problems.signature(many) not in {problems.signature(r) for r in _slow_lines(caplog)}
+    now[0] = 1800.0
+    reads.saw("/v1/overview", 1.0)
+    assert len(_many_lines(caplog)) == 1, "once an hour"
+    now[0] = 1200.0 + slow.WARN_EVERY_SECONDS
+    reads.saw("/v1/overview", 1.0)
+    assert len(_many_lines(caplog)) == 1, "only one page ran over in the last hour"
+    reads.saw("/v1/needs", 1.0)
+    reads.saw("/v1/spend", 1.0)
+    assert len(_many_lines(caplog)) == 2
+
+
 def test_a_slow_path_is_said_again_after_the_hour_with_its_count():
     from meta_harness.edge.slow import SlowReads
 
@@ -1082,8 +1218,8 @@ def test_a_slow_path_is_said_again_after_the_hour_with_its_count():
     reads.saw("/v1/needs", 2.0)
     now[0] = 3601.0
     reads.saw("/v1/needs", 0.9)
-    assert reads.paths["/v1/needs"].last_warned == 3601.0
-    assert reads.paths["/v1/needs"].over == 0
+    assert reads.pages["/v1/needs"].last_warned == 3601.0
+    assert reads.pages["/v1/needs"].over == 0
 
 
 def test_a_restarted_edge_s_slow_read_warning_is_held_and_sent_with_the_next_send():
