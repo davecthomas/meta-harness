@@ -22,7 +22,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import code_hosts, db, kept, owners, said, work
+from meta_harness import acting, code_hosts, db, kept, owners, said, work
 from meta_harness.planner import goal_standing, membership
 from meta_harness.planner import base_fix, reach, repos, store
 from meta_harness.run_service import base_repair
@@ -271,27 +271,43 @@ def gather(
     return sorted(found, key=lambda r: (not (r["base"] and r["base"]["state"] == FAILING), r["repo"].lower()))
 
 
-def readers(goals: list[dict[str, Any]], registered: Iterable[str], reaches: Callable[[str], bool]) -> dict[str, str]:
+def readers(
+    goals: list[dict[str, Any]],
+    registered: Iterable[str],
+    reaches: Callable[[str], bool],
+    connected: Callable[[str], bool],
+) -> dict[str, str]:
     """Each repo with an open goal or a registry entry, by name, with whose GitHub access the code host is read for
-    it: the deployment's own ("") when that reaches the repo, else the person the open goal working there acts as
-    (the first by goal id), as that goal's own work reads it (`Work.for_goal`). A repo Muxxy reaches only through a
-    person's connection has no GitHub App for its owner, so a read as the deployment fails on every pass. A repo
-    nothing reaches is read as the deployment, whose refusal says why. reaches: whether the deployment's own access
-    reaches a repo, asked only for a repo a goal acts as a person in."""
+    it: the deployment's own ("") when the deployment names a GitHub App for the repo's owner, else a person an
+    open goal working there acts as, as that goal's own work reads it (`Work.for_goal`). A repo Muxxy reaches only
+    through a person's connection has no App, so a read as the deployment fails on every pass. Of the goals' people
+    (by goal id), the first whose GitHub connection works reads it, else the first, whose failed read says to
+    reconnect. A repo no goal acts as a person in is read as the deployment, whose refusal says why. reaches:
+    whether the deployment's own access reaches a repo. connected: whether a person's connection works. Both are
+    asked only for a repo a goal acts as a person in."""
     named: dict[str, str] = {}
-    person: dict[str, str] = {}
+    people: dict[str, list[str]] = {}
     for name in registered:
         named.setdefault(name.lower(), name)
     for goal in sorted(goals, key=lambda g: str(g.get("id") or "")):
         for name in goal.get("repos") or []:
             named.setdefault(name.lower(), name)
-            if goal.get("acts_as"):
-                person.setdefault(name.lower(), str(goal["acts_as"]))
-    return {name: person[key] if key in person and not reaches(name) else "" for key, name in sorted(named.items())}
+            who = str(goal.get("acts_as") or "")
+            if who and who not in people.setdefault(name.lower(), []):
+                people[name.lower()].append(who)
+
+    def reader(key: str, name: str) -> str:
+        found = people.get(key)
+        if not found or reaches(name):
+            return ""
+        return next((who for who in found if connected(who)), found[0])
+
+    return {name: reader(key, name) for key, name in sorted(named.items())}
 
 
 def _reaches(name: str) -> bool:
-    """Whether the deployment's own access reaches the repo: a local repo, or a GitHub App for its owner."""
+    """Whether the deployment's own access reaches the repo: a local repo, or a GitHub App the deployment names for
+    its owner. Whether that App is installed on the repo is not asked: GitHub says so when the repo is read."""
     if code_hosts.is_local(name):
         return True
     try:
@@ -346,7 +362,7 @@ def register(
         """Each repo on GitHub with an open goal or a registry entry, with whose access it is read (readers)."""
         with db.session(autocommit=True) as conn:
             goals = store.list_goals(conn, list(OPEN))
-        found = readers(goals, (r.name for r in repos.registry().values()), _reaches)
+        found = readers(goals, (r.name for r in repos.registry().values()), _reaches, acting.connected)
         return {name: reader for name, reader in found.items() if "/" in name and not name.startswith(("/", "."))}
 
     async def read_host(name: str) -> tuple[tuple[dict[str, int], list[str], dict | None], bool]:

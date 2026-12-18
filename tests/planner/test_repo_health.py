@@ -421,7 +421,7 @@ def test_a_repo_is_read_as_the_deployment_where_its_app_reaches_and_else_as_the_
         asked.append(name)
         return name.lower().startswith("acme/")
 
-    found = repo_health.readers(goals, ["acme/listed", "them/listed"], reaches)
+    found = repo_health.readers(goals, ["acme/listed", "them/listed"], reaches, lambda who: True)
 
     assert found == {
         "acme/app": "",
@@ -431,6 +431,62 @@ def test_a_repo_is_read_as_the_deployment_where_its_app_reaches_and_else_as_the_
         "Them/Site": "lee@example.com",
     }, "the App where it reaches; else the person of the first goal by id that acts as one; else the deployment"
     assert sorted(asked) == ["Them/Site", "acme/app"], "only a repo a goal acts as a person in is asked about"
+
+    def connected(who: str) -> bool:
+        return who != "lee@example.com"
+
+    found = repo_health.readers(goals, [], lambda name: False, connected)
+    assert found["Them/Site"] == "pat@example.com", "a person whose connection works reads it before one whose fails"
+    found = repo_health.readers(goals, [], lambda name: False, lambda who: False)
+    assert found["Them/Site"] == "lee@example.com", "with no working connection, the first goal's person still reads"
+
+
+def test_the_deployment_reaches_a_repo_only_where_it_names_an_app_for_the_owner(monkeypatch):
+    from meta_harness import github_app
+
+    apps = github_app.GitHubApps(github_app.parse_apps("acme=1:/no/key.pem"))
+    monkeypatch.setattr(code_hosts.github, "apps", lambda: apps)
+    assert repo_health._reaches("acme/app") is True
+    assert repo_health._reaches("them/site") is False, "no App for its owner"
+
+    def unreadable() -> github_app.GitHubApps:
+        raise ValueError("a MH_GITHUB_APPS entry is owner=app_id:key_file, not 'acme'")
+
+    monkeypatch.setattr(code_hosts.github, "apps", unreadable)
+    assert repo_health._reaches("acme/app") is False, "an App setting that cannot be read reaches no repo"
+
+
+async def test_a_repos_check_names_are_kept_as_long_as_the_read_they_come_from(monkeypatch):
+    from meta_harness.planner import branch_checks
+
+    repo = f"acme/names-{uuid.uuid4().hex[:8]}"
+    asked: list[set] = []
+
+    async def check_details(repo, ref):
+        return [{"name": "tests", **PASSED}, {"name": "build (${{ matrix.os }})", **PASSED}]
+
+    async def ran_before_merging(repo, names):
+        asked.append(set(names))
+        return [{"name": "build (ubuntu)"}]
+
+    async def head_commit(repo):
+        return {}
+
+    async def usual_seconds(repo, found):
+        return {}
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    monkeypatch.setattr(code_hosts.GitHub, "ran_before_merging", staticmethod(ran_before_merging))
+    monkeypatch.setattr(code_hosts.GitHub, "head_commit", staticmethod(head_commit))
+    monkeypatch.setattr(code_hosts.GitHub, "usual_seconds", staticmethod(usual_seconds))
+    kept.reset()
+    assert await branch_checks.names(repo) == ["build (ubuntu)", "tests"]
+    assert await branch_checks.names(repo) == ["build (ubuntu)", "tests"]
+    assert len(asked) == 1, "the second read is the kept one: the code host is not asked again"
+    kept.drop("repo")
+    await branch_checks.names(repo)
+    assert len(asked) == 2, "a change to the repo's checks reads them again"
+    kept.reset()
 
 
 async def test_the_renew_pass_reads_a_repo_the_deployments_app_does_not_reach_as_the_person_its_goal_acts_as(
