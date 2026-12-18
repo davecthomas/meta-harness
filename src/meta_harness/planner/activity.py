@@ -37,6 +37,20 @@ class UnknownZone(errors.YoursToFix):
     """The time zone the console sent names no zone the planner knows."""
 
 
+class UnknownYear(errors.YoursToFix):
+    """The year asked for is before the first year Muxxy shows or after the current one."""
+
+
+FIRST_YEAR = 2000
+
+
+def check_year(year: int, zone: tzinfo, now: datetime | None = None) -> None:
+    """Refuse a year before 2000 or after the current year in the viewer's zone, naming it."""
+    this = (now or datetime.now(timezone.utc)).astimezone(zone).year
+    if not FIRST_YEAR <= year <= this:
+        raise UnknownYear(f"There is no activity to show for {year}. Pick a year from {FIRST_YEAR} to {this}")
+
+
 TASKS_PER_READ = 100
 EVENTS_PER_READ = 5000
 
@@ -155,6 +169,11 @@ def contributed_at(opened_at: str, events: list[dict]) -> str:
     The task's updated_at would not do: an edit of its budget or a claim of its review changes it too. A fix
     round's pull_request_summary is recorded once its fix is pushed, and for a fix run that changed nothing, which
     says so (v2's changed) and contributed nothing."""
+    return max(_contribution_times(opened_at, events), key=datetime.fromisoformat)
+
+
+def _contribution_times(opened_at: str, events: list[dict]) -> list[str]:
+    """When a task's pull request was opened, fixed, merged or closed."""
     times = [opened_at]
     for event in events:
         payload = event["payload"]
@@ -162,7 +181,7 @@ def contributed_at(opened_at: str, events: list[dict]) -> str:
         fixed = summary and payload.get("fix_round") and payload.get("changed") is not False
         if (fixed or event["event_type"] in ("pull_request_opened", *END_TYPES)) and event.get("time_utc"):
             times.append(event["time_utc"])
-    return max(times, key=datetime.fromisoformat)
+    return times
 
 
 def _by_repo(
@@ -201,17 +220,38 @@ def _by_repo(
 
 
 def activity(
-    tasks: list[dict], reader: EventReader, days: int, now: datetime | None = None, tz: str | None = None
+    tasks: list[dict],
+    reader: EventReader,
+    days: int,
+    now: datetime | None = None,
+    tz: str | None = None,
+    year: int | None = None,
 ) -> dict[str, Any]:
     """The pull requests of the tasks started in the last days, oldest first, each with its state and latest
     run, and their repos, the most recent contribution first. Each repo also has its days of activity, dated
-    in the viewer's zone (tz, UTC when none), and how many of its pull requests are in each state."""
+    in the viewer's zone (tz, UTC when none), and how many of its pull requests are in each state.
+
+    With a year, the window is that calendar year in the viewer's zone, and a pull request is shown when it
+    has a contribution in it: one opened in December and merged in January shows in both years. The answer
+    also gives first_year, the year of the oldest task with a pull request."""
     zone = zone_of(tz)
     now = now or datetime.now(timezone.utc)
-    since = now - timedelta(days=days)
-    last = now.astimezone(zone).date()
-    first = last - timedelta(days=days - 1)
-    recent = [t for t in tasks if t.get("pr_url") and datetime.fromisoformat(t["created_at"]) >= since]
+    today = now.astimezone(zone).date()
+    with_pr = [t for t in tasks if t.get("pr_url")]
+    first_year = min(
+        (datetime.fromisoformat(t["created_at"]).astimezone(zone).year for t in with_pr), default=today.year
+    )
+    if year is None:
+        since = now - timedelta(days=days)
+        last = today
+        first = last - timedelta(days=days - 1)
+        recent = [t for t in with_pr if datetime.fromisoformat(t["created_at"]) >= since]
+    else:
+        check_year(year, zone, now)
+        first, last = date(year, 1, 1), min(date(year, 12, 31), today)
+        days = (last - first).days + 1
+        end = datetime(year + 1, 1, 1, tzinfo=zone)
+        recent = [t for t in with_pr if datetime.fromisoformat(t["created_at"]) < end]
     events = _events(reader, [t["id"] for t in recent]) if recent else {}
     prs = []
     contributed: dict[str, str] = {}
@@ -230,6 +270,11 @@ def activity(
         opened = next((e for e in own if e["event_type"] == "pull_request_opened"), None)
         ended = next((e for e in reversed(own) if e["event_type"] in END_TYPES), None)
         opened_at = (opened or {}).get("time_utc") or task["created_at"]
+        if year is not None and not any(
+            first <= datetime.fromisoformat(t).astimezone(zone).date() <= last
+            for t in _contribution_times(opened_at, mine)
+        ):
+            continue
         contributed[task["id"]] = contributed_at(opened_at, mine)
         prs.append(
             {
@@ -257,4 +302,12 @@ def activity(
                 _tally(counted.setdefault(repo, {}), event, zone, first, last)
     prs.sort(key=lambda p: (datetime.fromisoformat(p["opened_at"]), p["task_id"]))
     repos, shown = _by_repo(prs, contributed, counted)
-    return {"days": days, "total": len(prs), "left_out": len(prs) - len(shown), "repos": repos, "prs": shown}
+    return {
+        "days": days,
+        "year": year,
+        "first_year": first_year,
+        "total": len(prs),
+        "left_out": len(prs) - len(shown),
+        "repos": repos,
+        "prs": shown,
+    }

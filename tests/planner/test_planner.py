@@ -1430,7 +1430,7 @@ def test_activity_lists_each_tasks_pull_request_with_its_state_and_latest_run(ap
     assert by_task["t-d"]["state"] == "waiting", "canceled, but its pull request is still open"
     assert by_task["t-e"]["state"] == "closed", "its pull request's end event says closed"
     assert "usd" not in by_task["t-a"], "what the work cost is the Performance page's"
-    assert set(shown) == {"days", "total", "left_out", "repos", "prs"}
+    assert set(shown) == {"days", "year", "first_year", "total", "left_out", "repos", "prs"}
     entries = {r["repo"]: r for r in shown["repos"]}
     assert [(r["total"], r["left_out"]) for r in (entries[REPO], entries["someone/unlisted"])] == [(4, 0), (1, 0)]
     assert entries[REPO]["states"]["merged"] == 1 and "days" in entries[REPO]
@@ -1438,6 +1438,40 @@ def test_activity_lists_each_tasks_pull_request_with_its_state_and_latest_run(ap
     bad = api.get("/v1/activity", params={"tz": "Mars/Olympus"}, headers=OPERATOR)
     assert bad.status_code == 422 and "Mars/Olympus" in bad.text and "Reload the page" in bad.text
     assert api.get("/v1/activity", params={"tz": "America/Chicago"}, headers=OPERATOR).status_code == 200
+
+
+def test_activity_refuses_a_year_out_of_range_and_keeps_each_years_answer(api, parts, monkeypatch):
+    from datetime import datetime, timezone
+
+    from meta_harness import kept
+    from meta_harness.planner import activity as activity_module
+
+    bad = api.get("/v1/activity", params={"year": 1999}, headers=OPERATOR)
+    assert bad.status_code == 422 and "1999" in bad.text and "Pick a year" in bad.text
+
+    monkeypatch.setattr(kept, "_heard", time.monotonic())
+    built = []
+    real = activity_module.activity
+
+    def counting(*args, **kwargs):
+        built.append(kwargs.get("year"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(activity_module, "activity", counting)
+    this = datetime.now(timezone.utc).year
+    params = {"year": this, "tz": "UTC"}
+    first = api.get("/v1/activity", params=params, headers=OPERATOR).json()
+    assert api.get("/v1/activity", params=params, headers=OPERATOR).json() == first
+    assert built == [this], "two reads of the same year and zone build the answer once"
+    kept.drop("task")
+    api.get("/v1/activity", params=params, headers=OPERATOR)
+    assert built == [this, this], "a task change drops the current year's answer"
+    before = {"year": this - 1, "tz": "UTC"}
+    api.get("/v1/activity", params=before, headers=OPERATOR)
+    api.get("/v1/activity", params=before, headers=OPERATOR)
+    kept.drop("task", "goal")
+    api.get("/v1/activity", params=before, headers=OPERATOR)
+    assert built == [this, this, this - 1], "an earlier year's answer names no kind"
 
 
 def test_a_tasks_cost_facts_are_its_issues_labels_as_each_sweep_sees_them_and_its_pull_requests_outcome(api, parts):

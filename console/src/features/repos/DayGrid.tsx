@@ -43,16 +43,19 @@ function Popup({ date, day }: { date: Date; day: ActivityDay | undefined }) {
   );
 }
 
-// The last `days` days ending today, a column for each week from Sunday and a row for each weekday. Each day is
-// shaded by its count against the repo's busiest day. A day opens a popup of its counts on hover or focus.
-export function DayGrid({ days, window, today }: { days: ActivityDay[]; window: number; today: Date }) {
+// One calendar year, a column for each week from Sunday (up to 53, from the week holding January 1) and a row for
+// each weekday. A day after today or outside the year has no cell. Each day is shaded by its count against the
+// repo's busiest day. A day opens a popup of its counts on hover or focus. The grid scrolls sideways in its box.
+export function DayGrid({ days, year, today }: { days: ActivityDay[]; year: number; today: Date }) {
   const byDate = new Map(days.map((d) => [d.date, d]));
-  const dates = Array.from({ length: window }, (_, i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() - (window - 1 - i)));
+  const end = new Date(Math.min(new Date(year, 11, 31).getTime(), new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()));
+  const window = Math.max(0, Math.round((end.getTime() - new Date(year, 0, 1).getTime()) / 86_400_000) + 1);
+  const dates = Array.from({ length: window }, (_, i) => new Date(year, 0, 1 + i));
   const busiest = Math.max(0, ...dates.map((d) => sum(byDate.get(key(d)))));
-  const offset = dates[0].getDay();
+  const offset = new Date(year, 0, 1).getDay();
   const weeks = Math.ceil((offset + window) / 7);
-  // A month is named over the week that holds its first day, and the window's first month over its first week.
-  // The first name is left out when the next one would sit on top of it.
+  // A month is named over the week that holds its first day, and January over the first week. The first name is
+  // left out when the next one would sit on top of it.
   const starts = dates.flatMap((d, i) => (i === 0 || d.getDate() === 1 ? [{ week: Math.floor((offset + i) / 7), name: MONTHS[d.getMonth()] }] : []));
   const names = starts.filter((m, i) => i > 0 || !starts[1] || starts[1].week - m.week >= 2);
   return (

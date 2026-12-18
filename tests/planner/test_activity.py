@@ -113,7 +113,7 @@ def test_a_repo_named_in_two_cases_is_one_repo_with_its_newest_spelling() -> Non
 
 def test_with_no_pull_request_there_is_no_repo() -> None:
     found = activity.activity([task("t-1", "o/r", 5, pr_url=None)], Reader(), 91, NOW)
-    assert found == {"days": 91, "total": 0, "left_out": 0, "repos": [], "prs": []}
+    assert found == {"days": 91, "year": None, "first_year": 2026, "total": 0, "left_out": 0, "repos": [], "prs": []}
 
 
 def test_a_reopened_tasks_pull_request_is_shown_by_its_own_opening_and_end_not_the_earlier_ones() -> None:
@@ -198,3 +198,47 @@ def test_states_count_every_pull_request_and_a_held_one_is_held(monkeypatch: pyt
 def test_a_zone_that_names_none_is_refused() -> None:
     with pytest.raises(activity.UnknownZone, match="Reload the page"):
         activity.activity([], Reader(), 91, NOW, "Mars/Olympus")
+
+
+def at_time(*events: tuple[str, str, str]) -> Reader:
+    """A reader whose events carry the given times: (task, kind, time_utc)."""
+    reader = Reader(*[(t, k, 0, {}) for t, k, _ in events])
+    for event, (_, _, when) in zip(reader.events, events, strict=True):
+        event["time_utc"] = when
+    return reader
+
+
+def test_a_pull_request_opened_in_december_and_merged_in_january_counts_in_both_years() -> None:
+    pull = task("t-1", "o/r", 0, created_at="2025-12-31T10:00:00+00:00")
+    reader = at_time(
+        ("t-1", "pull_request_opened", "2025-12-31T10:00:00+00:00"),
+        ("t-1", "pull_request_merged", "2026-01-02T10:00:00+00:00"),
+    )
+    for year, kind in ((2025, "opened"), (2026, "merged")):
+        found = activity.activity([pull], reader, 91, NOW, year=year)
+        assert (found["year"], found["total"], found["repos"][0]["states"]["waiting"]) == (year, 1, 1)
+        assert sum(d[kind] for d in found["repos"][0]["days"]) == 1
+        assert all(d["date"].startswith(str(year)) for d in found["repos"][0]["days"])
+
+
+def test_an_event_just_after_new_year_in_utc_is_in_the_year_before_in_a_zone_behind_it() -> None:
+    pull = task("t-1", "o/r", 0, created_at="2025-12-20T10:00:00+00:00")
+    reader = at_time(("t-1", "pull_request_merged", "2026-01-01T03:00:00+00:00"))
+    found = activity.activity([pull], reader, 91, NOW, tz=CHICAGO, year=2025)
+    assert day_of(found)["2025-12-31"]["merged"] == 1
+    assert activity.activity([pull], reader, 91, NOW, tz=CHICAGO, year=2026)["total"] == 0
+
+
+def test_a_year_shows_only_pull_requests_with_a_contribution_in_it_and_first_year_is_the_oldest_task() -> None:
+    old = task("t-old", "o/old", 0, created_at="2024-05-01T10:00:00+00:00")
+    new = task("t-new", "o/new", 5)
+    found = activity.activity([old, new], at_time(), 91, NOW, year=2026)
+    assert [r["repo"] for r in found["repos"]] == ["o/new"]
+    assert found["first_year"] == 2024
+    assert activity.activity([old, new], at_time(), 91, NOW, year=2025)["repos"] == []
+
+
+@pytest.mark.parametrize("year", [1999, 2027])
+def test_a_year_before_2000_or_after_this_one_is_refused_by_name(year: int) -> None:
+    with pytest.raises(activity.UnknownYear, match=str(year)):
+        activity.activity([], Reader(), 91, NOW, year=year)
