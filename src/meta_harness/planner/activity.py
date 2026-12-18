@@ -6,7 +6,7 @@ the events recorded on it. No query reads another component's tables. What the w
 Performance page's, from GET /v1/costs.
 """
 
-from datetime import date, datetime, timedelta, timezone, tzinfo
+from datetime import date, datetime, timezone, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -105,24 +105,29 @@ def _is_push(event: dict) -> bool:
     return bool(fixed) or event["event_type"] == "pull_request_opened"
 
 
-def _tally(days: dict[str, dict[str, int]], event: dict, zone: tzinfo, first: date, last: date) -> None:
-    """Add an event to the counts of its day, in the viewer's zone, when the day is in the window."""
+def _tally(days: dict[str, dict[str, int]], event: dict, zone: tzinfo, first: date, last: date) -> bool:
+    """Add an event to the counts of its day, in the viewer's zone, when the day is in the window. Says whether it
+    counted: an event no count is made from, such as a run, adds no day, since only days with activity are listed."""
     if not event.get("time_utc"):
-        return
+        return False
     day = datetime.fromisoformat(event["time_utc"]).astimezone(zone).date()
     if not first <= day <= last:
-        return
-    mine = days.setdefault(day.isoformat(), dict.fromkeys(COUNTS, 0))
+        return False
     kind = event["event_type"]
-    mine["pushes"] += _is_push(event)
-    for key, kinds in (
-        ("opened", ("pull_request_opened",)),
-        ("merged", ("pull_request_merged",)),
-        ("closed", ("pull_request_closed",)),
-        ("reviews", ("pull_request_reviewed",)),
-        ("goals_met", ("goal_met",)),
-    ):
-        mine[key] += kind in kinds
+    adds = {
+        "pushes": int(_is_push(event)),
+        "opened": int(kind == "pull_request_opened"),
+        "merged": int(kind == "pull_request_merged"),
+        "closed": int(kind == "pull_request_closed"),
+        "reviews": int(kind == "pull_request_reviewed"),
+        "goals_met": int(kind == "goal_met"),
+    }
+    if not any(adds.values()):
+        return False
+    mine = days.setdefault(day.isoformat(), dict.fromkeys(COUNTS, 0))
+    for key, count in adds.items():
+        mine[key] += count
+    return True
 
 
 def pr_state(task: dict, events: list[dict]) -> str:
@@ -179,22 +184,29 @@ def _contribution_times(opened_at: str, events: list[dict]) -> list[str]:
 
 
 def _by_repo(prs: list[dict], contributed: dict[str, str], days: dict[str, dict[str, dict[str, int]]]) -> list[dict]:
-    """The repos, the most recent contribution first and then by name.
+    """The repos with activity in the year, the most recent contribution first and then by name.
 
-    A repo's name is the same in any case, so all its pull requests take the newest one's spelling, and the
-    console finds them by it."""
+    A repo shows when one of its pull requests had activity in the year, or when it has a day of activity, such as
+    a goal met. Its total counts the pull requests with activity in the year. A repo's name is the same in any
+    case, so all its pull requests take the newest one's spelling, and the console finds them by it."""
     grouped: dict[str, list[dict]] = {}
     for pr in prs:
         grouped.setdefault(pr["repo"].lower(), []).append(pr)
     repos: list[dict] = []
     for mine in grouped.values():
         name = mine[-1]["repo"]
+        active = [pr for pr in mine if pr["active"]]
+        own_days = days.get(name.lower(), {})
+        if not active and not own_days:
+            continue
         repos.append(
             {
                 "repo": name,
-                "contributed_at": max((contributed[pr["task_id"]] for pr in mine), key=datetime.fromisoformat),
-                "total": len(mine),
-                "days": [{"date": d, **counts} for d, counts in sorted(days.get(name.lower(), {}).items())],
+                "contributed_at": max(
+                    (contributed[pr["task_id"]] for pr in active or mine), key=datetime.fromisoformat
+                ),
+                "total": len(active),
+                "days": [{"date": d, **counts} for d, counts in sorted(own_days.items())],
             }
         )
     repos.sort(key=lambda r: r["repo"].lower())
@@ -205,35 +217,30 @@ def _by_repo(prs: list[dict], contributed: dict[str, str], days: dict[str, dict[
 def activity(
     tasks: list[dict],
     reader: EventReader,
-    days: int,
     now: datetime | None = None,
     tz: str | None = None,
     year: int | None = None,
 ) -> dict[str, Any]:
-    """The repos of the tasks started in the last days, the most recent contribution first. Each repo has its
-    pull request count and its days of activity, dated in the viewer's zone (tz, UTC when none).
+    """The repos with activity in one calendar year in the viewer's zone (tz, UTC when none), the current year when
+    none is asked, the most recent contribution first. Each repo has the count of its pull requests with activity
+    in the year and its days of activity.
 
-    With a year, the window is that calendar year in the viewer's zone, and a pull request counts when it
-    has a contribution in it: one opened in December and merged in January shows in both years. The answer
-    also gives first_year, the year of the oldest task with a pull request."""
+    An event counts in the year it is dated in, whatever year its task was created in: a pull request opened in
+    December and merged in January shows in both years. The answer also gives first_year, the year of the oldest
+    task with a pull request, where stepping back ends, and days, the days of the year up to today, which a console
+    from before the year draws as a window ending today."""
     zone = zone_of(tz)
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(zone).date()
+    year = today.year if year is None else year
+    check_year(year, zone, now)
+    first, last = date(year, 1, 1), min(date(year, 12, 31), today)
+    end = datetime(year + 1, 1, 1, tzinfo=zone)
     with_pr = [t for t in tasks if t.get("pr_url")]
     first_year = min(
         (datetime.fromisoformat(t["created_at"]).astimezone(zone).year for t in with_pr), default=today.year
     )
-    if year is None:
-        since = now - timedelta(days=days)
-        last = today
-        first = last - timedelta(days=days - 1)
-        recent = [t for t in with_pr if datetime.fromisoformat(t["created_at"]) >= since]
-    else:
-        check_year(year, zone, now)
-        first, last = date(year, 1, 1), min(date(year, 12, 31), today)
-        days = (last - first).days + 1
-        end = datetime(year + 1, 1, 1, tzinfo=zone)
-        recent = [t for t in with_pr if datetime.fromisoformat(t["created_at"]) < end]
+    recent = [t for t in with_pr if datetime.fromisoformat(t["created_at"]) < end]
     events = _events(reader, [t["id"] for t in recent]) if recent else {}
     prs = []
     contributed: dict[str, str] = {}
@@ -242,21 +249,19 @@ def activity(
     for task in recent:
         mine = events.get(task["id"], [])
         repo_days = counted.setdefault(task["repo"].lower(), {})
-        for event in mine:
-            _tally(repo_days, event, zone, first, last)
+        tallied = [_tally(repo_days, event, zone, first, last) for event in mine]
         if task.get("goal_id"):
             goal_repos.setdefault(str(task["goal_id"]), set()).add(task["repo"].lower())
         # The opening and the end of the pull request the task holds now, not of one it had before.
         own = pulls.of_pull_request(mine, task["pr_url"])
         opened = next((e for e in own if e["event_type"] == "pull_request_opened"), None)
         opened_at = (opened or {}).get("time_utc") or task["created_at"]
-        if year is not None and not any(
+        active = any(tallied) or any(
             first <= datetime.fromisoformat(t).astimezone(zone).date() <= last
             for t in _contribution_times(opened_at, mine)
-        ):
-            continue
+        )
         contributed[task["id"]] = contributed_at(opened_at, mine)
-        prs.append({"task_id": task["id"], "repo": task["repo"], "opened_at": opened_at})
+        prs.append({"task_id": task["id"], "repo": task["repo"], "opened_at": opened_at, "active": active})
     # A goal met counts in each repo where it has a pull request.
     seen: set[str] = set()
     for event in _goal_met_events(reader, sorted(goal_repos)) if goal_repos else []:
@@ -267,11 +272,10 @@ def activity(
             for repo in goal_repos[goal]:
                 _tally(counted.setdefault(repo, {}), event, zone, first, last)
     prs.sort(key=lambda p: (datetime.fromisoformat(p["opened_at"]), p["task_id"]))
-    repos = _by_repo(prs, contributed, counted)
     return {
-        "days": days,
+        "days": (last - first).days + 1,
         "year": year,
         "first_year": first_year,
-        "total": len(prs),
-        "repos": repos,
+        "total": sum(pr["active"] for pr in prs),
+        "repos": _by_repo(prs, contributed, counted),
     }
