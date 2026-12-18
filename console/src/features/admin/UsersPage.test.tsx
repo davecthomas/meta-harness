@@ -139,6 +139,8 @@ test("each change to a user reads plainly in the audit", () => {
   const event = (event_type: string, payload: Record<string, unknown>) => ({ event_type, payload }) as Parameters<typeof describeAudit>[0];
   expect(describeAudit(event("user_invited", { email: "pat@example.com", role: "user" }))).toBe("Invited pat@example.com as a regular user");
   expect(describeAudit(event("user_role_changed", { email: "pat@example.com", to: "admin" }))).toBe("Made pat@example.com an admin");
+  expect(describeAudit(event("user_invited", { email: "pat@example.com", role: "muxxy_dev" }))).toBe("Invited pat@example.com as a Muxxy dev");
+  expect(describeAudit(event("user_role_changed", { email: "pat@example.com", to: "muxxy_dev" }))).toBe("Made pat@example.com a Muxxy dev");
   expect(describeAudit(event("user_deprovisioned", { email: "pat@example.com" }))).toBe("Ended pat@example.com's access");
 });
 

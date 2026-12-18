@@ -608,7 +608,7 @@ async def _take_in_one(
         issue = replace(issue, repo=given)
     # Whether a person reads it before its words become an agent's: an outsider's, or on Muxxy's own repo one no
     # Muxxy dev wrote (muxxy_devs.py). Asked once, for every check below.
-    outsider = await muxxy_devs.outsider(issue, goal)
+    outsider = await muxxy_devs.outsider(issue, goal, source=goal_tracker(tracker, goal))
     # An outsider's issue an operator let run is run as they read it. Its author can edit it afterwards: then
     # it waits to be read again, and no task is made, made over or split from the new text.
     if existing and not await still_as_read(issue, existing, outsider):

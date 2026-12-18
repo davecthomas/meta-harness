@@ -205,8 +205,18 @@ def check_new(goal: NewGoal) -> None:
         raise Invalid("start_after names a goal more than once")
 
 
+def _check_holder(conn: psycopg.Connection, owner: str, repos: list[str]) -> None:
+    """Refuses repos the goal's owner may not hold: Muxxy's own, for an owner who is no Muxxy dev
+    (planner/muxxy_devs.py). Raises GoalError."""
+    from meta_harness.planner import muxxy_devs
+
+    if not muxxy_devs.may_hold(conn, owner, repos):
+        raise GoalError(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
+
+
 def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
     check_new(goal)
+    _check_holder(conn, (goal.owner or created_by).strip().lower(), list(goal.repos))
     goal_id = new_goal_id()
     waits_for = goal.start_after or None
     if waits_for and goal_id in waits_for:
@@ -407,6 +417,8 @@ def update(
             raise NotFound(goal_id)
         if only_if is not None and row["status"] != only_if:
             return _goal(row), {}
+        if "repos" in fields:
+            _check_holder(conn, owners.owner_of(row), list(fields["repos"] or []))
         # autonomy and auto_merge say one thing between them: full is auto_merge on. Whichever is sent sets
         # the other, so an older caller that only knows auto_merge still moves the goal between the levels.
         row["autonomy"] = autonomy_of(row)
@@ -748,6 +760,10 @@ def add_refs(
     (_plan_row). A ref an open goal holds is refused, naming that goal; with `said` given, it is left out
     instead, and `said` gets a sentence for each issue left out or moved, for the person who added them.
     `picked` is False for issues a label watch takes in, so no operator is taken to have read them."""
+    if picked:
+        from meta_harness.planner import muxxy_devs
+
+        muxxy_devs.check_reader(conn, goal_id)
     added = []
     # In the caller's transaction: a save that fails leaves an ended goal its record of the issue.
     with db.step_as(conn, HOLDS):
@@ -1195,7 +1211,11 @@ def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str) -> dict:
             (split_into empty) that is let go when the split creates nothing, and Run anyway is open to it
             again. One that was split is never run: its parts run in its place, and a task of its own beside
             them does the same work twice.
+        auth.NotAllowed: The goal works on Muxxy's own repo, and the person is no Muxxy dev (muxxy_devs).
     """
+    from meta_harness.planner import muxxy_devs
+
+    muxxy_devs.check_reader(conn, goal_id)
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"SELECT {LINK_COLUMNS} FROM planner.issue_link WHERE ref = %s AND goal_id = %s FOR UPDATE", (ref, goal_id)

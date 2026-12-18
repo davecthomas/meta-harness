@@ -24,7 +24,7 @@ RUNNING = shown.stage_sql([shown.RUNNING], "task")
 
 STATS = """
 SELECT u.email,
-       u.role,
+       CASE WHEN u.role = 'user' AND u.muxxy_dev THEN 'muxxy_dev' ELSE u.role END AS role,
        u.status,
        u.invited_at,
        u.last_sign_in_at,

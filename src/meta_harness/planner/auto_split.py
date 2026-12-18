@@ -118,7 +118,11 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
         }
         try:
             issue = await goal_tracker(tracker, goal).read(link["ref"])
-            if not await still_as_read(issue, link, await muxxy_devs.outsider(issue, goal)):
+            # Who wrote it is asked only of an issue an operator let run: no other was approved by its text.
+            approved = link.get("run_anyway") or link.get("picked")
+            if approved and not await still_as_read(
+                issue, link, await muxxy_devs.outsider(issue, goal, source=goal_tracker(tracker, goal))
+            ):
                 # An outsider changed it after an operator read it: the sweep holds it to be read again, and
                 # nothing is drafted from the new text.
                 continue

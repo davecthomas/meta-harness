@@ -42,6 +42,7 @@ export function UserStatsPage() {
                 <Group gap={6} wrap="nowrap">
                   <Text size="sm">{u.email}</Text>
                   {u.role === "admin" && <Badge size="xs" variant="light" tt="none">Sysadmin</Badge>}
+                  {u.role === "muxxy_dev" && <Badge size="xs" variant="light" tt="none">Muxxy dev</Badge>}
                 </Group>
               </NameCell>
               <Table.Td>{when(u.last_sign_in_at)}</Table.Td>

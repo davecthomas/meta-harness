@@ -689,7 +689,7 @@ def create_app(
         # Who wrote each issue decides whether a person reads it first (muxxy_devs.outsider): the Muxxy devs are read
         # once for a goal on Muxxy's own repo.
         devs = await asyncio.to_thread(muxxy_devs.devs) if muxxy_devs.works_on_muxxy(goal) else None
-        outsiders = {ref for ref, issue in found.items() if await muxxy_devs.outsider(issue, goal, devs)}
+        outsiders = {ref for ref, issue in found.items() if await muxxy_devs.outsider(issue, goal, devs, source)}
         read = {
             ref
             for ref, link in approved.items()

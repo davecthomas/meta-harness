@@ -70,10 +70,13 @@ export function AuditPage() {
   );
 }
 
+// How the audit names a role, as the Users page sets it: a Muxxy dev is a user who steers Muxxy's own code.
+const AS_ROLE: Record<string, string> = { admin: "an admin", muxxy_dev: "a Muxxy dev" };
+
 export function describeAudit(e: MhEvent): string {
   const p = e.payload;
-  if (e.event_type === "user_invited") return `Invited ${p.email} as ${p.role === "admin" ? "an admin" : "a regular user"}`;
-  if (e.event_type === "user_role_changed") return `Made ${p.email} ${p.to === "admin" ? "an admin" : "a regular user"}`;
+  if (e.event_type === "user_invited") return `Invited ${p.email} as ${AS_ROLE[String(p.role)] ?? "a regular user"}`;
+  if (e.event_type === "user_role_changed") return `Made ${p.email} ${AS_ROLE[String(p.to)] ?? "a regular user"}`;
   if (e.event_type === "user_deprovisioned") return `Ended ${p.email}'s access`;
   if (e.event_type === "kill_switch_changed") return `${p.engaged ? "Turned the kill switch on" : "Turned the kill switch off"}`;
   const verb = p.origin === "rollback" ? `Rolled ${p.kind} back to version ${p.rolled_back_from}, saved as` : `Saved ${p.kind}`;

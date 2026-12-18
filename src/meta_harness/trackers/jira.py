@@ -92,6 +92,10 @@ SCHEME = "jira"
 REF = re.compile(r"^jira:(?P<key>[A-Z][A-Z0-9_]+-\d+)$")
 PROJECT = re.compile(r"^[A-Z][A-Z0-9_]+$")
 FIELDS = ["summary", "description", "labels", "status", "updated", "reporter", "issuelinks", "parent"]
+# The fields of an issue's history whose change says who else shaped its words (JiraTracker.editors), and the most
+# pages of its history read, each of 100 changes.
+WORDS_FIELDS = {"summary", "description", "reporter"}
+EDITOR_PAGES_MOST = 10
 PAGE = 100
 # How long a project's people are kept before they are read again, and how many of their pages are read at once.
 PEOPLE_SECONDS = 600.0
@@ -888,6 +892,26 @@ class JiraTracker:
     async def read(self, ref: str) -> Issue:
         key = parse_ref(ref)
         return self._issue(await self._call("GET", f"/issue/{key}", params={"fields": ",".join(FIELDS)}))
+
+    async def editors(self, ref: str) -> list[str]:
+        """The email of each person who changed the issue's title, description or reporter, oldest first, as its
+        history names them: "" for one whose profile hides it. Muxxy's own changes, made with this adapter's
+        account, are left out. Who may steer Muxxy's own code reads it (planner/muxxy_devs.py): an issue a Muxxy
+        dev wrote is no longer only theirs once someone else changed its words."""
+        key, start, found = parse_ref(ref), 0, []
+        for _ in range(EDITOR_PAGES_MOST):
+            page = await self._call("GET", f"/issue/{key}/changelog", params={"startAt": start, "maxResults": 100})
+            values = (page or {}).get("values") or []
+            for history in values:
+                fields = {str(item.get("field") or "").lower() for item in history.get("items") or []}
+                if fields & WORDS_FIELDS:
+                    email = str((history.get("author") or {}).get("emailAddress") or "")
+                    if email.lower() != (self.email or "").lower():
+                        found.append(email)
+            start += len(values)
+            if not values or (page or {}).get("isLast", True):
+                break
+        return found
 
     async def ensure_label(self, repo: str, label: str) -> None:
         """Jira makes a label when an issue first carries it, so there is nothing to create; a label Jira could

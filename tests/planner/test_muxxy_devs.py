@@ -137,9 +137,9 @@ async def test_a_goal_on_muxxys_own_repo_reads_a_non_devs_issue_as_an_outsiders_
 
 def test_a_goal_on_muxxys_own_repo_holds_an_issue_no_muxxy_dev_wrote_and_takes_in_a_devs(world, monkeypatch):  # noqa: F811
     client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
     monkeypatch.setattr(muxxy_devs, "own_repo", lambda: REPO.lower())
     monkeypatch.setattr(muxxy_devs, "devs", lambda: muxxy_devs.Devs(frozenset(), frozenset({"pat-gh"})))
-    goal = _goal(client)
     theirs = tracker.add(REPO, _number(), body=f"Fix the footer.\n\n{CHECKS}", labels=[goal["label"]])
     tracker.issues[theirs].author, tracker.issues[theirs].author_association = "ana-gh", "COLLABORATOR"
     mine = tracker.add(REPO, _number(), body=f"Fix the header.\n\n{CHECKS}", labels=[goal["label"]])
@@ -154,3 +154,108 @@ def test_a_goal_on_muxxys_own_repo_holds_an_issue_no_muxxy_dev_wrote_and_takes_i
     assert ran.status_code == 200, ran.text
     _sweep(client, goal)
     assert _task(tasks, theirs) is not None, "once a person read it and pressed Run as written, it runs"
+
+
+def test_a_goal_on_muxxys_own_repo_is_held_only_by_a_muxxy_dev_whatever_route_gives_it_the_repo(world, monkeypatch):  # noqa: F811
+    """The goals' store asks it of every save with repos, so a model's pick of the repos and a label watch's are
+    held to it too, not only a person's choice."""
+    from meta_harness.planner import store
+
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    monkeypatch.setattr(muxxy_devs, "own_repo", lambda: OWN)
+    _people(("pat@example.com", "user", True, "active"), ("ana@example.com", "user", False, "active"))
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET owner = 'ana@example.com' WHERE id = %s", (goal["id"],))
+        with pytest.raises(
+            store.GoalError, match="Only a Muxxy dev can start or change a goal that works on acme/muxxy"
+        ):
+            store.update(conn, goal["id"], repos=[REPO, OWN])
+        conn.execute("UPDATE planner.goal SET owner = 'pat@example.com' WHERE id = %s", (goal["id"],))
+        changed, _ = store.update(conn, goal["id"], repos=[REPO, OWN])
+    assert OWN in changed["repos"]
+
+
+def test_only_a_muxxy_dev_runs_or_adds_an_issue_on_a_goal_on_muxxys_own_repo_though_they_own_it(world, monkeypatch):  # noqa: F811
+    """A goal on Muxxy's own repo kept by someone who is no longer a Muxxy dev: Run as written and adding an issue
+    by hand both say a person read it, and only a Muxxy dev's reading counts there."""
+    from meta_harness import auth, work
+    from meta_harness.planner import store
+
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    one, two, three = (f"github:{OWN}#{_number()}" for _ in range(3))
+    monkeypatch.setattr(muxxy_devs, "own_repo", lambda: OWN)
+    _people(("pat@example.com", "user", True, "active"), ("ana@example.com", "user", False, "active"))
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET owner = 'ana@example.com', repos = %s WHERE id = %s", ([OWN], goal["id"]))
+        with work.Work.as_user("ana@example.com").run():
+            with pytest.raises(auth.NotAllowed, match="Only a Muxxy dev can run or add an issue"):
+                store.add_refs(conn, goal["id"], [(one, OWN)])
+            with pytest.raises(auth.NotAllowed):
+                store.run_anyway(conn, goal["id"], one)
+        with work.Work.as_user("pat@example.com").run():
+            assert store.add_refs(conn, goal["id"], [(two, OWN)]) == [two]
+        # The label watch's intake is no person's reading, and takes the issue in to be held as before.
+        assert store.add_refs(conn, goal["id"], [(three, OWN)], picked=False) == [three]
+
+
+class _History:
+    """A goal's tracker as the rule asks it who changed a Jira issue's words."""
+
+    def __init__(self, editors: list[str]):
+        self.asked = 0
+        self.found = editors
+
+    async def editors(self, ref: str) -> list[str]:
+        self.asked += 1
+        return self.found
+
+
+async def test_a_devs_jira_issue_another_person_reworded_is_read_first_and_muxxys_own_filings_are_trusted(monkeypatch):
+    monkeypatch.setattr(muxxy_devs, "own_repo", lambda: OWN)
+    monkeypatch.setattr(muxxy_devs, "_edited", {})
+    found = muxxy_devs.Devs(frozenset({"pat@example.com"}), frozenset(), frozenset({"jira:VL-50"}))
+    goal = {"repos": [OWN]}
+    assert not await muxxy_devs.outsider(
+        _issue("jira:VL-10", email="pat@example.com"), goal, found, _History(["pat@example.com"])
+    )
+    assert await muxxy_devs.outsider(
+        _issue("jira:VL-13", email="pat@example.com"), goal, found, _History(["pat@example.com", "mallory@example.com"])
+    )
+    assert await muxxy_devs.outsider(_issue("jira:VL-11", email="pat@example.com"), goal, found, _History([""])), (
+        "an editor whose email is hidden is no Muxxy dev"
+    )
+    # Muxxy filed it for work on its own repo, from a Muxxy dev's issue or from System health: its own words.
+    assert not await muxxy_devs.outsider(_issue("jira:VL-50", email="bot@example.com"), goal, found, _History([]))
+    # An issue's history is read once until the issue changes again.
+    history = _History(["pat@example.com"])
+    again = _issue("jira:VL-12", email="pat@example.com")
+    await muxxy_devs.outsider(again, goal, found, history)
+    await muxxy_devs.outsider(again, goal, found, history)
+    assert history.asked == 1
+
+
+async def test_the_jira_history_names_who_changed_an_issues_words_and_leaves_muxxys_own_changes_out(monkeypatch):
+    from meta_harness.trackers import jira
+
+    tracker = jira.JiraTracker.__new__(jira.JiraTracker)
+    tracker.email = "muxxy@example.com"
+    pages = [
+        {
+            "values": [
+                {"author": {"emailAddress": "pat@example.com"}, "items": [{"field": "description"}]},
+                {"author": {"emailAddress": "ana@example.com"}, "items": [{"field": "labels"}]},
+                {"author": {"emailAddress": "muxxy@example.com"}, "items": [{"field": "description"}]},
+            ],
+            "isLast": False,
+        },
+        {"values": [{"author": {}, "items": [{"field": "summary"}, {"field": "status"}]}], "isLast": True},
+    ]
+
+    async def call(method, path, **kwargs):
+        assert path == "/issue/VL-7/changelog"
+        return pages.pop(0)
+
+    monkeypatch.setattr(tracker, "_call", call)
+    assert await tracker.editors("jira:VL-7") == ["pat@example.com", ""]
