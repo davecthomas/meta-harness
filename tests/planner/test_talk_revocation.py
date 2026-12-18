@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, remote
-from meta_harness.planner import talk, talk_api
+from meta_harness.planner import talk, talk_actions, talk_api
 from meta_harness.planner.service import create_app
 
 from .test_planner import Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -410,5 +410,33 @@ def test_voice_confirmation_after_demotion_blocks_before_command_dispatches(worl
         ended = ada_ws.receive_json()
         assert ended["type"] == "ended" and ended["reason"] == "off"
         assert ada_ws.receive() == {"type": "websocket.close", "code": 1000, "reason": ""}
+    finally:
+        ada_cm.__exit__(None, None, None)
+
+
+def test_a_change_under_way_when_the_role_drops_reads_the_role_again_before_it_is_made(world, monkeypatch):
+    """A change begins with the role held, then waits for its inputs or a yes. The role is read again at its end."""
+    client, gateways, _ = world
+    ada = "ada@example.com"
+    _seed(client, (ada, "admin"))
+    monkeypatch.setattr(talk, "ACCESS_CHECK_SECONDS", 1.0)
+    allowed: list[bool] = []
+
+    async def slow_change(session, console, work, given, took):
+        allowed.append(await console.allowed())
+        with db.connect(autocommit=True) as conn:
+            conn.execute("UPDATE planner.console_user SET role = 'user' WHERE email = %s", (ada,))
+        allowed.append(await console.allowed())
+        return {}, False
+
+    monkeypatch.setattr(talk_actions, "do", slow_change)
+    ada_cm, ada_ws = _open_talk(client, ada, "admin")
+    try:
+        gw = gateways[-1]
+        gw.wire.say(json.dumps({"type": "tool_call", "tool_call_id": "c-do", "name": talk_actions.DO, "input": {}}))
+        ended = ada_ws.receive_json()
+        assert ended["type"] == "ended" and ended["reason"] == "off"
+        assert allowed == [True, False]
+        assert gw.tool_results == []
     finally:
         ada_cm.__exit__(None, None, None)

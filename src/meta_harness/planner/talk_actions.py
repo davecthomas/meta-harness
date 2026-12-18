@@ -173,6 +173,8 @@ class Console:
     read: int | None = None
     # When the person said each thing whose words are still to come, oldest first.
     unheard: list[float] = field(default_factory=list)
+    # Whether the person still has the access and role the conversation opened with. None when nothing can say.
+    allowed: Callable[[], Awaitable[bool]] | None = None
 
     def speaks(self, words: str | None = None) -> None:
         """The person said something: a command may run, and a question may have its answer. words: what they
@@ -850,6 +852,7 @@ WHY_NOT_A_CHANGE = "Muxxy tried to change something that is a question. Ask agai
 WHY_NO = "You said no."
 WHY_CHANGED = "Muxxy sent other inputs than the ones you were asked about. Say it again."
 WHY_NO_ANSWER = "The change got no answer. Check the page to see whether it was made."
+WHY_NOT_ALLOWED = "Your access to Muxxy changed, so this change was not made. Reload the page."
 # The id of the stand-in command a question of `do` is kept under (`Asked` takes a command).
 QUESTION = "talk: do"
 SAYS_MOST = 300
@@ -919,6 +922,10 @@ async def _make(
     client = session.client(stored.service)
     if client is None:
         return _refuse(took, WHY_NOT_FOUND, NOT_FOUND)
+    # The service takes the role this conversation opened with at its word, and finding the inputs and hearing the
+    # answer take seconds, so the role is read again here.
+    if console.allowed is not None and not await console.allowed():
+        return _refuse(took, WHY_NOT_ALLOWED, WHY_NOT_ALLOWED)
     about = {kind: one["id"] for kind, one in stored.about.items()}
     try:
         answer = await asyncio.to_thread(client.call, work, stored.method, stored.path, None, stored.body)
