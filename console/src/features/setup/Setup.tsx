@@ -119,7 +119,7 @@ function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) 
               {pickup?.state === "unset" && (
                 <Alert color="yellow" mt="xs" data-testid="no-pickup-status">
                   <Text size="sm">{pickup.said}</Text>
-                  <Text size="sm">Muxxy picks up none of this project's issues until then. A sysadmin chooses the pick-up status.</Text>
+                  <Text size="sm">Ask a sysadmin to choose one.</Text>
                 </Alert>
               )}
             </div>

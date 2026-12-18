@@ -52,7 +52,7 @@ function serve(have: Have) {
     }
     if (url.startsWith("/v1/trackers/jira/pickup")) {
       const state = have.pickup ?? "no_status";
-      return answer({ state, status: state === "chosen" ? "Ready for Development" : "", said: state === "unset" ? "The Jira project ABC has no pick-up status. A sysadmin chooses one under Configuration" : "" });
+      return answer({ state, status: state === "chosen" ? "Ready for Development" : "", said: state === "unset" ? "The Jira project ABC has no pick-up status, so Muxxy picks up none of its issues and files none there. A sysadmin chooses one under Configuration, Issue trackers, Jira, in the project ABC" : "" });
     }
     if (url.includes("/choices/project")) return answer({ choices: [{ value: "ABC", label: "Apps (ABC)" }] });
     if (url.includes("/choices/assignee")) return answer({ choices: [{ value: "acc-pat", label: "Pat Lee (pat@example.com)" }], mine: "", suggested: "acc-pat" });
@@ -276,6 +276,6 @@ test("a project with no pick-up status shows the tracker's refusal in the worksp
   serve({ ...FINISHED, goals: 0, pickup: "unset" });
   open("/setup?step=workspace");
   const warning = await screen.findByTestId("no-pickup-status");
-  expect(warning.textContent).toContain("The Jira project ABC has no pick-up status. A sysadmin chooses one under Configuration");
-  expect(warning.textContent).toContain("A sysadmin chooses the pick-up status.");
+  expect(warning.textContent).toContain("so Muxxy picks up none of its issues and files none there. A sysadmin chooses one under Configuration");
+  expect(warning.textContent).toContain("Ask a sysadmin to choose one.");
 });
