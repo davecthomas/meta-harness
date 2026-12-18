@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Button, Center, Grid, Group, Loader, Paper, Stack, Text, ThemeIcon, Title, UnstyledButton } from "@mantine/core";
+import { Alert, Button, Center, Grid, Group, Loader, Paper, Stack, Text, ThemeIcon, Title, UnstyledButton } from "@mantine/core";
 import { IconArrowLeft, IconArrowRight, IconCheck } from "@tabler/icons-react";
 import { api, type UserSettings } from "../../api";
 import { ReadFailed } from "../../components/ReadFailed";
@@ -11,8 +11,9 @@ import { ConnectButton } from "../github/GitHubConnect";
 import { RepoPick } from "../goals/RepoPick";
 import { ModelKeysSection } from "../keys/ModelKeys";
 import { AccountChoice, TrackerChoice } from "../settings/TrackerDefaults";
-import { finishLater, useSetup, type Place, type Setup as Found, type SetupStep, type StepKey } from "./state";
+import { finishLater, usePickup, useSetup, type Place, type Setup as Found, type SetupStep, type StepKey } from "./state";
 import { fresh, useData } from "../../data";
+import type { Pickup } from "./api";
 import { NotSent, useAction, type Run } from "../../action";
 
 // What a goal can start from, each with the New goal address that has it chosen.
@@ -89,6 +90,7 @@ function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) 
       return { ...now, tracker_settings: { ...all, [place!.scheme]: value ? { ...rest, [name]: value } : rest } };
     }, run);
   const mine = place ? planner.tracker_settings?.[place.scheme] : undefined;
+  const pickup = usePickup(place, found.settings);
 
   return (
     <>
@@ -114,6 +116,12 @@ function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) 
             <div>
               <Text size="sm" fw={500} mb={4}>{place.title} project</Text>
               <TrackerChoice scheme={place.scheme} setting="project" label={`${place.title} project`} value={mine?.project ?? null} fallback={place.fallback} onCommit={saveTracker("project")} />
+              {pickup?.state === "unset" && (
+                <Alert color="yellow" mt="xs" data-testid="no-pickup-status">
+                  <Text size="sm">{pickup.said}</Text>
+                  <Text size="sm">Muxxy picks up none of this project's issues until then. A sysadmin chooses the pick-up status.</Text>
+                </Alert>
+              )}
             </div>
             <div>
               <Text size="sm" fw={500} mb={4}>Your {place.title} account</Text>
@@ -126,7 +134,15 @@ function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) 
   );
 }
 
-function GoalStep() {
+// What the label card adds where the tracker has statuses: Muxxy picks up only issues in the project's pick-up status.
+function pickupSaid(pickup: Pickup | null): string {
+  if (!pickup || pickup.state === "no_status") return "";
+  if (pickup.state === "chosen") return ` The issue must also be in the project's pick-up status, ${pickup.status}.`;
+  return " The issue must also be in the project's pick-up status. This project has none yet.";
+}
+
+function GoalStep({ found }: { found: Found }) {
+  const pickup = usePickup(found.place, found.settings);
   return (
     <>
       <Heading>What does your first goal start from?</Heading>
@@ -135,7 +151,7 @@ function GoalStep() {
           <UnstyledButton key={start.key} component={Link} to={start.to} data-testid={`start-${start.key}`}>
             <Paper withBorder p="md" radius="md" className="mh-choice">
               <Text fw={600}>{start.title}</Text>
-              <Text size="sm">{start.says}</Text>
+              <Text size="sm">{start.says}{start.key === "label" ? pickupSaid(pickup) : ""}</Text>
             </Paper>
           </UnstyledButton>
         ))}
@@ -187,7 +203,7 @@ export function SetupPage() {
     // The keys section saves by itself, and its answer is the keys the step shows whether it is done from.
     key: () => <KeyStep found={setup} />,
     workspace: () => <WorkspaceStep found={setup} place={setup.place} />,
-    goal: () => <GoalStep />,
+    goal: () => <GoalStep found={setup} />,
   };
   return (
     <div data-testid="setup">
