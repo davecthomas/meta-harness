@@ -1,3 +1,4 @@
+import { NEEDS_YOU_ADDRESS } from "../features/overview/address";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { READS_AGAIN, useData } from "../data";
 import { Link, useNavigate } from "react-router-dom";
@@ -105,7 +106,7 @@ export function Inbox() {
           {items !== null && count === 0 && <Text size="sm" c="dimmed">Nothing needs you.</Text>}
           {(items ?? []).slice(0, SHOWN).map((item) => <Item key={item.key} item={item} />)}
           {count > SHOWN && (
-            <Anchor component={Link} to="/" size="sm" data-testid="inbox-all">
+            <Anchor component={Link} to={NEEDS_YOU_ADDRESS} size="sm" data-testid="inbox-all">
               See all {count} on the Overview
             </Anchor>
           )}

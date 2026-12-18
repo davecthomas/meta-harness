@@ -430,3 +430,17 @@ test("a need says its sentence once, and an outside system's error stays under D
   saysOnce(other);
   expect(other.querySelector("details")).toBeNull();
 });
+
+test("the See all link goes to the Needs you list on the Overview", async () => {
+  const many = Array.from({ length: 7 }, (_, i) => ({ ...need, key: `merge:t-${i}`, task_id: `t-${i}` }));
+  serve((url) => (url === "/v1/needs" ? respond({ needs: many, count: 7, waiting: [], informs: [] }) : url.startsWith("/v1/me") ? respond({ notifications: false }) : undefined));
+  render(
+    <MantineProvider theme={theme} env="test">
+      <MemoryRouter>
+        <Inbox />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Needs you, 7 items" }));
+  expect((await screen.findByTestId("inbox-all")).getAttribute("href")).toBe("/#needs-you");
+});
