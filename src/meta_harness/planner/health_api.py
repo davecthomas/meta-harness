@@ -243,6 +243,7 @@ def register(
                 "press Retry"
             ) from None
         try:
+            await filing.take_back_sent(tracker, events, row)
             await filing.send(tracker, row)
         except filing.FilingError as err:
             raise errors.OutsideError(str(err)) from None

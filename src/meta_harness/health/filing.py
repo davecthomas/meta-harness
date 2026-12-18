@@ -1345,6 +1345,28 @@ async def _rewrite_and_take_back(
     return bool(added)
 
 
+async def take_back_sent(tracker: Any, events: Any, row: dict[str, Any]) -> bool:
+    """A sysadmin sent a problem whose issue a plan of the Self-healing system goal left out: the issue goes back
+    into that goal, so it is no longer listed under Removed. False when it is not left out of an open goal.
+    row: the problem's row as store.send gives it."""
+    from meta_harness.planner import take_back
+    from meta_harness.planner import store as planner_store
+
+    left = row.get("plan_left_out")
+    ref, goal_id = str(row.get("issue_ref") or ""), str(left.get("goal_id") or "") if isinstance(left, dict) else ""
+    held = await asyncio.to_thread(_left_out_goal, goal_id, ref) if ref and goal_id else None
+    if held is None:
+        return False
+    goal, repo = held
+    try:
+        added = await take_back.take_back(goal, MUXXY_HEALTH, [(ref, repo)], events, tracker)
+    except (TrackerError, ValueError, planner_store.GoalError) as err:
+        raise FilingError(f"{ref} could not go back into goal {goal_id}: {err}. Press Send again", sent=False) from err
+    if added:
+        _changed(events, row, f"a sysadmin sent it, so {goal_id} has its issue again")
+    return bool(added)
+
+
 async def back_from_left_out(
     tracker: Any,
     events: Any,

@@ -1638,6 +1638,8 @@ def send_need(problem: dict) -> dict:
             else f"The fix for this problem merged, and its deploy did not pass within 7 days: {message}."
         )
         what = f"{unshipped} Its issue is open again, without System health's label. Send it, or dismiss it."
+    elif problem.get("held") in health_store.LEFT_OUT_HOLDS:
+        what = f"{_what_broke(problem)} The Self-healing goal's plan left its issue out: {problem['held']}."
     else:
         held = str(problem.get("held") or "").strip().rstrip(".")
         what = f"{_what_broke(problem)} Its issue is filed without System health's label: {held}."

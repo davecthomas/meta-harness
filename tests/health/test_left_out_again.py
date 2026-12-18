@@ -130,3 +130,53 @@ def test_a_problem_not_logged_again_after_the_leave_out_is_not_checked(conn) -> 
     model = Model()
 
     assert _again(tracker, Emitted(), model) == [] and model.asked == []
+
+
+def _asked(conn, now=LATER) -> tuple[dict, list[dict]]:
+    """The problem's row on the Health page, and the Needs you actions System health asks from the page's rows."""
+    from meta_harness.planner import actions
+
+    card = next(p for p in store.listed(conn, now) if p["signature"] == "sig-loud")
+    return card, [a for a in actions.for_health([card]) if a["action"] == actions.SEND_TO_SELF_HEALING]
+
+
+def test_a_second_leave_out_is_a_needs_you_ask_whose_card_offers_send(conn) -> None:
+    tracker = Tracker()
+    _, ref = _left_out(conn, tracker)
+    card, asked = _asked(conn)
+    assert "send" not in card["buttons"] and asked == [], "the first leave-out holds nothing"
+
+    assert store.plan_left_out(conn, ref, str(_row(conn)["plan_left_out"]["goal_id"]), WHY, LEFT + timedelta(hours=2))
+
+    card, asked = _asked(conn)
+    assert card["held"] == store.LEFT_OUT_TWICE and "send" in card["buttons"]
+    assert len(asked) == 1 and store.LEFT_OUT_TWICE in asked[0]["what"]
+    assert "back in the goal" in store.next_step(card)
+
+
+def test_sending_a_problem_a_plan_left_out_twice_puts_its_issue_back_in_the_goal(conn) -> None:
+    tracker = Tracker()
+    goal_id, ref = _left_out(conn, tracker)
+    assert store.plan_left_out(conn, ref, goal_id, WHY, LEFT + timedelta(hours=2))
+    assert _removed(goal_id) == [ref]
+
+    moved, row = store.send(conn, "sig-loud", LATER)
+    with work.Work.for_deployment("Muxxy Health").run():
+        assert asyncio.run(filing.take_back_sent(tracker, Emitted(), row))
+
+    assert moved.signature == "sig-loud" and _removed(goal_id) == []
+    link = planner_store.link(conn, ref)
+    assert link is not None and link["goal_id"] == goal_id and not link.get("dropped")
+    assert _asked(conn, LATER + timedelta(hours=1))[1] == [], "the press lifts the hold"
+
+
+def test_an_unsure_check_after_a_leave_out_leads_to_the_same_ask(conn) -> None:
+    tracker = Tracker()
+    goal_id, ref = _left_out(conn, tracker)
+
+    assert _again(tracker, Emitted(), Model(verdict=rules.UNSURE)) == []
+
+    card, asked = _asked(conn)
+    assert card["held"] == store.LEFT_OUT_UNSURE and "send" in card["buttons"]
+    assert len(asked) == 1 and store.LEFT_OUT_UNSURE in asked[0]["what"]
+    assert _removed(goal_id) == [ref]
