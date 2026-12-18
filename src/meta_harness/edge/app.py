@@ -494,7 +494,7 @@ def create_app(
         started = time.monotonic()
         response = await call_next(request)
         if request.method == "GET" and request.url.path.startswith("/v1/"):
-            slow_reads.saw(request.url.path, time.monotonic() - started)
+            slow_reads.saw(request.url.path, time.monotonic() - started, response.headers.get("content-type", ""))
         if response.status_code in REFUSALS:
             level, meaning = REFUSALS[response.status_code]
             log.log(

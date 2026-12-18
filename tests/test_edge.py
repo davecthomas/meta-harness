@@ -1049,7 +1049,9 @@ def _slow_edge(tmp_path, monkeypatch, limit="0"):
 
 
 def _slow_lines(caplog):
-    return [r for r in caplog.records if r.name == "meta_harness.edge" and "ran over" in r.getMessage()]
+    from meta_harness.edge import slow
+
+    return [r for r in caplog.records if r.name.startswith(slow.PAGES) and "ran over" in r.getMessage()]
 
 
 def test_one_warning_for_a_path_whose_reads_ran_over_and_none_for_one_within_time(tmp_path, monkeypatch, caplog):
@@ -1071,6 +1073,54 @@ def test_a_second_slow_read_of_the_path_in_the_hour_adds_no_line(tmp_path, monke
     client.get("/v1/goals/g-1/plan")
     client.get("/v1/goals/g-2/plan")
     assert len(_slow_lines(caplog)) == 1
+
+
+def test_each_page_s_slow_reads_are_a_system_health_problem_of_their_own(tmp_path, monkeypatch, caplog):
+    """A problem's signature reads its logger and not the page its message names: under one logger every page was
+    one problem, and a fix that made one page fast was judged by the others."""
+    from meta_harness import problems
+
+    client = _slow_edge(tmp_path, monkeypatch, "0")
+    client.get("/v1/goals/g-1/plan")
+    client.get("/v1/needs")
+    plan, needs = _slow_lines(caplog)
+    assert problems.signature(plan) != problems.signature(needs)
+    assert plan.getMessage().startswith("Reads of /v1/goals/{id}/plan ran over 0.0s: 1 since the last warning")
+    caplog.clear()
+    (tmp_path / "later").mkdir()
+    # Another goal's plan, in an edge that started again: the same page, so the same problem.
+    _slow_edge(tmp_path / "later", monkeypatch, "0").get("/v1/goals/g-2/plan")
+    [again] = _slow_lines(caplog)
+    assert problems.signature(again) == problems.signature(plan)
+
+
+def test_an_answer_held_open_on_purpose_is_no_slow_read(tmp_path, monkeypatch, caplog):
+    """The console's event stream stays open for minutes: the time until it opens says nothing of a slow page.
+    It is known by what it is, a stream of events, so a new stream is left out too."""
+    from meta_harness.edge.app import create_app
+
+    monkeypatch.setenv("MH_EDGE_SLOW_READ_SECONDS", "0")
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/events/tail":
+            return httpx.Response(
+                200, content=b"data: {}\n\n", headers={"content-type": "text/event-stream; charset=utf-8"}
+            )
+        return httpx.Response(200, json={})
+
+    (tmp_path / "index.html").write_text("<div></div>")
+    app = create_app(
+        dist=tmp_path,
+        operators={"dave@example.com"},
+        identity="dave@example.com",
+        service_key="svc-key",
+        transport=httpx.MockTransport(upstream),
+    )
+    client = TestClient(app)
+    client.get("/v1/events/tail")
+    assert _slow_lines(caplog) == []
+    client.get("/v1/goals")
+    assert len(_slow_lines(caplog)) == 1, "a JSON answer still counts"
 
 
 def test_a_slow_path_is_said_again_after_the_hour_with_its_count():
