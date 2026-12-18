@@ -1410,7 +1410,7 @@ def test_activity_lists_each_tasks_pull_request_with_its_state_and_latest_run(ap
         events.emit("attempt_finished", {"tier": tier, "spent_usd": usd}, task_id=task_id, run_id=run)
     events.emit("pull_request_merged", {"pr_url": "https://github.com/o/r/pull/1"}, task_id="t-a")
 
-    # A pull request in a repo that is not in Muxxy's registry is not shown.
+    # A pull request in a repo that is not in Muxxy's registry is shown too, in a repo entry of its own.
     tasks.tasks["t-out"] = {
         **base, "id": "t-out", "repo": "someone/unlisted", "title": "Elsewhere", "status": "ready",
         "pr_url": "https://github.com/someone/unlisted/pull/1",
@@ -1419,7 +1419,7 @@ def test_activity_lists_each_tasks_pull_request_with_its_state_and_latest_run(ap
     shown = api.get("/v1/activity", headers=OPERATOR).json()
 
     by_task = {p["task_id"]: p for p in shown["prs"]}
-    assert "t-out" not in by_task
+    assert by_task["t-out"]["repo"] == "someone/unlisted"
     assert {"t-a", "t-b"} <= set(by_task) and "t-c" not in by_task, "a task with no pull request is not a cell"
     assert (by_task["t-a"]["state"], by_task["t-a"]["fix_rounds"], by_task["t-a"]["latest_run_id"]) == (
         "merged",
@@ -1431,8 +1431,9 @@ def test_activity_lists_each_tasks_pull_request_with_its_state_and_latest_run(ap
     assert by_task["t-e"]["state"] == "closed", "its pull request's end event says closed"
     assert "usd" not in by_task["t-a"], "what the work cost is the Performance page's"
     assert set(shown) == {"days", "total", "left_out", "repos", "prs"}
-    assert [(r["repo"], r["total"], r["left_out"]) for r in shown["repos"]] == [(REPO, 4, 0)]
-    assert shown["repos"][0]["states"]["merged"] == 1 and "days" in shown["repos"][0]
+    entries = {r["repo"]: r for r in shown["repos"]}
+    assert [(r["total"], r["left_out"]) for r in (entries[REPO], entries["someone/unlisted"])] == [(4, 0), (1, 0)]
+    assert entries[REPO]["states"]["merged"] == 1 and "days" in entries[REPO]
     assert api.get("/v1/activity", params={"days": 0}, headers=OPERATOR).status_code == 422
     bad = api.get("/v1/activity", params={"tz": "Mars/Olympus"}, headers=OPERATOR)
     assert bad.status_code == 422 and "Mars/Olympus" in bad.text and "Reload the page" in bad.text

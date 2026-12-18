@@ -3042,14 +3042,13 @@ def create_app(
         days: int = Query(91, ge=1, le=366), tz: str | None = None, who: str = Depends(operator)
     ) -> dict:
         """Every pull request the meta-harness opened in the last days, and their repos by latest contribution,
-        for the Repos page's Activity tab. Only repos in the registry are shown. Each repo has its days of
+        for the Repos page's Activity tab. Every repo a task opened a pull request in is shown. Each repo has its days of
         activity, dated in the time zone tz names (UTC when none), and its pull requests counted by state."""
         activity.zone_of(tz)
         with inbound.reading("the tasks", "Reload the page to try again"):
-            # Only the repos in Muxxy's registry (Repos, Settings): a task's repo may be one that was since
-            # removed from it, or one a user reached with their own GitHub connection.
-            listed = [t for t in cost_facts.every_task(tasks) if repos.get(str(t.get("repo") or ""))]
-            return activity.activity(listed, events, days, tz=tz)
+            # Every repo a task opened a pull request in, whether or not it is in the registry (Repos, Settings):
+            # a user may have reached it with their own GitHub connection.
+            return activity.activity(cost_facts.every_task(tasks), events, days, tz=tz)
 
     @app.patch("/v1/goals/{goal_id}")
     async def patch(goal_id: str, body: GoalPatch, who: str = Depends(operator)) -> dict:
