@@ -52,6 +52,8 @@ RESTART = "restart_checks"
 # nothing (run_service/shared.py ChecksRequest.again). Its row is a re-run (RERUN) whose finding is marked ONCE_MORE.
 UNCHANGED = "fix_changed_nothing"
 ONCE_MORE = "once_more"
+# Where a re-run's row keeps, by check, what its log said failed (code_hosts failure_marks).
+FAILURES = "failures"
 # The version of remedy_applied a run of checks again records: v2 names the checks it ran again (`record`). The Task
 # Manager's own remedies record v1.
 REMEDY_VERSION = 2
@@ -67,7 +69,9 @@ class Earlier:
     restarted says one was made at this commit, by anyone. restarted_for: the base's workflow commits each restart
     made at this commit started the checks with, as the wait's row names them (`restarted_for`). again: the failed
     checks re-run once more at this commit since a person last retried the task, after a fix run changed nothing
-    (UNCHANGED), which each get once. read: whether the ledger was read; error: why it could not be."""
+    (UNCHANGED), which each get once. marks: by check, what its log said failed when it was re-run since then
+    (code_hosts failure_marks), so a check that fails in a way none of those did gets a re-run of its own. A row
+    from before rows kept them names none. read: whether the ledger was read; error: why it could not be."""
 
     rerun: set[str] = field(default_factory=set)
     started: set[str] = field(default_factory=set)
@@ -76,6 +80,7 @@ class Earlier:
     restarted: bool = False
     restarted_for: set[str] = field(default_factory=set)
     again: set[str] = field(default_factory=set)
+    marks: dict[str, set[str]] = field(default_factory=dict)
     read: bool = False
     error: Exception | None = None
 
@@ -105,6 +110,8 @@ def earlier(task_id: str, sha: str) -> Earlier:
         now = said.get("retries") == retries
         if remedy == RERUN and now:
             found.rerun.update(_names(said, "checks"))
+            for name, marks in (said.get(FAILURES) or {}).items():
+                found.marks.setdefault(str(name), set()).update(str(mark) for mark in marks or [])
             if said.get(ONCE_MORE) and said.get("commit") == sha:
                 found.again.update(_names(said, "checks"))
         elif remedy == START and said.get("commit") == sha:

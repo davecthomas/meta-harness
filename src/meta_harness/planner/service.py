@@ -649,15 +649,19 @@ def create_app(
             for issue in await epics.without([*listed, *await source.list_assigned(repo)]):
                 found.setdefault(issue.ref, issue)
 
-        def held() -> tuple[list[dict], dict[str, str], set[str]]:
+        def held() -> tuple[list[dict], dict[str, str], set[str], set[str]]:
             with app.state.pool.connection() as conn:
+                links = store.links(conn, goal["id"])
                 return (
-                    store.links(conn, goal["id"]),
+                    links,
                     store.holders(conn, list(found)),
                     store.dropped_refs(conn, goal["id"]),
+                    # What an approved plan decided on and kept, whether or not the sweep after the approval has
+                    # made its task yet: the one rule the intake reads too (intake.refs).
+                    {link["ref"] for link in links if store.plan_covers(conn, goal["id"], link["ref"])},
                 )
 
-        links, holders, removed = await asyncio.to_thread(held)
+        links, holders, removed, decided = await asyncio.to_thread(held)
         for link in links:
             if taken is not None and link["ref"] in taken:
                 # In the repo the label watch gave it, which the intake's run works in.
@@ -669,11 +673,13 @@ def create_app(
             issue = found.get(link["ref"]) if taken is None else None
             if issue is not None and not issue.repo and (repo := issue_repo.given(link, goal["repos"])):
                 found[link["ref"]] = dataclasses.replace(issue, repo=repo)
-        # One whose task is already under way is not the plan's to decide: a goal planned again plans the rest.
+        # One an approved plan kept, or whose task is under way, is not the plan's to decide: a goal planned again
+        # plans the rest. An approval answers before the sweep that makes its tasks, so a kept issue with no task
+        # yet is decided too: Plan again pressed in that moment gave the new planning run the approved issue again.
         # Nor is one removed from the goal, by an operator or by a plan before this one.
         # A goal from before every goal was planned has tasks no plan decided on: its first plan decides on all
         # its issues.
-        tasked = {link["ref"] for link in links if link["task_id"]} if goal.get("plan_approved_at") else set()
+        tasked = {link["ref"] for link in links if link["task_id"]} | decided if goal.get("plan_approved_at") else set()
         under_way = removed | tasked | {link["ref"] for link in links if link.get("split_into") is not None}
         # Nor one an earlier plan left for a person: its step stands until a person does it, removes the issue or
         # changes the goal's repos (issue_repo.lift_person_holds).

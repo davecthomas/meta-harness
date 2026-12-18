@@ -64,6 +64,11 @@ class Status:
 _statuses: dict[str, Status] = {}
 # Tasks this module started, held so none is collected while it runs.
 _running: set[asyncio.Task[Any]] = set()
+# The work `once` started, each with the count of work started before it (`mark`), which `settled` waits for.
+_behind: dict[asyncio.Task[Any], int] = {}
+_started = 0
+# How long `settled` waits before it says what is still running.
+SETTLE_SECONDS = 20.0
 
 
 @dataclass
@@ -148,7 +153,44 @@ def once(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
     async def body() -> Any:
         return await work
 
-    return _keep(asyncio.create_task(part(name, body), name=name))
+    global _started
+    task = _keep(asyncio.create_task(part(name, body), name=name))
+    _started += 1
+    _behind[task] = _started
+    task.add_done_callback(lambda done: _behind.pop(done, None))
+    return task
+
+
+def mark() -> int:
+    """How much work `once` has started so far: what `settled` waits for is the work started after a mark."""
+    return _started
+
+
+async def settled(seconds: float = SETTLE_SECONDS, since: int = 0) -> None:
+    """Waits until the work `once` started on this event loop after the mark `since` has ended, work it started in
+    turn included, so a caller reads the state a request promised and not one half written. Work started before the
+    mark, such as a listener a service starts for its whole life, is not waited for. The tests' clients wait for it
+    after each request (tests/settling.py): a request that answered before its work behind it was done made a
+    test's next read pass or fail by timing.
+
+    Raises:
+        TimeoutError: Work was still running after SECONDS; the message names it.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + seconds
+    me = asyncio.current_task()
+
+    def pending() -> list[asyncio.Task[Any]]:
+        return [
+            t for t, at in list(_behind.items()) if at > since and not t.done() and t is not me and t.get_loop() is loop
+        ]
+
+    while waiting := pending():
+        left = deadline - loop.time()
+        if left <= 0:
+            names = ", ".join(sorted({task.get_name() for task in waiting}))
+            raise TimeoutError(f"work behind a request was still running after {seconds:.0f}s: {names}")
+        await asyncio.wait(waiting, timeout=left)
 
 
 def awaited(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:

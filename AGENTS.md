@@ -14,6 +14,11 @@ is. Its Classes section lists the main classes.
   `uv run pytest -q -n auto` runs them across cores, as CI does: each worker
   of each checkout has a database of its own (`tests/conftest.py`), so a
   test may empty or read a whole table.
+- A test's client answers each request only once the work the request
+  started with `passes.once` has ended, and a WebSocket session closes only
+  once its work has (`tests/settling.py`). So a test reads what a request
+  promised and never sleeps or polls for it. A test whose requests overlap on
+  purpose, such as a read while a write is held, has the `overlapping` mark.
 - While you work, run the tests of what you changed, such as
   `uv run pytest -q tests/planner/test_plans.py`. A Muxxy task's run stops
   there, since this repo's own checks run the whole suite on its pull

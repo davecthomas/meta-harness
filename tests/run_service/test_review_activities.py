@@ -602,9 +602,10 @@ class _Ledger:
             if row["remedy"] in params[1:] and row["finding"]
         ]
 
-    def rerun(self, *names: str, retries: int = 0) -> None:
-        """A failed check's re-run, recorded before."""
-        self.rows.append({"remedy": "rerun_checks", "finding": json.dumps({"checks": list(names), "retries": retries})})
+    def rerun(self, *names: str, retries: int = 0, marks: dict[str, list[str]] | None = None) -> None:
+        """A failed check's re-run, recorded before, with what its log said failed when it has that."""
+        finding = {"checks": list(names), "retries": retries, **({checks_again.FAILURES: marks} if marks else {})}
+        self.rows.append({"remedy": "rerun_checks", "finding": json.dumps(finding)})
 
     def started(self, commit: str, *names: str, retries: int = 0) -> None:
         """A stopped check's start at a commit, recorded before."""
@@ -618,7 +619,7 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
     from meta_harness.supervisor import ledger as supervisor_ledger
 
     ledger = _Ledger()
-    seen = {"reads": 0, "rerun": [], "emitted": [], "ledger": ledger, "usual": {}, "step": "", "head": ""}
+    seen = {"reads": 0, "rerun": [], "emitted": [], "ledger": ledger, "usual": {}, "step": "", "head": "", "marks": {}}
     # The base's newest commits that changed a workflow file, the commit of the base the head stands on and the
     # commits that one holds, the commit's workflow runs (run 7, which a pull request event started), and the pull
     # requests closed and reopened (GitHub.restart_checks). No workflow change by default, so a wait re-runs failed
@@ -693,6 +694,9 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
     async def failed_job_log(repo, run_id, check):
         return ""
 
+    async def failure_marks(repo, run_id, check):
+        return list(seen["marks"].get(check, []))
+
     async def no_wait(seconds):
         return None
 
@@ -704,6 +708,7 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
         "stopped_step": stopped_step,
         "read_pull_request": read_pull_request,
         "failed_job_log": failed_job_log,
+        "failure_marks": failure_marks,
         "workflow_commits": workflow_commits,
         "workflow_runs": workflow_runs,
         "merge_base": merge_base,
@@ -727,6 +732,41 @@ async def test_a_check_re_run_once_for_the_task_goes_to_its_fix_run_on_a_later_c
         activities.wait_checks, ChecksRequest(repo="o/r", head_sha="def", task_id="t-1")
     )
     assert later.state == "failed" and seen["rerun"] == []
+
+
+async def test_a_check_re_run_for_the_task_that_fails_in_a_new_test_at_a_later_commit_is_re_run_once_more(
+    monkeypatch,
+):
+    """On 2026-12-18 a fix run was paid to chase a test that failed by chance, after the check's one re-run had
+    gone to the real failure the first fix run then fixed."""
+    failed = [CheckRun("tests", "completed", FAILED, "flaky", actions_run=9)]
+    rerunning = [CheckRun("tests", "queued", None, "", actions_run=9)]
+    passed = [CheckRun("tests", "completed", PASSED, "", actions_run=9)]
+    seen = _checks(monkeypatch, [failed, failed, rerunning, passed], {9: 1})
+    seen["ledger"].rerun("tests", marks={"tests": ["test_take_back_reads_off_the_loop"]})
+    seen["marks"]["tests"] = ["test_plan_again_on_a_person_held_issue"]
+
+    result = await ActivityEnvironment().run(
+        activities.wait_checks, ChecksRequest(repo="o/r", head_sha="def", task_id="t-1")
+    )
+
+    assert seen["rerun"] == [9] and result.state == "passed", "it failed by chance: no fix run is sent"
+    [row] = [row for row in seen["ledger"].rows[1:] if row["remedy"] == checks_again.RERUN]
+    kept = json.loads(row["finding"])[checks_again.FAILURES]
+    assert kept == {"tests": ["test_plan_again_on_a_person_held_issue"]}, "so the same failure is not re-run again"
+
+
+async def test_a_check_re_run_for_the_task_that_fails_as_before_at_a_later_commit_goes_to_its_fix_run(monkeypatch):
+    failed = [CheckRun("tests", "completed", FAILED, "real", actions_run=9)]
+    seen = _checks(monkeypatch, [failed], {9: 1})
+    seen["ledger"].rerun("tests", marks={"tests": ["test_take_back_reads_off_the_loop"]})
+    seen["marks"]["tests"] = ["test_take_back_reads_off_the_loop"]
+
+    result = await ActivityEnvironment().run(
+        activities.wait_checks, ChecksRequest(repo="o/r", head_sha="def", task_id="t-1")
+    )
+
+    assert result.state == "failed" and seen["rerun"] == [], "its re-run already showed this failure is real"
 
 
 async def test_a_failed_actions_check_is_re_run_once_and_a_pass_on_the_re_run_counts(monkeypatch):

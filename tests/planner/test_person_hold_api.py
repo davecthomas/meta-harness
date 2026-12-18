@@ -2,6 +2,8 @@
 
 """Plan again on one issue held for a step only a person can take (planner/person_hold_api.py)."""
 
+import asyncio
+
 import pytest
 
 from meta_harness import db
@@ -56,6 +58,44 @@ def test_plan_again_on_a_person_held_issue_lifts_its_hold_and_sends_the_goal_bac
         if t.get("goal_id") == goal["id"] and t["task_type"] == "plan" and t["status"] == "queued"
     ]
     assert f"## {grant} " in run["description"] and f"## {other} " not in run["description"]
+
+
+def test_plan_again_before_the_approvals_sweep_made_its_tasks_still_plans_only_the_held_issue(planned, monkeypatch):
+    from meta_harness import passes
+
+    client, events, github, tasks, _ = planned
+    goal, (grant, other) = _labeled(client, github, ["Grant the permission", "Fix the footer"])
+    _plan(
+        client,
+        events,
+        tasks,
+        goal,
+        [
+            ("issue_planned", {"ref": grant, "decision": "leave_out", "reason": REASON_FOR_PERSON}),
+            ("issue_planned", {"ref": other, "decision": "keep", "reason": "Ready."}),
+        ],
+    )
+    started = passes.once
+
+    def not_yet(name, work):
+        # The approval answers before its sweep makes the kept issue's task: here that sweep has not run yet.
+        if name == "start of a goal":
+            work.close()
+            return started(name, asyncio.sleep(0))
+        return started(name, work)
+
+    monkeypatch.setattr(passes, "once", not_yet)
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+
+    assert client.post(_url(goal, grant), headers=OPERATOR).status_code == 200
+
+    [run] = [
+        t
+        for t in tasks.tasks.values()
+        if t.get("goal_id") == goal["id"] and t["task_type"] == "plan" and t["status"] == "queued"
+    ]
+    assert f"## {grant} " in run["description"]
+    assert f"## {other} " not in run["description"], "the approved plan kept it, though its task is not made yet"
 
 
 def test_plan_again_on_an_issue_that_is_not_held_for_a_person_is_refused(planned):

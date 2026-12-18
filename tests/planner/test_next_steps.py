@@ -314,6 +314,7 @@ def test_a_follow_on_goal_names_the_goal_it_continues_and_its_planning_reads_tha
     assert missing.status_code == 404
 
 
+@pytest.mark.overlapping
 def test_a_read_that_looked_at_storage_while_steps_were_written_starts_no_second_writing(world, monkeypatch):
     """As narratives do (narratives.Writing): steps that were saved while a read went on are not written again."""
     client, events, _, writer = world

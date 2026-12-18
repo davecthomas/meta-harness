@@ -680,6 +680,32 @@ def log_tail(text: str, most: int = JOB_LOG_CHARS) -> str:
     return plain if len(plain) <= most else "[earlier output cut]\n" + plain[-most:]
 
 
+# The lines of a job's log that name what failed: a pytest failure's header and its short summary line, a vitest or
+# jest failure, and an error GitHub Actions shows on the run. A job's own last error, its exit code, names nothing.
+FAILURE_MARKS = (
+    re.compile(r"^_{3,} (.+?) _{3,}$"),
+    re.compile(r"^(?:FAILED|ERROR) (\S+)"),
+    re.compile(r"^\s*(?:FAIL|×|✕|✗)\s+(\S.*)$"),
+    re.compile(r"^\s*● (\S.*)$"),
+    re.compile(r"^##\[error\](?!Process completed with exit code)(.+)$"),
+)
+# The most marks one log gives, and the most characters of each.
+MARKS_MOST = 50
+MARK_CHARS = 200
+
+
+def failure_marks_of(text: str) -> list[str]:
+    """What a job's log says failed (FAILURE_MARKS), each once, sorted, without each line's timestamp. Two failures
+    of one check are the same when they name the same tests. Empty for a log that names none."""
+    found: set[str] = set()
+    for line in LOG_STAMP.sub("", text or "").splitlines():
+        for mark in FAILURE_MARKS:
+            if matched := mark.match(line.rstrip()):
+                found.add(" ".join(matched.group(1).split())[:MARK_CHARS])
+                break
+    return sorted(found)[:MARKS_MOST]
+
+
 def _seconds(started: str | None, completed: str | None) -> int | None:
     """How long a check ran, from the code host's two times; None while it has not finished."""
     if not started or not completed:
@@ -1635,6 +1661,21 @@ class GitHub:
     ) -> str:
         """The log of the failed job behind a check, cut to what says why it failed (log_tail). "" when the
         workflow run has no failed job of that name, or its log is gone."""
+        return log_tail(await self._failed_log(repo, run_id, check, transport))
+
+    async def failure_marks(
+        self, repo: str, run_id: int, check: str, transport: httpx.AsyncBaseTransport | None = None
+    ) -> list[str]:
+        """What the failed job behind a check says failed, as failure_marks_of reads its whole log: the tests and
+        errors it names. One check runs many tests, so these tell one failure of it from another. Empty when the
+        job, its log, or any such line is not there."""
+        return failure_marks_of(await self._failed_log(repo, run_id, check, transport))
+
+    async def _failed_log(
+        self, repo: str, run_id: int, check: str, transport: httpx.AsyncBaseTransport | None = None
+    ) -> str:
+        """The whole log of the failed job behind a check; "" when there is no failed job of that name, or its log
+        is gone."""
         jobs = await self._github(
             repo, READ_ACTIONS, "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs", params={"per_page": 100}
         )
@@ -1660,7 +1701,7 @@ class GitHub:
                     retryable=err.status >= 500,
                     status=err.status,
                 ) from err
-        return log_tail(log if isinstance(log, str) else str(log or ""))
+        return log if isinstance(log, str) else str(log or "")
 
     async def run_attempt(self, repo: str, run_id: int) -> int:
         """Which attempt a GitHub Actions workflow run is on: 1 until its jobs are re-run."""

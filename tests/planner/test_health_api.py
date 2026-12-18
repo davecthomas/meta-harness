@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, kept
-from meta_harness.health import rules, store
+from meta_harness.health import filing, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.health.settings import Settings
 from meta_harness.planner.service import create_app
@@ -41,6 +41,8 @@ def _serve(tracker, events: Events | None = None) -> Iterator[TestClient]:
     now = datetime.now(UTC)
     with db.connect(autocommit=True) as conn:
         conn.execute("TRUNCATE planner.health_problem, planner.health_sighting, planner.health_deploy")
+        # A run before this one filed these problems, and filing them once (planner/filings.py) would find that.
+        conn.execute("DELETE FROM planner.filing WHERE key LIKE %s", (f"{filing.FILING_KEY}sig-%",))
         conn.execute("UPDATE planner.health_cursor SET summary_held = NULL, summary_held_config = NULL")
         for signature, level, mark in (("sig-err", "ERROR", "defect"), ("sig-setup", "WARNING", "setup")):
             conn.execute(
