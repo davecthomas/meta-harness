@@ -1,7 +1,7 @@
 import { Narrative } from "../narratives/Narrative";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { TaskName } from "../../components/TaskName";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Badge, Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { VoiceMark } from "../../components/Voice";
 import { api } from "../../api";
@@ -22,6 +22,7 @@ import { StatGrid, StatTile } from "../../components/StatTile";
 import { Refreshing } from "../../components/Refreshing";
 import { READS_AGAIN, useData } from "../../data";
 import { usd } from "../../money";
+import { NEEDS_YOU_ADDRESS, NEEDS_YOU_ID } from "./address";
 
 export function Overview() {
   usePageTitle("Overview");
@@ -37,7 +38,10 @@ export function Overview() {
   const queued = useData(api.tasks({ statuses: ["queued", "blocked"] }, 0, 1));
   const total = { goals: goals.data?.total ?? null, running: running.data?.total ?? null, queued: queued.data?.total ?? null };
 
-  const needsYou = useRef<HTMLDivElement | null>(null);
+  const section = useRef<HTMLDivElement | null>(null);
+  const location = useLocation();
+  // The address key already acted on, so a list that reads again does not pull focus a second time.
+  const handled = useRef<string | null>(null);
   const count = items?.length ?? null;
   // The failed and unresolved tasks by what went wrong, so the same failure is said, and fixed, once. The
   // rest of the list follows, each item once.
@@ -48,6 +52,32 @@ export function Overview() {
   );
   const rest = (items ?? []).filter((i) => !broken.includes(i));
 
+  // Arriving at #needs-you, each time (a second press has a new key): focus the first item and mark it briefly.
+  // It waits for the list to load.
+  const arrived = location.hash === `#${NEEDS_YOU_ID}`;
+  const loaded = items !== null;
+  useEffect(() => {
+    if (!arrived || !loaded || handled.current === location.key) return;
+    handled.current = location.key;
+    const first = section.current?.querySelector<HTMLElement>('[data-testid^="failure-"], [data-testid="needs-you-list"] > *');
+    if (!first) return;
+    first.tabIndex = -1;
+    first.focus({ preventScroll: true });
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    first.scrollIntoView?.({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+    // An outline takes no room, so the layout stays still. With reduced motion it appears and goes with no fade.
+    const before = { outline: first.style.outline, offset: first.style.outlineOffset, transition: first.style.transition };
+    first.style.outlineOffset = "2px";
+    first.style.transition = reduced ? "none" : "outline-color 600ms";
+    first.style.outline = "2px solid var(--mantine-color-blue-6)";
+    const timer = setTimeout(() => {
+      first.style.outline = before.outline;
+      first.style.outlineOffset = before.offset;
+      first.style.transition = before.transition;
+    }, 1800);
+    return () => clearTimeout(timer);
+  }, [arrived, loaded, location.key]);
+
   return (
     <>
       <PageHeader title="Overview" actions={<Refreshing on={goals.refreshing || running.refreshing || queued.refreshing} />} />
@@ -56,8 +86,7 @@ export function Overview() {
       <Narrative title="Narrative of the running goals" />
       <GettingStarted />
       <StatGrid least="13rem">
-        <StatTile label="Needs you" value={count} link={count ? "See what to do" : undefined} alert={!!count}
-          onClick={count ? () => needsYou.current?.scrollIntoView({ behavior: "smooth", block: "start" }) : undefined}
+        <StatTile label="Needs you" value={count} to={count ? NEEDS_YOU_ADDRESS : undefined} link={count ? "See what to do" : undefined} alert={!!count}
           note={needsYouNote(items)} />
         <StatTile label="Running" value={total.running} to={total.running ? "/tasks?view=tiles" : undefined} link={total.running ? "Watch them" : undefined}
           note={total.running === null ? "" : total.running ? "Tasks whose agent is writing the change, before a pull request." : "No task is running. A task starts when a goal has an open issue and Muxxy has room to run it."} />
@@ -67,7 +96,7 @@ export function Overview() {
           note={total.goals === null ? "" : total.goals ? "Goals that are not finished yet." : "No goal is open. Create one to start."} />
       </StatGrid>
 
-      <div ref={needsYou} />
+      <div id={NEEDS_YOU_ID} ref={section} style={{ scrollMarginTop: "var(--mantine-spacing-md)" }}>
       <SectionTitle><Group gap="xs" wrap="nowrap"><VoiceMark who="manager" size={24} />Needs you</Group></SectionTitle>
       <SupervisorHealth />
       {error && (
@@ -92,6 +121,7 @@ export function Overview() {
         <Empty>Nothing needs you. A task shows here when it is ready to merge, fails, or waits for a decision. A goal shows when it goes over its budget or stops making progress.</Empty>
       )}
       {items === null && !error && <Text size="sm" c="dimmed" mb="lg">Loading…</Text>}
+      </div>
       {/* What an outside system holds, apart from what needs the operator: each says what it waits on. */}
       {waiting.length > 0 && (
         <Stack gap="xs" mb="lg" data-testid="needs-you-waiting">

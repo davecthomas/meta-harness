@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-36100aebb33f:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -107,4 +107,13 @@ test("Spent today shows the planner's figure and its top tasks, and reads no eve
   expect(tile.textContent).toContain("$2512.50");
   expect(within(tile).getByTestId("today-top-total").textContent).toBe("Total of these 2: $2012.25");
   expect(asked.filter((url) => url.startsWith("/v1/events"))).toEqual([]);
+});
+
+test("See what to do is a link to #needs-you and puts focus on the first item", async () => {
+  draw();
+  const tile = await screen.findByRole("link", { name: /Needs you/ });
+  expect(tile.getAttribute("href")?.endsWith("#needs-you")).toBe(true);
+  await screen.findByTestId("needs-you-approve_plan:g-1");
+  fireEvent.click(tile);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("needs-you-approve_plan:g-1")));
 });
