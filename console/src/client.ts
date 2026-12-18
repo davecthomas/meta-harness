@@ -42,6 +42,11 @@ export function sessionEnded(err: unknown): err is ApiError {
   return err instanceof ApiError && err.status === 401;
 }
 
+// Whether the edge refused access with 403 (such as a deprovisioned user): retrying the same request will not help.
+export function forbidden(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.status === 403;
+}
+
 // A refusal (a 4xx other than a timeout): the service answered no, so nothing changed. Anything else, such as a
 // lost connection or a gateway's 502, can come after the service did the work, and "nothing changed" would invite
 // a second press. What a failed press says next is action.ts's (`failure`).

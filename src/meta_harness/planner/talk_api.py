@@ -82,4 +82,5 @@ def register(
         """One spoken conversation with the caller. It is always accepted, and its last frame says why it ended:
         a caller who cannot talk reads the reason there."""
         person = await inbound.accept(websocket)
-        await talk.hold(person, talk_tools.Session(tasks, events, reads), model(), standing(), transport)
+        pool = getattr(app.state, "pool", None)
+        await talk.hold(person, talk_tools.Session(tasks, events, reads), model(), standing(), transport, pool=pool)

@@ -18,6 +18,7 @@ every POLL_SECONDS.
 import asyncio
 import functools
 import json
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -29,12 +30,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from meta_harness import passes
-from meta_harness import inbound
-from meta_harness import said
-from meta_harness import auth, db, spoken
+from meta_harness import access, auth, db, inbound, passes, said, spoken, work
 from meta_harness.events import store
-from meta_harness import work
 
 POLL_SECONDS = 5.0
 # How far behind its cursor a tail handler re-reads, in positions.
@@ -201,14 +198,31 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
         none, and the stream says first where it starts, for a service's follower (events/following.py)."""
         last_event_id = request.headers.get("last-event-id")
         cursor = int(last_event_id) if last_event_id and last_event_id.isdigit() else from_position
-        if cursor < 0:
+        seen = work.current()
+        guard = access.Guard(seen.for_user, seen.role)
+
+        def prepare() -> tuple[access.Standing, int]:
             with app.state.pool.connection() as conn:
-                cursor = conn.execute("SELECT coalesce(max(position), 0) FROM events.event").fetchone()[0]
+                initial = guard.open(conn)
+                latest = (
+                    int(conn.execute("SELECT coalesce(max(position), 0) FROM events.event").fetchone()[0])
+                    if cursor < 0
+                    else cursor
+                )
+                return initial, latest
+
+        initial, resolved_cursor = await run_in_threadpool(prepare)
+        if initial is access.Standing.DEPROVISIONED:
+            raise inbound.NotAllowed(f"{guard.user} is not on the console's access list.", "Ask an admin to add you.")
+        if initial is access.Standing.DEMOTED and guard.current_role is not None:
+            # The edge caches roles for a few seconds; serve the current role until it refreshes.
+            seen = seen.seen_by(seen.for_user, guard.current_role)
+            guard = access.Guard(seen.for_user, seen.role, known_at_open=True)
         filters = _filters(run_id, task_id, event_type, source, goal_id)
         return StreamingResponse(
             # The stream outlives this handler: it is told who it reads for, and does not rely on the request's
             # own context still holding.
-            _tail(app, request, filters, cursor, work.current(), shown, goals),
+            _tail(app, request, filters, resolved_cursor, seen, shown, goals, guard),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache"},
         )
@@ -226,6 +240,7 @@ async def _tail(
     seen: work.Work,
     shown: bool = False,
     goals: bool = False,
+    guard: access.Guard | None = None,
 ):
     """Server-sent events: each event once, in position order, then new ones as they commit. seen: the request's
     work, which says whose events the stream reads: those of the goals a console user's role lets them read (and for
@@ -234,32 +249,50 @@ async def _tail(
     with no event. A reader that loses the stream before its first event goes on from there."""
     rows = store.changed if shown else functools.partial(store.read, goals=goals)
 
-    def fetch(after: int, limit: int) -> list[dict[str, Any]]:
+    def is_revoked(conn: Any) -> bool:
+        return guard is not None and guard.revoked(conn) is not None
+
+    def step(window_start: int, current_cursor: int) -> tuple[bool, list[dict[str, Any]], list[dict[str, Any]], bool]:
         with seen.run(), app.state.pool.connection() as conn:
-            return rows(conn, filters, after, limit)
+            if is_revoked(conn):
+                return True, [], [], False
+            late = rows(conn, filters, window_start, REREAD_WINDOW) if current_cursor > window_start else []
+            new = rows(conn, filters, current_cursor, TAIL_BATCH)
+            # Re-check after reading so a revocation that committed concurrently drops every row in this step.
+            if (late or new) and is_revoked(conn):
+                return True, [], [], False
+            return False, late, new, len(new) == TAIL_BATCH
 
     sent: dict[str, int] = {}
     floor = cursor
     yield ": tail open\n\n"
     if goals and not shown:
         yield f"id: {cursor}\n\n"
+    last_sent = time.monotonic()
     while not await request.is_disconnected():
         # Rows that committed after rows with higher positions: inside the window, never sent.
         window_start = max(floor, cursor - REREAD_WINDOW)
-        late = await run_in_threadpool(fetch, window_start, REREAD_WINDOW) if cursor > window_start else []
+        revoked, late, new, full_batch = await run_in_threadpool(step, window_start, cursor)
+        if revoked:
+            return
         late = [r for r in late if r["position"] <= cursor and r["event_id"] not in sent]
-        new = await run_in_threadpool(fetch, cursor, TAIL_BATCH)
+        emitted = False
         for row in late + new:
             if row["event_id"] in sent:
                 continue
             sent[row["event_id"]] = row["position"]
             cursor = max(cursor, row["position"])
             yield f"id: {row['position']}\nevent: event\ndata: {json.dumps(row)}\n\n"
+            emitted = True
+        if emitted:
+            last_sent = time.monotonic()
         # Forget event ids that have fallen out of the re-read window.
         if len(sent) > 2 * REREAD_WINDOW:
             horizon = cursor - REREAD_WINDOW
             sent = {k: v for k, v in sent.items() if v > horizon}
-        if len(new) == TAIL_BATCH:
+        if full_batch:
             continue
+        if not emitted and time.monotonic() - last_sent >= POLL_SECONDS:
+            yield ": keepalive\n\n"
+            last_sent = time.monotonic()
         await app.state.signal.wait(POLL_SECONDS)
-        yield ": keepalive\n\n"
