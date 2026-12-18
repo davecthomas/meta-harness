@@ -112,7 +112,8 @@ class _Log:
         self.reads.append(filters)
         found = [e for e in self.events if e["position"] > from_position]
         if "task_id" in filters:
-            found = [e for e in found if e["task_id"] == filters["task_id"]]
+            # The event service takes several task ids at once, separated by commas.
+            found = [e for e in found if e["task_id"] in filters["task_id"].split(",")]
         if "goal_id" in filters:
             found = [e for e in found if e["goal_id"] == filters["goal_id"]]
         if "since" in filters:
@@ -150,4 +151,6 @@ def test_a_goal_that_does_not_watch_counts_every_run():
     tasks = [{"id": "t-1"}, {"id": "t-2"}]
 
     for goal in ({"watch": None}, {}):
+        log.reads.clear()
         assert spend.goal_spent("g-1", goal, tasks, log.read, NOW) == Decimal("6.25")
+        assert [read.get("task_id") for read in log.reads] == ["t-1,t-2"], "one read for its tasks, not one for each"

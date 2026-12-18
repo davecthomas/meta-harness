@@ -280,7 +280,9 @@ def test_parallel_runs_reserve_what_fits_under_the_goals_lock(monkeypatch, conn)
             pass
 
         def read(self, from_position, limit, task_id=None, event_type=None):
-            return {"events": [{"payload": {"spent_usd": "2.00"}}] if task_id == names[0] else []}
+            # The event service takes several task ids at once, and each event names its task.
+            ids = (task_id or "").split(",")
+            return {"events": [{"task_id": one, "payload": {"spent_usd": "2.00"}} for one in ids if one == names[0]]}
 
     monkeypatch.setattr(planner_client, "GoalsClient", Goals)
     monkeypatch.setattr(events_client, "EventClient", Events)

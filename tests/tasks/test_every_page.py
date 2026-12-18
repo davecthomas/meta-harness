@@ -55,6 +55,10 @@ class Events:
         self.events = [{"position": n, "payload": {"spent_usd": "0.01"}} for n in range(1, count + 1)]
 
     def read(self, from_position: int, limit: int, **filters: str) -> dict:
+        if filters.get("event_type") == ",".join(planning_spend.REQUESTS):
+            # Who asked for each planning run (planning_spend.requesters): no one recorded it here.
+            assert filters == {"goal_id": "g-1", "event_type": ",".join(planning_spend.REQUESTS)}
+            return {"events": []}
         assert filters == {"task_id": "t-new", "event_type": "attempt_finished"}
         return {"events": [e for e in self.events if e["position"] > from_position][:limit]}
 
@@ -72,3 +76,17 @@ def test_planning_counts_a_run_past_the_first_page_of_tasks_and_of_events():
     tasks, _ = _client([*others, newest])
 
     assert planning_spend.unasked("g-1", tasks, Events(pages.PAGE + 1)) == Decimal("50.01")
+
+
+def test_the_events_of_many_tasks_are_read_in_batches_of_ids_not_one_read_a_task():
+    asked: list[dict] = []
+
+    def read(from_position: int, limit: int, **filters: str) -> dict:
+        asked.append(filters)
+        return {"events": [{"position": 1, "task_id": filters["task_id"].split(",")[0]}]}
+
+    ids = [f"t-{n}" for n in range(pages.IDS_PER_READ * 2 + 50)]
+    found = pages.for_tasks(read, [*ids, "", ids[0]], event_type="attempt_finished")
+    assert [len(a["task_id"].split(",")) for a in asked] == [pages.IDS_PER_READ, pages.IDS_PER_READ, 50]
+    assert all(a["event_type"] == "attempt_finished" for a in asked) and len(found) == 3
+    assert pages.for_tasks(read, []) == [] and len(asked) == 3, "no tasks, no read"

@@ -11,6 +11,7 @@ read, was read as no note. And a commit status that errored was read as failed, 
 step of the change failed and nothing can start it again.
 """
 
+import asyncio
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -366,6 +367,67 @@ async def test_a_pull_requests_files_are_read_from_every_page(monkeypatch: pytes
 
     assert [f["path"] for f in found] == [f["filename"] for f in files]
     assert [a["page"] for a in asked] == [1, 2, 3]
+
+
+class Slow(GitHub):
+    """GitHub that takes a moment over each read of a job's notes. now and most: how many such reads it is asked
+    for at once, and the most at any time."""
+
+    def __init__(self, checks: list[dict]) -> None:
+        super().__init__(checks, {})
+        self.now = self.most = 0
+
+    async def call(self, repo: str, permissions: dict[str, str], method: str, path: str, **kwargs: Any) -> Any:
+        if not path.endswith("/annotations"):
+            return await super().call(repo, permissions, method, path, **kwargs)
+        self.now += 1
+        self.most = max(self.most, self.now)
+        try:
+            await asyncio.sleep(0.02)
+            return await super().call(repo, permissions, method, path, **kwargs)
+        finally:
+            self.now -= 1
+
+
+async def test_the_checks_page_reads_failed_jobs_notes_side_by_side_and_every_other_caller_one_at_a_time(
+    monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    """A person waits on the checks page. check_runs' callers may read many commits at once on one installation's
+    token, where a refused read of notes would lose what GitHub wrote on a job."""
+    checks = [_check(n, f"check {n}", "failure") for n in range(1, 9)]
+    reads = {
+        "check_runs": (lambda: code_hosts.of().check_runs("o/r", "abc"), 1),
+        "check_details": (lambda: code_hosts.of().check_details("o/r", "abc"), code_hosts.github.NOTES_AT_ONCE),
+    }
+    for name, (read, most) in reads.items():
+        monkeypatch.setattr(code_hosts.github, "_read_notes", {})
+        host = Slow(checks)
+        monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(host.call))
+        await read()
+        assert (host.most, sorted(host.read)) == (most, list(range(1, 9))), name
+
+
+@pytest.mark.parametrize("fails", ["/check-runs", "/status"])
+async def test_when_one_read_of_a_commits_checks_fails_the_other_stops_and_its_failure_is_raised(
+    monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """The check runs and the statuses are read side by side. A failed one stops the other, so nothing calls GitHub
+    for a page that already has its answer, and its failure reaches the page as itself."""
+    stopped: list[str] = []
+
+    async def call(repo: str, permissions: dict[str, str], method: str, path: str, **kwargs: Any) -> Any:
+        if path.endswith(fails):
+            raise CodeHostError(f"{fails} could not be read")
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            stopped.append(path.rsplit("/", 1)[-1])
+            raise
+
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(call))
+    with pytest.raises(CodeHostError, match=f"{fails} could not be read"):
+        await code_hosts.of().check_details("o/r", "abc")
+    assert stopped == [{"/check-runs": "status", "/status": "check-runs"}[fails]]
 
 
 async def test_check_details_carries_how_each_check_ended_beside_githubs_own_word(github: Start) -> None:

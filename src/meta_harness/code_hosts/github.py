@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from meta_harness import acting, errors, github_app, local_repos, outbound, remote
+from meta_harness import acting, errors, github_app, local_repos, outbound, passes, remote
 from meta_harness import work as _work
 from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.said import capped
@@ -526,6 +526,12 @@ NO_NOTES_SECONDS = 20.0
 # them. A step that writes on its own job through the Checks API can add more. Ten pages, 1,000 notes, read such a
 # job too, and one read of a job costs ten calls at most.
 NOTES_PAGES_MOST = 10
+# How many jobs' notes the checks page's read of a commit (check_details) reads at a time: side by side, and few
+# enough that GitHub's limit on requests at once is never near. check_runs reads them one at a time: its callers (the
+# run service's activities, the supervisor, the sweeps, the base's repairs) may read many commits at once on one
+# installation's token, and a refused read of notes loses what GitHub wrote on the job, so a stop GitHub explained
+# would read as a failure.
+NOTES_AT_ONCE = 6
 # The most items GitHub gives on one page of a list (_pages).
 PAGE_SIZE = 100
 # The clock that times each read of notes: one that only moves forward.
@@ -1610,18 +1616,26 @@ class GitHub:
         _read_notes[key] = (notes, None if notes or cut else _clock() + NO_NOTES_SECONDS)
         return notes
 
-    async def _endings(self, repo: str, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def _endings(self, repo: str, runs: list[dict[str, Any]], at_once: int = 1) -> list[dict[str, Any]]:
         """How each of a commit's check runs ended (_ending), for check_runs and check_details alike.
 
         A newer run that replaces a GitHub Actions workflow run cancels all of its jobs, and GitHub says why on the
         first only: the others had not started, and carry no word. So a canceled job of a workflow run another of
-        whose jobs was replaced was replaced too, for the same reason."""
-        found = [
-            _ending(run.get("conclusion"), await self._runner_notes(repo, run))
-            if run.get("status") == "completed"
-            else _facts(None)
-            for run in runs
-        ]
+        whose jobs was replaced was replaced too, for the same reason.
+
+        What GitHub wrote on the jobs is read `at_once` jobs at a time. The checks page reads NOTES_AT_ONCE side by
+        side, so a commit with a few failed jobs does not keep it waiting on each read in turn; every other caller
+        reads one at a time (NOTES_AT_ONCE says why). The limit is made on each call, never once for the module:
+        activities may run on more than one event loop."""
+        room = asyncio.Semaphore(at_once)
+
+        async def ended(run: dict[str, Any]) -> dict[str, Any]:
+            if run.get("status") != "completed":
+                return _facts(None)
+            async with room:
+                return _ending(run.get("conclusion"), await self._runner_notes(repo, run))
+
+        found = list(await passes.together(*(ended(run) for run in runs)))
         workflow_runs = [_actions_run(run.get("details_url") or run.get("html_url") or "") for run in runs]
         replaced: dict[int, str] = {}
         for workflow_run, ending in zip(workflow_runs, found):
@@ -1752,8 +1766,13 @@ class GitHub:
         ran, and where its log is. `conclusion` is GitHub's own word, kept for a console page loaded before the
         console read `ended`: no reader outside code_hosts/ reads it (tests/test_check_endings.py). Commit statuses are
         included as checks of their own, with no times. The jobs of Dependabot updates are left out, as check_runs
-        does. Read only."""
-        runs = await self._commit_check_runs(repo, ref)
+        does. Read only. The check runs and the commit's statuses are read side by side, and the failed jobs' notes
+        NOTES_AT_ONCE at a time: a person waits on this read. When one read fails the other stops, and a failed read
+        of the check runs is the failure raised (passes.together)."""
+        runs, combined = await passes.together(
+            self._commit_check_runs(repo, ref),
+            self._github(repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{ref}/status"),
+        )
         found = [
             {
                 "name": run["name"],
@@ -1765,9 +1784,8 @@ class GitHub:
                 "seconds": _seconds(run.get("started_at"), run.get("completed_at")),
                 "url": run.get("html_url") or run.get("details_url"),
             }
-            for run, ending in zip(runs, await self._endings(repo, runs))
+            for run, ending in zip(runs, await self._endings(repo, runs, NOTES_AT_ONCE))
         ]
-        combined = await self._github(repo, READ_CHECKS, "GET", f"/repos/{repo}/commits/{ref}/status")
         for status in (combined or {}).get("statuses", []):
             pending = status["state"] == "pending"
             found.append(
