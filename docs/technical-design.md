@@ -443,6 +443,10 @@ stores events in Postgres. Current state is in separate tables and is not rebuil
 - **History and a live view, in one place.** Every event has a position, and a stream can resume from one.
 - **The spending record.** Admission and budget checks add up `attempt_finished` events.
 - **Access rules.** A console user sees events about their own goals. Admins also see some that belong to nobody.
+  Open SSE streams (`GET /v1/events/tail`) re-check `planner.console_user` (`access.py`) on open and on each wake,
+  closing promptly without sending later events when the user is deprovisioned or demoted from admin. The console's
+  SSE clients (`console/src/changes.ts`, `console/src/hooks.ts`) stop reconnecting when the edge refuses a stream
+  ticket with 403.
 
 **Connections.** The planner, task service, scheduler and worker send and read events. The worker also forwards
 selected harness events. The console reads history and the live stream through the edge.
@@ -2734,12 +2738,16 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | `time` | The gateway's time limit was reached |
   | `quiet` | The gateway ended it after a long silence |
   | `limit` | A spend limit was reached while talking; `says` is the limit's own text |
-  | `off` | It never opened: no model is chosen, the person has no key for it, a limit is already reached, or the edge did not pass the socket on |
+  | `off` | It never opened (no model is chosen, the person has no key for it, a limit is already reached, or the edge did not pass the socket on), or the person's access ended or role dropped from admin (`access.py`) |
   | `failed` | The gateway or the model failed, and `says` is the failure's own text; or the planner went away, and `says` tells the person to start another |
 
   An error's text reaches the person as an API's answer does, with the internals taken out (`said.scrub_detail`),
   and the log line keeps it whole. When the person leaves, the planner still ends the gateway's side and waits
   for its last report of the cost.
+- **Access changes while talking.** The planner checks `planner.console_user` (`access.py`) when a conversation
+  opens, before each typed turn, spoken turn, tool call or command result, and once a second while open
+  (`ACCESS_CHECK_SECONDS`). A deprovisioned user or demoted admin gets a clean `ended` frame (`off`) and the gateway
+  socket closes without running more tools or model turns.
 - **A lost gateway socket** is opened again once, with the last 40 things said as the gateway's `history`, before
   the person is told. Muxxy does not open with its first words again. What a conversation cost is the sum over
   its openings.
@@ -4335,7 +4343,8 @@ services use one database user, so the database doesn't enforce ownership.
 **Rule for new code:** only the owner writes its tables. Other code uses the owner's API, events or module. Don't add
 direct writes to another package's tables, or joins between schemas. Existing exceptions:
 
-- `owners.py` and the event store read goals or tasks to limit access. `acting.py` also reads both, reads GitHub
+- `owners.py` and the event store read goals or tasks to limit access. `access.py` reads `planner.console_user` for
+  the event service and planner to revoke open SSE streams and Talk sockets. `acting.py` also reads both, reads GitHub
   connections or marks them broken, and writes `planner.goal.acts_as`. `overrides.py` reads user settings.
 - The run service reads and writes `tasks.security_review`. It uses owner modules for workflow approvals and rerun
   remedies.
