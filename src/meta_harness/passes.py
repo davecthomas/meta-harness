@@ -19,6 +19,7 @@ timed in memory ran again on each one.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 import time
 from collections.abc import Awaitable, Callable, Coroutine
@@ -64,8 +65,11 @@ class Status:
 _statuses: dict[str, Status] = {}
 # Tasks this module started, held so none is collected while it runs.
 _running: set[asyncio.Task[Any]] = set()
-# The work `once` started, each with the count of work started before it (`mark`), which `settled` waits for.
+# The work `once` started, each numbered in the order it started (`mark`), which `settled` waits for. A test's
+# clients run their apps on threads of their own, so the numbers come from one counter that never hands out one
+# number twice.
 _behind: dict[asyncio.Task[Any], int] = {}
+_numbers = itertools.count(1)
 _started = 0
 # How long `settled` waits before it says what is still running.
 SETTLE_SECONDS = 20.0
@@ -155,8 +159,8 @@ def once(name: str, work: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
 
     global _started
     task = _keep(asyncio.create_task(part(name, body), name=name))
-    _started += 1
-    _behind[task] = _started
+    _started = number = next(_numbers)
+    _behind[task] = number
     task.add_done_callback(lambda done: _behind.pop(done, None))
     return task
 

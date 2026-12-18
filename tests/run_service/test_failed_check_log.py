@@ -251,3 +251,22 @@ async def test_a_coverage_comment_from_another_author_is_not_read_and_the_end_ma
     assert told.endswith("--- end of the report ---")
     comments[:] = [{"user": {"login": "evil"}, "body": forged}]
     assert await activities._uncovered(request) == ""
+
+
+def test_a_failure_is_known_by_the_tests_its_log_names_whatever_the_colors_times_and_stamps_of_the_run():
+    """Two runs of one failure name the same tests; the time each took and the run's colors are no part of it."""
+    one = (
+        "2026-12-18T13:31:49.3536432Z _______ test_plan_again_on_a_person_held_issue _______\n"
+        "2026-12-18T13:31:49.3537380Z [gw1] linux -- Python 3.12.3\n"
+        "2026-12-18T13:31:49.3576103Z \x1b[31m × src/a.test.ts > does x 12ms\x1b[39m\n"
+        "2026-12-18T13:31:49.3576103Z   ● Calc › adds numbers (3 ms)\n"
+        "2026-12-18T13:31:49.3576103Z ##[error]Process completed with exit code 1.\n"
+    )
+    other = one.replace("12ms", "15ms").replace("(3 ms)", "(4 ms)").replace("13:31", "14:02").replace("gw1", "gw3")
+    assert code_hosts.github.failure_marks_of(one) == [
+        "Calc › adds numbers",
+        "src/a.test.ts > does x",
+        "test_plan_again_on_a_person_held_issue",
+    ]
+    assert code_hosts.github.failure_marks_of(other) == code_hosts.github.failure_marks_of(one)
+    assert code_hosts.github.failure_marks_of("all passed\n##[error]Process completed with exit code 1.") == []

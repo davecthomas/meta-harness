@@ -60,7 +60,11 @@ def test_plan_again_on_a_person_held_issue_lifts_its_hold_and_sends_the_goal_bac
     assert f"## {grant} " in run["description"] and f"## {other} " not in run["description"]
 
 
-def test_plan_again_before_the_approvals_sweep_made_its_tasks_still_plans_only_the_held_issue(planned, monkeypatch):
+@pytest.mark.overlapping
+def test_an_approval_answers_once_its_tasks_are_made_so_plan_again_plans_only_the_held_issue(planned, monkeypatch):
+    """The approval used to answer before the sweep that made its tasks, and a Plan again pressed in that moment
+    planned the issue the plan kept a second time. Here no work behind a request ends before the next request
+    (`overlapping`), and the old sweep behind the approval never runs."""
     from meta_harness import passes
 
     client, events, github, tasks, _ = planned
@@ -77,15 +81,15 @@ def test_plan_again_before_the_approvals_sweep_made_its_tasks_still_plans_only_t
     )
     started = passes.once
 
-    def not_yet(name, work):
-        # The approval answers before its sweep makes the kept issue's task: here that sweep has not run yet.
+    def never(name, work):
         if name == "start of a goal":
             work.close()
             return started(name, asyncio.sleep(0))
         return started(name, work)
 
-    monkeypatch.setattr(passes, "once", not_yet)
+    monkeypatch.setattr(passes, "once", never)
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    assert any(t.get("external_ref") == other for t in tasks.tasks.values()), "the approval made its task"
 
     assert client.post(_url(goal, grant), headers=OPERATOR).status_code == 200
 
@@ -94,8 +98,31 @@ def test_plan_again_before_the_approvals_sweep_made_its_tasks_still_plans_only_t
         for t in tasks.tasks.values()
         if t.get("goal_id") == goal["id"] and t["task_type"] == "plan" and t["status"] == "queued"
     ]
-    assert f"## {grant} " in run["description"]
-    assert f"## {other} " not in run["description"], "the approved plan kept it, though its task is not made yet"
+    assert f"## {grant} " in run["description"] and f"## {other} " not in run["description"]
+
+
+def test_a_plan_only_goal_planned_again_is_given_the_issues_its_plan_kept_to_revise(planned):
+    client, events, github, tasks, _ = planned
+    goal, (header, footer) = _labeled(client, github, ["Fix the header", "Fix the footer"], plan_only=True)
+    _plan(
+        client,
+        events,
+        tasks,
+        goal,
+        [
+            ("issue_planned", {"ref": header, "decision": "keep", "reason": "Ready."}),
+            ("issue_planned", {"ref": footer, "decision": "keep", "reason": "Ready."}),
+        ],
+    )
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+
+    again = client.post(f"/v1/goals/{goal['id']}/replan", json={"note": "Leave the footer out."}, headers=OPERATOR)
+
+    assert again.status_code == 202, again.text
+    runs = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["task_type"] == "plan"]
+    newest = max(runs, key=lambda t: t["external_ref"])
+    # A paused plan-only goal has no tasks: what its plan kept is still the plan's to change.
+    assert f"## {footer} " in newest["description"], "the revision is given the issue it is asked to leave out"
 
 
 def test_plan_again_on_an_issue_that_is_not_held_for_a_person_is_refused(planned):

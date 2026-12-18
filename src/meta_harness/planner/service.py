@@ -649,19 +649,15 @@ def create_app(
             for issue in await epics.without([*listed, *await source.list_assigned(repo)]):
                 found.setdefault(issue.ref, issue)
 
-        def held() -> tuple[list[dict], dict[str, str], set[str], set[str]]:
+        def held() -> tuple[list[dict], dict[str, str], set[str]]:
             with app.state.pool.connection() as conn:
-                links = store.links(conn, goal["id"])
                 return (
-                    links,
+                    store.links(conn, goal["id"]),
                     store.holders(conn, list(found)),
                     store.dropped_refs(conn, goal["id"]),
-                    # What an approved plan decided on and kept, whether or not the sweep after the approval has
-                    # made its task yet: the one rule the intake reads too (intake.refs).
-                    {link["ref"] for link in links if store.plan_covers(conn, goal["id"], link["ref"])},
                 )
 
-        links, holders, removed, decided = await asyncio.to_thread(held)
+        links, holders, removed = await asyncio.to_thread(held)
         for link in links:
             if taken is not None and link["ref"] in taken:
                 # In the repo the label watch gave it, which the intake's run works in.
@@ -673,13 +669,11 @@ def create_app(
             issue = found.get(link["ref"]) if taken is None else None
             if issue is not None and not issue.repo and (repo := issue_repo.given(link, goal["repos"])):
                 found[link["ref"]] = dataclasses.replace(issue, repo=repo)
-        # One an approved plan kept, or whose task is under way, is not the plan's to decide: a goal planned again
-        # plans the rest. An approval answers before the sweep that makes its tasks, so a kept issue with no task
-        # yet is decided too: Plan again pressed in that moment gave the new planning run the approved issue again.
+        # One whose task is already under way is not the plan's to decide: a goal planned again plans the rest.
         # Nor is one removed from the goal, by an operator or by a plan before this one.
         # A goal from before every goal was planned has tasks no plan decided on: its first plan decides on all
         # its issues.
-        tasked = {link["ref"] for link in links if link["task_id"]} | decided if goal.get("plan_approved_at") else set()
+        tasked = {link["ref"] for link in links if link["task_id"]} if goal.get("plan_approved_at") else set()
         under_way = removed | tasked | {link["ref"] for link in links if link.get("split_into") is not None}
         # Nor one an earlier plan left for a person: its step stands until a person does it, removes the issue or
         # changes the goal's repos (issue_repo.lift_person_holds).
@@ -3231,23 +3225,24 @@ def create_app(
         """An approved plan's goal becomes active, and its first sweep takes the created issues in. A goal that
         only plans stops instead, paused: its issues exist, and nothing is built until Build this plan
         resumes it. No sweep takes a paused goal's issues in, and its epic stays open. An intake's plan
-        (intake.py) ends the intake and sweeps the goal, which was active all along: no status moves."""
+        (intake.py) ends the intake and sweeps the goal, which was active all along: no status moves.
+
+        The approval answers once that sweep has made the plan's tasks. It used to answer before: a Plan again
+        pressed in that moment found the issues the plan kept with no task, and planned them again. The sweep's
+        failure is recorded and logged under its name, as before, and the approval stands."""
         current = await asyncio.to_thread(load, goal_id)
         if current.get("intake_at"):
             await asyncio.to_thread(intake.close, goal_id)
-            passes.once("sweep of one goal", sweep_one(await asyncio.to_thread(load, goal_id)))
+            swept = await asyncio.to_thread(load, goal_id)
+            await passes.part("sweep of one goal", lambda: sweep_one(swept))
             return
         if current.get("plan_only"):
             await asyncio.to_thread(move_with, goal_id, who, "paused", {"planning"})
             return
         goal, _ = await asyncio.to_thread(move_with, goal_id, who, "active", {"planning"})
-
-        async def start() -> None:
-            # The sweep makes the tasks; then the planner says so, in place of its update that asked for approval.
-            await sweep_one(goal)
-            await update_goals([goal])
-
-        passes.once("start of a goal", start())
+        await passes.part("start of a goal", lambda: sweep_one(goal))
+        # The planner says the tasks are made, in place of its update that asked for approval: a model writes it.
+        passes.once("update of a started goal", update_goals([goal]))
 
     async def plan_again(goal_id: str, who: str, back: bool = False) -> dict:
         """A goal whose approved plan may be planned again (goal_moves.replannable) goes back to planning. One

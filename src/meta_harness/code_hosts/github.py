@@ -692,16 +692,21 @@ FAILURE_MARKS = (
 # The most marks one log gives, and the most characters of each.
 MARKS_MOST = 50
 MARK_CHARS = 200
+# A terminal's color codes, which test runners write in GitHub Actions, and the time a test took at the end of its
+# line ("12ms", "(3 ms)", "[0.52s]"), which changes from run to run though the failure does not.
+COLOR = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+TOOK = re.compile(r"\s*[(\[]?\d+(?:\.\d+)?\s?m?s[)\]]?$")
 
 
 def failure_marks_of(text: str) -> list[str]:
-    """What a job's log says failed (FAILURE_MARKS), each once, sorted, without each line's timestamp. Two failures
-    of one check are the same when they name the same tests. Empty for a log that names none."""
+    """What a job's log says failed (FAILURE_MARKS), each once, sorted, without each line's timestamp, color codes
+    or the time a test took. Two failures of one check are the same when they name the same tests. Empty for a log
+    that names none."""
     found: set[str] = set()
-    for line in LOG_STAMP.sub("", text or "").splitlines():
+    for line in COLOR.sub("", LOG_STAMP.sub("", text or "")).splitlines():
         for mark in FAILURE_MARKS:
             if matched := mark.match(line.rstrip()):
-                found.add(" ".join(matched.group(1).split())[:MARK_CHARS])
+                found.add(TOOK.sub("", " ".join(matched.group(1).split()))[:MARK_CHARS])
                 break
     return sorted(found)[:MARKS_MOST]
 

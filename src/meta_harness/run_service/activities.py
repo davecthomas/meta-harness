@@ -1722,7 +1722,9 @@ async def _settle(
     # commit, after a fix run, for the one its re-run had already shown to be real: on 2026-12-18 a fix run was paid
     # to chase a test that fails by chance. A check gets one more re-run, once at a commit, when it fails in a way
     # none of its re-runs for the task did; one that fails as before goes to the fix run, as on 2026-12-05.
-    marks = await _marks(request.repo, [r for r in failed if r.actions_run and r.name not in on_base]) if most else {}
+    # Read only where they may decide: a failed check this wait has not re-run, while Actions can run it again.
+    judged = [r for r in failed if r.actions_run and r.name not in on_base | wait.rerun]
+    marks = await _marks(request.repo, judged, wait) if most and not down and judged else {}
 
     def new_failure(name: str) -> bool:
         seen = earlier.marks.get(name, set()) | wait.marks.get(name, set())
@@ -1962,6 +1964,7 @@ async def _run_again(
             checks_again.UNCHANGED,
             "checks_once_more",
             retries=earlier.retries,
+            marks=marks,
         )
     if started:
         await _record_start(
@@ -2153,9 +2156,10 @@ async def _reopened(request: ChecksRequest, wait: _Wait, waited: int) -> bool:
     return True
 
 
-async def _marks(repo: str, runs: list[code_hosts.CheckRun]) -> dict[str, set[str]]:
+async def _marks(repo: str, runs: list[code_hosts.CheckRun], wait: _Wait) -> dict[str, set[str]]:
     """What each failed check's job log says failed (code_hosts failure_marks), for as many checks as a fix run is
-    given logs for. A log that cannot be read names nothing: that check's re-run is judged by its name alone."""
+    given logs for, with a heartbeat after each read: a log read can take as long as its retries allow. A log that
+    cannot be read names nothing: that check's re-run is judged by its name alone."""
     found: dict[str, set[str]] = {}
     for run in runs[: code_hosts.JOB_LOGS_MOST]:
         try:
@@ -2164,6 +2168,7 @@ async def _marks(repo: str, runs: list[code_hosts.CheckRun]) -> dict[str, set[st
             activity.logger.warning(
                 "the log of the failed check %s could not be read: %s", run.name, err, extra={"problem": "outside"}
             )
+        activity.heartbeat(wait.waited)
     return found
 
 

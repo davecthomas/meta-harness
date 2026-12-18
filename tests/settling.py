@@ -8,6 +8,7 @@ cancelled as it closes, so its close waits too. Installed once for every test (t
 overlaps requests on purpose turns it off with the `overlapping` mark.
 """
 
+import contextlib
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
@@ -40,12 +41,16 @@ def settling(app: App) -> App:
         scope[_SETTLED] = done
         since = passes.mark()
         try:
-            await app(scope, receive, send)
-        finally:
             try:
-                await passes.settled(since=since)
-            finally:
-                done.set()
+                await app(scope, receive, send)
+            except BaseException:
+                # The app's own failure is what the test sees: work still running after it does not replace it.
+                with contextlib.suppress(Exception):
+                    await passes.settled(since=since)
+                raise
+            await passes.settled(since=since)
+        finally:
+            done.set()
 
     settling_app.__wrapped__ = app  # type: ignore[attr-defined]
     return settling_app
