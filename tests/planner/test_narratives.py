@@ -314,6 +314,7 @@ def test_a_read_never_waits_for_the_model_and_says_a_narrative_is_being_written(
     assert _read(client, goal["id"], "product").json()["text"] == "A narrative for product, number 2."
 
 
+@pytest.mark.overlapping
 def test_a_read_that_looked_at_storage_while_a_write_ran_starts_no_second_write(world, monkeypatch):
     """A read looks at storage, then at the write under way. A write that saved and ended between the two was
     taken for none at all, and the same narrative was written again: a second model call for the same facts."""

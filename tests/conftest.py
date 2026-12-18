@@ -18,6 +18,11 @@ from psycopg import sql
 
 from meta_harness import db, retrying
 
+import settling
+
+# Every test client's request ends once the work behind it has ended (tests/settling.py).
+settling.install()
+
 
 # The checkout these tests are in.
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,6 +83,25 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     the first sign, and hundreds more would follow it, each after a connection timeout."""
     if REQUIRED and report.skipped and "no Postgres" in str(report.longrepr):
         pytest.exit(NO_DATABASE, returncode=3)
+
+
+@pytest.fixture(autouse=True)
+def plans_read_once_collected(monkeypatch):
+    """A read of a plan waits for its collecting as long as the work takes. The console's two seconds
+    (plan_api.PLAN_WAIT_SECONDS) made a test pass or fail by how fast its machine was: a test of the answer given
+    while collecting goes on sets its own. The other reads that answer without what they waited for wait 15 and 70
+    seconds (issue_finder.SEARCH_SECONDS, writing.PASS_SECONDS), which no test's work comes near."""
+    from meta_harness.planner import plan_api
+
+    monkeypatch.setattr(plan_api, "PLAN_WAIT_SECONDS", 30.0)
+
+
+@pytest.fixture(autouse=True)
+def requests_settle(request):
+    """Each request waits for the work behind it (tests/settling.py), unless the test overlaps requests on purpose."""
+    settling.enabled = request.node.get_closest_marker("overlapping") is None
+    yield
+    settling.enabled = True
 
 
 @pytest.fixture

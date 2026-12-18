@@ -269,6 +269,7 @@ def test_with_suggestions_failed_over_their_limit_or_off_the_read_still_has_the_
     assert writer.calls == []
 
 
+@pytest.mark.overlapping
 def test_the_follow_ups_and_the_left_issues_are_in_the_read_while_the_planner_is_still_writing_the_suggestions(world):
     client, events, tracker, _, writer = world
     label = _label()

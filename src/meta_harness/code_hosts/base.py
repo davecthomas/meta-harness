@@ -365,6 +365,12 @@ class CodeHost(Protocol):
         self, repo: str, run_id: int, check: str, transport: httpx.AsyncBaseTransport | None = None
     ) -> str: ...
 
+    # What the failed job behind a check says failed: the tests and errors its whole log names. Empty when the job,
+    # its log, or any such line is not there.
+    async def failure_marks(
+        self, repo: str, run_id: int, check: str, transport: httpx.AsyncBaseTransport | None = None
+    ) -> list[str]: ...
+
     # Which attempt a GitHub Actions workflow run is on: 1 until its jobs are re-run.
     async def run_attempt(self, repo: str, run_id: int) -> int: ...
 

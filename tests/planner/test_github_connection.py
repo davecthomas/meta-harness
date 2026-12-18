@@ -12,6 +12,9 @@ from meta_harness.planner.service import create_app
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker
 
+# The OAuth app's secret: long enough that a random state value in a URL never holds it by chance.
+SECRET = "oauth-client-secret-for-tests"
+
 KEY = Fernet.generate_key().decode()
 
 
@@ -26,7 +29,7 @@ class GitHub(httpx.AsyncBaseTransport):
         self.asked.append((request.method, str(request.url)))
         if str(request.url) == github_user.EXCHANGE:
             sent = dict(pair.split("=") for pair in request.content.decode().split("&"))
-            assert sent["client_id"] == "cid" and sent["client_secret"] == "shh"
+            assert sent["client_id"] == "cid" and sent["client_secret"] == SECRET
             if self.refuses_code or sent["code"] != "good-code":
                 return httpx.Response(
                     200,
@@ -41,7 +44,7 @@ class GitHub(httpx.AsyncBaseTransport):
 
 @pytest.fixture
 def configured(monkeypatch):
-    for name, value in zip(github_user.ENV, ("cid", "shh", KEY), strict=True):
+    for name, value in zip(github_user.ENV, ("cid", SECRET, KEY), strict=True):
         monkeypatch.setenv(name, value)
 
 
@@ -81,7 +84,7 @@ def test_an_operator_connects_github_once_and_the_token_is_stored_encrypted(worl
     url = httpx.URL(started.json()["url"])
     assert str(url).startswith(github_user.AUTHORIZE) and url.params["client_id"] == "cid"
     assert url.params["scope"] == "repo workflow" and len(url.params["state"]) >= 32
-    assert "shh" not in str(url), "the app's secret never goes to the browser"
+    assert SECRET not in str(url), "the app's secret never goes to the browser"
 
     finished = client.post(
         "/v1/github/connection", json={"code": "good-code", "state": url.params["state"]}, headers=OPERATOR
@@ -164,7 +167,7 @@ def test_a_half_configured_connection_stops_the_service_and_names_what_is_missin
     monkeypatch.setenv("MH_GITHUB_OAUTH_CLIENT_ID", "cid")
     with pytest.raises(RuntimeError, match="MH_GITHUB_OAUTH_CLIENT_SECRET, MH_GITHUB_TOKEN_KEY are not set"):
         github_user.check_settings()
-    monkeypatch.setenv("MH_GITHUB_OAUTH_CLIENT_SECRET", "shh")
+    monkeypatch.setenv("MH_GITHUB_OAUTH_CLIENT_SECRET", SECRET)
     monkeypatch.setenv("MH_GITHUB_TOKEN_KEY", "not-a-key")
     with pytest.raises(RuntimeError, match="MH_GITHUB_TOKEN_KEY is not a key tokens can be encrypted with"):
         github_user.check_settings()
@@ -173,8 +176,8 @@ def test_a_half_configured_connection_stops_the_service_and_names_what_is_missin
 
 
 def test_a_token_stored_under_another_key_is_lost_and_says_to_connect_again():
-    stored = github_user.encrypt(github_user.Settings("cid", "shh", KEY), "gho_x")
-    other = github_user.Settings("cid", "shh", Fernet.generate_key().decode())
+    stored = github_user.encrypt(github_user.Settings("cid", SECRET, KEY), "gho_x")
+    other = github_user.Settings("cid", SECRET, Fernet.generate_key().decode())
 
     with pytest.raises(github_user.GitHubUserError, match="Connect GitHub again") as refused:
         github_user.decrypt(other, stored)

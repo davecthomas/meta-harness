@@ -3225,23 +3225,24 @@ def create_app(
         """An approved plan's goal becomes active, and its first sweep takes the created issues in. A goal that
         only plans stops instead, paused: its issues exist, and nothing is built until Build this plan
         resumes it. No sweep takes a paused goal's issues in, and its epic stays open. An intake's plan
-        (intake.py) ends the intake and sweeps the goal, which was active all along: no status moves."""
+        (intake.py) ends the intake and sweeps the goal, which was active all along: no status moves.
+
+        The approval answers once that sweep has made the plan's tasks. It used to answer before: a Plan again
+        pressed in that moment found the issues the plan kept with no task, and planned them again. The sweep's
+        failure is recorded and logged under its name, as before, and the approval stands."""
         current = await asyncio.to_thread(load, goal_id)
         if current.get("intake_at"):
             await asyncio.to_thread(intake.close, goal_id)
-            passes.once("sweep of one goal", sweep_one(await asyncio.to_thread(load, goal_id)))
+            swept = await asyncio.to_thread(load, goal_id)
+            await passes.part("sweep of one goal", lambda: sweep_one(swept))
             return
         if current.get("plan_only"):
             await asyncio.to_thread(move_with, goal_id, who, "paused", {"planning"})
             return
         goal, _ = await asyncio.to_thread(move_with, goal_id, who, "active", {"planning"})
-
-        async def start() -> None:
-            # The sweep makes the tasks; then the planner says so, in place of its update that asked for approval.
-            await sweep_one(goal)
-            await update_goals([goal])
-
-        passes.once("start of a goal", start())
+        await passes.part("start of a goal", lambda: sweep_one(goal))
+        # The planner says the tasks are made, in place of its update that asked for approval: a model writes it.
+        passes.once("update of a started goal", update_goals([goal]))
 
     async def plan_again(goal_id: str, who: str, back: bool = False) -> dict:
         """A goal whose approved plan may be planned again (goal_moves.replannable) goes back to planning. One

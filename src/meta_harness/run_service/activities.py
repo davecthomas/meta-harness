@@ -45,7 +45,7 @@ import hashlib
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from pathlib import Path
-from collections.abc import Awaitable, Collection
+from collections.abc import Awaitable, Collection, Mapping
 from typing import Any
 
 import httpx
@@ -1644,6 +1644,8 @@ class _Wait:
         self.rerun: set[str] = set()
         self.started: set[str] = set()
         self.refused: set[str] = set()
+        # By check, what its log said failed when this wait re-ran it (code_hosts failure_marks).
+        self.marks: dict[str, set[str]] = {}
         # Set by _settle when it ran a check again: the wait then goes on for the new result (rerun_at).
         self.ran_again = False
         # Set once this wait closed and reopened the pull request (_restart), so it does that once at its head even
@@ -1716,11 +1718,24 @@ async def _settle(
     # which this wait and no earlier one at this commit has: each runs once more although its re-run for the task is
     # used, and what it does then decides. Asked twice, the second wait runs none.
     once = set(request.again) - earlier.again - wait.rerun
+    # What each failed check's log says failed. One check runs many tests, so its name alone took a failure at a later
+    # commit, after a fix run, for the one its re-run had already shown to be real: on 2026-12-18 a fix run was paid
+    # to chase a test that fails by chance. A check gets one more re-run, once at a commit, when it fails in a way
+    # none of its re-runs for the task did; one that fails as before goes to the fix run, as on 2026-12-05.
+    # Read only where they may decide: a failed check this wait has not re-run, while Actions can run it again.
+    judged = [r for r in failed if r.actions_run and r.name not in on_base | wait.rerun]
+    marks = await _marks(request.repo, judged, wait) if most and not down and judged else {}
+
+    def new_failure(name: str) -> bool:
+        seen = earlier.marks.get(name, set()) | wait.marks.get(name, set())
+        return name in earlier.rerun and name not in wait.rerun and bool(marks.get(name, set()) - seen)
 
     async def ask(run: code_hosts.CheckRun) -> failures.CheckFailure:
         if run.ended == code_hosts.FAILED:
             # Whether its re-run is left, whatever the outage: of_check weighs that against actions_down.
-            left = bool(most and run.actions_run) and (run.name in once or run.name not in earlier.rerun | wait.rerun)
+            left = bool(most and run.actions_run) and (
+                run.name in once or run.name not in earlier.rerun | wait.rerun or new_failure(run.name)
+            )
             return checks_again.of_run(
                 run, on_base=run.name in on_base, rerun_left=left, actions_down=down, again=run.name in once
             )
@@ -1775,10 +1790,15 @@ async def _settle(
         if wait.left_closed:
             return _left_closed(passed, answers)
         rest = [r for r in again if r not in restarted]
-        made = {r.name for r in restarted} | (await _run_again(request, rest, most, earlier, once) if rest else set())
+        made = {r.name for r in restarted} | (
+            await _run_again(request, rest, most, earlier, once, marks) if rest else set()
+        )
         # A failed check re-run, or one the code host would not re-run, has used its re-run. A stopped check that
         # could not be started goes to its "stopped again" row.
         wait.rerun |= {r.name for r in again if r.ended == code_hosts.FAILED}
+        for run in again:
+            if run.ended == code_hosts.FAILED:
+                wait.marks.setdefault(run.name, set()).update(marks.get(run.name, set()))
         wait.started |= {r.name for r in again if r.ended != code_hosts.FAILED and r.name in made}
         wait.refused |= {r.name for r in again if r.ended != code_hosts.FAILED and r.name not in made}
         if made:
@@ -1885,6 +1905,7 @@ async def _run_again(
     most: int,
     earlier: checks_again.Earlier,
     once: Collection[str] = (),
+    marks: Mapping[str, set[str]] | None = None,
 ) -> set[str]:
     """Runs checks again on a pull request's head (checks_again.run_again): a failed check's one re-run for the task,
     which a check that failed by chance passes, and a stopped check's start at this commit. Each is recorded under
@@ -1892,7 +1913,8 @@ async def _run_again(
     failed checks, one more for each start it had at this commit, and when the ledger cannot be read one start.
     once: the failed checks run once more after a fix run that changed nothing (ChecksRequest.again), whose workflow
     run may be one attempt further, and whose record says why. Returns the checks run again; none when the code host
-    refuses (what they said stands)."""
+    refuses (what they said stands). marks: by failed check, what its log said failed, which its row keeps
+    (checks_again.earlier)."""
     had: dict[int | None, int] = {}
     for run in runs:
         had[run.actions_run] = max(had.get(run.actions_run, 0), earlier.started_ever.get(run.name, 0))
@@ -1924,7 +1946,14 @@ async def _run_again(
     started = [r for r in done.ran if r.ended != code_hosts.FAILED]
     if rerun:
         await _record_rerun(
-            request.task_id, request.head_sha, rerun, most, "checks_failed", "checks_rerun", retries=earlier.retries
+            request.task_id,
+            request.head_sha,
+            rerun,
+            most,
+            "checks_failed",
+            "checks_rerun",
+            retries=earlier.retries,
+            marks=marks,
         )
     if unchanged:
         await _record_rerun(
@@ -1935,6 +1964,7 @@ async def _run_again(
             checks_again.UNCHANGED,
             "checks_once_more",
             retries=earlier.retries,
+            marks=marks,
         )
     if started:
         await _record_start(
@@ -2126,6 +2156,23 @@ async def _reopened(request: ChecksRequest, wait: _Wait, waited: int) -> bool:
     return True
 
 
+async def _marks(repo: str, runs: list[code_hosts.CheckRun], wait: _Wait) -> dict[str, set[str]]:
+    """What each failed check's job log says failed (code_hosts failure_marks), for as many checks as a fix run is
+    given logs for, with a heartbeat after each read: a log read can take as long as its retries allow. A log that
+    cannot be read names nothing: that check's re-run is judged by its name alone."""
+    found: dict[str, set[str]] = {}
+    jobs = [(run, run.actions_run) for run in runs if run.actions_run is not None]
+    for run, run_id in jobs[: code_hosts.JOB_LOGS_MOST]:
+        try:
+            found[run.name] = set(await code_hosts.of().failure_marks(repo, run_id, run.name))
+        except code_hosts.CodeHostError as err:
+            activity.logger.warning(
+                "the log of the failed check %s could not be read: %s", run.name, err, extra={"problem": "outside"}
+            )
+        activity.heartbeat(wait.waited)
+    return found
+
+
 def _earlier(task_id: str, sha: str) -> checks_again.Earlier:
     """What the task ran again before (checks_again.earlier). When the ledger cannot be read, nothing: a failed check
     is then re-run, as it was before the count, and the code host's count of a workflow run's attempts bounds a
@@ -2221,7 +2268,14 @@ async def _stopped_step(repo: str, run: code_hosts.CheckRun) -> str:
 
 
 async def _record_rerun(
-    task_id: str, sha: str, names: list[str], most: int, situation: str, kind: str, retries: int | None = None
+    task_id: str,
+    sha: str,
+    names: list[str],
+    most: int,
+    situation: str,
+    kind: str,
+    retries: int | None = None,
+    marks: Mapping[str, set[str]] | None = None,
 ) -> None:
     """One rerun of failed checks in the ledger and on the task's timeline, in the words of a said.py kind: which
     checks failed, and that Muxxy ran them again (checks_rerun, base_checks_rerun for the default branch's, and
@@ -2233,6 +2287,10 @@ async def _record_rerun(
     unchanged = situation == checks_again.UNCHANGED
     # The checks re-run, and the person's retries they count against (checks_again.earlier).
     finding = {"checks": names, "retries": retries} if retries is not None else None
+    # What each check's log said failed, so a later failure of it in another way gets a re-run (checks_again.earlier).
+    kept = {name: sorted(marks[name]) for name in names if marks and marks.get(name)}
+    if finding is not None and kept:
+        finding = {**finding, checks_again.FAILURES: kept}
     if finding is not None and unchanged:
         finding = {**finding, "commit": sha, checks_again.ONCE_MORE: True}
     because, did, next_step = said.remedy_words(kind, said.named(names))
