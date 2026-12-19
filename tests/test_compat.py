@@ -15,6 +15,8 @@ import pytest
 pytestmark = pytest.mark.console_source
 
 ROOT = Path(__file__).resolve().parents[1]
+# Where the pieces are: the control plane's code and the console's, which the console's own check runs this file for.
+SOURCES = (ROOT / "src" / "meta_harness", ROOT / "console" / "src")
 
 # Each piece by its file and the name it goes by there, with the condition that ends it.
 LEGACY: dict[str, str] = {
@@ -59,7 +61,10 @@ LEGACY: dict[str, str] = {
 
 
 def test_each_piece_of_compat_code_is_still_there():
-    gone = [entry for entry in LEGACY if entry.split("::")[1] not in (ROOT / entry.split("::")[0]).read_text()]
+    files = {entry: ROOT / entry.split("::")[0] for entry in LEGACY}
+    elsewhere = [entry for entry, path in files.items() if not any(path.is_relative_to(s) for s in SOURCES)]
+    assert elsewhere == [], f"{elsewhere} name no file of the control plane or the console"
+    gone = [entry for entry, path in files.items() if entry.split("::")[1] not in path.read_text()]
     assert gone == [], f"{gone} are gone: take them off LEGACY"
 
 
