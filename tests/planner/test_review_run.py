@@ -2,6 +2,7 @@
 
 import ast
 import asyncio
+from decimal import Decimal
 import inspect
 import logging
 from typing import Any
@@ -10,7 +11,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from meta_harness import db
-from meta_harness.planner import plan_review, review_run
+from meta_harness.planner import plan_review, planning_spend, review_run
 
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import _feature
@@ -402,3 +403,31 @@ def test_a_person_has_a_finished_version_reviewed_again_as_the_next_round_in_its
         "findings": 1,
         "blocking": 1,
     }, "the round's own findings"
+
+
+@pytest.fixture
+def counted(monkeypatch) -> Notes:
+    """The stand-in, registered as a review subject for this test only."""
+    monkeypatch.setattr(review_run, "SUBJECTS", dict(review_run.SUBJECTS))
+    for name in ("_UNASKED", "REQUESTS"):
+        monkeypatch.setattr(planning_spend, name, getattr(planning_spend, name))
+    monkeypatch.setattr(planning_spend, "REVIEWS", set(planning_spend.REVIEWS))
+    return review_run.register(Notes())
+
+
+def test_planning_counts_what_a_review_the_planner_started_spent_and_not_what_a_persons_did(world, counted):  # noqa: F811
+    assert ("plan-review", "plan_review_started") in planning_spend.REVIEWS, "the plan registered its own"
+    assert set(planning_spend.REQUESTS) == {"plan_requested", "plan_review_started", "note_review_started"}
+    client, events, _, tasks = world
+    goal = _goal_of(client)
+    spent = lambda: planning_spend.unasked(goal["id"], tasks, events)  # noqa: E731
+
+    planners = _start(counted, goal, {"version": 1, "text": "Notes."}, tasks, events)
+    events.emit("attempt_finished", {"spent_usd": "1.25"}, task_id=planners["id"])
+    assert spent() == Decimal("1.25"), "the planner's own review is held to what planning may spend unasked"
+    _ends(counted, goal, planners, tasks, events, {"summary": "", "findings": []})
+
+    persons = _start(counted, goal, {"version": 2, "text": "Notes."}, tasks, events, asked_by="dave")
+    events.emit("attempt_finished", {"spent_usd": "2.00"}, task_id=persons["id"])
+    assert spent() == 0, "a person's asking is theirs, and starts the count again"
+    assert planning_spend.is_unasked(planners) and not planning_spend.is_unasked(persons), "by the ref alone too"

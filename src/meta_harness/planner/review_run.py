@@ -142,8 +142,10 @@ _S = TypeVar("_S", bound=Subject)
 
 
 def register(subject: _S) -> _S:
-    """Adds the subject to SUBJECTS. Returns it."""
+    """Adds the subject to SUBJECTS, and its reviews to what planning counts as its own spend when the planner
+    starts one (planning_spend.counts_review). Returns it."""
     SUBJECTS[subject.ref] = subject
+    planning_spend.counts_review(subject.ref, subject.started)
     return subject
 
 
