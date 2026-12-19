@@ -479,8 +479,14 @@ async def start(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any, who
     # document_review imports this module, so it is imported here.
     from meta_harness.planner import document_review
 
-    blocks = bool(await asyncio.to_thread(review_run.open_blocking, document_review.DOCUMENT, goal["id"]))
-    await document_review.go_on(goal["id"], who, events, goal_types.ACCEPTED if blocks else goal_types.REVIEWED)
+    # The stage ends as the review left the document: accepted with what still blocks, or as no review that ran.
+    if not await asyncio.to_thread(lambda: document_review.reviewed(document_review.rows(goal["id"]))):
+        how = goal_types.UNREVIEWED
+    elif await asyncio.to_thread(review_run.open_blocking, document_review.DOCUMENT, goal["id"]):
+        how = goal_types.ACCEPTED
+    else:
+        how = goal_types.REVIEWED
+    await document_review.go_on(goal["id"], who, events, how)
 
 
 async def again(
@@ -548,7 +554,9 @@ async def _pull_ended(goal: dict[str, Any], task: dict[str, Any], tasks: Any, ev
     status, reason = pulls.end_of(pull.state)
     try:
         await sweep.record_pull_request_end(goal, task, pull, events)
-        return await asyncio.to_thread(tasks.set_status, task["id"], status, reason)
+        ended = await asyncio.to_thread(tasks.set_status, task["id"], status, reason)
+        # The end's reason is why the fix did not land, whatever the Task API's answer kept of it.
+        return {**ended, "status": status, "status_reason": reason}
     except TaskApiError as err:
         log.warning(
             "goal %s: could not record the end of its document fix's pull request %s: %s",

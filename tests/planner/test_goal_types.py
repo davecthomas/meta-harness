@@ -80,14 +80,14 @@ def test_the_spec_type_reviews_first_and_only_the_watching_ones_never_stop_after
     assert [kind.name for kind in goal_types.TYPES] == ["issues", "spec", "describe", "watch", "self_healing"]
     assert {kind.name: kind.stages for kind in goal_types.TYPES} == {
         "issues": ("plan", "build"),
-        "spec": ("review", "plan", "build"),
+        "spec": ("review", "improve", "plan", "build"),
         "describe": ("plan", "build"),
         "watch": ("plan", "build"),
         "self_healing": ("plan", "build"),
     }
     assert {kind.name: kind.may_stop_after for kind in goal_types.TYPES} == {
         "issues": ("plan", "build"),
-        "spec": ("review", "plan", "build"),
+        "spec": ("review", "improve", "plan", "build"),
         "describe": ("plan", "build"),
         "watch": ("build",),
         "self_healing": ("build",),
@@ -251,8 +251,8 @@ def test_the_planner_serves_every_goal_type_in_the_order_new_goal_offers_them(wo
     assert [t["name"] for t in types] == ["issues", "spec", "describe", "watch", "self_healing"]
     assert types[1] == {
         "name": "spec",
-        "stages": ["review", "plan", "build"],
-        "may_stop_after": ["review", "plan", "build"],
+        "stages": ["review", "improve", "plan", "build"],
+        "may_stop_after": ["review", "improve", "plan", "build"],
         "comes_from": "document",
         "sysadmin": False,
     }
@@ -327,10 +327,17 @@ def test_build_this_plan_moves_the_stop_to_build_with_plan_only_cleared(world): 
 @pytest.mark.parametrize(
     ("kind", "frm", "to", "allowed"),
     [
-        # The one move the stage column records: a spec goal leaves its review for its plan.
+        # The moves the stage column records: a spec goal leaves its review for its improvement or its plan, and its
+        # improvement for its next review or its plan.
         (goal_types.SPEC, "review", "plan", True),
-        # Every other move is refused: back to review, past the plan, or back from build.
+        (goal_types.SPEC, "review", "improve", True),
+        (goal_types.SPEC, "improve", "review", True),
+        (goal_types.SPEC, "improve", "plan", True),
+        # Every other move is refused: back to review or improve from the plan, past the plan, or back from build.
         (goal_types.SPEC, "plan", "review", False),
+        (goal_types.SPEC, "plan", "improve", False),
+        (goal_types.SPEC, "improve", "build", False),
+        (goal_types.SPEC, "build", "improve", False),
         (goal_types.SPEC, "review", "build", False),
         (goal_types.SPEC, "plan", "build", False),
         (goal_types.SPEC, "build", "plan", False),
@@ -351,6 +358,13 @@ def test_each_move_in_the_stage_table_is_allowed_or_refused(kind, frm, to, allow
         # Stopped after its review, paused there: how the review ended.
         ({"status": "paused"}, goal_types.Stored("spec", "review", "review", stage_ending="reviewed"), "reviewed"),
         ({"status": "paused"}, goal_types.Stored("spec", "review", "review", stage_ending="accepted"), "accepted"),
+        # Stopped after its improvement, paused there: how the improvement ended, and Plan this document is next.
+        ({"status": "paused"}, goal_types.Stored("spec", "improve", "improve", stage_ending="improved"), "improved"),
+        (
+            {"status": "paused"},
+            goal_types.Stored("spec", "improve", "improve", stage_ending="accepted"),
+            "accepted_after_improve",
+        ),
         # Paused in its review by its owner, or still reviewing: no ending.
         ({"status": "paused"}, goal_types.Stored("spec", "review", "review"), None),
         ({"status": "reviewing"}, goal_types.Stored("spec", "review", "review", stage_ending="reviewed"), None),
@@ -366,10 +380,11 @@ def test_each_move_in_the_stage_table_is_allowed_or_refused(kind, frm, to, allow
 )
 def test_a_goal_stopped_after_a_stage_says_how_it_ended_and_which_stage_is_next(goal, kept, ending):
     row = _row(goal, kept)
-    assert goal_types.ending(row) == ending
-    assert (
-        goal_types.next_stage(row) == {"reviewed": "plan", "accepted": "plan", "planned": "build", None: None}[ending]
-    )
+    # After its review comes its improvement, then its plan, then its build.
+    nexts = {"reviewed": "improve", "accepted": "improve", "improved": "plan", "planned": "build", None: None}
+    nexts["accepted_after_improve"] = "plan"
+    assert goal_types.ending(row) == ("accepted" if ending == "accepted_after_improve" else ending)
+    assert goal_types.next_stage(row) == nexts[ending]
 
 
 def test_start_resume_and_reopen_go_to_reviewing_while_the_goal_is_in_its_review():

@@ -607,6 +607,41 @@ def test_the_scheduler_admits_a_document_review_by_the_ref_the_review_run_makes(
     assert document_review.is_review({"external_ref": ref})
 
 
+async def test_a_goal_improving_its_document_runs_its_fix_task_and_no_other(repo):
+    """In reviewing, the task of the goal's fix issue starts, as the planner serves it running (`document_fix`), with
+    the document's review runs, and no other task of the goal: not another docs task, not a fix that ended
+    (planner/document_improve.py)."""
+    tasks, goals = Tasks(), Goals()
+    fix = tasks.add(f"{repo}-fix", goal_id="g-fix")
+    other = tasks.add(f"{repo}-other", goal_id="g-fix")
+    goals.goals["g-fix"] = {
+        "status": "reviewing",
+        "max_usd": None,
+        "document_fix": {"state": "running", "task_id": fix},
+    }
+    for task in (fix, other):
+        tasks.tasks[task]["task_type"] = "docs"
+    admission, started = _admission(tasks, goals, max_running=10)
+
+    result = await admission.pass_once()
+
+    assert started == [fix]
+    assert result.held[other] == "goal g-fix is reviewing"
+
+    ended = tasks.add(f"{repo}-ended", goal_id="g-ended")
+    tasks.tasks[ended]["task_type"] = "docs"
+    goals.goals["g-ended"] = {
+        "status": "reviewing",
+        "max_usd": None,
+        "document_fix": {"state": "ended", "task_id": ended},
+    }
+    admission, started = _admission(tasks, goals, max_running=10)
+
+    result = await admission.pass_once()
+
+    assert ended not in started and result.held[ended] == "goal g-ended is reviewing"
+
+
 async def test_a_watching_goals_queued_task_is_admitted_while_its_intakes_plan_waits(repo):
     """An intake (planner/intake.py) plans a watching goal's new issues while the goal stays active."""
     tasks, goals = Tasks(), Goals()

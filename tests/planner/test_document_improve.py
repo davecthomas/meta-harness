@@ -1,0 +1,480 @@
+"""A spec goal's document is fixed in a pull request as its review asks, then reviewed again (planner/document_improve.py,
+planner/document_review.py, planner/goal_types.py). These tests need Postgres, and no test reaches GitHub: each
+call the stage makes to the code host is a method replaced on code_hosts.GitHub."""
+
+import base64
+
+import pytest
+
+from meta_harness import code_hosts, db, said
+from meta_harness.code_hosts import CodeHostError, PullRequest
+from meta_harness.config import store as config_store
+from meta_harness.planner import document_improve, document_review, review_run, specs, sweep
+
+from . import document_reviews
+from .test_document_review import ASKS, BLOCKS, SPEC, _goal, _needs, _read, _reviews
+from .test_planner import OPERATOR, REPO, migrated, registry  # noqa: F401
+from .test_planning import world  # noqa: F401
+
+pytestmark = pytest.mark.db
+
+
+@pytest.fixture
+def yolo_offered(monkeypatch):
+    """The deployment offers YOLO, as a sysadmin allows it under Task policy."""
+    current = config_store.current_document
+    monkeypatch.setattr(
+        config_store,
+        "current_document",
+        lambda kind: (
+            {**current(kind), "autonomy_modes": ["standard", "full", "yolo"]}
+            if kind == "task_policy"
+            else current(kind)
+        ),
+    )
+
+
+FIXED = SPEC + "\nOnly the data's owner may export it.\n"
+PR = f"https://github.com/{REPO}/pull/7"
+# A blocking question that is not about scope, beside the blocking fix: on a YOLO goal its fix answers it.
+WITH_QUESTION = {
+    **BLOCKS,
+    "findings": [
+        BLOCKS["findings"][0],
+        {
+            "path": "exports.md",
+            "line": 1,
+            "blocking": True,
+            "body": "[quality] Name the format. Question: CSV or JSON?",
+        },
+    ],
+}
+
+
+@pytest.fixture
+def host(monkeypatch) -> dict:
+    """The code host as the stage meets it: no file at a new file's path, comments kept, and each pull request in the
+    state the test sets (`pulls`, by number), open until then."""
+    kept: dict = {"comments": [], "pulls": {}, "files": {}}
+
+    async def file(self, repo, path, ref=""):
+        if path in kept["files"]:
+            text = kept["files"][path]
+            return {"type": "file", "encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
+        raise CodeHostError(f"no {path} in {repo}", retryable=False, status=404)
+
+    async def head_commit(self, repo, branch=""):
+        return {"sha": "abc123"}
+
+    async def comment(self, repo, number, body, provenance=None):
+        kept["comments"].append((repo, number, str(body)))
+        return f"https://github.com/{repo}/pull/{number}#c1"
+
+    async def read_pull_request(self, repo, number):
+        state = kept["pulls"].get(number, "open")
+        return PullRequest(
+            repo, number, f"https://github.com/{repo}/pull/{number}", state, "h", "m" if state == "merged" else ""
+        )
+
+    monkeypatch.setattr(code_hosts.GitHub, "file", file)
+    monkeypatch.setattr(code_hosts.GitHub, "head_commit", head_commit)
+    monkeypatch.setattr(code_hosts.GitHub, "comment", comment)
+    monkeypatch.setattr(code_hosts.GitHub, "read_pull_request", read_pull_request)
+    return kept
+
+
+def _in_a_file(goal: dict, host: dict, text: str = SPEC) -> None:
+    """The goal's document is a file in its repo, docs/exports.md, holding text."""
+    host["files"]["docs/exports.md"] = text
+    with db.session(autocommit=True) as conn:
+        specs.save(conn, goal["id"], "docs/exports.md", text, "dave", specs.Lives(specs.FILE, REPO, "docs/exports.md"))
+
+
+def _fix_task(tasks, goal: dict) -> dict:
+    """The task of the goal's newest fix."""
+    return tasks.tasks[document_improve.newest(goal["id"])["task_id"]]
+
+
+def _merged(client, tasks, host: dict, goal: dict, text: str = FIXED) -> dict:
+    """The fix's pull request merges with text in the document's file, and the planner's pass reads it."""
+    fix = _fix_task(tasks, goal)
+    fix.update(pr_url=PR, status="ready")
+    host["pulls"][7] = "merged"
+    host["files"]["docs/exports.md"] = text
+    document_reviews.turn(client)
+    return _read(client, goal)
+
+
+def test_stop_after_improve_files_one_fix_issue_whose_task_edits_only_the_document(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, stop="improve")
+    _in_a_file(goal, host)
+
+    improving = document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    assert (improving["status"], improving["stage"], improving["stop"]) == ("reviewing", "improve", "improve")
+    assert improving["awaited"]["tasks"]["kind"] == "goal_improve_awaited"
+    [issue] = tracker.created
+    assert issue.title == "Improve docs/exports.md as its review asks"
+    assert "## Acceptance checks" in issue.body and "\n\nPaths: docs/exports.md\n" in issue.body
+    assert "review 1 of the document, findings d1-1, d1-2" in issue.body
+    fix = _fix_task(tasks, goal)
+    assert (fix["external_ref"], fix["repo"], fix["paths"]) == (issue.ref, REPO, ["docs/exports.md"])
+    assert fix["description"].startswith(document_improve.skill_text()), "the skill, never the issue"
+    assert "Fix: Only the data's owner may export it." in fix["description"]
+    assert "Question: CSV?" in fix["description"] and "answer no question" in fix["description"]
+    assert issue.body not in fix["description"]
+    [row] = document_improve.rows(goal["id"])
+    assert (row["state"], row["ref"], row["task_id"], row["seed"]) == ("running", issue.ref, fix["id"], None)
+    assert improving["document_fix"]["task_id"] == fix["id"], "the scheduler reads the running fix from the goal"
+    link = next(i for i in improving["issues"] if i["ref"] == issue.ref)
+    assert link["task_id"] == fix["id"], "the fix issue gets an ordinary card on the goal's board"
+
+    document_reviews.turn(client)
+    document_reviews.turn(client)
+    assert len(tracker.created) == 1 and len(document_improve.rows(goal["id"])) == 1, "one fix issue for one review"
+    assert (
+        "document_fix_filed",
+        {"goal_id": goal["id"], "round": 1, "version": row["version"], "ref": issue.ref, "task_id": fix["id"]},
+    ) in events.events
+
+
+def test_the_merged_fix_gets_a_new_review_and_the_goal_ends_improved(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, stop="improve")
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    reviewing = _merged(client, tasks, host, goal)
+
+    assert (reviewing["status"], reviewing["stage"]) == ("reviewing", "review")
+    assert document_improve.rows(goal["id"])[0]["state"] == "landed"
+    assert specs.of(goal["id"])["text"] == FIXED, "the document is read again where it lives"
+    assert len(_reviews(tasks, goal)) == 2, "the new version gets its review"
+    [(_, number, body)] = host["comments"]
+    assert number == 7 and "- d1-2, line 1: CSV?" in body, "the advice's question is left for the author"
+
+    ended = document_reviews.ends(
+        client, events, tasks, goal, {**document_reviews.CLEAN, "previous": [{"id": "d1-1", "fixed": True}]}
+    )
+
+    assert (ended["status"], ended["stage"], ended["ending"], ended["ending_said"]) == (
+        "paused",
+        "improve",
+        "improved",
+        "Improved: ready to build",
+    )
+    assert ended["moves"] == ["plan_document", "cancel"]
+    assert [n["action"] for n in _needs(client, goal)] == ["plan_document"]
+    assert len(tracker.created) == 1, "a review that passed after a fix landed files no second fix"
+
+
+def test_an_issue_becomes_a_new_file_and_its_description_is_left_as_it_was(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    epic = tracker.add(REPO, 41, body=SPEC, labels=(), title="Exports")
+    goal = _goal(client, stop="improve")
+    with db.session(autocommit=True) as conn:
+        specs.save(conn, goal["id"], "Exports", SPEC, "dave", specs.Lives(specs.ISSUE, ref=epic))
+
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    [row] = document_improve.rows(goal["id"])
+    assert (row["repo"], row["path"], row["seed"]) == (REPO, "docs/exports.md", SPEC)
+    fix = _fix_task(tasks, goal)
+    assert f"Muxxy put it there as it read it from {epic}" in fix["description"]
+    assert "first commit holds the document as Muxxy read it" in tracker.created[0].body
+    fix.update(pr_url=PR, status="ready")
+    document_reviews.turn(client)
+    linked = [body for ref, body in tracker.comments if ref == epic and PR in body]
+    assert len(linked) == 1 and "this description stays as it is" in linked[0]
+
+    _merged(client, tasks, host, goal)
+
+    assert tracker.issues[epic].body == SPEC, "Muxxy never edits the epic's description"
+    saved = specs.of(goal["id"])
+    assert (saved["source"], saved["repo"], saved["path"], saved["text"]) == ("file", REPO, "docs/exports.md", FIXED)
+
+
+def test_an_upload_lands_in_a_new_file_named_for_it_and_never_rewrites_one(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    host["files"]["docs/exports.md"] = "another document"
+    goal = _goal(client, stop="improve")
+
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    [row] = document_improve.rows(goal["id"])
+    assert row["path"] == f"docs/exports-{goal['id'][-8:]}.md" and row["seed"] == SPEC
+    assert _fix_task(tasks, goal)["paths"] == [row["path"]]
+
+
+def test_only_questions_on_a_goal_that_is_not_yolo_file_no_fix(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+
+    waiting = document_reviews.ends(client, events, tasks, goal, ASKS)
+
+    assert (waiting["status"], waiting["stage"]) == ("reviewing", "review")
+    assert not tracker.created and not document_improve.rows(goal["id"])
+    [need] = _needs(client, goal)
+    assert (need["action"], need["questions"], need["improve"]) == ("review_document", True, False)
+    assert "only the document's author can answer them" in need["what"]
+    refused = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
+    assert refused.status_code == 409 and refused.json()["detail"] == said.NOTHING_TO_IMPROVE
+
+
+def test_a_yolo_fix_answers_the_questions_and_leaves_only_the_ones_it_did_not(world, host, yolo_offered):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, autonomy="yolo")
+    _in_a_file(goal, host)
+
+    document_reviews.ends(client, events, tasks, goal, WITH_QUESTION)
+
+    fix = _fix_task(tasks, goal)
+    assert "answer each question that is not about scope" in fix["description"]
+    events.emit(
+        "pull_request_summary",
+        {"pr_url": PR, "fix_round": 0, "text": "Wrote who may export.\n\n- d1-2: chose CSV, since the export reads it"},
+        task_id=fix["id"],
+    )
+    fix.update(pr_url=PR, status="running")
+    document_reviews.turn(client)
+    assert host["comments"] == [], "the one question was answered in the pull request, so none is left"
+
+
+def test_a_question_left_for_the_author_goes_on_the_pull_request_with_its_line(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, WITH_QUESTION)
+
+    fix = _fix_task(tasks, goal)
+    fix.update(pr_url=PR, status="running")
+    document_reviews.turn(client)
+    document_reviews.turn(client)
+
+    [(repo, number, body)] = host["comments"]
+    assert (repo, number) == (REPO, 7)
+    assert said.QUESTIONS_LEFT in body and "- d1-2, line 1: CSV or JSON?" in body
+
+
+def test_a_yolo_question_a_fix_left_open_is_about_scope_and_files_no_second_fix(world, host, yolo_offered):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, autonomy="yolo")
+    _in_a_file(goal, host)
+    only_question = {**ASKS, "findings": [WITH_QUESTION["findings"][1]]}
+    document_reviews.ends(client, events, tasks, goal, only_question)
+    assert len(tracker.created) == 1, "a YOLO goal's fix answers a question"
+
+    _merged(client, tasks, host, goal)
+    still_open = {
+        "verdict": "changes",
+        "summary": "It still asks.",
+        "findings": [],
+        "previous": [{"id": "d1-1", "fixed": False}],
+    }
+    document_reviews.ends(client, events, tasks, goal, still_open)
+
+    assert len(tracker.created) == 1, "the question its fix left open is about scope: the author answers it"
+    [need] = _needs(client, goal)
+    assert need["action"] == "review_document" and need["questions"]
+
+
+def test_a_fix_that_ends_without_landing_waits_with_improve_again_review_again_and_accept(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fix = _fix_task(tasks, goal)
+    fix.update(pr_url=PR, status="ready")
+    host["pulls"][7] = "closed"
+
+    document_reviews.turn(client)
+
+    assert document_improve.rows(goal["id"])[0]["state"] == "ended"
+    [need] = _needs(client, goal)
+    assert need["action"] == "improve_again" and need["asks"] == "Decide on the document's fix"
+    assert "did not land: its pull request was closed without merging" in need["what"]
+    assert _read(client, goal)["standing"]["state"] == "needs_you"
+    assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code in (200, 409)
+
+
+def test_improve_again_runs_the_same_fix_issue_again(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fix = _fix_task(tasks, goal)
+    fix["status"] = "failed"
+    document_reviews.turn(client)
+
+    again = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
+
+    assert again.status_code == 200, again.text
+    assert fix["status"] == "queued" and len(tracker.created) == 1, "the same issue, its task retried"
+    assert document_improve.rows(goal["id"])[0]["state"] == "running"
+    running = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
+    assert running.status_code == 409 and running.json()["detail"] == said.FIX_RUNNING
+    assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code == 409
+
+
+def test_review_again_after_a_fix_ended_goes_back_to_review(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _fix_task(tasks, goal)["status"] = "canceled"
+    document_reviews.turn(client)
+
+    again = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+
+    assert again.status_code == 200, again.text
+    assert _read(client, goal)["stage"] == "review"
+    assert document_improve.rows(goal["id"])[0]["state"] == "left"
+    assert len(_reviews(tasks, goal)) == 2
+
+
+def test_accept_after_a_fix_ended_plans_the_document_as_it_is(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _fix_task(tasks, goal)["status"] = "canceled"
+    document_reviews.turn(client)
+
+    accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
+
+    assert accepted.status_code == 200, accepted.text
+    moved = _read(client, goal)
+    assert (moved["status"], moved["stage"]) == ("planning", "plan")
+    assert document_improve.rows(goal["id"])[0]["state"] == "left"
+
+
+def test_the_loop_stops_at_the_round_limit(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _merged(client, tasks, host, goal)
+    document_reviews.ends(client, events, tasks, goal, {**BLOCKS, "previous": [{"id": "d1-1", "fixed": False}]})
+    assert len(tracker.created) == 2, "the second review left a fix: a second fix issue, for that review"
+
+    _merged(client, tasks, host, goal, FIXED + "\nThird.\n")
+
+    assert len(_reviews(tasks, goal)) == 2, "two reviews started unasked: no third until a person asks"
+    [need] = _needs(client, goal)
+    assert need["action"] == "review_document" and need["limit"] == 2
+    assert need["what"] == said.review_limit(2)
+    assert client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).status_code == 200
+    assert len(_reviews(tasks, goal)) == 3, "a person's Review again starts the count again"
+
+
+def test_improve_the_document_on_a_waiting_review_improves_it_and_stops_after_improve(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, stop="review")
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    assert not tracker.created, "a goal that stops after its review waits for its owner"
+
+    improved = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
+
+    assert improved.status_code == 200, improved.text
+    moved = improved.json()
+    assert (moved["status"], moved["stage"], moved["stop"]) == ("reviewing", "improve", "improve")
+    assert len(tracker.created) == 1
+    _merged(client, tasks, host, goal)
+    ended = document_reviews.ends(
+        client, events, tasks, goal, {**document_reviews.CLEAN, "previous": [{"id": "d1-1", "fixed": True}]}
+    )
+    assert (ended["status"], ended["ending"]) == ("paused", "improved")
+
+
+def test_improve_this_document_after_a_review_improves_it_and_stops_after_improve(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, stop="review")
+    _in_a_file(goal, host)
+    advice = {**BLOCKS, "verdict": "clean", "findings": [{**BLOCKS["findings"][0], "blocking": False}]}
+    ended = document_reviews.ends(client, events, tasks, goal, advice)
+    assert (ended["ending"], ended["moves"]) == ("reviewed", ["improve_document", "cancel"])
+    assert [n["action"] for n in _needs(client, goal)] == ["improve_document"]
+
+    pressed = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
+
+    assert pressed.status_code == 200, pressed.text
+    moved = _read(client, goal)
+    assert (moved["status"], moved["stage"], moved["stop"]) == ("reviewing", "improve", "improve")
+    assert len(tracker.created) == 1, "the review's advice is fixed in a pull request"
+
+
+def test_stop_after_build_reviews_improves_when_a_finding_blocks_plans_then_builds(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+
+    improving = document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    assert (improving["stage"], len(tracker.created)) == ("improve", 1)
+    _merged(client, tasks, host, goal)
+    planning = document_reviews.ends(
+        client, events, tasks, goal, {**document_reviews.CLEAN, "previous": [{"id": "d1-1", "fixed": True}]}
+    )
+
+    assert (planning["status"], planning["stage"], planning["stop"]) == ("planning", "plan", "build")
+    stages = [
+        (p["from"], p["to"]) for kind, p in events.events if kind == "goal_stage_moved" and p["goal_id"] == goal["id"]
+    ]
+    assert stages == [("review", "improve"), ("improve", "review"), ("review", "plan")]
+
+
+def test_a_review_that_passes_with_advice_on_a_goal_that_builds_goes_on_to_its_plan(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    advice = {**BLOCKS, "verdict": "clean", "findings": [{**BLOCKS["findings"][0], "blocking": False}]}
+
+    moved = document_reviews.ends(client, events, tasks, goal, advice)
+
+    assert (moved["status"], moved["stage"]) == ("planning", "plan") and not tracker.created
+
+
+async def test_new_task_takes_only_the_fix_issue_of_a_reviewing_goal(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    [row] = document_improve.rows(goal["id"])
+    with db.session(autocommit=True) as conn:
+        from meta_harness.planner import store
+
+        reviewing = store.get(conn, goal["id"])
+
+    with pytest.raises(sweep.Unplanned, match="reviewing its document"):
+        await sweep.new_task(tasks, reviewing, f"github:{REPO}#999999", repo=REPO, title="t", description="d")
+    made = await sweep.new_task(tasks, reviewing, row["ref"], repo=REPO, title="t", description="d")
+    assert made["external_ref"] == row["ref"]
+    with pytest.raises(sweep.Unplanned, match="fixes goal"):
+        await sweep.new_task(tasks, {**reviewing, "status": "active"}, row["ref"], ran_before=True, repo=REPO)
+
+
+def test_the_fix_task_is_an_active_goals_task_to_the_task_manager(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fix = _fix_task(tasks, goal)
+    with db.session(autocommit=True) as conn:
+        from meta_harness.planner import store
+
+        row = store.get(conn, goal["id"])
+
+    assert document_improve.goal_state(row, fix) == "active"
+    assert document_improve.goal_state(row, {"id": "t-other"}) == "reviewing"
+    assert document_improve.goal_state(None, fix) == "none"
+
+
+def test_the_shared_review_run_reads_the_review_after_a_fix_as_any_other(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _merged(client, tasks, host, goal)
+
+    assert review_run.current(document_review.DOCUMENT, goal["id"])["state"] == "running"
