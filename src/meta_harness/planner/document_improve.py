@@ -98,10 +98,11 @@ SIZE = "medium"
 # How long after its fix merged (landed_at) a document that cannot be read is read again at each pass, before the goal
 # goes back to review with why: a read right after a merge can fail and pass at the next one.
 READ_AGAIN_SECONDS = 600
-# A line of the fix run's summary that names the answer it chose for a question: it starts with the finding's id as
-# the review gives it, d<round>-<n> (document_review.parse), after a list mark if any, as its prompt asks
-# (config/prompts/document-improve-v1.txt). An id the summary names anywhere else is no choice.
-_CHOSE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(d\d+-\d+)\b", re.MULTILINE)
+# A line of the fix run's summary that names the answer it chose for a question, in the form its prompt asks
+# (config/prompts/document-improve-v1.txt): the finding's id as the review gives it, d<round>-<n>
+# (document_review.parse), after a list mark if any, then a colon and "chose". Any other line is no choice, such as
+# one that starts with the id and says the question was left for the author.
+_CHOSE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(d\d+-\d+)[ \t]*:[ \t]*chose\b", re.MULTILINE | re.IGNORECASE)
 COLUMNS = (
     "goal_id, round, version, ref, task_id, repo, path, finding_ids, seed, state, why, pr_url, told_at, linked_at, "
     "asked_by, created_at, updated_at, landed_at, read_at"

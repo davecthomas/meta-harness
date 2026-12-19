@@ -574,7 +574,13 @@ def test_a_merged_fix_leaves_a_blocking_question_it_did_not_answer_open(world, h
 
 
 @pytest.mark.parametrize(
-    ("summary", "revised"), [("- d1-2: chose CSV", True), ("I left d1-2 open: it is scope.", False)]
+    ("summary", "revised"),
+    [
+        ("- d1-2: chose CSV", True),
+        ("d1-2: Chose JSON, since the export reads it", True),
+        ("I left d1-2 open: it is scope.", False),
+        ("- d1-2: left for the author, it changes scope", False),
+    ],
 )
 def test_a_yolo_fix_revises_only_the_questions_its_summary_names_as_answered(
     world,  # noqa: F811
