@@ -24,12 +24,12 @@ const REVIEW = {
 };
 const NEED = { key: "review_document:g-1", action: "review_document", asks: "Decide on the document's review", what: "The document's review found 1 problem that blocks.", title: "Exports", since: "", goal_id: "g-1", goal: "Exports", label: "", ref: "" };
 
-function show(answers: (url: string, init?: RequestInit) => Promise<Response> | null, sent: string[] = []) {
+function show(answers: (url: string, init?: RequestInit) => Promise<Response> | null, sent: string[] = [], goal: Goal = GOAL) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     sent.push(`${init?.method ?? "GET"} ${url}`);
     return answers(url, init) ?? respond({ detail: "not stubbed" }, 404);
   });
-  render(<MantineProvider theme={theme}><MemoryRouter><DocumentReview goal={GOAL} /></MemoryRouter></MantineProvider>);
+  render(<MantineProvider theme={theme}><MemoryRouter><DocumentReview goal={goal} /></MemoryRouter></MantineProvider>);
   return sent;
 }
 
@@ -73,4 +73,56 @@ test("a review that read only the start of a long document says so beside where 
       "Read from o/r docs/exports.md at commit abc123. The document is longer than a review can read, so the review read only its first 60,000 characters.",
     ),
   ).toBeTruthy();
+});
+
+const needs = (...list: object[]) => respond({ needs: list, waiting: [], informs: [], tasks: [], goals: [], total: list.length });
+
+test("a review that left a fix offers Improve the document first, which fixes it in a pull request", async () => {
+  const sent = show((url) => {
+    if (url === "/v1/goals/g-1/document-review") return respond({ review: REVIEW });
+    if (url.startsWith("/v1/needs")) return needs({ ...NEED, improve: true });
+    if (url === "/v1/goals/g-1/document-improve") return respond({ ...GOAL, stage: "improve", stop: "improve" });
+    return null;
+  });
+  const part = await screen.findByTestId("document-review");
+  const improve = await within(part).findByRole("button", { name: "Improve the document" });
+  expect(within(part).getAllByRole("button").map((b) => b.textContent)).toEqual(["Improve the document", "Review again", "Accept as it is"]);
+  fireEvent.click(improve);
+  await waitFor(() => expect(sent).toContain("POST /v1/goals/g-1/document-improve"));
+});
+
+test("a fix that is open shows its pull request, and one that ended offers Improve again, Review again and Accept", async () => {
+  const fix = { round: 1, state: "running", ref: "github:o/r#9", task_id: "t-9", repo: "o/r", path: "docs/exports.md", pr_url: "https://github.com/o/r/pull/12", why: null, new: true };
+  show(
+    (url) => {
+      if (url === "/v1/goals/g-1/document-review") return respond({ review: REVIEW });
+      if (url.startsWith("/v1/needs")) return needs();
+      return null;
+    },
+    [],
+    { ...GOAL, stage: "improve", document_fix: fix } as unknown as Goal,
+  );
+  const line = await screen.findByTestId("document-fix");
+  expect(line.textContent).toContain("Muxxy fixed the document in a new file, docs/exports.md in o/r, and its pull request is open.");
+  expect(within(line).getByRole("link", { name: "Open the pull request" }).getAttribute("href")).toBe("https://github.com/o/r/pull/12");
+  cleanup();
+  forget();
+
+  const ended = { key: "improve_again:g-1", action: "improve_again", asks: "Decide on the document's fix", what: "Muxxy's fix of this goal's document did not land: its pull request was closed without merging. Improve again, Review again, or accept the document as it is.", title: "Exports", since: "", goal_id: "g-1", goal: "Exports", label: "", ref: "" };
+  const sent = show(
+    (url) => {
+      if (url === "/v1/goals/g-1/document-review") return respond({ review: REVIEW });
+      if (url.startsWith("/v1/needs")) return needs(ended);
+      if (url === "/v1/goals/g-1/document-improve") return respond({ ...GOAL, stage: "improve" });
+      return null;
+    },
+    [],
+    { ...GOAL, stage: "improve", document_fix: { ...fix, state: "ended", why: "its pull request was closed without merging" } } as unknown as Goal,
+  );
+  const part = await screen.findByTestId("document-review");
+  expect(await within(part).findByText(ended.what)).toBeTruthy();
+  expect(screen.queryByTestId("document-fix")).toBeNull();
+  expect(within(part).getAllByRole("button").map((b) => b.textContent)).toEqual(["Improve again", "Review again", "Accept as it is"]);
+  fireEvent.click(within(part).getByRole("button", { name: "Improve again" }));
+  await waitFor(() => expect(sent).toContain("POST /v1/goals/g-1/document-improve"));
 });

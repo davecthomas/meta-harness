@@ -75,8 +75,9 @@ export interface Goal {
   // Whether the goal only plans: approving its plan creates the issues, and it waits, paused, for Build this plan.
   plan_only?: boolean | null;
   // How a goal that stopped after a stage ended (planner/goal_types.py ending): "reviewed", "accepted" or "unreviewed"
-  // once its document's review is done, until Plan this document; "planned" once its plan is approved, until Build
-  // this plan.
+  // once its document's review is done, until its next stage's button; "improved" once a pull request fixed the
+  // document and a new review found nothing that blocks, until Plan this document; "planned" once its plan is
+  // approved, until Build this plan.
   // Null for any other goal; absent from an older planner. ending_said: the words for it, as the planner says them.
   ending?: Ending | null;
   ending_said?: string;
@@ -85,6 +86,8 @@ export interface Goal {
   // stage: as the planner works it out (goal_types.stage_and_ending).
   stage?: Stage;
   stop?: Stage;
+  // The newest fix of the goal's document, as planner/document_improve.py shown serves it. Null for a goal with none.
+  document_fix?: DocumentFixShown | null;
   // What the goal was created from: label names, a spec's name, an epic's key, "prompt", "picked issues" or
   // "assigned issues". Null when not known, as for a goal from before it was saved.
   source?: string[] | null;
@@ -167,14 +170,29 @@ export interface HealthProblem {
 }
 
 // A goal's moves (planner/goal_moves.MOVES).
-export type GoalMove = "build" | "plan_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel";
+export type GoalMove = "build" | "improve_document" | "plan_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel";
 
 // A goal's stages, in the order a goal from a document goes through them (planner/goal_types.py), and their names.
-export type Stage = "review" | "plan" | "build";
-export const STAGES: Stage[] = ["review", "plan", "build"];
-export const STAGE_LABEL: Record<Stage, string> = { review: "Review", plan: "Plan", build: "Build" };
+export type Stage = "review" | "improve" | "plan" | "build";
+export const STAGES: Stage[] = ["review", "improve", "plan", "build"];
+export const STAGE_LABEL: Record<Stage, string> = { review: "Review", improve: "Improve", plan: "Plan", build: "Build" };
 // How a goal that stopped after a stage ended (planner/goal_types.py ending).
-export type Ending = "reviewed" | "accepted" | "unreviewed" | "planned";
+export type Ending = "reviewed" | "accepted" | "unreviewed" | "improved" | "planned";
+
+// The fix of a goal's document (planner/document_improve.py shown): the review round it settles, where it stands
+// (filing, running, landed, ended or left), its issue, its task, the repo and file its pull request changes, the
+// pull request, why it ended without landing, and whether the pull request adds the document as a new file.
+export interface DocumentFixShown {
+  round: number;
+  state: "filing" | "running" | "landed" | "ended" | "left";
+  ref: string | null;
+  task_id: string | null;
+  repo: string;
+  path: string;
+  pr_url: string | null;
+  why: string | null;
+  new: boolean;
+}
 
 // How a goal stands against its budget, as the planner says it: its state, the short words after a spend figure,
 // and the alert's heading and sentence. All empty but state for a goal within its budget.

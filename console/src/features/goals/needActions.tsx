@@ -220,7 +220,7 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, sho
 
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
-  | "approve_plan" | "accept_fix" | "build_plan" | "plan_document" | "review_document" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "send_to_self_healing"
+  | "approve_plan" | "accept_fix" | "build_plan" | "improve_document" | "improve_again" | "plan_document" | "review_document" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "send_to_self_healing"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github" | "no_repo_found" | "resume"
   // A check's time limit that is too low in a repo, listed once for the repo (planner/check_limits.py).
   | "raise_check_limit"
@@ -257,7 +257,8 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // awaited_id: for awaited_stopped, the goal that stopped, which its button opens.
 // key: the need's name in GET /v1/needs (planner/needs.py key_of). A link to the need and its Board card name it
 // by this key, so two needs with one action each open at their own card. None for a need read another way.
-export type Need = { key?: string; what: string; ref: string; action?: NeedAction | ""; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string };
+// improve: a document review's need offers Improve the document too (planner/actions.py REVIEW_DOCUMENT).
+export type Need = { key?: string; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -315,9 +316,23 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} onClick={send(REPLAN)}>Plan again</Button>;
     case "build_plan":
       return <BuildPlan goalId={goalId} onDone={onDone} />;
-    // A goal that stopped after its document's review: plan the document.
+    // A goal that stopped after its document's review: fix the document in a pull request, then stop.
+    case "improve_document":
+      return <BuildPlan goalId={goalId} onDone={onDone} command={GOAL.improve_document} />;
+    // A goal that stopped after its document's review or its improvement: plan the document.
     case "plan_document":
       return <BuildPlan goalId={goalId} onDone={onDone} command={GOAL.plan_document} />;
+    // The document's fix ended without landing: run it again, review the document again, or go on with it as it is.
+    // Away from the goal's page the button opens the goal at the document, as for its review.
+    case "improve_again":
+      if (away) return <Button size="xs" color="orange" onClick={openNeed("improve_again")}>Open the document's fix</Button>;
+      return (
+        <Group gap="xs" wrap="wrap">
+          <CommandButton command={GOAL.improve_again} given={{ goal: goalId }} size="xs" color="teal" doing="Starting…" leftSection={<IconRefresh size={14} />} onDone={onDone} />
+          <CommandButton command={GOAL.review_document} given={{ goal: goalId }} size="xs" variant="default" doing="Starting…" leftSection={<IconRefresh size={14} />} onDone={onDone} />
+          <CommandButton command={GOAL.accept_document} given={{ goal: goalId }} size="xs" variant="default" doing="Accepting…" leftSection={<IconCheck size={14} />} onDone={onDone} />
+        </Group>
+      );
     // A document's review found something that blocks: review it again once the document is changed, or go on. Away
     // from the goal's page the findings come first, as Approve the plan opens the plan: the button opens the goal at
     // them, where these two buttons are.
@@ -325,7 +340,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       if (away) return <Button size="xs" color="orange" onClick={openNeed("review_document")}>Open the findings</Button>;
       return (
         <Group gap="xs" wrap="wrap">
-          <CommandButton command={GOAL.review_document} given={{ goal: goalId }} size="xs" color="teal" doing="Starting…" leftSection={<IconRefresh size={14} />} onDone={onDone} />
+          {need.improve && <CommandButton command={GOAL.fix_document} given={{ goal: goalId }} size="xs" color="teal" doing="Starting…" leftSection={<IconPlayerPlay size={14} />} onDone={onDone} />}
+          <CommandButton command={GOAL.review_document} given={{ goal: goalId }} size="xs" color={need.improve ? undefined : "teal"} variant={need.improve ? "default" : undefined} doing="Starting…" leftSection={<IconRefresh size={14} />} onDone={onDone} />
           <CommandButton command={GOAL.accept_document} given={{ goal: goalId }} size="xs" variant="default" doing="Accepting…" leftSection={<IconCheck size={14} />} onDone={onDone} />
         </Group>
       );

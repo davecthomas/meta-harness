@@ -217,7 +217,7 @@ def test_only_questions_on_a_goal_that_is_not_yolo_file_no_fix(world, host):  # 
     assert not tracker.created and not document_improve.rows(goal["id"])
     [need] = _needs(client, goal)
     assert (need["action"], need["questions"], need["improve"]) == ("review_document", True, False)
-    assert "only the document's author can answer them" in need["what"]
+    assert "only the document's author can answer it" in need["what"]
     refused = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
     assert refused.status_code == 409 and refused.json()["detail"] == said.NOTHING_TO_IMPROVE
 

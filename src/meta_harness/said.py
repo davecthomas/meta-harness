@@ -2310,13 +2310,14 @@ def review_waits(blocking: int, why: str = "", questions: bool = False, improve:
     document's author. improve: Improve the document is offered too."""
     if blocking and questions:
         asked = "1 question that blocks" if blocking == 1 else f"{blocking} questions that block"
+        them = "it" if blocking == 1 else "them"
         return (
-            f"The review of this goal's document asked {asked}, and only the document's author can answer them. "
+            f"The review of this goal's document asked {asked}, and only the document's author can answer {them}. "
             "Change the document where it lives and press Review again, or accept it as it is."
         )
     if blocking:
         problems = "1 problem that blocks" if blocking == 1 else f"{blocking} problems that block"
-        fix = " Improve the document fixes it in a pull request." if improve else ""
+        fix = f" Improve the document fixes {'it' if blocking == 1 else 'them'} in a pull request." if improve else ""
         return (
             f"The review of this goal's document found {problems}. Change the document where it lives and press "
             f"Review again, or accept it as it is.{fix}"

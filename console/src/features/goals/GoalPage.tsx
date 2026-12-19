@@ -41,6 +41,7 @@ const REFRESH_FAILED = "The goal could not be refreshed";
 // cancel have dialogs of their own. doing: what the button says from the click until the service answers.
 const MOVE_BUTTONS: Partial<Record<GoalMove, { command: Sends<"goalAction">; doing: string; icon: ReactNode; variant?: string }>> = {
   build: { command: GOAL.build, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
+  improve_document: { command: GOAL.improve_document, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
   plan_document: { command: GOAL.plan_document, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
   start: { command: GOAL.start, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
   resume: { command: GOAL.resume, doing: "Resuming…", icon: <IconPlayerPlay size={16} /> },
