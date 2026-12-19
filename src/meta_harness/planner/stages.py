@@ -7,6 +7,10 @@ it stands, says it waits for and shows on its page is its Stage's (`of`). So the
 the needs (needs.of_goal, through actions.for_goal), the goal's standing (goal_standing.of), what its page says it
 waits for (said.awaited) and the goal's own read (service.served) ask the stage, and name none. What follows the end
 of a stage is document_flow.py's.
+
+A stage a goal can stop before is offered by a button once the stage before it ends (goal_types.STAGE_BUTTONS): each
+such stage says what its button's need holds (Follows.button, read by `asks`). The plan is one, though its own work is
+the plan pass's (plan_pass.py, actions.plan_decision), so `Plan` is only that button here.
 """
 
 from typing import Any, Protocol
@@ -14,15 +18,16 @@ from typing import Any, Protocol
 from meta_harness import said
 from meta_harness.planner import actions, document_fix, document_flow, document_improve, document_review, goal_types
 from meta_harness.planner.goal_standing import OfStage
+from meta_harness.planner.stage_deps import Deps
 
 
 class Stage(Protocol):
-    """One stage of a goal's document. name: as goal_types names it. status: the goal status it runs under."""
+    """One stage of a goal's document. name: as goal_types names it. The goal status it runs under is
+    goal_types.STAGE_STATUS's, which goal_types.advance moves it to."""
 
     name: str
-    status: str
 
-    async def turn(self, goal: dict, deps: document_flow.Deps) -> bool:
+    async def turn(self, goal: dict, deps: Deps) -> bool:
         """The goal's turn in this stage at the planner's pass. Returns whether the goal moved to another stage whose
         turn follows in the same pass."""
         ...
@@ -30,11 +35,6 @@ class Stage(Protocol):
     def asks(self, goal: dict) -> dict[str, Any] | None:
         """What the stage asks the goal's owner now, as its need (`action` and the fields its sentence reads), or
         None while it asks nothing."""
-        ...
-
-    def button(self, goal: dict) -> dict[str, Any]:
-        """What the stage's button says of itself, for a goal stopped after the stage before it (the need of
-        goal_types.STAGE_BUTTONS), besides how that stage ended."""
         ...
 
     def standing(self, goal: dict) -> OfStage:
@@ -51,13 +51,28 @@ class Stage(Protocol):
         ...
 
 
+class Follows(Protocol):
+    """A stage a goal can stop before, which a button offers once the stage before it ends."""
+
+    name: str
+
+    def button(self, goal: dict) -> dict[str, Any]:
+        """The need that offers the stage to a goal stopped after the stage before it: its action
+        (goal_types.STAGE_BUTTONS), how that stage ended, and what the button's sentence reads."""
+        ...
+
+
+def _offers(name: str, goal: dict, **more: Any) -> dict[str, Any]:
+    """The need of the button that offers stage `name`, with how the stage before it ended and `more`."""
+    return {"action": goal_types.STAGE_BUTTONS[name], "ending": goal_types.ending(goal) or "", **more}
+
+
 class Review:
     """The review of a goal's document (document_review.py)."""
 
     name = goal_types.REVIEW
-    status = goal_types.REVIEWING
 
-    async def turn(self, goal: dict, deps: document_flow.Deps) -> bool:
+    async def turn(self, goal: dict, deps: Deps) -> bool:
         return await document_flow.review_turn(goal, deps)
 
     def asks(self, goal: dict) -> dict[str, Any] | None:
@@ -77,9 +92,6 @@ class Review:
             "merged": bool(asked.get("merged")),
         }
 
-    def button(self, goal: dict) -> dict[str, Any]:
-        return {}
-
     def standing(self, goal: dict) -> OfStage:
         return OfStage(actions.REVIEW_DOCUMENT, said.stage(self.name, "waits"), said.stage(self.name, "works"))
 
@@ -95,9 +107,8 @@ class Improve:
     """The improvement of a goal's document in a pull request (document_improve.py)."""
 
     name = goal_types.IMPROVE
-    status = goal_types.REVIEWING
 
-    async def turn(self, goal: dict, deps: document_flow.Deps) -> bool:
+    async def turn(self, goal: dict, deps: Deps) -> bool:
         return await document_flow.improve_turn(goal, deps)
 
     def asks(self, goal: dict) -> dict[str, Any] | None:
@@ -107,8 +118,8 @@ class Improve:
         return {"action": actions.IMPROVE_AGAIN, "why": str(asked.get("why") or "")}
 
     def button(self, goal: dict) -> dict[str, Any]:
-        # Whether the press leaves Muxxy something to fix: its sentence says so when it does not.
-        return {"fixes": document_improve.fixable(goal)}
+        # Improve this document, with whether the press leaves Muxxy something to fix: its sentence says so when not.
+        return _offers(self.name, goal, fixes=document_improve.fixable(goal))
 
     def standing(self, goal: dict) -> OfStage:
         fix = document_fix.newest(goal["id"])
@@ -124,8 +135,21 @@ class Improve:
         return {"document_fix": document_improve.shown(goal["id"])}
 
 
+class Plan:
+    """The plan of a goal's document, as the stages of its document reach it: Plan this document, the button that
+    offers it to a goal stopped after its review or its improvement."""
+
+    name = goal_types.PLAN
+
+    def button(self, goal: dict) -> dict[str, Any]:
+        return _offers(self.name, goal)
+
+
 # The stages of a goal's document, by name.
 STAGES: dict[str, Stage] = {stage.name: stage for stage in (Review(), Improve())}
+# The stages a goal can stop before that a button of the stages offers, by name. Build this plan is the plan's
+# (actions.for_goal).
+FOLLOWS: dict[str, Follows] = {stage.name: stage for stage in (Improve(), Plan())}
 
 
 def of(goal: dict) -> Stage | None:
@@ -136,16 +160,14 @@ def of(goal: dict) -> Stage | None:
 
 def asks(goal: dict) -> list[dict[str, Any]]:
     """What the stages of the goal's document ask its owner now, as needs: the need of the stage it works, and for a
-    goal that stopped after a stage of its document, its next stage's button (goal_types.STAGE_BUTTONS) with how that
-    stage ended. Build this plan, after a plan, is the plan's (actions.for_goal)."""
+    goal that stopped after a stage of its document, the button of its next stage (FOLLOWS)."""
     found: list[dict[str, Any]] = []
     stage = of(goal)
     if stage is not None and (asked := stage.asks(goal)) is not None:
         found.append(asked)
     after = goal_types.next_stage(goal)
-    if after in (goal_types.IMPROVE, goal_types.PLAN):
-        offered = STAGES[after].button(goal) if after in STAGES else {}
-        found.append({"action": goal_types.STAGE_BUTTONS[after], "ending": goal_types.ending(goal) or "", **offered})
+    if after in FOLLOWS:
+        found.append(FOLLOWS[after].button(goal))
     return found
 
 

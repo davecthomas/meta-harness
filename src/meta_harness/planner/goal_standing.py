@@ -25,7 +25,7 @@ STATES = ("moving", "needs_you", "outside", "held", "idle", "done")
 
 HELD = {
     "paused": ("it is paused", "Resume the goal to let its tasks start."),
-    "reviewing": said.stage("review", "works"),
+    "reviewing": said.REVIEWING_HELD,
     "planning": ("it is planning", "Approve its plan, or ask for a new one, on its page."),
     "stalled": ("it is stalled", "Resume the goal."),
     "budget_exhausted": ("it is stopped by its budget", "Raise its budget on its page to let it go on."),

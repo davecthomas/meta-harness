@@ -21,7 +21,7 @@ const TRACKERS = { default: "github", trackers: [{ ...BASE, scheme: "github", ti
 // The goal types as the planner serves them (GET /v1/goals/types): step 1 draws its cards from them.
 // A type that may stop after its review reviews and improves its document before it plans.
 const DOCUMENT_STAGES = ["review", "improve", "plan", "build"];
-const kind = (name: string, label: string, says: string, may_stop_after = ["plan", "build"], sysadmin = false) => ({ name, label, says, stages: may_stop_after.includes("review") ? DOCUMENT_STAGES : ["plan", "build"], may_stop_after, comes_from: name, sysadmin });
+const kind = (name: string, label: string, says: string, may_stop_after = ["plan", "build"], sysadmin = false) => ({ name, label, says, stages: may_stop_after.includes("review") ? DOCUMENT_STAGES : ["plan", "build"], may_stop_after, sysadmin });
 const TYPES = {
   types: [
     kind("issues", "Issues that already exist", "Muxxy works on open issues as they are."),

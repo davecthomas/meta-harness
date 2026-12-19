@@ -492,7 +492,10 @@ def advance(
     goal: Mapping[str, Any], to: str, who: str, events: Any, ending: str | None = None, open_findings: int = 0
 ) -> dict | None:
     """Moves the goal to stage `to`, or with STOP ends it at the stage it stops after, in one update: the only write
-    of a goal's stage, its stop and how its stage ended. goal: its row as the store read it, before the move.
+    of the stage of its document (KEPT_STAGES), and of its stop and how its stage ended there. goal: its row as the
+    store read it, before the move. Plan and build follow the goal's status and plan, so they are no move here yet:
+    resume's Build this plan writes the stop of a goal that stopped after its plan (service.py, stop_fields) and
+    records no goal_stage_moved.
 
     A move sets the stage, the status the stage runs under (STAGE_STATUS) and clears how a stage ended. The stop never
     stays before the stage the goal moves to: a person's next stage's button moves it on to that stage, as does

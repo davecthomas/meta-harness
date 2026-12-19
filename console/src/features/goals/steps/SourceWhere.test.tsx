@@ -15,7 +15,7 @@ vi.mock("../RepoPick", () => ({ RepoPick: () => <input aria-label="repo input" /
 
 const wrap = (ui: React.ReactElement) => render(<MantineProvider>{ui}</MantineProvider>);
 // Step 1 draws its cards from the list of goal types.
-const TYPES = { types: [{ name: "describe", label: "I'll describe it", says: "A planner splits your description into tasks.", stages: ["plan", "build"], may_stop_after: ["plan", "build"], comes_from: "description", sysadmin: false }] };
+const TYPES = { types: [{ name: "describe", label: "I'll describe it", says: "A planner splits your description into tasks.", stages: ["plan", "build"], may_stop_after: ["plan", "build"], sysadmin: false }] };
 beforeEach(() => vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(TYPES), { status: 200, headers: { "Content-Type": "application/json" } }))));
 afterEach(() => vi.unstubAllGlobals());
 function form() {

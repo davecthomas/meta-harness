@@ -16,35 +16,19 @@ goal_types.advance. When a stage ends, the goal
 - runs its next stage on that stage's button, once it stopped after one: Improve this document, Plan this document
   (`next_stage`).
 
-Deps holds what the stages' turns and these routes need from the planner: its stages.Stage turns take it too.
+The turns and these routes take what they need from the planner as one record (stage_deps.Deps). Every read of the
+document is told to the improve stage once the routes are added (`register`, document_improve.was_read).
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
-from typing import Any
+from collections.abc import Callable
 
 from fastapi import Depends, FastAPI
 
 from meta_harness import errors, said
 from meta_harness.planner import document_fix, document_improve, document_lives, document_review, goal_types
 from meta_harness.planner import review_run
-
-
-@dataclass(frozen=True)
-class Deps:
-    """What the stages of a goal's document need from the planner. tracker(goal): the goal's tracker. load(goal_id):
-    the goal's row. planned(goal, who): starts the first planning run of a goal that just moved to its plan
-    (service.plan_one). served(goal_id): the goal as its own read serves it, so a page shows the answer at once in
-    every list. failures: what each goal's review last could not do, so the same failure is logged once."""
-
-    tasks: Any
-    events: Any
-    tracker: Callable[[dict], Any]
-    load: Callable[[str], dict]
-    planned: Callable[[dict, str], Awaitable[Any]]
-    served: Callable[[str], Awaitable[dict]]
-    failures: dict[str, str] = field(default_factory=dict)
+from meta_harness.planner.stage_deps import Deps
 
 
 async def ended(goal_id: str, how: str, who: str, deps: Deps) -> dict | None:
@@ -152,7 +136,9 @@ async def next_stage(goal: dict, who: str, deps: Deps) -> dict | None:
 
 
 def register(app: FastAPI, operator: Callable[..., str], deps: Deps) -> None:
-    """Adds the routes."""
+    """Adds the routes, and has every read of a goal's document settle what its merged fix applied
+    (document_improve.was_read), whichever stage or route reads it."""
+    document_lives.on_read(document_improve.was_read)
 
     def reviewing(goal_id: str) -> dict:
         goal = deps.load(goal_id)

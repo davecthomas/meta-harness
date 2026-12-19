@@ -108,6 +108,7 @@ from meta_harness.planner import (
     document_lives,
     document_improve,
     document_review,
+    stage_deps,
     stages,
     base_fix,
     check_limits,
@@ -2887,7 +2888,7 @@ def create_app(
         return goal
 
     # What the stages of a goal's document need from the planner: their turns and their routes (document_flow.py).
-    flow = document_flow.Deps(
+    flow = stage_deps.Deps(
         tasks, events, lambda goal: goal_tracker(tracker, goal), load, plan_one, served, document_failures
     )
 

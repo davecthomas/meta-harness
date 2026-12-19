@@ -66,7 +66,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 // The goal types as the planner serves them: issues may stop after plan or build, a watch after build only.
 function serveTypes() {
-  const kind = (name: string, may_stop_after: string[]) => ({ name, stages: ["plan", "build"], may_stop_after, comes_from: name, sysadmin: false });
+  const kind = (name: string, may_stop_after: string[]) => ({ name, stages: ["plan", "build"], may_stop_after, sysadmin: false });
   const types = { types: [kind("issues", ["plan", "build"]), kind("watch", ["build"])] };
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(types), { status: 200, headers: { "Content-Type": "application/json" } })));
 }

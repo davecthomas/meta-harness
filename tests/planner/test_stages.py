@@ -21,6 +21,18 @@ ASKERS = ("needs.py", "actions.py", "goal_standing.py")
 # What names a stage of a goal's document: its modules, and goal_types' names for those stages.
 STAGE_NAMES = {"document_review", "document_improve", "document_flow"}
 STAGE_CONSTANTS = {"REVIEW", "IMPROVE", "STAGE_BUTTONS"}
+# The stages of a goal's document as a string names them.
+STAGE_WORDS = set(goal_types.KEPT_STAGES)
+
+
+def _about_a_stage(node: ast.AST) -> bool:
+    """Whether the expression reads a goal's stage: its "stage" field, or goal_types' stage_of or stage_from."""
+    for part in ast.walk(node):
+        if isinstance(part, ast.Constant) and part.value == "stage":
+            return True
+        if isinstance(part, ast.Attribute) and part.attr in ("stage", "stage_of", "stage_from"):
+            return True
+    return False
 
 
 def _row(goal: dict) -> dict:
@@ -28,9 +40,10 @@ def _row(goal: dict) -> dict:
         return store.get(conn, goal["id"])
 
 
-@pytest.mark.parametrize("module", ASKERS)
-def test_the_needs_the_actions_and_the_standing_ask_the_stage_and_name_none(module: str):
-    tree = ast.parse((PLANNER / module).read_text())
+def _names_a_stage(source: str) -> list[str]:
+    """How the source names a stage of a goal's document itself: by its module, by goal_types' name for it, by the
+    words said.stage gives it, or by a string compared with a goal's stage."""
+    tree = ast.parse(source)
     named = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
     imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names}
     stage_attrs = {
@@ -38,8 +51,45 @@ def test_the_needs_the_actions_and_the_standing_ask_the_stage_and_name_none(modu
         for node in ast.walk(tree)
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "goal_types"
     }
-    assert not (named | imported) & STAGE_NAMES, f"{module} names a stage's module: it asks planner/stages.py"
-    assert not stage_attrs & STAGE_CONSTANTS, f"{module} names a stage: it asks planner/stages.py"
+    found = [f"a stage's module {name}" for name in sorted((named | imported) & STAGE_NAMES)]
+    found += [f"goal_types.{name}" for name in sorted(stage_attrs & STAGE_CONSTANTS)]
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "stage"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "said"
+        ):
+            found.append(f"said.stage at line {node.lineno}")
+        if (
+            isinstance(node, ast.Compare)
+            and any(isinstance(side, ast.Constant) and side.value in STAGE_WORDS for side in ast.walk(node))
+            and _about_a_stage(node)
+        ):
+            found.append(f"a stage's name as a string at line {node.lineno}")
+    return found
+
+
+@pytest.mark.parametrize("module", ASKERS)
+def test_the_needs_the_actions_and_the_standing_ask_the_stage_and_name_none(module: str):
+    found = _names_a_stage((PLANNER / module).read_text())
+    assert not found, f"{module} names a stage ({', '.join(found)}): it asks planner/stages.py"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'said.stage("review", "works")',
+        'goal.get("stage") == "improve"',
+        "goal_types.stage_of(goal) == 'review'",
+        "goal_types.IMPROVE",
+        "from meta_harness.planner import document_flow",
+    ],
+)
+def test_the_guard_catches_each_way_of_naming_a_stage(source: str):
+    assert _names_a_stage(source)
+    assert not _names_a_stage('need["action"] == "review"'), "the review of a pull request is no stage"
 
 
 @pytest.mark.db
@@ -59,7 +109,8 @@ def test_a_goal_in_review_is_its_review_stage_until_its_review_waits_on_its_owne
 
     stage = stages.of(_row(goal))
 
-    assert stage is not None and stage.name == goal_types.REVIEW and stage.status == goal_types.REVIEWING
+    assert stage is not None and stage.name == goal_types.REVIEW
+    assert goal_types.STAGE_STATUS[stage.name] == goal_types.REVIEWING, "the status it runs under is advance's"
     assert stages.asks(_row(goal)) == [], "its review runs: it asks nothing"
     assert stages.awaited(_row(goal)) == "goal_review_awaited"
     assert stages.standing(_row(goal)).works == said.stage("review", "works")

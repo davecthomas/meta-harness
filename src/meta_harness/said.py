@@ -2299,6 +2299,10 @@ STAGE_STANDING = {
 }
 
 
+# What a reviewing goal says while Muxxy works on its document and no stage of it is known: its review's words.
+REVIEWING_HELD = STAGE_STANDING[("review", "works")]
+
+
 def stage(name: str, state: str) -> tuple[str, str]:
     """Where a goal working its document's stage `name` stands in `state` (STAGE_STANDING): the reason and the step."""
     return STAGE_STANDING[(name, state)]
