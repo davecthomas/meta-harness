@@ -208,3 +208,38 @@ async def test_another_docs_task_merges_as_any_task_does(fix: str, monkeypatch):
 
     assert merged.state == "merged" and merges == [7]
     assert await document_fix.held("", "o/r", 7) == ""
+
+
+def _branch(origin: Path, tmp_path: Path, files: dict[str, str], name: str = "mh/fix") -> str:
+    """A branch of the local origin with one commit on main that writes these files. Returns its commit."""
+    work = tmp_path / name.replace("/", "-")
+    _git("clone", "--quiet", str(origin), str(work), cwd=tmp_path)
+    for path, text in files.items():
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
+        (work / path).write_text(text)
+    _git("add", "-A", cwd=work)
+    _git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "fix", cwd=work)
+    _git("push", "--quiet", "origin", f"HEAD:refs/heads/{name}", cwd=work)
+    return _git("rev-parse", "HEAD", cwd=work)
+
+
+@pytest.mark.db
+async def test_a_local_repos_fix_that_changes_another_file_waits_on_its_owner_too(
+    fix: str, origin: Path, tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr(activities.events, "emit", lambda *a, **k: None)
+    head = _branch(origin, tmp_path, {DOC: SEED, "src/app.py": "print()\n"})
+    request = MergeRequest(
+        task_id=fix, repo=str(origin), pr_url="", branch="mh/fix", base="main", head_sha=head, task_type="docs"
+    )
+
+    held = await ActivityEnvironment().run(activities.merge_pr, request)
+
+    assert held.state == "blocked" and held.detail.startswith(f"{document_fix.IMPROVE_HELD}: it fixes the document")
+    assert "changes src/app.py too" in held.detail
+    assert _git("rev-parse", "main", cwd=origin) != head, "main did not move"
+    alone = _branch(origin, tmp_path, {DOC: SEED}, "mh/alone")
+    request = MergeRequest(
+        task_id=fix, repo=str(origin), pr_url="", branch="mh/alone", base="main", head_sha=alone, task_type="docs"
+    )
+    assert (await ActivityEnvironment().run(activities.merge_pr, request)).state == "merged"

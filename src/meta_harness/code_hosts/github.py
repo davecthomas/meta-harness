@@ -857,6 +857,13 @@ async def merge_local(repo: str, base: str, head_sha: str) -> tuple[str, str, st
     return "merged", head_sha, head_sha, ""
 
 
+async def local_changed(repo: str, base: str, head_sha: str) -> list[str]:
+    """The paths a local bare repo's branch at head_sha changes since it left base, as merge_local would merge them:
+    each side of a rename too."""
+    listed = await _run("git", f"--git-dir={repo}", "diff", "--name-only", "-z", "--no-renames", f"{base}...{head_sha}")
+    return [path for path in listed.split("\0") if path]
+
+
 async def run_git(git_dir: Path, workspace: Path, *args: str, env: dict[str, str] | None = None) -> str:
     """One git command on the run's repository, with its git directory and work tree named outright.
 

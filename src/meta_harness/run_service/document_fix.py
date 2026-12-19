@@ -65,9 +65,24 @@ async def held(task_id: str, repo: str, number: int) -> str:
         return ""
     files = await code_hosts.of().pull_request_files(repo, number)
     paths = {p for f in files for p in (f.get("path"), f.get("previous_path")) if p}
+    # GitHub lists only so many: the rest may change anything.
+    return _why(only, paths, len(files) >= security_review.MAX_FILES)
+
+
+async def held_local(task_id: str, repo: str, base: str, head_sha: str) -> str:
+    """held, for a local bare repo's branch, which merges with no pull request (code_hosts.merge_local): the same
+    rule, at every level of autonomy."""
+    only = await asyncio.to_thread(only_file, task_id)
+    if only is None:
+        return ""
+    return _why(only, set(await code_hosts.local_changed(repo, base, head_sha)), False)
+
+
+def _why(only: str, paths: set[str], unlisted: bool) -> str:
+    """Why a fix of the document at `only` that changes `paths` is held for its owner, or "" when it changes the
+    document alone. unlisted: the code host lists only some of its files."""
     others = sorted(paths - {only})
-    if len(files) >= security_review.MAX_FILES:
-        # GitHub lists only so many: the rest may change anything.
+    if unlisted:
         shown = "more files than GitHub lists"
     elif not others:
         return ""

@@ -3608,7 +3608,16 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     merged_by = provenance.Provenance(provenance.COMMIT, task=request.task_id)
     try:
         async with merge_lock(request.repo):
+            # A document's fix merges by itself only when it changes the document alone, at every level.
+            fixes = request.task_type == "docs" and not request.by_operator
             if code_hosts.is_local(request.repo):
+                kept = (
+                    await document_fix.held_local(request.task_id, request.repo, request.base, request.head_sha)
+                    if fixes
+                    else ""
+                )
+                if kept:
+                    return MergeResult(state="blocked", detail=kept)
                 state, sha, head, detail = await code_hosts.merge_local(request.repo, request.base, request.head_sha)
             else:
                 repo, number = code_hosts.pr_number(request.pr_url)
@@ -3623,8 +3632,6 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                             "change, then use Merge on the task's page."
                         ),
                     )
-                # A document's fix merges by itself only when it changes the document alone, at every level.
-                fixes = request.task_type == "docs" and not request.by_operator
                 kept = await document_fix.held(request.task_id, repo, number) if fixes else ""
                 if kept:
                     return MergeResult(state="blocked", detail=kept)

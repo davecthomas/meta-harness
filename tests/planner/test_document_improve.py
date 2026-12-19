@@ -143,6 +143,11 @@ def test_stop_after_improve_files_one_fix_issue_whose_task_edits_only_the_docume
     assert improving["document_fix"]["task_id"] == fix["id"], "the scheduler reads the running fix from the goal"
     link = next(i for i in improving["issues"] if i["ref"] == issue.ref)
     assert link["task_id"] == fix["id"], "the fix issue gets an ordinary card on the goal's board"
+    for status, pr, column in (("queued", "", "queued"), ("running", "", "running"), ("ready", PR, "attention")):
+        fix.update(status=status, pr_url=pr)
+        board = client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]
+        [card] = [i for i in board if i["ref"] == issue.ref]
+        assert card["column"] == column, "its card moves through the Board's columns as any issue's"
 
     document_reviews.turn(client)
     document_reviews.turn(client)
@@ -344,7 +349,14 @@ def test_a_fix_that_ends_without_landing_waits_with_improve_again_review_again_a
     assert need["action"] == "improve_again" and need["asks"] == "Decide on the document's fix"
     assert "did not land: its pull request was closed without merging" in need["what"]
     assert _read(client, goal)["standing"]["state"] == "needs_you"
-    assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code in (200, 409)
+
+    accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
+
+    assert accepted.status_code == 200, accepted.text
+    moved = _read(client, goal)
+    assert (moved["status"], moved["stage"]) == ("planning", "plan"), "it goes on to its plan"
+    assert document_improve.newest(goal["id"])["state"] == "left" and not document_improve.asks(moved)
+    assert "improve_again" not in [n["action"] for n in _needs(client, goal)]
 
 
 def test_a_fix_task_closed_with_no_merged_pull_request_did_not_land(world, host):  # noqa: F811

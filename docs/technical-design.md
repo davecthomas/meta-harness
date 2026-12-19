@@ -1441,7 +1441,7 @@ and the review's round, and so one fix issue, never a second.
   `linked_at`) and kept while the pull request is the same, so one that fails is posted again alone.
 - **Who merges.** The goal's autonomy decides, as for any task: at Chill and Standard the person merges, and at
   Assertive and YOLO Muxxy merges once checks and review pass. At every level, a fix whose pull request changes any
-  other file is held for its owner (`document_fix.held`, the kind `improve_held`, which the Task Manager asks as `improve_merge_held`); the owner's Merge on the task's page
+  other file is held for its owner (`document_fix.held`, and `held_local` for a local repo's merge, the kind `improve_held`, which the Task Manager asks as `improve_merge_held`); the owner's Merge on the task's page
   merges it. The Task Manager reads the fix of a `reviewing` goal as an active goal's task
   (`document_improve.goal_state`).
 - **The loop.** No sweep watches a `reviewing` goal, so the goal's turn reads its fix task and its pull request
