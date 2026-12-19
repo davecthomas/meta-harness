@@ -1,65 +1,85 @@
-# Document Review: a goal that reviews a spec and builds nothing
+# A goal from a document: review it, plan it, build it, and stop after any stage
 
 ## Why
 
-People write a technical design, spec or PRD before work starts. A goal from a spec reads one and plans from it,
-and the plan can get an adversarial review, but nothing checks the document itself. A gap in the spec becomes a
-gap in every task planned from it.
+A goal from a spec plans and builds, and `plan_only` stops it after the plan. Nothing reviews the document itself,
+so a gap in it becomes a gap in every task planned from it. One goal should take an idea written as a document
+through three stages, review, plan and build, and stop after the stage its owner picks.
 
 ## The flow
 
-1. New goal, step 1, has a new card, "Review a document": "Muxxy reads a technical design, spec or PRD and the code
-   it is about. It reports what is unclear, inconsistent, missing or risky, and builds nothing."
-2. Steps 2 and 3 are a spec goal's: the repos, then Which spec? (a file in the repo, an epic or issue, or an
+1. New goal, step 1: "A spec or an epic" becomes "A document": "Muxxy reviews a technical design, spec, PRD or
+   epic, plans it into tasks and builds them. You pick where it stops."
+2. Steps 2 and 3 stay as they are: the repos, then Which spec? (a file in the repo, an epic or issue, or an
    upload).
-3. Start runs one review, and the goal page shows its findings.
-4. Muxxy gives the feedback where the document lives (below). The goal is met once it has.
-5. On a met goal, Review again reviews the document as it is now, and marks each earlier finding fixed or open.
+3. Step 4 asks "Stop after": Review, Plan or Build, with Build picked. It replaces "Plan and decompose the work
+   only".
+4. **Review.** Muxxy reviews the document and gives its feedback (below). With no blocking finding, the review
+   passes. With one, the goal waits on its owner.
+5. **Plan.** Once the review passes, or the owner accepts it, the planner plans from the document as a spec goal
+   does now. It reads the findings left open, too.
+6. **Build.** After the plan's approval, as now.
+7. A goal that stops after a stage ends there and says how: "Reviewed: ready to build", "Reviewed: accepted with
+   N open findings", or "Planned". Its page offers the next stage: Plan this document, or Build this plan, as now.
 
-## What it looks for
+## Review
 
-A new locked skill, `document-review` (`config/skills/`, listed in `locked.json`), holds the instructions. Its
-full text is at the end of this spec, and the build copies it to `config/skills/document-review/SKILL.md` as it
-stands. It tests the document for quality, coherence, completeness and risk, and checks each claim about the code
-against the code. Each finding is blocking or advice, as a plan review's are, and ends with a fix (new text for
-the lines it names) or a question for the author.
+The locked skill `document-review` holds the instructions. Its full text is at the end of this spec, and the build
+copies it to `config/skills/document-review/SKILL.md` as it stands. It tests the document for quality, coherence,
+completeness and risk, and checks each claim about the code against the code. Each finding is blocking or advice,
+as a plan review's are, and ends with a fix (new text for the lines it names) or a question for the author.
+
+The reviewer is the pull request reviewers' list in `task_policy.json`, in order, as the plan review uses when the
+planning configuration names none. Document review has no model setting of its own.
+
+A blocking finding makes the goal wait on its owner, with three buttons: Fix the document, Review again, and
+Accept as it is. The goal's autonomy decides how much Muxxy does first:
+
+- **Chill and Standard:** nothing. Fix the document opens the fix pull request.
+- **Assertive:** the fix pull request opens at once. The questions wait for the owner.
+- **YOLO:** the fix pull request opens at once, and answers each question with the option Muxxy judges best. It
+  writes each choice into the document and lists the choices in the pull request, so the owner can change one.
+  Then the goal goes on.
+
+When the fix pull request merges, Muxxy reviews the document again by itself. Review again reads the document
+where it lives now and marks each earlier finding fixed or open.
 
 ## Feedback
 
 The findings are always on the goal page. Where the document lives decides the rest:
 
-- **A file in a repo:** a pull request that edits the file. It applies each finding's fix. A question for
-  the author goes on the pull request as a comment at its line (`CodeHost.comment_on_lines`): it is a decision, and
-  the author makes it. At Assertive and YOLO the pull request opens at once. At Chill and Standard the goal asks
-  first, with one button: Fix the document. It then merges as the goal's autonomy says, like any pull request.
+- **A file in a repo:** the fix pull request edits the file with each finding's fix. A question goes on it as a
+  comment at its line (`CodeHost.comment_on_lines`). It merges as the goal's autonomy says, like any pull request.
 - **An epic or issue:** one comment on it with the findings, through `outbound.prepare`.
 - **An upload:** the goal page only.
 
 ## Reuse
 
-- A Document Review goal is a spec goal that stops after its review, as `plan_only` stops after the plan. It keeps
-  the spec step, `specs.py` and the goal page.
+- This is the spec goal with a first stage. A new goal column holds the last stage: review, plan or build. A goal
+  from before reads `plan_only` (true means plan), and a later pull request removes `plan_only`.
+- The planner serves each goal's stage and how it ended, and every page reads that. The console's `goalStatus`
+  stops working out "planned" from `plan_only` itself.
 - The review run is the kind the adversarial plan review uses (`plan_review.py`): read-only, with a read-only
-  clone, the locked skill in its prompt, and findings recorded with `submit_review`. The goal page shows them
-  with the plan review's view of findings.
+  clone, the locked skill in its prompt, and findings recorded with `submit_review`. The goal page shows them with
+  the plan review's view of findings.
 - The fix is one `docs` task kept in Muxxy, through the usual task, review and pull request path.
-- A goal from a spec runs the same review before it plans, with "Review the spec first" on by default. A finding
-  that blocks waits for the person, with two buttons: Fix the document, or Plan anyway.
+- The wait on a blocking finding is a new action in `planner/actions.py`, with its sentence and its three buttons.
 
 ## Checks
 
-- `locked.json` lists the skill, and the review run's prompt holds it.
-- A goal on a repo file: one review run, its findings recorded, a pull request that changes only that file, each
-  question as a comment at its line, and the goal met. On an epic: one comment, and no edit. On an upload: the
-  findings only.
-- Chill and Standard ask before the pull request. Assertive and YOLO do not.
-- Review again marks each earlier finding fixed or open.
-- A goal from a spec with the switch on reviews before planning, and a finding that blocks waits for the person.
-- The console: the card in step 1, the findings on the goal page, and the need's buttons.
+- Stop after Review: one review run, the feedback where the document lives, and the goal ended "ready to build"
+  with no blocking finding, or "accepted with N open findings" after Accept as it is.
+- A blocking finding waits with the three buttons. Chill and Standard open no pull request unasked. Assertive
+  opens it. YOLO opens it with its answers, lists them, and goes on.
+- A merged fix pull request starts a new review. Review again marks each earlier finding fixed or open.
+- Stop after Plan stops as `plan_only` did, and a goal from before with `plan_only` still does.
+- Stop after Build: review, plan, then build, as a spec goal does now.
+- The review run uses the task policy's reviewers.
+- The console: the card in step 1, Stop after in step 4, each ending, and the next stage's button.
 - `docs/technical-design.md` says what changed.
 
 Paths: config/skills, src/meta_harness/planner, src/meta_harness/run_service, tests, console/src/features/goals,
-console/src/features/help, docs/technical-design.md
+console/src/features/help, console/src/api.ts, docs/technical-design.md
 
 ## The skill
 
