@@ -610,7 +610,7 @@ def test_a_review_that_passes_with_advice_on_a_goal_that_builds_goes_on_to_its_p
     assert (moved["status"], moved["stage"]) == ("planning", "plan") and not tracker.created
 
 
-async def test_new_task_takes_only_the_fix_issue_of_a_reviewing_goal(world, host):  # noqa: F811
+async def test_new_task_takes_only_the_fix_issue_a_reviewing_goal_is_filing(world, host):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
     _in_a_file(goal, host)
@@ -621,12 +621,23 @@ async def test_new_task_takes_only_the_fix_issue_of_a_reviewing_goal(world, host
 
         reviewing = store.get(conn, goal["id"])
 
+    def fix_is(state: str) -> None:
+        with db.session(autocommit=True) as conn:
+            conn.execute("UPDATE planner.document_fix SET state = %s WHERE goal_id = %s", (state, goal["id"]))
+
     with pytest.raises(sweep.Unplanned, match="reviewing its document"):
         await sweep.new_task(tasks, reviewing, f"github:{REPO}#999999", repo=REPO, title="t", description="d")
+    for state in ("running", "ended", "left", "landed"):
+        fix_is(state)
+        with pytest.raises(sweep.Unplanned, match="reviewing its document"):
+            await sweep.new_task(tasks, reviewing, row["ref"], repo=REPO, title="t", description="d")
+    fix_is("filing")
     made = await sweep.new_task(tasks, reviewing, row["ref"], repo=REPO, title="t", description="d")
     assert made["external_ref"] == row["ref"]
-    with pytest.raises(sweep.Unplanned, match="fixes goal"):
-        await sweep.new_task(tasks, {**reviewing, "status": "active"}, row["ref"], ran_before=True, repo=REPO)
+    active = {**reviewing, "status": "active"}
+    for ran_before in (False, True):
+        with pytest.raises(sweep.Unplanned, match="fixes goal"):
+            await sweep.new_task(tasks, active, row["ref"], ran_before=ran_before, repo=REPO, title="t")
 
 
 def test_the_fix_task_is_an_active_goals_task_to_the_task_manager(world, host):  # noqa: F811

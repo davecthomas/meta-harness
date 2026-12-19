@@ -1419,8 +1419,9 @@ and the review's round, and so one fix issue, never a second.
 - **The fix issue.** Muxxy files it through `issue_builder.write` in the goal's tracker, with no label, so no goal
   takes it in by its label. Its body is this code's words (`said.fix_issue_body`): the document's path, the review it
   settles, acceptance checks and a `Paths:` line naming only the document. The draft carries its size, so it is never
-  split. Its task is a `docs` task made through `sweep.new_task`, which takes the fix issue of a `reviewing` goal
-  in place of an approved plan: the review that asked for it stands in for the plan. That is the one task
+  split. Its task is a `docs` task made through `sweep.new_task`, which takes the fix issue a `reviewing` goal is
+  filing in place of an approved plan, once (`document_improve.covers`): the review that asked for it stands in for
+  the plan. That is the one task
   `sweep.new_task` makes for a goal with no approved plan, and it never makes a task for a fix issue once the goal
   is past its review. The task's prompt holds the locked skill `document-improve` (`config/skills/document-improve/`),
   the document's place and the findings as written (`improve-document`), never the issue. The run service wraps it

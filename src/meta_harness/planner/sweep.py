@@ -908,9 +908,9 @@ async def new_task(tasks: TaskClient, goal: dict, ref: str, ran_before: bool = F
     canceled since, so it was decided on already; a plan never decides on an issue with a task.
     `tests/planner/test_starting_work.py` fails code that makes a goal's task another way.
 
-    One case has no plan: the fix issue Muxxy filed for a review of a reviewing goal's document
-    (document_improve.py), which that review stands in for. A fix issue becomes a task only then, from the prompt
-    the improve stage writes, so no sweep renews its canceled task from the issue, and no plan covers it.
+    One case has no plan: the fix issue Muxxy is filing for a review of a reviewing goal's document
+    (document_improve.covers), which that review stands in for. A fix issue becomes a task only then, once, from the
+    prompt the improve stage writes, so no sweep renews its canceled task from the issue, and no plan covers it.
 
     Raises:
         Unplanned: The goal is not under way, or its plan does not cover the issue.
@@ -924,7 +924,7 @@ async def new_task(tasks: TaskClient, goal: dict, ref: str, ran_before: bool = F
         return await asyncio.to_thread(
             tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], **fields
         )
-    if ran_before and await asyncio.to_thread(document_improve.is_fix, goal["id"], ref):
+    if await asyncio.to_thread(document_improve.is_fix, goal["id"], ref):
         raise Unplanned(f"{ref}: it fixes goal {goal['id']}'s document, which runs only while the goal reviews it")
     if goal.get("status") not in ("active", "budget_exhausted") or store.started(goal) != "active":
         raise Unplanned(f"{ref}: goal {goal['id']} has no approved plan, so no task starts. Plan it first")

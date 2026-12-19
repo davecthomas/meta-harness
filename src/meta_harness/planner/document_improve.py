@@ -174,11 +174,12 @@ def goal_state(goal: dict[str, Any] | None, task: dict[str, Any]) -> str:
 
 
 def covers(goal_id: str, ref: str) -> bool:
-    """Whether the issue is a fix issue Muxxy filed for a review of the goal's document, not merged yet: the review
-    that asked for it stands in for an approved plan (sweep.new_task)."""
+    """Whether the issue is the fix issue Muxxy is filing for a review of the goal's document, whose task is not made
+    yet: the review that asked for it stands in for an approved plan (sweep.new_task), once. A fix under way, ended,
+    left or landed has its task, or never gets another."""
     with db.session(autocommit=True) as conn:
         row = conn.execute(
-            "SELECT 1 FROM planner.document_fix WHERE goal_id = %s AND ref = %s AND state <> %s", (goal_id, ref, LANDED)
+            "SELECT 1 FROM planner.document_fix WHERE goal_id = %s AND ref = %s AND state = %s", (goal_id, ref, FILING)
         ).fetchone()
     return row is not None
 
