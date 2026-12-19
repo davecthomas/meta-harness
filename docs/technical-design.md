@@ -1402,6 +1402,13 @@ after one stage only, a watch and the Self-healing system, shows no control and 
 be read, the control says why and offers every stage, except for a watching goal, which it offers none, and the
 create route refuses one the type lacks. Only a document has a stage before its plan, so only a document's button
 says it reviews. New goal sends `stops_after`. Change goal shows the saved stop the same way, locked, and sends none.
+
+Each type also serves `by_label`: whether its goals take the open issues that carry their label (`issues`, `watch` and
+`self_healing`; a `spec` or `describe` goal makes its own issues). The goal's page shows its label line and its empty
+sidebar's label text only for such a type. For a goal from a document, step 3's title names what it does up to its stop
+(for example "Review a document"), the epic box starts unticked while the stop is Review or Improve, and the page says
+the goal "Reads the document" until it reaches its plan. A goal's first move to `reviewing` sets `started_at`, as its
+first move to `active` does, so **Started** shows when its first stage began.
 The create route refuses a stop the type does not offer.
 
 ### Reviewing a document

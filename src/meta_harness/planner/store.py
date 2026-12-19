@@ -424,7 +424,7 @@ def update(
     on its link is a stand-in, never where its work is, so it moves to the goal's first repo now, where the
     sweep finds it, and stays held (issue_repo.py places it).
 
-    A goal's first move to active sets started_at, and the changes then hold started_at too, so the caller
+    A goal's first move to active, or to reviewing (the first stage of a goal from a document), sets started_at, and the changes then hold started_at too, so the caller
     can tell a goal's first start, which sweeps at once, from a resume.
     """
     allowed = {"title", "statement", "label", "repos", "auto_merge", "priority", "max_usd", "max_parallel", "status"}
@@ -514,7 +514,7 @@ def update(
                 )
         sets = [f"{k} = %s" for k in changed] + ["updated_at = now()"]
         values = [_stored(k, fields[k]) for k in changed]
-        if "status" in changed and fields["status"] == "active" and row["started_at"] is None:
+        if "status" in changed and fields["status"] in ("active", "reviewing") and row["started_at"] is None:
             sets.append("started_at = now()")
             changed["started_at"] = None
         if fields.get("status") in {"met", "canceled"}:

@@ -677,6 +677,25 @@ test.each([[true], [false]])("a described goal on a tracker with parents asks fo
   expect(created[0].create_epic).toBe(wanted);
 });
 
+test.each([["Review", true], ["Improve", true], ["Plan", false]])("a goal from a document that stops after %s starts with the epic box %s", async (stage, unticked) => {
+  stub([], [], (url) => {
+    if (url === "/v1/trackers") return respond(PARENTS);
+    if (url.includes("/choices/")) return respond({ choices: [{ value: "ABC", label: "ABC" }] });
+    return null;
+  });
+  show();
+  await pick("spec");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  expect(await screen.findByRole("button", { name: "Plan and build from a document" })).toBeTruthy();
+  expect((screen.getByRole("checkbox", { name: EPIC }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(within(await screen.findByTestId("stop-after")).getByRole("radio", { name: stage }));
+  const box = screen.getByRole("checkbox", { name: EPIC }) as HTMLInputElement;
+  expect(box.checked).toBe(!unticked);
+  const title = { Review: "Review a document", Improve: "Review and improve a document", Plan: "Plan from a document" }[stage as string]!;
+  expect(screen.getByRole("button", { name: title })).toBeTruthy();
+});
+
 // Stop after, as every type that may stop after more than one stage offers it: the planner's stops, Build picked.
 const stopAfter = async () => within(await screen.findByTestId("stop-after"));
 

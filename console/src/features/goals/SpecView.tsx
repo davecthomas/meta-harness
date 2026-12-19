@@ -3,8 +3,9 @@ import { Anchor, Code, Loader, Modal, ScrollArea, Text } from "@mantine/core";
 import { api } from "../../api";
 import { useData } from "../../data";
 
-// The specification a goal was planned from, on the goal's page: its name, and its text when asked for.
-export function SpecView({ goalId, spec }: { goalId: string; spec: { name: string; chars: number } }) {
+// The specification a goal was planned from, on the goal's page: its name, and its text when asked for. beforePlan:
+// the goal has not reached its plan, so it only reads the document.
+export function SpecView({ goalId, spec, beforePlan = false }: { goalId: string; spec: { name: string; chars: number }; beforePlan?: boolean }) {
   const [opened, setOpened] = useState(false);
   const { data: read, error: unread } = useData(opened ? api.goalSpec(goalId) : null);
   const text = read?.text ?? null;
@@ -17,7 +18,7 @@ export function SpecView({ goalId, spec }: { goalId: string; spec: { name: strin
   return (
     <>
       <Text size="sm" mb="sm" data-testid="goal-spec">
-        Planned from the specification{" "}
+        {beforePlan ? "Reads the document" : "Planned from the specification"}{" "}
         <Anchor component="button" type="button" size="sm" onClick={open}>{spec.name}</Anchor>
         <Text span c="dimmed"> ({spec.chars.toLocaleString()} characters)</Text>
       </Text>

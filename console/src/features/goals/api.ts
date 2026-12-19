@@ -215,6 +215,8 @@ export interface GoalTypeShown {
   says: string;
   stages: Stage[];
   may_stop_after: Stage[];
+  // Whether a goal of the type takes the open issues that carry its label.
+  by_label?: boolean;
   sysadmin: boolean;
 }
 

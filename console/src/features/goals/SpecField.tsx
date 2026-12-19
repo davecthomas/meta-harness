@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Anchor, Checkbox, FileInput, Group, Loader, Paper, SegmentedControl, Select, Stack, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
-import { api } from "../../api";
+import { api, type Stage } from "../../api";
 import { RepoPick } from "./RepoPick";
 import { ChoiceField } from "../trackers/GoalTrackerFields";
 import { ReadFailed } from "../../components/ReadFailed";
@@ -27,6 +27,14 @@ function read(file: File): Promise<string> {
 export type GoalSpec = { name: string; text: string; source?: "file" | "upload"; repo?: string } | { ref: string; source?: "issue" };
 
 type From = "repo" | "issue" | "upload";
+
+// What the goal does with the document, up to the stage it stops after: its box's title.
+export function documentTitle(stop: Stage | null | undefined): string {
+  if (stop === "review") return "Review a document";
+  if (stop === "improve") return "Review and improve a document";
+  if (stop === "plan") return "Plan from a document";
+  return "Plan and build from a document";
+}
 
 
 // A document picked from one of the goal's repos: the repo's Markdown and text files are listed, the likeliest
@@ -120,7 +128,7 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
 // Markdown or text file in one of the goal's repos, an issue of the goal's tracker whose description is the
 // specification (a Jira epic), or a file loaded from this machine. The planner breaks it down into tasks sized
 // for one pull request each. New goal's checkbox says whether they are created under one epic.
-export function SpecField({ value, onChange, repos = [], tracker, project, asksProject = false, untracked = false, parentAsked = false, parent = "", onParent, open = false, starts = "repo" }: {
+export function SpecField({ value, onChange, repos = [], tracker, project, asksProject = false, untracked = false, parentAsked = false, parent = "", onParent, open = false, starts = "repo", stop = null }: {
   value: GoalSpec | null;
   onChange: (spec: GoalSpec | null) => void;
   // The goal's repos, owner/name: where a file is picked from, and the scope of GitHub's issues.
@@ -140,7 +148,10 @@ export function SpecField({ value, onChange, repos = [], tracker, project, asksP
   open?: boolean;
   // Which source is chosen at first.
   starts?: From;
+  // The stage the goal stops after, which says what the box's title promises.
+  stop?: Stage | null;
 }) {
+  const title = documentTitle(stop);
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState(false);
   const [from, setFrom] = useState<From>(starts);
@@ -188,11 +199,11 @@ export function SpecField({ value, onChange, repos = [], tracker, project, asksP
     <Paper maw={720} mb="lg" data-testid="spec-field">
       <Stack gap="sm">
         {/* Folded to one line until asked for, like the label helper beside it: the form below stays in view. */}
-        <UnstyledButton onClick={() => setOpened((now) => !now)} aria-expanded={shown} aria-label="Plan a goal from a document">
+        <UnstyledButton onClick={() => setOpened((now) => !now)} aria-expanded={shown} aria-label={title}>
           <Group gap="sm" wrap="nowrap" align="flex-start">
             {shown ? <IconChevronDown size={18} style={{ flexShrink: 0, marginTop: 4 }} /> : <IconChevronRight size={18} style={{ flexShrink: 0, marginTop: 4 }} />}
             <div>
-              <Title order={2} size="h4">Plan a goal from a document</Title>
+              <Title order={2} size="h4">{title}</Title>
             </div>
           </Group>
         </UnstyledButton>
