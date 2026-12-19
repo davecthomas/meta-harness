@@ -1402,7 +1402,8 @@ The document is the shared review run's second subject (`document_review.Documen
   open and moves the goal on. When the review leaves a fix and has no fix of its own yet, the need offers a third,
   **Improve the document** (`POST /v1/goals/{id}/document-improve`), which moves the goal's stop on to `improve` and
   fixes it in a pull request. Both read one rule (`document_improve.improvable`), so a review whose fix merged never
-  gets a second fix issue. A review that did not finish waits with Review again and Accept as it is. A goal waits this way only
+  gets a second fix issue: Improve the document on it says the fix merged and to press Review again
+  (`said.FIX_MERGED`). A review that did not finish waits with Review again and Accept as it is. A goal waits this way only
   when it stops after its review, or when the review leaves no fix; any other goal runs the improve stage at once.
   Away from the goal's page, the need's button is **Open the findings**, which opens the
   goal at them, as Approve the plan opens the plan. Accept on a goal whose review never ran ends it "Accepted
@@ -1464,17 +1465,28 @@ and the review's round, and so one fix issue, never a second.
   the request's task type only spares any other task the read (`document_fix.may_be`), since a request from a worker
   of the code before names none.
 - **The loop.** No sweep watches a `reviewing` goal, so the goal's turn reads its fix task and its pull request
-  (`document_improve.turn`). Each turn of a `reviewing` or `planning` goal tells the fix issue's tracker how its task
-  stands as the sweep would (`document_improve.progress`, through `tracker_progress.write`), while the goal holds a fix
-  issue whose tracker was not told it merged (`document_improve.untold`), since Jira and Muxxy's own tracker close an
-  issue only when told. The write says only what changed, so the next turn tries a failed one again, and logs the
-  same failure once. No planning run plans over a fix issue, open or closed (`document_improve.refs`, left
-  out by `service.issues_found`). Once the pull request merges, the goal moves back to `review`, reads the document
-  where it lives and reviews it again. A read that fails keeps the fix landed, and the next pass reads it again, for
-  ten minutes from the merge (`document_improve.READ_AGAIN_SECONDS`). Past that the goal moves back all the same, with
-  why on the fix (`document_improve.unread`). The review the fix settles stays as it ran, findings and all, so the goal
-  waits with Review again and Accept as it is, and Accept goes on with those findings open. The fix lands only when
-  its pull request merges. One that ends any other way (its
+  (`document_improve.turn`). Each turn of a `reviewing` or `planning` goal, even one that failed but never one
+  canceled as the planner stops, tells its trackers how its tasks stand as the sweep would
+  (`document_improve.progress`, through `tracker_progress.write`, which covers every issue the goal holds). It writes
+  under the goal's lock, as a sweep writes. A copy that does not lead skips it, so a request it serves during a deploy
+  never waits for the lead, and the leading copy's next pass writes instead. It writes only while that write has
+  something to tell of a fix issue that the tracker takes (`document_improve.untold`, by `tracker_progress.owed`).
+  Jira and Muxxy's own tracker close an issue only when told. Where Muxxy's own tracker is set up, a GitHub goal's
+  tracker is `WithOwn` (`trackers/router.py`), under which a GitHub issue takes only a close: the merge's done, and a
+  close of an issue whose task found the work done. The write says only what changed, so the next turn tries a failed
+  one again, and logs the same failure once. No planning run plans over a fix issue, open or closed (`document_improve.refs`, left out by `service.issues_found`). Once the
+  pull request merges, the goal moves back to `review`, reads the document where it lives and reviews it again. The
+  first read at a version other than the one the fix's review read leaves the findings the fix applied revised
+  (`review_run.REVISED`, `document_improve.was_read`): each one given it that ends with a fix, and on a YOLO goal each
+  question its run's summary names as answered. Nothing blocks on them, no plan lists them, and the next review gets
+  them to mark fixed or still open. Every other question stays open, and so does every finding of a document that
+  reads as it was. A read that fails keeps the fix landed, with why, and the next pass reads it again, for ten
+  minutes from the merge (`landed_at`, `document_improve.READ_AGAIN_SECONDS`). Meanwhile the goal's banner says its
+  fix merged, and Review again and Accept as it is say why the read failed. Past that the goal moves back all the
+  same, with why on the fix (`document_improve.unread`) and its findings open, since the saved text is still the one
+  before the fix. So the goal waits with Review again and Accept as it is, and its need says the fix merged, why the
+  read failed and what still blocks (`said.fix_unread`). The next read that works, at Review again or before the plan
+  (`service.read_document`), clears why and revises the findings the fix applied. The fix lands only when its pull request merges. One that ends any other way (its
   pull request closed, its task failed or canceled, or closed with no merged pull request) waits with why: the need
   `improve_again` offers **Improve again** (the same issue's task runs again), Review again and Accept as it is. A
   failed task ends the fix only once nothing moves it on without a person (`actions.moving`): a retry the Task Manager

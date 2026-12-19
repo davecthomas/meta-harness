@@ -635,7 +635,7 @@ export function NewGoal() {
                   source === "describe"
                     ? "Ask for anything. The planner splits it into tasks."
                     : source === "spec"
-                      ? "Muxxy writes this from the spec. Change it, or add anything the spec leaves out."
+                      ? "Muxxy writes this from the document. Change it, or add anything the document leaves out."
                       : "Muxxy writes this from the issues you choose. You can edit it."
                 }
                 required={source === "describe"}

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import code_hosts, fallback, issue_text, outbound
-from meta_harness.planner import filings, follow_ups, issue_builder, sizing, splits, themes
+from meta_harness.planner import completing, filings, follow_ups, issue_builder, sizing, splits, themes
 from meta_harness.trackers.base import MOVED, THERE, UNSET, Issue, Ready, TrackerError
 
 from .test_issue_builder import spied
@@ -249,7 +249,9 @@ def world(monkeypatch, filed_without_a_database):
     monkeypatch.setattr(follow_ups.outbound, "writing_outcomes", lambda checked: [])
     monkeypatch.setattr(issue_builder.writing, "record", lambda *a, **k: None)
     # No database here: each filing is made at once, and what each issue holds is kept in memory (filings.py has
-    # its own tests).
+    # its own tests). A drafted Paths line reads no other issue of the goal: on a fresh test database that read
+    # failed, and nothing was filed.
+    monkeypatch.setattr(completing, "known_paths", lambda goal_id, repo, ref: [])
     held: dict[str, str] = {}
 
     async def holding(reader, keys):
@@ -402,6 +404,8 @@ def recorded(monkeypatch):
     listed as naming no pick-up status yet."""
     events = Recorded()
     monkeypatch.setattr(filings, "_events", events)
+    # No goal holds a task for an issue filed here, and no database says so.
+    monkeypatch.setattr(filings, "_begun", lambda refs: set())
     monkeypatch.setattr(fallback, "DEFAULTED", {})
     monkeypatch.setattr(fallback, "_resend", None)
     return events

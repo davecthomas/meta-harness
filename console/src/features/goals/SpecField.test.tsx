@@ -109,6 +109,7 @@ test("an epic is picked in the panel from the tracker's list: it is the specific
   });
 
   fireEvent.click(screen.getByRole("radio", { name: "An epic or issue" }));
+  expect(screen.getByText("Its description is the document, and the plan's tasks go under it.")).toBeTruthy();
   fireEvent.click(await screen.findByRole("option", { name: "VL-7 Data export", hidden: true }));
 
   await waitFor(() => expect(seen.spec).toEqual({ ref: "jira:VL-7", source: "issue" }));

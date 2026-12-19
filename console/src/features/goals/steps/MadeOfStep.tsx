@@ -145,7 +145,7 @@ export function MadeOfStep(props: {
       )}
       {source === "spec" &&
         (locked.has("spec") ? (
-          <LockedValue lead="Spec.">{spec ? specName(spec) : "None"}</LockedValue>
+          <LockedValue lead="Document.">{spec ? specName(spec) : "None"}</LockedValue>
         ) : (
           <SpecField
             value={spec}

@@ -152,11 +152,31 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
     return None
 
 
+def writes(tracker: Tracker) -> bool:
+    """Whether the tracker is told each task's progress: its adapter asks for it (`writes_progress`)."""
+    return bool(getattr(tracker, "writes_progress", False))
+
+
+def owed(tracker: Tracker, link: dict, task: dict | None) -> Told | None:
+    """What `write` tells the issue's tracker now, given its link and its task (None: the task was not read), or None
+    when it tells nothing: the task's state says nothing new, the tracker was told it already, the tracker is told no
+    progress and this is not told to every tracker, or the tracker takes no part of it for this issue (`_takes`: under
+    WithOwn, a GitHub issue takes only a close, DONE)."""
+    told = told_for(task, link.get("progress")) if task else None
+    if told is None or told.key == link.get("progress") or not (writes(tracker) or told.every_tracker):
+        return None
+    ref = link["ref"]
+    takes_status = bool(told.status) and _takes(tracker, "tells_status", ref, str(told.status))
+    if told.every_tracker or takes_status or _takes(tracker, "tells_progress", ref):
+        return told
+    return None
+
+
 async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=None) -> list[str]:
     """Tell the goal's tracker what changed for each of its issues since the last sweep. Returns the refs
     written to; a write that fails is added to errors and is tried again next sweep. With events, an issue
     whose task has started and that has no assignee is assigned first, on every tracker (assignees.py)."""
-    progress = bool(getattr(tracker, "writes_progress", False))
+    progress = writes(tracker)
     links = [link for link in await asyncio.to_thread(_links, goal["id"]) if link["task_id"]]
     # An issue still open whose task may have closed as already done: told on any tracker.
     unsettled = [link for link in links if link.get("state") == "open" and link.get("progress") != ALREADY_DONE]
@@ -168,8 +188,8 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
     written = []
     for link in links:
         task = by_id.get(link["task_id"])
-        told = told_for(task, link.get("progress")) if task else None
-        if task is None or told is None or told.key == link.get("progress") or not (progress or told.every_tracker):
+        told = owed(tracker, link, task)
+        if task is None or told is None:
             continue
         ref = link["ref"]
         if task.get("pr_url") and run_provenance.jira_key({"issue": ref}):

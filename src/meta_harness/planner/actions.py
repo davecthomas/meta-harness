@@ -865,6 +865,7 @@ def for_goal(
                 "questions": bool(review.get("questions")),
                 "improve": bool(review.get("improve")),
                 "limit": int(review.get("limit") or 0),
+                "merged": bool(review.get("merged")),
             },
         )
     # A fix of the document that ended without landing waits on its owner, whatever the goal's autonomy.
@@ -1948,6 +1949,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
             str(need.get("why") or ""),
             questions=bool(need.get("questions")),
             improve=bool(need.get("improve")),
+            merged=bool(need.get("merged")),
         )
     if action == PLAN_DOCUMENT:
         return plain_words.review_done(str(need.get("ending") or ""))

@@ -41,6 +41,12 @@ test("a locked label shows its value, the lock and the sentence, with no input",
   expect(screen.getByText("Pick issues")).toBeTruthy();
 });
 
+test("a locked document shows its value as the document, never the spec, with no input", () => {
+  wrap(made("spec", ["spec"]));
+  expect(screen.getByText(`Document. ${LOCKED_SENTENCE}`)).toBeTruthy();
+  expect(screen.queryByLabelText("spec input")).toBeNull();
+});
+
 test("a made-of step with every field locked folds to a locked panel with no pencil", () => {
   wrap(made("describe", ["description", "planOnly"]));
   expect(screen.getByTestId("lock-3")).toBeTruthy();

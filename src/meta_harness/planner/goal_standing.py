@@ -33,6 +33,8 @@ HELD = {
 
 # A reviewing goal in its improve stage: Muxxy is fixing its document in a pull request (planner/document_improve.py).
 IMPROVING = ("it is fixing its document", "Muxxy reviews it again once the pull request that fixes it merges.")
+# A reviewing goal in its improve stage whose fix merged: Muxxy reads the document where it lives, then reviews it.
+FIX_MERGED = ("its document's fix merged", "Muxxy reads the document and reviews it again.")
 
 # What a goal whose document's review waits on its owner asks (actions.REVIEW_DOCUMENT).
 REVIEW_ASK = "Change the document and press Review again, or accept it as it is, on its page."
@@ -43,13 +45,17 @@ IMPROVE_ASK = "Press Improve again, Review again or Accept as it is on its page.
 
 
 def of(
-    status: str, tasks: list[dict[str, Any]], needs: Callable[[], list[dict]], improving: bool = False
+    status: str,
+    tasks: list[dict[str, Any]],
+    needs: Callable[[], list[dict]],
+    improving: bool = False,
+    merged: bool = False,
 ) -> dict[str, Any]:
     """The goal's standing: {state, reason, ask, moving, outside, said}, from its status, its current tasks
     (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
     than the tasks. outside is the id of the system outside Muxxy most of its tasks wait on, or None. improving: the
     goal is reviewing in its improve stage (goal_types.improving), so its held sentence says Muxxy is fixing its
-    document."""
+    document; merged: and that fix merged (document_improve.merged), so it says Muxxy reads the document again."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")
     system = waits_on(tasks)
@@ -76,7 +82,7 @@ def of(
                 "needs_you", f"it needs you for {_count(len(of_tasks), 'thing', 'things')}", ASKS, moving, system
             )
         if improving:
-            return _standing("held", *IMPROVING, moving, system)
+            return _standing("held", *(FIX_MERGED if merged else IMPROVING), moving, system)
     if status in HELD:
         return _standing("held", *HELD[status], moving, system)
     if moving:

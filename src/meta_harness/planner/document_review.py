@@ -356,9 +356,10 @@ def asks(goal: dict) -> dict | None:
     """What the goal's document review asks its owner, for the list of needs (actions.REVIEW_DOCUMENT): the open
     findings that block, whether they are all questions for the author and whether Improve the document is offered,
     why the review did not finish, or that Muxxy reviewed the document as many times as it does unasked and it
-    changed since (`limit`). A review whose fix merged and whose document could not be read after keeps its findings
-    and says why (document_improve.unread). None while it asks nothing: the goal is not in its review stage, or its
-    review runs, has not started, or passed. The improve stage asks for itself (document_improve.asks)."""
+    changed since (`limit`). A review whose fix merged and whose document could not be read after says so, with why
+    and what still blocks (`merged`, document_improve.unread). None while it asks nothing: the goal is not in its
+    review stage, or its review runs, has not started, or passed. The improve stage asks for itself
+    (document_improve.asks)."""
     from meta_harness.planner import document_improve
 
     if goal.get("status") != goal_types.REVIEWING or not goal_types.in_review(goal):
@@ -369,7 +370,7 @@ def asks(goal: dict) -> dict | None:
         if review_run.row_of(found, newest) is None:
             return {"blocking": 0, "why": "", "limit": goal_types.round_limit()}
     if why := document_improve.unread(goal["id"], found):
-        return {"blocking": len(review_run.open_blocking(DOCUMENT, goal["id"])), "why": why}
+        return {"blocking": len(review_run.open_blocking(DOCUMENT, goal["id"])), "why": why, "merged": True}
     stands = standing(goal["id"], found)
     if stands == BLOCKED:
         blocking = review_run.open_blocking(DOCUMENT, goal["id"])
@@ -456,7 +457,12 @@ async def start(goal: dict, tasks: Any, events: Any, tracker: Any, asked_by: str
         ) from err
     if refreshed is None:
         return None
+    from meta_harness.planner import document_improve
+
     spec, read_from = refreshed
+    # Read, whether this review starts or not: a fix that merged keeps no reason the document could not be read, and the
+    # findings it applied read as revised when the document changed since its review.
+    await asyncio.to_thread(document_improve.was_read, goal, version(str(spec["text"])), events)
     item = item_of(spec, read_from)
     task = await review_run.start(DOCUMENT, goal, item, tasks, events, asked_by)
     if task is not None:
