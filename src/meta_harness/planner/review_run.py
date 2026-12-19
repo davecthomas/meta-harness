@@ -20,8 +20,9 @@ reviewers, its prompt, how a finding reads, and the step `collect` takes once th
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 import logging
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -50,7 +51,12 @@ class ReviewError(errors.NotNow, RuntimeError):
 
 
 class Subject(Protocol):
-    """What a review run asks of the thing it reviews. An item is one version of it, such as a plan as saved."""
+    """What a review run asks of the thing it reviews. An item is one version of it, such as a plan as saved.
+
+    `start` and `collect` call each method that may block in a worker thread, off the event loop: every one but
+    `written`, which they await, and the two log methods. `cancel`, `not_started` and `settle` are plain
+    functions, for their caller to run off the loop. config: the planning configuration, read once for each
+    review that starts."""
 
     # Its name in what the operator and the log read: "the plan was not reviewed".
     noun: str
@@ -82,15 +88,15 @@ class Subject(Protocol):
         """Whether the item may be reviewed now: by the planner itself, or for the person who asked."""
         ...
 
-    def owed(self, goal: dict, item: dict, found: list[dict]) -> bool:
+    def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any]) -> bool:
         """Whether the planner starts a review of the item by itself, given this run of reviews."""
         ...
 
-    def reviewers(self) -> list[str]:
+    def reviewers(self, config: dict[str, Any]) -> list[str]:
         """The candidates its review pins, in order; empty when there is none."""
         ...
 
-    def limit(self) -> Any:
+    def limit(self, config: dict[str, Any]) -> Any:
         """The spend limit of one review."""
         ...
 
@@ -102,8 +108,9 @@ class Subject(Protocol):
         """What the prompt needs that is read for each review, before its task is made."""
         ...
 
-    def prompt(self, goal: dict, item: dict, read: Any, earlier: list[dict[str, Any]]) -> str:
-        """What the reviewer is asked: the skill's text, the item, what `reads` gave, and the earlier findings."""
+    def prompt(self, goal: dict, item: dict, read: Any, earlier: list[dict[str, Any]], skill: str) -> str:
+        """What the reviewer is asked: the skill's text as given, the item, what `reads` gave, and the earlier
+        findings."""
         ...
 
     def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
@@ -123,6 +130,27 @@ class Subject(Protocol):
         ...
 
 
+# Every subject a review run reviews, by the start of its tasks' refs, each added by its own module (register).
+# The planner's startup checks each one's skill (check_settings).
+SUBJECTS: dict[str, Subject] = {}
+
+
+_S = TypeVar("_S", bound=Subject)
+
+
+def register(subject: _S) -> _S:
+    """Adds the subject to SUBJECTS. Returns it."""
+    SUBJECTS[subject.ref] = subject
+    return subject
+
+
+def check_settings() -> None:
+    """Raises RuntimeError when a subject's skill is missing or not locked, or when no subject is registered."""
+    if not SUBJECTS:
+        raise RuntimeError("no review subject is registered: the planner imports plan_review before it starts")
+    shipped_skills.check_locked([subject.skill for subject in SUBJECTS.values()])
+
+
 def policy_reviewers() -> list[str]:
     """The task policy's pull request reviewers, in order: read-only runs with the review tool. Empty when there is
     no policy to read."""
@@ -138,11 +166,6 @@ def skill_text(subject: Subject) -> str:
     """The reviewer's instructions: the shipped skill's text, without its frontmatter. Never the stored copy:
     the control plane puts this in a prompt, so a pull request decides what it says."""
     return shipped_skills.shipped_text(subject.skill)
-
-
-def check_skill(subject: Subject) -> None:
-    """Raises RuntimeError when the reviewer's skill is missing or not locked."""
-    shipped_skills.check_locked([subject.skill])
 
 
 def as_read(row: dict) -> dict:
@@ -211,6 +234,58 @@ def _this_run(subject: Subject, goal_id: str) -> list[dict]:
     return subject.this_run(goal_id, subject.rows(goal_id))
 
 
+def _planning_settings() -> dict[str, Any]:
+    """The planning configuration. What planning may spend unasked is counted against it, whatever the subject."""
+    # Imported here: planning imports a subject (plan_pass imports plan_review), which imports this module.
+    from meta_harness.planner import planning
+
+    return planning.settings()
+
+
+@dataclass(frozen=True)
+class _Decided:
+    """What a review that starts is given, decided off the event loop."""
+
+    config: dict[str, Any]
+    version: Any
+    row: dict | None
+    reviewers: list[str]
+    round_no: int
+    earlier: list[dict[str, Any]]
+    limit: Any
+
+
+def _decide(subject: Subject, goal: dict, item: dict, asked_by: str | None) -> _Decided | None:
+    """Whether the item gets a review now, and with what: None when it gets none. Reads the subject's rows and the
+    planning configuration once each, so it runs in a worker thread.
+
+    Raises:
+        ReviewError: The subject has no reviewer.
+    """
+    if not subject.may_review(goal, item, asked_by):
+        return None
+    found = _this_run(subject, goal["id"])
+    version = subject.version(item)
+    row = row_of(found, version)
+    if row is not None and not (asked_by and row["state"] in NOT_READ):
+        return None
+    config = _planning_settings()
+    if not asked_by and not subject.owed(goal, item, found, config):
+        return None
+    others = subject.reviewers(config)
+    if not others:
+        raise ReviewError(subject.no_reviewer)
+    return _Decided(
+        config=config,
+        version=version,
+        row=row,
+        reviewers=others,
+        round_no=row["round"] if row else len(found) + 1,
+        earlier=[f for r in found if r is not row for f in r["findings"] if f["status"] in (OPEN, REVISED)],
+        limit=subject.limit(config),
+    )
+
+
 async def start(
     subject: Subject, goal: dict, item: dict | None, tasks: Any, events: Any, asked_by: str | None = None
 ) -> dict | None:
@@ -225,36 +300,27 @@ async def start(
         ReviewError: The subject has no reviewer, planning may spend no more, or the task could not be started.
     """
     person = bool(asked_by) and asked_by != PLANNER
-    if item is None or not subject.may_review(goal, item, asked_by):
+    if item is None:
         return None
-    found = await asyncio.to_thread(_this_run, subject, goal["id"])
-    version = subject.version(item)
-    row = row_of(found, version)
-    if row is not None and not (asked_by and row["state"] in NOT_READ):
+    decided = await asyncio.to_thread(_decide, subject, goal, item, asked_by)
+    if decided is None:
         return None
-    if not asked_by and not subject.owed(goal, item, found):
-        return None
-    others = subject.reviewers()
-    if not others:
-        raise ReviewError(subject.no_reviewer)
-    reviewer = others[0]
-    round_no = row["round"] if row else len(found) + 1
-    earlier = [f for r in found if r is not row for f in r["findings"] if f["status"] in (OPEN, REVISED)]
-    limit = subject.limit()
+    version, row, round_no, reviewer = decided.version, decided.row, decided.round_no, decided.reviewers[0]
 
     if why := await asyncio.to_thread(planning_spend.runaway, goal["id"], tasks):
         subject.log_runaway(goal["id"], why)
         raise ReviewError(f"the {subject.noun} was not reviewed: {why}")
     if not person:
-        # Imported here: planning imports a subject (plan_pass imports plan_review), which imports this module.
-        from meta_harness.planner import planning
-
-        why = await asyncio.to_thread(planning_spend.refusal, goal, planning.settings(), tasks, events)
+        why = await asyncio.to_thread(planning_spend.refusal, goal, decided.config, tasks, events)
         if why:
             raise ReviewError(f"the {subject.noun} was not reviewed: {why}")
     read = await asyncio.to_thread(subject.reads, goal)
 
     def made() -> dict:
+        skill = skill_text(subject)
+        description = subject.prompt(goal, item, read, decided.earlier, skill)
+        if skill not in description:
+            raise ReviewError(f"its prompt leaves out the {subject.skill} skill. Report this to your Muxxy admin")
         repo, reads = goal_repos.run_repos(goal["repos"])
         return tasks.create(
             # One a person asked for is theirs, and is not counted as planning done unasked. One that follows a
@@ -266,11 +332,11 @@ async def start(
             task_type="plan",
             priority=goal["priority"],
             title=subject.title(goal),
-            description=subject.prompt(goal, item, read, earlier),
+            description=description,
             acceptance_checks=[],
             goal_id=goal["id"],
-            pin=",".join(others),
-            max_usd=str(limit),
+            pin=",".join(decided.reviewers),
+            max_usd=str(decided.limit),
         )
 
     try:
@@ -372,7 +438,7 @@ async def collect(
         _ended(subject, events, goal["id"], running["version"], running["round"], state, [], PLANNER)
         return {**running, "state": state}
     this_run = await asyncio.to_thread(subject.this_run, goal["id"], found)
-    findings = await subject.written(subject.parse(review, running["round"]))
+    findings = await subject.written(await asyncio.to_thread(subject.parse, review, running["round"]))
     # What the reviewer says of its earlier findings, on the rows that hold them.
     fixed = {str(p.get("id") or "").strip(): bool(p.get("fixed")) for p in review.get("previous") or []}
     for row in this_run:

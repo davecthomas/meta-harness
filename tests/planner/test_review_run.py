@@ -12,7 +12,7 @@ from psycopg.rows import dict_row
 from meta_harness import db
 from meta_harness.planner import plan_review, review_run
 
-from .test_planner import migrated, registry  # noqa: F401
+from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import _feature
 from .test_planning import world  # noqa: F401
 from .test_plan_review import _goal
@@ -50,13 +50,13 @@ class Notes:
     def may_review(self, goal: dict, item: dict, asked_by: str | None) -> bool:
         return bool(item.get("text"))
 
-    def owed(self, goal: dict, item: dict, found: list[dict]) -> bool:
+    def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any]) -> bool:
         return len(found) < 2
 
-    def reviewers(self) -> list[str]:
+    def reviewers(self, config: dict[str, Any]) -> list[str]:
         return self.named
 
-    def limit(self) -> Any:
+    def limit(self, config: dict[str, Any]) -> Any:
         return "3.50"
 
     def title(self, goal: dict) -> str:
@@ -65,9 +65,9 @@ class Notes:
     def reads(self, goal: dict) -> Any:
         return "what the notes are about"
 
-    def prompt(self, goal: dict, item: dict, read: Any, earlier: list[dict[str, Any]]) -> str:
+    def prompt(self, goal: dict, item: dict, read: Any, earlier: list[dict[str, Any]], skill: str) -> str:
         earlier_ids = " ".join(f["id"] for f in earlier)
-        return f"{review_run.skill_text(self)}\n\n{item['text']}\n{read}\nEarlier: {earlier_ids}"
+        return f"{skill}\n\n{item['text']}\n{read}\nEarlier: {earlier_ids}"
 
     def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
         return [
@@ -268,3 +268,50 @@ def test_the_plans_log_lines_keep_their_file_and_words(caplog):
         ("meta_harness.planner", "ERROR", "goal %s: no plan review was started: %s", "plan_review.py"),
         ("meta_harness.planner", "WARNING", "goal %s: could not read its plan review's task %s: %s", "plan_review.py"),
     ]
+
+
+def test_a_prompt_that_leaves_out_the_skill_starts_no_review(world, monkeypatch):  # noqa: F811
+    client, events, _, tasks = world
+    notes, goal = Notes(), _goal_of(client)
+    monkeypatch.setattr(notes, "prompt", lambda goal, item, read, earlier, skill: "Review this.")
+
+    with pytest.raises(review_run.ReviewError, match="leaves out the adversarial-plan-review skill"):
+        _start(notes, goal, {"version": 1, "text": "Notes."}, tasks, events)
+    assert notes.rows(goal["id"]) == [] and not [
+        t for t in tasks.tasks.values() if t.get("external_ref", "").startswith("note-review")
+    ]
+
+
+def test_startup_checks_the_skill_of_every_registered_subject(monkeypatch):
+    assert review_run.SUBJECTS[plan_review.PLAN.ref] is plan_review.PLAN
+    review_run.check_settings()
+    lost = Notes()
+    lost.skill = "no-such-skill"
+    monkeypatch.setitem(review_run.SUBJECTS, lost.ref, lost)
+    with pytest.raises(RuntimeError, match="no-such-skill"):
+        review_run.check_settings()
+    monkeypatch.setattr(review_run, "SUBJECTS", {})
+    with pytest.raises(RuntimeError, match="no review subject is registered"):
+        review_run.check_settings()
+
+
+def test_starting_the_plans_review_reads_the_planning_configuration_twice_off_the_loop(world, monkeypatch):  # noqa: F811
+    """Once for the review (review_run._decide), and once in plan_review.reviewers, which tests replace whole."""
+    import threading
+
+    from meta_harness.planner import planning
+
+    from .test_planning import _planned, draft
+
+    client, events, _, tasks = world
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
+    _planned(client, events, tasks, goal, [draft("store")])
+    plan = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()["plan"]
+    fresh = _goal(client, goal)
+    read, settings = [], planning.settings
+    monkeypatch.setattr(planning, "settings", lambda: read.append(threading.current_thread()) or settings())
+
+    task = asyncio.run(review_run.start(plan_review.PLAN, fresh, plan, tasks, events))
+
+    assert task is not None and len(read) == 2
+    assert threading.main_thread() not in read, "never on the event loop"

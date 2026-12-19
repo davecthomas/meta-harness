@@ -96,9 +96,12 @@ def review_limit(config: dict[str, Any]) -> Any:
     return (config.get("adversarial_review") or {}).get("max_usd") or config["max_usd"]
 
 
-def max_rounds() -> int:
+def max_rounds(config: dict[str, Any] | None = None) -> int:
+    """How many reviews one plan gets unasked: the planning configuration's `adversarial_review.max_rounds`.
+    config: the planning configuration, when the caller has read it."""
+    config = planning.settings() if config is None else config
     try:
-        found = int((planning.settings().get("adversarial_review") or {}).get("max_rounds", DEFAULT_ROUNDS))
+        found = int((config.get("adversarial_review") or {}).get("max_rounds", DEFAULT_ROUNDS))
     except (TypeError, ValueError):
         return DEFAULT_ROUNDS
     return found if found > 0 else DEFAULT_ROUNDS
@@ -107,11 +110,6 @@ def max_rounds() -> int:
 def skill_text() -> str:
     """The reviewer's instructions: the shipped skill's text, without its frontmatter (review_run.skill_text)."""
     return review_run.skill_text(PLAN)
-
-
-def check_settings() -> None:
-    """Raises RuntimeError when the reviewer's skill is missing or not locked."""
-    review_run.check_skill(PLAN)
 
 
 def parse(review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
@@ -146,9 +144,10 @@ def _block(text: str) -> str:
     return f"{text}\n\n" if text else ""
 
 
-def prompt(goal: dict, plan: dict, spec: dict | None, earlier: list[dict[str, Any]]) -> str:
+def prompt(goal: dict, plan: dict, spec: dict | None, earlier: list[dict[str, Any]], skill: str | None = None) -> str:
     """What the reviewer is asked (config/prompts/review-plan.txt): its instructions, the goal, its specification,
-    the plan in full with the planner's own summary and gaps, and on a later round its earlier findings."""
+    the plan in full with the planner's own summary and gaps, and on a later round its earlier findings. skill:
+    the instructions' text, when the caller has read it (skill_text)."""
     shown = (
         prompts.render(
             "review-plan-spec", name=spec["name"], body=task_text(spec["text"]).strip()[: specs.PROMPT_CHARS]
@@ -166,7 +165,7 @@ def prompt(goal: dict, plan: dict, spec: dict | None, earlier: list[dict[str, An
     )
     return prompts.render(
         "review-plan",
-        skill=skill_text(),
+        skill=skill_text() if skill is None else skill,
         title=goal.get("title") or "",
         statement=goal["statement"],
         repo=goal_repos.run_repos(goal["repos"])[0],
@@ -251,16 +250,17 @@ DUE_SECONDS = 180
 NONE, DUE, RUNNING, UNFINISHED, DONE = "", "due", "running", "unfinished", "done"
 
 
-def owed(goal: dict, plan: dict | None, found: list[dict]) -> bool:
+def owed(goal: dict, plan: dict | None, found: list[dict], config: dict[str, Any] | None = None) -> bool:
     """Whether the planner starts a review of the plan's newest version by itself: its goal has reviews on,
     the version is settled and has no review yet, and this run of reviews has rounds left. `maybe_start` and
-    `standing` both ask this, so the page never says a review is coming that the planner will not start."""
+    `standing` both ask this, so the page never says a review is coming that the planner will not start.
+    config: the planning configuration, when the caller has read it."""
     return bool(
         plan
         and goal.get("adversarial_review")
         and _settled(goal, plan)
         and review_run.row_of(found, plan["version"]) is None
-        and len(found) < max_rounds()
+        and len(found) < max_rounds(config)
     )
 
 
@@ -407,15 +407,15 @@ class Plan:
             return False
         return _settled(goal, item) or bool(asked_by and not item.get("invalid") and not goal.get("plan_task_id"))
 
-    def owed(self, goal: dict, item: dict, found: list[dict]) -> bool:
-        return owed(goal, item, found)
+    def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any]) -> bool:
+        return owed(goal, item, found, config)
 
-    def reviewers(self) -> list[str]:
+    def reviewers(self, config: dict[str, Any]) -> list[str]:
         """Every reviewer whose model family is not the planner's, in list order (pick)."""
-        return pick(str(planning.settings()["candidate"]), reviewers())
+        return pick(str(config["candidate"]), reviewers())
 
-    def limit(self) -> Any:
-        return review_limit(planning.settings())
+    def limit(self, config: dict[str, Any]) -> Any:
+        return review_limit(config)
 
     def title(self, goal: dict) -> str:
         return f"Review the plan: {goal.get('title') or goal['statement']}"[:300]
@@ -424,8 +424,8 @@ class Plan:
         """The goal's specification, which the prompt shows."""
         return specs.of(goal["id"])
 
-    def prompt(self, goal: dict, item: dict, read: Any, earlier: list[dict[str, Any]]) -> str:
-        return prompt(goal, item, read, earlier)
+    def prompt(self, goal: dict, item: dict, read: Any, earlier: list[dict[str, Any]], skill: str) -> str:
+        return prompt(goal, item, read, earlier, skill)
 
     def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
         return parse(review, round_no)
@@ -448,7 +448,7 @@ class Plan:
         )
 
 
-PLAN = Plan()
+PLAN = review_run.register(Plan())
 
 
 async def maybe_start(
