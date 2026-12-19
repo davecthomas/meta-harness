@@ -401,6 +401,15 @@ def stop_fields(stop: str) -> dict[str, Any]:
     return {"stops_after": stop}
 
 
+def asked_stop(stops_after: str | None, plan_only: bool | None) -> str | None:
+    """The stage a new goal's request asks it to stop after: its stops_after. A New goal page loaded before
+    stops_after, and saved after a deploy, sends only plan_only, and True there asks for plan. None when it asks for
+    neither: the goal stops after its type's last stage (for_new)."""
+    if stops_after is not None:
+        return stops_after
+    return PLAN if plan_only else None
+
+
 def for_new(new: store.NewGoal, has_spec: bool, stop: str | None = None) -> dict[str, Any]:
     """What a new goal stores of its type, its stop and its stage: the type its fields make it (worked_out), the stop
     its request names, else its type's last stage, and its type's first stage when the stage column says it

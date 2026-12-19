@@ -282,6 +282,9 @@ class GoalIn(BaseModel):
     create_epic: bool | None = None
     # The stage the goal stops after (goal_types): one its type offers. Left out: its type's last stage.
     stops_after: goal_types.Stop | None = None
+    # Sent alone by a New goal page loaded before stops_after and saved after a deploy: True asks for a stop after
+    # plan (goal_types.asked_stop). Read until the column goes (tests/test_compat.py).
+    plan_only: bool | None = None
     # The goal this one continues, by id (follow_on.py): its page links back, and its planning reads that goal's
     # record. Set by Add follow-on goal on a goal's Next steps.
     follows: str | None = Field(default=None, min_length=1, max_length=100)
@@ -2589,9 +2592,11 @@ def create_app(
         # A goal with a specification is planned from it, whatever else it takes in. Every goal is planned before
         # its work starts (goals.make); this one plans its issues from its own words.
         from_text = goal_types.plans_from_text(body.modality, body.spec is not None)
+        # The stage the request asks the goal to stop after, or None for its type's last.
+        stop = goal_types.asked_stop(body.stops_after, body.plan_only)
         if body.watch is not None:
             # The Self-healing system is a preset of a watch, and stops where a watch does.
-            watch.refuse_new(body.label, body.max_usd, from_text, body.stops_after or goal_types.WATCH.last)
+            watch.refuse_new(body.label, body.max_usd, from_text, stop or goal_types.WATCH.last)
         if body.watch is not None and not healing:
             # Its words come from its label: other words the person sent are refused, never dropped.
             watch.refuse_text(str(body.label), body.title, body.statement)
@@ -2642,6 +2647,7 @@ def create_app(
                     "follows",
                     "watch",
                     "stops_after",
+                    "plan_only",
                 }
             ),
             "watch": watched,
@@ -2657,7 +2663,7 @@ def create_app(
             # the sysadmin who started it.
             new = dataclasses.replace(new, owner=owners.SYSTEM, audience=owners.SYSADMIN)
         # Its type, from the fields that make it, the stop it asks for, and its first stage.
-        new = dataclasses.replace(new, **goal_types.for_new(new, has_spec=loaded is not None, stop=body.stops_after))
+        new = dataclasses.replace(new, **goal_types.for_new(new, has_spec=loaded is not None, stop=stop))
         store.check_new(new)
         # The paid pick runs last, once every check that costs nothing has passed: a refused request pays for no
         # model call. A goal whose repos Muxxy picks names no repo before it (repos_may_be_left_out).

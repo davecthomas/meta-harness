@@ -730,7 +730,7 @@ with no task, with `why` (the card's own line) and `waits_for` (the open issues 
 for an issue whose `card` is false, so no column and no "N of M tasks done" counts it. Its parts keep their "Split from"
 line. The Graph draws it as a node marked split into its parts, in no column, and the Table lists it as split into its parts.
 
-**The Repos page** (`console/src/features/repos`) lists each repo with an open goal or a registry entry, a failing
+**The Repos page** (`console/src/features/repos`) lists each repo with a running goal or a registry entry, a failing
 base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
 checked commit passes on the code host and in the sandbox, the fix task for a failing base, how long the checks
 usually take, the checks rerun in the last seven days, the repo's goals, tasks and pull requests, and the last change
@@ -1295,8 +1295,9 @@ stop is its `stops_after` column alone (`goal_types.stop_fields`). Code from bef
 column during a deploy, so the database keeps it in step with the stop (migration 0123's trigger). That migration
 also stored the stop of each goal saved before `stops_after`. A start from What's left that names no stop is Plan it
 first, as it always was, so a page from before `stops_after` that sends only `plan_only` starts no build its person
-did not see. A New goal page from before `stops_after` sends only `plan_only` too, which the create route no longer
-reads: such a goal builds, until the page reloads.
+did not see. A New goal page from before `stops_after` sends only `plan_only` too: a new version does not reload a
+page whose form is half filled, so the create route reads it when the request names no `stops_after`, and true there
+is a stop after `plan` (`goal_types.asked_stop`).
 
 - `goal_types.worked_out` works a new goal's type out from its fields. A watch of System health's label on a
   sysadmin goal is `self_healing` (`goal_types.is_self_healing`, which `self_healing.is_goal` asks), and any other
@@ -1311,7 +1312,7 @@ reads: such a goal builds, until the page reloads.
   by a stage move, and the plan and build stages follow from the status and the plan as before.
 
 `tests/test_compat.py` lists each piece of code kept for what came before (`LEGACY`), with the condition that ends it,
-and fails when any code names `plan_only`. The list only shrinks.
+and fails when code it does not list names `plan_only`. The list only shrinks.
 
 Every stage move is `goal_types.advance(goal, to, who, events)`: one `store.update` that sets the stage, the status
 the stage runs under (`goal_types.STAGE_STATUS`), the stop and how the stage ended together, on the condition that the
@@ -1382,7 +1383,7 @@ review", "Improved: ready to build" and "Planned").
 `service.rows` gives each row, and so do the other answers with a goal row: create, pause, Build this plan, Plan this
 document, cancel, complete, reopen and raise budget (`goal_types.as_served`). A short list of goals reads the columns
 the questions need (`goal_types.ASKED_COLUMNS`) and serves each goal's `started_at`, `stage`, `ending` and
-`ending_said` beside its status (`goal_types.stage_and_ending`): the search, similar goals, a repo's open goals, a
+`ending_said` beside its status (`goal_types.stage_and_ending`): the search, similar goals, a repo's running goals, a
 goal started from What's left and next steps' started goals. The console's `goalStatus` draws each of them from the
 `ending` the planner serves, and works out none itself, so a goal that stopped after its plan reads Planned
 everywhere. The planner serves no ending for a goal that ended its work: its status, `met` or `canceled`, says how

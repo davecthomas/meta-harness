@@ -18,12 +18,26 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "meta_harness"
 CONSOLE = ROOT / "console" / "src"
 
-# Each piece by its file and the name it goes by there, with the condition that ends it.
+# Each piece by its file and the name it goes by there, with the condition that ends it. A file that names plan_only
+# has an entry by that name.
 LEGACY: dict[str, str] = {
     "src/meta_harness/planner/migrations/0123_goal_plan_only_follows_stop.sql::goal_plan_only_follows_stop": (
         "The trigger keeps planner.goal.plan_only in step with stops_after for code from before that reads it. Ends "
         "once the pull request that took plan_only out of the code is deployed: a migration drops the trigger, its "
         "function and the plan_only column."
+    ),
+    "src/meta_harness/planner/goal_types.py::plan_only": (
+        "asked_stop reads a request's plan_only when it names no stops_after: a New goal page loaded before "
+        "stops_after, its form half filled, is not reloaded by a new version, and its Plan only must not build. Ends "
+        "with the migration that drops the plan_only column."
+    ),
+    "src/meta_harness/planner/service.py::plan_only": (
+        "GoalIn.plan_only, the field asked_stop reads. Ends with the migration that drops the plan_only column."
+    ),
+    "console/src/components/status.ts::Accepted with open findings": (
+        "The ending labels in the status table copy said.ENDINGS, for a page that draws a goal's ending with no "
+        "served words: a goal's dot in the history tree (GoalHistory.tsx, StatusIcon). Ends once each such page "
+        "takes the goal's ending_said, as its badge does (goalLabel)."
     ),
     "src/meta_harness/planner/goal_types.py::runs": (
         "A goal from a document that stores no stage is from before the review and improve stages, and runs neither. "
@@ -50,13 +64,14 @@ def test_each_piece_of_compat_code_is_still_there():
     assert gone == [], f"{gone} are gone: take them off LEGACY"
 
 
-def test_no_code_names_plan_only():
+def test_no_code_names_plan_only_but_what_legacy_lists():
     """A goal's stop is its stops_after column alone. The database keeps plan_only in step with it for code from
-    before (LEGACY's first entry), so no service or console file reads, writes or sends it, and the migration that
-    drops the column finds no code that names it (tests/test_migrations_only_add.py)."""
+    before (LEGACY's first entry), and only the reader of an older page's request names it, so the migration that
+    drops the column finds no other code that names it (tests/test_migrations_only_add.py)."""
     files = [*SRC.rglob("*.py"), *CONSOLE.rglob("*.ts"), *CONSOLE.rglob("*.tsx")]
-    found = [str(path.relative_to(ROOT)) for path in files if re.search(r"\bplan_only\b", path.read_text())]
-    assert found == [], (
-        f"{found} name plan_only. Ask goal_types where a goal stops (stop_of) and how it ended (ending). A request "
-        "names its stop as stops_after."
+    found = sorted(str(path.relative_to(ROOT)) for path in files if re.search(r"\bplan_only\b", path.read_text()))
+    listed = sorted(entry.split("::")[0] for entry in LEGACY if entry.endswith("::plan_only"))
+    assert found == listed, (
+        f"{sorted(set(found) - set(listed))} name plan_only. Ask goal_types where a goal stops (stop_of) and how it "
+        "ended (ending). A request names its stop as stops_after."
     )
