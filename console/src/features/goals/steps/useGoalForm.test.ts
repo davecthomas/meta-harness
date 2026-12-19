@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal } from "../../../api";
 import { useGoalForm } from "./useGoalForm";
+import { stopAfterTip, TIPS } from "../../help/tips";
 
 const GOAL = {
   id: "g-1",
@@ -83,6 +84,33 @@ test("the stop is the one picked while the goal's type offers it, else the type'
   // A type with one stop shows no Stop after and sends none: the planner stops it after its last stage.
   act(() => result.current.setSource("watch"));
   expect(result.current.stopsAfter).toBeNull();
+});
+
+test("while the list of goal types cannot be read, the form says why and offers every stop but a watch's", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ detail: "No such list." }), { status: 404, headers: { "Content-Type": "application/json" } })));
+  const { result } = renderHook(() => useGoalForm());
+  act(() => result.current.setSource("describe"));
+  await waitFor(() => expect(result.current.typesFailed?.error).toBeTruthy());
+  expect(result.current.stopChoices).toEqual(["review", "improve", "plan", "build"]);
+  expect(result.current.stopsAfter).toBe("build");
+  expect(result.current.reviewsFirst).toBe(false);
+  // A stop before the plan, in the order of every stage.
+  act(() => result.current.setStopAfter("improve"));
+  expect(result.current.stopsBeforePlan).toBe(true);
+  act(() => result.current.setStopAfter("plan"));
+  expect([result.current.stopsBeforePlan, result.current.plansOnly]).toEqual([false, true]);
+  // A document is reviewed before it is planned, whatever the list would say.
+  act(() => result.current.setSource("spec"));
+  expect(result.current.reviewsFirst).toBe(true);
+  // A watching goal plans each issue as it comes: it is offered no stop.
+  act(() => result.current.setSource("watch"));
+  expect([result.current.stopChoices, result.current.stopsAfter]).toEqual([[], null]);
+});
+
+test("Stop after's tip says what each stage offered does, and only those", () => {
+  expect(stopAfterTip(["plan", "build"])).toBe(`${TIPS.stopAfter} Plan makes the issues and builds nothing. Build makes the issues and builds them.`);
+  expect(stopAfterTip(["plan", "build"])).not.toContain("document");
+  expect(stopAfterTip(["review", "improve", "plan", "build"])).toContain("Improve fixes the document in a pull request.");
 });
 
 test("fromGoal reads a spec goal and a watch", () => {

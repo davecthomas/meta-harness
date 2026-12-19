@@ -1362,7 +1362,8 @@ reads the document where it lives and starts its planning run (`service.plan_doc
 the stop to `build` as before. New goal's step 3 asks **Stop after** for every type: the stages the type may stop
 after, as `GET /v1/goals/types` serves them (`may_stop_after`), with its last stage picked (`steps/useGoalForm.ts`).
 Issues and a description offer Plan or Build, and a document Review, Improve, Plan or Build. A type that may stop
-after one stage only, a watch and the Self-healing system, shows no control and sends no stop. New goal sends
+after one stage only, a watch and the Self-healing system, shows no control and sends no stop. While the list cannot
+be read, the control says why and offers every stage, and the create route refuses one the type lacks. New goal sends
 `stops_after`, with `plan_only` beside a stop of `plan` for a planner from before `stops_after`. Change goal shows the
 saved stop the same way, locked, and sends none. The create route refuses a stop the type does not offer, and writes
 `plan_only` beside a stop of `plan`.

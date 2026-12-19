@@ -113,7 +113,7 @@ export function NewGoal() {
     if (selfHealing) setReached((now) => Math.max(now, 4));
   }, [selfHealing]);
   const { chosen, setChosen, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn, refs, setRefs, label, setLabel, tracker, setTracker, trackerSettings, setTrackerSettings, spec, setSpec, createEpic, autonomy, setAutonomy, budget, setBudget, overage, priority, parallel, reviews, setReviews, startAfter, startNames, labeled, setLabeled } = form;
-  const { asked, untracked, trackerTitle, plansOnly, stopsAfter, reviewsFirst, viaLabel, takesAssigned, madeAnswer } = form;
+  const { asked, untracked, trackerTitle, plansOnly, stopsAfter, stopsBeforePlan, reviewsFirst, viaLabel, takesAssigned, madeAnswer } = form;
   const [editingTitle, setEditingTitle] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   // Counts up to write the description again for the same issues.
@@ -286,13 +286,13 @@ export function NewGoal() {
         : Boolean(statement.trim());
   // Every goal is planned before its work starts. The main button names what pressing it sets going: at a level
   // that approves its own plan, the build too.
-  // A goal from a document is reviewed first, and one that stops after its review or its improvement is not planned.
-  const reviewsOnly = stopsAfter === "review" || stopsAfter === "improve";
-  const builds = approvesItself(autonomy) && !plansOnly && !reviewsOnly;
+  // A goal from a document is reviewed first, and one that stops before its plan (stopsBeforePlan) is not planned.
+  const builds = approvesItself(autonomy) && !plansOnly && !stopsBeforePlan;
+  const improves = stopsAfter === "improve";
   const startLabel = watching
     ? "Start watching"
-    : reviewsOnly
-      ? "Save and review"
+    : stopsBeforePlan
+      ? improves ? "Save, review, and improve" : "Save and review"
       : reviewsFirst
         ? builds ? "Save, review, plan, and build" : "Save, review, and plan"
         : builds ? "Save, plan, and build" : "Save and plan";
@@ -801,8 +801,8 @@ export function NewGoal() {
               <Text size="sm" c="dimmed" ta="right" data-testid="plan-note">
                 {watching
                   ? "Start watching makes the goal active at once. Muxxy plans each issue as it comes in. Stop watching on the goal's page lets the goal finish what it holds and end."
-                  : reviewsOnly
-                  ? "Save and review starts Muxxy's review of the document. Its findings show on the goal's page. Muxxy plans nothing until you press Plan this document."
+                  : stopsBeforePlan
+                  ? `${startLabel} starts Muxxy's review of the document. ${improves ? "When a finding blocks, Muxxy fixes the document in a pull request and reviews it again. " : ""}The findings show on the goal's page. Muxxy plans nothing until you press Plan this document.`
                   : approvesItself(autonomy)
                   ? `${startLabel} starts ${startsFirst}. At ${AUTONOMY[autonomy].label} Muxxy approves the plan itself${untracked ? "" : `, creates its issues in ${trackerTitle}`}${plansOnly ? " and stops there" : " and starts the tasks"}. Choose another level to approve the plan yourself.`
                   : `${startLabel} starts ${startsFirst}. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`}

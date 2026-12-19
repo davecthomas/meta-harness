@@ -1,7 +1,7 @@
 // Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { LabelTip } from "../../../components/ui";
-import { TIPS } from "../../help/tips";
+import { stopAfterTip } from "../../help/tips";
 import { Anchor, Button, Checkbox, Group, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconListCheck } from "@tabler/icons-react";
 import type { ReactNode } from "react";
@@ -14,6 +14,7 @@ import { specName } from "../SpecDraft";
 import { LabelIssues } from "./LabelIssues";
 import { StepPanel } from "./StepPanel";
 import { LockedValue } from "./locked";
+import { ReadFailed } from "../../../components/ReadFailed";
 import type { GoalForm } from "./useGoalForm";
 
 // The most a described change may hold, as the planner takes it (planner/goal_changes.py MAX_TEXT).
@@ -178,13 +179,15 @@ export function MadeOfStep(props: {
         ) : (
           <Checkbox label="Create an epic for this goal, and add child work items" checked={createEpic} onChange={(e) => form.setCreateEpic(e.currentTarget.checked)} data-testid="create-epic" />
         ))}
-      {/* The stages the goal's type may stop after (useGoalForm), with its last stage picked. A type with one shows none. */}
+      {/* The stages the goal's type may stop after (useGoalForm), with its last stage picked. A type with one shows none.
+          While the list of goal types cannot be read, it says why and offers every stage. */}
       {stopsAfter &&
         (locked.has("stopAfter") ? (
           <LockedValue lead="Stop after.">{STAGE_LABEL[stopsAfter]}</LockedValue>
         ) : (
           <Stack gap={4}>
-            <LabelTip label="Stop after" info={TIPS.stopAfter} />
+            <LabelTip label="Stop after" info={stopAfterTip(form.stopChoices)} />
+            {form.typesFailed && <ReadFailed what="where the goal may stop" error={form.typesFailed.error} more={form.typesFailed.more} />}
             <SegmentedControl
               data={form.stopChoices.map((stage) => ({ value: stage, label: STAGE_LABEL[stage] }))}
               value={stopsAfter}

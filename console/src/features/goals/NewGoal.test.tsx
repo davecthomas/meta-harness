@@ -391,6 +391,7 @@ test("a goal planned from an uploaded spec sends the file, with the title and de
 test.each([
   ["Build", "build", "Save, review, and plan"],
   ["Plan", "plan", "Save, review, and plan"],
+  ["Improve", "improve", "Save, review, and improve"],
   ["Review", "review", "Save and review"],
 ])("a goal from a document stops after the stage picked: %s", async (stage, sent, label) => {
   const created: Record<string, unknown>[] = [];
@@ -409,7 +410,10 @@ test.each([
   expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(stops.getByRole("radio", { name: stage }));
   await next(3);
-  fireEvent.click(await screen.findByRole("button", { name: label }));
+  const button = await screen.findByRole("button", { name: label });
+  // A stop after Improve says the document is fixed in a pull request.
+  expect(screen.getByTestId("plan-note").textContent?.includes("Muxxy fixes the document in a pull request")).toBe(sent === "improve");
+  fireEvent.click(button);
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0].stops_after).toBe(sent);
@@ -710,6 +714,47 @@ test.each([["Plan"], ["Build"]])("a described goal offers Stop after, on Build a
     expect(created[0].stops_after).toBe("build");
     expect(created[0]).not.toHaveProperty("plan_only");
   }
+});
+
+// The list of goal types that cannot be read: step 1 says why, and offers each card by the label the console keeps.
+const NO_TYPES = (url: string) => (url === "/v1/goals/types" ? respond({ detail: "No such list." }, 404) : null);
+
+test("when the list of goal types cannot be read, Stop after says why, offers every stage and sends the one picked", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], NO_TYPES);
+  show();
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+
+  expect(within(screen.getByTestId("step-3")).getByTestId("read-failed").textContent).toContain("Could not read where the goal may stop");
+  const stops = await stopAfter();
+  expect(stops.getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["review", "improve", "plan", "build"]);
+  expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(stops.getByRole("radio", { name: "Plan" }));
+  await next(3);
+  fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
+  await waitFor(() => expect(created.length).toBe(1));
+  expect(created[0]).toMatchObject({ stops_after: "plan", plan_only: true });
+});
+
+test("when the list of goal types cannot be read, a document still says Muxxy reviews it before it plans", async () => {
+  stub([], [], (url) =>
+    NO_TYPES(url) ?? (url === "/v1/goals/draft-from-spec" ? respond({ title: "Data export", statement: "Users can export their data as CSV.", spec: "exports-prd.md" }) : null),
+  );
+  show();
+  await pick("spec");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.click(screen.getByRole("radio", { name: "Upload a file" }));
+  const file = new File(["# Exports\n"], "exports-prd.md", { type: "text/markdown" });
+  fireEvent.change(screen.getByTestId("spec-field").querySelector("input[type=file]")!, { target: { files: [file] } });
+  await screen.findByTestId("spec-loaded");
+  await next(3);
+
+  expect(await screen.findByRole("button", { name: "Save, review, and plan" })).toBeTruthy();
+  expect(screen.getByTestId("plan-note").textContent).toContain("starts Muxxy's review of the document");
 });
 
 test("a goal on issues that exist offers Stop after and sends the stage picked", async () => {

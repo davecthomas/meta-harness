@@ -153,17 +153,26 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const untracked = !!current?.built_in;
   const trackerTitle = current?.title ?? "the tracker";
   // The goal's type as the planner serves it (GET /v1/goals/types): its stages, and the ones it may stop after.
-  const kind = useData(api.goalTypes()).data?.types?.find((type) => type.name === source);
-  // Stop after offers the stages the type may stop after, and shows only when it offers more than one. Until the
-  // list is read it offers none.
-  const stopChoices = STAGES.filter((stage) => kind?.may_stop_after.includes(stage));
-  // Whether the goal's document is reviewed before it is planned: its type's first stage is review.
-  const reviewsFirst = kind?.stages[0] === "review";
+  const types = useData(api.goalTypes());
+  const kind = types.data?.types?.find((type) => type.name === source);
+  // Why the list of goal types could not be read, while it never was: Stop after says so above its choices.
+  const typesFailed = !types.data && types.error ? { error: types.error, more: types.more } : null;
+  // The type's stages in order, or every stage while the list is not read.
+  const stages: readonly Stage[] = kind?.stages ?? STAGES;
+  // Stop after offers the stages the type may stop after, and shows only when it offers more than one. While the
+  // list cannot be read it offers every stage, and the planner refuses one the type lacks. A watching goal plans
+  // each issue as it comes, so it is offered none then. Until the first read ends it offers none.
+  const stopChoices = kind ? STAGES.filter((stage) => kind.may_stop_after.includes(stage)) : typesFailed && source && !watching ? STAGES : [];
+  // Whether the goal's document is reviewed before it is planned: its type's first stage is review. While the list
+  // is not read, a goal from a document is.
+  const reviewsFirst = kind ? kind.stages[0] === "review" : source === "spec";
   // What the goal is sent and the page says: only what this start shows. The stop picked while the type offers it,
   // else the type's last stage. Null while Stop after does not show, so the goal stops after its type's last stage.
-  const lastStage = kind?.stages[kind.stages.length - 1] ?? null;
+  const lastStage = stages[stages.length - 1];
   const stopsAfter: Stage | null = stopChoices.length < 2 ? null : stopAfter && stopChoices.includes(stopAfter) ? stopAfter : lastStage;
   const plansOnly = stopsAfter === "plan";
+  // Whether the goal stops before it is planned: after its document's review, or once its fix lands.
+  const stopsBeforePlan = stopsAfter !== null && stages.includes("plan") && stages.indexOf(stopsAfter) < stages.indexOf("plan");
   const reviewing = offers(source, "more") && reviews;
   const viaLabel = useMemo(() => (labeled ?? []).filter((i) => !i.held_by).map((i) => i.ref), [labeled]);
   const takesAssigned = asked.some((s) => s.name === "assigned" && s.kind === "switch") && trackerSettings.assigned === "yes";
@@ -229,7 +238,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     spec, setSpec, createEpic, setCreateEpic, stopAfter, setStopAfter, autonomy, setAutonomy, budget, setBudget,
     overage, setOverage, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
     startNames, setStartNames, labeled, setLabeled,
-    watching, asked, untracked, trackerTitle, stopChoices, stopsAfter, plansOnly, reviewsFirst, reviewing, viaLabel, takesAssigned,
+    watching, asked, untracked, trackerTitle, typesFailed, stopChoices, stopsAfter, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
     whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,
   };
 }
