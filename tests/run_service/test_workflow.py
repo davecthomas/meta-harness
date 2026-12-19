@@ -193,11 +193,11 @@ async def env():
         yield environment
 
 
-async def _run(env: WorkflowEnvironment, script: Script, spend: str = "10.00"):
+async def _run(env: WorkflowEnvironment, script: Script, spend: str = "10.00", **more):
     async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=script.activities()):
         return await env.client.execute_workflow(
             RunTask.run,
-            RunTaskInput(task="Fix the bug.", spend_limit_usd=spend),
+            RunTaskInput(task="Fix the bug.", spend_limit_usd=spend, **more),
             id=f"run-task-test-{uuid.uuid4().hex[:8]}",
             task_queue=QUEUE,
         )
@@ -526,3 +526,15 @@ def test_the_workflow_keeps_no_cause_list_of_its_own():
         if isinstance(value, ast.Set | ast.Tuple | ast.List):
             named = {e.value for e in value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)}
             assert not named & causes, f"line {node.lineno}: a cause list failures.py does not own: {named & causes}"
+
+
+@pytest.mark.parametrize(
+    ("kind", "words"),
+    [(None, "the planning run finished"), ("document_review", "the review run finished")],
+)
+async def test_a_planning_task_and_a_review_task_each_say_what_their_run_did(env, kind, words):
+    script = Script(ends={TIERS["standard"][0].label: ("FINISHED", "completed")})
+
+    result = await _run(env, script, task_type="plan", task_kind=kind)
+
+    assert result.outcome_reason.startswith(words)
