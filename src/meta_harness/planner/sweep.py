@@ -118,6 +118,7 @@ from meta_harness.planner import (
     copies,
     cost_facts,
     covered,
+    document_fix,
     epics,
     filings,
     goal_moves,
@@ -940,23 +941,27 @@ async def new_task(
     is for (tasks/kinds.py), "" for an ordinary task. `tests/planner/test_starting_work.py` fails code that makes a
     goal's task another way.
 
-    One kind has no plan: the fix of a reviewing goal's document (kinds.DOCUMENT_FIX), which the review that asked for
-    it stands in for, and which runs only while its goal reviews. A fix issue becomes a task only then, from the
-    prompt the improve stage writes (document_improve.file_fix), so no plan covers it.
+    A reviewing goal runs only the tasks of its review and its fix (kinds.WHILE_REVIEWING), and has no plan: the review
+    that asked for the fix of its document (kinds.DOCUMENT_FIX) stands in for one. A fix issue becomes a task only
+    then, from the prompt the improve stage writes (document_improve.file_fix), so no plan covers it, and no task of
+    any other kind is ever made from it (document_fix.filed_as).
 
     Raises:
         Unplanned: The goal is not under way, or its plan does not cover the issue, or a fix is asked of a goal that
-            does not review its document, or another task of a reviewing goal's.
+            does not review its document, or another task of a reviewing goal's, or the issue is a fix issue.
         TaskApiError: The Task API refused the task or did not answer.
     """
-    if (goal.get("status") == goal_types.REVIEWING) != (kind == kinds.DOCUMENT_FIX):
-        if kind == kinds.DOCUMENT_FIX:
+    reviewing = goal.get("status") == goal_types.REVIEWING
+    if reviewing != (kind in kinds.WHILE_REVIEWING):
+        if not reviewing:
             raise Unplanned(f"{ref}: it fixes goal {goal['id']}'s document, which runs only while the goal reviews it")
         raise Unplanned(f"{ref}: goal {goal['id']} is reviewing its document, so no task starts. Plan it first")
-    if kind == kinds.DOCUMENT_FIX:
+    if reviewing:
         return await asyncio.to_thread(
             tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], kind=kind, **fields
         )
+    if await asyncio.to_thread(document_fix.filed_as, goal["id"], ref):
+        raise Unplanned(f"{ref}: it fixes goal {goal['id']}'s document, which runs only while the goal reviews it")
     if goal.get("status") not in ("active", "budget_exhausted") or store.started(goal) != "active":
         raise Unplanned(f"{ref}: goal {goal['id']} has no approved plan, so no task starts. Plan it first")
     if not ran_before and not await asyncio.to_thread(_plan_covers, goal["id"], ref):
@@ -1026,6 +1031,12 @@ def _ran_for_person(goal_id: str, ref: str, task_id: str, step: str, fix_at: str
         return held
 
 
+def _fix_before_kinds(goal: dict, issue: Issue) -> bool:
+    """For a task made before kinds were kept (tests/test_compat.py LEGACY): whether its issue was filed as a fix of the
+    goal's document (document_fix.filed_as)."""
+    return document_fix.filed_as(goal["id"], issue.ref)
+
+
 async def _retake(
     task_id: str, goal: dict, issue: Issue, tasks: TaskClient, result: SweepResult, done: list[dict] | None = None
 ) -> None:
@@ -1049,7 +1060,8 @@ async def _retake(
             # A person closed its pull request without merging: that is a no to this work, not a task to run
             # again with a fresh spend limit. Retry on its page takes it up when they mean it to.
             return
-        if kinds.of(task) == kinds.DOCUMENT_FIX:
+        kind = kinds.of(task)
+        if kind == kinds.DOCUMENT_FIX or (kind is None and await asyncio.to_thread(_fix_before_kinds, goal, issue)):
             # The fix of the goal's document runs again only on its owner's Improve again, from the findings, never
             # from the issue (document_improve.again).
             return
@@ -1263,7 +1275,7 @@ async def _watch_pull_requests(
             if pull.state in ("open", "draft"):
                 await _record_checks(goal, task, pull, host, events)
             else:
-                await _record_end(goal, task, pull, tasks, events, result)
+                await end_by_pull_request(goal, task, pull, tasks, events, result)
         except (CodeHostError, TaskApiError) as err:
             result.errors.append(f"{task['id']}: {err}")
 
@@ -1319,7 +1331,7 @@ async def _watch_canceled_pull_requests(
             continue
         if task["status"] in AT_PULL_REQUEST:
             try:
-                await _record_end(goal, task, pull, tasks, events, result)
+                await end_by_pull_request(goal, task, pull, tasks, events, result)
             except TaskApiError as err:
                 result.errors.append(f"{task['id']}: {err}")
             continue
@@ -1360,11 +1372,13 @@ async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_h
     )
 
 
-async def _record_end(
+async def end_by_pull_request(
     goal: dict, task: dict, pull: PullRequest, tasks: TaskClient, events: Events, result: SweepResult
 ) -> None:
     """A merged pull request closes its task; one closed without merging cancels it (pulls.end_of). One the wait for its
-    checks closed and GitHub would not reopen ends nothing: a person reopens it (pulls.left_closed)."""
+    checks closed and GitHub would not reopen ends nothing: a person reopens it (pulls.left_closed). The sweep's watch
+    and the Task Manager's remedy for a task whose pull request ended (supervisor/remedies/end_at_pull_request.py) end a
+    task this way."""
     if pulls.left_closed(task, pull):
         return
     status, reason = pulls.end_of(pull.state)

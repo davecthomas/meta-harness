@@ -51,6 +51,10 @@ class TaskClient:
     def get(self, task_id: str) -> dict:
         return self._call("GET", f"/v1/tasks/{task_id}")
 
+    def seed(self, task_id: str) -> str | None:
+        """The text a document fix's first commit adds (store.seed), None for any other task."""
+        return self._call("GET", f"/v1/tasks/{task_id}/seed").get("seed")
+
     def retry(
         self, task_id: str, max_usd: str | None = None, actor: str | None = None, complexity: str | None = None
     ) -> dict:

@@ -107,6 +107,16 @@ def newest(goal_id: str) -> Fix | None:
     return found[-1] if found else None
 
 
+def filed_as(goal_id: str, ref: str) -> bool:
+    """Whether the issue was filed as a fix of the goal's document, however that fix ended: its task runs only while the
+    goal improves its document, from the prompt the improve stage writes, never from the issue (sweep.new_task)."""
+    with db.session(autocommit=True) as conn:
+        found = conn.execute(
+            "SELECT 1 FROM planner.document_fix WHERE goal_id = %s AND ref = %s", (goal_id, ref)
+        ).fetchone()
+    return found is not None
+
+
 def landed(goal_id: str) -> bool:
     """Whether a fix of the goal's document has merged: the document was improved."""
     return any(fix.state == LANDED for fix in rows(goal_id))

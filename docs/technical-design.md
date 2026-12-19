@@ -1463,9 +1463,12 @@ The document is the shared review run's second subject (`document_review.Documen
   starts its planning run. A finding that blocks on a goal that stops later than its review runs the improve stage
   when the review leaves a fix, and waits as above when it does not. The planning prompt of a goal whose document went through review lists the findings still open
   (`plan-goal-review-findings`), for the plan to cover.
-- **While it reviews.** The scheduler admits the goal's review runs and its fix's task, by their kind
-  (`tasks/kinds.py` `WHILE_REVIEWING`), and no other task (`scheduler/admission.py` `_goal_hold`). A task made before
-  kinds were kept is admitted by the review's ref, or as the task of the fix the goal serves as under way
+- **While it reviews.** The scheduler admits the goal's review runs and its fix tasks, by their kind
+  (`tasks/kinds.py` `WHILE_REVIEWING`, the one list of what a reviewing goal runs), and no other task
+  (`scheduler/admission.py` `_goal_hold`). That includes the tasks of its older fixes, so a person's
+  Retry or Start over of the task of a fix Muxxy no longer runs (one left, landed or followed by a newer fix) answers
+  with Improve again instead (`said.FIX_TASK_LEFT`, `tasks/service.py` `_fix_left`). A task made before kinds were
+  kept is admitted by the review's ref, or as the task of the goal's fix under way, as the planner serves the goal
   (`admission._before_kinds`, listed in `tests/test_compat.py`). Deprovisioning a user pauses their `reviewing` goals as it pauses the rest. Plan again, and a saved
   change to the goal, say to change the document and press Review again (`said.REVIEW_FIRST`).
 
@@ -1490,9 +1493,12 @@ and the review's round, and so one fix issue, never a second.
   settles, acceptance checks and a `Paths:` line naming only the document. The draft carries its size, so it is never
   split. Its task is a `docs` task of kind `document_fix` (`tasks/kinds.py`) made through `sweep.new_task`, which
   makes a task of that kind only for a `reviewing` goal, and no other task for one: the review that asked for it
-  stands in for the plan. That is the one task `sweep.new_task` makes for a goal with no approved plan, and no sweep
-  makes a task of that kind again from its issue once the goal is past its review. Its one path is the document's
-  file, and its seed, kept on the task's row, is the document as Muxxy read it when the pull request adds a new file.
+  stands in for the plan. That is the one task `sweep.new_task` makes for a goal with no approved plan. No task of
+  another kind is ever made from a fix issue (`document_fix.filed_as`), and no sweep makes its canceled task again
+  from the issue, known by its kind, or before kinds by its issue (`sweep._fix_before_kinds`, listed in
+  `tests/test_compat.py`). Its one path is the document's file. Its seed is the document as Muxxy read it, when the
+  pull request adds a new file: the Task API keeps it with the task, and serves it only from a read of its own
+  (`GET /v1/tasks/{id}/seed`), since it may hold a whole document and every list of tasks holds the task's row.
   The task's prompt holds the locked skill `document-improve` (`config/skills/document-improve/`),
   the document's place and the findings as written (`improve-document`), never the issue. The run service wraps it
   in `document-improve-v1`. The task counts against the goal's budget as any task does.
@@ -1513,13 +1519,15 @@ and the review's round, and so one fix issue, never a second.
 - **Who merges.** The goal's autonomy decides, as for any task: at Chill and Standard the person merges, and at
   Assertive and YOLO Muxxy merges once checks and review pass. At every level, a fix whose pull request changes any
   other file is held for its owner (`document_fix.held`, and `held_local` for a local repo's merge); the owner's
-  Merge on the task's page merges it. A held merge says who it waits on in one field of its answer,
+  Merge on the task's page merges it, and so is a fix that names no one file. A held merge says who it waits on in one
+  field of its answer,
   `MergeResult.held`: `improve` here, `operator` for a change to a path only an operator merges. The workflow records
-  the kind for it (`failures.HELD_KINDS`: `improve_held`, `held_for_operator`), the failure reading carries it as one
+  the kind for it (`failures.HELD_KINDS`: `improve_held`, `held_for_operator`), the failure reading holds it as one
   fact (`failures.Read.held`), and one rule picks what the Task Manager asks (`rules._HELD`: `improve_merge_held`,
   `merge_held`). A merge's answer from a worker from before the field says it in its detail's first words
-  (`workflows.held_of`). The Task Manager reads the fix of a `reviewing` goal as an active goal's task, by its kind
-  (`supervisor/loop.py` `_goal_state`). The run service knows a fix by the kind and the one path on its request, for
+  (`workflows.held_of`). The Task Manager reads each fix task of a `reviewing` goal as an active goal's task, by its
+  kind (`supervisor/loop.py` `_goal_state`): when it retries the task of a fix that ended without landing, the fix is
+  under way again, as on a person's Retry. The run service knows a fix by the kind and the one path on its request, for
   the first commit and the hold alike. A request with no kind, from a workflow from before kinds or for a task made
   before them, is known by the fix's row, as before (`run_service/document_fix.py` `_before_kinds`, listed in
   `tests/test_compat.py`).
@@ -1530,9 +1538,11 @@ and the review's round, and so one fix issue, never a second.
   says each change once). The improve stage then reads the end its task recorded (`document_improve.turn`). The watch
   runs under the goal's lock, as a sweep does. A copy that does not lead skips it, so a request it serves during a
   deploy never waits for the lead, and the leading copy's next pass watches instead. What it could not do is kept for
-  the goal's page under its own name and logged once while it stays the same (`swept`, `WATCH`), and a `planning`
-  goal whose last watch could not finish is watched at its turns until one does, so its fix issue's tracker hears
-  what its review could not tell it. Nothing is written after a turn the planner's stop canceled.
+  the goal's page under its own name and logged once while it stays the same (`swept`, `WATCH`). A `planning` goal is
+  watched at its turns while the tracker of one of its fix issues is owed what the task says, as the database has it
+  (`document_improve.tracker_owed`), so its fix issue hears what its review could not tell it, after a restart too.
+  Once the goal neither reviews nor plans, what its watch could not do leaves its page and GET /v1/supervisor
+  (`watched_only`). Nothing is written after a turn the planner's stop canceled.
   Jira and Muxxy's own tracker close an issue only when told. Where Muxxy's own tracker is set up, a GitHub goal's
   tracker is `WithOwn` (`trackers/router.py`), under which a GitHub issue takes only a close: the merge's done, and a
   close of an issue whose task found the work done. No planning run plans over a fix issue, open or closed: its

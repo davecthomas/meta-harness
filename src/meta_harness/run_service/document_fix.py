@@ -28,14 +28,15 @@ from meta_harness.tasks.client import TaskClient
 HELD_WORDS = "held for its owner"
 
 
-def path_of(task_id: str, kind: str | None, only_path: str, task_type: str) -> str:
-    """The one file a document's fix edits, which its pull request may change alone and still be merged by Muxxy, or ""
-    for any other task. kind and only_path: as the request carries them; kind None for a task or a workflow from
-    before kinds, whose type and fix's row say (`_before_kinds`)."""
+def path_of(task_id: str, kind: str | None, only_path: str, task_type: str) -> str | None:
+    """The one file a document's fix edits, which its pull request may change alone and still be merged by Muxxy: ""
+    for a fix that names no one file, whose pull request is always held (`held`), and None for any other task. kind and
+    only_path: as the request carries them; kind None for a task or a workflow from before kinds, whose type and fix's
+    row say (`_before_kinds`)."""
     if kind is not None:
-        return only_path if kind == kinds.DOCUMENT_FIX else ""
+        return only_path if kind == kinds.DOCUMENT_FIX else None
     found = _before_kinds(task_id, task_type)
-    return found[0] if found else ""
+    return found[0] if found else None
 
 
 def seed_of(task_id: str, kind: str | None, only_path: str, task_type: str) -> tuple[str, str] | None:
@@ -50,7 +51,7 @@ def seed_of(task_id: str, kind: str | None, only_path: str, task_type: str) -> t
         return (found[0], found[1]) if found and found[1] is not None else None
     if kind != kinds.DOCUMENT_FIX or not only_path or not task_id:
         return None
-    seed = _tasks().get(task_id).get("seed")
+    seed = _tasks().seed(task_id)
     return (only_path, str(seed)) if seed is not None else None
 
 
@@ -103,7 +104,13 @@ async def held_local(only: str, repo: str, base: str, head_sha: str) -> str:
 
 def _why(only: str, paths: set[str], unlisted: bool) -> str:
     """Why a fix of the document at `only` that changes `paths` is held for its owner, or "" when it changes the
-    document alone. unlisted: the code host lists only some of its files."""
+    document alone. only "": the fix names no one file, so nothing tells which change is the document's. unlisted: the
+    code host lists only some of its files."""
+    if not only:
+        return (
+            f"{HELD_WORDS}: it fixes the goal's document but does not name the document's file. Muxxy merges a "
+            "document's fix only when it changes the document alone. Read the change, then use Merge on the task's page."
+        )
     others = sorted(paths - {only})
     if unlisted:
         shown = "more files than GitHub lists"

@@ -314,7 +314,7 @@ async def _kind_before_kinds(request: RunTaskInput, pinned: Any, title: str) -> 
     if request.task_type != "docs":
         return ""
     fixes = await asyncio.to_thread(document_fix.path_of, request.task_id, None, "", request.task_type)
-    return task_kinds.DOCUMENT_FIX if fixes else ""
+    return task_kinds.DOCUMENT_FIX if fixes is not None else ""
 
 
 def _title_from(text: str, limit: int = 72) -> str:
@@ -3643,14 +3643,18 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
         async with merge_lock(request.repo):
             # A document's fix merges by itself only when it changes the document alone, at every level.
             only = (
-                ""
+                None
                 if request.by_operator
                 else await asyncio.to_thread(
                     document_fix.path_of, request.task_id, request.task_kind, request.only_path, request.task_type
                 )
             )
             if code_hosts.is_local(request.repo):
-                kept = await document_fix.held_local(only, request.repo, request.base, request.head_sha) if only else ""
+                kept = (
+                    await document_fix.held_local(only, request.repo, request.base, request.head_sha)
+                    if only is not None
+                    else ""
+                )
                 if kept:
                     return MergeResult(state="blocked", detail=kept, held=failures.HELD_IMPROVE)
                 state, sha, head, detail = await code_hosts.merge_local(request.repo, request.base, request.head_sha)
@@ -3668,7 +3672,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                         ),
                         held=failures.HELD_OPERATOR,
                     )
-                kept = await document_fix.held(only, repo, number) if only else ""
+                kept = await document_fix.held(only, repo, number) if only is not None else ""
                 if kept:
                     return MergeResult(state="blocked", detail=kept, held=failures.HELD_IMPROVE)
                 state, sha, head, detail = await code_hosts.of().merge_pull_request(

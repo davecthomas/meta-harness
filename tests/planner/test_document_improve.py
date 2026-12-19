@@ -322,6 +322,63 @@ def test_a_merge_its_tracker_refused_is_told_at_a_later_turn_and_logged_once(wor
     assert written == [], "a planning goal whose watch finished is not watched again"
 
 
+@pytest.mark.parametrize("watch_raised", [False, True])
+def test_a_planning_goal_tells_its_fix_issue_after_the_planner_restarted(world, host, told, monkeypatch, watch_raised):  # noqa: F811
+    """What a planning goal's fix issue is owed is read from the database (document_improve.tracker_owed), so neither a
+    restart, which empties what the planner kept in memory, nor a watch that raised before it kept anything, leaves
+    the issue untold."""
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    ref = document_fix.newest(goal["id"]).ref
+    told["fails"] = TrackerError("502 the tracker did not answer", retryable=True, status=502)
+    if watch_raised:
+        watch = sweep.watch_goal
+
+        async def raises(*args, **kwargs):
+            # It records the pull request's end, then raises before anything keeps what it could not tell.
+            await watch(*args, **kwargs)
+            raise RuntimeError("the watch stopped")
+
+        monkeypatch.setattr(sweep, "watch_goal", raises)
+    _merged(client, tasks, host, goal)
+    passes = {**document_reviews.CLEAN, "previous": [{"id": "d1-1", "fixed": True}]}
+    planning = document_reviews.ends(client, events, tasks, goal, passes)
+    assert planning["status"] == "planning" and (ref, DONE) not in told["told"]
+
+    # The planner restarts, as every deploy restarts it: what the process kept in memory is gone.
+    client.app.state.sweeps.clear()
+    told["fails"] = None
+    if watch_raised:
+        monkeypatch.setattr(sweep, "watch_goal", watch)
+    document_reviews.turn(client)
+
+    assert (ref, DONE) in told["told"], "the planning turn tells the fix issue its pull request merged"
+
+
+def test_a_watch_error_leaves_the_goals_page_once_the_goal_is_no_longer_watched(world, host, told):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _fix_task(tasks, goal).update(pr_url=PR, status="running")
+    told["fails"] = TrackerError("502 the tracker did not answer", retryable=True, status=502)
+    document_reviews.turn(client)
+    assert (client.app.state.sweeps.get(goal["id"]) or {}).get("errors"), "the watch's failure is on the goal's page"
+
+    canceled = client.post(f"/v1/goals/{goal['id']}/cancel", headers=OPERATOR)
+    assert canceled.status_code == 200, canceled.text
+    # Its follow-up, and every later pass of the planner: none watches a canceled goal.
+    client.app.state.label_watch.swept(goal["id"], [])
+    document_reviews.turn(client)
+
+    shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert not (shown.get("sweep") or {}).get("errors"), (shown.get("sweep") or {}).get("errors")
+    failing = client.get("/v1/supervisor", headers=OPERATOR).json()["sweeps_failing"]
+    assert goal["id"] not in failing, "GET /v1/supervisor no longer counts it as failing"
+
+
 @pytest.mark.parametrize("where", ["task_api", "blocked"])
 def test_a_failure_while_telling_the_tracker_leaves_the_turn_and_is_tried_again(world, host, told, monkeypatch, where):  # noqa: F811
     from meta_harness.planner import tracker_progress
@@ -1277,6 +1334,29 @@ def test_a_failed_fix_task_the_task_manager_retries_stays_under_way(world, host)
     assert "improve_again" not in [n["action"] for n in _needs(client, goal)]
 
 
+def test_an_ended_fixs_task_the_task_manager_retries_on_its_own_runs_the_fix_again(world, host):  # noqa: F811
+    """The Task Manager reads every fix task of a reviewing goal as an active goal's task, by its kind, the one whose fix
+    ended included: when it retries that task on its own, the fix is under way again, as on a person's Retry."""
+    from meta_harness.supervisor import loop
+
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fix = _fix_task(tasks, goal)
+    _failed(fix)
+    document_reviews.turn(client)
+    assert document_fix.newest(goal["id"]).state == "ended"
+    assert loop._goal_state(_read_goal(goal), fix) == "active", "the Task Manager may move it on"
+
+    _failed(fix, RETRIES)
+    fix.update(status="queued", standing=None)
+    document_reviews.turn(client)
+
+    assert document_fix.newest(goal["id"]).state == "running", "the fix is under way again"
+    assert "improve_again" not in [n["action"] for n in _needs(client, goal)]
+
+
 def test_review_again_after_a_fix_ended_goes_back_to_review(world, host):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
@@ -1465,12 +1545,17 @@ async def test_new_task_makes_only_a_document_fix_for_a_reviewing_goal_and_never
         await sweep.new_task(tasks, active, f"github:{REPO}#999997", kind=kinds.DOCUMENT_FIX, repo=REPO, title="t")
 
 
-def test_a_canceled_fix_task_of_an_active_goal_is_never_made_again_from_its_issue(world, host):  # noqa: F811
+@pytest.mark.parametrize("before_kinds", [False, True])
+def test_a_canceled_fix_task_of_an_active_goal_is_never_made_again_from_its_issue(world, host, before_kinds):  # noqa: F811
+    """By its kind, or for a task made before kinds were kept, by its issue: one a fix was filed as (sweep's
+    _fix_before_kinds)."""
     client, events, tracker, tasks = world
     goal = _goal(client)
     _in_a_file(goal, host)
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
     fix = _fix_task(tasks, goal)
+    if before_kinds:
+        fix.pop("kind", None)
     fix.update(status="canceled", status_reason="canceled by an operator")
     with db.session(autocommit=True) as conn:
         conn.execute("UPDATE planner.goal SET status = 'active', plan_approved_at = now() WHERE id = %s", (goal["id"],))
@@ -1485,6 +1570,44 @@ def test_a_canceled_fix_task_of_an_active_goal_is_never_made_again_from_its_issu
     assert (swept.json()["retaken"], swept.json()["errors"]) == ([], []), "the sweep never tries to make it again"
 
     assert len(tasks.tasks) == made and fix["status"] == "canceled", "it runs again only on Improve again"
+
+
+def test_the_tasks_a_reviewing_goal_runs_are_the_kinds_its_review_and_improve_stages_make(world, host):  # noqa: F811
+    """kinds.WHILE_REVIEWING is the one list of them: the scheduler admits them while every other task of the goal
+    waits, and sweep.new_task makes no other task for a reviewing goal."""
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    made = {t["kind"] for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]}
+    assert made == set(kinds.WHILE_REVIEWING)
+
+
+@pytest.mark.parametrize("ran_before", [False, True])
+async def test_no_ordinary_task_is_ever_made_from_a_fix_issue_of_an_active_goal(world, host, ran_before):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fix = _fix_task(tasks, goal)
+    fix.update(status="canceled", status_reason="canceled by an operator")
+    with db.session(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.goal SET status = 'active', plan_approved_at = now(), stage = 'build' WHERE id = %s",
+            (goal["id"],),
+        )
+    made = len(tasks.tasks)
+
+    with pytest.raises(sweep.Unplanned, match="fixes goal .* document, which runs only while the goal reviews it"):
+        await sweep.new_task(tasks, _read_goal(goal), fix["external_ref"], ran_before=ran_before, repo=REPO, title="t")
+    with pytest.raises(sweep.Unplanned, match="runs only while the goal reviews it"):
+        await sweep.new_task(
+            tasks, _read_goal(goal), fix["external_ref"], kind=kinds.DOCUMENT_FIX, repo=REPO, title="t"
+        )
+
+    assert len(tasks.tasks) == made
 
 
 def test_the_fix_task_is_an_active_goals_task_to_the_task_manager_by_its_kind_or_before_kinds_by_its_fix(

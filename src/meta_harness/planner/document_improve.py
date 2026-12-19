@@ -787,6 +787,35 @@ async def turn(
     return False
 
 
+def tracker_owed(goal_id: str, tracker: Any, tasks: Any) -> bool:
+    """Whether the tracker of one of the goal's fix issues is owed what its task says now (tracker_progress.owed), read
+    from the database: a fix that landed as its closed task, any other as the Task API has it. A planning goal, which
+    no sweep covers, is watched while it is (service.plan_turn), so its fix issue hears what its turns in review could
+    not tell it, even after the planner restarted. A task the Task API would not give counts as owed: the watch tries,
+    and says why it could not. tracker: the goal's tracker."""
+    fixes = {fix.ref: fix for fix in document_fix.rows(goal_id) if fix.ref}
+    if not fixes:
+        return False
+    with db.session(autocommit=True) as conn:
+        held = [link for link in store.links(conn, goal_id) if link["ref"] in fixes and link.get("task_id")]
+    progress = tracker_progress.writes(tracker)
+    for link in held:
+        if not progress and link.get("state") != "open":
+            continue
+        fix = fixes[link["ref"]]
+        if fix.state == document_fix.LANDED:
+            # Its task closed with its pull request merged, and stays so: asked as that, with no read of it.
+            task = {"id": link["task_id"], "status": "closed", "pr_url": fix.pr_url}
+        else:
+            try:
+                task = tasks.get(link["task_id"])
+            except TaskApiError:
+                return True
+        if tracker_progress.owed(tracker, link, task) is not None:
+            return True
+    return False
+
+
 def _merged(task: dict[str, Any]) -> bool:
     """Whether the fix's closed task closed with its pull request merged, as its end was recorded: by its run's merge,
     or by the goal's watch of the pull request (sweep.watch_goal), which closes a task whose pull request merged and

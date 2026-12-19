@@ -58,7 +58,7 @@ COLUMNS = (
     "pr_url, head_sha, created_at, updated_at, attempts, waiting_on, retries, resume, review_claimed_by, "
     "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by, "
     "stopped_by_switch, restart_retries, reason_kind, reason_facts, reads, reason_author, work_began_at, waits_on, "
-    "kind, seed"
+    "kind"
 )
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
@@ -405,6 +405,17 @@ def get(conn: psycopg.Connection, task_id: str) -> dict:
     if row is None or not owners.sees_goal(conn, row["goal_id"]):
         raise NotFound(task_id)
     return _jsonable(row)
+
+
+def seed(conn: psycopg.Connection, task_id: str) -> str | None:
+    """The text a document fix's first commit adds, for a fix that adds the document as a new file (NewTask.seed), or
+    None. Read alone, never on the task's row: it may hold a whole document, which no list of tasks carries."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT goal_id, seed FROM tasks.task WHERE id = %s", (task_id,))
+        row = cur.fetchone()
+    if row is None or not owners.sees_goal(conn, row[0]):
+        raise NotFound(task_id)
+    return row[1]
 
 
 def find(conn: psycopg.Connection, caller: str | None, external_ref: str) -> dict:

@@ -160,7 +160,8 @@ async def load_task(task_id: str) -> TaskSpec:
 
 def _only_path(task: dict) -> str:
     """For a document's fix (kinds.DOCUMENT_FIX): its one path, the document's file, which its pull request may change
-    alone and still be merged by Muxxy. "" for any other task."""
+    alone and still be merged by Muxxy. "" for any other task, and for a fix with no one path, whose merge the kind
+    holds for its owner all the same (document_fix.path_of)."""
     paths = list(task.get("paths") or [])
     return str(paths[0]) if kinds.of(task) == kinds.DOCUMENT_FIX and len(paths) == 1 else ""
 

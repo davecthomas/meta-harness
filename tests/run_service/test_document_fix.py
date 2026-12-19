@@ -66,12 +66,12 @@ def fix(conn):
 
 @pytest.fixture
 def seeded(monkeypatch) -> str:
-    """A fix task by its kind that adds the document as a new file, its seed on its row in the Task API: its id."""
+    """A fix task by its kind that adds the document as a new file, its seed kept by the Task API: its id."""
     task_id = f"t-{uuid.uuid4().hex[:8]}"
 
     class Tasks:
-        def get(self, asked: str) -> dict:
-            return {"id": asked, "kind": kinds.DOCUMENT_FIX, "paths": [DOC], "seed": SEED.rstrip("\n")}
+        def seed(self, asked: str) -> str:
+            return SEED.rstrip("\n")
 
     monkeypatch.setattr(document_fix, "_tasks", lambda: Tasks())
     return task_id
@@ -188,8 +188,8 @@ async def test_the_harness_activity_makes_the_first_commit_only_for_a_fix(
     fix: str, origin: Path, tmp_path: Path, monkeypatch, task_type: str, kind: str | None, made: bool
 ):
     class Tasks:
-        def get(self, asked: str) -> dict:
-            return {"id": asked, "kind": kinds.DOCUMENT_FIX, "paths": [DOC], "seed": SEED.rstrip("\n")}
+        def seed(self, asked: str) -> str:
+            return SEED.rstrip("\n")
 
     monkeypatch.setattr(document_fix, "_tasks", lambda: Tasks())
 
@@ -282,6 +282,21 @@ async def test_a_fix_that_changes_another_file_waits_on_its_owner_at_every_level
     assert (await ActivityEnvironment().run(activities.merge_pr, by_owner)).state == "merged"
 
 
+async def test_a_fix_that_names_no_one_file_is_held_for_its_owner_whatever_it_changes(monkeypatch):
+    merges = _merging(monkeypatch, [{"path": DOC, "previous_path": None}])
+
+    held = await ActivityEnvironment().run(
+        activities.merge_pr, _merge("t-fix", task_kind=kinds.DOCUMENT_FIX, only_path="")
+    )
+
+    assert held.state == "blocked" and merges == [] and held.held == failures.HELD_IMPROVE
+    assert held.detail.startswith(f"{document_fix.HELD_WORDS}: it fixes the goal's document but does not name")
+    assert document_fix.path_of("t-fix", kinds.DOCUMENT_FIX, "", "docs") == ""
+    assert document_fix.path_of("t-fix", "", "", "docs") is None, "any other task is no fix"
+    by_owner = _merge("t-fix", by_operator=True, task_kind=kinds.DOCUMENT_FIX, only_path="")
+    assert (await ActivityEnvironment().run(activities.merge_pr, by_owner)).state == "merged"
+
+
 @pytest.mark.db
 async def test_a_fix_made_before_kinds_is_read_by_its_fix_row_and_a_kind_says_without_it(fix: str, monkeypatch):
     # During a deploy the run workflow of a worker from before kinds sends none, and one from before the type was
@@ -319,7 +334,7 @@ async def test_another_docs_task_merges_as_any_task_does(fix: str, monkeypatch):
     merged = await ActivityEnvironment().run(activities.merge_pr, _merge("t-not-a-fix"))
 
     assert merged.state == "merged" and merges == [7]
-    assert document_fix.path_of("t-not-a-fix", None, "", "docs") == "", "no fix's row names it"
+    assert document_fix.path_of("t-not-a-fix", None, "", "docs") is None, "no fix's row names it"
 
 
 def _branch(origin: Path, tmp_path: Path, files: dict[str, str], name: str = "mh/fix") -> str:

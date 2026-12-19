@@ -36,6 +36,7 @@ from meta_harness import code_hosts
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import explain, failures, ledger, moves, pulls, standing
 from meta_harness.tasks import (
+    kinds,
     leaderboard,
     performance,
     questions,
@@ -240,6 +241,20 @@ def _goal_of(task: dict) -> dict | None:
         return None
     with db.session(autocommit=True) as conn:
         return goal_store.get(conn, task["goal_id"])
+
+
+def _fix_left(task: dict) -> bool:
+    """Whether the task is the fix of its goal's document (kinds.DOCUMENT_FIX) that Muxxy no longer runs: not the task
+    of the goal's newest fix, or that fix landed or was left. Its goal runs every fix task while it reviews its
+    document (scheduler/admission.py), so a person's Retry of this one answers with Improve again, which runs the
+    goal's newest fix from its findings (planner/document_improve.py). The task of a fix under way, or of one that
+    ended without landing, runs again as before."""
+    from meta_harness.planner import document_fix
+
+    if kinds.of(task) != kinds.DOCUMENT_FIX or not task.get("goal_id"):
+        return False
+    fix = document_fix.newest(str(task["goal_id"]))
+    return fix is None or fix.task_id != task["id"] or fix.state not in (document_fix.RUNNING, document_fix.ENDED)
 
 
 def retry_coming(task: dict, standing: dict | None, now: datetime | None = None) -> dict:
@@ -644,6 +659,14 @@ def create_app(
         [task] = rows([found])
         return task
 
+    @app.get("/v1/tasks/{task_id}/seed")
+    def read_seed(task_id: str, who: Caller = Depends(caller)) -> dict:
+        """The text a document fix's first commit adds (`seed`, None for any other task), read apart from the task's row,
+        which every list of tasks carries."""
+        with app.state.pool.connection() as conn:
+            visible(store.get(conn, task_id), who)
+            return {"seed": store.seed(conn, task_id)}
+
     @app.post("/v1/tasks/{task_id}/cancel")
     def cancel(task_id: str, body: CancelIn | None = None, who: Caller = Depends(caller)) -> dict:
         reason = (body or CancelIn()).reason
@@ -714,7 +737,9 @@ def create_app(
                 "Send the task back with `POST /v1/tasks/{id}/drive`"
             )
         with app.state.pool.connection() as conn:
-            visible(store.get(conn, task_id), who)
+            found = visible(store.get(conn, task_id), who)
+            if action in ("retry", "restart") and _fix_left(found):
+                raise errors.NotNow(said.FIX_TASK_LEFT)
             task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity)
         emit_status(task, previous, who.actor)
         if action == "restart":

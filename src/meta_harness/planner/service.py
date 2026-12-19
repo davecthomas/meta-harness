@@ -1002,11 +1002,11 @@ def create_app(
         is read, a review that is due starts, and a yolo goal takes its plan's recommended step
         (planner/yolo.py). No step is skipped because an earlier one returned: a plan the page's read saved
         used to miss its review that way. An intake whose run is starting has nothing of its own to collect,
-        review or approve yet (plan_pass.STARTING). A goal in `planning` whose last watch could not finish, in its
-        review most often, has its watch first, which no sweep does while it plans (watch_one): its fix issue's
-        tracker hears what its turns in review could not tell it."""
-        if goal["status"] == "planning" and watch_failed(goal["id"]):
-            await watch_one(goal)
+        review or approve yet (plan_pass.STARTING). A goal in `planning` whose fix issue's tracker is owed what its task
+        says has its watch first, which no sweep does while it plans (watch_one): it hears what the goal's turns in
+        review could not tell it."""
+        if goal["status"] == "planning":
+            await watch_one(goal, owed_only=True)
         waits = await asyncio.to_thread(plan_pass.now, goal)
         if waits in plan_pass.STARTS_FIRST_RUN:
             # Its issues' statuses, or the goal's autonomy, may have changed since its owner was asked.
@@ -1069,12 +1069,13 @@ def create_app(
     # What each goal's document review last could not do, so the same failure is logged once.
     document_failures: dict[str, str] = {}
 
-    async def watch_one(goal: dict) -> None:
+    async def watch_one(goal: dict, owed_only: bool = False) -> None:
         """The sweep's watch of a goal no sweep covers whose tasks still run (sweep.watch_goal): its open pull requests
         are read and their ends recorded, and its trackers told what changed. Under the goal's lock, as a sweep and a
         follow-up write the same progress, so a tracker never gets one comment twice. What it could not do is kept for
         the goal's page under its own name (swept, WATCH), and logged once while it stays the same. Its failure never
-        stops the rest of the goal's turn."""
+        stops the rest of the goal's turn. owed_only: only while the tracker of one of its fix issues is owed what its
+        task says (document_improve.tracker_owed), as the database has it; else what it could not do before is done."""
         if not passes.leads():
             # Only the copy that leads holds a goal's lock, and its next pass watches the goal: a request this copy
             # serves during a deploy never waits for the lead.
@@ -1082,7 +1083,11 @@ def create_app(
 
         async def watched() -> None:
             async with goal_lock(goal["id"]):
-                result = await sweep.watch_goal(goal, tracker, tasks, events, host)
+                told = goal_tracker(tracker, goal)
+                if owed_only and not await asyncio.to_thread(document_improve.tracker_owed, goal["id"], told, tasks):
+                    result = SweepResult(goal["id"])
+                else:
+                    result = await sweep.watch_goal(goal, tracker, tasks, events, host)
             swept(goal["id"], result.errors, source=WATCH)
 
         await passes.part("watch of a goal's pull requests and trackers", watched)
@@ -1092,10 +1097,20 @@ def create_app(
         with app.state.pool.connection() as conn:
             return store.list_goals(conn, [goal_types.REVIEWING])
 
-    def watch_failed(goal_id: str) -> bool:
-        """Whether the goal's last watch could not finish (watch_one): what it could not do stays under WATCH until a
-        watch does it."""
-        return bool(((app.state.sweeps.get(goal_id) or {}).get("by_source") or {}).get(WATCH))
+    def watched_goals() -> set[str]:
+        """The goals watch_one watches: each reviewing goal at its turn, and each planning goal while its fix issue's
+        tracker is owed."""
+        with app.state.pool.connection() as conn:
+            return {goal["id"] for goal in store.list_goals(conn, [goal_types.REVIEWING, "planning"])}
+
+    async def watched_only() -> None:
+        """Drop the watch's errors of each goal it no longer watches (watched_goals): one paused, canceled or gone on
+        to work. A watch that failed before then would stay on the goal's page, and GET /v1/supervisor would count the
+        goal as failing, with nothing left to do about it."""
+        goal_ids = await asyncio.to_thread(watched_goals)
+        for goal_id, record in list(app.state.sweeps.items()):
+            if goal_id not in goal_ids and (record.get("by_source") or {}).get(WATCH):
+                swept(goal_id, [], source=WATCH)
 
     async def review_turn(goal: dict) -> None:
         """A reviewing goal's turn. First its watch (watch_one), as a sweep watches an active goal's tasks: the pull
@@ -1122,9 +1137,11 @@ def create_app(
         await each(await listed(reviewing_goals, "reviews"), review_turn, "turn of its document's review")
 
     async def plans_turn() -> None:
-        """Every planning goal's turn (plan_turn), one goal's failure never stopping the next goal's."""
+        """Every planning goal's turn (plan_turn), one goal's failure never stopping the next goal's. Then the watch's
+        errors of goals it no longer watches go (watched_only)."""
         await each(await listed(planning_goals, "plans"), plan_turn, "turn of its plan")
         await each(await listed(paused_drafting, "paused plans"), collect_paused, "collecting of its revised plan")
+        await passes.part("dropping the watch's errors of goals it no longer watches", watched_only)
 
     async def follow_up_one(goal: dict, late: bool = False) -> SweepResult:
         async with goal_lock(goal["id"]):

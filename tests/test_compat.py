@@ -61,6 +61,11 @@ LEGACY: dict[str, str] = {
         "A task with no kind, which a task client from before kinds made, is a document's review by its ref and its "
         "fix by the goal's served document_fix. Ends once no tasks.task row with no kind is queued or blocked."
     ),
+    "src/meta_harness/planner/sweep.py::_fix_before_kinds": (
+        "A canceled task with no kind is a fix's when its issue was filed as a fix of the goal's document, so the "
+        "sweep never makes it again from its issue. Ends once no tasks.task row with no kind is canceled in an open "
+        "goal."
+    ),
     "src/meta_harness/supervisor/loop.py::_fix_before_kinds": (
         "A task with no kind is a reviewing goal's fix when it is the task of the fix under way. Ends once no "
         "tasks.task row with no kind is open."
