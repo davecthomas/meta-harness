@@ -1162,7 +1162,8 @@ for a goal with no `plan_approved_at`, and the check constraint `goal_active_has
 Resume, reopen and a raised budget move a goal with no approved plan back to the stage it was in (`store.started`,
 which asks `goal_types.started_status`): `reviewing` for a goal still in review, else `planning`. A goal that stopped
 after a stage is never started this way: it offers only its next stage's button and Cancel, and
-`POST /v1/goals/{id}/complete` refuses it (`said.STOPPED_NOT_MET`). A goal saved
+`POST /v1/goals/{id}/complete` refuses it (`said.STOPPED_NOT_MET`), as it refuses a goal paused in its review or
+its improvement (`goal_types.KEPT_STAGES`, `said.IN_REVIEW_NOT_MET`). A goal saved
 with `start: false` stays `paused` until its first resume. Migration 0089 moved each goal under way with no plan to
 `planning`, and that goal's first plan decides on all its issues, those with a task too. An issue is covered when
 the plan decided on it and kept it, or on the issue it was split from (`store.plan_covers`): an issue added back
@@ -1386,8 +1387,11 @@ The document is the shared review run's second subject (`document_review.Documen
 - **A finding that blocks.** The goal stays `reviewing` and waits. The need `review_document` (`actions.py`, served in
   `GET /v1/needs`) offers **Review again** (`POST /v1/goals/{id}/document-review`), which reads the document again
   and reviews it, and **Accept as it is** (`POST /v1/goals/{id}/document-review/accept`), which leaves the findings
-  open and moves the goal on. A review that did not finish waits with the same two buttons. Every goal waits this
-  way, whatever its stop. Away from the goal's page, the need's button is **Open the findings**, which opens the
+  open and moves the goal on. When the review leaves a fix, the need offers a third, **Improve the document**
+  (`POST /v1/goals/{id}/document-improve`), which moves the goal's stop on to `improve` and fixes it in a pull
+  request. A review that did not finish waits with Review again and Accept as it is. A goal waits this way only
+  when it stops after its review, or when the review leaves no fix; any other goal runs the improve stage at once.
+  Away from the goal's page, the need's button is **Open the findings**, which opens the
   goal at them, as Approve the plan opens the plan. Accept on a goal whose review never ran ends it "Accepted
   without a review" (`unreviewed`), and Accept while a review runs is answered that a review is running.
 - **The end of the review.** With no finding that blocks, or once accepted, a goal that stops after its review
