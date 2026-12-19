@@ -7,7 +7,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from meta_harness import db
-from meta_harness.planner import actions, plan_review, planning, planning_spend, plans
+from meta_harness.planner import actions, plan_review, planning, planning_spend, plans, review_run
 
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import _feature, _planned, draft
@@ -16,6 +16,11 @@ from .test_planning import world  # noqa: F401
 
 async def _no_issues(goal: dict) -> list:
     return []
+
+
+def is_plan_review(task: dict) -> bool:
+    """Whether a planning task is a plan's review, by the external ref its review run gave it (review_run.ref_of)."""
+    return str(task.get("external_ref") or "").startswith((f"{plan_review.REF}:", f"{plan_review.REF}-asked:"))
 
 
 def _goal(client, goal: dict) -> dict:
@@ -122,7 +127,7 @@ def test_the_review_pins_every_reviewer_of_another_family_in_order(world, monkey
     other = [c for c in other if plan_review.engine_of(c) != planner][:2]
     monkeypatch.setattr(plan_review, "reviewers", lambda: [other[0], same, other[1]])
     _review(client, tasks, events, goal)
-    task = next(t for t in tasks.tasks.values() if plan_review.is_review(t))
+    task = next(t for t in tasks.tasks.values() if is_plan_review(t))
     assert task["pin"] == ",".join(other)
 
 
@@ -136,12 +141,12 @@ def test_with_one_reviewer_of_another_family_the_pin_is_that_one_alone(world, mo
     )
     monkeypatch.setattr(plan_review, "reviewers", lambda: [only])
     _review(client, tasks, events, goal)
-    task = next(t for t in tasks.tasks.values() if plan_review.is_review(t))
+    task = next(t for t in tasks.tasks.values() if is_plan_review(t))
     assert task["pin"] == only
 
 
 def test_a_reviews_findings_are_read_from_what_the_review_tool_records():
-    found = plan_review.parse({"findings": [ORDER, ADVICE, {"body": "No kind given."}]}, 2)
+    found = plan_review.PLAN.parse({"findings": [ORDER, ADVICE, {"body": "No kind given."}]}, 2)
 
     assert found[0] == {
         "id": "r2-1",
@@ -333,7 +338,7 @@ def test_a_goal_without_review_gets_none_and_one_can_still_be_asked_for(world): 
     asked = client.post(f"/v1/goals/{goal['id']}/plan/review", headers=OPERATOR)
     assert asked.status_code == 200, asked.text
     assert asked.json()["review"]["state"] == "running"
-    task = next(t for t in tasks.tasks.values() if plan_review.is_review(t))
+    task = next(t for t in tasks.tasks.values() if is_plan_review(t))
     assert task["external_ref"].startswith("plan-review-asked:") and not planning_spend.is_unasked(task)
     again = client.post(f"/v1/goals/{goal['id']}/plan/review", headers=OPERATOR)
     assert again.status_code == 409 and "cannot be reviewed now" in again.json()["detail"]
@@ -395,12 +400,12 @@ def test_a_plan_is_marked_while_its_review_runs_so_nothing_asks_for_its_approval
     from meta_harness.planner import plan_review
 
     running = {"state": "running", "version": 2}
-    monkeypatch.setattr(plan_review, "rows", lambda goal_id: [{"state": "done", "version": 1}, running])
+    monkeypatch.setattr(review_run, "rows", lambda subject, goal_id: [{"state": "done", "version": 1}, running])
 
     assert plan_review.marked("g-1", {"version": 2})["reviewing"] is True
     assert plan_review.marked("g-1", {"version": 3})["reviewing"] is False, "a review of an earlier version"
     assert plan_review.marked("g-1", None) is None
-    monkeypatch.setattr(plan_review, "rows", lambda goal_id: [{"state": "done", "version": 2}])
+    monkeypatch.setattr(review_run, "rows", lambda subject, goal_id: [{"state": "done", "version": 2}])
     assert plan_review.marked("g-1", {"version": 2})["reviewing"] is False
 
 
@@ -480,7 +485,7 @@ def test_approving_while_a_review_runs_cancels_it_keeps_its_findings_and_approve
     assert approved.status_code == 200, approved.text
     assert tasks.tasks[task["id"]]["status"] == "canceled"
     assert _goal(client, goal)["status"] == "active"
-    [review] = plan_review.rows(goal["id"])
+    [review] = review_run.rows(plan_review.PLAN, goal["id"])
     assert review["state"] == "canceled" and [f["id"] for f in review["findings"]] == ["r1-1"]
 
 
@@ -529,7 +534,7 @@ def test_planning_again_while_a_review_runs_leaves_it_running(world):  # noqa: F
 
     assert replanned.status_code == 202, replanned.text
     assert tasks.tasks[task["id"]]["status"] == before != "canceled"
-    assert plan_review.rows(goal["id"])[-1]["state"] == "running"
+    assert review_run.rows(plan_review.PLAN, goal["id"])[-1]["state"] == "running"
     assert replanned.json()["review"]["state"] == "running"
 
 
@@ -545,7 +550,7 @@ def test_an_approval_refused_leaves_the_running_review_alone(world):  # noqa: F8
     second = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
     assert second.status_code == 409 and second.json()["error"] == "ApprovalRunning"
     assert tasks.tasks[task["id"]]["status"] != "canceled"
-    assert plan_review.rows(goal["id"])[-1]["state"] == "running"
+    assert review_run.rows(plan_review.PLAN, goal["id"])[-1]["state"] == "running"
 
     with db.connect(autocommit=True) as conn:
         plans.end_approval(conn, goal["id"], None)
@@ -555,7 +560,7 @@ def test_an_approval_refused_leaves_the_running_review_alone(world):  # noqa: F8
     invalid = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
     assert invalid.status_code == 409, invalid.text
     assert tasks.tasks[task["id"]]["status"] != "canceled"
-    assert plan_review.rows(goal["id"])[-1]["state"] == "running"
+    assert review_run.rows(plan_review.PLAN, goal["id"])[-1]["state"] == "running"
 
 
 def test_a_version_just_saved_asks_nothing_while_its_review_is_about_to_start(world):  # noqa: F811

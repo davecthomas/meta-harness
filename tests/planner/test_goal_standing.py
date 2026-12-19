@@ -2,6 +2,7 @@
 
 import pytest
 
+from meta_harness import said
 from meta_harness.planner import goal_standing
 from meta_harness.planner.goal_standing import STATES
 from meta_harness.supervisor import moves, rules
@@ -102,16 +103,22 @@ def test_a_task_whose_claimed_step_ran_out_stops_moving_and_the_goal_waits_on_wh
     assert (late["state"], late["moving"]) == ("needs_you", 0)
 
 
+# What a goal in its improve stage says of itself (stages.Improve.standing).
+IMPROVING = goal_standing.OfStage("improve_again", said.stage("improve", "waits"), said.stage("improve", "works"))
+
+
 def test_a_reviewing_goal_says_what_its_tasks_need_and_that_it_is_fixing_its_document():
     fix = _task("b", "ready", "operator", "improve_merge_held")
 
-    waiting = goal_standing.of("reviewing", [fix], lambda: [NEED], improving=True)
+    waiting = goal_standing.of("reviewing", [fix], lambda: [NEED], IMPROVING)
 
     assert (waiting["state"], waiting["reason"]) == ("needs_you", NEED["what"]), "the banner says what the list asks"
     two = goal_standing.of(
         "reviewing", [fix, _task("c", "ready", "operator")], lambda: [NEED, {**NEED, "task_id": "c"}]
     )
     assert (two["state"], two["reason"]) == ("needs_you", "it needs you for 2 things")
-    fixing = goal_standing.of("reviewing", [_task("b", "running", "workflow")], list, improving=True)
+    fixing = goal_standing.of("reviewing", [_task("b", "running", "workflow")], list, IMPROVING)
     assert (fixing["state"], fixing["reason"]) == ("held", "it is fixing its document")
+    asked = goal_standing.of("reviewing", [], lambda: [{"action": "improve_again"}], IMPROVING)
+    assert (asked["state"], asked["reason"]) == ("needs_you", "its document's fix did not land"), "its stage's need"
     assert goal_standing.of("reviewing", [], list)["reason"] == "it is reviewing its document"

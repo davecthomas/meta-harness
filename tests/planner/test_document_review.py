@@ -7,7 +7,7 @@ import pytest
 
 from meta_harness import db, said
 from meta_harness.config import store as config_store
-from meta_harness.planner import document_review, goal_types, planning_spend, review_run, specs
+from meta_harness.planner import document_lives, document_review, goal_types, planning_spend, review_run, specs, store
 
 from . import document_reviews
 from .test_planner import OPERATOR, REPO, migrated, registry  # noqa: F401
@@ -16,60 +16,13 @@ from .test_planning import world  # noqa: F401
 
 pytestmark = pytest.mark.db
 
-SPEC = "# Exports\n\nUsers export their data as CSV, one row per record.\n"
-BLOCKS = {
-    "verdict": "changes",
-    "summary": "One problem blocks.",
-    "findings": [
-        {
-            "path": "exports.md",
-            "line": 3,
-            "blocking": True,
-            "body": "[completeness] It never says who may export. Fix: Only the data's owner may export it.",
-        },
-        {"path": "exports.md", "line": 1, "blocking": False, "body": "[quality] Name the format. Question: CSV?"},
-    ],
-}
-# A review whose one blocking finding is a question for the author: on a goal that is not YOLO, no fix runs for it,
-# so the goal waits in its review whatever its stop (document_improve.leaves_a_fix).
-ASKS = {
-    "verdict": "changes",
-    "summary": "One question blocks.",
-    "findings": [
-        {
-            "path": "exports.md",
-            "line": 3,
-            "blocking": True,
-            "body": "[completeness] It never says who may export. Question: Who may export it?",
-        },
-    ],
-}
-
-
-def _goal(client, stop: str | None = None, **fields) -> dict:
-    body = {
-        "statement": "Let users export their data",
-        "repos": [REPO],
-        "title": "Data export",
-        "spec": {"name": "exports.md", "text": SPEC},
-        **({"stops_after": stop} if stop else {}),
-        **fields,
-    }
-    made = client.post("/v1/goals", json=body, headers=OPERATOR)
-    assert made.status_code == 201, made.text
-    return made.json()
-
-
-def _read(client, goal: dict) -> dict:
-    return client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
-
-
-def _needs(client, goal: dict) -> list[dict]:
-    return [n for n in client.get("/v1/needs", headers=OPERATOR).json()["needs"] if n["goal_id"] == goal["id"]]
-
-
-def _reviews(tasks, goal: dict) -> list[dict]:
-    return [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and document_review.is_review(t)]
+SPEC, BLOCKS, ASKS = document_reviews.SPEC, document_reviews.BLOCKS, document_reviews.ASKS
+_goal, _read, _needs, _reviews = (
+    document_reviews.goal,
+    document_reviews.read,
+    document_reviews.needs,
+    document_reviews.reviews,
+)
 
 
 def _save(goal: dict, text: str) -> None:
@@ -85,7 +38,7 @@ def test_a_goal_from_a_document_starts_in_review_with_one_review_run_of_its_text
 
     assert goal["status"] == "reviewing"
     [task] = _reviews(tasks, goal)
-    version = document_review.version(SPEC)
+    version = document_lives.version(SPEC)
     assert task["external_ref"] == f"document-review:{goal['id']}:{version}" and task["task_type"] == "plan"
     assert task["description"].startswith(review_run.skill_text(document_review.DOCUMENT))
     assert "   3  Users export their data as CSV, one row per record." in task["description"], "numbered lines"
@@ -173,7 +126,7 @@ def test_a_version_is_reviewed_once_and_a_new_version_gets_its_own_review(world)
     document_reviews.turn(client)
     document_reviews.turn(client)
     reviews = _reviews(tasks, goal)
-    assert len(reviews) == 2 and reviews[1]["external_ref"].endswith(document_review.version(_saved(goal)))
+    assert len(reviews) == 2 and reviews[1]["external_ref"].endswith(document_lives.version(_saved(goal)))
     assert "d1-1: It never says who may export." in reviews[1]["description"], "told its earlier findings"
 
 
@@ -199,12 +152,14 @@ def test_stop_after_review_ends_reviewed_ready_to_build_with_no_blocking_finding
     assert not [
         t
         for t in tasks.tasks.values()
-        if t.get("goal_id") == goal["id"] and t["task_type"] == "plan" and not document_review.is_review(t)
+        if t.get("goal_id") == goal["id"] and t["task_type"] == "plan" and not document_reviews.is_review(t)
     ]
     found = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
     assert found["standing"] == "passed" and found["counts"]["advice"] == 1 and found["counts"]["open"] == 0
     assert [(f["id"], f["kind"], f["asks"], f["line"]) for f in found["findings"]] == [("d1-1", "quality", True, 1)]
-    assert found["groups"] == {"blocking": [], "advice": ["d1-1"], "settled": []}, "the page picks findings by id"
+    assert found["groups"] == {"blocking": [], "advice": ["d1-1"], "fixed": [], "dismissed": [], "settled": []}, (
+        "picked by id; settled is for a page on the bundle before fixed and dismissed, for one release"
+    )
 
 
 def test_a_blocking_finding_waits_with_review_again_and_accept_as_it_is(world):  # noqa: F811
@@ -274,7 +229,7 @@ def test_two_review_again_presses_on_one_version_each_review_the_next_round_with
     client, events, _, tasks = world
     goal = _goal(client, stop="review")
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
-    version = document_review.version(SPEC)
+    version = document_lives.version(SPEC)
 
     client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
@@ -305,11 +260,11 @@ def test_a_new_version_after_review_again_is_reviewed_as_the_round_after_the_las
 
     found = document_review.rows(goal["id"])
     assert [(r["version"], r["round"]) for r in found] == [
-        (document_review.version(SPEC), 2),
-        (document_review.version(_saved(goal)), 3),
+        (document_lives.version(SPEC), 2),
+        (document_lives.version(_saved(goal)), 3),
     ], "rounds go up across versions, so the newest review is the last row"
     assert _ids(goal) == ["d1-1", "d1-2", "d2-1", "d2-2", "d3-1", "d3-2"]
-    assert document_review.current(goal["id"])["version"] == document_review.version(_saved(goal))
+    assert document_review.current(goal["id"])["version"] == document_lives.version(_saved(goal))
 
 
 def test_muxxy_starts_at_most_the_round_limit_of_reviews_unasked(world, monkeypatch):  # noqa: F811
@@ -365,9 +320,11 @@ def test_plan_this_document_plans_it_and_stops_after_its_plan(world):  # noqa: F
     assert (moved["status"], moved["stage"], moved["stop"], moved["plan_only"]) == ("planning", "plan", "plan", True)
     moves = [payload for kind, payload in events.events if kind == "goal_stage_moved"]
     assert moves == [
+        {"goal_id": goal["id"], "from": "review", "to": "review", "ending": "reviewed"},
         {"goal_id": goal["id"], "from": "review", "to": "improve"},
+        {"goal_id": goal["id"], "from": "improve", "to": "improve", "ending": "reviewed"},
         {"goal_id": goal["id"], "from": "improve", "to": "plan"},
-    ]
+    ], "one event for each move, each stop included"
     _planned(client, events, tasks, goal, [draft("csv")])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     stopped = _read(client, goal)
@@ -661,12 +618,47 @@ def test_a_stage_move_is_one_update_on_the_stage_it_read_and_a_repeat_changes_no
     client, events, *_ = world
     goal = _goal(client)
 
-    first = goal_types.move(goal["id"], "review", "plan", "dave", events, only_if="reviewing", status="planning")
-    again = goal_types.move(goal["id"], "review", "plan", "dave", events, only_if="reviewing", status="planning")
+    read = _row(goal)
 
-    assert first is not None and first[0]["status"] == "planning" and again is None
+    first = goal_types.advance(read, "plan", "dave", events)
+    again = goal_types.advance(read, "plan", "dave", events)
+
+    assert first is not None and first["status"] == "planning" and again is None
     assert [p for kind, p in events.events if kind == "goal_stage_moved"] == [
         {"goal_id": goal["id"], "from": "review", "to": "plan"}
     ]
     with pytest.raises(goal_types.StageError):
-        goal_types.move(goal["id"], "plan", "review", "dave", events)
+        goal_types.advance(first, "review", "dave", events)
+
+
+def _row(goal: dict) -> dict:
+    with db.session() as conn:
+        return store.get(conn, goal["id"])
+
+
+def test_a_stop_pauses_the_goal_at_its_stage_with_how_it_ended_in_one_event(world):  # noqa: F811
+    client, events, *_ = world
+    goal = _goal(client, stop="review")
+
+    stopped = goal_types.advance(_row(goal), goal_types.STOP, "dave", events, goal_types.ACCEPTED, 2)
+
+    assert stopped is not None and stopped["status"] == "paused"
+    shown = _read(client, goal)
+    assert (shown["stage"], shown["ending"], shown["ending_said"]) == (
+        "review",
+        "accepted",
+        "Accepted with 2 open findings",
+    )
+    assert [p for kind, p in events.events if kind == "goal_stage_moved"] == [
+        {"goal_id": goal["id"], "from": "review", "to": "review", "ending": "accepted"}
+    ]
+    assert goal_types.advance(_row(goal), goal_types.IMPROVE, "dave", events) is not None, "its button moves it on"
+    assert _read(client, goal)["stop"] == "improve", "the stop moves on with it"
+
+
+def test_a_goal_that_stops_after_its_plan_is_never_stopped_in_its_review(world):  # noqa: F811
+    client, events, *_ = world
+    goal = _goal(client, stop="plan")
+
+    with pytest.raises(goal_types.StageError):
+        goal_types.advance(_row(goal), goal_types.STOP, "dave", events, goal_types.REVIEWED)

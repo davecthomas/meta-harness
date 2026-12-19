@@ -181,7 +181,8 @@ export type Ending = "reviewed" | "accepted" | "unreviewed" | "improved" | "plan
 
 // The fix of a goal's document (planner/document_improve.py shown): the review round it settles, where it stands
 // (filing, running, landed, ended or left), its issue, its task, the repo and file its pull request changes, the
-// pull request, why it ended without landing, and whether the pull request adds the document as a new file.
+// pull request, why it ended without landing, whether the pull request adds the document as a new file, and where it
+// stands in one line.
 export interface DocumentFixShown {
   round: number;
   state: "filing" | "running" | "landed" | "ended" | "left";
@@ -192,6 +193,8 @@ export interface DocumentFixShown {
   pr_url: string | null;
   why: string | null;
   new: boolean;
+  // Where it stands, in one line (said.fix_line); empty for one that ended. Absent from an older planner.
+  says?: string;
 }
 
 // How a goal stands against its budget, as the planner says it: its state, the short words after a spend figure,

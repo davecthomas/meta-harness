@@ -101,8 +101,6 @@ export interface PlanAsk {
   // for a planner older than them.
   // Whether the plan is still being decided: the goal is planning.
   planning?: boolean;
-  // The review's finding ids as the page groups them.
-  findings?: { blocking: string[]; advice: string[]; fixed: string[] };
   // Whether the review still asks something, so it is shown before the tasks.
   review_first?: boolean;
   // The review section's own button, or null when no review is offered.
@@ -168,8 +166,10 @@ export interface PlanGlance {
   unsized: number;
 }
 
-// One thing a plan's adversarial review found: what is wrong, the change that would settle it, and its status.
-export interface PlanFinding {
+// One thing a review of a goal's plan or its document found (planner/review_run.py): its kind, what is wrong, the
+// change that would settle it, what it is about (a plan's tasks, or the document's path), and its status. A document's
+// finding also says whether its change is a question for the author (asks), and its first line.
+export interface Finding {
   id: string;
   kind: string;
   severity: "blocking" | "advice";
@@ -177,52 +177,30 @@ export interface PlanFinding {
   change: string;
   tasks: string[];
   status: "open" | "fixed" | "revised" | "dismissed";
+  asks?: boolean;
+  line?: number | null;
 }
 
-// A plan's adversarial review: who reviewed, how many rounds, whether one is running, and its findings.
-export interface PlanReviewShown {
+// A review of a goal's plan or its document (planner/review_run.py current): who reviewed, how many rounds, its state,
+// what it found in one line (says), every finding, their ids as a page groups them, and what they count to. A
+// document's review also says where its newest review stands, where Muxxy read the text, and how many characters of
+// it the review read when that was not all of it. says and groups are absent from an older planner.
+export interface ReviewShown {
   model: string;
   rounds: number;
   state: "running" | "done" | "partial" | "failed" | "canceled";
-  version: number;
+  version: number | string;
   task_id: string | null;
   // False for a review that could not start: its summary says why, and what to do.
   started?: boolean;
   summary: string;
-  findings: PlanFinding[];
-  counts: { found: number; fixed: number; open: number; advice: number; dismissed: number };
-}
-
-// One thing the review of a goal's document found (planner/document_review.py): what is wrong and where, and its
-// status. change: the new text that settles it, or, when asks is true, the choice to put to the author.
-export interface DocumentFinding {
-  id: string;
-  kind: string;
-  severity: "blocking" | "advice";
-  says: string;
-  change: string;
-  asks?: boolean;
-  line?: number | null;
-  status: "open" | "fixed" | "revised" | "dismissed";
-}
-
-// The review of a goal's document: who reviewed, how many reviews, where it stands, where Muxxy read the text, and
-// every finding. standing: "running", "blocked" (a finding blocks), "unfinished", "passed" or "none".
-export interface DocumentReviewShown {
-  model: string;
-  rounds: number;
-  state: "running" | "done" | "partial" | "failed" | "canceled";
-  standing: "none" | "running" | "blocked" | "unfinished" | "passed";
-  read_from: string;
-  // How many characters of the document the review read, when that was not all of it: the planning prompt's limit.
-  // Absent from an older planner, and null when it read all of it.
+  says?: string;
+  findings: Finding[];
+  groups?: { blocking: string[]; advice: string[]; fixed: string[]; dismissed: string[] };
+  counts: { found: number; fixed: number; open: number; advice: number; dismissed?: number };
+  standing?: "" | "running" | "blocked" | "unfinished" | "passed";
+  read_from?: string;
   shown_chars?: number | null;
-  started: boolean;
-  summary: string;
-  findings: DocumentFinding[];
-  // Which findings are which, by id: open and blocking, open advice, and settled (fixed, revised or dismissed).
-  groups: { blocking: string[]; advice: string[]; settled: string[] };
-  counts: { found: number; fixed: number; open: number; advice: number };
 }
 
 // A goal type as the planner serves it (GET /v1/goals/types), with its card in New goal's step 1: the label, and
@@ -233,7 +211,6 @@ export interface GoalTypeShown {
   says?: string;
   stages: Stage[];
   may_stop_after: Stage[];
-  comes_from: string;
   sysadmin: boolean;
 }
 
@@ -265,7 +242,7 @@ export interface GoalPlan {
   // decides it (planner/actions.py): a page draws it and decides nothing.
   decision?: PlanAsk;
   // The plan's adversarial review; null when it has had none.
-  review?: PlanReviewShown | null;
+  review?: ReviewShown | null;
   // A fix the planner drafted that waits to be accepted; null when none does.
   suggestion?: { for_version: number; fixes: { gap: string; change: string }[]; changes: string[]; diff?: Record<string, { id: string; title: string }[]> } | null;
   // The plan's figures for a glance; null with no plan.
@@ -781,10 +758,10 @@ export const goalsApi = {
     }, { changes: [{ kinds: ["goal", "task", "spend", "needs"], goal: id }] }),
   // The review of the goal's document; null before its first. Review again reads the document where it lives and
   // reviews it; Accept as it is leaves the open findings open and moves the goal on, and answers the goal's row.
-  documentReview: (id: string) => read<{ review: DocumentReviewShown | null }>(`/v1/goals/${id}/document-review`, { on: ["goal"], goal: id }),
+  documentReview: (id: string) => read<{ review: ReviewShown | null }>(`/v1/goals/${id}/document-review`, { on: ["goal"], goal: id }),
   reviewDocument: (id: string) =>
-    send<{ review: DocumentReviewShown | null }>(`/v1/goals/${id}/document-review`, { method: "POST" }, {
-      shows: shows(goalsApi.documentReview(id), (answer: { review: DocumentReviewShown | null }) => answer),
+    send<{ review: ReviewShown | null }>(`/v1/goals/${id}/document-review`, { method: "POST" }, {
+      shows: shows(goalsApi.documentReview(id), (answer: { review: ReviewShown | null }) => answer),
       changes: [{ kinds: ["goal", "needs"], goal: id }],
     }),
   acceptDocument: (id: string) =>

@@ -43,9 +43,6 @@ MOVES = {
     "cancel": "Cancel the goal and end the work it has not finished.",
 }
 ENDED = ("met", "canceled")
-# The move that runs each stage, for a goal that stopped after the one before it: Improve this document, Plan this
-# document, Build this plan.
-NEXT_STAGE = {goal_types.IMPROVE: "improve_document", goal_types.PLAN: "plan_document", goal_types.BUILD: "build"}
 # A task in one of these has not started: canceling its goal cancels it, unless it holds a pull request.
 NOT_STARTED = ("queued", "blocked")
 
@@ -172,11 +169,11 @@ def for_goal(goal: dict) -> list[str]:
     if status in ENDED:
         return ["reopen"]
     first: list[str] = []
-    # A goal that stopped after a stage offers its next stage's button (goal_types.next_stage), and no Start or
-    # Resume.
+    # A goal that stopped after a stage offers its next stage's button (goal_types.next_stage, STAGE_BUTTONS), and no
+    # Start or Resume.
     after = goal_types.next_stage(goal)
     if after:
-        first.append(NEXT_STAGE[after])
+        first.append(goal_types.STAGE_BUTTONS[after])
     elif status == "paused" and not goal.get("started_at"):
         first.append("start")
     elif status in ("paused", "stalled"):

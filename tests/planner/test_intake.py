@@ -18,10 +18,10 @@ from meta_harness.planner import (
     intake,
     needs,
     plan_pass,
-    plan_review,
     planning,
     planning_spend,
     plans,
+    review_run,
     watch,
 )
 from meta_harness.planner.service import create_app
@@ -367,9 +367,9 @@ def test_an_intake_starting_waits_on_its_run_and_a_drafting_intake_says_the_othe
     before = {"version": 1, "created_at": (opened - timedelta(days=1)).isoformat(), "drafts": [], "invalid": []}
     own = {**before, "version": 2, "created_at": (opened + timedelta(minutes=1)).isoformat()}
 
-    assert plan_pass.waits_on(goal, before, plan_review.NONE, False) == plan_pass.STARTING
-    assert plan_pass.waits_on(goal, own, plan_review.NONE, False) == plan_pass.DECISION
-    assert plan_pass.waits_on({**goal, "plan_task_id": "t-1"}, before, plan_review.NONE, False) == plan_pass.DRAFT
+    assert plan_pass.waits_on(goal, before, review_run.NONE, False) == plan_pass.STARTING
+    assert plan_pass.waits_on(goal, own, review_run.NONE, False) == plan_pass.DECISION
+    assert plan_pass.waits_on({**goal, "plan_task_id": "t-1"}, before, review_run.NONE, False) == plan_pass.DRAFT
 
     for autonomy in ("standard", "yolo"):
         note = actions.plan_decision({**goal, "plan_task_id": "t-1", "autonomy": autonomy}, before)["note"]

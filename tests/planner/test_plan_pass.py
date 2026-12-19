@@ -14,9 +14,9 @@ import pytest
 from meta_harness import db
 from meta_harness.config import kinds
 from meta_harness.config import store as config_store
-from meta_harness.planner import needs, plan_pass, plan_review, planning, planning_spend, plans, yolo
+from meta_harness.planner import needs, plan_pass, plan_review, planning, planning_spend, plans, review_run, yolo
 
-from .test_plan_review import ORDER, _goal, _plan
+from .test_plan_review import ORDER, _goal, _plan, is_plan_review
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import _feature, _planned, draft
 from .test_planning import world  # noqa: F401
@@ -73,7 +73,7 @@ def _seen(events, tasks, goal: dict) -> tuple[int, list[str]]:
 
 
 def _review_task(tasks, goal: dict) -> dict:
-    return next(t for t in _planning_tasks(tasks, goal) if plan_review.is_review(t) and t["status"] == "queued")
+    return next(t for t in _planning_tasks(tasks, goal) if is_plan_review(t) and t["status"] == "queued")
 
 
 def _review_ends(events, task: dict, review: dict | None, status: str = "closed") -> None:
@@ -86,14 +86,14 @@ def test_a_planning_goal_waits_on_one_thing_named_from_its_records():
     goal = {"status": "planning", "plan_task_id": None}
     plan = {"version": 1}
 
-    assert plan_pass.waits_on({**goal, "status": "active"}, plan, plan_review.NONE, False) == plan_pass.NOT_PLANNING
-    assert plan_pass.waits_on({**goal, "plan_task_id": "t-1"}, plan, plan_review.DUE, False) == plan_pass.DRAFT
-    assert plan_pass.waits_on(goal, None, plan_review.NONE, False) == plan_pass.FIRST_RUN
-    assert plan_pass.waits_on(goal, None, plan_review.NONE, True) == plan_pass.CHOICE
-    assert plan_pass.waits_on(goal, plan, plan_review.DUE, False, approving=True) == plan_pass.APPROVING
-    assert plan_pass.waits_on(goal, plan, plan_review.RUNNING, False) == plan_pass.REVIEWING
-    assert plan_pass.waits_on(goal, plan, plan_review.DUE, False) == plan_pass.REVIEW_DUE
-    for stands in (plan_review.NONE, plan_review.UNFINISHED, plan_review.DONE):
+    assert plan_pass.waits_on({**goal, "status": "active"}, plan, review_run.NONE, False) == plan_pass.NOT_PLANNING
+    assert plan_pass.waits_on({**goal, "plan_task_id": "t-1"}, plan, review_run.DUE, False) == plan_pass.DRAFT
+    assert plan_pass.waits_on(goal, None, review_run.NONE, False) == plan_pass.FIRST_RUN
+    assert plan_pass.waits_on(goal, None, review_run.NONE, True) == plan_pass.CHOICE
+    assert plan_pass.waits_on(goal, plan, review_run.DUE, False, approving=True) == plan_pass.APPROVING
+    assert plan_pass.waits_on(goal, plan, review_run.RUNNING, False) == plan_pass.REVIEWING
+    assert plan_pass.waits_on(goal, plan, review_run.DUE, False) == plan_pass.REVIEW_DUE
+    for stands in (review_run.NONE, review_run.UNFINISHED, review_run.BLOCKED, review_run.PASSED):
         assert plan_pass.waits_on(goal, plan, stands, False) == plan_pass.DECISION
     # A goal with a plan never waits on a first run, whatever else is empty: that is what planned one again.
     assert plan_pass.STARTS_FIRST_RUN == (plan_pass.FIRST_RUN, plan_pass.CHOICE)
@@ -147,7 +147,7 @@ def test_a_goal_whose_first_planning_run_never_started_gets_one_and_only_one(wor
     # It ends with a plan, and from then on the goal has one: nothing starts another.
     _planned(client, events, tasks, goal, [draft("store")])
     _passes(client, 3)
-    assert len([t for t in _planning_tasks(tasks, goal) if not plan_review.is_review(t)]) == 1
+    assert len([t for t in _planning_tasks(tasks, goal) if not is_plan_review(t)]) == 1
 
 
 def test_a_plan_that_cannot_be_approved_waits_for_its_owner_and_is_not_planned_again(world):  # noqa: F811
@@ -220,7 +220,7 @@ def test_a_review_that_finds_what_blocks_sends_the_planner_back_once_and_reviews
     done = _plan(client, goal)
     assert done["review"]["rounds"] == 2 and done["review"]["counts"]["open"] == 0
     assert done["decision"]["buttons"][0]["action"] == "approve_plan"
-    kinds_of = sorted("review" if plan_review.is_review(t) else "plan" for t in _planning_tasks(tasks, goal))
+    kinds_of = sorted("review" if is_plan_review(t) else "plan" for t in _planning_tasks(tasks, goal))
     assert kinds_of == ["plan", "plan", "review", "review"], "a plan, its review, one revision and its review"
 
 
@@ -321,7 +321,7 @@ def test_a_review_that_did_not_finish_is_offered_first_and_runs_again_on_the_sam
 
     shown = _plan(client, goal)
     assert shown["review"]["state"] == "failed" and shown["review"]["started"] is True
-    assert plan_review.standing(_goal(client, goal), shown["plan"]) == plan_review.UNFINISHED
+    assert plan_review.standing(_goal(client, goal), shown["plan"]) == review_run.UNFINISHED
     assert [b["action"] for b in shown["decision"]["buttons"]] == ["review_plan", "approve_plan", "replan"]
     assert shown["decision"]["buttons"][1]["label"] == "Approve without a review"
     assert "Its review did not finish, so no second model has checked this plan." in shown["decision"]["says"]
@@ -351,11 +351,11 @@ def test_a_review_owed_that_has_not_started_in_time_reads_as_not_reviewed(world)
     with db.connect(autocommit=True) as conn:
         plan = plans.latest(conn, goal["id"])
 
-    assert plan_review.standing(goal, plan) == plan_review.DUE
+    assert plan_review.standing(goal, plan) == review_run.DUE
     later = datetime.now(UTC) + timedelta(seconds=plan_review.DUE_SECONDS + 1)
-    assert plan_review.standing(goal, plan, later) == plan_review.UNFINISHED
+    assert plan_review.standing(goal, plan, later) == review_run.UNFINISHED
     # A goal that asks for no review is owed none, however old its plan.
-    assert plan_review.standing({**goal, "adversarial_review": False}, plan, later) == plan_review.NONE
+    assert plan_review.standing({**goal, "adversarial_review": False}, plan, later) == review_run.NONE
 
 
 def test_resuming_a_paused_planning_goal_shows_the_plan_it_has_and_plans_nothing(world):  # noqa: F811

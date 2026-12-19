@@ -103,9 +103,13 @@ from meta_harness.planner import (
     goal_save,
     goal_cleanup,
     goal_types,
+    document_fix,
+    document_flow,
     document_lives,
     document_improve,
     document_review,
+    stage_deps,
+    stages,
     base_fix,
     check_limits,
     follow_ups,
@@ -672,7 +676,7 @@ def create_app(
                     store.links(conn, goal["id"]),
                     store.holders(conn, list(found)),
                     store.dropped_refs(conn, goal["id"]),
-                    document_improve.refs(conn, goal["id"]),
+                    document_fix.refs(conn, goal["id"]),
                 )
 
         links, holders, removed, fixes = await asyncio.to_thread(held)
@@ -694,7 +698,7 @@ def create_app(
         tasked = {link["ref"] for link in links if link["task_id"]} if goal.get("plan_approved_at") else set()
         under_way = removed | tasked | {link["ref"] for link in links if link.get("split_into") is not None}
         # Nor a fix issue of the goal's document: the improve stage ran it, and a tracker that closes an issue only
-        # when told may still show it open (document_improve.refs).
+        # when told may still show it open (document_fix.refs).
         under_way |= fixes
         # Nor one an earlier plan left for a person: its step stands until a person does it, removes the issue or
         # changes the goal's repos (issue_repo.lift_person_holds).
@@ -756,22 +760,17 @@ def create_app(
 
     async def read_document(goal: dict, who: str) -> None:
         """Reads a goal's document where it lives and saves that text as its specification, so its plan reads the
-        document as it is now. A document that cannot be read leaves the saved copy, which the plan reads. One read at
-        a new version after its fix merged leaves the findings that fix applied revised, so the plan lists none of
-        them (document_improve.was_read)."""
+        document as it is now (document_lives.read). A document that cannot be read leaves the saved copy, which the
+        plan reads. The first read since its fix merged, at a new version, leaves the findings that fix applied
+        revised, so the plan lists none of them (document_improve.was_read, told of the read)."""
         try:
-            read = await document_lives.refresh(goal, goal_tracker(tracker, goal), who)
+            await document_lives.read(goal, goal_tracker(tracker, goal), who, events)
         except document_lives.Unreadable as err:
             log.warning(
                 "goal %s: its document could not be read where it lives, so its plan reads the saved copy: %s",
                 goal["id"],
                 err,
                 extra={"problem": "outside"},
-            )
-            return
-        if read is not None:
-            await asyncio.to_thread(
-                document_improve.was_read, goal, document_review.version(str(read[0]["text"])), events
             )
 
     async def plan_one(goal: dict, who: str) -> bool:
@@ -1064,18 +1063,17 @@ def create_app(
             return store.list_goals(conn, [goal_types.REVIEWING])
 
     async def review_turn(goal: dict) -> None:
-        """A reviewing goal's turn: in its improve stage, its fix is watched until its pull request merges
-        (document_improve.turn); in its review stage, its review is read once it ends, a new version of its document
-        gets one, and a goal whose review passed goes on to its plan or stops (document_review.turn). Then its fix
+        """A reviewing goal's turn: the turn of the stage of its document it works (stages.Stage.turn), and of the
+        next one when the goal moved there in this turn, as a fix that merged moves it back to review. Then its fix
         issue's tracker is told what changed (tell_fix), even when the rest of the turn failed, but not when it was
         canceled."""
-        told = goal_tracker(tracker, goal)
         try:
-            reviews = not goal_types.improving(goal)
-            if not reviews and await document_improve.turn(goal, tasks, events, told):
-                goal, reviews = await asyncio.to_thread(load, goal["id"]), True
-            if reviews:
-                await document_review.turn(goal, tasks, events, told, load, document_failures)
+            stage = stages.of(goal)
+            for _ in stages.STAGES:
+                if stage is None or not await stage.turn(goal, flow):
+                    break
+                goal = await asyncio.to_thread(load, goal["id"])
+                stage = stages.of(goal)
         except Exception:
             # Never on a cancel: a planner that stops, as a deploy stops it, writes nothing more.
             await tell_fix(goal)
@@ -2802,8 +2800,7 @@ def create_app(
                 goal["status"],
                 of_goal,
                 functools.partial(needs.of_goal, goal, of_goal),
-                goal_types.improving(goal),
-                goal_types.improving(goal) and document_improve.merged(goal["id"]),
+                stages.standing(goal),
             )
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
@@ -2870,13 +2867,10 @@ def create_app(
             planning=plan_pass.planning(goal),
             stop=goal_types.stop_of(goal),
             approves_itself=goal.get("autonomy") == yolo.YOLO,
-            reviewing=goal["status"] == goal_types.REVIEWING,
-            improving=goal_types.improving(goal),
+            stage=stages.awaited(goal),
         )
-        # The newest fix of its document, for a type that improves one: its issue, task, pull request and how it ended.
-        # The scheduler admits a reviewing goal's running fix task by it.
-        improves = goal_types.improves(goal)
-        goal["document_fix"] = await asyncio.to_thread(document_improve.shown, goal_id) if improves else None
+        # What the stages of its document show: the newest fix of it, for a type that improves one (stages.shown).
+        goal.update(await asyncio.to_thread(stages.shown, goal))
         # How long the goal has run, worked out from its records so every open page agrees (running_time.py).
         await asyncio.to_thread(running_time.give, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
         # The row every list shows for the goal: how it stands, what it has cost, what a person may do to it. It is
@@ -2892,6 +2886,11 @@ def create_app(
 
             goal["health_problem"] = await asyncio.to_thread(problem)
         return goal
+
+    # What the stages of a goal's document need from the planner: their turns and their routes (document_flow.py).
+    flow = stage_deps.Deps(
+        tasks, events, lambda goal: goal_tracker(tracker, goal), load, plan_one, served, document_failures
+    )
 
     @app.get("/v1/goals/{goal_id}/updates")
     async def goal_updates(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -3348,10 +3347,8 @@ def create_app(
         while a newer one waits: a goal that only planned with a newer plan goes to planning instead, for its
         owner to approve that plan (goal_changes_apply.newer_plan)."""
         current = await asyncio.to_thread(load, goal_id)
-        if goal_types.next_stage(current) == goal_types.PLAN:
-            return await plan_document(goal_id, who)
-        if goal_types.next_stage(current) == goal_types.IMPROVE:
-            return await improve_document(goal_id, who)
+        if (moved := await document_flow.next_stage(current, who, flow)) is not None:
+            return moved
         if await asyncio.to_thread(has_newer_plan, current):
             goal = await plan_again(goal_id, who)
             return {**goal_types.as_served(goal), "said": [goal_changes_apply.NEWER_PLAN]}
@@ -3396,52 +3393,6 @@ def create_app(
             # What its label gained while the goal was stopped joins now.
             look_at_once(goal)
         return {**goal_types.as_served(goal), **({"said": said} if said else {})}
-
-    async def improve_document(goal_id: str, who: str) -> dict:
-        """Improve this document: a goal that stopped after its review moves its stop on to improve and its stage to
-        improve, in one move (goal_types.move), and its fix starts (document_improve.start). It stops again once the
-        document is improved."""
-
-        def to_improve() -> dict | None:
-            return document_improve.enter(
-                goal_id,
-                who,
-                events,
-                goal_types.REVIEW,
-                only_if="paused",
-                status=goal_types.REVIEWING,
-                **goal_types.stop_fields(goal_types.IMPROVE),
-            )
-
-        moved = await asyncio.to_thread(to_improve)
-        if moved is None:
-            raise errors.NotNow(plain_words.MOVED_ON)
-        await document_improve.start(moved, goal_tracker(tracker, moved), tasks, events, who)
-        return goal_types.as_served(await asyncio.to_thread(load, goal_id))
-
-    async def plan_document(goal_id: str, who: str) -> dict:
-        """Plan this document: a goal that stopped after its review or its improvement moves its stop on to plan and
-        its stage to plan, in one move (goal_types.move), and its planning run starts. Approving its plan stops it
-        again, "Planned", until Build this plan."""
-        at = goal_types.IMPROVE if goal_types.improving(await asyncio.to_thread(load, goal_id)) else goal_types.REVIEW
-
-        def to_plan() -> tuple[dict, dict] | None:
-            return goal_types.move(
-                goal_id,
-                at,
-                goal_types.PLAN,
-                who,
-                events,
-                only_if="paused",
-                status="planning",
-                **goal_types.stop_fields(goal_types.PLAN),
-            )
-
-        moved = await asyncio.to_thread(to_plan)
-        if moved is None:
-            raise errors.NotNow(plain_words.MOVED_ON)
-        await plan_one(moved[0], who)
-        return goal_types.as_served(await asyncio.to_thread(load, goal_id))
 
     @app.post("/v1/goals/{goal_id}/cancel")
     async def cancel(goal_id: str, body: CancelIn | None = None, who: str = Depends(operator)) -> dict:
@@ -3663,10 +3614,7 @@ def create_app(
     aside_api.register(app, operator, load, move, tasks, events, sweep_one, tracker)
     specs.register(app, operator, load)
     goal_types.register(app, operator)
-    document_review.register(
-        app, operator, load, tasks, events, lambda goal: goal_tracker(tracker, goal), plan_one, served
-    )
-    document_improve.register(app, operator, load, tasks, events, lambda goal: goal_tracker(tracker, goal), served)
+    document_flow.register(app, operator, flow)
     cancel_issues.register(app, operator, load, tracker, tasks)
     goal_edits.register(app, operator, goal_repos)
     goal_save.register(

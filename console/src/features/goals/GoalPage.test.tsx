@@ -703,10 +703,10 @@ test("a review's open problems are in the decision's box, over Fix and Approve, 
     goal_id: "g-1",
     status: "planning",
     plan: { version: 2, source: "planner", created_at: "2026-11-25T12:00:00Z", drafts: [{ ref: "draft:1", title: "Dismiss a gap", body: "Add it.", repo: "o/r", depends_on: [], labels: [] }], gaps: [], invalid: [], issues: [], items: [] },
-    decision: { state: "ready", says: "The review found 1 problem, and 1 is still open.", planning: true, review_first: true, findings: { blocking: ["f-1"], advice: [], fixed: [] }, buttons: [{ action: "fix_findings", label: "Fix it (up to $4)" }, { action: "approve_plan", label: "Approve with 1 open" }] },
+    decision: { state: "ready", says: "The review found 1 problem, and 1 is still open.", planning: true, review_first: true, buttons: [{ action: "fix_findings", label: "Fix it (up to $4)" }, { action: "approve_plan", label: "Approve with 1 open" }] },
     glance: { tasks: 1, unsized: 0, repos: ["o/r"], may_spend_usd: "3", budget_usd: "100", can_start: 1, open_questions: 0 },
     changes: null,
-    review: { reviewer: "harness:pi-review/openai:gpt-6-sol", model: "gpt-6-sol", rounds: 1, state: "done", version: 2, task_id: "t-r", summary: "", findings: [finding], counts: { found: 1, fixed: 0, open: 1 } },
+    review: { reviewer: "harness:pi-review/openai:gpt-6-sol", model: "gpt-6-sol", rounds: 1, state: "done", version: 2, task_id: "t-r", summary: "", findings: [finding], groups: { blocking: ["f-1"], advice: [], fixed: [], dismissed: [] }, counts: { found: 1, fixed: 0, open: 1 } },
   };
   vi.stubGlobal("fetch", (url: string) => {
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });

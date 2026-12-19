@@ -296,10 +296,9 @@ def test_the_planner_serves_every_goal_type_in_the_order_new_goal_offers_them(wo
         "says": said.GOAL_TYPE_CARDS["spec"][1],
         "stages": ["review", "improve", "plan", "build"],
         "may_stop_after": ["review", "improve", "plan", "build"],
-        "comes_from": "document",
         "sysadmin": False,
     }
-    assert [(t["name"], t["comes_from"]) for t in types if t["sysadmin"]] == [("self_healing", "system_health")]
+    assert [t["name"] for t in types if t["sysadmin"]] == ["self_healing"]
     assert client.get("/v1/goals/types").status_code in (401, 403)
 
 
@@ -329,13 +328,20 @@ def test_a_new_goal_stores_the_type_it_was_made_as_and_its_stop(world):  # noqa:
         for goal in made:
             for row in (goal, client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()):
                 assert not {"goal_type", "stops_after"} & set(row)
-                assert row["stage"] == goal_types.stage(conn, store.get(conn, goal["id"]))
+                assert row["stage"] == goal_types.stage_from(
+                    store.get(conn, goal["id"]), goal_types.stored(conn, store.get(conn, goal["id"])["id"])
+                )
     with db.connect() as conn:
         for goal in made:
             agrees(conn, goal, str(kept(goal["id"])[0]))
     # Nothing works out a stage for a new goal yet: the module says it from the goal's status.
     with db.connect() as conn:
-        assert goal_types.stage(conn, store.get(conn, described["id"])) == "plan"
+        assert (
+            goal_types.stage_from(
+                store.get(conn, described["id"]), goal_types.stored(conn, store.get(conn, described["id"])["id"])
+            )
+            == "plan"
+        )
 
 
 @pytest.mark.db
@@ -382,7 +388,9 @@ def test_build_this_plan_moves_the_stop_to_build_with_plan_only_cleared(world): 
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     approved = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
     with db.connect() as conn:
-        assert goal_types.stage(conn, approved) == "plan", "it stopped after its plan"
+        assert goal_types.stage_from(approved, goal_types.stored(conn, approved["id"])) == "plan", (
+            "it stopped after its plan"
+        )
 
     built = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
 
@@ -391,7 +399,10 @@ def test_build_this_plan_moves_the_stop_to_build_with_plan_only_cleared(world): 
     assert (goal["status"], *kept(goal["id"]), goal["plan_only"]) == ("active", "describe", "build", False)
     assert "stops_after" not in goal
     with db.connect() as conn:
-        assert (goal_types.stops_after(conn, goal), goal_types.stage(conn, goal)) == ("build", "build")
+        assert (
+            goal_types.stops_after(conn, goal),
+            goal_types.stage_from(goal, goal_types.stored(conn, goal["id"])),
+        ) == ("build", "build")
 
 
 @pytest.mark.parametrize(

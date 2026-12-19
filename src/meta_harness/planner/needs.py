@@ -44,7 +44,6 @@ from meta_harness.planner import (
     budget,
     filings,
     goal_moves,
-    goal_types,
     informs,
     plan_pass,
     planning,
@@ -121,7 +120,7 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
         plan = plan_review.marked(goal["id"], plan, goal)
     if "budget_state" not in goal:
         goal = budget.view(dict(goal), goal.get("budget_policy") or "block")
-    from meta_harness.planner import base_fix, check_limits, document_improve, document_review
+    from meta_harness.planner import base_fix, check_limits, stages
 
     return for_reader(
         goal,
@@ -139,9 +138,7 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
                 awaited,
                 startable,
                 limits=check_limits.for_goal(goal),
-                review=document_review.asks(goal),
-                improve=document_improve.asks(goal),
-                fixable=goal_types.next_stage(goal) == goal_types.IMPROVE and document_improve.fixable(goal),
+                stage=stages.asks(goal),
             ),
         ),
     )
@@ -170,17 +167,6 @@ def asks_of(goal: dict) -> bool:
     its work on purpose and asks only for its Resume, which its page says. The list of needs and the goal's Board read
     this one rule, so the header's count and the Board's Needs attention never disagree."""
     return goal["status"] in OPEN or goal_moves.stopped_after_stage(goal) or bool(goal.get("start_after"))
-
-
-def review_waits(found: list[dict]) -> bool:
-    """Whether a goal's document review is what waits on the operator (actions.REVIEW_DOCUMENT)."""
-    return any(need["action"] == "review_document" for need in found)
-
-
-def improve_waits(found: list[dict]) -> bool:
-    """Whether a goal's fix of its document, which ended without landing, is what waits on the operator
-    (actions.IMPROVE_AGAIN)."""
-    return any(need["action"] == "improve_again" for need in found)
 
 
 def plan_waits(found: list[dict]) -> bool:

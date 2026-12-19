@@ -2742,6 +2742,32 @@
     ],
     "additionalProperties": true
   },
+  "goal_stage_moved v2": {
+    "additionalProperties": true,
+    "properties": {
+      "ending": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "from": {
+        "type": "string"
+      },
+      "goal_id": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id",
+      "from",
+      "to"
+    ],
+    "type": "object"
+  },
   "plan_findings_settled v1": {
     "type": "object",
     "properties": {

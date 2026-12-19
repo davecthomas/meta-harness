@@ -9,7 +9,8 @@ import { saysOnce } from "../../saysOnce";
 import { sentences } from "../../said";
 import { holdSends, isBusy, pressRefused } from "../../pressTest";
 import { planApi } from "./api";
-import { DecisionBar, Glance, History, LaterWork, ReviewPart, OpenQuestions, SHOWN_BEFORE_COUNTING, WhatChanged } from "./PlanPage";
+import { DecisionBar, Glance, History, LaterWork, ReviewPart, OpenQuestions, WhatChanged } from "./PlanPage";
+import { SHOWN_BEFORE_COUNTING } from "./ReviewFindings";
 
 afterEach(() => {
   cleanup();
@@ -171,23 +172,25 @@ test("the history lists the plan's versions, newest first, and is left out for a
 });
 
 const GOAL = { id: "g-1", status: "planning", adversarial_review: true } as unknown as import("../../api").Goal;
-const finding = (id: string, more: Partial<import("../../api").PlanFinding> = {}) => ({ id, kind: "order", severity: "blocking", says: `Problem ${id}.`, change: `Change ${id}.`, tasks: ["api"], status: "open", ...more }) as import("../../api").PlanFinding;
-// A reviewed plan as the planner serves it: its decision groups the findings (planner/actions.py plan_decision),
-// and offers the review's own button when the review of this version did not finish.
-const reviewed = (findings: import("../../api").PlanFinding[], more: { state?: string; [key: string]: unknown } = {}) => ({
+const finding = (id: string, more: Partial<import("../../api").Finding> = {}) => ({ id, kind: "order", severity: "blocking", says: `Problem ${id}.`, change: `Change ${id}.`, tasks: ["api"], status: "open", ...more }) as import("../../api").Finding;
+// A reviewed plan as the planner serves it: its review says what it found and groups the findings
+// (planner/review_run.py current), and its decision offers the review's own button when the review of this version
+// did not finish (planner/actions.py plan_decision).
+const reviewed = (findings: import("../../api").Finding[], more: { state?: string; [key: string]: unknown } = {}) => ({
   ...PLAN,
   review_usd: "4.00",
   decision: {
     ...READY,
-    findings: {
-      blocking: findings.filter((f) => f.status === "open" && f.severity === "blocking").map((f) => f.id),
-      advice: findings.filter((f) => f.status === "open" && f.severity === "advice").map((f) => f.id),
-      fixed: findings.filter((f) => f.status === "fixed" || f.status === "revised").map((f) => f.id),
-    },
     review_button: more.state === "failed" || more.state === "canceled" ? { action: "review_plan", label: "Review again (up to $4)" } : null,
   },
   review: {
-    model: "gpt-6-sol", rounds: 2, state: "done", version: 2, task_id: "t-r", summary: "", findings,
+    model: "gpt-6-sol", rounds: 2, state: "done", version: 2, task_id: "t-r", summary: "", findings, says: "The review's line.",
+    groups: {
+      blocking: findings.filter((f) => f.status === "open" && f.severity === "blocking").map((f) => f.id),
+      advice: findings.filter((f) => f.status === "open" && f.severity === "advice").map((f) => f.id),
+      fixed: findings.filter((f) => f.status === "fixed" || f.status === "revised").map((f) => f.id),
+      dismissed: findings.filter((f) => f.status === "dismissed").map((f) => f.id),
+    },
     counts: { found: findings.length, fixed: findings.filter((f) => f.status === "fixed").length, open: findings.filter((f) => f.status === "open" && f.severity === "blocking").length, advice: 0, dismissed: 0 },
     ...more,
   },
@@ -215,18 +218,19 @@ test("a review says what it found in one line, shows only what is open in full, 
   });
   const { ReviewPart } = await import("./PlanPage");
   const findings = [finding("r1-1", { status: "fixed" }), finding("r1-2", { status: "fixed" }), finding("r2-1"), finding("r2-2", { severity: "advice" })];
-  shown(<ReviewPart plan={reviewed(findings)} goal={GOAL} onChanged={() => undefined} />);
+  const says = "The plan review found 4 problems: 2 fixed, 1 open.";
+  shown(<ReviewPart plan={reviewed(findings, { says })} goal={GOAL} onChanged={() => undefined} />);
 
   const part = screen.getByTestId("plan-review");
-  expect(within(part).getByTestId("plan-review-says").textContent).toBe("The plan review found 4 problems: 2 fixed, 1 open.");
-  const cards = within(part).getAllByTestId("plan-finding");
+  expect(within(part).getByTestId("review-says").textContent).toBe(says);
+  const cards = within(part).getAllByTestId("review-finding");
   expect(cards).toHaveLength(1);
   expect(cards[0].textContent).toContain("Problem r2-1.");
   expect(cards[0].textContent).toContain("To fix it: Change r2-1.");
   // What the planner fixed is a count until it is opened.
   expect(within(part).queryByText("Problem r1-1.")).toBeNull();
-  fireEvent.click(within(part).getByTestId("plan-review-fixed"));
-  expect(within(part).getByTestId("plan-review-list").querySelectorAll("li")).toHaveLength(2);
+  fireEvent.click(within(part).getByTestId("review-fixed"));
+  expect(within(part).getByTestId("review-list").querySelectorAll("li")).toHaveLength(2);
   fireEvent.click(within(cards[0]).getByRole("button", { name: "Not a problem" }));
   await vi.waitFor(() => expect(posts).toContain("/v1/goals/g-1/plan/review/findings/r2-1/dismiss"));
 });
@@ -237,24 +241,29 @@ test("more open findings than a person reads are grouped by kind, each with its 
   shown(<ReviewPart plan={reviewed(many)} goal={GOAL} onChanged={() => undefined} />);
 
   const part = screen.getByTestId("plan-review");
-  expect(within(part).queryAllByTestId("plan-finding")).toHaveLength(0);
-  expect(within(part).getByTestId("plan-finding-kinds").textContent).toBe("Order: 4Checks: 3");
+  expect(within(part).queryAllByTestId("review-finding")).toHaveLength(0);
+  expect(within(part).getByTestId("review-finding-kinds").textContent).toBe("Order: 4Checks: 3");
   fireEvent.click(within(part).getByText("Checks: 3"));
-  expect(within(part).getAllByTestId("plan-finding")).toHaveLength(3);
+  expect(within(part).getAllByTestId("review-finding")).toHaveLength(3);
 });
 
-test("a review that is running, failed or found nothing says so, and one that failed is never read as clean", async () => {
+test("the review's line is the planner's, with what its fixes changed after it only once it ended", async () => {
   const { ReviewPart } = await import("./PlanPage");
-  const said = (more: { state?: string }, findings: import("../../api").PlanFinding[] = []) => {
-    const { unmount } = shown(<ReviewPart plan={reviewed(findings, more)} goal={GOAL} onChanged={() => undefined} />);
-    const text = screen.getByTestId("plan-review-says").textContent;
+  const changes = { from_version: 1, lines: [], diff: { reworded: [{ id: "a", title: "A" }] } };
+  const line = (more: { state?: string }, plan: object = {}) => {
+    const fixed = [finding("r1-1", { status: "fixed" })];
+    const drawn = { ...reviewed(fixed, { says: "The planner's line.", counts: { found: 1, fixed: 1, open: 0, advice: 0 }, ...more }), ...plan } as unknown as Plan;
+    const { unmount } = shown(<ReviewPart plan={drawn} goal={GOAL} onChanged={() => undefined} />);
+    const text = screen.getByTestId("review-says").textContent;
     unmount();
     return text;
   };
-  expect(said({ state: "running" })).toBe("A second model is reviewing the plan now.");
-  expect(said({ state: "failed" })).toBe("The plan review did not finish, so this plan has not been reviewed.");
-  expect(said({})).toBe("The plan review looked for problems and found none.");
-  expect(said({ state: "partial" }, [finding("r1-1")])).toBe("The plan review found 1 problem: 0 fixed, 1 open. It stopped before it finished.");
+  expect(line({})).toBe("The planner's line.");
+  expect(line({}, { changes, suggestion: null, applied_fix: null })).toBe("The planner's line. The fix reworded 1 task.");
+  expect(line({ state: "running" }, { changes, suggestion: null, applied_fix: null })).toBe("The planner's line.");
+  const { unmount } = shown(<ReviewPart plan={{ ...reviewed([]), review: null } as unknown as Plan} goal={GOAL} onChanged={() => undefined} />);
+  expect(screen.getByTestId("review-says").textContent).toBe("This plan has not been reviewed by a second model.");
+  unmount();
 });
 
 test("what to weigh before approving is in the decision's own box, over its buttons", () => {
@@ -306,15 +315,9 @@ test("a canceled review shows its state and the findings it recorded, and offers
   shown(<ReviewPart plan={plan} goal={GOAL} onChanged={() => undefined} />);
   const part = screen.getByTestId("plan-review");
   expect(within(part).getByTestId("plan-review-state").textContent).toBe("Canceled");
-  expect(within(part).getByTestId("plan-review-says").textContent).toContain("was canceled");
+  expect(within(part).getByTestId("review-says").textContent).toBe("The review's line.");
   expect(within(part).getByText("Problem r1-1.")).toBeTruthy();
   expect(within(part).getByRole("button", { name: "Review again (up to $4)" })).toBeTruthy();
-});
-
-test("a review that could not start says why and what to do, as the planner recorded it", () => {
-  const why = "no reviewer of another model family than the planner's is configured, so the plan was not reviewed. Add one to the task policy's review.reviewers";
-  shown(<ReviewPart plan={reviewed([], { state: "failed", started: false, task_id: null, summary: why })} goal={GOAL} onChanged={() => undefined} />);
-  expect(screen.getByTestId("plan-review-says").textContent).toBe(`The plan review did not start: ${why}.`);
 });
 
 test("what the decision holds besides its sentence shows over the buttons even with nothing to weigh", () => {
@@ -423,14 +426,6 @@ test("Cancel puts the two buttons back, and an answer typed on one question stay
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.getByRole("button", { name: "Fine as planned" })).toBeTruthy();
-});
-
-test("a canceled review of an earlier version says which, and claims no count its cards contradict", () => {
-  const plan = { ...reviewed([finding("r1-1")], { state: "canceled", version: 1, counts: { found: 1, fixed: 0, open: 0, advice: 0, dismissed: 0 } }), review_usd: "4.00" } as unknown as Plan;
-  shown(<ReviewPart plan={plan} goal={GOAL} onChanged={() => undefined} />);
-  const says = screen.getByTestId("plan-review-says").textContent ?? "";
-  expect(says).toContain("was canceled. It recorded 1 problem");
-  expect(says).not.toContain("0 open");
 });
 
 test("a question the planner offered answers for is answered with one press: the first as planned, another plans again", async () => {
@@ -573,8 +568,8 @@ async function drawPlan(gaps: string[], choices: Record<string, string[]> = {}, 
 // A plan whose review left these findings open, with the decision's button that fixes them: the findings show in
 // the decision's box.
 const fixable = (ids: string[]): [PlanAsk, Record<string, unknown>] => [
-  { ...READY, buttons: [{ action: "fix_findings", label: `Fix all ${ids.length}` }, ...READY.buttons], findings: { blocking: ids, advice: [], fixed: [] }, review_first: true },
-  { review: { model: "m", rounds: 1, state: "done", version: 3, task_id: "t-r", summary: "", findings: ids.map((id) => finding(id)), counts: { found: ids.length, fixed: 0, open: ids.length, advice: 0, dismissed: 0 } } },
+  { ...READY, buttons: [{ action: "fix_findings", label: `Fix all ${ids.length}` }, ...READY.buttons], review_first: true },
+  { review: { model: "m", rounds: 1, state: "done", version: 3, task_id: "t-r", summary: "", findings: ids.map((id) => finding(id)), groups: { blocking: ids, advice: [], fixed: [], dismissed: [] }, counts: { found: ids.length, fixed: 0, open: ids.length, advice: 0, dismissed: 0 } } },
 ];
 
 test("Undo the fix is busy from the press, and a refusal shows beside it", async () => {
@@ -632,7 +627,7 @@ test.each([
   ["None of these is a problem", () => screen.getByRole("button", { name: "None of these is a problem" })],
 ])("%s on the decision's findings is busy from the press, and a refusal shows beside it", async (_name, control) => {
   await drawPlan([], {}, ...fixable(["r1", "r2"]));
-  const cards = within(screen.getByTestId("decision-findings")).getAllByTestId("plan-finding");
+  const cards = within(screen.getByTestId("decision-findings")).getAllByTestId("review-finding");
   const { sent } = await pressRefused(control(cards), { doing: "Dismissing…" });
   expect(sent).toEqual(["POST /v1/goals/g-1/plan/review/findings/r1/dismiss"]);
 });

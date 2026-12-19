@@ -1,9 +1,9 @@
 """One review run for every review the planner starts (review_run.py). The shared tests run over each subject `run`
-gives: a stand-in, Notes, and the plan (plan_review.PLAN)."""
+gives: a stand-in, Notes, the plan (plan_review.PLAN) and the document (document_review.DOCUMENT)."""
 
 import ast
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 import inspect
 import logging
@@ -13,13 +13,14 @@ from typing import Any
 import uuid
 
 import pytest
-from psycopg.rows import dict_row
 
-from meta_harness import db, outbound
+from meta_harness import db, outbound, said
 from meta_harness.events import store as event_store
 from meta_harness.events import types as event_types
-from meta_harness.planner import plan_review, planning, planning_spend, review_run
+from meta_harness.planner import document_review, plan_review, planning, planning_spend, review_run, specs
+from meta_harness.run_service.shared import DOCUMENT_REVIEW_TITLE
 
+from . import document_reviews
 from .test_planner import OPERATOR, Events, migrated, registry  # noqa: F401
 from .test_planning import _feature, _planned, draft
 from .test_planning import world  # noqa: F401
@@ -36,34 +37,19 @@ class Notes:
     noun = "note"
     skill = plan_review.SKILL
     table = "plan_review"
+    order: tuple[str, ...] = ("version",)
     ref = "note-review"
-    started, finished = "note_review_started", "note_review_finished"
     no_reviewer = "no reviewer is set for notes. Add one to the notes' reviewers"
-    written_fields: tuple[str, ...] = ("says",)
-    reviews_again = True
     restarts = "Review again on the notes' page"
 
     def __init__(self, since: int = 0) -> None:
         self.named = [FIRST, SECOND]
         self.since = since
 
-    def rows(self, goal_id: str) -> list[dict]:
-        with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                f"SELECT {review_run.COLUMNS} FROM planner.plan_review WHERE goal_id = %s ORDER BY version", (goal_id,)
-            )
-            return [review_run.as_read(r) for r in cur.fetchall()]
-
     def this_run(self, goal_id: str, found: list[dict]) -> list[dict]:
         return [r for r in found if r["version"] >= self.since]
 
-    def version(self, item: dict) -> Any:
-        return item["version"]
-
-    def saved_at(self, item: dict) -> str:
-        return str(item.get("saved_at") or "")
-
-    def may_review(self, goal: dict, item: dict, asked_by: str | None) -> bool:
+    def may_review(self, goal: dict, item: dict, asked_by: str | None, row: dict | None) -> bool:
         return bool(item.get("text"))
 
     def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any] | None) -> bool:
@@ -71,12 +57,6 @@ class Notes:
 
     def reviewers(self, config: dict[str, Any]) -> list[str]:
         return self.named
-
-    def limit(self, config: dict[str, Any]) -> Any:
-        return "3.50"
-
-    def title(self, goal: dict) -> str:
-        return f"Review the notes: {goal['statement']}"
 
     def reads(self, goal: dict) -> Any:
         return "what the notes are about"
@@ -91,10 +71,14 @@ class Notes:
                 "id": f"n{round_no}-{n}",
                 "severity": review_run.BLOCKING if raw.get("blocking", True) else review_run.ADVICE,
                 "says": str(raw.get("body") or ""),
+                "change": "",
                 "status": review_run.OPEN,
             }
             for n, raw in enumerate(review.get("findings") or [], start=1)
         ]
+
+    def extra(self, item: dict, person: str) -> dict[str, Any]:
+        return {}
 
     def log_runaway(self, goal_id: str, why: str) -> None:
         logging.getLogger("tests.notes").error("goal %s: no notes review was started: %s", goal_id, why)
@@ -140,6 +124,7 @@ def registered(monkeypatch) -> Notes:
     for name in ("_UNASKED", "REQUESTS"):
         monkeypatch.setattr(planning_spend, name, getattr(planning_spend, name))
     monkeypatch.setattr(planning_spend, "REVIEWS", set(planning_spend.REVIEWS))
+    monkeypatch.setitem(said.REVIEW_LINES, "note", said.REVIEW_LINES["document"])
     return review_run.register(Notes())
 
 
@@ -158,15 +143,17 @@ def _now() -> str:
 
 
 class Run:
-    """One subject's review run in a test: the subject, a goal whose versions it may review, how to make a version
-    (item) and one it may not review (unreviewable), and the world."""
+    """One subject's review run in a test: the subject, a goal whose versions it may review, the subject's version
+    for each number (v), how to make a version (item) and one it may not review (unreviewable), whether a person's
+    ask reviews a finished version again (again), and the world."""
 
     def __init__(self, subject: Any, goal: dict, parts: tuple, **made: Any) -> None:
         self.subject, self.goal = subject, goal
         self.client, self.events, _, self.tasks = parts
         self.log = CheckedEvents(self.events)
+        self.v = made.get("v", lambda n: n)
         self.item, self.unreviewable, self.mark = made["item"], made["unreviewable"], made["mark"]
-        self.name_reviewers = made["name_reviewers"]
+        self.name_reviewers, self.again = made["name_reviewers"], made["again"]
 
     def start(self, version: int | dict | None, asked_by: str | None = None) -> dict | None:
         item = self.item(version) if isinstance(version, int) else version
@@ -186,21 +173,21 @@ class Run:
         return asyncio.run(review_run.collect(self.subject, self.goal, self.tasks, self.log, step)), stepped
 
     def rows(self) -> list[dict]:
-        return self.subject.rows(self.goal["id"])
+        return review_run.rows(self.subject, self.goal["id"])
 
     def id(self, round_no: int, n: int) -> str:
         """The id the subject gives the nth finding of a round."""
         return f"{self.mark}{round_no}-{n}"
 
     def ref(self, version: int, asked: bool = False) -> str:
-        return f"{self.subject.ref}{'-asked' if asked else ''}:{self.goal['id']}:{version}"
+        return f"{self.subject.ref}{'-asked' if asked else ''}:{self.goal['id']}:{self.v(version)}"
 
     def last(self) -> dict:
         """The event recorded last, with who it is recorded as."""
         return max(self.events.stored.values(), key=lambda e: e["position"])
 
 
-@pytest.fixture(params=["notes", "plan"])
+@pytest.fixture(params=["notes", "plan", "document"])
 def run(request, world, monkeypatch, registered) -> Run:  # noqa: F811
     """Each subject the shared tests run over."""
     client, events, _, tasks = world
@@ -213,10 +200,37 @@ def run(request, world, monkeypatch, registered) -> Run:  # noqa: F811
             registered,
             _goal(client, _feature(client, autonomy="ask")),
             world,
-            item=lambda v: {"version": v, "text": "Notes.", "saved_at": _now()},
+            item=lambda v: {"version": v, "text": "Notes."},
             unreviewable=lambda v: {"version": v, "text": ""},
             mark="n",
             name_reviewers=notes_by,
+            again=True,
+        )
+    if request.param == "document":
+
+        def document_by(names: list[str]) -> None:
+            monkeypatch.setattr(review_run, "policy_reviewers", lambda: list(names))
+
+        document_by([FIRST, SECOND])
+        goal = _goal(client, document_reviews.goal(client))
+        # A spec goal's review of the document it was made from starts with it: these tests start their own.
+        document_reviews.task_of(tasks, goal)["status"] = "canceled"
+        with db.session(autocommit=True) as conn:
+            conn.execute("DELETE FROM planner.document_review WHERE goal_id = %s", (goal["id"],))
+        events.events.clear()
+        assert goal["status"] == "reviewing"
+        version = lambda n: f"h{n}"  # noqa: E731
+        text = {"name": "exports.md", "source": specs.UPLOAD, "read_from": "the upload"}
+        return Run(
+            document_review.DOCUMENT,
+            goal,
+            world,
+            v=version,
+            item=lambda n: {**text, "version": version(n), "text": "Notes."},
+            unreviewable=lambda n: {**text, "version": version(n), "text": ""},
+            mark="d",
+            name_reviewers=document_by,
+            again=True,
         )
 
     def plan_by(names: list[str]) -> None:
@@ -233,6 +247,7 @@ def run(request, world, monkeypatch, registered) -> Run:  # noqa: F811
         unreviewable=lambda v: {**plan, "version": v, "invalid": True},
         mark="r",
         name_reviewers=plan_by,
+        again=False,
     )
 
 
@@ -241,15 +256,17 @@ def test_a_version_gets_one_read_only_task_that_pins_its_reviewers_in_order(run)
 
     assert task["external_ref"] == run.ref(1) and task["task_type"] == "plan"
     assert task["pin"] == f"{FIRST},{SECOND}"
-    assert task["max_usd"] == str(run.subject.limit(planning.settings()))
-    assert task["title"] == run.subject.title(run.goal) and task["goal_id"] == run.goal["id"]
+    assert task["max_usd"] == str(review_run.spend_limit(planning.settings()))
+    assert task["title"] == review_run.title(run.subject, run.goal) and task["goal_id"] == run.goal["id"]
     assert task["repo"] == run.goal["repos"][0] and task["acceptance_checks"] == []
     assert review_run.skill_text(run.subject) in task["description"], "the locked skill's text, in its prompt"
     [row] = run.rows()
-    assert (row["version"], row["round"], row["state"], row["reviewer"]) == (1, 1, "running", FIRST)
+    assert (row["version"], row["round"], row["state"], row["reviewer"]) == (run.v(1), 1, "running", FIRST)
+    item = run.item(1)
+    assert {k: row[k] for k in run.subject.extra(item, "")} == run.subject.extra(item, ""), "its own columns"
     assert run.events.events[-1] == (
-        run.subject.started,
-        {"goal_id": run.goal["id"], "version": 1, "round": 1, "task_id": task["id"], "reviewer": FIRST},
+        review_run.started(run.subject),
+        {"goal_id": run.goal["id"], "version": run.v(1), "round": 1, "task_id": task["id"], "reviewer": FIRST},
     )
     assert run.last()["actor"] == "planner"
     assert run.start(1) is None, "reviewed once"
@@ -266,8 +283,11 @@ def test_the_subject_decides_whether_a_version_may_be_reviewed_and_is_owed_one(r
     asked = run.start(3, asked_by="dave")
 
     assert asked["external_ref"] == run.ref(3, asked=True), "a person's asking is theirs"
-    assert run.rows()[-1]["round"] == 3
-    assert run.last()["event_type"] == run.subject.started and run.last()["actor"] == "dave", "recorded as theirs"
+    row = run.rows()[-1]
+    assert row["round"] == 3
+    extra = run.subject.extra(run.item(3), "dave")
+    assert {k: row[k] for k in extra} == extra, "who asked, written with the row"
+    assert run.last()["event_type"] == review_run.started(run.subject) and run.last()["actor"] == "dave"
 
 
 def test_a_version_whose_review_could_not_start_is_reviewed_again_only_when_a_person_asks(run):
@@ -277,7 +297,9 @@ def test_a_version_whose_review_could_not_start_is_reviewed_again_only_when_a_pe
     assert review_run.not_started(run.subject, run.goal, item, "again", run.log) is False, "it has a review"
     [row] = run.rows()
     assert (row["state"], row["task_id"], row["summary"]) == ("failed", None, "no reviewer could start")
-    assert run.events.events[-1][0] == run.subject.finished and run.events.events[-1][1]["state"] == "failed"
+    assert (
+        run.events.events[-1][0] == review_run.finished(run.subject) and run.events.events[-1][1]["state"] == "failed"
+    )
 
     assert run.start(item) is None
     task = run.start(item, asked_by="dave")
@@ -319,8 +341,8 @@ def test_collect_records_the_findings_and_takes_the_subjects_step_with_them(run,
     assert stepped == [collected], "the subject's step gets what was collected, once"
     assert run.rows()[0]["findings"] == collected["findings"]
     assert run.events.events[-1] == (
-        run.subject.finished,
-        {"goal_id": run.goal["id"], "version": 1, "round": 1, "state": "done", "findings": 2, "blocking": 1},
+        review_run.finished(run.subject),
+        {"goal_id": run.goal["id"], "version": run.v(1), "round": 1, "state": "done", "findings": 2, "blocking": 1},
     )
 
     # The next version's review is round 2, shown the open findings, and says which it now finds fixed.
@@ -357,7 +379,7 @@ def test_a_run_that_recorded_nothing_is_never_a_clean_review_and_takes_no_step(r
     assert run.rows()[0]["state"] == "failed"
     assert run.events.events[-1][1] == {
         "goal_id": run.goal["id"],
-        "version": 1,
+        "version": run.v(1),
         "round": 1,
         "state": "failed",
         "findings": 0,
@@ -386,7 +408,9 @@ def test_cancel_ends_the_running_review_and_keeps_what_it_recorded(run):
     assert run.tasks.tasks[task["id"]]["status"] == "canceled"
     assert row["state"] == "canceled" and row["summary"] == "One problem." and row["findings"][0]["id"] == run.id(1, 1)
     assert run.rows()[0]["state"] == "canceled"
-    assert run.events.events[-1][0] == run.subject.finished and run.events.events[-1][1]["state"] == "canceled"
+    assert (
+        run.events.events[-1][0] == review_run.finished(run.subject) and run.events.events[-1][1]["state"] == "canceled"
+    )
     assert run.last()["actor"] == "dave"
     assert review_run.cancel(run.subject, run.goal["id"], run.tasks, run.log, "dave", "again") is None
 
@@ -400,24 +424,38 @@ def test_settle_gives_each_named_finding_its_status(run):
     assert [f["status"] for f in run.rows()[0]["findings"]] == ["open", "dismissed"]
 
 
-def test_standing_and_current_say_where_the_review_stands_and_what_it_found(run, loud):
+def test_standing_current_and_groups_say_where_the_review_stands_and_what_it_found(run, loud):
     item = run.item(1)
-    later = datetime.now(UTC) + timedelta(seconds=review_run.DUE_SECONDS + 1)
-    assert review_run.standing(run.subject, run.goal, item) == review_run.DUE
-    assert review_run.standing(run.subject, run.goal, item, later) == review_run.UNFINISHED, "it did not start"
+    stands = lambda: review_run.standing(run.rows(), item["version"])  # noqa: E731
+    assert stands() == review_run.NONE and review_run.standing([]) == review_run.NONE
     assert review_run.current(run.subject, run.goal["id"]) is None
 
     task = run.start(item)
-    assert review_run.standing(run.subject, run.goal, item) == review_run.RUNNING
+    assert stands() == review_run.RUNNING
     run.ends(task, {"summary": "Two.", "findings": [{"body": "Wrong."}, {"blocking": False, "body": "Say why."}]})
 
-    assert review_run.standing(run.subject, run.goal, item) == review_run.DONE
+    assert stands() == review_run.BLOCKED and review_run.standing(run.rows()) == review_run.BLOCKED, "the newest"
     review = review_run.current(run.subject, run.goal["id"])
     assert review is not None
     assert (review["reviewer"], review["model"], review["rounds"], review["state"]) == (FIRST, "m", 1, "done")
     assert review["counts"] == {"found": 2, "fixed": 0, "open": 1, "advice": 1, "dismissed": 0}
+    assert review["groups"] == {"blocking": [run.id(1, 1)], "advice": [run.id(1, 2)], "fixed": [], "dismissed": []}
     assert review["findings"][0]["says"] == "WRONG." and "shown_says" not in review["findings"][0], "as served"
     assert [f["id"] for f in review_run.open_blocking(run.subject, run.goal["id"])] == [run.id(1, 1)]
+
+    review_run.settle(run.subject, run.goal["id"], [run.id(1, 1)], review_run.DISMISSED)
+    review_run.settle(run.subject, run.goal["id"], [run.id(1, 2)], review_run.REVISED)
+    assert stands() == review_run.PASSED, "nothing that blocks is open"
+    review = review_run.current(run.subject, run.goal["id"])
+    assert review is not None
+    assert review["groups"] == {"blocking": [], "advice": [], "fixed": [run.id(1, 2)], "dismissed": [run.id(1, 1)]}
+    assert review_run.open_blocking(run.subject, run.goal["id"]) == []
+
+
+def test_a_failed_review_stands_unfinished(run):
+    assert review_run.not_started(run.subject, run.goal, run.item(1), "it could not start", run.log)
+
+    assert review_run.standing(run.rows(), run.v(1)) == review_run.UNFINISHED
 
 
 def test_the_planners_review_is_held_to_what_planning_may_spend_unasked_and_a_persons_is_not(run, monkeypatch):
@@ -465,26 +503,26 @@ def test_a_prompt_that_leaves_out_the_skill_starts_no_review(run, monkeypatch):
     assert run.rows() == [] and not [t for t in run.tasks.tasks.values() if t["external_ref"] == run.ref(1)]
 
 
-def _recorded_first(goal_id: str, task_id: str, state: str) -> None:
+def _recorded_first(run: Run, task_id: str, state: str) -> None:
     """Another start of the version records its review first, between this start's check and its record."""
     with db.session(autocommit=True) as conn:
         conn.execute(
-            "INSERT INTO planner.plan_review (goal_id, version, round, task_id, reviewer, state) "
-            "VALUES (%s, 1, 1, %s, %s, %s)",
-            (goal_id, task_id, FIRST, state),
+            f"INSERT INTO planner.{run.subject.table} (goal_id, version, round, task_id, reviewer, state) "
+            "VALUES (%s, %s, 1, %s, %s, %s)",
+            (run.goal["id"], run.v(1), task_id, FIRST, state),
         )
 
 
 @pytest.mark.parametrize("state", ["running", "done"])
 def test_a_start_another_start_overtook_records_nothing_and_cancels_its_task(run, monkeypatch, state):
     reads = run.subject.reads
-    monkeypatch.setattr(run.subject, "reads", lambda g: _recorded_first(g["id"], "t-other", state) or reads(g))
+    monkeypatch.setattr(run.subject, "reads", lambda g: _recorded_first(run, "t-other", state) or reads(g))
 
     assert run.start(1) is None
 
     [made] = [t for t in run.tasks.tasks.values() if t["external_ref"] == run.ref(1)]
     assert made["status"] == "canceled", "its findings would go nowhere"
-    assert run.subject.started not in run.events.types()
+    assert review_run.started(run.subject) not in run.events.types()
     [row] = run.rows()
     assert (row["task_id"], row["state"]) == ("t-other", state), "the review recorded first is left as it is"
 
@@ -495,17 +533,17 @@ def test_a_start_that_was_given_the_running_reviews_own_task_leaves_it_running(r
 
     def first(g: dict) -> Any:
         task = run.tasks.create(external_ref=run.ref(1), goal_id=g["id"])
-        _recorded_first(g["id"], task["id"], "running")
+        _recorded_first(run, task["id"], "running")
         return reads(g)
 
     monkeypatch.setattr(run.subject, "reads", first)
 
     assert run.start(1) is None
     [made] = [t for t in run.tasks.tasks.values() if t["external_ref"] == run.ref(1)]
-    assert made["status"] == "queued" and run.subject.started not in run.events.types()
+    assert made["status"] == "queued" and review_run.started(run.subject) not in run.events.types()
 
 
-def test_a_person_has_a_finished_version_reviewed_again_only_when_the_subject_reviews_again(run):
+def test_a_person_has_a_finished_version_reviewed_again_only_where_the_subject_allows_it(run):
     first = run.start(1)
     found = [{"body": "The order is wrong."}, {"blocking": False, "body": "Say why."}]
     run.ends(first, {"summary": "Two.", "findings": found})
@@ -515,7 +553,7 @@ def test_a_person_has_a_finished_version_reviewed_again_only_when_the_subject_re
     assert run.start(1) is None, "the planner reviews a version once"
     again = run.start(1, asked_by="dave")
 
-    if not run.subject.reviews_again:
+    if not run.again:
         assert again is None and run.rows() == before, "the finished review is left as it is"
         return
     assert again["external_ref"] == f"{run.ref(1, asked=True)}:round-2:after-{first['id']}"
@@ -536,7 +574,7 @@ def test_a_person_has_a_finished_version_reviewed_again_only_when_the_subject_re
     assert run.rows()[0]["findings"] == collected["findings"] and stepped == [collected]
     assert run.events.events[-1][1] == {
         "goal_id": run.goal["id"],
-        "version": 1,
+        "version": run.v(1),
         "round": 2,
         "state": "done",
         "findings": 1,
@@ -558,14 +596,18 @@ def test_rounds_and_earlier_findings_are_this_run_of_reviews_own(world, register
 
     second = asyncio.run(review_run.start(registered, goal, {"version": 2, "text": "Notes."}, tasks, log))
     assert second is not None
-    assert registered.rows(goal["id"])[-1]["round"] == 1, "counted over this run's reviews, not every review"
+    assert review_run.rows(registered, goal["id"])[-1]["round"] == 1, (
+        "counted over this run's reviews, not every review"
+    )
     assert second["description"].endswith("Earlier: "), "the review before this run is not shown"
     previous = [{"id": "n1-1", "fixed": True}]
     events.emit("review_submitted", {"summary": "", "findings": [], "previous": previous}, task_id=second["id"])
     second["status"] = "closed"
     asyncio.run(review_run.collect(registered, goal, tasks, log))
 
-    assert registered.rows(goal["id"])[0]["findings"][0]["status"] == "open", "a row outside this run is left"
+    assert review_run.rows(registered, goal["id"])[0]["findings"][0]["status"] == "open", (
+        "a row outside this run is left"
+    )
 
 
 def test_the_event_log_refuses_a_subjects_events_until_its_types_are_registered():
@@ -627,25 +669,37 @@ def test_the_guard_finds_each_way_of_asking_which_subject(asking: str):
     assert asks_which_subject(asking), asking
 
 
-def test_the_plans_log_lines_keep_their_file_and_words(caplog):
+@pytest.mark.parametrize("subject", [plan_review.PLAN, document_review.DOCUMENT], ids=["plan", "document"])
+def test_each_subjects_log_lines_keep_their_file_and_words(caplog, subject):
     """System health knows a problem by its logger, file and words (problems.signature)."""
     with caplog.at_level(logging.WARNING, logger="meta_harness.planner"):
-        plan_review.PLAN.log_runaway("g-1", "too many runs")
-        plan_review.PLAN.log_unread_task("g-1", "t-1", RuntimeError("down"))
+        subject.log_runaway("g-1", "too many runs")
+        subject.log_unread_task("g-1", "t-1", RuntimeError("down"))
 
+    noun, where = subject.noun, f"{subject.noun}_review.py"
     assert [(r.name, r.levelname, r.msg, r.pathname.rsplit("/", 1)[-1]) for r in caplog.records] == [
-        ("meta_harness.planner", "ERROR", "goal %s: no plan review was started: %s", "plan_review.py"),
-        ("meta_harness.planner", "WARNING", "goal %s: could not read its plan review's task %s: %s", "plan_review.py"),
+        ("meta_harness.planner", "ERROR", f"goal %s: no {noun} review was started: %s", where),
+        ("meta_harness.planner", "WARNING", f"goal %s: could not read its {noun} review's task %s: %s", where),
     ]
 
 
-def test_startup_checks_the_skill_of_every_registered_subject(monkeypatch):
+def test_a_documents_review_task_is_titled_as_the_run_service_knows_it():
+    """The run service tells a document's review by its title (run_service/shared.py DOCUMENT_REVIEW_TITLE)."""
+    goal = {"title": "Data export", "statement": "Let users export their data"}
+
+    assert review_run.title(document_review.DOCUMENT, goal) == f"{DOCUMENT_REVIEW_TITLE}Data export"
+
+
+def test_startup_checks_the_skill_and_the_line_of_every_registered_subject(monkeypatch):
     assert review_run.SUBJECTS[plan_review.PLAN.ref] is plan_review.PLAN
     review_run.check_settings()
     lost = Notes()
     lost.skill = "no-such-skill"
     monkeypatch.setitem(review_run.SUBJECTS, lost.ref, lost)
     with pytest.raises(RuntimeError, match="no-such-skill"):
+        review_run.check_settings()
+    monkeypatch.setitem(review_run.SUBJECTS, lost.ref, Notes())
+    with pytest.raises(RuntimeError, match="no line says what a note review found"):
         review_run.check_settings()
     monkeypatch.setattr(review_run, "SUBJECTS", {})
     with pytest.raises(RuntimeError, match="no review subject is registered"):
@@ -665,3 +719,90 @@ def test_starting_the_plans_review_reads_the_planning_configuration_twice_off_th
 
     assert task is not None and len(read) == 2
     assert threading.main_thread() not in read, "never on the event loop"
+
+
+def _review(state: str = "done", found: int = 0, **more: Any) -> dict:
+    """A review as review_run.current serves it, for its one line (said.review_line)."""
+    counts = {"found": found, "fixed": 0, "open": 0, "advice": 0, "dismissed": 0, **more.pop("counts", {})}
+    findings = [{"id": f"r1-{n}"} for n in range(found)]
+    return {
+        "state": state,
+        "started": True,
+        "summary": "",
+        "version": 2,
+        "findings": findings,
+        "counts": counts,
+        **more,
+    }
+
+
+def test_a_plan_reviews_line_says_what_it_found_and_one_that_failed_is_never_read_as_clean():
+    line = lambda *args, **more: said.review_line("plan", _review(*args, **more), 2)  # noqa: E731
+
+    assert line("running") == "A second model is reviewing the plan now."
+    assert line("failed") == "The plan review did not finish, so this plan has not been reviewed."
+    assert line("canceled") == "The plan review did not finish, so this plan has not been reviewed."
+    assert line() == "The plan review looked for problems and found none."
+    assert line("partial", 1, counts={"open": 1}) == (
+        "The plan review found 1 problem: 0 fixed, 1 open. It stopped before it finished."
+    )
+    assert line("done", 4, counts={"fixed": 2, "open": 1}) == "The plan review found 4 problems: 2 fixed, 1 open."
+    why = "no reviewer is configured. Add one to the task policy"
+    assert line("failed", started=False, summary=why) == f"The plan review did not start: {why}."
+    assert line("failed", started=False, summary=f"{why}.  ") == f"The plan review did not start: {why}."
+
+
+def test_a_canceled_plan_review_says_which_version_it_read_and_claims_no_count_its_cards_contradict():
+    earlier = _review("canceled", 1, version=1)
+
+    assert (
+        said.review_line("plan", earlier, 2)
+        == "The plan review was canceled. It recorded 1 problem in version 1 of the plan."
+    )
+    assert (
+        said.review_line("plan", {**earlier, "version": 2}, 2) == "The plan review was canceled. It recorded 1 problem."
+    )
+
+
+def test_a_document_reviews_line_says_what_blocks_and_has_no_line_for_a_canceled_one():
+    line = lambda *args, **more: said.review_line("document", _review(*args, **more))  # noqa: E731
+
+    assert line("running") == "Muxxy is reviewing the document now."
+    assert line("failed") == "The review did not finish."
+    assert line("canceled", 2) == "The review did not finish.", "the plan's canceled line is the plan's"
+    assert line() == "The review looked for problems and found none."
+    assert line("done", 2, counts={"open": 1, "advice": 1}) == (
+        "The review found 2 problems: 1 that blocks, 1 suggestion, 0 fixed."
+    )
+    assert line("done", 3, counts={"open": 2, "fixed": 1}) == (
+        "The review found 3 problems: 2 that block, 0 suggestions, 1 fixed."
+    )
+    assert line("failed", started=False, summary="the document could not be read") == (
+        "The review did not start: the document could not be read."
+    )
+
+
+def test_a_fixs_line_says_where_it_stands_and_nothing_once_it_ended():
+    fix = {
+        "state": "running",
+        "repo": "o/r",
+        "path": "docs/exports.md",
+        "new": True,
+        "pr_url": "https://github.com/o/r/pull/12",
+    }
+
+    assert said.fix_line(fix) == (
+        "Muxxy fixed the document in a new file, docs/exports.md in o/r, and its pull request is open."
+    )
+    assert (
+        said.fix_line({**fix, "new": False, "pr_url": None})
+        == "Muxxy is fixing the document in docs/exports.md in o/r."
+    )
+    assert said.fix_line({**fix, "state": "filing", "new": False}) == (
+        "Muxxy is filing the issue that fixes the document in docs/exports.md in o/r."
+    )
+    assert (
+        said.fix_line({**fix, "state": "landed", "new": False})
+        == "The fix of the document in docs/exports.md in o/r merged."
+    )
+    assert said.fix_line({**fix, "state": "ended"}) == ""
