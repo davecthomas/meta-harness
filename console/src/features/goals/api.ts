@@ -208,6 +208,9 @@ export interface GoalPlan {
   // One planning run's limit, such as "4.00"; null when none is set.
   planning_usd?: string | null;
   approved_at: string | null;
+  // Who approved the version (Muxxy for its own approval) and which version it was; null when not known.
+  approved_by?: string | null;
+  approved_version?: number | null;
   // An approval is creating the plan's tasks now (plan.created grows as each exists), and why the last one
   // stopped when it did not finish.
   approving?: boolean;

@@ -1001,3 +1001,64 @@ test("a YOLO goal's quiet plan has no decision bar, so its drafting note on the 
 
   expect(within(await screen.findByTestId("plan-drafting")).getByText(said)).toBeTruthy();
 });
+
+// The planner's answers for an approved plan, and the goal's issues as the goal page reads them.
+function approvedServing(top: Partial<Plan>, issues: object[]) {
+  const approved = { ...OVER_ISSUES(), status: "active", approved_at: "2026-11-19T10:00:00Z", ...top };
+  vi.stubGlobal("fetch", (url: string) => {
+    const body = url.endsWith("/issues") ? { goal_id: "g-1", issues } : served(approved);
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+  });
+  return approved;
+}
+
+const MERGED = { ref: "jira:VL-1", repo: "o/a", state: "closed", depends_on: [], refused_reason: null, task_id: "t-9", task_status: "closed", shown: "done", task_status_reason: null, pr_url: "https://github.com/o/a/pull/1822", pr_state: "merged" };
+
+test("an approved version's line says who approved it and when, and a version not approved keeps its line", async () => {
+  approvedServing({ approved_by: "Muxxy", approved_version: 1 }, []);
+  const { unmount } = render(
+    <MantineProvider theme={theme}><MemoryRouter><GoalPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} onApproved={() => undefined} embedded /></MemoryRouter></MantineProvider>,
+  );
+  const line = await screen.findByTestId("plan-version-line");
+  expect(line.textContent).toMatch(/Version 1 · Approved by Muxxy, \w{3} \d{1,2}, 2026, .*\d:\d\d [AP]M/);
+  unmount();
+
+  approvedServing({ approved_at: null, approved_by: null, approved_version: null, status: "planning" }, []);
+  render(
+    <MantineProvider theme={theme}><MemoryRouter><GoalPlan goal={JIRA_GOAL} onApproved={() => undefined} embedded /></MemoryRouter></MantineProvider>,
+  );
+  const kept = await screen.findByTestId("plan-version-line");
+  expect(kept.textContent).toMatch(/^Version 1 · \w{3} \d{1,2}, 2026/);
+  expect(kept.textContent).not.toContain("Approved");
+});
+
+test("the approved plan view names who approved it", async () => {
+  approvedServing({ approved_by: "dave", approved_version: 1 }, []);
+  render(<MantineProvider theme={theme}><MemoryRouter><ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} /></MemoryRouter></MantineProvider>);
+  const section = await screen.findByTestId("approved-plan");
+  expect(section.textContent).toContain("Plan version 1, approved by dave, ");
+});
+
+test("a kept issue whose task merged shows its state now and links to its task and pull request, with the reason under Details", async () => {
+  approvedServing({ approved_by: "Muxxy", approved_version: 1 }, [MERGED]);
+  render(<MantineProvider theme={theme}><MemoryRouter><ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} /></MemoryRouter></MantineProvider>);
+  const now = await screen.findByTestId("plan-now-jira:VL-1");
+  expect(within(now).getByRole("link", { name: "Open the task" }).getAttribute("href")).toBe("/tasks/t-9");
+  expect(within(now).getByRole("link", { name: "#1822" }).getAttribute("href")).toBe("https://github.com/o/a/pull/1822");
+  expect(now.textContent).toContain("merged");
+  const card = screen.getByTestId("plan-issue-jira:VL-1");
+  const details = within(card).getByTestId("plan-details-jira:VL-1");
+  expect(details.querySelector("summary")?.textContent).toBe("Details");
+  expect(details.textContent).toContain(DECIDED.find((i) => i.ref === "jira:VL-1")!.reason);
+  // Outside Details, the card shows the reason nowhere.
+  expect(card.textContent!.replace(details.textContent!, "")).not.toContain(DECIDED.find((i) => i.ref === "jira:VL-1")!.reason);
+});
+
+test("an issue with no task shows its reason as before", async () => {
+  approvedServing({ approved_by: "Muxxy", approved_version: 1 }, [{ ...MERGED, task_id: null, task_status: null, shown: null, pr_url: null, pr_state: null }]);
+  render(<MantineProvider theme={theme}><MemoryRouter><ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} /></MemoryRouter></MantineProvider>);
+  await screen.findByTestId("approved-plan");
+  await waitFor(() => expect(screen.getByTestId("plan-issue-jira:VL-1").textContent).toContain(DECIDED.find((i) => i.ref === "jira:VL-1")!.reason));
+  expect(screen.queryByTestId("plan-now-jira:VL-1")).toBeNull();
+  expect(screen.queryByText("Details")).toBeNull();
+});

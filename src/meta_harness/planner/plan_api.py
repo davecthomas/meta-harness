@@ -140,6 +140,34 @@ def _review_usd() -> str | None:
         return None
 
 
+APPROVALS_READ = 50
+# The actors that stand for Muxxy: the planner's own steps are recorded under the first.
+MUXXY_ACTORS = ("planner", "muxxy")
+
+
+def approved_by(events: Any, goal_id: str, approved: bool) -> dict:
+    """Who approved the goal's plan last, and which version: the newest plan_approved event. Muxxy's own
+    approval reads as Muxxy. A plan with no approval is not looked up. Events that cannot be read give nothing, and the page still shows the plan."""
+    nobody: dict = {"approved_by": None, "approved_version": None}
+    if not approved:
+        return nobody
+    try:
+        page = events.read(0, APPROVALS_READ, before_position=2**62, event_type="plan_approved", goal_id=goal_id)
+    except Exception as err:  # noqa: BLE001 - the plan is shown without who approved it
+        log.warning("goal %s: could not read who approved its plan: %s", goal_id, err, extra={"problem": "outside"})
+        return nobody
+    found = sorted(page.get("events") or [], key=lambda e: int(e.get("position") or 0))
+    if not found:
+        return nobody
+    last = found[-1]
+    actor = str(last.get("actor") or "")
+    version = (last.get("payload") or {}).get("version")
+    return {
+        "approved_by": ("Muxxy" if actor.lower() in MUXXY_ACTORS else actor) or None,
+        "approved_version": int(version) if version is not None else None,
+    }
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -272,6 +300,8 @@ def register(
             # The planning task still drafting, if one is: its page shows the run.
             "planning_task_id": goal.get("plan_task_id"),
             "approved_at": goal.get("plan_approved_at"),
+            # Who approved it (Muxxy for its own approval) and which version they approved; null when unknown.
+            **approved_by(events, goal["id"], bool(goal.get("plan_approved_at"))),
             # When planning was last asked for: with the plan's created_at, how long the planner took.
             "planning_asked_at": asked.isoformat() if asked else None,
             "label": goal["label"] or planning.goal_label(goal),

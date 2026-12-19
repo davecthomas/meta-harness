@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { IssueLink } from "../../components/ui";
-import { Alert, Badge, Card, Code, Group, MultiSelect, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
+import { Link } from "react-router-dom";
+import { IssueLink, PrLink, StatusBadge } from "../../components/ui";
+import { Alert, Anchor, Badge, Card, Code, Group, MultiSelect, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
 import { IconArrowRight } from "@tabler/icons-react";
 import type { PlanDecision, PlanDraft, PlanItem } from "../../api";
+import type { IssueProgress } from "./api";
 import { Said } from "../../components/Said";
 import { refLabel } from "../trackers/refs";
 import { opening, reasonShown } from "./planReasons";
@@ -111,8 +113,12 @@ export function IssueDecisions(props: {
   onChange?: (items: PlanItem[]) => void;
   // Removes new tasks from the plan, with the decisions' links to them. Absent, no removal is offered.
   onRemoveDrafts?: (ids: string[], decided?: { ref: string; decision: PlanDecision }) => void;
+  // Where each issue stands now, for an approved plan (api.goalIssuesChecked). An issue with a task shows its
+  // state, its task and its pull request, and the planner's reason, true when it was written, moves under Details.
+  progress?: IssueProgress[];
 }) {
-  const { issues, items, drafts, onChange, onRemoveDrafts } = props;
+  const { issues, items, drafts, onChange, onRemoveDrafts, progress } = props;
+  const nowOf = new Map((progress ?? []).map((p) => [p.ref, p]));
   // The tasks removed with an issue just switched away from Split, named so the person sees the count.
   const [offer, setOffer] = useState<{ ref: string; count: number } | null>(null);
   if (!issues.length) return null;
@@ -128,6 +134,8 @@ export function IssueDecisions(props: {
           ...items.filter((i) => i.ref !== issue.ref && i.decision === "keep").map((i) => ({ value: i.ref, label: refLabel(i.ref) })),
           ...newTasks,
         ];
+        const now = !onChange && item.decision === "keep" ? nowOf.get(issue.ref) : undefined;
+        const tasked = now?.task_id ? now : null;
         return (
           <Card key={issue.ref} withBorder padding="sm" data-testid={`plan-issue-${issue.ref}`} opacity={item.decision === "leave_out" ? 0.7 : 1}>
             <Stack gap="xs">
@@ -173,7 +181,28 @@ export function IssueDecisions(props: {
               {onChange ? (
                 <TextInput size="xs" label={opening(item) || undefined} aria-label={`Why, for ${refLabel(issue.ref)}`} placeholder="Why" value={item.reason} onChange={(e) => set(issue.ref, { reason: e.currentTarget.value })} />
               ) : (
-                reasonShown(item) && <Text size="sm" c="dimmed"><Said raw={reasonShown(item)} /></Text>
+                reasonShown(item) && !tasked && <Text size="sm" c="dimmed"><Said raw={reasonShown(item)} /></Text>
+              )}
+              {tasked && (
+                <Stack gap={4} data-testid={`plan-now-${issue.ref}`}>
+                  <Group gap="xs">
+                    {(tasked.shown || tasked.task_status) && <StatusBadge status={(tasked.shown ?? tasked.task_status)!} />}
+                    <Anchor component={Link} to={`/tasks/${tasked.task_id}`} size="xs">Open the task</Anchor>
+                    {tasked.pr_url && (
+                      <Group gap={4}>
+                        <Text size="xs" c="dimmed">Pull request</Text>
+                        <PrLink url={tasked.pr_url} size="xs" />
+                        {tasked.pr_state && <Text size="xs" c="dimmed">{tasked.pr_state}</Text>}
+                      </Group>
+                    )}
+                  </Group>
+                  {reasonShown(item) && (
+                    <details data-testid={`plan-details-${issue.ref}`}>
+                      <summary style={{ cursor: "pointer", fontSize: "var(--mantine-font-size-xs)" }}>Details</summary>
+                      <Text size="sm" c="dimmed">The planner wrote this when it made the plan: <Said raw={reasonShown(item)} /></Text>
+                    </details>
+                  )}
+                </Stack>
               )}
               {item.decision === "split" && (
                 <MultiSelect
