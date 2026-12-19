@@ -2,14 +2,16 @@
 planner/document_review.py, planner/goal_types.py). These tests need Postgres, and no test reaches GitHub: each
 call the stage makes to the code host is a method replaced on code_hosts.GitHub."""
 
+import asyncio
 import base64
+import dataclasses
 
 import pytest
 
 from meta_harness import code_hosts, db, said
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.config import store as config_store
-from meta_harness.planner import document_improve, document_review, review_run, specs, sweep
+from meta_harness.planner import document_improve, document_review, membership, review_run, specs, sweep
 from meta_harness.trackers.base import TrackerError
 
 from . import document_reviews
@@ -388,13 +390,29 @@ def test_review_again_after_a_fix_ended_goes_back_to_review(world, host):  # noq
     assert len(_reviews(tasks, goal)) == 2
 
 
-def test_accept_after_a_fix_ended_plans_the_document_as_it_is(world, host):  # noqa: F811
+@pytest.fixture
+def closes(monkeypatch, world) -> list[str]:  # noqa: F811
+    """The tracker closes an issue as not planned, as GitHub does. Returns the refs it closed."""
+    closed: list[str] = []
+
+    async def close_unplanned(self, ref):
+        self.issues[ref] = dataclasses.replace(self.issues[ref], state="closed")
+        closed.append(ref)
+        return True
+
+    monkeypatch.setattr(type(world[2]), "close_unplanned", close_unplanned, raising=False)
+    return closed
+
+
+def test_accept_after_a_fix_ended_plans_the_document_as_it_is_without_the_fix_issue(world, host, closes):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
     _in_a_file(goal, host)
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
-    _fix_task(tasks, goal)["status"] = "canceled"
+    fix = _fix_task(tasks, goal)
+    fix["status"] = "canceled"
     document_reviews.turn(client)
+    ref = document_improve.newest(goal["id"])["ref"]
 
     accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
 
@@ -402,6 +420,39 @@ def test_accept_after_a_fix_ended_plans_the_document_as_it_is(world, host):  # n
     moved = _read(client, goal)
     assert (moved["status"], moved["stage"]) == ("planning", "plan")
     assert document_improve.rows(goal["id"])[0]["state"] == "left"
+    assert membership.gone([fix]) == {fix["id"]}, "its task is no longer the goal's work"
+    assert ref not in [i["ref"] for i in moved["issues"]], "the goal holds the fix issue no longer"
+    assert closes == [ref] and tracker.issues[ref].state == "closed"
+    [(_, why)] = [(r, body) for r, body in tracker.comments if r == ref]
+    assert "Closed as not planned: dave accepted the goal's document as it is" in why
+    plan = tasks.tasks[moved["plan_task_id"]]
+    assert ref not in plan["description"], "the plan does not plan over the fix issue"
+    with db.session(autocommit=True) as conn:
+        from meta_harness.planner import store
+
+        assert ref in store.gone_refs(conn, goal["id"]), "so the goal can be met once its plan's work is done"
+
+
+def test_a_left_fix_runs_again_on_a_new_issue_the_goal_holds(world, host, closes):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _fix_task(tasks, goal)["status"] = "canceled"
+    document_reviews.turn(client)
+    row = document_improve.newest(goal["id"])
+    improving = _read(client, goal)
+    asyncio.run(document_improve.leave(improving, tracker, tasks, events, "dave", accepted=False))
+    assert closes == [row["ref"]] and document_improve.newest(goal["id"])["state"] == "left"
+
+    again = asyncio.run(
+        document_improve.again(improving, document_improve.newest(goal["id"]), tracker, tasks, events, "dave")
+    )
+
+    assert again is not None and again["state"] == "running"
+    assert again["ref"] != row["ref"] and len(tracker.created) == 2, "the closed issue is never run again: a new one"
+    assert _fix_task(tasks, goal)["external_ref"] == again["ref"]
+    assert again["ref"] in [i["ref"] for i in _read(client, goal)["issues"]], "the goal holds the new issue"
 
 
 def test_the_loop_stops_at_the_round_limit(world, host):  # noqa: F811

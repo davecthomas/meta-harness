@@ -587,18 +587,24 @@ def register(
         load(goal_id)
         return {"review": current(goal_id)}
 
-    def back_to_review(goal: dict, who: str) -> dict:
-        """A goal in its improve stage goes back to review on its owner's Review again or Accept as it is, leaving
-        the fix that ended. A fix still under way is not left: its pull request decides first."""
+    async def back_to_review(goal: dict, who: str) -> dict:
+        """A goal in its improve stage goes back to review on its owner's Review again, leaving the fix that ended
+        (document_improve.leave). A fix still under way is not left: its pull request decides first."""
         from meta_harness.planner import document_improve
 
         if not goal_types.improving(goal):
             return goal
-        if document_improve.asks(goal) is None:
+        if await asyncio.to_thread(document_improve.asks, goal) is None:
             raise errors.NotNow(said.FIX_RUNNING)
-        document_improve.leave(goal["id"])
-        moved = goal_types.move(
-            goal["id"], goal_types.IMPROVE, goal_types.REVIEW, who, events, only_if=goal_types.REVIEWING
+        await document_improve.leave(goal, tracker(goal), tasks, events, who, accepted=False)
+        moved = await asyncio.to_thread(
+            goal_types.move,
+            goal["id"],
+            goal_types.IMPROVE,
+            goal_types.REVIEW,
+            who,
+            events,
+            only_if=goal_types.REVIEWING,
         )
         if moved is None:
             raise errors.NotNow(said.MOVED_ON)
@@ -610,7 +616,7 @@ def register(
         version whose review finished is reviewed again as its next round (Document.reviews_again). A goal whose fix
         of its document ended without landing goes back to review."""
         goal = await asyncio.to_thread(reviewing, goal_id)
-        goal = await asyncio.to_thread(back_to_review, goal, who)
+        goal = await back_to_review(goal, who)
         try:
             started = await start(goal, tasks, events, tracker(goal), asked_by=who)
         except review_run.ReviewError as err:
@@ -632,7 +638,7 @@ def register(
         if goal_types.improving(goal):
             if await asyncio.to_thread(document_improve.asks, goal) is None:
                 raise errors.NotNow(said.FIX_RUNNING)
-            await asyncio.to_thread(document_improve.leave, goal_id)
+            await document_improve.leave(goal, tracker(goal), tasks, events, who, accepted=True)
         elif await asyncio.to_thread(standing, goal_id, found) == RUNNING:
             raise errors.NotNow(said.DOCUMENT_REVIEW_RUNNING)
         elif await asyncio.to_thread(asks, goal) is None:

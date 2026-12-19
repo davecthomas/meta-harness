@@ -36,6 +36,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
+from functools import partial
 from datetime import UTC, datetime
 from typing import Any
 
@@ -49,7 +50,18 @@ from meta_harness import code_hosts, db, errors, outbound, prompts, remote, said
 from meta_harness.code_hosts import PullRequest
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
-from meta_harness.planner import document_lives, goal_types, issue_builder, review_run, sizing, specs, store, sweep
+from meta_harness.planner import (
+    closing,
+    document_lives,
+    goal_types,
+    issue_builder,
+    membership,
+    review_run,
+    sizing,
+    specs,
+    store,
+    sweep,
+)
 from meta_harness.planner.tracker import task_text
 from meta_harness.planner.yolo import YOLO
 from meta_harness.run_service.provenance import COMMENT, Provenance
@@ -391,6 +403,14 @@ async def _file(
     )
     written = await issue_builder.write(draft, tracker, events, keep)
     ref = written.issues[-1].ref
+
+    def held() -> None:
+        # The issue an earlier fix of this review left, which its tracker would not close, is taken back: the
+        # builder finds it open for the key and files none.
+        with db.session(autocommit=True) as conn:
+            store.add_refs(conn, goal["id"], [(ref, lands.repo)], picked=False)
+
+    await asyncio.to_thread(held)
     given = await asyncio.to_thread(_given, goal["id"], row)
     task = await _task(goal, spec, lands, ref, title, given, tasks)
     await asyncio.to_thread(_bind, goal, lands, ref, task, title)
@@ -498,9 +518,13 @@ async def again(
     goal: dict[str, Any], fix: dict[str, Any], tracker: Any, tasks: Any, events: Any, who: str
 ) -> dict[str, Any] | None:
     """Improve again: a fix that ended without landing runs again, on the same fix issue, whose task is retried. One
-    that could not be filed is filed."""
-    if not fix.get("task_id") or not fix.get("ref"):
-        await asyncio.to_thread(_write, goal["id"], fix["round"], state=FILING, why="")
+    that could not be filed is filed. One its goal went on without, whose issue left the goal and was closed
+    (`leave`), is filed anew: the issue builder files a new issue for the key, or takes back the one still open
+    when its tracker refused the close, and the goal holds it again (`_file`)."""
+    if fix["state"] == LEFT or not fix.get("task_id") or not fix.get("ref"):
+        await asyncio.to_thread(
+            _write, goal["id"], fix["round"], state=FILING, why="", ref=None, task_id=None, pr_url=""
+        )
         return await file_fix(goal, tracker, tasks, events, who)
     try:
         await asyncio.to_thread(tasks.retry, fix["task_id"], None, who)
@@ -512,13 +536,51 @@ async def again(
     return await asyncio.to_thread(of_round, goal["id"], fix["round"])
 
 
-def leave(goal_id: str) -> None:
-    """The goal moves past its improve stage without its fix (Review again, Accept as it is): a fix that ended is
-    left, so it asks nothing more."""
+async def leave(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any, who: str, accepted: bool) -> None:
+    """The goal moves past its improve stage without its fix (Review again, or Accept as it is when accepted): the fix
+    that ended is left, so it asks nothing more. Its issue leaves the goal (membership.leave, whose end_task ends its
+    task) and is closed as not planned, after a comment that says why (closing.close_with_reason), so no plan plans
+    over it and the goal can be met. A close the tracker refuses is logged: the issue stays open, outside the goal.
+
+    Raises:
+        OutsideError: The Task API would not cancel the fix's task. Nothing changed: the person tries again.
+    """
+    for fix in await asyncio.to_thread(rows, goal["id"]):
+        if fix["state"] != ENDED:
+            continue
+        if fix.get("ref"):
+            await _let_go(goal, str(fix["ref"]), tracker, tasks, events, who, accepted)
+        await asyncio.to_thread(_write, goal["id"], fix["round"], state=LEFT)
+
+
+def _held(ref: str) -> dict[str, Any] | None:
+    """The issue's link: which goal holds it, and whether that goal let it go."""
     with db.session(autocommit=True) as conn:
-        conn.execute(
-            "UPDATE planner.document_fix SET state = %s, updated_at = now() WHERE goal_id = %s AND state = %s",
-            (LEFT, goal_id, ENDED),
+        return store.link(conn, ref)
+
+
+async def _let_go(
+    goal: dict[str, Any], ref: str, tracker: Any, tasks: Any, events: Any, who: str, accepted: bool
+) -> None:
+    """Takes a left fix's issue out of the goal and closes it on its tracker as not planned, with why."""
+    link = await asyncio.to_thread(_held, ref)
+    if link is not None and link["goal_id"] == goal["id"] and not link.get("dropped"):
+        await asyncio.to_thread(membership.leave, goal["id"], ref, True, who, tasks, events)
+    close = getattr(tracker, "close_unplanned", None)
+    if link is None or close is None:
+        return
+    why = said.fix_left(who, accepted)
+    signed = Provenance(COMMENT, goal=goal["id"])
+    body = partial(outbound.for_tracker, why, ref, outbound.COMMENT, outbound.FIXED, provenance=signed)
+    try:
+        await closing.close_with_reason(tracker, link, why, body, partial(close, ref))
+    except (TrackerError, ValueError, outbound.Blocked) as err:
+        log.warning(
+            "goal %s: could not close %s, the issue of the document fix it went on without: %s",
+            goal["id"],
+            ref,
+            err,
+            extra={"problem": "outside"},
         )
 
 

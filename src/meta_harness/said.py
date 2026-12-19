@@ -2359,6 +2359,19 @@ NOTHING_TO_IMPROVE = (
     "The document's review left nothing for Muxxy to fix: only the document's author can answer what blocks. Change "
     "the document where it lives and press Review again, or accept it as it is."
 )
+
+
+def fix_left(who: str, accepted: bool) -> str:
+    """Why Muxxy closed the issue of a document fix its goal went on without (document_improve.leave), in the comment
+    it posts first."""
+    if accepted:
+        return f"Closed as not planned: {who} accepted the goal's document as it is, so this fix is not needed."
+    return (
+        f"Closed as not planned: {who} asked for a new review of the goal's document. Muxxy files a new issue if that "
+        "review leaves a fix."
+    )
+
+
 # Why a fix ended whose task closed with no merged pull request and gave no reason of its own.
 FIX_CLOSED = "its task closed with no merged pull request"
 FIX_LANDED = "Muxxy's fix of the document merged, and the document's next review starts. Reload the page to see it."
