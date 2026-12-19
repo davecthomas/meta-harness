@@ -12,7 +12,9 @@ subject it has:
 - reading what the reviewer recorded with `submit_review`, the review tool every review run has, and marking each
   earlier finding it names fixed or open;
 - one row for each version reviewed, in the subject's table, numbered by round within one run of reviews;
-- canceling a running review, which keeps the findings it recorded.
+- canceling a running review, which keeps the findings it recorded;
+- where a version's review stands (standing), the review as a page shows it (current), and the writing pass
+  over what the reviewer wrote.
 
 The subject says the rest: which versions make one run of reviews, when a version is owed a review, its
 reviewers, its prompt, how a finding reads, and the step `collect` takes once the findings are recorded.
@@ -21,13 +23,14 @@ reviewers, its prompt, how a finding reads, and the step `collect` takes once th
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 import logging
 from typing import Any, Protocol, TypeVar
 
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, errors, goal_repos, outbound, shown
+from meta_harness import db, errors, goal_repos, outbound, said, shown
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
 from meta_harness.planner import planning_spend
@@ -44,6 +47,13 @@ COLUMNS = "goal_id, version, round, task_id, reviewer, state, summary, findings,
 NOT_READ = ("failed", "canceled")
 # Who a run is recorded as when the planner starts it itself.
 PLANNER = "planner"
+# How long a saved version waits for its review to start. Past that the review reads as not started: a review
+# that cannot start holds nothing without saying why.
+DUE_SECONDS = 180
+# Where a version's review stands (standing). NONE: it is owed none. DUE: the planner starts one at its next
+# pass. RUNNING. UNFINISHED: one it is owed did not start, failed or was canceled, so the version has not been
+# reviewed. DONE: a review of it ended with what it found.
+NONE, DUE, RUNNING, UNFINISHED, DONE = "", "due", "running", "unfinished", "done"
 
 
 class ReviewError(errors.NotNow, RuntimeError):
@@ -54,9 +64,9 @@ class Subject(Protocol):
     """What a review run asks of the thing it reviews. An item is one version of it, such as a plan as saved.
 
     `start` and `collect` call each method that may block in a worker thread, off the event loop: every one but
-    `written`, which they await, and the two log methods. `cancel`, `not_started` and `settle` are plain
+    the two log methods. `standing`, `current`, `open_blocking`, `cancel`, `not_started` and `settle` are plain
     functions, for their caller to run off the loop. config: the planning configuration, read once for each
-    review that starts."""
+    review that starts; None where the caller has not read it, for the subject to read only if it needs it."""
 
     # Its name in what the operator and the log read: "the plan was not reviewed".
     noun: str
@@ -71,6 +81,9 @@ class Subject(Protocol):
     finished: str
     # What the operator is told when it has no reviewer, with what to do.
     no_reviewer: str
+    # The fields of a finding that the reviewer wrote and people read. Each goes through the writing pass, which
+    # keeps the checked text beside it as shown_<field>; the next review reads the reviewer's own.
+    written_fields: tuple[str, ...]
     # Whether a person's ask reviews again a version whose review finished. The new review is the next round, in
     # the same row: the row keeps its findings, the reviewer sees them as earlier findings, and its own are added.
     reviews_again: bool
@@ -87,11 +100,15 @@ class Subject(Protocol):
         """The item's version, as its table keys it."""
         ...
 
+    def saved_at(self, item: dict) -> str:
+        """When the item was saved, as ISO text: a review it is owed reads as not started DUE_SECONDS after."""
+        ...
+
     def may_review(self, goal: dict, item: dict, asked_by: str | None) -> bool:
         """Whether the item may be reviewed now: by the planner itself, or for the person who asked."""
         ...
 
-    def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any]) -> bool:
+    def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any] | None) -> bool:
         """Whether the planner starts a review of the item by itself, given this run of reviews."""
         ...
 
@@ -118,10 +135,6 @@ class Subject(Protocol):
 
     def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
         """What the reviewer recorded as findings, each with an id, severity and status."""
-        ...
-
-    async def written(self, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """The findings with what people are shown of them, through the writing pass."""
         ...
 
     def log_runaway(self, goal_id: str, why: str) -> None:
@@ -487,7 +500,7 @@ async def collect(
         _ended(subject, events, goal["id"], running["version"], running["round"], state, [], PLANNER)
         return {**running, "state": state}
     this_run = await asyncio.to_thread(subject.this_run, goal["id"], found)
-    new = await subject.written(await asyncio.to_thread(subject.parse, review, running["round"]))
+    new = await written(subject, await asyncio.to_thread(subject.parse, review, running["round"]))
     # What the reviewer says of its earlier findings, on the rows that hold them: this run's other versions, and
     # the earlier rounds of a version reviewed again, which its own row keeps before the new findings.
     fixed = {str(p.get("id") or "").strip(): bool(p.get("fixed")) for p in review.get("previous") or []}
@@ -533,3 +546,101 @@ def settle(subject: Subject, goal_id: str, finding_ids: list[str], status: str) 
             changed += sum(1 for a, b in zip(new, row["findings"], strict=True) if a != b)
             write(subject, goal_id, row["version"], findings=new)
     return changed
+
+
+def standing(subject: Subject, goal: dict, item: dict | None, now: datetime | None = None) -> str:
+    """Where the review of the item stands, from its records: NONE, DUE, RUNNING, UNFINISHED or DONE. Its
+    subject's pages and passes read this one answer, so a page never says a review is coming that the planner will
+    not start."""
+    if not item:
+        return NONE
+    found = _this_run(subject, goal["id"])
+    row = row_of(found, subject.version(item))
+    if row is not None:
+        if row["state"] == "running":
+            return RUNNING
+        return UNFINISHED if row["state"] in NOT_READ else DONE
+    if not subject.owed(goal, item, found, None):
+        return NONE
+    try:
+        saved = datetime.fromisoformat(str(subject.saved_at(item) or "").replace("Z", "+00:00"))
+    except ValueError:
+        return UNFINISHED
+    return DUE if ((now or datetime.now(UTC)) - saved).total_seconds() < DUE_SECONDS else UNFINISHED
+
+
+def current(subject: Subject, goal_id: str) -> dict | None:
+    """The review as its page shows it: who reviewed, how many rounds, whether one is running, and every finding
+    of this run of reviews with its status, merged across rounds. None when there is none."""
+    every = subject.rows(goal_id)
+    found = subject.this_run(goal_id, every)
+    # A review canceled when its subject was edited is of the version before: it stays, as it was, until a
+    # review of a later version starts, and what it found is not asked of the edited version.
+    stale = not found and bool(every) and every[-1]["state"] == "canceled"
+    if stale:
+        found = [every[-1]]
+    if not found:
+        return None
+    findings = [f for r in found for f in r["findings"]]
+    count = lambda *statuses: sum(1 for f in findings if f["status"] in statuses)  # noqa: E731
+    blocking = [f for f in findings if f["status"] == OPEN and f["severity"] == BLOCKING]
+    latest = found[-1]
+    return {
+        "reviewer": latest["reviewer"],
+        "model": latest["reviewer"].rpartition(":")[2],
+        "rounds": len(found),
+        "state": latest["state"],
+        "version": latest["version"],
+        "task_id": latest["task_id"],
+        # False for a review that could not start: its summary says why.
+        "started": bool(latest["task_id"]),
+        "summary": said.checked(latest["summary"] or ""),
+        "findings": [served(f) for f in findings],
+        "counts": {
+            "found": len(findings),
+            "fixed": count(FIXED, REVISED),
+            "open": 0 if stale else len(blocking),
+            "advice": 0 if stale else sum(1 for f in findings if f["status"] == OPEN and f["severity"] == ADVICE),
+            "dismissed": count(DISMISSED),
+        },
+    }
+
+
+def open_blocking(subject: Subject, goal_id: str) -> list[dict]:
+    """The findings that block and are still open, across this run of reviews."""
+    review = current(subject, goal_id)
+    if not review or not review["counts"]["open"]:
+        return []
+    return [f for f in review["findings"] if f["status"] == OPEN and f["severity"] == BLOCKING]
+
+
+async def _say(texts: list[str]) -> list[str]:
+    """Each text through the writing pass, which ends with `said.checked`. A text the outbound pipeline stops
+    comes back empty."""
+    where = outbound.for_console()
+
+    async def one(text: str) -> str:
+        try:
+            return str(await outbound.prepare(text, where)).strip()
+        except outbound.Blocked:
+            return ""
+
+    return list(await asyncio.gather(*(one(t) for t in texts)))
+
+
+async def written(subject: Subject, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The findings as the reviewer wrote them, each of the subject's written fields run through the writing pass
+    beside it (`shown_<field>`). The subject's next step and the next review read the reviewer's own text, and
+    a page serves the checked one (served)."""
+    fields = subject.written_fields
+    texts = await _say([f[k] for f in findings for k in fields])
+    return [
+        {**f, **{f"shown_{k}": texts[n * len(fields) + i] for i, k in enumerate(fields)}}
+        for n, f in enumerate(findings)
+    ]
+
+
+def served(finding: dict[str, Any]) -> dict[str, Any]:
+    """A finding as a page shows it: the checked text where the writing pass stored one."""
+    shown_text = {k.removeprefix("shown_"): v for k, v in finding.items() if k.startswith("shown_")}
+    return {**{k: v for k, v in finding.items() if not k.startswith("shown_")}, **shown_text}

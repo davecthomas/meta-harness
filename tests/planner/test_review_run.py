@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from psycopg.rows import dict_row
 
-from meta_harness import db
+from meta_harness import db, outbound
 from meta_harness.planner import plan_review, planning_spend, review_run
 
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
@@ -31,6 +31,7 @@ class Notes:
     ref = "note-review"
     started, finished = "note_review_started", "note_review_finished"
     no_reviewer = "no reviewer is set for notes. Add one to the notes' reviewers"
+    written_fields = ("says",)
     reviews_again = True
 
     def __init__(self, reviewers: tuple[str, ...] = (FIRST, SECOND)) -> None:
@@ -49,10 +50,13 @@ class Notes:
     def version(self, item: dict) -> Any:
         return item["version"]
 
+    def saved_at(self, item: dict) -> str:
+        return str(item.get("saved_at") or "")
+
     def may_review(self, goal: dict, item: dict, asked_by: str | None) -> bool:
         return bool(item.get("text"))
 
-    def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any]) -> bool:
+    def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any] | None) -> bool:
         return len(found) < 2
 
     def reviewers(self, config: dict[str, Any]) -> list[str]:
@@ -82,9 +86,6 @@ class Notes:
             for n, raw in enumerate(review.get("findings") or [], start=1)
         ]
 
-    async def written(self, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [{**f, "shown": f["says"].upper()} for f in findings]
-
     def log_runaway(self, goal_id: str, why: str) -> None:
         logging.getLogger("tests.notes").error("goal %s: no notes review was started: %s", goal_id, why)
 
@@ -92,6 +93,16 @@ class Notes:
         logging.getLogger("tests.notes").warning(
             "goal %s: could not read notes review task %s: %s", goal_id, task_id, err
         )
+
+
+@pytest.fixture
+def loud(monkeypatch) -> None:
+    """A writing pass that upper-cases what it is given, so a test sees which texts went through it."""
+
+    async def prepare(text: str, where: Any) -> str:
+        return text.upper()
+
+    monkeypatch.setattr(outbound, "prepare", prepare)
 
 
 def _start(notes: Notes, goal: dict, item: dict, tasks, events, asked_by: str | None = None) -> dict | None:
@@ -183,7 +194,7 @@ def test_with_no_reviewer_the_subject_says_what_to_do(world):  # noqa: F811
         _start(Notes(reviewers=()), goal, {"version": 1, "text": "Notes."}, tasks, events)
 
 
-def test_collect_records_the_subjects_findings_and_takes_its_step_with_them(world):  # noqa: F811
+def test_collect_records_the_subjects_findings_and_takes_its_step_with_them(world, loud):  # noqa: F811
     client, events, _, tasks = world
     notes, goal = Notes(), _goal_of(client)
     first = _start(notes, goal, {"version": 1, "text": "Notes."}, tasks, events)
@@ -194,7 +205,10 @@ def test_collect_records_the_subjects_findings_and_takes_its_step_with_them(worl
     )
 
     assert collected["state"] == "done" and [f["id"] for f in collected["findings"]] == ["n1-1", "n1-2"]
-    assert collected["findings"][0]["shown"] == "THE ORDER IS WRONG.", "through the subject's writing pass"
+    assert collected["findings"][0]["says"] == "The order is wrong.", "the next review reads the reviewer's own"
+    assert collected["findings"][0]["shown_says"] == "THE ORDER IS WRONG.", "each written field, through the pass"
+    assert review_run.served(collected["findings"][0])["says"] == "THE ORDER IS WRONG.", "a page shows the checked"
+    assert collected["summary"] == "TWO PROBLEMS.", "the summary goes through the writing pass too"
     assert stepped == [collected], "the subject's step gets what was collected, once"
     assert notes.rows(goal["id"])[0]["findings"] == collected["findings"]
     assert events.events[-1] == (

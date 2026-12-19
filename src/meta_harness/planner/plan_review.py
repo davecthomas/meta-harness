@@ -28,14 +28,14 @@ findings, until a review of a later version starts, and its findings do not bloc
 """
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import datetime
 import logging
 import re
 from typing import Any
 
 from psycopg.rows import dict_row
 
-from meta_harness import db, goal_repos, outbound, prompts, said
+from meta_harness import db, goal_repos, prompts
 from meta_harness.planner import plan_pass, planning, plans, review_run, specs
 from meta_harness.planner.tracker import task_text
 
@@ -241,13 +241,15 @@ def cancel(goal_id: str, tasks: Any, events: Any, who: str, reason: str) -> dict
     return review_run.cancel(PLAN, goal_id, tasks, events, who, reason)
 
 
-# How long a saved plan version waits for its review to start. Past that the review reads as not started, and
-# the plan's decision says so: a review that cannot start holds no plan without saying why.
-DUE_SECONDS = 180
-# Where the newest version's review stands (standing). NONE: it is owed none. DUE: the planner starts one at
-# its next pass. RUNNING. UNFINISHED: one it is owed did not start, failed or was canceled, so the version has
-# not been reviewed. DONE: a review of it ended with what it found.
-NONE, DUE, RUNNING, UNFINISHED, DONE = "", "due", "running", "unfinished", "done"
+# Where the newest version's review stands, and how long it waits to start (review_run.standing).
+DUE_SECONDS = review_run.DUE_SECONDS
+NONE, DUE, RUNNING, UNFINISHED, DONE = (
+    review_run.NONE,
+    review_run.DUE,
+    review_run.RUNNING,
+    review_run.UNFINISHED,
+    review_run.DONE,
+)
 
 
 def owed(goal: dict, plan: dict | None, found: list[dict], config: dict[str, Any] | None = None) -> bool:
@@ -266,22 +268,8 @@ def owed(goal: dict, plan: dict | None, found: list[dict], config: dict[str, Any
 
 def standing(goal: dict, plan: dict | None, now: datetime | None = None) -> str:
     """Where the review of the plan's newest version stands, from its records: NONE, DUE, RUNNING, UNFINISHED
-    or DONE. The plan's decision, the planner's pass and YOLO read this one answer."""
-    if not plan:
-        return NONE
-    found = _since_operator(goal["id"], rows(goal["id"]))
-    row = review_run.row_of(found, plan["version"])
-    if row is not None:
-        if row["state"] == "running":
-            return RUNNING
-        return UNFINISHED if row["state"] in NOT_READ else DONE
-    if not owed(goal, plan, found):
-        return NONE
-    try:
-        saved = datetime.fromisoformat(str(plan.get("created_at") or "").replace("Z", "+00:00"))
-    except ValueError:
-        return UNFINISHED
-    return DUE if ((now or datetime.now(UTC)) - saved).total_seconds() < DUE_SECONDS else UNFINISHED
+    or DONE (review_run.standing). The plan's decision, the planner's pass and YOLO read this one answer."""
+    return review_run.standing(PLAN, goal, plan, now)
 
 
 def due(goal: dict, plan: dict | None, now: datetime | None = None) -> bool:
@@ -326,39 +314,9 @@ def marked(goal_id: str, plan: dict | None, goal: dict | None = None) -> dict | 
 
 def current(goal_id: str) -> dict | None:
     """The plan's review as its page shows it: who reviewed, how many rounds, whether one is running, and
-    every finding of this run of reviews with its status, merged across rounds. None when there is none."""
-    every = rows(goal_id)
-    found = _since_operator(goal_id, every)
-    # A review canceled by an operator's edit is of the version before it: it stays, as it was, until a
-    # review of a later version starts, and what it found is not asked of the edited version.
-    stale = not found and bool(every) and every[-1]["state"] == "canceled"
-    if stale:
-        found = [every[-1]]
-    if not found:
-        return None
-    findings = [f for r in found for f in r["findings"]]
-    count = lambda *statuses: sum(1 for f in findings if f["status"] in statuses)  # noqa: E731
-    open_blocking = [f for f in findings if f["status"] == OPEN and f["severity"] == BLOCKING]
-    latest = found[-1]
-    return {
-        "reviewer": latest["reviewer"],
-        "model": latest["reviewer"].rpartition(":")[2],
-        "rounds": len(found),
-        "state": latest["state"],
-        "version": latest["version"],
-        "task_id": latest["task_id"],
-        # False for a review that could not start: its summary says why.
-        "started": bool(latest["task_id"]),
-        "summary": said.checked(latest["summary"] or ""),
-        "findings": [_served(f) for f in findings],
-        "counts": {
-            "found": len(findings),
-            "fixed": count(FIXED, REVISED),
-            "open": 0 if stale else len(open_blocking),
-            "advice": 0 if stale else sum(1 for f in findings if f["status"] == OPEN and f["severity"] == ADVICE),
-            "dismissed": count(DISMISSED),
-        },
-    }
+    every finding of this run of reviews with its status, merged across rounds (review_run.current). None when
+    there is none."""
+    return review_run.current(PLAN, goal_id)
 
 
 def _settled(goal: dict, plan: dict | None) -> bool:
@@ -385,6 +343,7 @@ class Plan:
     table = "plan_review"
     ref = REF
     started, finished = "plan_review_started", "plan_review_finished"
+    written_fields = ("says", "change")
     no_reviewer = (
         "no reviewer of another model family than the planner's is configured, so the plan was not reviewed. "
         "Add one to the task policy's review.reviewers, or to the planning configuration's "
@@ -402,6 +361,9 @@ class Plan:
     def version(self, item: dict) -> Any:
         return item["version"]
 
+    def saved_at(self, item: dict) -> str:
+        return str(item.get("created_at") or "")
+
     def may_review(self, goal: dict, item: dict, asked_by: str | None) -> bool:
         """A goal with reviews on has a settled plan reviewed. A person may ask for a review of any version that
         can be approved and has nothing writing another, whatever the goal's setting."""
@@ -409,7 +371,7 @@ class Plan:
             return False
         return _settled(goal, item) or bool(asked_by and not item.get("invalid") and not goal.get("plan_task_id"))
 
-    def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any]) -> bool:
+    def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any] | None) -> bool:
         return owed(goal, item, found, config)
 
     def reviewers(self, config: dict[str, Any]) -> list[str]:
@@ -431,9 +393,6 @@ class Plan:
 
     def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
         return parse(review, round_no)
-
-    async def written(self, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return await _written(findings)
 
     # The plan's own log lines, in this file and with these words: System health knows each problem by them
     # (problems.signature).
@@ -468,34 +427,6 @@ async def maybe_start(
         ReviewError: No reviewer of another model family is configured, or the task could not be started.
     """
     return await review_run.start(PLAN, goal, plan, tasks, events, asked_by)
-
-
-async def _say(texts: list[str]) -> list[str]:
-    """Each text through the writing pass, which ends with `said.checked`. A text the outbound pipeline stops
-    comes back empty."""
-    where = outbound.for_console()
-
-    async def one(text: str) -> str:
-        try:
-            return str(await outbound.prepare(text, where)).strip()
-        except outbound.Blocked:
-            return ""
-
-    return list(await asyncio.gather(*(one(t) for t in texts)))
-
-
-async def _written(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The findings as the reviewer wrote them, each with what it says and the change it asks for run through
-    the writing pass beside them (`shown_says`, `shown_change`). The planner's note and the next review read
-    the reviewer's own text, and the console serves the checked one."""
-    texts = await _say([t for f in findings for t in (f["says"], f["change"])])
-    return [{**f, "shown_says": texts[2 * n], "shown_change": texts[2 * n + 1]} for n, f in enumerate(findings)]
-
-
-def _served(finding: dict[str, Any]) -> dict[str, Any]:
-    """A finding as the console shows it: the checked text where the pass stored one."""
-    shown = {k: finding[f"shown_{k}"] for k in ("says", "change") if f"shown_{k}" in finding}
-    return {**{k: v for k, v in finding.items() if not k.startswith("shown_")}, **shown}
 
 
 async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict | None:
@@ -556,11 +487,8 @@ async def _revise(goal: dict, collected: dict, tasks: Any, events: Any, issues_o
 
 
 def open_blocking(goal_id: str) -> list[dict]:
-    """The findings that block and are still open, across this run of reviews."""
-    review = current(goal_id)
-    if not review or not review["counts"]["open"]:
-        return []
-    return [f for f in review["findings"] if f["status"] == OPEN and f["severity"] == BLOCKING]
+    """The findings that block and are still open, across this run of reviews (review_run.open_blocking)."""
+    return review_run.open_blocking(PLAN, goal_id)
 
 
 def settle(goal_id: str, finding_ids: list[str], status: str) -> int:
