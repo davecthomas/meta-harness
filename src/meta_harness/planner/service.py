@@ -247,7 +247,7 @@ class SpecIn(BaseModel):
     ref: str | None = Field(default=None, min_length=1, max_length=200)
     # Where the document lives: a file in one of the goal's repos, sent with its repo; an issue, sent by ref; or an
     # upload. Left out: an issue when a ref is sent, else not known, which counts as an upload (specs.Lives).
-    source: Literal["file", "issue", "upload"] | None = None
+    source: specs.Source | None = None
     # The repo that holds the file, for a file.
     repo: str | None = Field(default=None, min_length=1, max_length=200)
 

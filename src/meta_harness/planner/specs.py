@@ -22,7 +22,7 @@ Registered by the planner service's create_app.
 from meta_harness import errors
 from meta_harness import prompts
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import psycopg
 from fastapi import Depends, FastAPI
@@ -36,16 +36,18 @@ MAX_CHARS = 200_000
 # The most of it a planning prompt carries, unless the planning configuration's spec_chars says otherwise.
 PROMPT_CHARS = 60_000
 # Where a specification lives: a file in one of the goal's repos, an issue of its tracker, or an upload.
-FILE, ISSUE, UPLOAD = "file", "issue", "upload"
-SOURCES = (FILE, ISSUE, UPLOAD)
+Source = Literal["file", "issue", "upload"]
+FILE: Source = "file"
+ISSUE: Source = "issue"
+UPLOAD: Source = "upload"
 
 
 @dataclass(frozen=True)
 class Lives:
-    """Where a goal's specification lives. source: one of SOURCES, or None for one saved before the source was
-    kept, which counts as an upload. repo and path: the file's, for a file. ref: the issue's, for an issue."""
+    """Where a goal's specification lives. source: None for one saved before the source was kept, which counts as
+    an upload. repo and path: the file's, for a file. ref: the issue's, for an issue."""
 
-    source: str | None = None
+    source: Source | None = None
     repo: str | None = None
     path: str | None = None
     ref: str | None = None
