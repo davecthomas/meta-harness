@@ -104,7 +104,9 @@ CASES: dict[str, Callable[[], prompts.Prompt | str]] = {
     "narrative-overview-input": lambda: prompts.render(
         "narrative-overview-input", narratives=json.dumps(c.TOLD, indent=1)
     ),
-    "next-steps-with-voice": next_steps.system,
+    "next-steps-with-voice": lambda: prompts.render(
+        "next-steps", max_steps=str(next_steps.MAX_STEPS), voice=narratives.voiced()
+    ),
     "learn-rules": lambda: prompts.render("learn-rules"),
     "learn-rules-input": lambda: lessons._learn_prompt(c.GUIDANCE, c.RULES, c.ITEMS, 12),
     "learn-rules-input-empty": lambda: lessons._learn_prompt("  ", [], [], 100),

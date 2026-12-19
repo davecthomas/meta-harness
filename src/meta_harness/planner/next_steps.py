@@ -133,17 +133,19 @@ TEXTS = ("title", "why", "statement", "done")
 Writer = Callable[[prompts.Prompt, prompts.Prompt], Awaitable[tuple[list[dict[str, Any]], str, str]]]
 
 
-def system() -> prompts.Prompt:
-    """What the model is told (config/prompts/next-steps.txt), in the planner's tone and detail, as in its updates:
-    a step's title, why and done are read by a person. The statement of the goal a step starts is what a planner
-    reads, and the prompt asks it to stand by itself."""
-    return prompts.render("next-steps", max_steps=str(MAX_STEPS), voice=narratives.voiced())
+def system(stage: str, stop: str) -> prompts.Prompt:
+    """What the model is told (config/prompts/next-steps-v2.txt), in the planner's tone and detail, as in its
+    updates: a step's title, why and done are read by a person. The statement of the goal a step starts is what a
+    planner reads, and the prompt asks it to stand by itself. stage and stop: the goal's stage and the stage it stops
+    after, so a goal that stops before its plan is told of no plan, issues or approval."""
+    return prompts.render("next-steps-v2", max_steps=str(MAX_STEPS), stage=stage, stop=stop, voice=narratives.voiced())
 
 
-def _prompt_key() -> str:
-    """The prompt's part of a goal's steps key: its text with no voice, so the steps stored before the prompt moved
-    to config/prompts keep their key, and a change to the prompt writes them again."""
-    return hashlib.sha256(prompts.render("next-steps", max_steps=str(MAX_STEPS), voice="").text.encode()).hexdigest()
+def _prompt_key(stage: str, stop: str) -> str:
+    """The prompt's part of a goal's steps key: its text with the goal's stage and stop and no voice, so a change to
+    the prompt, or to where the goal stands, writes the steps again."""
+    text = prompts.render("next-steps-v2", max_steps=str(MAX_STEPS), stage=stage, stop=stop, voice="").text
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def step_id(statement: str) -> str:
@@ -312,10 +314,12 @@ class NextSteps:
         self._failed = narratives.Failed()
 
     @spend.records("next_steps_written")
-    async def _write(self, goal_id: str, digest: str, prompt: prompts.Prompt, repos: list[str]) -> None:
+    async def _write(
+        self, goal_id: str, digest: str, prompt: prompts.Prompt, repos: list[str], told: prompts.Prompt
+    ) -> None:
         """Writes the steps and stores them. repos: the goal's, the only ones a step may name."""
         try:
-            steps, model, cost = await self.writer(system(), prompt)
+            steps, model, cost = await self.writer(told, prompt)
             steps = [
                 {**step, "repos": goal_repos.among(repos, step.get("repos") or []), "id": step_id(step["statement"])}
                 for step in steps
@@ -389,9 +393,10 @@ class NextSteps:
             return shown | ({} if kept else {"why": whats_left.FOLLOW_UPS_UNREAD})
         found |= _left_for_later(gathered)
         repos = found["goal"]["repos"]
+        stage, stop = str(found["goal"]["stage"]), str(found["goal"]["stops_after"])
         digest = narratives._key(
             # The prompt too: steps written under an earlier prompt are written again under this one.
-            _prompt_key(),
+            _prompt_key(stage, stop),
             updates.digest(found),
             goal["statement"],
             hashlib.sha256(str(found.get("specification") or "").encode()).hexdigest(),
@@ -415,7 +420,10 @@ class NextSteps:
         else:
             prompt = prompts.render("goal-facts", facts=json.dumps(found, indent=1, default=str))
             self._writing.start(
-                goal_id, seen, "writing of next steps", lambda: self._write(goal_id, digest, prompt, repos)
+                goal_id,
+                seen,
+                "writing of next steps",
+                lambda: self._write(goal_id, digest, prompt, repos, system(stage, stop)),
             )
             return shown | {"stale": bool(kept), "writing": True}
         # Stored steps show as from before the goal's latest changes; with none, the read still has the rest.

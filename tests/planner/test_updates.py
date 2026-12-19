@@ -97,7 +97,11 @@ def _found(**issue) -> dict:
         "task_reason": "attempt 1",
         **issue,
     }
-    return {"goal": {"status": "active", "spent_usd": "1.00"}, "plan": None, "issues": [one]}
+    return {
+        "goal": {"status": "active", "stage": "build", "stops_after": "build", "spent_usd": "1.00"},
+        "plan": None,
+        "issues": [one],
+    }
 
 
 def test_the_digest_changes_when_the_goal_moves_and_not_when_it_only_spends():

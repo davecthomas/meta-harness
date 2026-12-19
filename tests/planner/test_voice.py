@@ -60,7 +60,7 @@ async def test_an_update_is_written_in_the_planners_voice(monkeypatch):
         data = {"headline": "All good.", "body": "Two tasks are under way.", "needs_you": [], "next": ""}
         return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_cost": "0.001"})
 
-    found = {"goal": {"status": "active"}, "plan": None, "issues": []}
+    found = {"goal": {"status": "active", "stage": "build", "stops_after": "build"}, "plan": None, "issues": []}
     await updates.write_update(found, None, httpx.MockTransport(handler))
 
     assert "friendly and casual" in seen[0]["system_prompt"] and "Do not name files" in seen[0]["system_prompt"]
