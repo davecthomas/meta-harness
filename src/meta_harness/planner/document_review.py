@@ -655,6 +655,14 @@ def register(
             raise errors.NotNow(said.DOCUMENT_REVIEW_RUNNING)
         elif await asyncio.to_thread(asks, goal) is None:
             raise errors.NotNow(said.NOTHING_TO_ACCEPT)
+        # Read before the findings are counted, so a merged fix's findings read as revised first, and the count the
+        # goal keeps and the event records is the one its plan reads. A document that cannot be read keeps them open.
+        try:
+            read = await document_lives.refresh(goal, tracker(goal), who)
+        except document_lives.Unreadable:
+            read = None
+        if read is not None:
+            await asyncio.to_thread(document_improve.was_read, goal, version(str(read[0]["text"])), events)
         left_open = len(await asyncio.to_thread(review_run.open_blocking, DOCUMENT, goal_id))
         how = goal_types.ACCEPTED if reviewed(found) else goal_types.UNREVIEWED
         goal = await go_on(goal_id, who, events, how)

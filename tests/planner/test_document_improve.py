@@ -9,7 +9,7 @@ import logging
 
 import pytest
 
-from meta_harness import code_hosts, db, outbound, said
+from meta_harness import code_hosts, db, outbound, remote, said
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.config import store as config_store
 from meta_harness.planner import document_improve, document_review, membership, review_run, specs, sweep
@@ -536,11 +536,68 @@ def test_accept_after_the_read_gave_up_plans_the_findings_the_merged_fix_applied
 
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["status"] == "planning"
-    assert ("document_review_accepted", {"goal_id": goal["id"], "open": 1}) in events.events
+    assert ("document_review_accepted", {"goal_id": goal["id"], "open": 0}) in events.events, "counted after the read"
     assert specs.of(goal["id"])["text"] == FIXED, "the plan reads the document as the fix left it"
     assert _statuses(goal) == {"d1-1": review_run.REVISED, "d1-2": review_run.OPEN}, "the fix applied d1-1 only"
     prompt = _plan_prompt(tasks, goal)
     assert "- d1-2 (advice)" in prompt and "- d1-1 (" not in prompt, "the plan lists the question nobody answered"
+
+
+def test_accept_after_the_read_gave_up_on_a_goal_that_stops_after_review_counts_what_the_read_left_open(
+    world,  # noqa: F811
+    host,
+):
+    client, events, tracker, tasks = world
+    goal = _goal(client, stop="review")
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    assert client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR).status_code == 200
+    _merged_unread(client, tasks, host, goal)
+    host["files"]["docs/exports.md"] = FIXED
+
+    accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
+
+    assert accepted.status_code == 200, accepted.text
+    ended = _read(client, goal)
+    assert (ended["status"], ended["ending"], ended["ending_said"]) == (
+        "paused",
+        "accepted",
+        "Accepted with 0 open findings",
+    )
+
+
+def test_accept_on_a_yolo_goal_goes_on_when_the_event_service_does_not_answer(
+    world,  # noqa: F811
+    host,
+    yolo_offered,
+    monkeypatch,
+    caplog,
+):
+    client, events, tracker, tasks = world
+    goal = _goal(client, autonomy="yolo")
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _merged_unread(client, tasks, host, goal)
+    host["files"]["docs/exports.md"] = FIXED
+    read = events.read
+
+    def down(*args, **kwargs):
+        if kwargs.get("event_type") == "pull_request_summary":
+            raise remote.Unreachable("events", "GET /v1/events")
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(events, "read", down)
+
+    with caplog.at_level(logging.WARNING, logger="meta_harness.planner"):
+        accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
+
+    assert accepted.status_code == 200, accepted.text
+    assert _statuses(goal) == {"d1-1": review_run.OPEN, "d1-2": review_run.OPEN}, "the next read revises them"
+    assert [r for r in caplog.records if "could not read its document fix's summary" in r.getMessage()]
+    monkeypatch.setattr(events, "read", read)
+    asyncio.run(document_improve.document_lives.refresh(_read_goal(goal), tracker, "dave"))
+    document_improve.was_read(_read_goal(goal), document_review.version(FIXED), events)
+    assert _statuses(goal)["d1-1"] == review_run.REVISED, "the next read revises what the fix applied"
 
 
 def test_accept_while_the_document_still_cannot_be_read_plans_the_old_text_with_its_findings(world, host):  # noqa: F811

@@ -229,8 +229,10 @@ def was_read(goal: dict[str, Any], version: str | None, events: Any) -> None:
     if fix.get("read_at"):
         return
     found = document_review.rows(goal["id"])
-    if version is not None and version != fix["version"] and found and int(found[-1]["round"]) == int(fix["round"]):
-        _revise(goal, fix, events)
+    changed = version is not None and version != fix["version"]
+    if changed and found and int(found[-1]["round"]) == int(fix["round"]) and not _revise(goal, fix, events):
+        # The findings stay open, and the next read revises them.
+        return
     _write(goal["id"], fix["round"], read_at=datetime.now(UTC))
 
 
@@ -930,20 +932,33 @@ def _reads_again(fix: dict[str, Any]) -> bool:
     return (datetime.now(UTC) - landed_at).total_seconds() < READ_AGAIN_SECONDS
 
 
-def _revise(goal: dict[str, Any], fix: dict[str, Any], events: Any) -> None:
+def _revise(goal: dict[str, Any], fix: dict[str, Any], events: Any) -> bool:
     """The findings the merged fix applied that are still open read as revised (review_run.REVISED): they block
     nothing, no plan lists them and Accept counts none of them, and the next review still gets them to mark fixed or
     open. It applied each one given it that ends with a fix, and on a YOLO goal each question its run's summary names as
-    answered (`_CHOSE`, as `_ask_on_pull` reads it). Every other question stays open: no fix answered it."""
+    answered (`_CHOSE`, as `_ask_on_pull` reads it). Every other question stays open: no fix answered it. Returns False
+    when the event service could not give a YOLO run's summary: every finding stays open, and the caller reads again
+    later."""
     from meta_harness.planner import document_review
 
     given = set(fix.get("finding_ids") or [])
-    chose = set(_CHOSE.findall(_summary(events, fix["task_id"]))) if is_yolo(goal) and fix.get("task_id") else set()
+    try:
+        chose = set(_CHOSE.findall(_summary(events, fix["task_id"]))) if is_yolo(goal) and fix.get("task_id") else set()
+    except (remote.Unreachable, remote.Refused) as err:
+        log.warning(
+            "goal %s: could not read its document fix's summary, so the findings it applied stay open until the next "
+            "read: %s",
+            goal["id"],
+            err,
+            extra={"problem": "outside"},
+        )
+        return False
     applied = [
         f["id"] for f in _open_findings(goal["id"]) if f["id"] in given and (not f.get("asks") or f["id"] in chose)
     ]
     if applied:
         review_run.settle(document_review.DOCUMENT, goal["id"], applied, review_run.REVISED)
+    return True
 
 
 async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, events: Any) -> bool:

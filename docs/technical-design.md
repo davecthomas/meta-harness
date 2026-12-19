@@ -1406,7 +1406,8 @@ The document is the shared review run's second subject (`document_review.Documen
 - **A finding that blocks.** The goal stays `reviewing` and waits. The need `review_document` (`actions.py`, served in
   `GET /v1/needs`) offers **Review again** (`POST /v1/goals/{id}/document-review`), which reads the document again
   and reviews it, and **Accept as it is** (`POST /v1/goals/{id}/document-review/accept`), which leaves the findings
-  open and moves the goal on. When the review leaves a fix and has no fix of its own yet, the need offers a third,
+  open and moves the goal on. Accept reads the document where it lives first, so the findings a merged fix applied
+  read as revised before it counts the ones left open. When the review leaves a fix and has no fix of its own yet, the need offers a third,
   **Improve the document** (`POST /v1/goals/{id}/document-improve`), which moves the goal's stop on to `improve` and
   fixes it in a pull request. Both read one rule (`document_improve.improvable`), so a review whose fix merged never
   gets a second fix issue: Improve the document on it says the fix merged and to press Review again
@@ -1487,7 +1488,8 @@ and the review's round, and so one fix issue, never a second.
   findings the fix applied revised (`review_run.REVISED`, `document_improve.was_read`): each one given it that ends
   with a fix, and on a YOLO goal each question its run's summary names as answered. A later read at another version is
   a later edit, which revises nothing. Nothing blocks on them, no plan lists them, and the next review gets
-  them to mark fixed or still open. Every other question stays open, and so does every finding of a document that
+  them to mark fixed or still open. When the event service cannot give a YOLO run's summary, they stay open and the
+  next read revises them. Every other question stays open, and so does every finding of a document that
   reads as it was. A read that fails keeps the fix landed, with why, and the next pass reads it again, for ten
   minutes from the merge (`landed_at`, `document_improve.READ_AGAIN_SECONDS`). Meanwhile the goal's banner says its
   fix merged, and Review again and Accept as it is say why the read failed. Past that the goal moves back all the
