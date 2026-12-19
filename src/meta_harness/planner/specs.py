@@ -1,6 +1,6 @@
 """A specification loaded with a goal, which its planning task breaks down into tasks.
 
-    GET /v1/goals/{id}/spec   the goal's specification: its name and text
+    GET /v1/goals/{id}/spec   the goal's specification: its name, its text and where it lives
 
 A goal is usually planned over issues someone wrote. This is for work that has none yet: the operator loads a
 product requirements document, a design document or the like when creating the goal, and the planning task
@@ -12,11 +12,16 @@ The specification is text: Markdown or plain. It is kept as loaded, one per goal
 creates the goal, a signed-in operator, and is still data in the planning prompt, not instructions to the
 planning agent.
 
+Beside its text it keeps where the document lives (`Lives`): a file in one of the goal's repos, with the repo and
+its path; an issue of the goal's tracker, with its ref; or an upload. One saved before that was kept has no
+source, and counts as an upload.
+
 Registered by the planner service's create_app.
 """
 
 from meta_harness import errors
 from meta_harness import prompts
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import psycopg
@@ -30,27 +35,54 @@ from meta_harness.planner.tracker import task_text
 MAX_CHARS = 200_000
 # The most of it a planning prompt carries, unless the planning configuration's spec_chars says otherwise.
 PROMPT_CHARS = 60_000
+# Where a specification lives: a file in one of the goal's repos, an issue of its tracker, or an upload.
+FILE, ISSUE, UPLOAD = "file", "issue", "upload"
+SOURCES = (FILE, ISSUE, UPLOAD)
 
 
-def save(conn: psycopg.Connection, goal_id: str, name: str, body: str, who: str) -> None:
-    """Keeps the goal's specification, in place of one it had."""
+@dataclass(frozen=True)
+class Lives:
+    """Where a goal's specification lives. source: one of SOURCES, or None for one saved before the source was
+    kept, which counts as an upload. repo and path: the file's, for a file. ref: the issue's, for an issue."""
+
+    source: str | None = None
+    repo: str | None = None
+    path: str | None = None
+    ref: str | None = None
+
+
+def save(conn: psycopg.Connection, goal_id: str, name: str, body: str, who: str, lives: Lives = Lives()) -> None:
+    """Keeps the goal's specification and where it lives, in place of one it had."""
     with conn.transaction():
         conn.execute(
-            "INSERT INTO planner.goal_spec (goal_id, name, body, created_by) VALUES (%s, %s, %s, %s) "
+            "INSERT INTO planner.goal_spec (goal_id, name, body, created_by, source, repo, path, ref) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (goal_id) DO UPDATE SET name = EXCLUDED.name, body = EXCLUDED.body, "
-            "created_by = EXCLUDED.created_by, created_at = now()",
-            (goal_id, name, body, who),
+            "created_by = EXCLUDED.created_by, created_at = now(), source = EXCLUDED.source, "
+            "repo = EXCLUDED.repo, path = EXCLUDED.path, ref = EXCLUDED.ref",
+            (goal_id, name, body, who, lives.source, lives.repo, lives.path, lives.ref),
         )
 
 
 def get(conn: psycopg.Connection, goal_id: str) -> dict[str, Any] | None:
-    """The goal's specification, or None when it has none."""
+    """The goal's specification and where it lives, or None when it has none. One saved before its source was
+    kept is an upload."""
     row = conn.execute(
-        "SELECT name, body, created_by, created_at FROM planner.goal_spec WHERE goal_id = %s", (goal_id,)
+        "SELECT name, body, created_by, created_at, source, repo, path, ref FROM planner.goal_spec WHERE goal_id = %s",
+        (goal_id,),
     ).fetchone()
     if row is None:
         return None
-    return {"name": row[0], "text": row[1], "created_by": row[2], "created_at": row[3].isoformat()}
+    return {
+        "name": row[0],
+        "text": row[1],
+        "created_by": row[2],
+        "created_at": row[3].isoformat(),
+        "source": row[4] or UPLOAD,
+        "repo": row[5],
+        "path": row[6],
+        "ref": row[7],
+    }
 
 
 def summary(conn: psycopg.Connection, goal_id: str) -> dict[str, Any] | None:
@@ -94,7 +126,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
 
     @app.get("/v1/goals/{goal_id}/spec")
     def read_spec(goal_id: str, who: str = Depends(operator)) -> dict:
-        """The specification the goal was created with: its name and text."""
+        """The specification the goal was created with: its name, its text and where it lives."""
         load(goal_id)
         spec = of(goal_id)
         if spec is None:

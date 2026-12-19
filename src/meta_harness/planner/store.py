@@ -51,7 +51,7 @@ GOAL_COLUMNS = (
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
     "create_epic, epic_ref, source, plan_only, audience, repo_reasons, start_after, start_after_refs, watch, intake_at, "
-    "budget_reached_month"
+    "budget_reached_month, goal_type, stops_after, stage"
 )
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
@@ -164,6 +164,9 @@ class NewGoal:
     start_after_refs: list[tuple[str, str]] | None = None
     # The label watch, {"repos": [...], "since": "<time>", "stopped_at": null}. None: the goal watches nothing.
     watch: dict | None = None
+    # The goal's type and the stage it stops after, as goal_types.for_new says. None: goal_types works them out.
+    goal_type: str | None = None
+    stops_after: str | None = None
 
 
 def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = None) -> None:
@@ -228,9 +231,10 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
             f"INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
             f"auto_merge, max_usd, priority, status, started_at, title, max_parallel, budget_mode, "
             f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner, "
-            f"create_epic, source, plan_only, audience, start_after, start_after_refs, watch) VALUES (%s, %s, %s, %s, %s, %s, "
+            f"create_epic, source, plan_only, audience, start_after, start_after_refs, watch, goal_type, stops_after) "
+            f"VALUES (%s, %s, %s, %s, %s, %s, "
             f"'operator', %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-            f"%s, %s, %s, %s, %s, %s) "
+            f"%s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {GOAL_COLUMNS}",
             (
                 goal_id,
@@ -264,6 +268,8 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 if goal.start_after_refs
                 else None,
                 Jsonb(goal.watch) if goal.watch else None,
+                goal.goal_type,
+                goal.stops_after,
             ),
         )
         return _goal(cur.fetchone())
@@ -374,7 +380,9 @@ def update(
     **fields: Any,
 ) -> tuple[dict, dict]:
     """Change title, statement, label, repos, auto_merge, priority, max_usd, budget_mode,
-    budget_overage_percent, max_parallel, strict_issues, provenance, plan_only, repo_reasons or status. Returns (goal, the fields that changed with their old values).
+    budget_overage_percent, max_parallel, strict_issues, provenance, plan_only, stops_after, repo_reasons or status.
+    Returns (goal, the fields that changed with their old values). plan_only and stops_after change together
+    (goal_types.stop_fields).
 
     only_if: change nothing unless the goal's status is this one when its row is locked.
 
@@ -397,6 +405,7 @@ def update(
         "provenance",
         "autonomy",
         "plan_only",
+        "stops_after",
         "repo_reasons",
         "start_after",
         "start_after_refs",

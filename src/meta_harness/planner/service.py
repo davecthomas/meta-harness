@@ -13,6 +13,7 @@
     GET        /v1/goals/{id}/change          what saving a change to the goal would do, from the page's values (goal_edits.py)
     POST       /v1/goals/{id}/change          save a whole change and plan the goal once (goal_save.py)
     GET        /v1/goals/{id}/spec            the specification the goal was created with (specs.py)
+    GET        /v1/goals/types                every goal type: its stages and where its work comes from (goal_types.py)
     GET, POST  /v1/goals/{id}/unstick         take each stuck task's recommended step, or say what it would do (unstick_api.py)
     POST       /v1/goals/{id}/issues/fix-draft, /fix-accept  draft and write what an issue lacks (fix_issue.py)
     GET, PUT   /v1/config/{kind}              configuration, with versions and rollback (meta_harness.config.api)
@@ -101,6 +102,7 @@ from meta_harness.planner import (
     goal_edits,
     goal_save,
     goal_cleanup,
+    goal_types,
     base_fix,
     check_limits,
     follow_ups,
@@ -225,16 +227,29 @@ SWEEP = "sweep"
 STATE_CHECK_SECONDS = 60.0
 
 
+# A specification whose source does not match the rest of what was sent.
+SPEC_SOURCE = (
+    "The specification's source does not match the rest of it. Send file with the file's repo and text, issue with "
+    "its ref, or upload with its text, or leave the source out."
+)
+
+
 class SpecIn(BaseModel):
     """A goal's specification, one of two ways: a document's text, with its name, or an issue of the goal's
     tracker by ref (a Jira epic), whose description is the specification."""
 
-    # What the document is called: its file name, or a title. Left out for an issue: its key and title.
+    # What the document is called: its file name, or a title, and for a file in a repo its path. Left out for an
+    # issue: its key and title.
     name: str | None = Field(default=None, min_length=1, max_length=200)
     # Its text, as Markdown or plain text.
     text: str | None = Field(default=None, min_length=1, max_length=specs.MAX_CHARS)
     # The issue that holds it, as jira:PROJ-12. The plan's tasks are created under that issue.
     ref: str | None = Field(default=None, min_length=1, max_length=200)
+    # Where the document lives: a file in one of the goal's repos, sent with its repo; an issue, sent by ref; or an
+    # upload. Left out: an issue when a ref is sent, else not known, which counts as an upload (specs.Lives).
+    source: Literal["file", "issue", "upload"] | None = None
+    # The repo that holds the file, for a file.
+    repo: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class GoalIn(BaseModel):
@@ -2361,11 +2376,11 @@ def create_app(
             "refs": [i.ref for i in issues],
         }
 
-    async def loaded_spec(body: GoalIn, scheme: str | None, names: list[str]) -> tuple[str, str] | None:
-        """The goal's specification as (name, text), or None when it has none. One given as an issue is read
-        from the goal's tracker, and that issue becomes the goal's parent where the tracker has parents, so
-        the plan's tasks are created under it and no second epic is made. 422 says what is wrong and what to
-        send."""
+    async def loaded_spec(body: GoalIn, scheme: str | None, names: list[str]) -> tuple[str, str, specs.Lives] | None:
+        """The goal's specification as (name, text, where it lives), or None when it has none. One given as an
+        issue is read from the goal's tracker, and that issue becomes the goal's parent where the tracker has
+        parents, so the plan's tasks are created under it and no second epic is made. 422 says what is wrong and
+        what to send."""
         spec = body.spec
         if spec is None:
             return None
@@ -2373,10 +2388,13 @@ def create_app(
             raise errors.YoursToFix(
                 "a specification is its text, with a name, or an issue's ref such as jira:PROJ-12: send one of the two"
             )
+        sent_as_issue = spec.source is not None and (spec.source == specs.ISSUE) != (spec.ref is not None)
+        if sent_as_issue or (spec.source == specs.FILE) != (spec.repo is not None):
+            raise errors.YoursToFix(SPEC_SOURCE)
         if spec.text is not None:
             if not spec.name:
                 raise errors.YoursToFix("a specification sent as text needs a name: its file name will do")
-            return spec.name.strip(), spec.text
+            return spec.name.strip(), spec.text, file_lives(spec, names)
         # The issue is one of the goal's own: of its Jira project, or of a repo it names. Any other was read
         # with the deployment's account and saved as the goal's specification, whoever could see it.
         checked_refs([str(spec.ref)], names, scheme, body.tracker_settings)
@@ -2397,7 +2415,19 @@ def create_app(
         registered = tracker_registry.spec(scheme or "")
         if registered and not registered.check_goal(dict(under)):
             body.tracker_settings = under
-        return f"{spec.name or splits.short(issue.ref) + ': ' + issue.title}"[:200], issue.body[: specs.MAX_CHARS]
+        name = f"{spec.name or splits.short(issue.ref) + ': ' + issue.title}"[:200]
+        return name, issue.body[: specs.MAX_CHARS], specs.Lives(specs.ISSUE, ref=issue.ref)
+
+    def file_lives(spec: SpecIn, names: list[str]) -> specs.Lives:
+        """Where a specification sent as text lives: the file it was read from, in the repo as the goal names it,
+        or an upload. A file whose repo the goal does not name is kept as an upload, the copy it was sent, so
+        Muxxy never reads or changes a repo the goal does not name for it. One sent with no source keeps none."""
+        if spec.source != specs.FILE:
+            return specs.Lives(spec.source)
+        repo = next((name for name in names if name.lower() == str(spec.repo).strip().lower()), None)
+        if repo is None:
+            return specs.Lives(specs.UPLOAD)
+        return specs.Lives(specs.FILE, repo=repo, path=str(spec.name).strip())
 
     def goal_source(body: GoalIn, assigned: bool) -> list[str]:
         """What the goal is created from, as the page names it. A spec or a prompt stands in for the label, which
@@ -2550,6 +2580,8 @@ def create_app(
             # Owned by the system and seen only by a sysadmin, as System health's own goals are; its creator is
             # the sysadmin who started it.
             new = dataclasses.replace(new, owner=owners.SYSTEM, audience=owners.SYSADMIN)
+        # Its type, from the fields that make it, and the stop its plan-only switch asks for, with plan_only beside.
+        new = dataclasses.replace(new, **goal_types.for_new(new, has_spec=loaded is not None))
         store.check_new(new)
         # The paid pick runs last, once every check that costs nothing has passed: a refused request pays for no
         # model call. A goal whose repos Muxxy picks names no repo before it (repos_may_be_left_out).
@@ -2581,7 +2613,8 @@ def create_app(
                 if reasons:
                     goal, _ = store.update(conn, goal["id"], repo_reasons=reasons)
                 if loaded is not None:
-                    specs.save(conn, goal["id"], loaded[0], loaded[1], who)
+                    spec_name, spec_text, lives = loaded
+                    specs.save(conn, goal["id"], spec_name, spec_text, who, lives)
                 if from_text and not goal["label"]:
                     goal, _ = store.update(conn, goal["id"], label=planning.goal_label(goal))
                 if watched is None:
@@ -3241,7 +3274,7 @@ def create_app(
         if goal.get("plan_only"):
             # Build this plan: the goal that only planned now builds what it planned, and a later plan of it
             # builds too.
-            goal = await asyncio.to_thread(change, goal_id, who, plan_only=False)
+            goal = await asyncio.to_thread(change, goal_id, who, **goal_types.stop_fields(goal_types.BUILD))
         if "started_at" in changed:
             passes.once("sweep of one goal", sweep_one(goal))
         if watch.watching(goal) and current["status"] != "active":
@@ -3452,6 +3485,7 @@ def create_app(
     unstick_api.register(app, operator, load, tasks)
     aside_api.register(app, operator, load, move, tasks, events, sweep_one, tracker)
     specs.register(app, operator, load)
+    goal_types.register(app, operator)
     cancel_issues.register(app, operator, load, tracker, tasks)
     goal_edits.register(app, operator, goal_repos)
     goal_save.register(
