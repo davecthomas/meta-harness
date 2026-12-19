@@ -6,7 +6,7 @@ import { api, goalStatus, goalTitle, type Goal, type Task } from "../../api";
 import { goalBadge } from "../../components/Outside";
 import { LeafItem, MoreLink, PastGroup, readFailed, StatusDot, TreeItem, TreeNote, useRows } from "../../components/NavTree";
 import { hasCard } from "./GoalBoard";
-import { noTasksSaid } from "./noTasks";
+import { noTasksSaid, useTakesByLabel } from "./noTasks";
 import { useData } from "../../data";
 import { statusOf, useNeededTasks } from "../tasks/shownStatus";
 
@@ -99,6 +99,7 @@ const waiting = (t: Task) => {
 function GoalTasks({ goal }: { goal: Goal }) {
   const { rows, error } = useRows(api.tasks({ goalId: goal.id }, 0, MOST));
   const needed = useNeededTasks();
+  const byLabel = useTakesByLabel(goal);
   // Which issues have no card (the planner's rule, hasCard): a split issue's own task is not one of the goal's tasks.
   const { data: progress } = useData(api.goalIssuesChecked(goal.id));
   const replacedTasks = new Set((progress?.issues ?? []).filter((i) => !hasCard(i) && i.task_id).map((i) => i.task_id));
@@ -114,7 +115,7 @@ function GoalTasks({ goal }: { goal: Goal }) {
   return (
     <>
       {error && <TreeNote error>{readFailed("its tasks", error)}</TreeNote>}
-      {!error && tasks.length === 0 && <TreeNote>{noTasksSaid(goal, goalStatus(goal))}</TreeNote>}
+      {!error && tasks.length === 0 && <TreeNote>{noTasksSaid(goal, goalStatus(goal), byLabel)}</TreeNote>}
       {done.length > 0 && <PastGroup label={`${done.length} of ${tasks.length} done`}>{done.map(leaf)}</PastGroup>}
       {live.map(leaf)}
     </>

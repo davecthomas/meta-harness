@@ -240,7 +240,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     spec, setSpec, createEpic, setCreateEpic, stopAfter, setStopAfter, autonomy, setAutonomy, budget, setBudget,
     overage, setOverage, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
     startNames, setStartNames, labeled, setLabeled,
-    watching, asked, untracked, trackerTitle, typesFailed, stopChoices, stopsAfter, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
+    watching, asked, untracked, trackerTitle, typesFailed, stages, stopChoices, stopsAfter, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
     whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,
   };
 }

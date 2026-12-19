@@ -521,3 +521,22 @@ def test_the_migration_drops_plan_only_its_trigger_and_its_function_and_keeps_ev
             assert column("stops_after")["plan"] == "build"
         finally:
             conn.rollback()
+
+
+@pytest.mark.db
+def test_a_goal_that_reviews_has_its_started_at_set_by_its_first_move_to_reviewing(migrated):  # noqa: F811
+    """The Started line of a goal's page shows when its first stage began, and a goal that stops after its review
+    never reaches active."""
+    by = f"ana-{uuid.uuid4().hex[:6]}@example.com"
+    with db.connect() as conn:
+        goal_id = goal_rows.insert(conn, by, status="paused", goal_type="spec", stops_after="review")
+        conn.execute("UPDATE planner.goal SET started_at = NULL WHERE id = %s", (goal_id,))
+        before = conn.execute("SELECT started_at FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+        store.update(conn, goal_id, status="reviewing")
+        first = conn.execute("SELECT started_at FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+        store.update(conn, goal_id, status="paused")
+        store.update(conn, goal_id, status="reviewing")
+        again = conn.execute("SELECT started_at FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+        conn.rollback()
+    assert before[0] is None and first[0] is not None
+    assert again[0] == first[0], "a later move to reviewing keeps the first start"

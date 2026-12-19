@@ -18,7 +18,7 @@ export function OverviewTab({ goal, open, progress }: GoalTabProps) {
   return (
     <>
       <GoalSummary goal={goal} open={open} />
-      {goal.spec && <SpecView goalId={goal.id} spec={goal.spec} />}
+      {goal.spec && <SpecView goalId={goal.id} spec={goal.spec} beforePlan={!!goal.stage && !!goal.stages && goal.stages.indexOf(goal.stage) < goal.stages.indexOf("plan")} />}
       {/* A goal whose document is reviewed before it is planned: what the review found, and what it asks. */}
       {goal.stages?.includes("review") && <DocumentReview goal={goal} />}
       {/* A goal still being planned has no work to tell of, and its plan is in the Plan tab. */}

@@ -151,6 +151,7 @@ export function MadeOfStep(props: {
             parentAsked={props.parentAsked}
             parent={props.parent}
             starts={props.specStarts}
+            stop={form.stopsAfter}
             open
             onParent={(ref) => {
               const { parent: _gone, ...rest } = trackerSettings;
@@ -191,7 +192,14 @@ export function MadeOfStep(props: {
             <SegmentedControl
               data={form.stopChoices.map((stage) => ({ value: stage, label: STAGE_LABEL[stage] }))}
               value={stopsAfter}
-              onChange={(value) => form.setStopAfter(value as Stage)}
+              onChange={(value) => {
+                const next = value as Stage;
+                form.setStopAfter(next);
+                // A goal that stops before its plan makes no work items, so it starts with no epic. Moving the stop
+                // back to the plan or the build offers the epic again.
+                const before = (stage: Stage) => form.stages.indexOf(stage) < form.stages.indexOf("plan");
+                if (form.stages.includes("plan") && before(next) !== before(stopsAfter)) form.setCreateEpic(!before(next));
+              }}
               data-testid="stop-after"
             />
           </Stack>

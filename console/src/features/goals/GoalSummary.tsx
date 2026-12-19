@@ -14,6 +14,7 @@ import { type ChangeStep } from "./changeLink";
 import { LOCKED_SENTENCE } from "./steps/locked";
 import { offers } from "./steps/sources";
 import { valuesOf } from "./steps/useGoalForm";
+import { useTakesByLabel } from "./noTasks";
 
 // The step that holds the goal's label: step 3 where the label is what the goal is made of, step 4 for a start
 // that keeps it under More (steps/RunsStep.tsx).
@@ -34,6 +35,7 @@ function Editable({ goalId, step, what, field, open, children }: { goalId: strin
 
 // About this goal: what the goal is now, read-only. Each row's pencil opens the Change goal page at its step.
 export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
+  const byLabel = useTakesByLabel(goal);
   const label = goal.label ? (
     <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge>
   ) : (
@@ -78,7 +80,7 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
               <Editable goalId={goal.id} step={labelStep(goal)} what="label" field={labelStep(goal) === 4 ? "label" : undefined} open={open}>
                 {label}
               </Editable>
-              {goal.label && !goal.watch && (
+              {goal.label && !goal.watch && byLabel && (
                 <Text size="sm" c="dimmed">Open issues with this label in the goal's repos join it until the goal is met.</Text>
               )}
             </Stack>,

@@ -28,7 +28,7 @@ import { useInfinite } from "../../../hooks";
 import { useNow } from "../../../clock";
 import type { GoalTabProps } from "./types";
 import { changeLink } from "../changeLink";
-import { noTasksSaid } from "../noTasks";
+import { noTasksSaid, useTakesByLabel } from "../noTasks";
 
 // When the board last refreshed, counted up each second, or why its latest refresh failed.
 function Refreshed({ at, error }: { at: number | null; error: string | null }) {
@@ -51,6 +51,7 @@ function ListBox({ count, split, children }: { count: number; split: number; chi
 export function WorkTab(props: GoalTabProps) {
   const { goal, tasks, open, status, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
   const needed = useNeededTasks();
+  const byLabel = useTakesByLabel(goal);
   // Every row with its task, so the board, the graph and the table open the task, not the tracker.
   const progress = useMemo(() => withTasks(props.progress, tasks), [props.progress, tasks]);
   // The goal's needs, from the one list every page reads: what puts an issue in Needs attention.
@@ -218,7 +219,7 @@ export function WorkTab(props: GoalTabProps) {
         )}
         </IssueOpensProvider>
       ) : (
-        <Empty>{noTasksSaid(goal, status)}</Empty>
+        <Empty>{noTasksSaid(goal, status, byLabel)}</Empty>
       )}
       </ListBox>
       <div ref={shown.sentinel} />
