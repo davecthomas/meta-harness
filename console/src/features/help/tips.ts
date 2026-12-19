@@ -13,8 +13,7 @@ export const TIPS = {
   overage: "How far over the budget the goal may go before it stops, as a percent of the budget. 0 stops at the budget.",
   label: "Issues with this label in the tracker join the goal. Issues that get the label later join too, until the goal is met. A goal that watches its label keeps taking them.",
   cost: "What the goal has spent so far on its tasks, reviews and fixes.",
-  planOnly: "Muxxy plans the work and makes the issues, then the goal stops. Muxxy builds nothing until you press Build this plan.",
-  stopAfter: "Review: Muxxy reviews the document and shows what it found. Plan: it also plans the work and makes the issues. Build: it also builds them. The goal stops after the stage you pick, and its page offers the next one.",
+  stopAfter: "The goal stops after the stage you pick, and its page offers the next one. Review shows what Muxxy found in the document. Improve fixes the document in a pull request. Plan makes the issues and builds nothing. Build builds them.",
 
   // The board and its cards.
   needsAttention: "Issues that wait for you or have a problem. Each card has the button that fixes it.",

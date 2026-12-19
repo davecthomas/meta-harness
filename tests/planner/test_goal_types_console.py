@@ -2,8 +2,8 @@
 card's label and words are said once, in said.py (said.GOAL_TYPE_CARDS). The console keeps each start's icon, and a
 label and a sysadmin flag for each until the list is read or when it cannot be
 (console/src/features/goals/steps/sources.ts). These tests hold the console to the planner: the same five starts in
-the same order, the same stops, the same labels and the same one card for a sysadmin, no exact copy of a card's words
-in a console file, and Help naming each card by its label."""
+the same order, no stops of its own (Stop after offers what the planner serves), the same labels and the same one card
+for a sysadmin, no exact copy of a card's words in a console file, and Help naming each card by its label."""
 
 import re
 from pathlib import Path
@@ -17,6 +17,7 @@ pytestmark = pytest.mark.console_source
 
 CONSOLE = Path(__file__).resolve().parents[2] / "console" / "src"
 SOURCES = CONSOLE / "features" / "goals" / "steps" / "sources.ts"
+FORM = CONSOLE / "features" / "goals" / "steps" / "useGoalForm.ts"
 HELP = CONSOLE / "features" / "help" / "topics.ts"
 
 
@@ -29,7 +30,7 @@ def _kept() -> list[tuple[str, str, bool]]:
     return [(name, label, bool(sysadmin)) for name, label, sysadmin in rows]
 
 
-def test_the_console_knows_the_same_starts_as_the_goal_types_with_the_same_stops():
+def test_the_console_knows_the_same_starts_as_the_goal_types_and_keeps_no_stops_of_its_own():
     text = SOURCES.read_text()
     declared = re.search(r"export type Source = ([^;]+);", text)
     assert declared, "sources.ts declares the Source type"
@@ -38,14 +39,10 @@ def test_the_console_knows_the_same_starts_as_the_goal_types_with_the_same_stops
 
     assert cards == [kind.name for kind in goal_types.TYPES]
     assert [name for name, _, _ in _kept()] == cards
-    # A card offers a stop where its type may stop after its plan: the plan-only switch, or Stop after for a type
-    # that may also stop after its review.
-    assert {card: '"plan_only"' in offers[card] or '"stop_after"' in offers[card] for card in cards} == {
-        kind.name: goal_types.PLAN in kind.may_stop_after for kind in goal_types.TYPES
-    }
-    assert {card: '"stop_after"' in offers[card] for card in cards} == {
-        kind.name: goal_types.REVIEW in kind.may_stop_after for kind in goal_types.TYPES
-    }
+    # Stop after offers the stages each type may stop after as the planner serves them, so no start keeps a stop.
+    assert set(offers) == set(cards)
+    assert [card for card in cards if "plan_only" in offers[card] or "stop_after" in offers[card]] == []
+    assert "may_stop_after" in FORM.read_text()
 
 
 def test_the_labels_the_console_shows_until_the_list_is_read_are_the_planners():

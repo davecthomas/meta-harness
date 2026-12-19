@@ -1,5 +1,5 @@
 import { matchRoutes } from "react-router-dom";
-import { api } from "./api";
+import { api, type Stage } from "./api";
 import type { Send } from "./client";
 import type { Need } from "./features/goals/needActions";
 import type { Feature } from "./features/types";
@@ -17,12 +17,13 @@ import type { Feature } from "./features/types";
 // a goal started from them begins, a count, one of a task's attempts, a round of a task's review, or a System
 // health problem. The open page gives a goal or a task (givenBy); the needs list gives a need; a row gives the
 // rest.
-export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "items" | "plan_only" | "count" | "attempt" | "round" | "problem";
+export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "items" | "stops_after" | "count" | "attempt" | "round" | "problem";
 
 // What a caller gives a command. goal, task: an id. amount: dollars. need: the need as the planner serves it, with
 // the goal it is about. issue: an issue's ref, such as github:owner/repo#7; issues: several. goals: ids. items:
-// the keys of items of a goal's What's left, each a suggestion's id or an issue's ref. plan_only: a goal started
-// from them stops once its plan is approved ("Plan it first"). count: how many, such as attempts at once.
+// the keys of items of a goal's What's left, each a suggestion's id or an issue's ref. stops_after: the stage a goal
+// started from them stops after: plan for "Plan it first", build for "Plan and build". count: how many, such as
+// attempts at once.
 // attempt, round: their numbers. problem: a System health problem's signature.
 export interface Given {
   goal?: string;
@@ -34,7 +35,7 @@ export interface Given {
   issues?: string[];
   goals?: string[];
   items?: string[];
-  plan_only?: boolean;
+  stops_after?: Stage;
   count?: number;
   attempt?: number;
   round?: number;

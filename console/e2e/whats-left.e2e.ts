@@ -46,9 +46,9 @@ test("two items checked in different groups start one goal, planned first, and t
   await panel.getByRole("button", { name: "Start a goal from these 2" }).click();
   await expect(page).toHaveURL(/\/goals\/g-2$/);
   expect(sent).toHaveLength(1);
-  const body = sent[0] as { items: string[]; plan_only: boolean };
+  const body = sent[0] as { items: string[]; stops_after: string; plan_only: boolean };
   expect([...body.items].sort()).toEqual(["abc123abc123", "github:o/r#11"]);
-  expect(body.plan_only).toBe(true);
+  expect([body.stops_after, body.plan_only]).toEqual(["plan", true]);
 });
 
 // What the service says when one of the items started a goal already, with a long title.
