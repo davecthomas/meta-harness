@@ -608,6 +608,22 @@ def test_a_merged_fix_that_left_the_document_as_it_was_keeps_its_findings_open(w
     assert [n["action"] for n in _needs(client, goal)] == ["review_document"], "it never passes as reviewed"
 
 
+def test_an_edit_after_a_fix_that_left_the_document_as_it_was_is_not_credited_to_the_fix(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _merged(client, tasks, host, goal, text=SPEC)
+    host["files"]["docs/exports.md"] = FIXED
+
+    accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
+
+    assert accepted.status_code == 200, accepted.text
+    assert specs.of(goal["id"])["text"] == FIXED, "the plan reads the document as its author left it"
+    assert _statuses(goal) == {"d1-1": review_run.OPEN, "d1-2": review_run.OPEN}, "the fix changed nothing"
+    assert "- d1-1 (blocking)" in _plan_prompt(tasks, goal), "the plan lists what still blocks"
+
+
 def _writes(monkeypatch, goal: dict) -> list[str]:
     """Each write of the goal's issues' progress (tracker_progress.write), by goal id."""
     from meta_harness.planner import tracker_progress

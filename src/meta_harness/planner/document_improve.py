@@ -104,7 +104,7 @@ READ_AGAIN_SECONDS = 600
 _CHOSE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(d\d+-\d+)\b", re.MULTILINE)
 COLUMNS = (
     "goal_id, round, version, ref, task_id, repo, path, finding_ids, seed, state, why, pr_url, told_at, linked_at, "
-    "asked_by, created_at, updated_at, landed_at"
+    "asked_by, created_at, updated_at, landed_at, read_at"
 )
 
 
@@ -134,7 +134,7 @@ def skill_text() -> str:
 
 
 def _read(row: dict[str, Any]) -> dict[str, Any]:
-    for key in ("created_at", "updated_at", "told_at", "linked_at", "landed_at"):
+    for key in ("created_at", "updated_at", "told_at", "linked_at", "landed_at", "read_at"):
         row[key] = row[key].isoformat() if row.get(key) is not None else None
     return row
 
@@ -214,9 +214,10 @@ def not_improvable(goal_id: str) -> str:
 def was_read(goal: dict[str, Any], version: str | None, events: Any) -> None:
     """The goal's document was read where it lives, at this version (None: it has none): at a pass after its fix
     merged (`_landed`), at Review again (document_review.start) or before a plan (service.read_document). The newest
-    fix, when it merged, keeps no reason the document could not be read (`unread`). When no review started since that
-    fix and the document changed from the version its review read, the findings it applied read as revised
-    (`_revise`). A document that reads as it was keeps them open."""
+    fix, when it merged, keeps no reason the document could not be read (`unread`). Only the first read since it
+    merged (read_at) settles what it applied: when no review started since that fix and the document changed from the
+    version its review read, the findings it applied read as revised (`_revise`). A document that reads as it was
+    keeps them open, and so does a later read at another version, which is a later edit the next review reads."""
     from meta_harness.planner import document_review
 
     fix = newest(goal["id"])
@@ -224,9 +225,12 @@ def was_read(goal: dict[str, Any], version: str | None, events: Any) -> None:
         return
     if fix.get("why"):
         _write(goal["id"], fix["round"], why="")
+    if fix.get("read_at"):
+        return
     found = document_review.rows(goal["id"])
     if version is not None and version != fix["version"] and found and int(found[-1]["round"]) == int(fix["round"]):
         _revise(goal, fix, events)
+    _write(goal["id"], fix["round"], read_at=datetime.now(UTC))
 
 
 def running_task(conn: psycopg.Connection, goal_id: str) -> str | None:

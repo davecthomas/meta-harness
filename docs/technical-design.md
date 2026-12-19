@@ -1483,9 +1483,10 @@ and the review's round, and so one fix issue, never a second.
   close of an issue whose task found the work done. The write says only what changed, so the next turn tries a failed
   one again, and logs the same failure once. No planning run plans over a fix issue, open or closed (`document_improve.refs`, left out by `service.issues_found`). Once the
   pull request merges, the goal moves back to `review`, reads the document where it lives and reviews it again. The
-  first read at a version other than the one the fix's review read leaves the findings the fix applied revised
-  (`review_run.REVISED`, `document_improve.was_read`): each one given it that ends with a fix, and on a YOLO goal each
-  question its run's summary names as answered. Nothing blocks on them, no plan lists them, and the next review gets
+  first read since the merge (`read_at`), when it is at a version other than the one the fix's review read, leaves the
+  findings the fix applied revised (`review_run.REVISED`, `document_improve.was_read`): each one given it that ends
+  with a fix, and on a YOLO goal each question its run's summary names as answered. A later read at another version is
+  a later edit, which revises nothing. Nothing blocks on them, no plan lists them, and the next review gets
   them to mark fixed or still open. Every other question stays open, and so does every finding of a document that
   reads as it was. A read that fails keeps the fix landed, with why, and the next pass reads it again, for ten
   minutes from the merge (`landed_at`, `document_improve.READ_AGAIN_SECONDS`). Meanwhile the goal's banner says its
