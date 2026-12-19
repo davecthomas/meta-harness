@@ -51,7 +51,7 @@ function served(p: Plan, goal: Goal = GOAL): Plan {
       state: planning ? (drafting ? (plan ? "improving" : "drafting") : "ready") : "approved",
       says: planning && drafting ? (plan ? `The planner is revising the plan. It has ${plan.drafts.length} ${plan.drafts.length === 1 ? "task" : "tasks"} so far.` : "The planner task is writing the plan.") : "",
       buttons: [...approve, ...again], planning,
-      findings: { blocking: [], advice: [], fixed: [] }, review_first: false, review_button: null, review_again: null,
+      review_first: false, review_button: null, review_again: null,
       note: planning && drafting ? shown + next : "",
       ...p.decision,
     },

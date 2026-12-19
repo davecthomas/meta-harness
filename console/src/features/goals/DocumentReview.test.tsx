@@ -16,12 +16,18 @@ afterEach(() => {
 const respond = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
 const GOAL = { id: "g-1", status: "reviewing", label: null, stages: ["review", "plan", "build"], stage: "review", stop: "build" } as unknown as Goal;
-const BLOCKS = { id: "d1-1", kind: "gap", severity: "blocking", says: "The export has no file size limit.", change: "Say the largest file an export may be.", asks: false, line: 12, status: "open" };
-const ADVICE = { id: "d1-2", kind: "wording", severity: "advice", says: "Two names for one button.", change: "Call it Export.", line: 4, status: "open" };
+const BLOCKS = { id: "d1-1", kind: "completeness", severity: "blocking", says: "The export has no file size limit.", change: "Say the largest file an export may be.", asks: false, tasks: ["docs/exports.md"], line: 12, status: "open" };
+const ADVICE = { id: "d1-2", kind: "quality", severity: "advice", says: "Two names for one button.", change: "Call it Export.", asks: true, tasks: ["docs/exports.md"], line: 4, status: "open" };
+const SETTLED = { id: "d1-3", kind: "risk", severity: "blocking", says: "No one owns the export.", change: "", asks: false, tasks: [], line: null, status: "dismissed" };
+// The review as the planner serves it (planner/document_review.py current): its line, its findings and their groups.
 const REVIEW = {
   model: "m", rounds: 1, state: "done", standing: "blocked", read_from: "o/r docs/exports.md at commit abc123", started: true, summary: "One gap.",
-  findings: [BLOCKS, ADVICE], groups: { blocking: ["d1-1"], advice: ["d1-2"], settled: [] }, counts: { found: 2, fixed: 0, open: 1, advice: 1 },
+  says: "The review found 3 problems: 1 that blocks, 1 advice, 0 fixed.",
+  findings: [BLOCKS, ADVICE, SETTLED], groups: { blocking: ["d1-1"], advice: ["d1-2"], fixed: [], dismissed: ["d1-3"] },
+  counts: { found: 3, fixed: 0, open: 1, advice: 1, dismissed: 1 },
 };
+// The buttons the goal's needs serve, in order, without the review's own counts that open.
+const needButtons = (part: HTMLElement) => Array.from(part.querySelectorAll("[data-need-key] button")).map((b) => b.textContent);
 const NEED = { key: "review_document:g-1", action: "review_document", asks: "Decide on the document's review", what: "The document's review found 1 problem that blocks.", title: "Exports", since: "", goal_id: "g-1", goal: "Exports", label: "", ref: "" };
 
 function show(answers: (url: string, init?: RequestInit) => Promise<Response> | null, sent: string[] = [], goal: Goal = GOAL) {
@@ -41,12 +47,18 @@ test("the review's findings show on the goal page, with Review again and Accept 
     return null;
   });
   const part = await screen.findByTestId("document-review");
-  expect(await within(part).findByText("The review found 2 problems: 1 that blocks, 1 advice, 0 fixed.")).toBeTruthy();
+  expect(await within(part).findByText(REVIEW.says)).toBeTruthy();
   expect(within(part).getByText("Read from o/r docs/exports.md at commit abc123")).toBeTruthy();
-  const [card] = within(part).getAllByTestId("document-finding");
+  const [card] = within(part).getAllByTestId("review-finding");
+  expect(card.textContent).toContain("Completeness");
   expect(card.textContent).toContain("The export has no file size limit.");
   expect(card.textContent).toContain("To fix it: Say the largest file an export may be.");
   expect(card.textContent).toContain("Line 12");
+  // What is only advice and what was dismissed are counts that open, drawn as a plan review's are.
+  fireEvent.click(within(part).getByTestId("review-advice"));
+  expect(within(part).getByTestId("review-list").textContent).toBe("Two names for one button. Ask the author: Call it Export.");
+  fireEvent.click(within(part).getByTestId("review-dismissed"));
+  expect(within(part).getByTestId("review-list").textContent).toBe("No one owns the export.");
   expect(await within(part).findByRole("button", { name: "Review again" })).toBeTruthy();
   fireEvent.click(within(part).getByRole("button", { name: "Accept as it is" }));
   await waitFor(() => expect(sent).toContain("POST /v1/goals/g-1/document-review/accept"));
@@ -86,13 +98,14 @@ test("a review that left a fix offers Improve the document first, which fixes it
   });
   const part = await screen.findByTestId("document-review");
   const improve = await within(part).findByRole("button", { name: "Improve the document" });
-  expect(within(part).getAllByRole("button").map((b) => b.textContent)).toEqual(["Improve the document", "Review again", "Accept as it is"]);
+  expect(needButtons(part)).toEqual(["Improve the document", "Review again", "Accept as it is"]);
   fireEvent.click(improve);
   await waitFor(() => expect(sent).toContain("POST /v1/goals/g-1/document-improve"));
 });
 
 test("a fix that is open shows its pull request, and one that ended offers Improve again, Review again and Accept", async () => {
-  const fix = { round: 1, state: "running", ref: "github:o/r#9", task_id: "t-9", repo: "o/r", path: "docs/exports.md", pr_url: "https://github.com/o/r/pull/12", why: null, new: true };
+  const says = "Muxxy fixed the document in a new file, docs/exports.md in o/r, and its pull request is open.";
+  const fix = { round: 1, state: "running", ref: "github:o/r#9", task_id: "t-9", repo: "o/r", path: "docs/exports.md", pr_url: "https://github.com/o/r/pull/12", why: null, new: true, says };
   show(
     (url) => {
       if (url === "/v1/goals/g-1/document-review") return respond({ review: REVIEW });
@@ -103,7 +116,7 @@ test("a fix that is open shows its pull request, and one that ended offers Impro
     { ...GOAL, stage: "improve", document_fix: fix } as unknown as Goal,
   );
   const line = await screen.findByTestId("document-fix");
-  expect(line.textContent).toContain("Muxxy fixed the document in a new file, docs/exports.md in o/r, and its pull request is open.");
+  expect(line.textContent).toContain(says);
   expect(within(line).getByRole("link", { name: "Open the pull request" }).getAttribute("href")).toBe("https://github.com/o/r/pull/12");
   cleanup();
   forget();
@@ -117,12 +130,12 @@ test("a fix that is open shows its pull request, and one that ended offers Impro
       return null;
     },
     [],
-    { ...GOAL, stage: "improve", document_fix: { ...fix, state: "ended", why: "its pull request was closed without merging" } } as unknown as Goal,
+    { ...GOAL, stage: "improve", document_fix: { ...fix, state: "ended", why: "its pull request was closed without merging", says: "" } } as unknown as Goal,
   );
   const part = await screen.findByTestId("document-review");
   expect(await within(part).findByText(ended.what)).toBeTruthy();
   expect(screen.queryByTestId("document-fix")).toBeNull();
-  expect(within(part).getAllByRole("button").map((b) => b.textContent)).toEqual(["Improve again", "Review again", "Accept as it is"]);
+  expect(needButtons(part)).toEqual(["Improve again", "Review again", "Accept as it is"]);
   fireEvent.click(within(part).getByRole("button", { name: "Improve again" }));
   await waitFor(() => expect(sent).toContain("POST /v1/goals/g-1/document-improve"));
 });

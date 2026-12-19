@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Anchor, Badge, Button, Collapse, Group, List, Loader, Paper, Stack, Switch, Text, TextInput, Timeline, UnstyledButton } from "@mantine/core";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { type Goal, type GoalPlan as Plan, type PlanAsk, type PlanFinding, type PlanGlance, type PlanVersion } from "../../api";
+import { type Goal, type GoalPlan as Plan, type PlanAsk, type PlanGlance, type PlanVersion } from "../../api";
 import { planApi } from "./api";
 import { covered } from "../../covered";
 import { ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
@@ -20,6 +20,7 @@ import { PartlyDone, useAction, type Action, type Run } from "../../action";
 import type { Send } from "../../client";
 import { useData } from "../../data";
 import { usdShort } from "../../money";
+import { FindingCard, ReviewFindings, SHOWN_BEFORE_COUNTING } from "./ReviewFindings";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
 // laid out for that decision: what is being asked, with its buttons; a few figures; what changed and why, as
@@ -52,9 +53,6 @@ const REVIEW_STATES: Record<string, { label: string; color: string }> = {
   failed: { label: "Did not finish", color: "red" },
   canceled: { label: "Canceled", color: "gray" },
 };
-
-// The most of a list shown before it is counted: a person deciding reads a few, never a page.
-export const SHOWN_BEFORE_COUNTING = 5;
 
 // What each of the decision's buttons says while it runs. Approving, planning again and raising the budget open a
 // dialog or a page, so they are busy only for the press.
@@ -252,33 +250,9 @@ function UndoFix({ goalId }: { goalId: string }) {
 // The name the review switch's press goes by, so its failure shows under it and not beside a button.
 const REVIEW_SETTING = "review-setting";
 
-const KIND_NAMES: Record<string, string> = { missing_step: "Missing work", order: "Order", size: "Size", repo: "Repo", check: "Checks", risk: "Risk", scope: "Scope" };
-
-// One problem the review left open, as a card: what is wrong, the change that would settle it, the tasks it
-// names, and the two ways to settle it here. Fixing all of them at once is the decision bar's first button.
-function FindingCard({ finding, action, onDismiss }: { finding: PlanFinding; action: Action; onDismiss: (run: Run) => Promise<unknown> }) {
-  return (
-    <Paper withBorder p="sm" radius="md" data-testid="plan-finding">
-      <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
-        <Stack gap={4} style={{ flex: "1 1 320px" }}>
-          <Group gap={6}>
-            {finding.kind && <Badge variant="light" color="red" tt="none" radius="sm">{KIND_NAMES[finding.kind] ?? finding.kind}</Badge>}
-            {finding.tasks.map((task) => <Badge key={task} variant="outline" tt="none" radius="sm">{task}</Badge>)}
-          </Group>
-          <Text size="sm">{finding.says}</Text>
-          {finding.change && <Text size="sm">To fix it: {finding.change}</Text>}
-        </Stack>
-        <ActionButton size="xs" variant="default" action={action} doing="Dismissing…" run={onDismiss}>Not a problem</ActionButton>
-      </Group>
-    </Paper>
-  );
-}
-
-// The plan's adversarial review: a second model's attempt to find what is wrong with the plan. One line says
-// what it found; only the problems still open are shown in full, and past a few they are grouped by kind. What
-// the planner fixed and what was only advice are counts that open.
+// The plan's adversarial review: a second model's attempt to find what is wrong with the plan, with its switch,
+// its button and its state beside its title, and what it found drawn as every review's is (ReviewFindings).
 export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { plan: Plan; goal: Goal; onChanged: () => void; openInDecision?: boolean }) {
-  const [open, setOpen] = useState<string | null>(null);
   const action = useAction();
   const review = plan.review ?? null;
   // Which findings are which, and what the section offers, are the plan's decision's (planner/actions.py).
@@ -292,31 +266,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
   // The switch is no button, so it shows its own press as busy, and its failure under it.
   const setting = action.by === REVIEW_SETTING;
   if (!planning && !review) return null;
-  const findings = review?.findings ?? [];
-  const groups = decision?.findings ?? { blocking: [], advice: [], fixed: [] };
-  const pick = (ids: string[]) => findings.filter((f) => ids.includes(f.id));
-  const still = pick(groups.blocking);
-  const advice = pick(groups.advice);
-  const fixed = pick(groups.fixed);
   const reviewButton = decision?.review_button ?? null;
-  const kinds = [...new Set(still.map((f) => f.kind || "other"))];
-  const grouped = still.length > SHOWN_BEFORE_COUNTING;
-  // Said with no model id: a person reads what the review found, not which model read the plan.
-  const said = !review
-    ? "This plan has not been reviewed by a second model."
-    : review.state === "running"
-      ? "A second model is reviewing the plan now."
-      : review.state === "canceled" && findings.length > 0
-        ? `The plan review was canceled. It recorded ${findings.length} problem${findings.length === 1 ? "" : "s"}${review.version !== plan.plan?.version ? ` in version ${review.version} of the plan` : ""}.`
-        : review.state === "failed" && review.started === false && review.summary
-        // It could not start: why, and what to do about it, as the planner recorded them.
-        ? `The plan review did not start: ${review.summary.replace(/\.?\s*$/, ".")}`
-        : review.state === "failed" || review.state === "canceled"
-        ? "The plan review did not finish, so this plan has not been reviewed."
-        : review.counts.found === 0
-          ? "The plan review looked for problems and found none."
-          : `The plan review found ${review.counts.found} problem${review.counts.found === 1 ? "" : "s"}: ${review.counts.fixed} fixed, ${review.counts.open} open${review.state === "partial" ? ". It stopped before it finished" : ""}.${changedByReview(plan)}`;
-  const lists: [string, string, PlanFinding[]][] = [["fixed", `${fixed.length} fixed`, fixed], ["advice", `${advice.length} suggestion${advice.length === 1 ? "" : "s"}`, advice]];
   return (
     <div data-testid="plan-review">
       <SectionTitle
@@ -350,40 +300,20 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
           {review && <Badge variant="light" color={REVIEW_STATES[review.state]?.color ?? "gray"} tt="none" radius="sm" data-testid="plan-review-state">{REVIEW_STATES[review.state]?.label ?? review.state}</Badge>}
         </Group>
       </SectionTitle>
-      <Stack gap="sm">
-        <Text size="sm" data-testid="plan-review-says">{said}</Text>
-        {/* Open findings are in the decision's box when the decision is about them: not said twice. */}
-        {!openInDecision && !grouped && still.map((f) => <FindingCard key={f.id} finding={f} action={action} onDismiss={(run) => change(run, planApi.dismissPlanFinding(goal.id, f.id))} />)}
-        {!openInDecision && grouped && (
-          <Group gap={6} data-testid="plan-finding-kinds">
-            {kinds.map((kind) => (
-              <UnstyledButton key={kind} onClick={() => setOpen(open === kind ? null : kind)} aria-expanded={open === kind}>
-                <Badge variant={open === kind ? "filled" : "light"} color="red" tt="none" radius="sm" size="lg" style={{ cursor: "pointer" }}>
-                  {KIND_NAMES[kind] ?? "Other"}: {still.filter((f) => (f.kind || "other") === kind).length}
-                </Badge>
-              </UnstyledButton>
-            ))}
-          </Group>
-        )}
-        {!openInDecision && grouped && open && kinds.includes(open) && still.filter((f) => (f.kind || "other") === open).map((f) => <FindingCard key={f.id} finding={f} action={action} onDismiss={(run) => change(run, planApi.dismissPlanFinding(goal.id, f.id))} />)}
-        {(fixed.length > 0 || advice.length > 0) && (
-          <Group gap={6}>
-            {lists.filter(([, , items]) => items.length > 0).map(([key, label]) => (
-              <UnstyledButton key={key} onClick={() => setOpen(open === key ? null : key)} aria-expanded={open === key} data-testid={`plan-review-${key}`}>
-                <Badge variant={open === key ? "filled" : "default"} tt="none" radius="sm" style={{ cursor: "pointer" }}>{label}</Badge>
-              </UnstyledButton>
-            ))}
-          </Group>
-        )}
-        <Collapse expanded={open === "fixed" || open === "advice"}>
-          <List size="sm" spacing={4} data-testid="plan-review-list">
-            {(open === "fixed" ? fixed : open === "advice" ? advice : []).map((f) => (
-              // One size and one color: what was wrong, then what settles it, read as one sentence after another.
-              <List.Item key={f.id}>{f.says}{f.change ? ` ${f.change}` : ""}</List.Item>
-            ))}
-          </List>
-        </Collapse>
-      </Stack>
+      {review ? (
+        // Said with no model id: a person reads what the review found, not which model read the plan. What its
+        // fixes changed about the plan is the plan's own, said after the review's line. Open findings are in the
+        // decision's box when the decision is about them: not said twice.
+        <ReviewFindings
+          review={review}
+          says={`${review.says ?? ""}${review.state === "done" || review.state === "partial" ? changedByReview(plan) : ""}`}
+          hideOpen={openInDecision}
+          action={action}
+          onDismiss={(id) => (run) => change(run, planApi.dismissPlanFinding(goal.id, id))}
+        />
+      ) : (
+        <Text size="sm" data-testid="review-says">This plan has not been reviewed by a second model.</Text>
+      )}
     </div>
   );
 }
@@ -553,7 +483,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       label={`Add the ${newTasks === 1 ? "new task" : `${newTasks} new tasks`} to ${trackerTitle(goal.tracker ?? "github")} as ${newTasks === 1 ? "an issue" : "issues"}`}
     />
   ) : undefined;
-  const blocking = decision?.findings?.blocking ?? [];
+  const blocking = plan?.review?.groups?.blocking ?? [];
   const openFindings = (plan?.review?.findings ?? []).filter((f) => blocking.includes(f.id));
   const aboutFindings = !!decision?.buttons.some((b) => b.action === "fix_findings") && openFindings.length > 0;
   const reviewFirst = !!decision?.review_first;
