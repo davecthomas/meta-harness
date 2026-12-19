@@ -1257,8 +1257,9 @@ Every type plans, then builds. A watching goal and the Self-healing system never
 `GET /v1/goals/types` serves the list. `tests/planner/test_goal_types_console.py` fails when New goal's cards
 (`steps/sources.ts`) name other kinds or other stops.
 
-A goal stores its type (`goal_type`), the stage it stops after (`stops_after`) and the stage it is in (`stage`), and
-code asks `goal_types` for them. The create route stores the type the goal's fields make it (`goal_types.for_new`)
+A goal stores its type (`goal_type`) and the stage it stops after (`stops_after`). It also has a column for the stage
+it is in (`stage`), which no code writes yet. Only `goal_types` reads these columns. The planner's decisions still
+read `plan_only`, `specs.from_text`, `intake.takes_in` and `goal_moves.watching`. The create route stores the type the goal's fields make it (`goal_types.for_new`)
 and its stop: `plan` for a plan-only goal, else the type's last stage. The create route and Build this plan write
 `plan_only` beside the stop (`goal_types.stop_fields`), so code from before still stops a plan-only goal. A goal
 from before these columns, or one old code makes during a deploy, has none of them:
@@ -1269,8 +1270,8 @@ from before these columns, or one old code makes during a deploy, has none of th
 - `goal_types.stops_after` reads `plan_only`, which says `plan`. A stored `plan` with `plan_only` false means old
   code's Build this plan cleared `plan_only`, so the goal builds.
 - `goal_types.stage` works the stage out from the status and the plan: `plan` before the plan's approval and during
-  Plan again, then `build`, unless the goal stops after `plan`. No code writes `stage`, so `goal_types.stage` works
-  out every goal's stage this way.
+  Plan again, then `build`, unless the goal stops after `plan`. Since no code writes `stage`, this is how it reads
+  every goal's stage.
 
 ### Autonomy and approval
 
