@@ -3,6 +3,7 @@ commit of a document Muxxy read elsewhere, and the merge Muxxy holds for a fix t
 reaches GitHub: the clone's origin is a local bare repo, and the code host's calls are methods replaced on
 code_hosts.GitHub."""
 
+import dataclasses
 import subprocess
 import uuid
 from pathlib import Path
@@ -186,6 +187,21 @@ async def test_a_fix_that_changes_another_file_waits_on_its_owner_at_every_level
     assert "use Merge on the task's page" in held.detail
     # The owner's own Merge goes through.
     assert (await ActivityEnvironment().run(activities.merge_pr, _merge(fix, by_operator=True))).state == "merged"
+
+
+@pytest.mark.db
+async def test_a_request_that_names_no_task_type_is_read_by_its_fix_row(fix: str, monkeypatch):
+    # During a deploy the run workflow of a worker from before the type was passed sends none.
+    merges = _merging(
+        monkeypatch, [{"path": DOC, "previous_path": None}, {"path": "src/app.py", "previous_path": None}]
+    )
+
+    held = await ActivityEnvironment().run(activities.merge_pr, dataclasses.replace(_merge(fix), task_type=""))
+
+    assert held.state == "blocked" and merges == [], "its row says it is a fix"
+    assert document_fix.may_be("") and document_fix.may_be("docs") and not document_fix.may_be("code")
+    other = await ActivityEnvironment().run(activities.merge_pr, dataclasses.replace(_merge(fix), task_type="code"))
+    assert other.state == "merged", "a type that is no fix's spares the read"
 
 
 @pytest.mark.db

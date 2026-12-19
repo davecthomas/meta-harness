@@ -436,9 +436,10 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 else None,
             ),
         )
-        if request.task_type == "docs" and request.task_id and not request.branch and not request.from_run:
+        if document_fix.may_be(request.task_type) and request.task_id and not request.branch and not request.from_run:
             # The fix of a document Muxxy read from an epic, an issue or an upload adds it as a file: its first commit
-            # holds the document as Muxxy read it, made here by the control plane (run_service/document_fix.py).
+            # holds the document as Muxxy read it, made here by the control plane (run_service/document_fix.py). Its
+            # row says whether the task is one (document_fix.seeded).
             try:
                 await _beating(
                     progress,
@@ -3609,7 +3610,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     try:
         async with merge_lock(request.repo):
             # A document's fix merges by itself only when it changes the document alone, at every level.
-            fixes = request.task_type == "docs" and not request.by_operator
+            fixes = document_fix.may_be(request.task_type) and bool(request.task_id) and not request.by_operator
             if code_hosts.is_local(request.repo):
                 kept = (
                     await document_fix.held_local(request.task_id, request.repo, request.base, request.head_sha)

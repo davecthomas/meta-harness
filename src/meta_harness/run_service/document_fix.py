@@ -22,6 +22,13 @@ from meta_harness.run_service import provenance, security_review
 IMPROVE_HELD = "held for its owner"
 
 
+def may_be(task_type: str) -> bool:
+    """Whether a task of this type may be a document's fix, whose row says for sure: a docs task, or one whose request
+    names no type, as a request from the run workflow of a worker from before the type was passed names none during a
+    deploy. The type is a hint that spares any other task's run a read of the table, never the answer."""
+    return task_type in ("docs", "")
+
+
 def seeded(task_id: str) -> tuple[str, str] | None:
     """For the task of a fix that adds the document as a new file: its path and the text its first commit holds.
     None for any other task."""
