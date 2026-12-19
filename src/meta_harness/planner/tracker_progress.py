@@ -37,6 +37,8 @@ log = logging.getLogger("meta_harness.planner.tracker_progress")
 TRACKER_VOICE = {"tone": "balanced", "detail": "medium"}
 # Every status a task may have: the sweep reads all the goal's tasks at once.
 TASK_STATUSES = [*shown.NOT_OVER, *shown.OVER]
+# What an issue's link keeps once its tracker was told that the task's pull request merged.
+TOLD_DONE = "done"
 
 
 @dataclass(frozen=True)
@@ -141,7 +143,7 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
         # No change can do the work: the issue stays open, held for a person, who is told the step (sweep.py).
         return None
     if status == "closed":
-        return Told("done", DONE, f"Done: the pull request merged.{_where(task)}")
+        return Told(TOLD_DONE, DONE, f"Done: the pull request merged.{_where(task)}")
     if status == "failed":
         cause, step = plain_words.failure(task)
         return Told("failed", None, f"The task failed: {cause} {step}{_where(task)}")

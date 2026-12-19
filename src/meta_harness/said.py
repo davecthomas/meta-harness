@@ -2350,9 +2350,12 @@ def improve_next(how: str, fixes: bool = True) -> str:
 
 
 def review_waits(blocking: int, why: str = "", questions: bool = False, improve: bool = False) -> str:
-    """What a goal whose document review waits on its owner says beside its buttons (actions.REVIEW_DOCUMENT): how many
-    findings block, or why the review did not finish. questions: every finding that blocks is a question for the
+    """What a goal whose document review waits on its owner says beside its buttons (actions.REVIEW_DOCUMENT): why the
+    review did not finish, when it says, else how many findings block. A review whose fix merged and whose document
+    could not be read after keeps what blocks, and says why. questions: every finding that blocks is a question for the
     document's author. improve: Improve the document is offered too."""
+    if why.strip():
+        return f"The review of this goal's document did not finish: {_as_clause(why)}. Review again, or accept it as it is."
     if blocking and questions:
         asked = "1 question that blocks" if blocking == 1 else f"{blocking} questions that block"
         them = "it" if blocking == 1 else "them"
@@ -2367,8 +2370,7 @@ def review_waits(blocking: int, why: str = "", questions: bool = False, improve:
             f"The review of this goal's document found {problems}. Change the document where it lives and press "
             f"Review again, or accept it as it is.{fix}"
         )
-    reason = _as_clause(why) if why.strip() else "it did not finish"
-    return f"The review of this goal's document did not finish: {reason}. Review again, or accept it as it is."
+    return "The review of this goal's document did not finish. Review again, or accept it as it is."
 
 
 def review_limit(limit: int) -> str:
