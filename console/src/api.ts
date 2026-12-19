@@ -77,6 +77,8 @@ export interface Goal {
   // How a goal that stopped after a stage ended (planner/goal_types.py ending): "planned" once its plan is approved,
   // until Build this plan. Null for any other goal; absent from an older planner.
   ending?: "planned" | null;
+  // The stage the goal is in, plan or build, as the planner works it out (goal_types.stage_and_ending).
+  stage?: string;
   // What the goal was created from: label names, a spec's name, an epic's key, "prompt", "picked issues" or
   // "assigned issues". Null when not known, as for a goal from before it was saved.
   source?: string[] | null;
@@ -177,13 +179,18 @@ export function goalTitle(goal: Pick<Goal, "title" | "statement">): string {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
+// What a goal's status is shown from: a goal row, or a goal in a short list (search, similar goals, a repo's goals, a
+// goal started from What's left), which the planner serves with when it started and how it ended.
+export type GoalShown = Pick<Goal, "status"> & Partial<Pick<Goal, "started_at" | "plan_only" | "plan_approved_at" | "ending">>;
+
 // The status a goal shows: a paused goal that never started is "not_started", told apart from one paused after running,
 // and one that stopped after a stage shows how it ended, as the planner serves it (`ending`). An older planner serves
-// no ending: then a paused goal that only plans, with its plan approved, is "planned".
-export function goalStatus(goal: Pick<Goal, "status" | "started_at" | "plan_only" | "plan_approved_at" | "ending">): string {
+// no ending: then a paused goal that only plans, with its plan approved, is "planned". A short list from an older
+// planner serves no started_at either, and its paused goal shows as paused.
+export function goalStatus(goal: GoalShown): string {
   const ending = goal.ending !== undefined ? goal.ending : goal.status === "paused" && goal.plan_only && goal.plan_approved_at ? "planned" : null;
   if (ending) return ending;
-  return goal.status === "paused" && !goal.started_at ? "not_started" : goal.status;
+  return goal.status === "paused" && goal.started_at !== undefined && !goal.started_at ? "not_started" : goal.status;
 }
 
 // A goal's label watch. repos is empty for every repo the owner can push to; stopped_at is set once it stopped.
@@ -496,7 +503,7 @@ export const api = {
     return found.sort((a, b) => a.position - b.position);
   },
   search: (q: string) =>
-    read<{ goals: { id: string; title: string; status: string }[]; tasks: { id: string; title: string; status: string; shown?: string; ref: string | null }[] }>(
+    read<{ goals: ({ id: string; title: string } & GoalShown)[]; tasks: { id: string; title: string; status: string; shown?: string; ref: string | null }[] }>(
       "/v1/search" + query({ q }),
       { on: ["task", "goal"] },
     ),

@@ -147,7 +147,17 @@ def test_one_click_starts_a_planned_goal_with_the_first_goals_settings_and_twice
 
     # The step shows its goal, the new goal says what it continues, and the next writing is told of it.
     shown = _read(client, goal["id"]).json()
-    assert shown["started"] == [{"id": new["id"], "title": STEPS[0]["title"], "status": "planning"}]
+    assert shown["started"] == [
+        {
+            "id": new["id"],
+            "title": STEPS[0]["title"],
+            "status": "planning",
+            # Where it stands, as every goal answer says it (goal_types.stage_and_ending).
+            "started_at": None,
+            "stage": "plan",
+            "ending": None,
+        }
+    ]
     assert STEPS[0]["title"] in writer.calls[-1][1] and len(writer.calls) == 2
     assert [s["goal"] and s["goal"]["id"] for s in shown["steps"]] == [new["id"], None]
     continued = client.get(f"/v1/goals/{new['id']}/next-steps?write=false", headers=OPERATOR).json()

@@ -6,7 +6,7 @@ import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import { refInPath } from "../trackers/refs";
 import { WRITING } from "../narratives/api";
-import type { Diagnosis, Goal, IssueLink, MhEvent, Page } from "../../api";
+import type { Diagnosis, Goal, GoalShown, IssueLink, MhEvent, Page } from "../../api";
 import type { Served } from "../../said";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 import type { DescriptionsFound, FoundKey, IssueList } from "./issueFinder";
@@ -508,7 +508,7 @@ const pickFrom = (repos: string[], source?: IssueSource) => ({ repos: repos.join
 
 // The goal started from an item of What's left, as the read names it (planner/started_items.py): null when none
 // was, or when the person reading may not see it, and then the item's why_not says one was.
-export type StartedGoal = { id: string; title: string; status: string } | null;
+export type StartedGoal = ({ id: string; title: string } & GoalShown) | null;
 
 // One of the planner's suggestions on a goal's What's left (planner/next_steps.py): what it would do next if it
 // carried the work on, with the statement of a new goal, and the goal started from it when one was. repos and
@@ -573,7 +573,7 @@ export interface LeftIssue extends Startable {
 export interface NextStepsRead {
   steps: NextStep[];
   written_at: string | null;
-  started: { id: string; title: string; status: string }[];
+  started: ({ id: string; title: string } & GoalShown)[];
   // The goal this one was started from, when it came from that goal's What's left.
   continues: { id: string; title: string } | null;
   // The budget a goal started here is given, and what one planning run may spend (null when the planner could not

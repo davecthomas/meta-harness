@@ -19,7 +19,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors
-from meta_harness.planner import store
+from meta_harness.planner import goal_types, store
 
 # What an item is: a suggestion the planner wrote, an issue a review's findings went on, or an issue the goal left.
 STEP = "step"
@@ -45,12 +45,13 @@ class Item:
 
 @dataclass(frozen=True)
 class Started:
-    """An item a goal was started from. goal: that goal's id, title and status, or None when whoever is asking may
-    not see it. goal_id: its id, for code to compare and never to show."""
+    """An item a goal was started from. goal: that goal's id, title and status, with when it started, its stage and how
+    it ended (goal_types.stage_and_ending), or None when whoever is asking may not see it. goal_id: its id, for code
+    to compare and never to show."""
 
     item: Item
     goal_id: str
-    goal: dict[str, str] | None
+    goal: dict[str, str | None] | None
 
 
 def record(conn: psycopg.Connection, goal_id: str, items: Iterable[Item], started_goal: str) -> None:
@@ -70,11 +71,17 @@ def record(conn: psycopg.Connection, goal_id: str, items: Iterable[Item], starte
             raise Taken(f'"{name}" started another goal just now. Reload the page to see it')
 
 
-def _goal(row: dict[str, Any]) -> dict[str, str] | None:
+def _goal(row: dict[str, Any]) -> dict[str, str | None] | None:
     """The started goal, from a row that joins it: None when the row rules hide it from whoever is asking."""
     if row["id"] is None:
         return None
-    return {"id": row["id"], "title": store.goal_title(row["goal_title"], row["statement"]), "status": row["status"]}
+    return {
+        "id": row["id"],
+        "title": store.goal_title(row["goal_title"], row["statement"]),
+        "status": row["status"],
+        "started_at": row["started_at"].isoformat() if row["started_at"] else None,
+        **goal_types.stage_and_ending(row),
+    }
 
 
 def of(goal_id: str) -> dict[str, Started]:
@@ -82,7 +89,8 @@ def of(goal_id: str) -> dict[str, Started]:
     with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT i.key, i.kind, i.title, i.reason, i.shown, i.started_goal, g.id, g.title AS goal_title, "
-            "g.statement, g.status FROM planner.started_item i LEFT JOIN planner.goal g ON g.id = i.started_goal "
+            f"g.statement, g.status, g.started_at, {goal_types.columns('g')} "
+            "FROM planner.started_item i LEFT JOIN planner.goal g ON g.id = i.started_goal "
             "WHERE i.goal_id = %s ORDER BY i.started_at, i.key",
             (goal_id,),
         )
@@ -95,7 +103,8 @@ def of(goal_id: str) -> dict[str, Started]:
             for row in cur.fetchall()
         }
         cur.execute(
-            "SELECT id, title AS goal_title, statement, status, from_step FROM planner.goal "
+            f"SELECT id, title AS goal_title, statement, status, started_at, {goal_types.columns()}, from_step "
+            "FROM planner.goal "
             "WHERE from_goal = %s AND from_step IS NOT NULL ORDER BY created_at",
             (goal_id,),
         )

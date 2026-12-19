@@ -12,7 +12,8 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors, owners
 from meta_harness.health import settings as health_settings
-from meta_harness.planner import goal_moves, goal_types, intake, later_work, self_healing, specs, store, watch
+from meta_harness.planner import goal_moves, goal_types, intake, later_work, self_healing, specs, started_items, store
+from meta_harness.planner import watch
 
 from .test_planner import OPERATOR, REPO, migrated, registry  # noqa: F401
 from .test_planning import _feature, _planned, draft, world  # noqa: F401
@@ -318,3 +319,59 @@ def test_the_self_healing_system_is_told_by_one_rule_of_goal_types(monkeypatch):
 
     assert self_healing.is_goal({"id": "g"})
     assert goal_types.worked_out({"id": "g", "watch": WATCH}, has_spec=False) is goal_types.SELF_HEALING
+
+
+@pytest.mark.db
+def test_every_goal_answer_and_short_list_says_a_goal_that_stopped_after_its_plan_ended_planned(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _feature(client, plan_only=True, title=f"Exports {uuid.uuid4().hex[:8]}")
+    assert (goal["stage"], goal["ending"]) == ("plan", None), "the create answer"
+    assert not {"goal_type", "stops_after"} & set(goal)
+    _planned(client, events, tasks, goal, [draft("store")])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+
+    found = client.get("/v1/search", params={"q": goal["title"]}, headers=OPERATOR).json()["goals"]
+    assert [(g["status"], g["stage"], g["ending"]) for g in found] == [("paused", "plan", "planned")]
+    assert "started_at" in found[0]
+
+    paused = client.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).json()
+    assert (paused["stage"], paused["ending"]) == ("plan", "planned"), "the pause answer"
+    built = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR).json()
+    assert (built["status"], built["stage"], built["ending"]) == ("active", "build", None), "Build this plan's answer"
+    assert not {"goal_type", "stops_after"} & set(built)
+    canceled = client.post(f"/v1/goals/{goal['id']}/cancel", headers=OPERATOR).json()
+    assert (canceled["status"], canceled["ending"]) == ("canceled", None)
+    reopened = client.post(f"/v1/goals/{goal['id']}/reopen", headers=OPERATOR).json()
+    assert ("ending" in reopened, "goal_type" in reopened) == (True, False)
+
+
+def test_a_goal_started_from_whats_left_is_shown_with_its_stage_and_ending():
+    approved = datetime(2026, 12, 1, tzinfo=UTC)
+    row = {
+        "id": "g",
+        "goal_title": "Exports",
+        "statement": "Add exports",
+        "status": "paused",
+        "started_at": approved,
+        "plan_approved_at": approved,
+        "plan_only": True,
+        "watch": None,
+        "modality": "feature",
+        "label": None,
+        "audience": None,
+        "goal_type": "describe",
+        "stops_after": "plan",
+        "stage": None,
+    }
+
+    shown = started_items._goal(row)
+
+    assert shown == {
+        "id": "g",
+        "title": "Exports",
+        "status": "paused",
+        "started_at": approved.isoformat(),
+        "stage": "plan",
+        "ending": "planned",
+    }
+    assert set(goal_types.ASKED_COLUMNS) <= set(row), "the query reads every column the questions of a row read"

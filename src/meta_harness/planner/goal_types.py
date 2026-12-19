@@ -19,7 +19,8 @@ ended). `of`, `stops_after` and `stage` read the columns again for code that hol
 answers for a goal not saved yet, from what was sent.
 
 The planner serves no type column. Every goal row a route answers with goes through `give` or `as_served`, which put
-on it the stage the goal is in and how it ended, and take the type and the stop off.
+on it the stage the goal is in and how it ended, and take the type and the stop off. A short list of goals that reads
+a few of their columns reads ASKED_COLUMNS too and serves `stage_and_ending` beside each goal's status.
 """
 
 import dataclasses
@@ -193,13 +194,28 @@ def ending(goal: Mapping[str, Any]) -> str | None:
     return PLANNED if stopped and stops_after_plan(goal) else None
 
 
+# The goal columns the questions of a row read besides its status: for a query that reads a few of a goal's columns
+# to show its status (stage_and_ending).
+ASKED_COLUMNS = ("plan_approved_at", "plan_only", "watch", "modality", "label", "audience", *store.TYPE_COLUMNS)
+
+
+def columns(alias: str = "") -> str:
+    """ASKED_COLUMNS for a query's select list, each under the table's alias when one is given."""
+    return ", ".join(f"{alias}.{name}" if alias else name for name in ASKED_COLUMNS)
+
+
+def stage_and_ending(goal: Mapping[str, Any]) -> dict[str, str | None]:
+    """The stage the goal is in (worked out by stage_from, which stands in for the stored column) and how it ended,
+    as a page shows them beside its status. A row read with its status and ASKED_COLUMNS is enough."""
+    return {"stage": stage_from(goal, kept_in(goal)), "ending": ending(goal)}
+
+
 def give(goals: list[dict[str, Any]]) -> None:
-    """Make each goal row ready to serve: put on it the stage the goal is in (`stage`, worked out by stage_from, which
-    stands in for the stored column) and how it ended (`ending`), and take off the type and the stop, which no page
-    reads. The console shows them in place of working them out. The rows change in place, so the planner gives a row
-    only as it answers with it, and asks no question of it after."""
+    """Make each goal row ready to serve: put on it the stage the goal is in and how it ended (stage_and_ending), and
+    take off the type and the stop, which no page reads. The console shows them in place of working them out. The rows
+    change in place, so the planner gives a row only as it answers with it, and asks no question of it after."""
     for goal in goals:
-        goal["stage"], goal["ending"] = stage_from(goal, kept_in(goal)), ending(goal)
+        goal.update(stage_and_ending(goal))
         goal.pop("goal_type", None)
         goal.pop("stops_after", None)
 

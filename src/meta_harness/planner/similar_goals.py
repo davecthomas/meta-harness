@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import db, owners
 from meta_harness.config import kinds
-from meta_harness.planner import planning
+from meta_harness.planner import goal_types, planning
 from meta_harness import ai, work
 
 log = logging.getLogger("meta_harness.planner")
@@ -108,7 +108,8 @@ def open_goals() -> list[dict]:
     where, values = (f" AND {mine[0]}", mine[1]) if mine else ("", [])
     with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         query = (
-            "SELECT g.id, g.title, g.statement, g.status, g.created_at, g.updated_at, e.model, e.vector, e.text_hash "
+            f"SELECT g.id, g.title, g.statement, g.status, g.started_at, {goal_types.columns('g')}, g.created_at, "
+            "g.updated_at, e.model, e.vector, e.text_hash "
             "FROM planner.goal g LEFT JOIN planner.goal_embedding e ON e.goal_id = g.id "
             f"WHERE g.status = ANY(%s){where} ORDER BY g.created_at"
         )
@@ -163,6 +164,9 @@ async def similar(
                 "goal_id": g["id"],
                 "title": g["title"] or (g["statement"] or "")[:80],
                 "status": g["status"],
+                # Where it stands, so a goal that stopped after its plan reads Planned (goal_types).
+                "started_at": g["started_at"].isoformat() if g["started_at"] else None,
+                **goal_types.stage_and_ending(g),
                 "since": (g["updated_at"] or g["created_at"]).isoformat(),
                 "score": round(score, 4),
             }

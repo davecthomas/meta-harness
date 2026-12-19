@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Anchor, Badge, Box, Button, Checkbox, Group, List, Loader, Paper, SegmentedControl, Stack, Text, Title } from "@mantine/core";
 import { IconArrowRight, IconBulb, IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, refLabel } from "../../api";
+import { api, goalStatus, refLabel } from "../../api";
 import { useAction, type Action } from "../../action";
 import { described } from "../../commands";
 import { CommandButton } from "../../components/CommandButton";
@@ -134,7 +134,7 @@ function GoalStarted({ goal }: { goal: NonNullable<StartedGoal> }) {
     <Group gap={6} wrap="wrap" data-testid="item-started">
       <Text size="sm">Goal started from this:</Text>
       <Anchor component={Link} to={`/goals/${goal.id}`} size="sm">{goal.title || goal.id}</Anchor>
-      <StatusBadge status={goal.status} />
+      <StatusBadge status={goalStatus(goal)} />
     </Group>
   );
 }

@@ -1989,8 +1989,16 @@ def create_app(
         except (TaskApiError, AttributeError):
             found = []
         return {
+            # Each with where it stands, so a goal that stopped after its plan reads Planned (goal_types).
             "goals": [
-                {"id": g["id"], "title": g.get("title") or g["statement"][:80], "status": g["status"]} for g in goals
+                {
+                    "id": g["id"],
+                    "title": g.get("title") or g["statement"][:80],
+                    "status": g["status"],
+                    "started_at": g["started_at"],
+                    **goal_types.stage_and_ending(g),
+                }
+                for g in goals
             ],
             "tasks": [
                 {

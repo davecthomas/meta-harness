@@ -48,12 +48,14 @@ from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI, Query
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import spend
 from meta_harness import db, goal_repos, outbound
 from meta_harness.events.client import stable_event_id
-from meta_harness.planner import narratives, overview, plan_api, specs, started_items, store, updates, whats_left
+from meta_harness.planner import goal_types, narratives, overview, plan_api, specs, started_items, store, updates
+from meta_harness.planner import whats_left
 from meta_harness.planner.started_items import Started
 from meta_harness import errors
 from meta_harness import prompts
@@ -174,14 +176,25 @@ def _save(goal_id: str, digest: str, steps: list[dict[str, Any]], model: str, us
 
 
 def started(goal_id: str) -> list[dict[str, Any]]:
-    """The goals started from this goal's steps, oldest first, each with the step it came from."""
-    with db.session(autocommit=True) as conn:
-        rows = conn.execute(
-            "SELECT id, title, statement, status, from_step FROM planner.goal WHERE from_goal = %s ORDER BY created_at",
+    """The goals started from this goal's steps, oldest first, each with the step it came from, and with when it
+    started, its stage and how it ended (goal_types.stage_and_ending)."""
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            f"SELECT id, title, statement, status, started_at, {goal_types.columns()}, from_step FROM planner.goal "
+            "WHERE from_goal = %s ORDER BY created_at",
             (goal_id,),
-        ).fetchall()
+        )
+        rows = cur.fetchall()
     return [
-        {"id": r[0], "title": store.goal_title(r[1], r[2]), "statement": r[2], "status": r[3], "step": r[4] or ""}
+        {
+            "id": r["id"],
+            "title": store.goal_title(r["title"], r["statement"]),
+            "statement": r["statement"],
+            "status": r["status"],
+            "started_at": r["started_at"].isoformat() if r["started_at"] else None,
+            **goal_types.stage_and_ending(r),
+            "step": r["from_step"] or "",
+        }
         for r in rows
     ]
 
@@ -342,7 +355,7 @@ class NextSteps:
             "goal_id": goal["id"],
             "steps": steps,
             "written_at": (kept or {}).get("written_at"),
-            "started": [{k: g[k] for k in ("id", "title", "status")} for g in begun],
+            "started": [{k: g[k] for k in ("id", "title", "status", "started_at", "stage", "ending")} for g in begun],
             "continues": continues(goal["id"]),
             # What a goal started here is given, for the page to say before the button is pressed.
             "budget_usd": f"{budget_for(goal):.2f}",

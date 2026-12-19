@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Badge, Group, Kbd, Loader, Modal, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
-import { api } from "../api";
+import { api, goalStatus } from "../api";
 import { bind, givenBy, heldKey, keysShown, offered, type Command } from "../commands";
 import { COMMANDS, FEATURES } from "../features";
 import { needCommand } from "../features/goals/needCommands";
@@ -137,7 +137,7 @@ export function CommandPalette({ admin }: { admin: boolean }) {
   const results = q.trim() && sought && !searchFailed ? search.data : null;
   const found: Row[] = results
     ? [
-        ...results.goals.map((g) => ({ key: `goal-${g.id}`, group: "Goals" as const, label: g.title, detail: statusLabel(g.status), run: go(`/goals/${g.id}`) })),
+        ...results.goals.map((g) => ({ key: `goal-${g.id}`, group: "Goals" as const, label: g.title, detail: statusLabel(goalStatus(g)), run: go(`/goals/${g.id}`) })),
         ...results.tasks.map((t) => ({ key: `task-${t.id}`, group: "Tasks" as const, label: t.title, detail: statusLabel(t.shown ?? t.status), run: go(`/tasks/${t.id}`) })),
       ]
     : [];
