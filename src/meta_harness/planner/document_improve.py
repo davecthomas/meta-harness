@@ -145,7 +145,7 @@ def not_improvable(goal_id: str) -> str:
 
 def was_read(goal: dict[str, Any], version: str | None, events: Any) -> None:
     """The goal's document was read where it lives, at this version (None: it has none): told of every read
-    (document_lives.on_read), at a pass after its fix merged (`_landed`), at Review again, at Accept as it is and
+    (document_lives.on_read, added by document_flow.register), at a pass after its fix merged (`_landed`), at Review again, at Accept as it is and
     before a plan. The newest fix, when it merged, keeps no reason the document could not be read
     (document_fix.unread). Only the first read since it merged (read_at) settles what it applied: when no review
     started since that fix and the document changed from the version its review read, the findings it applied read as
@@ -155,8 +155,8 @@ def was_read(goal: dict[str, Any], version: str | None, events: Any) -> None:
     if fix is None or fix.state != document_fix.LANDED:
         return
     if fix.why:
-        fix = document_fix.move(fix, document_fix.LANDED, why="") or fix
-    if fix.read_at:
+        fix = document_fix.move_or_read(fix, document_fix.LANDED, why="")
+    if fix.state != document_fix.LANDED or fix.read_at:
         return
     found = document_review.rows(goal["id"])
     changed = version is not None and version != fix.version
@@ -600,11 +600,12 @@ async def _tell(
     line, and one comment that links it where the document lives, when that place takes one (Place.link). Each is
     marked once it is posted (told_at, linked_at), and the marks stay while the pull request is the same one, so
     neither is posted twice. A comment that fails is logged, and the next pass tries that one again. Returns the fix as
-    it is now."""
+    it is now, which another pass may have moved first: then the link waits for the next pass."""
+    state = fix.state
     if not fix.told_at and await _ask_on_pull(goal, fix, task, events):
-        fix = await asyncio.to_thread(document_fix.move, fix, fix.state, told_at=datetime.now(UTC)) or fix
-    if not fix.linked_at and await _link(goal, fix, task, tracker):
-        fix = await asyncio.to_thread(document_fix.move, fix, fix.state, linked_at=datetime.now(UTC)) or fix
+        fix = await asyncio.to_thread(document_fix.move_or_read, fix, state, told_at=datetime.now(UTC))
+    if fix.state == state and not fix.linked_at and await _link(goal, fix, task, tracker):
+        fix = await asyncio.to_thread(document_fix.move_or_read, fix, state, linked_at=datetime.now(UTC))
     return fix
 
 
@@ -781,11 +782,14 @@ async def _landed(
     the review the fix settles stays as it ran, and the goal waits on its owner with Review again and Accept as it is.
     That failure is logged once. The next read that works revises them (`was_read`)."""
     if fix.state != document_fix.LANDED:
-        moved = await asyncio.to_thread(
-            document_fix.move, fix, document_fix.LANDED, why="", landed_at=datetime.now(UTC)
+        landed = await asyncio.to_thread(
+            document_fix.move_or_read, fix, document_fix.LANDED, why="", landed_at=datetime.now(UTC)
         )
         _ended(events, fix, document_fix.LANDED, "", review_run.PLANNER)
-        fix = moved or await asyncio.to_thread(document_fix.of_round, goal["id"], fix.round) or fix
+        fix = landed
+    if fix.state != document_fix.LANDED:
+        # Another pass moved the fix first, so it did not land here: the next pass goes on from where it is.
+        return False
     spec = await asyncio.to_thread(specs.of, goal["id"])
     if spec is not None:
         place = document_lives.of(spec, tracker)
@@ -855,17 +859,19 @@ async def turn(
         if task["status"] not in ("queued", *task_states.LIVE):
             return False
         # Its task runs again, on a person's Retry on its page: the fix is under way again.
-        fix = await asyncio.to_thread(document_fix.move, fix, document_fix.RUNNING, why="") or fix
+        fix = await asyncio.to_thread(document_fix.move_or_read, fix, document_fix.RUNNING, why="")
+        if fix.state != document_fix.RUNNING:
+            return False
     if task.get("pr_url") and task["pr_url"] != fix.pr_url:
         # Another pull request: its comments are posted on it. The goal's turn tells the fix issue's tracker (`progress`).
-        fix = (
-            await asyncio.to_thread(
-                document_fix.move, fix, fix.state, pr_url=task["pr_url"], told_at=None, linked_at=None
-            )
-            or fix
+        fix = await asyncio.to_thread(
+            document_fix.move_or_read, fix, fix.state, pr_url=task["pr_url"], told_at=None, linked_at=None
         )
     if task.get("pr_url") and not (fix.told_at and fix.linked_at):
         fix = await _tell(goal, fix, task, tracker, events)
+    if fix.state != document_fix.RUNNING:
+        # Another pass moved the fix first: the next pass goes on from where that pass left it.
+        return False
     pull = await _pull(task) if task.get("pr_url") and task["status"] in (*AT_PULL_REQUEST, "closed") else None
     if pull is not None and task["status"] in AT_PULL_REQUEST:
         task = await _pull_ended(goal, task, pull, tasks, events)
@@ -923,7 +929,3 @@ def shown(goal_id: str) -> dict[str, Any] | None:
         "new": fix.seed is not None,
     }
     return {**found, "says": said.fix_line(found)}
-
-
-# Every read of a goal's document settles what its merged fix applied (`was_read`).
-document_lives.on_read(was_read)

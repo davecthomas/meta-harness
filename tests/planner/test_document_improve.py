@@ -1004,6 +1004,62 @@ def test_a_question_left_for_the_author_goes_on_the_pull_request_with_its_line(w
     assert said.QUESTIONS_LEFT in body and "- d1-2, line 1: CSV or JSON?" in body
 
 
+def test_a_move_the_table_does_not_list_is_a_fault_that_filing_never_takes_for_a_failed_filing(world, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, stop="review")
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    review = document_review.rows(goal["id"])[-1]
+    lands = document_lives.Lands(REPO, "docs/exports.md", True)
+    fix = document_fix.add(goal["id"], int(review["round"]), review["version"], lands, ["d1-1"], SPEC, "")
+    assert fix is not None and fix.state == document_fix.FILING
+
+    with pytest.raises(document_fix.FixMoveError, match="never moves from filing to landed"):
+        document_fix.move(fix, document_fix.LANDED)
+    assert not isinstance(document_fix.FixMoveError("x"), ValueError), "never caught as a failure of the work"
+
+    async def files_from_a_wrong_state(filing, *args):
+        return document_fix.move(filing.fix, document_fix.LANDED)
+
+    monkeypatch.setattr(document_improve, "_file", files_from_a_wrong_state)
+    with pytest.raises(document_fix.FixMoveError):
+        asyncio.run(document_improve.file_fix(_read_goal(goal), tracker, tasks, events, review_run.PLANNER))
+    assert document_fix.newest(goal["id"]).state == document_fix.FILING, "not ended as a filing that failed"
+    assert not [e for e in events.events if e[0] == "document_fix_ended"]
+
+
+def test_a_move_another_pass_made_first_goes_on_from_the_fix_as_that_pass_left_it(world, host, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, stop="improve")
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, WITH_QUESTION)
+    running = document_fix.newest(goal["id"])
+    assert running.state == document_fix.RUNNING
+
+    ended = document_fix.move(running, document_fix.ENDED, why="another pass ended it")
+    assert ended is not None
+    assert document_fix.move(running, document_fix.RUNNING, pr_url=PR) is None, "the stale move changes nothing"
+    now = document_fix.move_or_read(running, document_fix.RUNNING, pr_url=PR)
+    assert (now.state, now.why, now.pr_url) == (document_fix.ENDED, "another pass ended it", ended.pr_url)
+
+    # The turn's own move races another pass: as it reads the fix's task, which a person's Retry runs again on a new
+    # pull request, Review again leaves the fix. The turn goes on from the fix that left, and asks no move of it.
+    _fix_task(tasks, goal).update(status="running", pr_url=PR)
+    get = tasks.get
+
+    def left_meanwhile(task_id: str) -> dict:
+        document_fix.move(document_fix.newest(goal["id"]), document_fix.LEFT)
+        return get(task_id)
+
+    monkeypatch.setattr(tasks, "get", left_meanwhile)
+
+    async def back() -> bool:
+        return False
+
+    assert asyncio.run(document_improve.turn(_read_goal(goal), tasks, events, tracker, back)) is False
+    row = document_fix.newest(goal["id"])
+    assert (row.state, row.pr_url) == (document_fix.LEFT, ended.pr_url), "nothing moved after the other pass"
+
+
 def test_a_tracker_comment_that_fails_is_tried_again_alone_and_the_questions_are_posted_once(world, host, monkeypatch):  # noqa: F811
     client, events, tracker, tasks = world
     epic = tracker.add(REPO, 42, body=SPEC, labels=(), title="Exports")

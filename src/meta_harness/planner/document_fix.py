@@ -77,8 +77,9 @@ COLUMNS = (
 )
 
 
-class FixMoveError(errors.Fault, ValueError):
-    """A move of a fix that FIX_MOVES does not list: Muxxy asked for a move it never makes."""
+class FixMoveError(errors.Fault):
+    """A move of a fix that FIX_MOVES does not list: Muxxy asked for a move it never makes. Never a ValueError, so no
+    caller takes it for a failure of the work it was doing (document_improve.file_fix)."""
 
 
 def _fix(row: dict[str, Any]) -> Fix:
@@ -220,3 +221,17 @@ def move(fix: Fix, to: str, **fields: Any) -> Fix | None:
         )
         row = cur.fetchone()
     return _fix(row) if row else None
+
+
+def move_or_read(fix: Fix, to: str, **fields: Any) -> Fix:
+    """Moves the fix as `move` does, and returns it as it is now either way: moved, or as the pass that moved it first
+    left it (of_round). So a caller goes on from the fix's real state, and its next move starts there.
+
+    Raises:
+        FixMoveError: FIX_MOVES lists no such move, or a field is not one a move changes.
+    """
+    now = move(fix, to, **fields)
+    if now is None:
+        # Another pass moved it first. A fix's row is never deleted, so it is read as that pass left it.
+        now = of_round(fix.goal_id, fix.round)
+    return now or fix
