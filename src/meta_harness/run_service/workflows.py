@@ -143,6 +143,7 @@ with workflow.unsafe.imports_passed_through():
     from meta_harness.run_service.pause_activities import keep_paused_work
     from meta_harness.supervisor import failures, pulls
     from meta_harness import outside
+    from meta_harness.tasks import kinds as task_kinds
     from meta_harness.run_service.budget_activities import (
         BudgetHold,
         ParallelRequest,
@@ -1158,7 +1159,11 @@ class RunTask:
                 harness=harness,
                 spent_usd=str(spent),
                 outcome="planned",
-                outcome_reason="the planning run finished, and the planner reads its drafts into the goal's plan",
+                outcome_reason=(
+                    "the review run finished, and its findings are recorded on the document"
+                    if request.task_kind == task_kinds.DOCUMENT_REVIEW
+                    else "the planning run finished, and the planner reads its drafts into the goal's plan"
+                ),
             )
         # The agent said the work needs a change that is not on the base branch yet, such as another task's that has
         # not merged. Nothing it did is published: the task fails with that cause, which Muxxy waits out without
