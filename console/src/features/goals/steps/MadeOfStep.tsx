@@ -33,7 +33,7 @@ export function madeOfFields(form: GoalForm, asksEpic: boolean): string[] {
   ];
 }
 
-// Step 3, "Which label?", "Which issues?", "Which spec?" or "What should it do?": what the goal is made of. Its
+// Step 3, "Which label?", "Which issues?", "Which document?" or "What should it do?": what the goal is made of. Its
 // fields are "label", "issues", "title", "description", "spec", "createEpic", "planOnly" and "stopAfter". A locked field shows
 // its saved value, and the step folds to a locked panel when every field it shows is locked.
 export function MadeOfStep(props: {
@@ -76,7 +76,7 @@ export function MadeOfStep(props: {
   const all = !asksChange && madeOfFields(form, props.asksEpic).every((f) => locked.has(f));
   // The tracker's switches, which a locked tracker shows as they were saved.
   const switches = asked.filter((s) => !s.required && s.name !== "parent");
-  const question = watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which spec?" : "What should it do?";
+  const question = watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which document?" : "What should it do?";
   // Stop after offers the stages the goal's type may stop after, as the planner serves them (GET /v1/goals/types);
   // every stage until they are read.
   const types = useData(offers(source, "stop_after") ? api.goalTypes() : null).data;

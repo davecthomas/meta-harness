@@ -1218,7 +1218,7 @@ A goal from before this field has a source only if it has a saved specification.
 
 A goal's specification (`planner.goal_spec`, `planner/specs.py`) keeps its name, its text and where the document
 lives (`specs.Lives`): `file`, with the repo as the goal names it and the file's path; `issue`, with its ref; or
-`upload`. Which spec? (`SpecField.tsx`) sends the source, and a file's repo (`specs.SpecIn`). The planner keeps a
+`upload`. Which document? (`SpecField.tsx`) sends the source, and a file's repo (`specs.SpecIn`). The planner keeps a
 file as an upload when the goal does not name its repo, or when the read of a file would refuse its path
 (`specs.file_path`: a `..`, or no Markdown or text extension). So Muxxy never reads a file the goal does not name. A
 specification from before the source column, or sent with none, counts as an upload. The create route and the draft
@@ -1355,7 +1355,7 @@ need `improve_document`, through the resume route) moves a goal that stopped aft
 stop to `improve` and runs the improve stage (`service.improve_document`). **Plan this document** (the move and need
 `plan_document`) moves a goal that stopped after its review or its improvement to `plan`, sets its stop to `plan`,
 reads the document where it lives and starts its planning run (`service.plan_document`). **Build this plan** moves
-the stop to `build` as before. New goal's Which spec? asks **Stop after** (Review, Improve, Plan or Build, with Build picked)
+the stop to `build` as before. New goal's Which document? asks **Stop after** (Review, Improve, Plan or Build, with Build picked)
 in place of the plan-only switch. It offers the stages the type may stop after, as `GET /v1/goals/types` serves them
 (`may_stop_after`), and sends `stops_after`, with `plan_only` beside a stop of `plan` for a planner from before
 `stops_after`. The create route refuses a stop the type does not offer, and writes `plan_only` beside a stop of
