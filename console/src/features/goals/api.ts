@@ -204,7 +204,7 @@ export interface ReviewShown {
 }
 
 // A goal type as the planner serves it (GET /v1/goals/types), with its card in New goal's step 1: the label, and
-// what the card says under it. A planner from before the cards serves neither.
+// what the card says under it.
 export interface GoalTypeShown {
   name: string;
   label: string;

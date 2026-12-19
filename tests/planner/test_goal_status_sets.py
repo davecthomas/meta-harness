@@ -14,7 +14,7 @@ pytestmark = pytest.mark.console_source
 ROOT = Path(__file__).resolve().parents[2]
 PLANNER = ROOT / "src" / "meta_harness" / "planner"
 # A set of statuses that is not the open or running set on purpose, by its module, with why.
-DIFFERS = {
+EXCEPTIONS = {
     "running_time.py": "the statuses a goal counts running time in when no move says so: it reviews, plans or runs",
     "service.py": "planning_goals: the goals that can have a plan in the making, so not one in its review yet",
 }
@@ -30,7 +30,8 @@ def test_the_console_lists_the_open_statuses_the_planner_does():
     declared = re.search(r"export const OPEN_GOAL_STATUSES = \[([^\]]*)\];", text)
     assert declared, "console/src/api.ts declares OPEN_GOAL_STATUSES"
     assert set(re.findall(r'"(\w+)"', declared.group(1))) == set(store.OPEN_GOAL_STATUSES)
-    # goalsToWaitFor.ts and every other console file read that one constant.
+    # The Goals page's Open filter and the goals a new goal may wait for read that one constant: no other file
+    # writes out its own.
     copies = [
         str(path.relative_to(ROOT))
         for path in (ROOT / "console" / "src").rglob("*.ts*")
@@ -59,9 +60,9 @@ def test_no_planner_module_but_store_writes_out_a_set_of_open_statuses():
         for path in sorted(PLANNER.glob("*.py"))
         if path.name != "store.py" and (lines := _status_tuples(ast.parse(path.read_text())))
     }
-    assert set(found) == set(DIFFERS), (
-        f"{found} write out statuses: read store.OPEN_GOAL_STATUSES or store.RUNNING_GOAL_STATUSES, or say in DIFFERS "
-        "why the set differs"
+    assert set(found) == set(EXCEPTIONS), (
+        f"{found} write out statuses: read store.OPEN_GOAL_STATUSES or store.RUNNING_GOAL_STATUSES, or say in "
+        "EXCEPTIONS why the set differs"
     )
 
 

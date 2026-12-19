@@ -360,7 +360,7 @@ def register(
     host = kept.Answers()
 
     def names() -> dict[str, str]:
-        """Each repo on GitHub with an open goal or a registry entry, with whose access it is read (readers)."""
+        """Each repo on GitHub with a running goal or a registry entry, with whose access it is read (readers)."""
         with db.session(autocommit=True) as conn:
             goals = store.list_goals(conn, list(store.RUNNING_GOAL_STATUSES))
         found = readers(goals, (r.name for r in repos.registry().values()), _reaches, acting.connected)

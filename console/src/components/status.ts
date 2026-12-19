@@ -37,7 +37,8 @@ export const STATUSES: Record<string, StatusWords> = {
   // A goal.
   reviewing: { label: "Reviewing", color: "indigo", meaning: "Muxxy is reviewing the goal's document before it plans it. The findings show on its page." },
   // How a goal that stopped after a stage ended. Its badge shows the planner's words for it (goalLabel, such as
-  // "Accepted with 2 open findings"); these labels are for an older planner that serves none.
+  // "Accepted with 2 open findings"). These labels name it where a page draws the status alone, such as a goal's dot
+  // in the history tree (tests/test_compat.py).
   reviewed: { label: "Reviewed: ready to build", color: "cyan", meaning: "Its document's review found nothing that blocks. It goes on when someone presses its next stage's button." },
   accepted: { label: "Accepted with open findings", color: "cyan", meaning: "Someone accepted its document with findings left open. It goes on when someone presses its next stage's button." },
   unreviewed: { label: "Accepted without a review", color: "cyan", meaning: "Someone accepted its document before any review of it ran. It goes on when someone presses its next stage's button." },
