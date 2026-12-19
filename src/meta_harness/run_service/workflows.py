@@ -1160,7 +1160,7 @@ class RunTask:
                 spent_usd=str(spent),
                 outcome="planned",
                 outcome_reason=(
-                    "the review run finished, and its findings are recorded on the document"
+                    "the review run finished, and the planner reads its findings onto the goal's page"
                     if request.task_kind == task_kinds.DOCUMENT_REVIEW
                     else "the planning run finished, and the planner reads its drafts into the goal's plan"
                 ),
