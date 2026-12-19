@@ -1453,6 +1453,13 @@ The document is the shared review run's second subject (`document_review.Documen
   gets a second fix issue: Improve the document on it says the fix merged and to press Review again
   (`said.FIX_MERGED`). A review that did not finish waits with Review again and Accept as it is. A goal waits this way only
   when it stops after its review, or when the review leaves no fix; any other goal runs the improve stage at once.
+  The need also carries one line for each button (`buttons`, from `said.review_buttons`, built in `stages.Review.asks`).
+  They follow the goal's autonomy (who merges, and at YOLO whether Muxxy answers the open questions) and where the
+  document lives (an epic or issue's description is edited as a new file). Improve applies every open finding with a
+  fix or a question (`document_improve.settles`), suggestions too. Each finding in `GET /v1/goals/{id}/document-review`
+  carries the `passage` it is about (from the saved text, only when that text is the version reviewed) and, for a file,
+  a `url` to the file at the reviewed commit and line (`document_review.current`), so the owner reads each change
+  before pressing Improve.
   Away from the goal's page, the need's button is **Open the findings**, which opens the
   goal at them, as Approve the plan opens the plan. Accept on a goal whose review never ran ends it "Accepted
   without a review" (`unreviewed`), and Accept while a review runs is answered that a review is running.

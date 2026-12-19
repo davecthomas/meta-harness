@@ -179,6 +179,10 @@ export interface Finding {
   status: "open" | "fixed" | "revised" | "dismissed";
   asks?: boolean;
   line?: number | null;
+  // A document's finding: the passage it is about, from the version reviewed, and for a file in a repo a link to that
+  // line at the reviewed commit (planner/document_review.py current).
+  passage?: string;
+  url?: string;
 }
 
 // A review of a goal's plan or its document (planner/review_run.py current): who reviewed, how many rounds, its state,

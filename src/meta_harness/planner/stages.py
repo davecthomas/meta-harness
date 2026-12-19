@@ -16,7 +16,16 @@ the plan pass's (plan_pass.py, actions.plan_decision), so `Plan` is only that bu
 from typing import Any, Protocol
 
 from meta_harness import said
-from meta_harness.planner import actions, document_fix, document_flow, document_improve, document_review, goal_types
+from meta_harness.planner import (
+    actions,
+    document_fix,
+    document_flow,
+    document_improve,
+    document_review,
+    goal_types,
+    specs,
+    store,
+)
 from meta_harness.planner.goal_standing import OfStage
 from meta_harness.planner.stage_deps import Deps
 
@@ -81,13 +90,25 @@ class Review:
             return None
         blocking = int(asked.get("blocking") or 0)
         stop = goal_types.stop_of(goal)
+        improves = "questions" in asked and stop == goal_types.REVIEW and document_improve.improvable(goal)
+        spec = specs.of(goal["id"]) or {}
+        # What each button does, in the goal's autonomy and for where its document lives (said.review_buttons).
+        buttons = said.review_buttons(
+            len(document_improve.settles(document_review.open_findings(document_review.rows(goal["id"])))),
+            blocking,
+            store.autonomy_of(goal),
+            str(spec.get("source") or ""),
+            improves,
+            stop == goal_types.REVIEW,
+        )
         return {
+            "buttons": buttons,
             "action": actions.REVIEW_DOCUMENT,
             "blocking": blocking,
             "why": str(asked.get("why") or ""),
             "questions": bool(asked.get("questions")),
             # Improve the document is offered where the goal stops after its review: past it, a fix runs by itself.
-            "improve": "questions" in asked and stop == goal_types.REVIEW and document_improve.improvable(goal),
+            "improve": improves,
             "limit": int(asked.get("limit") or 0),
             "merged": bool(asked.get("merged")),
         }

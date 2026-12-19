@@ -56,7 +56,7 @@ test("the review's findings show on the goal page, with Review again and Accept 
   expect(card.textContent).toContain("Line 12");
   // What is only advice and what was dismissed are counts that open, drawn as a plan review's are.
   fireEvent.click(within(part).getByTestId("review-advice"));
-  expect(within(part).getByTestId("review-list").textContent).toBe("Two names for one button. Ask the author: Call it Export.");
+  expect(within(part).getAllByTestId("review-finding")[1].textContent).toContain("Ask the author: Call it Export.");
   fireEvent.click(within(part).getByTestId("review-dismissed"));
   expect(within(part).getByTestId("review-list").textContent).toBe("No one owns the export.");
   expect(await within(part).findByRole("button", { name: "Review again" })).toBeTruthy();
@@ -138,4 +138,37 @@ test("a fix that is open shows its pull request, and one that ended offers Impro
   expect(needButtons(part)).toEqual(["Improve again", "Review again", "Accept as it is"]);
   fireEvent.click(within(part).getByRole("button", { name: "Improve again" }));
   await waitFor(() => expect(sent).toContain("POST /v1/goals/g-1/document-improve"));
+});
+
+test("a card shows the passage beside the new text, and its Line badge links to the reviewed commit's file", async () => {
+  const url = "https://github.com/o/r/blob/abc123def456/docs/exports.md#L12";
+  const found = { ...BLOCKS, passage: "Users export CSV.\nOne row per record.", url };
+  const buttons = { improve: "Muxxy edits the document in a pull request that applies all 2 findings.", review: "Muxxy reviews the document as it is now.", accept: "The goal ends with 1 problem open." };
+  show((url2) => {
+    if (url2 === "/v1/goals/g-1/document-review") return respond({ review: { ...REVIEW, findings: [found, ADVICE, SETTLED] } });
+    if (url2.startsWith("/v1/needs")) return respond({ needs: [{ ...NEED, improve: true, buttons }], waiting: [], informs: [], tasks: [], goals: [], total: 1 });
+    return null;
+  });
+  const part = await screen.findByTestId("document-review");
+  const [card] = await within(part).findAllByTestId("review-finding");
+  expect(within(card).getByTestId("review-finding-passage").textContent).toBe("Users export CSV.\nOne row per record.");
+  expect(card.textContent).toContain("To fix it: Say the largest file an export may be.");
+  expect(within(card).getByText("Line 12").closest("a")?.getAttribute("href")).toBe(url);
+  const lines = await within(part).findByTestId("button-lines");
+  expect(lines.textContent).toContain(`Improve the document: ${buttons.improve}`);
+  expect(lines.textContent).toContain(`Accept as it is: ${buttons.accept}`);
+});
+
+test("a suggestion opens as a card with its passage", async () => {
+  show((url) => {
+    if (url === "/v1/goals/g-1/document-review") return respond({ review: { ...REVIEW, findings: [BLOCKS, { ...ADVICE, passage: "Two buttons." }, SETTLED] } });
+    if (url.startsWith("/v1/needs")) return respond({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 });
+    return null;
+  });
+  const part = await screen.findByTestId("document-review");
+  fireEvent.click(await within(part).findByTestId("review-advice"));
+  const cards = within(part).getAllByTestId("review-finding");
+  expect(cards).toHaveLength(2);
+  expect(cards[1].textContent).toContain("Two buttons.");
+  expect(cards[1].textContent).toContain("Ask the author: Call it Export.");
 });
