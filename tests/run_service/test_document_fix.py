@@ -19,6 +19,7 @@ from meta_harness.run_service import activities, document_fix, security_review
 from meta_harness.run_service.shared import Candidate, HarnessRequest, MergeRequest, RunTaskInput
 from meta_harness.supervisor import failures
 from meta_harness.tasks import kinds
+from meta_harness.tasks.client import TaskApiError
 
 import goal_rows
 
@@ -223,6 +224,38 @@ async def test_the_harness_activity_makes_the_first_commit_only_for_a_fix(
     subjects = _git("--git-dir", str(git_dir), "log", "--format=%s", cwd=workspace).splitlines()
     assert (subjects[0] == f"Add {DOC} as Muxxy read it") is made and (workspace / DOC).exists() is made
     assert subjects[-1] == "seed"
+
+
+@pytest.mark.parametrize("status", [404, 502])
+async def test_a_seed_the_task_api_would_not_give_is_read_again_at_the_next_try(
+    origin: Path, tmp_path: Path, monkeypatch, status: int
+):
+    """A 404 too: a tasks service from before the seed's own read answers one while a rollback runs it beside this
+    worker, and a later try reaches the one the rollback puts back."""
+
+    class Tasks:
+        def seed(self, asked: str) -> str:
+            raise TaskApiError(status, "no such route")
+
+    monkeypatch.setattr(document_fix, "_tasks", lambda: Tasks())
+    monkeypatch.setattr(activities.run_grants, "gateway_key", lambda: "k")
+    monkeypatch.setattr(activities.sandbox, "RUNS_DIR", tmp_path / "runs")
+    candidate = Candidate(label="x", profile_name="pi-lean", engine="claude", model="m", profile={"image": "img"})
+    request = HarnessRequest(
+        run_id="t-seed:run-1",
+        prompt="p",
+        candidate=candidate,
+        repo=str(origin),
+        task_id="t-seed",
+        task_type="docs",
+        task_kind=kinds.DOCUMENT_FIX,
+        only_path=DOC,
+    )
+
+    with pytest.raises(ApplicationError, match="could not read task t-seed") as raised:
+        await ActivityEnvironment().run(activities.run_harness, request)
+
+    assert raised.value.type == "TaskApiError" and not raised.value.non_retryable
 
 
 def _merging(monkeypatch, files: list[dict]) -> list[int]:

@@ -1466,8 +1466,9 @@ The document is the shared review run's second subject (`document_review.Documen
 - **While it reviews.** The scheduler admits the goal's review runs and its fix tasks, by their kind
   (`tasks/kinds.py` `WHILE_REVIEWING`, the one list of what a reviewing goal runs), and no other task
   (`scheduler/admission.py` `_goal_hold`). That includes the tasks of its older fixes, so a person's
-  Retry or Start over of the task of a fix Muxxy no longer runs (one left, landed or followed by a newer fix) answers
-  with Improve again instead (`said.FIX_TASK_LEFT`, `tasks/service.py` `_fix_left`). A task made before kinds were
+  Retry or Start over of the task of a fix Muxxy no longer runs (one left, landed or followed by a newer fix) runs
+  nothing and points to the goal's page, whose steps depend on where the goal stands (`said.FIX_TASK_LEFT`,
+  `tasks/service.py` `_fix_left`). A task made before kinds were
   kept is admitted by the review's ref, or as the task of the goal's fix under way, as the planner serves the goal
   (`admission._before_kinds`, listed in `tests/test_compat.py`). Deprovisioning a user pauses their `reviewing` goals as it pauses the rest. Plan again, and a saved
   change to the goal, say to change the document and press Review again (`said.REVIEW_FIRST`).
@@ -1498,7 +1499,8 @@ and the review's round, and so one fix issue, never a second.
   from the issue, known by its kind, or before kinds by its issue (`sweep._fix_before_kinds`, listed in
   `tests/test_compat.py`). Its one path is the document's file. Its seed is the document as Muxxy read it, when the
   pull request adds a new file: the Task API keeps it with the task, and serves it only from a read of its own
-  (`GET /v1/tasks/{id}/seed`), since it may hold a whole document and every list of tasks holds the task's row.
+  (`GET /v1/tasks/{id}/seed`, which the edge takes only from a service), since it may hold a whole document and
+  every list of tasks holds the task's row.
   The task's prompt holds the locked skill `document-improve` (`config/skills/document-improve/`),
   the document's place and the findings as written (`improve-document`), never the issue. The run service wraps it
   in `document-improve-v1`. The task counts against the goal's budget as any task does.

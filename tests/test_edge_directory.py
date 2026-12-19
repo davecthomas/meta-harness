@@ -228,6 +228,7 @@ def test_a_path_with_dot_segments_or_a_service_only_call_is_refused_before_it_is
         assert client.post("/v1/events", json={"type": "attempt_finished"}).status_code == 403
         for call in ("status", "recover", "drive", "name"):
             assert client.post(f"/v1/tasks/t-1/{call}", json={}).status_code == 403
+        assert client.get("/v1/tasks/t-1/seed").status_code == 403
         assert client.get("/v1/tasks/unnamed").status_code == 403
     assert forwarded == []
 

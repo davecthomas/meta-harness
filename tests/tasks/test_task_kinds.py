@@ -83,33 +83,51 @@ def test_the_task_client_names_a_kind_with_every_task_it_submits(monkeypatch):
     assert [body["kind"] for body in sent] == ["", kinds.PLAN_REVIEW]
 
 
-def test_a_persons_retry_of_a_fix_task_muxxy_no_longer_runs_answers_with_improve_again(api):  # noqa: F811
-    """A goal runs every task of its document's fixes while it reviews it (scheduler/admission.py), so Retry runs only
-    the task of its newest fix, under way or ended without landing: one of a fix that was left, or of an older fix,
-    answers with what to do instead (tasks/service.py `_fix_left`)."""
+# name: (the goal's fixes oldest first, each as its state and whether the asked task is its task; the task's kind;
+# what a person's Retry or Start over answers).
+FIX_TASKS = {
+    "the newest fix, under way": ([("running", True)], kinds.DOCUMENT_FIX, 202),
+    "the newest fix, ended": ([("ended", True)], kinds.DOCUMENT_FIX, 202),
+    "the newest fix, left": ([("left", True)], kinds.DOCUMENT_FIX, 409),
+    "the newest fix, landed": ([("landed", True)], kinds.DOCUMENT_FIX, 409),
+    "an older fix that ended, a newer one filing": ([("ended", True), ("filing", False)], kinds.DOCUMENT_FIX, 409),
+    "a fix task with no fix row": ([], kinds.DOCUMENT_FIX, 409),
+    "an ordinary task": ([("left", True)], "", 202),
+    "a left fix's task made before kinds": ([("left", True)], None, 202),
+}
+
+
+@pytest.mark.parametrize("name", list(FIX_TASKS))
+@pytest.mark.parametrize("action", ["retry", "restart"])
+def test_a_persons_retry_runs_a_fix_task_only_while_muxxy_works_on_its_fix(api, name, action):  # noqa: F811
+    """A goal runs every task of its document's fixes while it reviews it (scheduler/admission.py), so Retry and Start
+    over run only the task of its newest fix, under way or ended without landing: any other fix task answers that Muxxy
+    no longer works on it (tasks/service.py `_fix_left`)."""
+    fixes, kind, answer = FIX_TASKS[name]
     person = {**_as(SERVICE_KEY), "X-MH-Actor": "op@example.com", "X-MH-Role": "user"}
     with db.connect(autocommit=True) as conn:
         goal = goal_rows.insert(conn, "op@example.com", status="reviewing", repos=["davecthomas/meta-harness"])
-    made = {}
-    for name in ("left", "ended", "ordinary"):
-        kind = "" if name == "ordinary" else kinds.DOCUMENT_FIX
-        body = _task(task_type="docs", kind=kind, paths=[DOC], goal_id=goal)
-        made[name] = api.post("/v1/tasks", json=body, headers=_as(SERVICE_KEY)).json()["id"]
+    body = _task(task_type="docs", paths=[DOC], goal_id=goal) | ({"kind": kind} if kind is not None else {})
+    task = api.post("/v1/tasks", json=body, headers=_as(SERVICE_KEY)).json()["id"]
     try:
         with db.connect(autocommit=True) as conn:
-            conn.execute("UPDATE tasks.task SET status = 'canceled' WHERE id = ANY(%s)", (list(made.values()),))
-            for round_no, name, state in ((1, "left", "left"), (2, "ended", "ended")):
+            # A pull request, so Start over has one to start over from.
+            conn.execute(
+                "UPDATE tasks.task SET status = 'canceled', pr_url = 'https://github.com/o/r/pull/7' WHERE id = %s",
+                (task,),
+            )
+            for round_no, (state, mine) in enumerate(fixes, start=1):
                 conn.execute(
                     "INSERT INTO planner.document_fix (goal_id, round, version, ref, task_id, repo, path, state) "
                     "VALUES (%s, %s, 'v1', %s, %s, 'davecthomas/meta-harness', %s, %s)",
-                    (goal, round_no, f"github:o/r#{round_no}", made[name], DOC, state),
+                    (goal, round_no, f"github:o/r#{round_no}", task if mine else None, DOC, state),
                 )
 
-        for action in ("retry", "restart"):
-            refused = api.post(f"/v1/tasks/{made['left']}/{action}", headers=person)
-            assert refused.status_code == 409 and refused.json()["detail"] == said.FIX_TASK_LEFT, refused.text
-        assert api.post(f"/v1/tasks/{made['ended']}/retry", headers=person).status_code == 202
-        assert api.post(f"/v1/tasks/{made['ordinary']}/retry", headers=person).status_code == 202
+        asked = api.post(f"/v1/tasks/{task}/{action}", headers=person)
+
+        assert asked.status_code == answer, asked.text
+        if answer == 409:
+            assert asked.json()["detail"] == said.FIX_TASK_LEFT
     finally:
         with db.connect(autocommit=True) as conn:
             conn.execute("DELETE FROM planner.document_fix WHERE goal_id = %s", (goal,))

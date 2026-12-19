@@ -477,12 +477,10 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             except code_hosts.CodeHostError as err:
                 raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
             except TaskApiError as err:
-                # The task's seed could not be read: the activity's retry reads it again.
-                raise ApplicationError(
-                    f"could not read task {request.task_id}: {err}",
-                    type="TaskApiError",
-                    non_retryable=err.status == 404,
-                ) from err
+                # The task's seed could not be read: the activity's retry reads it again. A 404 too, which a tasks
+                # service from before the seed's own read answers while a rollback runs it beside this worker: a
+                # later try reaches the one the rollback puts back.
+                raise ApplicationError(f"could not read task {request.task_id}: {err}", type="TaskApiError") from err
     for read in request.reads:
         # A repo the run reads besides its own, at its default branch, under the same access as the run's own.
         name = code_hosts.checkout_name(read)
