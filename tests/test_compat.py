@@ -34,6 +34,15 @@ LEGACY: dict[str, str] = {
     "src/meta_harness/planner/service.py::plan_only": (
         "GoalIn.plan_only, the field asked_stop reads. Ends with the migration that drops the plan_only column."
     ),
+    'src/meta_harness/planner/actions.py::"findings": {"blocking": grouped["blocking"]': (
+        "The plan decision's findings in actions._around, for a page loaded before the review served its own groups "
+        "(review_run.current), so it still draws the plan's open findings. Ends with the migration that drops the "
+        "plan_only column."
+    ),
+    'src/meta_harness/planner/document_review.py::"settled": settled': (
+        "The document review's groups.settled, for a page loaded before fixed and dismissed findings were told apart, "
+        "so it still draws the findings no longer open. Ends with the migration that drops the plan_only column."
+    ),
     "console/src/components/status.ts::Accepted with open findings": (
         "The ending labels in the status table copy said.ENDINGS, for a page that draws a goal's ending with no "
         "served words: a goal's dot in the history tree (GoalHistory.tsx, StatusIcon). Ends once each such page "
@@ -52,7 +61,7 @@ LEGACY: dict[str, str] = {
         'A request that names no task type ("") may be a document fix: a run workflow of a worker from before the '
         "type was passed sends none. Ends once no run workflow from before then is running."
     ),
-    "src/meta_harness/planner/document_improve.py::_OLD_UNREAD": (
+    "src/meta_harness/planner/document_fix.py::_OLD_UNREAD": (
         "The lead the code before kept on a fix's why when its document could not be read after it merged. Ends once "
         "no planner.document_fix row's why starts with it."
     ),
