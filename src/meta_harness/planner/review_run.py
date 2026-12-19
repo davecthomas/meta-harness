@@ -71,6 +71,9 @@ class Subject(Protocol):
     finished: str
     # What the operator is told when it has no reviewer, with what to do.
     no_reviewer: str
+    # Whether a person's ask reviews again a version whose review finished. The new review is the next round, in
+    # the same row: the row keeps its findings, the reviewer sees them as earlier findings, and its own are added.
+    reviews_again: bool
 
     def rows(self, goal_id: str) -> list[dict]:
         """The goal's reviews of it, oldest version first, as `as_read` gives a row."""
@@ -249,6 +252,8 @@ class _Decided:
     config: dict[str, Any]
     version: Any
     row: dict | None
+    # Whether it reviews again a version whose review finished (Subject.reviews_again).
+    again: bool
     reviewers: list[str]
     round_no: int
     earlier: list[dict[str, Any]]
@@ -264,10 +269,14 @@ def _decide(subject: Subject, goal: dict, item: dict, asked_by: str | None) -> _
     """
     if not subject.may_review(goal, item, asked_by):
         return None
+    person = bool(asked_by) and asked_by != PLANNER
     found = _this_run(subject, goal["id"])
     version = subject.version(item)
     row = row_of(found, version)
-    if row is not None and not (asked_by and row["state"] in NOT_READ):
+    again = row is not None and row["state"] not in (*NOT_READ, "running")
+    if row is not None and not (
+        asked_by and (row["state"] in NOT_READ or (again and person and subject.reviews_again))
+    ):
         return None
     config = _planning_settings()
     if not asked_by and not subject.owed(goal, item, found, config):
@@ -279,9 +288,11 @@ def _decide(subject: Subject, goal: dict, item: dict, asked_by: str | None) -> _
         config=config,
         version=version,
         row=row,
+        again=again,
         reviewers=others,
-        round_no=row["round"] if row else len(found) + 1,
-        earlier=[f for r in found if r is not row for f in r["findings"] if f["status"] in (OPEN, REVISED)],
+        # One that runs again after a review that did not read the version through keeps that one's round.
+        round_no=row["round"] if row and not again else len(found) + 1,
+        earlier=[f for r in found if r is not row or again for f in r["findings"] if f["status"] in (OPEN, REVISED)],
         limit=subject.limit(config),
     )
 
@@ -293,8 +304,12 @@ async def start(
 
     The planner starts one by itself when the subject says the item is owed one. asked_by: who asked for this
     review ("Review again"), so it is started whatever the rounds so far, and for a version whose review did not
-    start, failed or was canceled. A person's asking is theirs to pay for. The planner's own asking is held to what
-    planning may spend without asking, as every run it starts is.
+    start, failed or was canceled. A person may also ask again for a version whose review finished, when the
+    subject reviews again (Subject.reviews_again). A person's asking is theirs to pay for. The planner's own
+    asking is held to what planning may spend without asking, as every run it starts is.
+
+    When another start recorded a review of the version first, this one records nothing, cancels the task it
+    made, and returns None.
 
     Raises:
         ReviewError: The subject has no reviewer, planning may spend no more, or the task could not be started.
@@ -323,9 +338,11 @@ async def start(
             raise ReviewError(f"its prompt leaves out the {subject.skill} skill. Report this to your Muxxy admin")
         repo, reads = goal_repos.run_repos(goal["repos"])
         return tasks.create(
-            # One a person asked for is theirs, and is not counted as planning done unasked. One that follows a
-            # review of this version that did not finish is a task of its own, named for that one.
+            # One a person asked for is theirs, and is not counted as planning done unasked. One that reviews a
+            # version again names its round, and one that follows an earlier review of the version is a task of its
+            # own, named for that one.
             external_ref=f"{subject.ref}{'-asked' if person else ''}:{goal['id']}:{version}"
+            + (f":round-{round_no}" if decided.again else "")
             + (f":after-{row['task_id']}" if row and row.get("task_id") else ""),
             repo=repo,
             reads=reads,
@@ -344,19 +361,47 @@ async def start(
     except Exception as err:  # noqa: BLE001 - said to the operator, and tried again at the next pass
         raise ReviewError(f"could not start the {subject.noun}'s review: {err}") from err
 
-    def record() -> None:
+    def record() -> str | None:
+        """Records the review as running. Returns None when it did, else the task the version's row names: a
+        review of it started or finished first."""
         with db.session(autocommit=True) as conn:
-            conn.execute(
+            made = conn.execute(
                 sql.SQL(
                     "INSERT INTO {} AS r (goal_id, version, round, task_id, reviewer, state) "
                     "VALUES (%s, %s, %s, %s, %s, 'running') ON CONFLICT (goal_id, version) DO UPDATE SET "
-                    "task_id = EXCLUDED.task_id, reviewer = EXCLUDED.reviewer, state = 'running', summary = '', "
-                    "findings = '[]', updated_at = now() WHERE r.state IN ('failed', 'canceled')"
+                    "task_id = EXCLUDED.task_id, reviewer = EXCLUDED.reviewer, round = EXCLUDED.round, "
+                    "state = 'running', summary = '', "
+                    "findings = CASE WHEN r.state IN ('failed', 'canceled') THEN '[]'::jsonb ELSE r.findings END, "
+                    "updated_at = now() "
+                    "WHERE r.state IN ('failed', 'canceled') OR (%s AND r.state IN ('done', 'partial'))"
                 ).format(_table(subject)),
-                (goal["id"], version, round_no, task["id"], reviewer),
+                (goal["id"], version, round_no, task["id"], reviewer, decided.again),
             )
+            if made.rowcount == 1:
+                return None
+            held = conn.execute(
+                sql.SQL("SELECT task_id FROM {} WHERE goal_id = %s AND version = %s").format(_table(subject)),
+                (goal["id"], version),
+            ).fetchone()
+        return str((held or [""])[0] or "")
 
-    await asyncio.to_thread(record)
+    if (held := await asyncio.to_thread(record)) is not None:
+        # The task service gives back the task an external ref already names, so the task may be the row's own.
+        if held != task["id"]:
+            try:
+                await asyncio.to_thread(
+                    tasks.cancel, task["id"], "Another review of this version started first.", asked_by or PLANNER
+                )
+            except Exception as err:  # noqa: BLE001 - its run reads and records nothing anyone reads
+                log.warning(
+                    "goal %s: could not cancel %s review task %s after another review of the version started first: %s",
+                    goal["id"],
+                    subject.noun,
+                    task["id"],
+                    err,
+                    extra={"problem": "outside"},
+                )
+        return None
     events.emit(
         subject.started,
         {"goal_id": goal["id"], "version": version, "round": round_no, "task_id": task["id"], "reviewer": reviewer},
@@ -400,10 +445,12 @@ def cancel(subject: Subject, goal_id: str, tasks: Any, events: Any, who: str, re
     except Exception as err:  # noqa: BLE001 - a task that already ended cannot be canceled, and the review ends
         log.info("goal %s: %s review task %s was not canceled: %s", goal_id, subject.noun, running["task_id"], err)
     review = submitted(events, running["task_id"])
-    findings = subject.parse(review, running["round"]) if review else []
+    found = subject.parse(review, running["round"]) if review else []
+    # A version reviewed again keeps the findings of its earlier rounds.
+    findings = running["findings"] + found
     summary = str((review or {}).get("summary") or "").strip()
     write(subject, goal_id, running["version"], state="canceled", findings=findings, summary=summary)
-    _ended(subject, events, goal_id, running["version"], running["round"], "canceled", findings, who)
+    _ended(subject, events, goal_id, running["version"], running["round"], "canceled", found, who)
     return {**running, "state": "canceled", "findings": findings, "summary": summary}
 
 
@@ -438,20 +485,17 @@ async def collect(
         _ended(subject, events, goal["id"], running["version"], running["round"], state, [], PLANNER)
         return {**running, "state": state}
     this_run = await asyncio.to_thread(subject.this_run, goal["id"], found)
-    findings = await subject.written(await asyncio.to_thread(subject.parse, review, running["round"]))
-    # What the reviewer says of its earlier findings, on the rows that hold them.
+    new = await subject.written(await asyncio.to_thread(subject.parse, review, running["round"]))
+    # What the reviewer says of its earlier findings, on the rows that hold them: this run's other versions, and
+    # the earlier rounds of a version reviewed again, which its own row keeps before the new findings.
     fixed = {str(p.get("id") or "").strip(): bool(p.get("fixed")) for p in review.get("previous") or []}
     for row in this_run:
         if row["version"] == running["version"] or not row["findings"]:
             continue
-        changed = [
-            {**f, "status": FIXED if fixed.get(f["id"]) else OPEN}
-            if f["id"] in fixed and f["status"] in (OPEN, REVISED)
-            else f
-            for f in row["findings"]
-        ]
+        changed = _marked(row["findings"], fixed)
         if changed != row["findings"]:
             await asyncio.to_thread(write, subject, goal["id"], row["version"], findings=changed)
+    findings = _marked(running["findings"], fixed) + new
     state = "done" if task["status"] == "closed" else "canceled" if task["status"] == "canceled" else "partial"
     summary = str(review.get("summary") or "").strip()
     # The summary is the reviewer's own words, shown with its findings: through the writing pass like them.
@@ -459,11 +503,21 @@ async def collect(
     await asyncio.to_thread(
         write, subject, goal["id"], running["version"], state=state, findings=findings, summary=summary
     )
-    _ended(subject, events, goal["id"], running["version"], running["round"], state, findings, PLANNER)
+    _ended(subject, events, goal["id"], running["version"], running["round"], state, new, PLANNER)
     collected = {**running, "state": state, "findings": findings, "summary": summary}
     if step is not None:
         await step(collected)
     return collected
+
+
+def _marked(findings: list[dict[str, Any]], fixed: dict[str, bool]) -> list[dict[str, Any]]:
+    """The findings, each the reviewer named in `previous` marked fixed or open, when nothing else settled it."""
+    return [
+        {**f, "status": FIXED if fixed.get(f["id"]) else OPEN}
+        if f["id"] in fixed and f["status"] in (OPEN, REVISED)
+        else f
+        for f in findings
+    ]
 
 
 def settle(subject: Subject, goal_id: str, finding_ids: list[str], status: str) -> int:

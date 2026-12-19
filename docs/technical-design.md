@@ -1774,6 +1774,10 @@ subject (`plan_review.Plan`). The review run holds what any review needs: it pin
 and starts a read-only planning task with the locked skill in its prompt. It reads what the reviewer recorded with
 `submit_review`, keeps one row for each version with its round, and cancels. `plan_review.py` holds what only a
 plan has: its prompt, when a plan is due a review (`owed`, `standing`), and revising the plan for the findings.
+A start that finds a review of the version recorded first records nothing and cancels the task it made. A subject
+may let a person have a version whose review finished reviewed again (`reviews_again`): that review is the next
+round, in the version's row, which keeps the earlier findings. The plan does not, since an operator's edit makes
+the version that is reviewed next.
 
 - The reviewers are every configured candidate from a different model family than the planner, pinned in order, so
   the run moves to the next when one cannot go on. The review records the first. With none, there is no review.

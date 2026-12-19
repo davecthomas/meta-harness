@@ -30,6 +30,7 @@ class Notes:
     ref = "note-review"
     started, finished = "note_review_started", "note_review_finished"
     no_reviewer = "no reviewer is set for notes. Add one to the notes' reviewers"
+    reviews_again = True
 
     def __init__(self, reviewers: tuple[str, ...] = (FIRST, SECOND)) -> None:
         self.named = list(reviewers)
@@ -108,6 +109,11 @@ def _ends(notes: Notes, goal: dict, task: dict, tasks, events, review: dict | No
         stepped.append(collected)
 
     return asyncio.run(review_run.collect(notes, goal, tasks, events, step)), stepped
+
+
+def _last(events) -> dict:
+    """The event recorded last, with who it is recorded as."""
+    return max(events.stored.values(), key=lambda e: e["position"])
 
 
 def _goal_of(client) -> dict:
@@ -315,3 +321,84 @@ def test_starting_the_plans_review_reads_the_planning_configuration_twice_off_th
 
     assert task is not None and len(read) == 2
     assert threading.main_thread() not in read, "never on the event loop"
+
+
+def _recorded_first(goal_id: str, task_id: str, state: str) -> None:
+    """Another start of the version records its review first, between this start's check and its record."""
+    with db.session(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.plan_review (goal_id, version, round, task_id, reviewer, state) "
+            "VALUES (%s, 1, 1, %s, %s, %s)",
+            (goal_id, task_id, FIRST, state),
+        )
+
+
+@pytest.mark.parametrize("state", ["running", "done"])
+def test_a_start_another_start_overtook_records_nothing_and_cancels_its_task(world, monkeypatch, state):  # noqa: F811
+    client, events, _, tasks = world
+    notes, goal = Notes(), _goal_of(client)
+    monkeypatch.setattr(notes, "reads", lambda g: _recorded_first(g["id"], "t-other", state) or "read")
+
+    assert _start(notes, goal, {"version": 1, "text": "Notes."}, tasks, events) is None
+
+    [made] = [t for t in tasks.tasks.values() if t["external_ref"] == f"note-review:{goal['id']}:1"]
+    assert made["status"] == "canceled", "its findings would go nowhere"
+    assert "note_review_started" not in events.types()
+    [row] = notes.rows(goal["id"])
+    assert (row["task_id"], row["state"]) == ("t-other", state), "the review recorded first is left as it is"
+
+
+def test_a_start_that_was_given_the_running_reviews_own_task_leaves_it_running(world, monkeypatch):  # noqa: F811
+    """The task service gives back the task an external ref already names: two starts of one review share it."""
+    client, events, _, tasks = world
+    notes, goal = Notes(), _goal_of(client)
+
+    def first(g: dict) -> str:
+        task = tasks.create(external_ref=f"note-review:{g['id']}:1", goal_id=g["id"])
+        _recorded_first(g["id"], task["id"], "running")
+        return "read"
+
+    monkeypatch.setattr(notes, "reads", first)
+
+    assert _start(notes, goal, {"version": 1, "text": "Notes."}, tasks, events) is None
+    [made] = [t for t in tasks.tasks.values() if t["external_ref"] == f"note-review:{goal['id']}:1"]
+    assert made["status"] == "queued" and "note_review_started" not in events.types()
+
+
+def test_a_person_has_a_finished_version_reviewed_again_as_the_next_round_in_its_row(world):  # noqa: F811
+    client, events, _, tasks = world
+    notes, goal = Notes(), _goal_of(client)
+    item = {"version": 1, "text": "Notes."}
+    first = _start(notes, goal, item, tasks, events)
+    found = [{"body": "The order is wrong."}, {"blocking": False, "body": "Say why."}]
+    _ends(notes, goal, first, tasks, events, {"summary": "Two.", "findings": found})
+    review_run.settle(notes, goal["id"], ["n1-2"], review_run.DISMISSED)
+
+    assert _start(notes, goal, item, tasks, events) is None, "the planner reviews a version once"
+    again = _start(notes, goal, item, tasks, events, asked_by="dave")
+
+    assert again["external_ref"] == f"note-review-asked:{goal['id']}:1:round-2:after-{first['id']}"
+    assert "Earlier: n1-1\n" in again["description"] + "\n", "shown its own open findings, not the dismissed"
+    [row] = notes.rows(goal["id"])
+    assert (row["round"], row["state"], row["task_id"]) == (2, "running", again["id"])
+    assert [f["id"] for f in row["findings"]] == ["n1-1", "n1-2"], "its earlier round's findings stay"
+    assert events.events[-1][1]["round"] == 2 and _last(events)["actor"] == "dave", "the person's"
+
+    previous = [{"id": "n1-1", "fixed": True}]
+    collected, stepped = _ends(
+        notes, goal, again, tasks, events, {"summary": "", "findings": [{"body": "New."}], "previous": previous}
+    )
+    assert [(f["id"], f["status"]) for f in collected["findings"]] == [
+        ("n1-1", "fixed"),
+        ("n1-2", "dismissed"),
+        ("n2-1", "open"),
+    ]
+    assert notes.rows(goal["id"])[0]["findings"] == collected["findings"] and stepped == [collected]
+    assert events.events[-1][1] == {
+        "goal_id": goal["id"],
+        "version": 1,
+        "round": 2,
+        "state": "done",
+        "findings": 1,
+        "blocking": 1,
+    }, "the round's own findings"

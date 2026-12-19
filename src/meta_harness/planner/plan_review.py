@@ -390,6 +390,8 @@ class Plan:
         "Add one to the task policy's review.reviewers, or to the planning configuration's "
         "adversarial_review.reviewers"
     )
+    # A version's finished review is its last: an operator's edit makes the version that is reviewed next.
+    reviews_again = False
 
     def rows(self, goal_id: str) -> list[dict]:
         return rows(goal_id)
