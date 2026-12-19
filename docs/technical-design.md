@@ -1230,7 +1230,15 @@ before is answered. An answered panel folds to its answer, with a pencil to chan
 are in the address (`?step=`, `?from=`), so Back steps back one panel. Nothing is saved until a Save button is
 pressed, and leaving with answers given asks first.
 
-1. What the goal starts from: issues that already exist, a spec or an epic, or a description.
+1. What the goal starts from: one card for each goal type the planner serves (`GET /v1/goals/types`), in its order:
+   issues that already exist, a document, a description, a label to watch and, for a sysadmin only, the
+   Self-healing system. Each card's label and words come with the list, from `said.GOAL_TYPE_CARDS`. The console
+   keeps each card's icon, keyed by the type's name, which is also its value in the address (`?from=`). It also keeps
+   a label and a sysadmin flag for each card (`steps/sources.ts` `cardsOf`). Until the first read of the list ends,
+   the step says it is reading it. When the read fails, the step says why and still offers the cards by those labels.
+   Until the list arrives, and when it cannot be read, the kept flag decides which cards a person sees and whether
+   New goal takes an address that names a sysadmin's start, such as the Self-healing system's. A planner from before
+   the cards serves no label, and the card shows the kept one.
 2. Its repositories and issue tracker. With one repo registered, it starts chosen. The tracker starts as the default,
    with its `goal_defaults`. Issues need a real tracker. A spec or a description may use the built-in one, which keeps
    the planned tasks in Muxxy.
@@ -1266,8 +1274,11 @@ from the answers. The settings are the planning configuration's `similar_goals`:
 stages in order, the stages it may stop after, where its work comes from, and whether only a sysadmin may start it.
 Every type plans, then builds, and a `spec` goal reviews its document first and fixes it when the review asks: its
 stages are `review`, `improve`, `plan` and `build`, and it may stop after any of them. A watching goal and the Self-healing system never stop after the plan.
-`GET /v1/goals/types` serves the list. `tests/planner/test_goal_types_console.py` fails when New goal's cards
-(`steps/sources.ts`) name other kinds or other stops.
+`GET /v1/goals/types` serves the list, with each type's card in New goal's step 1: its label and the words under
+it, from `said.GOAL_TYPE_CARDS`. The `spec` type's card reads "A document". Step 1 draws its cards from the list.
+`tests/planner/test_goal_types_console.py` fails when the console's starts (`steps/sources.ts`) name other kinds,
+other stops, other labels or another sysadmin card than the planner's, when a console file holds an exact copy of a
+card's words, or when Help names the cards otherwise.
 
 A goal stores its type (`goal_type`), the stage it stops after (`stops_after`), the stage it is in (`stage`) and,
 for a goal that stopped after its review or its improvement, how that stage ended (`stage_ending`: `reviewed`,

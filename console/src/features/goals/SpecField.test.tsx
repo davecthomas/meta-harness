@@ -38,7 +38,7 @@ function show(props: Omit<Parameters<typeof Held>[0], "seen">, answers: (url: st
     return answers(url) ?? respond({ detail: "not stubbed" }, 404);
   });
   render(<MantineProvider theme={theme}><Held {...props} seen={seen} /></MantineProvider>);
-  fireEvent.click(screen.getByRole("button", { name: "Plan a goal from a spec or an epic" }));
+  fireEvent.click(screen.getByRole("button", { name: "Plan a goal from a document" }));
   return { asked, seen };
 }
 

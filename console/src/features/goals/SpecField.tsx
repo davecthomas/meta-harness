@@ -188,11 +188,11 @@ export function SpecField({ value, onChange, repos = [], tracker, project, asksP
     <Paper maw={720} mb="lg" data-testid="spec-field">
       <Stack gap="sm">
         {/* Folded to one line until asked for, like the label helper beside it: the form below stays in view. */}
-        <UnstyledButton onClick={() => setOpened((now) => !now)} aria-expanded={shown} aria-label="Plan a goal from a spec or an epic">
+        <UnstyledButton onClick={() => setOpened((now) => !now)} aria-expanded={shown} aria-label="Plan a goal from a document">
           <Group gap="sm" wrap="nowrap" align="flex-start">
             {shown ? <IconChevronDown size={18} style={{ flexShrink: 0, marginTop: 4 }} /> : <IconChevronRight size={18} style={{ flexShrink: 0, marginTop: 4 }} />}
             <div>
-              <Title order={2} size="h4">Plan a goal from a spec or an epic</Title>
+              <Title order={2} size="h4">Plan a goal from a document</Title>
             </div>
           </Group>
         </UnstyledButton>

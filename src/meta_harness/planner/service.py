@@ -13,7 +13,7 @@
     GET        /v1/goals/{id}/change          what saving a change to the goal would do, from the page's values (goal_edits.py)
     POST       /v1/goals/{id}/change          save a whole change and plan the goal once (goal_save.py)
     GET        /v1/goals/{id}/spec            the specification the goal was created with (specs.py)
-    GET        /v1/goals/types                every goal type: its stages and where its work comes from (goal_types.py)
+    GET        /v1/goals/types                every goal type: its step 1 card, its stages and where its work comes from (goal_types.py)
     GET, POST  /v1/goals/{id}/unstick         take each stuck task's recommended step, or say what it would do (unstick_api.py)
     POST       /v1/goals/{id}/issues/fix-draft, /fix-accept  draft and write what an issue lacks (fix_issue.py)
     GET, PUT   /v1/config/{kind}              configuration, with versions and rollback (meta_harness.config.api)

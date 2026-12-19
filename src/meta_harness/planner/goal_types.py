@@ -1,7 +1,7 @@
 """The goal types: one definition for each kind of goal (docs/technical-design.md, "Goal types").
 
-    GET /v1/goals/types   every goal type: its stages in order, the ones it may stop after, where its work comes
-                          from, and whether only a sysadmin may start it
+    GET /v1/goals/types   every goal type: its card in New goal's step 1, its stages in order, the ones it may stop
+                          after, where its work comes from, and whether only a sysadmin may start it
 
 A type is one record in TYPES, in the order New goal offers them. A goal stores its type (`goal_type`) and the stage
 it stops after (`stops_after`), beside a column for the stage it is in (`stage`) that no code writes yet. This
@@ -9,6 +9,9 @@ module is the one reader of those columns (store.TYPE_COLUMNS). A goal saved bef
 while a deploy runs old and new code side by side, has none. Its type is worked out from the fields that said it
 before (`worked_out`), its stop from `plan_only`, and its stage from its status and its plan's approval. As the
 planner starts, it stores the worked-out type of each goal with none, once (`store_worked_out`).
+
+Each type's card in New goal's step 1, its label and the words under it, is in said.py (said.GOAL_TYPE_CARDS). The
+list serves it (`served`), and step 1 draws its cards from the list.
 
 `plan_only` is written beside the stop (`stop_fields`), so code from before stops a goal that stops after plan.
 
@@ -541,9 +544,13 @@ def stop_at_stage(goal_id: str, stage_ending: str, who: str, events: Any, open_f
 
 
 def served(kind: GoalType) -> dict[str, Any]:
-    """A goal type as the planner serves it."""
+    """A goal type as the planner serves it, with its card in New goal's step 1 (said.GOAL_TYPE_CARDS): step 1 draws
+    the label and the words from here, so they are said in one place."""
+    label, says = said.GOAL_TYPE_CARDS[kind.name]
     return {
         "name": kind.name,
+        "label": label,
+        "says": says,
         "stages": list(kind.stages),
         "may_stop_after": list(kind.may_stop_after),
         "comes_from": kind.comes_from,

@@ -1,24 +1,45 @@
 // Created by the meta-harness in run t-0390fb18f7ff:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { IconEye, IconFileDescription, IconHeartbeat, IconListCheck, IconWriting } from "@tabler/icons-react";
+import type { GoalTypeShown } from "../api";
 
-// Where the goal's work comes from: issues that exist, a spec or an epic, what the operator describes, a label to
-// watch, or the Self-healing system, a watch of System health's label that the card sets up (planner/self_healing.py).
+// Where the goal's work comes from: issues that exist, a document, what the operator describes, a label to watch, or
+// the Self-healing system, a watch of System health's label that the card sets up (planner/self_healing.py). Each is
+// a goal type's name (planner/goal_types.py), the value it has in the address (?from=).
 export type Source = "issues" | "spec" | "describe" | "watch" | "self_healing";
-// sysadmin: only a sysadmin sees the card, and only a sysadmin may start its goal.
-export const SOURCES: { value: Source; label: string; says: string; icon: typeof IconListCheck; sysadmin?: boolean }[] = [
-  { value: "issues", label: "Issues that already exist", says: "Muxxy works on open issues as they are. With a label, issues that get the label later join too, until the goal is met. Choose them by label, pick them by hand, or use the ones assigned to Muxxy.", icon: IconListCheck },
-  { value: "spec", label: "A spec or an epic", says: "A planner splits a document or an epic into tasks. Planning costs money. You approve the plan before any task runs.", icon: IconFileDescription },
-  { value: "describe", label: "I'll describe it", says: "A planner splits your description into tasks. Planning costs money. You approve the plan before any task runs.", icon: IconWriting },
-  { value: "watch", label: "Watch a label", says: "Muxxy takes in each open issue with a label, now and later, and plans and fixes it. The goal stays open after its issues close. You set a budget for each month.", icon: IconEye },
-  { value: "self_healing", label: "Self-healing system", says: "Muxxy fixes the problems System health finds in Muxxy itself, and tests that each fix worked.", icon: IconHeartbeat, sysadmin: true },
-];
+// What the console keeps of each start: its icon. Its label, its words and whether it is for sysadmins come with the
+// list of goal types (GET /v1/goals/types), from the planner's said.py. label and sysadmin here are only for until the
+// list is read, or when it cannot be (cardsOf): tests/planner/test_goal_types_console.py holds them to the planner's.
+const KEPT: Record<Source, { icon: typeof IconListCheck; label: string; sysadmin?: boolean }> = {
+  issues: { icon: IconListCheck, label: "Issues that already exist" },
+  spec: { icon: IconFileDescription, label: "A document" },
+  describe: { icon: IconWriting, label: "I'll describe it" },
+  watch: { icon: IconEye, label: "Watch a label" },
+  self_healing: { icon: IconHeartbeat, label: "Self-healing system", sysadmin: true },
+};
+// A card in step 1. says: what it says under its label, "" until the list is read.
+export interface Card {
+  value: Source;
+  label: string;
+  says: string;
+  icon: typeof IconListCheck;
+  // Only a sysadmin sees the card, and only a sysadmin may start its goal.
+  sysadmin: boolean;
+}
 // The value a source has in the address (?from=), the server's name for the preset included.
-export const isSource = (value: string | null): value is Source => SOURCES.some((s) => s.value === value);
+export const isSource = (value: string | null | undefined): value is Source => !!value && Object.hasOwn(KEPT, value);
+// Step 1's cards: one for each goal type the planner serves, in its order. A type this console has no start for is
+// left out, since the form knows only its own (OFFERS). Until the list is read, or when it cannot be, each start with
+// its label and no words. A planner from before the cards, which a deploy runs for a few seconds beside this console,
+// serves a type with no label or words: the card shows the label kept here.
+export function cardsOf(types: readonly GoalTypeShown[] | null | undefined): Card[] {
+  if (!types) return (Object.keys(KEPT) as Source[]).map((value) => ({ value, label: KEPT[value].label, says: "", icon: KEPT[value].icon, sysadmin: !!KEPT[value].sysadmin }));
+  return types.flatMap((kind) => (isSource(kind.name) ? [{ value: kind.name, label: kind.label || KEPT[kind.name].label, says: kind.says ?? "", icon: KEPT[kind.name].icon, sysadmin: kind.sysadmin }] : []));
+}
 // New goal with the Self-healing system card picked, for a page that offers to start its goal.
 export const SELF_HEALING_START = "/goals/new?from=self_healing&step=4";
-// The sources a person may start from: a sysadmin's cards only for a sysadmin.
-export const sourcesFor = (sysadmin: boolean) => SOURCES.filter((s) => sysadmin || !s.sysadmin);
+// The cards a person may start from: a sysadmin's cards only for a sysadmin.
+export const cardsFor = (cards: readonly Card[], sysadmin: boolean): Card[] => cards.filter((c) => sysadmin || !c.sysadmin);
 
 // The choices a start shows besides what the goal is made of. The form shows each one only where its start offers
 // it, and the goal sends it only then: what the person cannot see is never sent. The person's choice stays in the

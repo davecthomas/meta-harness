@@ -331,6 +331,15 @@ const GOAL_COSTS = {
 };
 const SIMILAR = { cutoff: 0.82, model: EMBEDDING, shown: [{ goal_id: "g-2", title: "Held stalled goal", score: 0.87, answer: "started anyway", new_goal_id: "g-1", by: "operator@example.com", at: NOW }] };
 
+// The goal types as the planner serves them, each with its card in New goal's step 1.
+const GOAL_TYPES = [
+  { name: "issues", label: "Issues that already exist", says: "Muxxy works on open issues as they are.", stages: ["plan", "build"], may_stop_after: ["plan", "build"], comes_from: "issues", sysadmin: false },
+  { name: "spec", label: "A document", says: "Muxxy reviews a document, improves it, plans it into tasks and builds them.", stages: ["review", "improve", "plan", "build"], may_stop_after: ["review", "improve", "plan", "build"], comes_from: "document", sysadmin: false },
+  { name: "describe", label: "I'll describe it", says: "A planner splits your description into tasks.", stages: ["plan", "build"], may_stop_after: ["plan", "build"], comes_from: "description", sysadmin: false },
+  { name: "watch", label: "Watch a label", says: "Muxxy takes in each open issue with a label, now and later.", stages: ["plan", "build"], may_stop_after: ["build"], comes_from: "watch", sysadmin: false },
+  { name: "self_healing", label: "Self-healing system", says: "Muxxy fixes the problems System health finds.", stages: ["plan", "build"], may_stop_after: ["build"], comes_from: "system_health", sysadmin: true },
+];
+
 // One GET's answer in a world; undefined for a path this test has no fixture for, which is answered 404.
 export function answer(world: World, url: URL): unknown {
   const path = url.pathname;
@@ -369,6 +378,8 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/events") return { events: [], latest_position: 0, next_position: 0 };
   if (path === "/v1/goals") return world === "empty" ? { goals: [], total: 0 } : { goals: [goal(world), goal(world, "g-2", "stalled")], total: 2 };
   if (path === "/v1/goals/budget-ceiling") return { ceiling_usd: "100.00" };
+  // The goal types, whose cards New goal's step 1 draws (planner/goal_types.py served).
+  if (path === "/v1/goals/types") return { types: GOAL_TYPES };
   if (path === "/v1/goals/g-1") return world === "empty" ? undefined : goal(world);
   if (path === "/v1/goals/g-1/issues") return { issues: issues(world), states_checked_at: NOW, states_complete: true };
   if (path === "/v1/goals/g-1/spend") return { usd: "4.00", tasks: [] };

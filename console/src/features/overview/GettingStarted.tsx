@@ -91,7 +91,7 @@ function DeploymentSteps() {
       key: "goal",
       done: (goals.data.total ?? 0) > 0,
       title: "Create a goal",
-      says: "Start from existing issues, which you pick one by one or by label. Or start from a spec or an epic, which the planner breaks into tasks.",
+      says: "Start from existing issues, which you pick one by one or by label. Or start from a document. Muxxy reviews it, fixes it when the review asks, plans it into tasks and builds them.",
       to: "/goals/new",
       button: "New goal",
     },

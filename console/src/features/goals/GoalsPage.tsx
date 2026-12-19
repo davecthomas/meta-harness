@@ -189,7 +189,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
         goals.total !== null && (
           <Empty>
             {show === "open" || show === "all"
-              ? <>No {show === "open" ? "open " : ""}goal yet. Start one from issues that exist, or from a spec or an epic. <Anchor component={Link} to="/goals/new">New goal</Anchor></>
+              ? <>No {show === "open" ? "open " : ""}goal yet. Start one from issues that already exist, or from a document. <Anchor component={Link} to="/goals/new">New goal</Anchor></>
               : `No goal is ${FILTERS[show].label.toLowerCase()} yet. A goal is met when every issue in it is done, and ended when it is met or canceled.`}
           </Empty>
         )
