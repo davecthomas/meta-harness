@@ -1,0 +1,62 @@
+"""The code that keeps something from before working, each piece once, with what ends it.
+
+A deploy runs old and new code side by side, and rows and runs from before a change outlive it
+(docs/technical-design.md, "Deploys"). So a change keeps a piece of code for what came before it: a column old code
+reads, a row an older version wrote, a request from a worker that started before the deploy. Each piece is listed
+here with the condition that ends it. The pull request that meets the condition deletes the piece and its entry, so
+the list only shrinks: a new entry is a finding of the design-and-scope scan, as NOT_MOVED's is.
+"""
+
+import re
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.console_source
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src" / "meta_harness"
+CONSOLE = ROOT / "console" / "src"
+
+# Each piece by its file and the name it goes by there, with the condition that ends it.
+LEGACY: dict[str, str] = {
+    "src/meta_harness/planner/migrations/0123_goal_plan_only_follows_stop.sql::goal_plan_only_follows_stop": (
+        "The trigger keeps planner.goal.plan_only in step with stops_after for code from before that reads it. Ends "
+        "once the pull request that took plan_only out of the code is deployed: a migration drops the trigger, its "
+        "function and the plan_only column."
+    ),
+    "src/meta_harness/planner/goal_types.py::runs": (
+        "A goal from a document that stores no stage is from before the review and improve stages, and runs neither. "
+        "Ends once no planner.goal row of goal_type spec has a null stage."
+    ),
+    "src/meta_harness/planner/goal_types.py::type_from": (
+        "A row that stores no type works as its fields make it. The create route stores a type on every goal, and "
+        "every goal from before types had its type stored at a planner start, so only store.create from a test makes "
+        "such a row. Ends once store.NewGoal requires goal_type."
+    ),
+    "src/meta_harness/run_service/document_fix.py::may_be": (
+        'A request that names no task type ("") may be a document fix: a run workflow of a worker from before the '
+        "type was passed sends none. Ends once no run workflow from before then is running."
+    ),
+    "src/meta_harness/planner/document_improve.py::_OLD_UNREAD": (
+        "The lead the code before kept on a fix's why when its document could not be read after it merged. Ends once "
+        "no planner.document_fix row's why starts with it."
+    ),
+}
+
+
+def test_each_piece_of_compat_code_is_still_there():
+    gone = [entry for entry in LEGACY if entry.split("::")[1] not in (ROOT / entry.split("::")[0]).read_text()]
+    assert gone == [], f"{gone} are gone: take them off LEGACY"
+
+
+def test_no_code_names_plan_only():
+    """A goal's stop is its stops_after column alone. The database keeps plan_only in step with it for code from
+    before (LEGACY's first entry), so no service or console file reads, writes or sends it, and the migration that
+    drops the column finds no code that names it (tests/test_migrations_only_add.py)."""
+    files = [*SRC.rglob("*.py"), *CONSOLE.rglob("*.ts"), *CONSOLE.rglob("*.tsx")]
+    found = [str(path.relative_to(ROOT)) for path in files if re.search(r"\bplan_only\b", path.read_text())]
+    assert found == [], (
+        f"{found} name plan_only. Ask goal_types where a goal stops (stop_of) and how it ended (ending). A request "
+        "names its stop as stops_after."
+    )
