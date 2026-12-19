@@ -20,6 +20,7 @@ from meta_harness.trackers import Trackers
 from meta_harness.trackers import registry as tracker_registry
 
 from .test_goal_tracker import FakeGitHub, FakeJira
+from .test_goal_types import agrees
 from .test_label_watch import Tracker
 from .test_planner import REPO, Events, FakeTasks, _label, _no_title, _number, migrated, registry  # noqa: F401
 from .test_planner import look_ended, looks
@@ -114,6 +115,7 @@ def test_the_cards_goal_stores_the_self_healing_type_and_never_stops_after_its_p
 
     with db.connect() as conn:
         kept = goal_types.stored(conn, goal["id"])
+        agrees(conn, goal, str(kept.goal_type))
     assert (kept.goal_type, kept.stops_after, goal["plan_only"]) == ("self_healing", "build", False)
 
 

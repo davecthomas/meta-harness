@@ -4,13 +4,14 @@ docs/specs/goal-from-a-document.md, steps 1 and 3)."""
 import uuid
 
 import goal_rows
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, owners
 from meta_harness.config import store as config_store
 from meta_harness.health import settings as health_settings
-from meta_harness.planner import goal_types, specs, store
+from meta_harness.planner import goal_types, intake, self_healing, specs, store
 
 from .test_planner import OPERATOR, REPO, _label, migrated, registry  # noqa: F401
 from .test_planning import _feature, _planned, draft, world  # noqa: F401
@@ -27,6 +28,15 @@ def kept(goal_id: str) -> tuple[str | None, str | None]:
     with db.connect() as conn:
         found = goal_types.stored(conn, goal_id)
     return found.goal_type, found.stops_after
+
+
+def agrees(conn: psycopg.Connection, goal: dict, kind: str) -> None:
+    """The goal's type agrees with the rules the planner's decisions still read: spec or describe exactly when it
+    plans from text (specs.from_text), watch or self_healing exactly when it takes in issues (intake.takes_in), and
+    self_healing exactly when it is the Self-healing system (self_healing.is_goal)."""
+    assert (kind in ("spec", "describe")) == specs.from_text(conn, goal), (kind, "from_text")
+    assert (kind in ("watch", "self_healing")) == intake.takes_in(goal), (kind, "takes_in")
+    assert (kind == "self_healing") == self_healing.is_goal(goal), (kind, "is_goal")
 
 
 @pytest.fixture
@@ -97,7 +107,7 @@ def test_a_goals_stop_is_written_with_plan_only_beside_it():
         ({"plan_only": False}, goal_types.Stored("watch", "review"), "build"),
     ],
 )
-def test_the_stop_reads_plan_only_for_a_goal_from_before_and_the_stored_stop_otherwise(goal, kept, stop):
+def test_plan_only_decides_whether_a_goal_stops_after_its_plan_and_the_stored_stop_does_the_rest(goal, kept, stop):
     assert goal_types.stop_from(goal, kept) == stop
 
 
@@ -162,6 +172,9 @@ def test_a_goal_with_no_stored_type_gets_it_worked_out_from_its_fields_and_its_s
         }
         specs.save(conn, made["spec"], "exports-prd.md", "Export the data.", by, specs.Lives(specs.UPLOAD))
         found = {name: goal_types.of(conn, store.get(conn, goal_id)).name for name, goal_id in made.items()}
+        for name, goal_id in made.items():
+            if name != "describe-stored":
+                agrees(conn, store.get(conn, goal_id), found[name])
 
     assert found == {
         "issues": "issues",
@@ -215,6 +228,9 @@ def test_a_new_goal_stores_the_type_it_was_made_as_and_its_stop(world):  # noqa:
     ]
     # The goal's row as the routes serve it leaves them out: only goal_types reads them.
     assert not {"goal_type", "stops_after", "stage"} & {key for g in made for key in g}
+    with db.connect() as conn:
+        for goal in made:
+            agrees(conn, goal, str(kept(goal["id"])[0]))
     # Nothing works out a stage for a new goal yet: the module says it from the goal's status.
     with db.connect() as conn:
         assert goal_types.stage(conn, store.get(conn, described["id"])) == "plan"
@@ -225,6 +241,8 @@ def test_a_new_watching_goal_stores_the_watch_type_and_builds(api, budgets_stop)
     goal = _made(api, _label())
 
     assert (*kept(goal["id"]), goal["plan_only"]) == ("watch", "build", False)
+    with db.connect() as conn:
+        agrees(conn, goal, "watch")
 
 
 @pytest.mark.db
