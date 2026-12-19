@@ -210,6 +210,52 @@ def test_review_again_reviews_the_same_version_again_as_its_next_round_and_resta
     assert running.status_code == 409 and "running now" in running.json()["detail"]
 
 
+def _ids(goal: dict) -> list[str]:
+    return [f["id"] for r in document_review.rows(goal["id"]) for f in r["findings"]]
+
+
+def test_two_review_again_presses_on_one_version_each_review_the_next_round_with_findings_of_their_own(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    version = document_review.version(SPEC)
+
+    client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    again = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+
+    assert again.status_code == 200, again.text
+    assert f"{version}:round-3:" in _reviews(tasks, goal)[-1]["external_ref"], "the third round, not a second"
+    settled = [{"id": "d2-1", "fixed": True}]
+    document_reviews.ends(client, events, tasks, goal, {**document_reviews.CLEAN, "previous": settled})
+    [row] = document_review.rows(goal["id"])
+    assert row["round"] == 3
+    assert _ids(goal) == ["d1-1", "d1-2", "d2-1", "d2-2"], "each finding's id names one finding"
+    status = {f["id"]: f["status"] for f in row["findings"]}
+    assert (status["d1-1"], status["d2-1"]) == (review_run.OPEN, review_run.FIXED), "only the one named is settled"
+    assert document_review.current(goal["id"])["rounds"] == 3
+
+
+def test_a_new_version_after_review_again_is_reviewed_as_the_round_after_the_last(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    _save(goal, SPEC + "\nOnly the data's owner may export it.\n")
+    document_reviews.turn(client)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    found = document_review.rows(goal["id"])
+    assert [(r["version"], r["round"]) for r in found] == [
+        (document_review.version(SPEC), 2),
+        (document_review.version(_saved(goal)), 3),
+    ], "rounds go up across versions, so the newest review is the last row"
+    assert _ids(goal) == ["d1-1", "d1-2", "d2-1", "d2-2", "d3-1", "d3-2"]
+    assert document_review.current(goal["id"])["version"] == document_review.version(_saved(goal))
+
+
 def test_muxxy_starts_at_most_the_round_limit_of_reviews_unasked(world, monkeypatch):  # noqa: F811
     client, events, _, tasks = world
     assert goal_types.round_limit() == 2, "the spec type's round limit, from config/goal_types.json"

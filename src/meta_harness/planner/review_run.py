@@ -252,6 +252,12 @@ def _this_run(subject: Subject, goal_id: str) -> list[dict]:
     return subject.this_run(goal_id, subject.rows(goal_id))
 
 
+def rounds_of(found: list[dict]) -> int:
+    """How many rounds the rows of one run of reviews hold: their highest round. A version reviewed again keeps one
+    row, whose round is its newest, so the count is not the rows'."""
+    return max([len(found), *(int(r["round"]) for r in found)])
+
+
 def _planning_settings() -> dict[str, Any]:
     """The planning configuration. What planning may spend unasked is counted against it, whatever the subject."""
     # Imported here: planning imports a subject (plan_pass imports plan_review), which imports this module.
@@ -306,7 +312,8 @@ def _decide(subject: Subject, goal: dict, item: dict, asked_by: str | None) -> _
         again=again,
         reviewers=others,
         # One that runs again after a review that did not read the version through keeps that one's round.
-        round_no=row["round"] if row and not again else len(found) + 1,
+        # Any other is the run's next round, after its highest, so a finding's id (round and number) names one finding.
+        round_no=row["round"] if row and not again else rounds_of(found) + 1,
         earlier=[f for r in found if r is not row or again for f in r["findings"] if f["status"] in (OPEN, REVISED)],
         limit=subject.limit(config),
     )
@@ -434,7 +441,7 @@ def not_started(subject: Subject, goal: dict, item: dict, reason: str, events: A
     version = subject.version(item)
     if row_of(found, version) is not None:
         return False
-    round_no = len(found) + 1
+    round_no = rounds_of(found) + 1
     with db.session(autocommit=True) as conn:
         made = conn.execute(
             sql.SQL(
@@ -588,7 +595,7 @@ def current(subject: Subject, goal_id: str) -> dict | None:
     return {
         "reviewer": latest["reviewer"],
         "model": latest["reviewer"].rpartition(":")[2],
-        "rounds": len(found),
+        "rounds": rounds_of(found),
         "state": latest["state"],
         "version": latest["version"],
         "task_id": latest["task_id"],
