@@ -1297,17 +1297,36 @@ old code makes after that, and for the stop and the stage of every goal from bef
   saved specification makes `spec`, a planned modality makes `describe`, and the rest are `issues`.
 - `goal_types.stops_after` reads `plan_only`, which says `plan`. A stored `plan` with `plan_only` false means old
   code's Build this plan cleared `plan_only`, so the goal builds.
-- `goal_types.stage` works the stage out from the status and the plan: `plan` before the plan's approval and during
+- `goal_types.stage_from` works the stage out from the status and the plan: `plan` before the plan's approval and during
   Plan again, then `build`, unless the goal stops after `plan`. A goal made before plans needed approval can be
   under way, stalled, out of budget or met with no approved plan. Its status says it got past its plan, so it is in
   `build`. The stored stage counts only for `review` and `improve` (`goal_types.KEPT_STAGES`): a goal leaves them only
   by a stage move, and the plan and build stages follow from the status and the plan as before.
 
-A stage move is one `store.update` that names the stage it read (`stage_was`), so two moves of one goal never both
-land, and it records one `goal_stage_moved` event (`goal_types.move`). `goal_types.STAGE_MOVES` lists the moves a
-type allows: for `spec`, `review` to `improve` or `plan`, and `improve` to `review` or `plan`. A refused move raises
-`goal_types.StageError`. A goal that stops after its review or its improvement stays in that stage, `paused`, with
-its `stage_ending` (`goal_types.stop_at_stage`).
+Every stage move is `goal_types.advance(goal, to, who, events)`: one `store.update` that sets the stage, the status
+the stage runs under (`goal_types.STAGE_STATUS`), the stop and how the stage ended together, on the condition that the
+goal's status and stage are still the ones the caller read (`only_if`, `stage_was`). So two moves of one goal never
+both land, and a repeated move changes nothing. The stop never stays before the stage the goal moves to: a next
+stage's button moves it on with the stage. `goal_types.STAGE_MOVES` lists the moves a type allows: for `spec`,
+`review` to `improve` or `plan`, and `improve` to `review` or `plan`. A refused move raises `goal_types.StageError`.
+`advance` with `goal_types.STOP` pauses a goal at the stage it stops after, moving it there first from the stage
+before, and keeps its `stage_ending` and, for an accepted review, how many findings that block it left open. Each move
+records one `goal_stage_moved` event, a stop included: version 2 of the event adds the stop's `ending`.
+`goal_types.STAGE_BUTTONS` names the move that runs each stage for a goal stopped after the one before it (Improve
+this document, Plan this document, Build this plan); the goal's moves and its needs read it.
+
+The stages a spec goal works under `reviewing` are each a `stages.Stage` (`planner/stages.py`): `Review` and
+`Improve`, found by `stages.of(goal)` from `goal_types.stage_of`. A stage has its turn at the planner's pass, its
+need, its button's facts, its standing, the kind that says what the goal's page waits for, and what the goal's read
+shows of it. So the needs (`actions.for_goal` takes `stages.asks`), the banner (`goal_standing.of` takes
+`stages.standing`), `said.awaited` (its `stage` kind), the goal's read (`stages.shown`) and the planner's turn
+(`service.review_turn`) ask the stage and name none; `tests/planner/test_stages.py` fails a needs, actions or
+standing module that names one. The sentences a stage's standing says are `said.STAGE_STANDING`, by stage and state.
+What follows the end of a stage is `planner/document_flow.py`'s, in one place: a review that leaves a fix moves the
+goal to improve (`document_improve.due`), a fix that merged moves it back to review, a review that passed or an
+accepted one stops the goal or moves it on to its plan (`document_flow.ended`), and a next stage's button runs that
+stage (`document_flow.next_stage`, from Resume). It also holds the routes of both stages, and `document_flow.Deps`
+holds what they and the stages' turns need from the planner.
 
 Code asks `goal_types` what kind of goal a goal is and where it stands. No code outside it reads `plan_only`, works
 out from a goal's modality whether it plans from text, or tests a goal's watch, except the readers of the watch's
@@ -1409,7 +1428,7 @@ The document is the shared review run's second subject (`document_review.Documen
   open and moves the goal on. Accept reads the document where it lives first, so the findings a merged fix applied
   read as revised before it counts the ones left open. When the review leaves a fix and has no fix of its own yet, the need offers a third,
   **Improve the document** (`POST /v1/goals/{id}/document-improve`), which moves the goal's stop on to `improve` and
-  fixes it in a pull request. Both read one rule (`document_improve.improvable`), so a review whose fix merged never
+  fixes it in a pull request. Both read one rule (`document_improve.improvable`, offered by `stages.Review.asks`), so a review whose fix merged never
   gets a second fix issue: Improve the document on it says the fix merged and to press Review again
   (`said.FIX_MERGED`). A review that did not finish waits with Review again and Accept as it is. A goal waits this way only
   when it stops after its review, or when the review leaves no fix; any other goal runs the improve stage at once.
@@ -1469,7 +1488,7 @@ and the review's round, and so one fix issue, never a second.
   Assertive and YOLO Muxxy merges once checks and review pass. At every level, a fix whose pull request changes any
   other file is held for its owner (`document_fix.held`, and `held_local` for a local repo's merge, the kind `improve_held`, which the Task Manager asks as `improve_merge_held`); the owner's Merge on the task's page
   merges it. The Task Manager reads the fix of a `reviewing` goal as an active goal's task
-  (`document_improve.goal_state`). The run service knows a fix's task by its row, for the first commit and the hold alike;
+  (`document_improve.goal_state`, by `document_fix.running_task`). The run service knows a fix's task by its row, for the first commit and the hold alike;
   the request's task type only spares any other task the read (`document_fix.may_be`), since a request from a worker
   of the code before names none.
 - **The loop.** No sweep watches a `reviewing` goal, so the goal's turn reads its fix task and its pull request
@@ -1482,10 +1501,10 @@ and the review's round, and so one fix issue, never a second.
   Jira and Muxxy's own tracker close an issue only when told. Where Muxxy's own tracker is set up, a GitHub goal's
   tracker is `WithOwn` (`trackers/router.py`), under which a GitHub issue takes only a close: the merge's done, and a
   close of an issue whose task found the work done. The write says only what changed, so the next turn tries a failed
-  one again, and logs the same failure once. No planning run plans over a fix issue, open or closed (`document_improve.refs`, left out by `service.issues_found`). Once the
-  pull request merges, the goal moves back to `review`, reads the document where it lives and reviews it again. The
+  one again, and logs the same failure once. No planning run plans over a fix issue, open or closed (`document_fix.refs`, left out by `service.issues_found`). Once the
+  pull request merges, the document lives where the fix put it (`Place.after_merge`), and the goal moves back to `review` (`document_flow.improve_turn`), reads the document where it lives and reviews it again. The
   first read since the merge (`read_at`), when it is at a version other than the one the fix's review read, leaves the
-  findings the fix applied revised (`review_run.REVISED`, `document_improve.was_read`): each one given it that ends
+  findings the fix applied revised (`review_run.REVISED`, `document_improve.was_read`, which `document_lives.read` tells of every read): each one given it that ends
   with a fix, and on a YOLO goal each question its run's summary names as answered. A later read at another version is
   a later edit, which revises nothing. Nothing blocks on them, no plan lists them, and the next review gets
   them to mark fixed or still open. When the event service cannot give a YOLO run's summary, they stay open and the
@@ -1493,7 +1512,7 @@ and the review's round, and so one fix issue, never a second.
   reads as it was. A read that fails keeps the fix landed, with why, and the next pass reads it again, for ten
   minutes from the merge (`landed_at`, `document_improve.READ_AGAIN_SECONDS`). Meanwhile the goal's banner says its
   fix merged, and Review again and Accept as it is say why the read failed. Past that the goal moves back all the
-  same, with why on the fix (`document_improve.unread`) and its findings open, since the saved text is still the one
+  same, with why on the fix (`document_fix.unread`) and its findings open, since the saved text is still the one
   before the fix. So the goal waits with Review again and Accept as it is, and its need says the fix merged, why the
   read failed and what still blocks (`said.fix_unread`). The next read that works, at Review again or before the plan
   (`service.read_document`), clears why and revises the findings the fix applied. The fix lands only when its pull request merges. One that ends any other way (its
@@ -5339,9 +5358,14 @@ name used more than once in the code has its module beside it.
 | `Draft` | none (dataclass) | Suggests a goal from issues that share a label. |
 | `Draft` (`planner/issue_builder.py`) | none (dataclass) | One issue to file: its key, text, labels and parent, what its provenance names, the goal that holds it or the person to assign, and a plan task's size. |
 | `GoalsClient` | none | Calls the planner's goal endpoints. |
-| `GoalType` (`planner/goal_types.py`) | none (dataclass) | One kind of goal: its stages, the stages it may stop after, where its work comes from, and who may start it. |
+| `Deps` (`planner/document_flow.py`) | none (dataclass) | What the stages of a goal's document need from the planner: the Task API, the event service, the goal's tracker, the goal's row, its first planning run and its served read. |
+| `Filing` (`planner/document_improve.py`) | none (dataclass) | One filing of a document's fix issue: the goal, its document, the fix and who asked for it. |
+| `Fix` (`planner/document_fix.py`) | none (dataclass) | One fix of a goal's document as the planner keeps it: its review's round, its issue, task and pull request, where it stands and when its document was first read after it merged. Moved only by `document_fix.move`, as `FIX_MOVES` allows. |
+| `GoalType` (`planner/goal_types.py`) | none (dataclass) | One kind of goal: its stages, the stages it may stop after, and who may start it. |
+| `OfStage` (`planner/goal_standing.py`) | none (dataclass) | What a goal working a stage of its document says of where it stands: its need's action and the sentences while it waits and while Muxxy works. |
 | `Known` | none (dataclass) | Gives the enrichment model what is known about a goal. |
-| `File`, `Issue`, `Upload` (`planner/document_lives.py`) | none; meet `document_lives.Place` | Read a goal's document where it lives, tell an epic or issue the review's findings, and say which file its fix's pull request changes (`Lands`). |
+| `File`, `Issue`, `Upload` (`planner/document_lives.py`) | none; meet `document_lives.Place` | Read a goal's document where it lives, tell an epic or issue the review's findings, say where it lives to its reviewer (`said_where`), say which file its fix's pull request changes (`Lands`), link that pull request (`link`) and record where the document lives once it merged (`after_merge`). `document_lives.read` is every read: it saves the text, gives its version and tells each `on_read` hook. |
+| `Review`, `Improve` (`planner/stages.py`) | none; meet `stages.Stage` | The stages of a goal's document: each one's turn, need, button, standing, awaited kind and what the goal's read shows of it. |
 | `Lives` (`planner/specs.py`) | none (dataclass) | Where a goal's specification lives: a file with its repo and path, an issue with its ref, or an upload. |
 | `Narratives` | none | Serves stored narratives, rewriting in the background when facts change. |
 | `NewGoal` | none (dataclass) | Carries the values for creating a goal. |
