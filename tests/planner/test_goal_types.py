@@ -21,6 +21,14 @@ STOPPED = {**WATCH, "stopped_at": "2026-12-02T00:00:00+00:00"}
 HEALTH = health_settings.LABEL
 
 
+def kept(goal_id: str) -> tuple[str | None, str | None]:
+    """The type and the stop the goal stores, read as goal_types reads them: a goal's row as the routes serve it
+    leaves them out."""
+    with db.connect() as conn:
+        found = goal_types.stored(conn, goal_id)
+    return found.goal_type, found.stops_after
+
+
 @pytest.fixture
 def budgets_stop(monkeypatch):
     """A watching goal needs budgets that stop its spending (watch.refuse_new)."""
@@ -74,24 +82,23 @@ def test_a_goals_stop_is_written_with_plan_only_beside_it():
 
 
 @pytest.mark.parametrize(
-    ("goal", "stop"),
+    ("goal", "kept", "stop"),
     [
         # A goal from before: plan_only says plan, else its type's last stage.
-        ({"goal_type": "spec", "plan_only": True}, "plan"),
-        ({"goal_type": "spec", "plan_only": None}, "build"),
-        ({"goal_type": "spec", "plan_only": False}, "build"),
+        ({"plan_only": True}, goal_types.Stored("spec"), "plan"),
+        ({"plan_only": None}, goal_types.Stored("spec"), "build"),
+        ({"plan_only": False}, goal_types.Stored("spec"), "build"),
         # A new goal: the stop it stores, with plan_only beside it.
-        ({"goal_type": "spec", "plan_only": True, "stops_after": "plan"}, "plan"),
-        ({"goal_type": "spec", "plan_only": False, "stops_after": "build"}, "build"),
+        ({"plan_only": True}, goal_types.Stored("spec", "plan"), "plan"),
+        ({"plan_only": False}, goal_types.Stored("spec", "build"), "build"),
         # Build this plan in code from before clears plan_only and leaves the stop: the goal builds.
-        ({"goal_type": "spec", "plan_only": False, "stops_after": "plan"}, "build"),
+        ({"plan_only": False}, goal_types.Stored("spec", "plan"), "build"),
         # A stop the type does not offer is its last stage.
-        ({"goal_type": "watch", "plan_only": False, "stops_after": "review"}, "build"),
+        ({"plan_only": False}, goal_types.Stored("watch", "review"), "build"),
     ],
 )
-def test_the_stop_reads_plan_only_for_a_goal_from_before_and_the_stored_stop_otherwise(goal, stop):
-    # A stored type needs no read of the goal's specification.
-    assert goal_types.stops_after(None, {"id": "g-x", **goal}) == stop  # type: ignore[arg-type]
+def test_the_stop_reads_plan_only_for_a_goal_from_before_and_the_stored_stop_otherwise(goal, kept, stop):
+    assert goal_types.stop_from(goal, kept) == stop
 
 
 @pytest.mark.parametrize(
@@ -108,12 +115,16 @@ def test_the_stop_reads_plan_only_for_a_goal_from_before_and_the_stored_stop_oth
         ({"status": "met", "plan_approved_at": "2026-12-01"}, "build"),
         # A goal that only plans stays in plan once its plan is approved, until Build this plan.
         ({"status": "paused", "plan_approved_at": "2026-12-01", "plan_only": True}, "plan"),
-        # A stored stage is the goal's stage.
-        ({"status": "active", "plan_approved_at": "2026-12-01", "stage": "plan"}, "plan"),
     ],
 )
-def test_a_goals_stage_is_the_stored_one_else_its_status_and_plan_say_it(goal, stage):
-    assert goal_types.stage(None, {"id": "g-x", "goal_type": "spec", **goal}) == stage  # type: ignore[arg-type]
+def test_a_goals_stage_is_the_one_its_status_and_plan_say_when_it_stores_none(goal, stage):
+    assert goal_types.stage_from(goal, goal_types.Stored("spec")) == stage
+
+
+def test_a_stored_stage_is_the_goals_stage_when_its_type_has_it():
+    approved = {"status": "active", "plan_approved_at": "2026-12-01"}
+    assert goal_types.stage_from(approved, goal_types.Stored("spec", stage="plan")) == "plan"
+    assert goal_types.stage_from(approved, goal_types.Stored("spec", stage="review")) == "build"
 
 
 @pytest.mark.db
@@ -184,16 +195,15 @@ def test_a_new_goal_stores_the_type_it_was_made_as_and_its_stop(world):  # noqa:
     specced = _feature(client, spec={"name": "exports-prd.md", "text": "Export the data."})
     planned_only = _feature(client, plan_only=True)
 
-    assert [(g["goal_type"], g["stops_after"], g["plan_only"]) for g in (issues, described, specced)] == [
+    made = (issues, described, specced, planned_only)
+    assert [(*kept(g["id"]), g["plan_only"]) for g in made] == [
         ("issues", "build", False),
         ("describe", "build", False),
         ("spec", "build", False),
+        ("describe", "plan", True),
     ]
-    assert (planned_only["goal_type"], planned_only["stops_after"], planned_only["plan_only"]) == (
-        "describe",
-        "plan",
-        True,
-    )
+    # The goal's row as the routes serve it leaves them out: only goal_types reads them.
+    assert not {"goal_type", "stops_after", "stage"} & {key for g in made for key in g}
     # Nothing works out a stage for a new goal yet: the module says it from the goal's status.
     with db.connect() as conn:
         assert goal_types.stage(conn, store.get(conn, described["id"])) == "plan"
@@ -203,7 +213,7 @@ def test_a_new_goal_stores_the_type_it_was_made_as_and_its_stop(world):  # noqa:
 def test_a_new_watching_goal_stores_the_watch_type_and_builds(api, budgets_stop):  # noqa: F811
     goal = _made(api, _label())
 
-    assert (goal["goal_type"], goal["stops_after"], goal["plan_only"]) == ("watch", "build", False)
+    assert (*kept(goal["id"]), goal["plan_only"]) == ("watch", "build", False)
 
 
 @pytest.mark.db
@@ -220,6 +230,7 @@ def test_build_this_plan_moves_the_stop_to_build_with_plan_only_cleared(world): 
 
     assert built.status_code == 200, built.text
     goal = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
-    assert (goal["status"], goal["stops_after"], goal["plan_only"]) == ("active", "build", False)
+    assert (goal["status"], *kept(goal["id"]), goal["plan_only"]) == ("active", "describe", "build", False)
+    assert "stops_after" not in goal
     with db.connect() as conn:
         assert (goal_types.stops_after(conn, goal), goal_types.stage(conn, goal)) == ("build", "build")

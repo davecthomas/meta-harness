@@ -1258,11 +1258,12 @@ Every type plans, then builds. A watching goal and the Self-healing system never
 (`steps/sources.ts`) name other kinds or other stops.
 
 A goal stores its type (`goal_type`) and the stage it stops after (`stops_after`). It also has a column for the stage
-it is in (`stage`), which no code writes yet. Only `goal_types` reads these columns. The planner's decisions still
-read `plan_only`, `specs.from_text`, `intake.takes_in` and `goal_moves.watching`. The create route stores the type the goal's fields make it (`goal_types.for_new`)
-and its stop: `plan` for a plan-only goal, else the type's last stage. The create route and Build this plan write
-`plan_only` beside the stop (`goal_types.stop_fields`), so code from before still stops a plan-only goal. A goal
-from before these columns, or one old code makes during a deploy, has none of them:
+it is in (`stage`), which no code writes yet. Only `goal_types` reads these columns, and the goal rows the routes
+serve leave them out (`store.TYPE_COLUMNS`). The planner's decisions still read `plan_only`, `specs.from_text`,
+`intake.takes_in` and `goal_moves.watching`. The create route stores the type the goal's fields make it
+(`goal_types.for_new`) and its stop: `plan` for a plan-only goal, else the type's last stage. The create route and
+Build this plan write `plan_only` beside the stop (`goal_types.stop_fields`), so code from before still stops a
+plan-only goal. A goal from before these columns, or one old code makes during a deploy, has none of them:
 
 - `goal_types.of` works the type out from its fields. A watch of System health's label on a sysadmin goal is
   `self_healing` (`self_healing.is_goal`), and any other watch is `watch`. A saved specification makes `spec`, a

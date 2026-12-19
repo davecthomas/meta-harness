@@ -14,7 +14,7 @@ from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
 from meta_harness.health import rules
 from meta_harness.health import settings as health_settings
-from meta_harness.planner import label_watch, reach, repo_pick, self_healing, store, watch
+from meta_harness.planner import goal_types, label_watch, reach, repo_pick, self_healing, store, watch
 from meta_harness.planner.service import create_app
 from meta_harness.trackers import Trackers
 from meta_harness.trackers import registry as tracker_registry
@@ -112,7 +112,9 @@ def test_the_cards_goal_stores_the_self_healing_type_and_never_stops_after_its_p
 
     goal = _started(client)
 
-    assert (goal["goal_type"], goal["stops_after"], goal["plan_only"]) == ("self_healing", "build", False)
+    with db.connect() as conn:
+        kept = goal_types.stored(conn, goal["id"])
+    assert (kept.goal_type, kept.stops_after, goal["plan_only"]) == ("self_healing", "build", False)
 
 
 def test_anyone_but_a_sysadmin_is_refused_the_card(jira_world):

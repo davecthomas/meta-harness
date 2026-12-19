@@ -51,8 +51,11 @@ GOAL_COLUMNS = (
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
     "create_epic, epic_ref, source, plan_only, audience, repo_reasons, start_after, start_after_refs, watch, intake_at, "
-    "budget_reached_month, goal_type, stops_after, stage"
+    "budget_reached_month"
 )
+# The goal's type, the stage it stops after and the stage it is in. The store writes them, only goal_types reads
+# them, and the goal rows the routes serve leave them out.
+TYPE_COLUMNS = ("goal_type", "stops_after", "stage")
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
 # full: the same, and a clean pull request merges by itself (auto_merge).
@@ -382,7 +385,8 @@ def update(
     """Change title, statement, label, repos, auto_merge, priority, max_usd, budget_mode,
     budget_overage_percent, max_parallel, strict_issues, provenance, plan_only, stops_after, repo_reasons or status.
     Returns (goal, the fields that changed with their old values). plan_only and stops_after change together
-    (goal_types.stop_fields).
+    (goal_types.stop_fields). stops_after is written, and left out of the goal and of what changed, as the goal
+    rows the routes serve leave it out (TYPE_COLUMNS).
 
     only_if: change nothing unless the goal's status is this one when its row is locked.
 
@@ -420,7 +424,9 @@ def update(
     if "start_after" in fields:
         fields["start_after"] = fields["start_after"] or None
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(f"SELECT {GOAL_COLUMNS} FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
+        cur.execute(
+            f"SELECT {GOAL_COLUMNS}, {', '.join(TYPE_COLUMNS)} FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,)
+        )
         row = cur.fetchone()
         if row is None or not owners.allowed(row):
             raise NotFound(goal_id)
@@ -494,7 +500,7 @@ def update(
             f"UPDATE planner.goal SET {', '.join(sets)} WHERE id = %s RETURNING {GOAL_COLUMNS}",
             [*values, goal_id],
         )
-        return _goal(cur.fetchone()), changed
+        return _goal(cur.fetchone()), {k: v for k, v in changed.items() if k not in TYPE_COLUMNS}
 
 
 def record_spend(
@@ -1420,6 +1426,8 @@ def _lists(row: dict) -> dict:
 
 
 def _goal(row: dict) -> dict:
+    for column in TYPE_COLUMNS:
+        row.pop(column, None)
     row.update(_lists(row))
     row["autonomy"] = autonomy_of(row)
     row["intake_at"] = row["intake_at"].isoformat() if row["intake_at"] else None

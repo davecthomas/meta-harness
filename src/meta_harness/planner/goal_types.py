@@ -3,11 +3,12 @@
     GET /v1/goals/types   every goal type: its stages in order, the ones it may stop after, where its work comes
                           from, and whether only a sysadmin may start it
 
-A type is one record in TYPES, in the order New goal offers them. A goal stores its type (`goal_type`), the stage it
-stops after (`stops_after`) and the stage it is in (`stage`), and this module reads those columns: `of`,
-`stops_after` and `stage`. A goal saved before them, or by code from before them while a deploy runs old and new
-code side by side, has none. Its type is worked out from the fields that said it before (`worked_out`), its stop
-from `plan_only`, and its stage from its status and its plan's approval.
+A type is one record in TYPES, in the order New goal offers them. A goal stores its type (`goal_type`) and the stage
+it stops after (`stops_after`), beside a column for the stage it is in (`stage`) that no code writes yet. This
+module is the one reader of those columns (`of`, `stops_after` and `stage`), and the goal rows the routes serve
+leave them out (store.TYPE_COLUMNS). A goal saved before them, or by code from before them while a deploy runs old
+and new code side by side, has none. Its type is worked out from the fields that said it before (`worked_out`), its
+stop from `plan_only`, and its stage from its status and its plan's approval.
 
 `plan_only` is written beside the stop (`stop_fields`), so code from before stops a goal that stops after plan.
 """
@@ -19,7 +20,7 @@ from typing import Any
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness.planner import self_healing, specs, store
+from meta_harness.planner import self_healing, store
 
 # The stages, in the order a goal's work goes through them.
 PLAN, BUILD = "plan", "build"
@@ -70,37 +71,68 @@ def worked_out(goal: Mapping[str, Any], has_spec: bool) -> GoalType:
     return ISSUES
 
 
-def of(conn: psycopg.Connection, goal: Mapping[str, Any]) -> GoalType:
+@dataclasses.dataclass(frozen=True)
+class Stored:
+    """What a goal stores of its type, its stop and its stage, each None when it has none, and whether it has a
+    specification saved, which a goal with no stored type gets its type from."""
+
+    goal_type: str | None = None
+    stops_after: str | None = None
+    stage: str | None = None
+    has_spec: bool = False
+
+
+def stored(conn: psycopg.Connection, goal_id: str) -> Stored:
+    """What the goal stores, in one read. The specification is looked for only when no type is stored."""
+    row = conn.execute(
+        "SELECT g.goal_type, g.stops_after, g.stage, g.goal_type IS NULL AND EXISTS "
+        "(SELECT 1 FROM planner.goal_spec s WHERE s.goal_id = g.id) FROM planner.goal g WHERE g.id = %s",
+        (goal_id,),
+    ).fetchone()
+    return Stored(row[0], row[1], row[2], bool(row[3])) if row else Stored()
+
+
+def type_from(goal: Mapping[str, Any], kept: Stored) -> GoalType:
     """The goal's type: the one it stores, else the one its fields make it (worked_out)."""
-    stored = _BY_NAME.get(goal.get("goal_type") or "")
-    if stored is not None:
-        return stored
-    return worked_out(goal, specs.summary(conn, goal["id"]) is not None)
+    return _BY_NAME.get(kept.goal_type or "") or worked_out(goal, kept.has_spec)
 
 
-def stops_after(conn: psycopg.Connection, goal: Mapping[str, Any]) -> str:
+def stop_from(goal: Mapping[str, Any], kept: Stored) -> str:
     """The stage the goal stops after. plan_only, which code from before writes and reads, says plan. A stored stop
     of plan with plan_only cleared was cleared by code from before, whose Build this plan knew only plan_only, so the
     goal builds. Otherwise the stop the goal stores, else its type's last stage."""
     if goal.get("plan_only"):
         return PLAN
-    kind = of(conn, goal)
-    stored = goal.get("stops_after")
-    if stored in kind.may_stop_after and stored != PLAN:
-        return str(stored)
+    kind = type_from(goal, kept)
+    if kept.stops_after in kind.may_stop_after and kept.stops_after != PLAN:
+        return str(kept.stops_after)
     return kind.last
 
 
-def stage(conn: psycopg.Connection, goal: Mapping[str, Any]) -> str:
+def stage_from(goal: Mapping[str, Any], kept: Stored) -> str:
     """The stage the goal is in: the one it stores, else the one its status and its plan say. A goal is in plan
     until its plan is approved, and again while it is planned again. Once its plan is approved it builds, unless it
     stops after plan, when it stays in plan."""
-    stored = goal.get("stage")
-    if stored and stored in of(conn, goal).stages:
-        return str(stored)
+    if kept.stage and kept.stage in type_from(goal, kept).stages:
+        return kept.stage
     if goal.get("status") == "planning" or not goal.get("plan_approved_at"):
         return PLAN
-    return PLAN if stops_after(conn, goal) == PLAN else BUILD
+    return PLAN if stop_from(goal, kept) == PLAN else BUILD
+
+
+def of(conn: psycopg.Connection, goal: Mapping[str, Any]) -> GoalType:
+    """The goal's type (type_from)."""
+    return type_from(goal, stored(conn, goal["id"]))
+
+
+def stops_after(conn: psycopg.Connection, goal: Mapping[str, Any]) -> str:
+    """The stage the goal stops after (stop_from)."""
+    return stop_from(goal, stored(conn, goal["id"]))
+
+
+def stage(conn: psycopg.Connection, goal: Mapping[str, Any]) -> str:
+    """The stage the goal is in (stage_from)."""
+    return stage_from(goal, stored(conn, goal["id"]))
 
 
 def stop_fields(stop: str) -> dict[str, Any]:
