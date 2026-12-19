@@ -1,5 +1,5 @@
 """Every place that needs a goal's type, its stop or its stage asks goal_types, and none works them out from the fields
-that said them before (docs/specs/goal-from-a-document.md, step 2; docs/technical-design.md, "Goal types")."""
+that said them before (docs/technical-design.md, "Goal types")."""
 
 import ast
 import uuid
