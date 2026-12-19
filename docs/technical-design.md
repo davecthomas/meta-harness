@@ -1233,9 +1233,12 @@ pressed, and leaving with answers given asks first.
 1. What the goal starts from: one card for each goal type the planner serves (`GET /v1/goals/types`), in its order:
    issues that already exist, a document, a description, a label to watch and, for a sysadmin only, the
    Self-healing system. Each card's label and words come with the list, from `said.GOAL_TYPE_CARDS`. The console
-   keeps each card's icon, keyed by the type's name, which is also its value in the address (`?from=`), and a label
-   for each, which it shows until it reads the list. When the read fails, the step says why and still offers the
-   cards by their labels (`steps/sources.ts` `cardsOf`).
+   keeps each card's icon, keyed by the type's name, which is also its value in the address (`?from=`). It also keeps
+   a label and a sysadmin flag for each card (`steps/sources.ts` `cardsOf`). Until the first read of the list ends,
+   the step says it is reading it. When the read fails, the step says why and still offers the cards by those labels.
+   Until the list arrives, and when it cannot be read, the kept flag decides which cards a person sees and whether
+   New goal takes an address that names a sysadmin's start, such as the Self-healing system's. A planner from before
+   the cards serves no label, and the card shows the kept one.
 2. Its repositories and issue tracker. With one repo registered, it starts chosen. The tracker starts as the default,
    with its `goal_defaults`. Issues need a real tracker. A spec or a description may use the built-in one, which keeps
    the planned tasks in Muxxy.

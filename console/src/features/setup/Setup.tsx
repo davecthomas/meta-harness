@@ -19,8 +19,7 @@ import { NotSent, useAction, type Run } from "../../action";
 // What a goal can start from, each with the New goal address that has it chosen.
 export const STARTS = [
   { key: "label", title: "A label", says: "Muxxy works on the open issues with that label.", to: "/goals/new?from=issues&step=2" },
-  { key: "epic", title: "An epic", says: "Pick an epic. A planner splits it into tasks.", to: "/goals/new?from=spec&step=2&spec=issue" },
-  { key: "spec", title: "A spec", says: "Upload a document or pick one from a repo. A planner splits it into tasks.", to: "/goals/new?from=spec&step=2&spec=repo" },
+  { key: "document", title: "A document", says: "Pick a file in a repo, an epic or an issue, or upload one. Muxxy reviews it, improves it, plans it into tasks and builds them.", to: "/goals/new?from=spec&step=2" },
   { key: "prompt", title: "A prompt", says: "Say what you want built or fixed. A planner splits it into tasks.", to: "/goals/new?from=describe&step=2" },
 ] as const;
 

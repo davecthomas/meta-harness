@@ -28,7 +28,7 @@ they used to make the goal.
      sentence. The tracker and its settings are locked.
   3. **The third step**, by the goal's source, as on New goal:
      - Issues that already exist: the label and Pick issues. The tracker's switches are locked.
-     - A spec or an epic: the spec, locked.
+     - A document: the document, locked.
      - I'll describe it: the description, with Improve with AI.
      - Watch a label: the label.
 

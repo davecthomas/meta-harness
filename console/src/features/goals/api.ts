@@ -226,11 +226,11 @@ export interface DocumentReviewShown {
 }
 
 // A goal type as the planner serves it (GET /v1/goals/types), with its card in New goal's step 1: the label, and
-// what the card says under it.
+// what the card says under it. A planner from before the cards serves neither.
 export interface GoalTypeShown {
   name: string;
-  label: string;
-  says: string;
+  label?: string;
+  says?: string;
   stages: Stage[];
   may_stop_after: Stage[];
   comes_from: string;
@@ -663,7 +663,7 @@ export const goalsApi = {
   budgetCeiling: () => read<{ ceiling_usd: string }>("/v1/goals/budget-ceiling", { on: ["config"] }),
   // Every goal type, as New goal offers them (planner/goal_types.py served): its card, which step 1 draws, its stages
   // in order and the stages it may stop after, which Stop after offers.
-  goalTypes: () => read<{ types: GoalTypeShown[] }>("/v1/goals/types", { on: ["config"] }),
+  goalTypes: () => read<{ types: GoalTypeShown[] }>("/v1/goals/types", { on: [] }),
   limits: () => read<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits", { on: ["config"] }),
   createGoal: (body: Record<string, unknown>) => send<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }, { changes: [{ kinds: ["goal", "needs"] }] }),
   // Goals from labels: every label on the registered repos' open issues, a label's issues, and a drafted goal.

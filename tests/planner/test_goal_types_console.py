@@ -1,8 +1,9 @@
 """New goal's step 1 draws its cards from the planner's list of goal types (planner/goal_types.py `served`), and each
 card's label and words are said once, in said.py (said.GOAL_TYPE_CARDS). The console keeps each start's icon, and a
-label for each until the list is read or when it cannot be (console/src/features/goals/steps/sources.ts). These tests
-hold the console to the planner: the same five starts in the same order, the same stops, the same labels and the same
-one card for a sysadmin, no card's words anywhere in the console, and Help naming each card by its label."""
+label and a sysadmin flag for each until the list is read or when it cannot be
+(console/src/features/goals/steps/sources.ts). These tests hold the console to the planner: the same five starts in
+the same order, the same stops, the same labels and the same one card for a sysadmin, no exact copy of a card's words
+in a console file, and Help naming each card by its label."""
 
 import re
 from pathlib import Path
@@ -52,7 +53,8 @@ def test_the_labels_the_console_shows_until_the_list_is_read_are_the_planners():
 
 
 def test_no_card_says_its_words_in_the_console():
-    """A card's words come only from the list, so a change to them in said.py shows in step 1 with no console change."""
+    """No console file holds an exact copy of a card's words: they come only from the list, so a change to them in
+    said.py shows in step 1 with no console change. A copy with other words in it is the reader's to catch."""
     words = {name: says for name, (_, says) in said.GOAL_TYPE_CARDS.items()}
     found = [
         (path.relative_to(CONSOLE).as_posix(), name)
