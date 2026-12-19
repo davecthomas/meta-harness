@@ -741,9 +741,9 @@ def create_app(
         return planned, waiting
 
     def fixes_of(goal_id: str, links: list[dict]) -> set[str]:
-        """The goal's issues whose task fixes its document (task_kinds.DOCUMENT_FIX), however it ended: no plan plans over
-        one, since the improve stage ran it from its own prompt. A task made before kinds were kept is known as before
-        (tests/test_compat.py LEGACY): its issue is one a fix of the goal's document was filed as.
+        """The goal's issues whose task fixes its document (task_kinds.DOCUMENT_FIX), however it ended: no plan plans
+        over one, since the improve stage ran it from its own prompt. A task made before kinds were kept is known as
+        before (fixes_before_kinds).
 
         Raises:
             PlanError: The Task API would not list the goal's tasks.
@@ -757,9 +757,13 @@ def create_app(
             raise planning.PlanError(f"the goal's tasks could not be read: {err}") from err
         kind = {task_id: task_kinds.of(found.get(task_id) or {}) for task_id in tasked}
         fixes = {ref for task_id, ref in tasked.items() if kind[task_id] == task_kinds.DOCUMENT_FIX}
-        if None in kind.values():
-            fixes |= {fix.ref for fix in document_fix.rows(goal_id) if fix.ref and fix.ref in tasked.values()}
-        return fixes
+        before = {ref for task_id, ref in tasked.items() if kind[task_id] is None}
+        return fixes | (fixes_before_kinds(goal_id, before) if before else set())
+
+    def fixes_before_kinds(goal_id: str, refs: set[str]) -> set[str]:
+        """Of these issues of the goal, whose tasks were made before kinds were kept, the ones a fix of its document
+        was filed as (tests/test_compat.py LEGACY)."""
+        return {fix.ref for fix in document_fix.rows(goal_id) if fix.ref in refs}
 
     def with_latest(goal_id: str) -> tuple[dict, dict | None]:
         """The goal and its newest plan, which tells a stranded intake from one with a plan of its own."""

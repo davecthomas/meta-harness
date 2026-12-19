@@ -941,6 +941,36 @@ async def test_a_merge_refused_for_a_rule_a_person_meets_names_the_pull_request_
     assert "405" not in result.outcome_reason and "approving review" not in result.outcome_reason
 
 
+@pytest.mark.parametrize(
+    ("detail", "held"),
+    [
+        ("held for an operator: it changes deploy/vm/boot.sh. Read the change.", "operator"),
+        ("held for its owner: it fixes the document docs/a.md and changes src/app.py too.", "improve"),
+        # A merge's answer from before `held` was sent says who it waits on in its words alone (workflows.held_of).
+        ("held for an operator: it changes deploy/vm/boot.sh. Read the change.", ""),
+        ("held for its owner: it fixes the document docs/a.md and changes src/app.py too.", ""),
+    ],
+)
+async def test_a_merge_muxxy_held_says_who_it_waits_on_and_never_that_github_refused_it(env, detail, held):
+    refused = MergeResult(state="blocked", head_sha="c0", detail=detail, held=held)
+    script = Script(verdicts=[CLEAN], auto_merge=True, merges=[refused])
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "clean"
+    assert result.outcome_reason == f"The review passed. Pull request #7 is {detail}"
+
+
+def test_who_a_held_merge_waits_on_is_its_answers_held_or_before_it_was_sent_its_words():
+    from meta_harness.run_service import workflows
+
+    assert workflows.held_of(MergeResult(state="blocked", detail="anything", held="improve")) == "improve"
+    assert workflows.held_of(MergeResult(state="blocked", detail="held for an operator: x")) == "operator"
+    assert workflows.held_of(MergeResult(state="blocked", detail="held for its owner: x")) == "improve"
+    assert workflows.held_of(MergeResult(state="blocked", detail="405: approving review required")) == ""
+    assert workflows.held_of(MergeResult(state="conflict", detail="held for an operator: x")) == ""
+
+
 async def test_a_merge_refused_while_a_check_stopped_names_the_check_and_never_says_it_failed(env):
     """The task ends ready with merge_refused_check_stopped (supervisor/failures.py CAUSES), and the Task Manager sends
     it back through its review loop, whose wait starts the check again."""

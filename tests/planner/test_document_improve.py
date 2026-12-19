@@ -1468,6 +1468,52 @@ def test_a_canceled_fix_task_of_an_active_goal_is_never_made_again_from_its_issu
     assert len(tasks.tasks) == made and fix["status"] == "canceled", "it runs again only on Improve again"
 
 
+def test_the_fix_task_is_an_active_goals_task_to_the_task_manager_by_its_kind_or_before_kinds_by_its_fix(
+    world,  # noqa: F811
+    host,
+):
+    from meta_harness.supervisor import loop
+
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fix = _fix_task(tasks, goal)
+    row = _read_goal(goal)
+
+    assert loop._goal_state(row, fix) == "active"
+    assert loop._goal_state(row, {"id": "t-other", "kind": ""}) == "reviewing"
+    # A fix task made before kinds were kept has none: it is the task of the fix under way, as the planner keeps it.
+    assert loop._goal_state(row, {"id": fix["id"]}) == "active"
+    assert loop._goal_state(row, {"id": "t-other"}) == "reviewing"
+    assert loop._goal_state(None, fix) == "none"
+
+
+@pytest.mark.parametrize("before_kinds", [False, True])
+def test_a_merged_fix_issue_its_tracker_keeps_open_is_never_planned_by_its_tasks_kind_or_before_kinds_by_its_fix(
+    world,  # noqa: F811
+    host,
+    told,
+    before_kinds,
+):
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fix = _fix_task(tasks, goal)
+    if before_kinds:
+        # A fix task made before kinds were kept has none: the planner's record of its fix says.
+        del fix["kind"]
+    _merged(client, tasks, host, goal)
+
+    planning = document_reviews.ends(
+        client, events, tasks, goal, {**document_reviews.CLEAN, "previous": [{"id": "d1-1", "fixed": True}]}
+    )
+
+    assert planning["status"] == "planning" and tracker.issues[fix["external_ref"]].state == "open"
+    assert f"## {fix['external_ref']}" not in tasks.tasks[planning["plan_task_id"]]["description"]
+
+
 def test_the_shared_review_run_reads_the_review_after_a_fix_as_any_other(world, host):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)

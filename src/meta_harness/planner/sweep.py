@@ -51,6 +51,10 @@ is recorded the same way, once for each pull request, and the task stays
 canceled, so costs by outcome see it (cost_facts.py). A task reopened or
 started over has a second pull request, whose end is its own.
 
+A goal no sweep covers whose tasks still run, one that reviews its
+document, gets the same watch of its pull requests and the same progress
+notes to its trackers at each of its turns (watch_goal).
+
 Last, a sweep checks whether the goal is met: it has held at least one issue,
 every issue it holds is closed, its label has no open issue it could take in,
 and none of its tasks is queued, blocked, running or waiting on an operator.
