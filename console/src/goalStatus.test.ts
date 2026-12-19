@@ -1,25 +1,23 @@
-// A goal's status reads how it ended from the planner (planner/goal_types.py ending), and an older planner's goal,
-// served with no ending, keeps the rule from before.
+// A goal's status reads how it ended from the planner (planner/goal_types.py ending), which serves it on every goal
+// row and every short list of goals.
 import { expect, test } from "vitest";
 import { goalStatus } from "./api";
 
-test("a goal shows the ending the planner serves, whatever plan_only says", () => {
-  expect(goalStatus({ status: "paused", started_at: "x", plan_only: false, plan_approved_at: "x", ending: "planned" })).toBe("planned");
-  expect(goalStatus({ status: "paused", started_at: "x", plan_only: true, plan_approved_at: "x", ending: null })).toBe("paused");
-  expect(goalStatus({ status: "paused", started_at: null, plan_only: true, plan_approved_at: "x", ending: null })).toBe("not_started");
-  expect(goalStatus({ status: "active", started_at: "x", plan_only: false, plan_approved_at: "x", ending: null })).toBe("active");
-});
-
-test("a goal served with no ending is planned when it only plans and its plan is approved", () => {
-  expect(goalStatus({ status: "paused", started_at: "x", plan_only: true, plan_approved_at: "x" })).toBe("planned");
-  expect(goalStatus({ status: "paused", started_at: "x", plan_only: true, plan_approved_at: null })).toBe("paused");
-  expect(goalStatus({ status: "paused", started_at: "x", plan_only: false, plan_approved_at: "x" })).toBe("paused");
-  expect(goalStatus({ status: "paused", started_at: null })).toBe("not_started");
-});
-
-test("a goal in a short list shows how it ended, and one from an older planner with no started_at shows its status", () => {
+test("a goal shows the ending the planner serves", () => {
   expect(goalStatus({ status: "paused", started_at: "x", ending: "planned" })).toBe("planned");
+  expect(goalStatus({ status: "paused", started_at: "x", ending: "accepted" })).toBe("accepted");
+  expect(goalStatus({ status: "paused", started_at: "x", ending: null })).toBe("paused");
+  expect(goalStatus({ status: "active", started_at: "x", ending: null })).toBe("active");
+});
+
+test("a goal with no ending shows its status, and a paused one that never started is not started", () => {
   expect(goalStatus({ status: "paused", started_at: null, ending: null })).toBe("not_started");
+  // Met and canceled say how a goal that ended its work ended: the planner serves them no ending.
+  expect(goalStatus({ status: "met", started_at: "x", ending: null })).toBe("met");
+  expect(goalStatus({ status: "canceled", started_at: null, ending: null })).toBe("canceled");
+});
+
+test("a goal shown from no more than its status shows its status", () => {
   expect(goalStatus({ status: "paused" })).toBe("paused");
   expect(goalStatus({ status: "active" })).toBe("active");
 });

@@ -20,7 +20,6 @@ const GOAL = {
   autonomy: "full",
   adversarial_review: true,
   create_epic: false,
-  plan_only: true,
   stop: "plan",
   source: ["billing"],
   max_usd: "25.50",
@@ -94,14 +93,17 @@ test("while the list of goal types cannot be read, the form says why and offers 
   expect(result.current.stopChoices).toEqual(["review", "improve", "plan", "build"]);
   expect(result.current.stopsAfter).toBe("build");
   expect(result.current.reviewsFirst).toBe(false);
-  // A stop before the plan, in the order of every stage.
+  // A goal with no document has no stage before its plan, so its button never says it reviews.
   act(() => result.current.setStopAfter("improve"));
-  expect(result.current.stopsBeforePlan).toBe(true);
+  expect(result.current.stopsBeforePlan).toBe(false);
   act(() => result.current.setStopAfter("plan"));
   expect([result.current.stopsBeforePlan, result.current.plansOnly]).toEqual([false, true]);
-  // A document is reviewed before it is planned, whatever the list would say.
+  // A document is reviewed before it is planned, whatever the list would say: a stop before the plan, in the order of
+  // every stage.
   act(() => result.current.setSource("spec"));
   expect(result.current.reviewsFirst).toBe(true);
+  act(() => result.current.setStopAfter("improve"));
+  expect(result.current.stopsBeforePlan).toBe(true);
   // A watching goal plans each issue as it comes: it is offered no stop.
   act(() => result.current.setSource("watch"));
   expect([result.current.stopChoices, result.current.stopsAfter]).toEqual([[], null]);

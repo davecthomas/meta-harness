@@ -6,11 +6,11 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { Anchor, Badge, Button, Checkbox, Group, Progress, SegmentedControl, Select, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
-import { goalLabel, goalTitle, api, type Goal } from "../../api";
+import { OPEN_GOAL_STATUSES, goalLabel, goalTitle, api, type Goal } from "../../api";
 import { goalBadge } from "../../components/Outside";
 import { useReadPages } from "../../readPages";
 import { Refreshing } from "../../components/Refreshing";
-import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
+import { PAGE } from "./goalsToWaitFor";
 import { useRowKeys } from "../../components/rowKeys";
 import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
@@ -20,7 +20,7 @@ import { RowCards } from "../../components/RowCards";
 import { type Head, DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
-  open: { label: "Open", statuses: OPEN_STATUSES },
+  open: { label: "Open", statuses: OPEN_GOAL_STATUSES },
   met: { label: "Met", statuses: ["met"] },
   canceled: { label: "Canceled", statuses: ["canceled"] },
   ended: { label: "Ended", statuses: ["met", "canceled"] },

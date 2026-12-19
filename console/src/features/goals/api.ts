@@ -2,11 +2,11 @@ import type { Need } from "./needActions";
 import { SAVES_NOTHING, listed, query, read, type Kind, type Read, send, shows } from "../../client";
 import { rowsAre } from "../../data";
 import { pageWith } from "../tasks/api";
-import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
+import { PAGE } from "./goalsToWaitFor";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import { refInPath } from "../trackers/refs";
 import { WRITING } from "../narratives/api";
-import type { Diagnosis, Goal, GoalShown, IssueLink, MhEvent, Page, Stage } from "../../api";
+import { OPEN_GOAL_STATUSES, type Diagnosis, type Goal, type GoalShown, type IssueLink, type MhEvent, type Page, type Stage } from "../../api";
 import type { Served } from "../../said";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 import type { DescriptionsFound, FoundKey, IssueList } from "./issueFinder";
@@ -207,8 +207,8 @@ export interface ReviewShown {
 // what the card says under it. A planner from before the cards serves neither.
 export interface GoalTypeShown {
   name: string;
-  label?: string;
-  says?: string;
+  label: string;
+  says: string;
   stages: Stage[];
   may_stop_after: Stage[];
   sysadmin: boolean;
@@ -625,7 +625,7 @@ export const goalsApi = {
     ),
   // The goals that have not ended: one read for every part that shows them, each picking its own. page: which
   // page of the most one read serves. A part that must see every open goal reads them all (openGoals.ts).
-  openGoals: (page = 0): Read<Page<Goal>> => goalsApi.goals(OPEN_STATUSES, page * PAGE, PAGE),
+  openGoals: (page = 0): Read<Page<Goal>> => goalsApi.goals(OPEN_GOAL_STATUSES, page * PAGE, PAGE),
   goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: GOAL_ROW, goal: id, row: "goal" }),
   // The newest goals met, as their events, oldest first: the Inbox tells the person of each new one, so it is
   // read in view or not.
@@ -882,10 +882,9 @@ export const goalsApi = {
   // Starts one goal from items of a goal's What's left (planner/start_items.py), each by its key: a suggestion's
   // id, or an issue's ref. stop: the stage the goal stops after. "plan" is "Plan it first", so the goal stops once
   // its plan is approved, until Build this plan; its plan then waits for the operator, or approves itself. "build"
-  // is "Plan and build". plan_only goes beside it, until a later change takes it out: a planner from before reads
-  // only plan_only, and takes a start that leaves it out as Plan it first. already: the same items had started it.
+  // is "Plan and build". already: the same items had started it.
   startFromItems: (id: string, items: string[], stop: Stage) =>
-    send<{ goal_id: string; already: boolean }>(`/v1/goals/${id}/whats-left/goal`, { method: "POST", body: JSON.stringify({ items, stops_after: stop, plan_only: stop === "plan" }) }, { changes: [{ kinds: ["goal", "needs"] }] }),
+    send<{ goal_id: string; already: boolean }>(`/v1/goals/${id}/whats-left/goal`, { method: "POST", body: JSON.stringify({ items, stops_after: stop }) }, { changes: [{ kinds: ["goal", "needs"] }] }),
   goalIssuesChecked: (id: string) => read<GoalIssues>(`/v1/goals/${id}/issues`, { on: ["issue", "task", "goal"], goal: id }),
 };
 
