@@ -1373,7 +1373,7 @@ async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_h
 
 
 async def end_by_pull_request(
-    goal: dict, task: dict, pull: PullRequest, tasks: TaskClient, events: Events, result: SweepResult
+    goal: dict | None, task: dict, pull: PullRequest, tasks: TaskClient, events: Events, result: SweepResult
 ) -> None:
     """A merged pull request closes its task; one closed without merging cancels it (pulls.end_of). One the wait for its
     checks closed and GitHub would not reopen ends nothing: a person reopens it (pulls.left_closed). The sweep's watch
