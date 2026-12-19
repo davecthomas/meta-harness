@@ -5,7 +5,7 @@ import { RunsStep } from "./steps/RunsStep";
 import { LabelIssues } from "./steps/LabelIssues";
 import { useGoalForm } from "./steps/useGoalForm";
 import { SelfHealingSet } from "./steps/SelfHealingSet";
-import { isSource, offers, type Source } from "./steps/sources";
+import { cardsFor, cardsOf, isSource, offers, type Source } from "./steps/sources";
 import { adminApi } from "../admin/api";
 import { speaking } from "../speech/SpeakButton";
 import { usePageTitle } from "../../components/ui";
@@ -72,10 +72,12 @@ export function NewGoal() {
   // Which panel is open, and the source chosen, live in the address: Back steps back one panel.
   const [params, setParams] = useSearchParams();
   const step = Math.min(4, Math.max(1, Number(params.get("step")) || 1));
-  // Only a sysadmin sees the Self-healing system card, so for anyone else an address that names it names no start.
+  // Only a sysadmin sees a sysadmin's card, such as the Self-healing system's, so for anyone else an address that
+  // names it names no start. The cards are step 1's, from the list of goal types.
   const sysadmin = (useData(api.me()).data?.roles ?? []).includes("admin");
+  const offered = cardsFor(cardsOf(useData(api.goalTypes()).data?.types), sysadmin);
   const from = params.get("from");
-  const source = isSource(from) && (from !== "self_healing" || sysadmin) ? from : null;
+  const source = isSource(from) && offered.some((card) => card.value === from) ? from : null;
   function go(next: number, from: Source | null = source) {
     const kept = new URLSearchParams(params);
     kept.set("step", String(next));

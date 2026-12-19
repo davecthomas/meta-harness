@@ -18,6 +18,17 @@ afterEach(() => vi.unstubAllGlobals());
 
 const BASE = { description: "", settings: [], credentials: [], missing_credentials: [], signed_in: true, configured: true, writes_progress: true, issue_url_prefix: null, goal_settings: [], goal_defaults: {} };
 const TRACKERS = { default: "github", trackers: [{ ...BASE, scheme: "github", title: "GitHub Issues" }, { ...BASE, scheme: "mh", title: "None: no issue tracking", built_in: true }] };
+// The goal types as the planner serves them (GET /v1/goals/types): step 1 draws its cards from them.
+const kind = (name: string, label: string, says: string, may_stop_after = ["plan", "build"], sysadmin = false) => ({ name, label, says, stages: [...(may_stop_after.includes("review") ? ["review"] : []), "plan", "build"], may_stop_after, comes_from: name, sysadmin });
+const TYPES = {
+  types: [
+    kind("issues", "Issues that already exist", "Muxxy works on open issues as they are."),
+    kind("spec", "A document", "Muxxy reviews a document, improves it, plans it and builds it.", ["review", "plan", "build"]),
+    kind("describe", "I'll describe it", "A planner splits your description into tasks."),
+    kind("watch", "Watch a label", "Muxxy takes in each open issue with a label.", ["build"]),
+    kind("self_healing", "Self-healing system", "Muxxy fixes the problems System health finds.", ["build"], true),
+  ],
+};
 
 // A fake API over one repo. asked: every call, by method and address; created: each goal posted.
 function stub(created: Record<string, unknown>[], asked: string[] = [], extra: (url: string, init?: RequestInit) => Promise<Response> | null = () => null) {
@@ -29,6 +40,7 @@ function stub(created: Record<string, unknown>[], asked: string[] = [], extra: (
     if (answer) return answer;
     if (url === "/v1/repos" || url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/a" }] });
     if (url === "/v1/trackers") return respond(TRACKERS);
+    if (url === "/v1/goals/types") return respond(TYPES);
     if (url.startsWith("/v1/labels")) return respond({ repos: ["o/a"], labels: [{ label: "bug", total: 2, repos: { "o/a": 2 } }] });
     if (url === "/v1/goals/title") return respond({ title: "Add a CSV export" });
     if (url === "/v1/goals/draft")
@@ -282,6 +294,37 @@ test("a panel's pencil opens it again, and another source starts the goal's make
   expect(screen.getByTestId("answer-1").textContent).toBe("Issues that already exist");
 });
 
+test("step 1 draws each card's label and words from the planner's list of goal types, in its order", async () => {
+  const served = { types: [kind("describe", "Say what you want", "Muxxy plans what you say."), kind("spec", "A document", "Muxxy reviews it, plans it and builds it.", ["review", "plan", "build"])] };
+  stub([], [], (url) => (url === "/v1/goals/types" ? respond(served) : null));
+  show();
+
+  const describe = await screen.findByTestId("source-describe");
+  await waitFor(() => expect(describe.textContent).toContain("Muxxy plans what you say."));
+  expect(describe.textContent).toContain("Say what you want");
+  expect(screen.getByTestId("source-spec").textContent).toBe("A documentMuxxy reviews it, plans it and builds it.");
+  // Only the types the planner serves are cards, in its order.
+  expect(screen.getAllByTestId(/^source-/).map((card) => card.getAttribute("data-testid"))).toEqual(["source-describe", "source-spec"]);
+  expect(screen.queryByTestId("read-failed")).toBeNull();
+
+  await pick("describe");
+  expect(screen.getByTestId("answer-1").textContent).toBe("Say what you want");
+});
+
+test("when the list of goal types cannot be read, step 1 says why and still offers each card by its label", async () => {
+  stub([], [], (url) => (url === "/v1/goals/types" ? respond({ detail: "No such list." }, 404) : null));
+  show();
+
+  const failed = await screen.findByTestId("read-failed");
+  expect(failed.textContent).toContain("Could not read the kinds of goal");
+  expect(screen.getAllByTestId(/^source-/).map((card) => card.getAttribute("data-testid"))).toEqual(["source-issues", "source-spec", "source-describe", "source-watch"]);
+  expect(screen.getByTestId("source-spec").textContent).toBe("A document");
+
+  await pick("describe");
+  expect(screen.getByTestId("answer-1").textContent).toBe("I'll describe it");
+  expect(screen.getByTestId("step-2").getAttribute("data-open")).toBe("true");
+});
+
 test("issues that exist cannot be chosen with no issue tracker set up, and say why", async () => {
   stub([], [], (url) => (url === "/v1/trackers" ? respond({ default: "mh", trackers: [{ ...BASE, scheme: "mh", title: "None", built_in: true }] }) : null));
   show();
@@ -348,7 +391,7 @@ test.each([
 });
 
 test("Stop after offers only the stages the planner says a goal from a document may stop after", async () => {
-  const types = { types: [{ name: "spec", stages: ["review", "plan", "build"], may_stop_after: ["plan", "build"], comes_from: "text", sysadmin: false }] };
+  const types = { types: [kind("spec", "A document", "Muxxy reviews a document, plans it and builds it.", ["plan", "build"])] };
   stub([], [], (url) =>
     url === "/v1/goals/types" ? respond(types) : url === "/v1/goals/draft-from-spec" ? respond({ title: "Data export", statement: "Users can export their data as CSV.", spec: "exports-prd.md" }) : null,
   );

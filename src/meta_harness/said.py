@@ -2232,6 +2232,36 @@ def awaited(
     }
 
 
+# Each goal type's card in New goal's step 1, by the type's name (planner/goal_types.py): its label, and what it says
+# under the label. The planner serves them with the list of goal types (goal_types.served), and step 1 draws them.
+GOAL_TYPE_CARDS = {
+    "issues": (
+        "Issues that already exist",
+        "Muxxy works on open issues as they are. With a label, issues that get the label later join too, until the "
+        "goal is met. Choose them by label, pick them by hand, or use the ones assigned to Muxxy.",
+    ),
+    "spec": (
+        "A document",
+        "Muxxy reviews a technical design, spec, PRD or epic, improves it, plans it into tasks and builds them. You "
+        "pick where it stops.",
+    ),
+    "describe": (
+        "I'll describe it",
+        "A planner splits your description into tasks. Planning costs money. You approve the plan before any task "
+        "runs.",
+    ),
+    "watch": (
+        "Watch a label",
+        "Muxxy takes in each open issue with a label, now and later, and plans and fixes it. The goal stays open after "
+        "its issues close. You set a budget for each month.",
+    ),
+    "self_healing": (
+        "Self-healing system",
+        "Muxxy fixes the problems System health finds in Muxxy itself, and tests that each fix worked.",
+    ),
+}
+
+
 # How a goal that stopped after a stage ended, as its page and every list show it (goal_types.ending).
 ENDINGS = {
     "reviewed": "Reviewed: ready to build",

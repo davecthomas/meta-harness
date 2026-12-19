@@ -56,7 +56,6 @@ test("fromGoal fills each value from a goal row", () => {
   expect(f.reviews).toBe(true);
   expect(f.startAfter).toEqual(["g-0"]);
   expect(f.startNames).toEqual({ "g-0": "Earlier goal" });
-  expect(f.sourceAnswer).toBe("Issues that already exist");
   expect(f.whereAnswer).toContain("o/a, o/b");
   expect(f.madeAnswer).toBe("label billing");
   expect(f.runsAnswer).toContain("Plan only");

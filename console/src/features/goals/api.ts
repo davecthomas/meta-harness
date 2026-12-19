@@ -225,9 +225,12 @@ export interface DocumentReviewShown {
   counts: { found: number; fixed: number; open: number; advice: number };
 }
 
-// A goal type as the planner serves it (GET /v1/goals/types).
+// A goal type as the planner serves it (GET /v1/goals/types), with its card in New goal's step 1: the label, and
+// what the card says under it.
 export interface GoalTypeShown {
   name: string;
+  label: string;
+  says: string;
   stages: Stage[];
   may_stop_after: Stage[];
   comes_from: string;
@@ -658,8 +661,8 @@ export const goalsApi = {
   // The system's parallel limit, which a goal inherits and may lower.
   // The most one goal may spend (the task policy's max_goal_usd), read with no goal so New goal can hold a budget to it.
   budgetCeiling: () => read<{ ceiling_usd: string }>("/v1/goals/budget-ceiling", { on: ["config"] }),
-  // Every goal type, as New goal offers them (planner/goal_types.py served): its stages in order and the stages it
-  // may stop after, which Stop after offers.
+  // Every goal type, as New goal offers them (planner/goal_types.py served): its card, which step 1 draws, its stages
+  // in order and the stages it may stop after, which Stop after offers.
   goalTypes: () => read<{ types: GoalTypeShown[] }>("/v1/goals/types", { on: ["config"] }),
   limits: () => read<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits", { on: ["config"] }),
   createGoal: (body: Record<string, unknown>) => send<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }, { changes: [{ kinds: ["goal", "needs"] }] }),

@@ -1,5 +1,5 @@
 """Each goal type is one definition, and a goal stores its type, its stop and its stage (planner/goal_types.py;
-docs/specs/goal-from-a-document.md, steps 1 and 3)."""
+docs/specs/goal-from-a-document.md, steps 1, 3 and 7)."""
 
 import dataclasses
 import uuid
@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, owners
+from meta_harness import db, owners, said
 from meta_harness.config import store as config_store
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import goal_types, specs, store
@@ -94,6 +94,21 @@ def test_the_spec_type_reviews_first_and_only_the_watching_ones_never_stop_after
     }
     assert {kind.last for kind in goal_types.TYPES} == {"build"}
     assert [kind.name for kind in goal_types.TYPES if kind.sysadmin] == ["self_healing"]
+
+
+def test_each_goal_type_has_one_card_for_new_goals_step_1_and_the_list_serves_it():
+    assert list(said.GOAL_TYPE_CARDS) == [kind.name for kind in goal_types.TYPES]
+    labels = [said.GOAL_TYPE_CARDS[kind.name][0] for kind in goal_types.TYPES]
+    assert len(set(labels)) == len(labels), "each card has a label of its own"
+    for kind in goal_types.TYPES:
+        label, says = said.GOAL_TYPE_CARDS[kind.name]
+        assert (goal_types.served(kind)["label"], goal_types.served(kind)["says"]) == (label, says)
+        assert label and says
+    assert said.GOAL_TYPE_CARDS["spec"] == (
+        "A document",
+        "Muxxy reviews a technical design, spec, PRD or epic, improves it, plans it into tasks and builds them. You "
+        "pick where it stops.",
+    )
 
 
 def test_a_goals_stop_is_written_with_plan_only_beside_it():
@@ -251,6 +266,8 @@ def test_the_planner_serves_every_goal_type_in_the_order_new_goal_offers_them(wo
     assert [t["name"] for t in types] == ["issues", "spec", "describe", "watch", "self_healing"]
     assert types[1] == {
         "name": "spec",
+        "label": "A document",
+        "says": said.GOAL_TYPE_CARDS["spec"][1],
         "stages": ["review", "improve", "plan", "build"],
         "may_stop_after": ["review", "improve", "plan", "build"],
         "comes_from": "document",

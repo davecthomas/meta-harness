@@ -6,7 +6,7 @@ import { type Autonomy, AUTONOMY } from "../autonomy";
 import { type GoalSpec } from "../SpecField";
 import { specName } from "../SpecDraft";
 import { usdShort } from "../../../money";
-import { offers, SOURCES, type Source } from "./sources";
+import { offers, type Source } from "./sources";
 
 export type LabeledIssue = LabelIssue & { repo: string };
 type Amount = string | number;
@@ -110,7 +110,8 @@ export function valuesOf(goal: Goal): Values {
   };
 }
 
-// Every value the New goal form holds, with each step's answer line. `initial` is a goal the form starts from.
+// Every value the New goal form holds, with the answer lines of steps 2 to 4: step 1 names its start from the cards it
+// reads (SourceStep). `initial` is a goal the form starts from.
 // `options.source` makes the page own the source (New goal keeps it in the address); `options.trackers` are the
 // configured trackers, which the answer lines name.
 export function useGoalForm(initial?: Goal, options: { source?: Source | null; trackers?: Tracker[] } = {}) {
@@ -161,7 +162,6 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const viaLabel = useMemo(() => (labeled ?? []).filter((i) => !i.held_by).map((i) => i.ref), [labeled]);
   const takesAssigned = asked.some((s) => s.name === "assigned" && s.kind === "switch") && trackerSettings.assigned === "yes";
 
-  const sourceAnswer = SOURCES.find((s) => s.value === source)?.label ?? "";
   const whereAnswer = `${chosen.length ? chosen.join(", ") : "Muxxy picks the repos"}${untracked ? " · no issue tracker" : ` · ${trackerTitle}`}${asked.filter((s) => s.required).map((s) => (trackerSettings[s.name] ? ` ${trackerSettings[s.name]}` : "")).join("")}`;
   const madeAnswer = watching
     ? `label ${label.trim()}`
@@ -225,9 +225,9 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     overage, setOverage, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
     startNames, setStartNames, labeled, setLabeled,
     watching, asked, untracked, trackerTitle, plansOnly, stopsAfter, reviewing, viaLabel, takesAssigned,
-    sourceAnswer, whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,
+    whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,
   };
 }
 
-// What useGoalForm gives: every value the form holds, and each step's answer line.
+// What useGoalForm gives: every value the form holds, and the answer lines of steps 2 to 4.
 export type GoalForm = ReturnType<typeof useGoalForm>;
