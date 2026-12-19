@@ -2825,6 +2825,7 @@ class RunTask:
                 asked_for=asked_for,
                 by_operator=by_operator,
                 goal_id=loop.request.goal_id,
+                task_type=loop.request.task_type,
             ),
             start_to_close_timeout=CODE_HOST_TIMEOUT,
             retry_policy=CODE_HOST_RETRY,
@@ -3211,6 +3212,7 @@ class RunTask:
                         reads=self._reads,
                         # A coding task's run may end needs_work: _finish reads that end before it publishes.
                         needs_work=run_kind == "task" and self._task_type not in ("plan", "smoke"),
+                        task_type=self._task_type,
                     ),
                     start_to_close_timeout=harness_timeout(candidate),
                     heartbeat_timeout=HARNESS_HEARTBEAT_TIMEOUT,

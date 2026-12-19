@@ -67,10 +67,12 @@ async def held(task_id: str, repo: str, number: int) -> str:
     paths = {p for f in files for p in (f.get("path"), f.get("previous_path")) if p}
     others = sorted(paths - {only})
     if len(files) >= security_review.MAX_FILES:
-        others.append("files GitHub does not list")
-    if not others:
+        # GitHub lists only so many: the rest may change anything.
+        shown = "more files than GitHub lists"
+    elif not others:
         return ""
-    shown = ", ".join(others[:5]) + (f" and {len(others) - 5} more" if len(others) > 5 else "")
+    else:
+        shown = ", ".join(others[:5]) + (f" and {len(others) - 5} more" if len(others) > 5 else "")
     return (
         f"{IMPROVE_HELD}: it fixes the document {only} and changes {shown} too. Muxxy merges a document's fix only "
         "when it changes the document alone. Read the change, then use Merge on the task's page."

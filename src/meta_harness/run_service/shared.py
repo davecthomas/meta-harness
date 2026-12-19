@@ -191,6 +191,9 @@ class HarnessRequest:
     # Whether the run is offered the needs_work tool, which ends it when the work needs a change that is not on the
     # base branch yet: a coding task's run, whose end the workflow reads before it publishes (workflows.py _finish).
     needs_work: bool = False
+    # The task's type. A docs task's first run may be a document's fix, whose clone gets the document's first commit
+    # (run_service/document_fix.py). Empty from a workflow from before it was sent.
+    task_type: str = ""
 
 
 @dataclass
@@ -715,6 +718,9 @@ class MergeRequest:
     by_operator: bool = False
     # The task's goal, whose level says whether a security review may stand in for the operator.
     goal_id: str = ""
+    # The task's type. A docs task may be a document's fix, which Muxxy merges only when it changes the document
+    # alone (run_service/document_fix.py). Empty from a workflow from before it was sent.
+    task_type: str = ""
 
 
 @dataclass

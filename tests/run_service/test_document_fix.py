@@ -1,0 +1,194 @@
+"""The fix of a goal's document as the run service meets it (run_service/document_fix.py): the control plane's first
+commit of a document Muxxy read elsewhere, and the merge Muxxy holds for a fix that changes another file. No test
+reaches GitHub: the clone's origin is a local bare repo, and the code host's calls are methods replaced on
+code_hosts.GitHub."""
+
+import subprocess
+import uuid
+from pathlib import Path
+
+import pytest
+from temporalio.testing import ActivityEnvironment
+
+from meta_harness import code_hosts, db
+from meta_harness.code_hosts import CodeHostError
+from meta_harness.run_service import activities, document_fix, security_review
+from meta_harness.run_service.shared import MergeRequest
+
+import goal_rows
+
+DOC = "docs/exports.md"
+SEED = "# Exports\n\nUsers export their data as CSV.\n"
+
+
+def _git(*args: str, cwd: Path) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def origin(tmp_path: Path) -> Path:
+    """A bare repo with one commit on main, standing in for the code host."""
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git("init", "--quiet", "--initial-branch=main", cwd=seed)
+    (seed / "hello.txt").write_text("hello\n")
+    _git("add", "hello.txt", cwd=seed)
+    _git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "seed", cwd=seed)
+    bare = tmp_path / "origin.git"
+    _git("clone", "--quiet", "--bare", str(seed), str(bare), cwd=tmp_path)
+    _git("symbolic-ref", "HEAD", "refs/heads/main", cwd=bare)
+    return bare
+
+
+@pytest.fixture
+def fix(conn):
+    """A goal's fix row whose task adds the document as a new file: its id, and the task's."""
+    from meta_harness import migrations
+
+    migrations.apply(conn)
+    task_id = f"t-{uuid.uuid4().hex[:8]}"
+    goal = goal_rows.insert(conn, "operator@example.com", status="reviewing", repos=["o/r"])
+    conn.execute(
+        "INSERT INTO planner.document_fix (goal_id, round, version, ref, task_id, repo, path, seed, state) "
+        "VALUES (%s, 1, 'v1', 'github:o/r#1', %s, 'o/r', %s, %s, 'running')",
+        (goal, task_id, DOC, SEED.rstrip("\n")),
+    )
+    yield task_id
+    with db.connect(autocommit=True) as clean:
+        clean.execute("DELETE FROM planner.document_fix WHERE goal_id = %s", (goal,))
+        clean.execute("DELETE FROM planner.goal WHERE id = %s", (goal,))
+
+
+async def _clone(origin: Path, tmp_path: Path) -> tuple[Path, Path]:
+    workspace, git_dir = tmp_path / "run" / "workspace", tmp_path / "run" / "git"
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
+    return workspace, git_dir
+
+
+async def test_the_pull_request_holds_the_document_as_read_then_the_fixes(origin: Path, tmp_path: Path):
+    workspace, git_dir = await _clone(origin, tmp_path)
+
+    await code_hosts.of().add_first(workspace, git_dir, DOC, SEED, "Add docs/exports.md as Muxxy read it")
+    # The run edits only its workspace; the control plane commits and pushes.
+    (workspace / DOC).write_text(SEED + "\nOnly the data's owner may export it.\n")
+    published = await code_hosts.of().publish(
+        repo=str(origin),
+        workspace=workspace,
+        git_dir=git_dir,
+        branch="mh/fix",
+        title="Improve docs/exports.md",
+        body="b",
+        commit_message="Fix the document as its review asks",
+        pr_record=tmp_path / "run" / "pull-request.md",
+    )
+
+    assert published is not None and published.files == [DOC]
+    subjects = _git("log", "--format=%s", "main..mh/fix", cwd=origin).splitlines()
+    assert subjects == ["Fix the document as its review asks", "Add docs/exports.md as Muxxy read it"]
+    assert _git("show", f"mh/fix~1:{DOC}", cwd=origin) == SEED.rstrip("\n"), "the first commit: as Muxxy read it"
+    assert _git("show", f"mh/fix:{DOC}", cwd=origin).endswith("Only the data's owner may export it.")
+
+
+async def test_a_retried_first_commit_is_made_once_and_never_rewrites_a_file(origin: Path, tmp_path: Path):
+    workspace, git_dir = await _clone(origin, tmp_path)
+    host = code_hosts.of()
+    await host.add_first(workspace, git_dir, DOC, SEED, "Add it")
+
+    await host.add_first(workspace, git_dir, DOC, SEED, "Add it")
+
+    assert _git("--git-dir", str(git_dir), "rev-list", "--count", "HEAD", cwd=workspace) == "2", "made once"
+    with pytest.raises(CodeHostError, match="hello.txt is in the repo already") as refused:
+        await host.add_first(workspace, git_dir, "hello.txt", SEED, "Add it")
+    assert not refused.value.retryable and (workspace / "hello.txt").read_text() == "hello\n"
+    with pytest.raises(CodeHostError, match="is not a file in the repo"):
+        await host.add_first(workspace, git_dir, "../outside.md", SEED, "Add it")
+    assert not (workspace.parent / "outside.md").exists()
+
+
+@pytest.mark.db
+async def test_only_a_fix_tasks_first_run_gets_the_first_commit(fix: str, origin: Path, tmp_path: Path):
+    workspace, git_dir = await _clone(origin, tmp_path)
+
+    assert not await document_fix.add_first("t-other", "run-1", workspace, git_dir)
+    assert not (workspace / DOC).exists()
+    assert await document_fix.add_first(fix, "run-1", workspace, git_dir)
+
+    assert (workspace / DOC).read_text() == SEED, "kept as read, with the line end a file has"
+    message = _git("--git-dir", str(git_dir), "log", "-1", "--format=%B", cwd=workspace)
+    assert message.startswith(f"Add {DOC} as Muxxy read it") and fix in message, "signed with its task"
+
+
+def _merging(monkeypatch, files: list[dict]) -> list[int]:
+    merges: list[int] = []
+
+    async def merge_pull_request(repo, number, head_sha, base, kind="", provenance=None):
+        merges.append(number)
+        return "merged", "m1", head_sha, ""
+
+    async def pull_request_files(repo, number):
+        return files
+
+    monkeypatch.setattr(code_hosts.GitHub, "merge_pull_request", staticmethod(merge_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(pull_request_files))
+    monkeypatch.setattr(activities.events, "emit", lambda *a, **k: None)
+    return merges
+
+
+def _merge(task_id: str, **fields) -> MergeRequest:
+    return MergeRequest(
+        task_id=task_id,
+        repo="o/r",
+        pr_url="https://github.com/o/r/pull/7",
+        branch="mh/t",
+        base="main",
+        head_sha="abc",
+        kind="none",
+        task_type="docs",
+        **fields,
+    )
+
+
+@pytest.mark.db
+async def test_muxxy_merges_a_fix_that_changes_the_document_alone(fix: str, monkeypatch):
+    merges = _merging(monkeypatch, [{"path": DOC, "previous_path": None}])
+
+    merged = await ActivityEnvironment().run(activities.merge_pr, _merge(fix))
+
+    assert merged.state == "merged" and merges == [7]
+
+
+@pytest.mark.db
+async def test_a_fix_that_changes_another_file_waits_on_its_owner_at_every_level(fix: str, monkeypatch):
+    merges = _merging(
+        monkeypatch, [{"path": DOC, "previous_path": None}, {"path": "src/app.py", "previous_path": None}]
+    )
+
+    held = await ActivityEnvironment().run(activities.merge_pr, _merge(fix, asked_for=True))
+
+    assert held.state == "blocked" and merges == []
+    assert held.detail.startswith(f"{document_fix.IMPROVE_HELD}: it fixes the document {DOC} and changes src/app.py")
+    assert "use Merge on the task's page" in held.detail
+    # The owner's own Merge goes through.
+    assert (await ActivityEnvironment().run(activities.merge_pr, _merge(fix, by_operator=True))).state == "merged"
+
+
+@pytest.mark.db
+async def test_a_fix_with_more_files_than_github_lists_is_held(fix: str):
+    many = [{"path": DOC}] + [{"path": f"f{i}.md"} for i in range(security_review.MAX_FILES)]
+
+    async def pull_request_files(repo, number):
+        return many
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(pull_request_files))
+        assert "changes more files than GitHub lists" in await document_fix.held(fix, "o/r", 7)
+
+
+@pytest.mark.db
+async def test_another_docs_task_merges_as_any_task_does(fix: str, monkeypatch):
+    merges = _merging(monkeypatch, [{"path": "README.md", "previous_path": None}])
+
+    merged = await ActivityEnvironment().run(activities.merge_pr, _merge("t-not-a-fix"))
+
+    assert merged.state == "merged" and merges == [7]
+    assert await document_fix.held("", "o/r", 7) == ""

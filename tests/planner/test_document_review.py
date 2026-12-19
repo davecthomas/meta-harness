@@ -384,9 +384,7 @@ def test_an_accepted_document_is_planned_with_its_open_findings_in_the_plan_prom
     assert (moved["status"], moved["stage"], moved["stop"]) == ("planning", "plan", "build")
     [plan] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["status"] == "queued"]
     assert "the findings below are still open" in plan["description"]
-    assert (
-        "- d1-1 (blocking): It never says who may export. Who may export it?" in plan["description"]
-    )
+    assert "- d1-1 (blocking): It never says who may export. Who may export it?" in plan["description"]
 
 
 def test_stop_after_build_reviews_plans_then_builds(world):  # noqa: F811
