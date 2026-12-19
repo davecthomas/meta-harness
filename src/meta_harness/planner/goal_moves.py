@@ -34,6 +34,8 @@ MOVES = {
     "build": "Build what the plan created: the goal adds the plan's issues and starts their tasks.",
     "improve_document": "Improve the reviewed document: Muxxy fixes it in a pull request and stops once it is improved.",
     "plan_document": "Plan the reviewed document: the goal plans it and stops once you approve the plan.",
+    "plan_build_document": "Plan the reviewed document and build it: the goal plans it, then builds once the plan is "
+    "approved.",
     "start": "Start the goal: it reads its issues, or plans them, and starts their tasks.",
     "resume": "Make the goal active again, so its tasks start.",
     "raise_budget": "Raise the goal's budget so its tasks start and carry on.",
@@ -169,11 +171,11 @@ def for_goal(goal: dict) -> list[str]:
     if status in ENDED:
         return ["reopen"]
     first: list[str] = []
-    # A goal that stopped after a stage offers its next stage's button (goal_types.next_stage, STAGE_BUTTONS), and no
-    # Start or Resume.
+    # A goal that stopped after a stage offers a button for each later stop (goal_types.later_stops, stop_button),
+    # and no Start or Resume. A goal that only planned and stops after build still offers its next stage's.
     after = goal_types.next_stage(goal)
     if after:
-        first.append(goal_types.STAGE_BUTTONS[after])
+        first.extend(goal_types.stop_button(goal, stop) for stop in goal_types.later_stops(goal) or [after])
     elif status == "paused" and not goal.get("started_at"):
         first.append("start")
     elif status in ("paused", "stalled"):

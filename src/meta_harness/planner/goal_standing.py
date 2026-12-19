@@ -19,9 +19,10 @@ from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 #   needs_you   nothing in it moves, and its list of needs asks a person for something
 #   outside     nothing in it moves, and what is left waits on a system outside Muxxy that is down
 #   held        the goal itself is not running: paused, reviewing, planning, stalled or stopped by its budget
+#   stopped     it stopped after the stage its owner set it to stop after, and goes on to the later stop they pick
 #   idle        it is active with nothing moving and nothing asked: its next sweep decides
 #   done        it is met or canceled
-STATES = ("moving", "needs_you", "outside", "held", "idle", "done")
+STATES = ("moving", "needs_you", "outside", "held", "stopped", "idle", "done")
 
 HELD = {
     "paused": ("it is paused", "Resume the goal to let its tasks start."),
@@ -37,12 +38,23 @@ ASKS = "Each one says what to do. The goal goes on as soon as one of them is don
 @dataclass(frozen=True)
 class OfStage:
     """What a goal working a stage of its document says of where it stands (stages.Stage.standing): the action of the
-    stage's need, the reason and step while that need waits on its owner, and the reason and step while Muxxy works
-    (said.stage)."""
+    stage's need, the reason and step while that need waits on its owner, the reason and step while Muxxy works
+    (said.stage), and the stage's name, which the standing serves so the goal's page draws it at its top."""
 
     action: str
     waits: tuple[str, str]
     works: tuple[str, str]
+    name: str = ""
+
+
+@dataclass(frozen=True)
+class Stopped:
+    """What a goal that stopped after a stage says of where it stands (stages.stopped): the stage it stopped after,
+    and the reason and step, how that stage ended and what comes next (said.stopped_after)."""
+
+    name: str
+    reason: str
+    step: str
 
 
 def of(
@@ -50,36 +62,47 @@ def of(
     tasks: list[dict[str, Any]],
     needs: Callable[[], list[dict]],
     stage: OfStage | None = None,
+    stopped: Stopped | None = None,
 ) -> dict[str, Any]:
-    """The goal's standing: {state, reason, ask, moving, outside, said}, from its status, its current tasks
+    """The goal's standing: {state, reason, ask, moving, outside, stage, said}, from its status, its current tasks
     (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
     than the tasks. outside is the id of the system outside Muxxy most of its tasks wait on, or None. stage: what the
-    stage of its document a reviewing goal works says of it (stages.standing)."""
+    stage of its document a reviewing goal works says of it (stages.standing). stopped: what a goal that stopped after
+    a stage says of it (stages.stopped), which is never that it is paused. The served `stage` names the stage either
+    speaks for, so the goal's page draws that standing at its top at every stage; None for any other standing."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")
     system = waits_on(tasks)
     # A task that waits on a system outside Muxxy moves no one's work on: the goal says what it waits on.
     moving = sum(1 for task in tasks if actions.moving(task) and not _waits_outside(task))
+    if status == "paused" and stopped is not None:
+        return _standing("stopped", stopped.reason, stopped.step, moving, system, stopped.name)
     if status == "planning":
         asked = needs()
         if needs_list.plan_waits(asked):
             return _standing("needs_you", "its plan waits for you", HELD["planning"][1], moving, system)
     if status == "reviewing":
         asked = needs()
+        named = stage.name if stage is not None else ""
         if stage is not None and any(need["action"] == stage.action for need in asked):
-            return _standing("needs_you", *stage.waits, moving, system)
+            return _standing("needs_you", *stage.waits, moving, system, named)
         # A need of one of its tasks: most often the merge of the pull request that fixes its document, which waits
         # on its owner at Chill and Standard, and at every level when it changes another file.
         current = {task["id"] for task in tasks}
         of_tasks = [need for need in asked if need.get("task_id") and need["task_id"] in current]
         if len(of_tasks) == 1 and of_tasks[0].get("what"):
-            return _standing("needs_you", str(of_tasks[0]["what"]), "", moving, system)
+            return _standing("needs_you", str(of_tasks[0]["what"]), "", moving, system, named)
         if of_tasks:
             return _standing(
-                "needs_you", f"it needs you for {_count(len(of_tasks), 'thing', 'things')}", ASKS, moving, system
+                "needs_you",
+                f"it needs you for {_count(len(of_tasks), 'thing', 'things')}",
+                ASKS,
+                moving,
+                system,
+                named,
             )
         if stage is not None:
-            return _standing("held", *stage.works, moving, system)
+            return _standing("held", *stage.works, moving, system, named)
     if status in HELD:
         return _standing("held", *HELD[status], moving, system)
     if moving:
@@ -122,7 +145,9 @@ def _count(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def _standing(state: str, reason: str, ask: str, moving: int = 0, system: str | None = None) -> dict[str, Any]:
+def _standing(
+    state: str, reason: str, ask: str, moving: int = 0, system: str | None = None, stage: str = ""
+) -> dict[str, Any]:
     return {
         "state": state,
         "reason": reason,
@@ -131,5 +156,7 @@ def _standing(state: str, reason: str, ask: str, moving: int = 0, system: str | 
         "yours": [],
         "moving": moving,
         "outside": system or None,
+        # The stage the standing speaks for: the stage of its document the goal works, or the one it stopped after.
+        "stage": stage or None,
         "said": said.standing_served(reason, ask),
     }

@@ -104,7 +104,9 @@ def test_a_task_whose_claimed_step_ran_out_stops_moving_and_the_goal_waits_on_wh
 
 
 # What a goal in its improve stage says of itself (stages.Improve.standing).
-IMPROVING = goal_standing.OfStage("improve_again", said.stage("improve", "waits"), said.stage("improve", "works"))
+IMPROVING = goal_standing.OfStage(
+    "improve_again", said.stage("improve", "waits"), said.stage("improve", "works"), "improve"
+)
 
 
 def test_a_reviewing_goal_says_what_its_tasks_need_and_that_it_is_fixing_its_document():
@@ -118,7 +120,11 @@ def test_a_reviewing_goal_says_what_its_tasks_need_and_that_it_is_fixing_its_doc
     )
     assert (two["state"], two["reason"]) == ("needs_you", "it needs you for 2 things")
     fixing = goal_standing.of("reviewing", [_task("b", "running", "workflow")], list, IMPROVING)
-    assert (fixing["state"], fixing["reason"]) == ("held", "it is fixing its document")
+    assert (fixing["state"], fixing["reason"], fixing["stage"]) == (
+        "held",
+        "Muxxy is fixing the document in a pull request",
+        "improve",
+    )
     asked = goal_standing.of("reviewing", [], lambda: [{"action": "improve_again"}], IMPROVING)
-    assert (asked["state"], asked["reason"]) == ("needs_you", "its document's fix did not land"), "its stage's need"
-    assert goal_standing.of("reviewing", [], list)["reason"] == "it is reviewing its document"
+    assert (asked["state"], asked["reason"]) == ("needs_you", "the document's fix did not land"), "its stage's need"
+    assert goal_standing.of("reviewing", [], list)["reason"] == said.REVIEWING_HELD[0]

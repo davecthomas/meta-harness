@@ -217,7 +217,7 @@ def test_the_merged_fix_gets_a_new_review_and_the_goal_ends_improved(world, host
         "improved",
         "Improved: ready to build",
     )
-    assert ended["moves"] == ["plan_document", "cancel"]
+    assert ended["moves"] == ["plan_document", "plan_build_document", "cancel"], "a button for each later stop"
     assert [n["action"] for n in _needs(client, goal)] == ["plan_document"]
     assert len(tracker.created) == 1, "a review that passed after a fix landed files no second fix"
 
@@ -517,10 +517,10 @@ def test_a_document_unread_right_after_its_fix_merged_is_read_again_at_the_next_
     assert fix.state == "landed" and "could not be read" in fix.why
     assert document_review.rows(goal["id"])[0]["state"] == "done" and not _needs(client, goal)
     assert not [r for r in caplog.records if "could not be read after its fix merged" in r.getMessage()]
-    assert (waiting["standing"]["reason"], waiting["standing"]["ask"]) == (
-        "its document's fix merged",
-        "Muxxy reads the document and reviews it again.",
-    ), "the banner says the fix merged, never that it waits for the merge"
+    assert (waiting["standing"]["reason"], waiting["standing"]["ask"]) == said.stage("improve", "merged"), (
+        "the line at the top says the fix merged, never that it waits for the merge"
+    )
+    assert waiting["standing"]["stage"] == "improve"
     again = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
     assert again.status_code == 409 and again.json()["detail"] == said.fix_reads_again(fix.why, 10)
     assert again.json()["detail"].startswith(
@@ -1264,7 +1264,7 @@ def test_the_banner_says_what_the_fix_task_needs_as_the_list_does(world, host): 
     _in_a_file(goal, host)
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
     fixing = _read(client, goal)["standing"]
-    assert (fixing["state"], fixing["reason"]) == ("held", "it is fixing its document")
+    assert (fixing["state"], fixing["reason"]) == ("held", "Muxxy is fixing the document in a pull request")
     fix = _fix_task(tasks, goal)
 
     fix.update(pr_url=PR, status="ready")
@@ -1483,9 +1483,12 @@ def test_improve_this_document_after_a_review_improves_it_and_stops_after_improv
     _in_a_file(goal, host)
     advice = {**BLOCKS, "verdict": "clean", "findings": [{**BLOCKS["findings"][0], "blocking": False}]}
     ended = document_reviews.ends(client, events, tasks, goal, advice)
-    assert (ended["ending"], ended["moves"]) == ("reviewed", ["improve_document", "cancel"])
+    assert (ended["ending"], ended["moves"]) == (
+        "reviewed",
+        ["improve_document", "plan_document", "plan_build_document", "cancel"],
+    )
     [need] = _needs(client, goal)
-    assert need["action"] == "improve_document" and need["what"] == said.improve_next("reviewed")
+    assert need["action"] == "improve_document" and need["what"] == said.stopped_said("reviewed")
 
     pressed = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
 

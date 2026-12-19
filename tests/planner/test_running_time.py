@@ -224,3 +224,21 @@ def test_give_adds_the_fields_to_the_goal_and_leaves_them_empty_when_events_cann
     running_time.give(other, broken, at(10))
     assert other["running_seconds"] is None and other["running_since"] is None
     assert other["running_as_of"] == at(10).isoformat()
+
+
+def test_a_goal_from_a_document_starts_at_its_first_review_before_any_plan():
+    def review(log: Log, minutes: float, task_id: str) -> Log:
+        log._add("document_review_started", minutes, {"task_id": task_id})
+        return log.created(minutes, task_id, task_type="plan")
+
+    reviewing = review(Log(), 0, "t-review-1")
+    got = run(goal("reviewing", started=None), reviewing, now=5)
+    assert got["running_seconds"] == seconds(5) and got["running_since"] == at(0).isoformat()
+
+    log = review(Log(), 0, "t-review-1").task(10, "t-review-1", "running", "closed")
+    log.created(10, "t-fix", task_type="docs").task(30, "t-fix", "ready", "closed")  # the fix merged
+    review(log, 40, "t-review-2").task(50, "t-review-2", "running", "closed")
+    log.status(50, "reviewing", "paused")  # it stopped after Improve
+    stopped = run(goal("paused", started=None), log, now=90)
+    assert stopped["running_seconds"] == seconds(30 + 10), "from its first review, less the wait for its next"
+    assert stopped["running_since"] is None

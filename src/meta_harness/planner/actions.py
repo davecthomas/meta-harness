@@ -66,11 +66,12 @@ SEND_TO_SELF_HEALING = "send_to_self_healing"
 # A goal whose document's review found something that blocks, or did not finish (document_review.asks): its owner
 # presses Review again, once the document is changed where it lives, or Accept as it is.
 REVIEW_DOCUMENT = "review_document"
-# A goal that stopped after its document's review or its improvement: Plan this document moves its stop on to plan,
-# and plans it.
+# A goal that stopped after its document's improvement: Plan this document moves its stop on to plan, and plans it.
+# Its need offers Plan and build this document too, a button for each later stop (`stops`, goal_types.later_stops).
 PLAN_DOCUMENT = "plan_document"
 # A goal that stopped after its document's review: Improve this document moves its stop on to improve, and fixes the
-# document in a pull request (document_improve.py).
+# document in a pull request (document_improve.py). Its need offers Plan this document and Plan and build this
+# document too, a button for each later stop.
 IMPROVE_DOCUMENT = "improve_document"
 # A goal whose fix of its document ended without landing (document_improve.asks): Improve again, Review again, or
 # Accept as it is.
@@ -1702,11 +1703,10 @@ ASKS = {
     "build_plan": "Build this plan",
     # A goal's document review found something that blocks, or did not finish: Review again, or Accept as it is.
     REVIEW_DOCUMENT: "Decide on the document's review",
-    # A goal that stopped after its document's review or its improvement: nothing is planned until Plan this
-    # document.
+    # A goal that stopped after its document's improvement: nothing is planned until its owner picks a later stop.
     PLAN_DOCUMENT: "Plan this document",
-    # A goal that stopped after its document's review: nothing is fixed until Improve this document.
-    IMPROVE_DOCUMENT: "Improve this document",
+    # A goal that stopped after its document's review: nothing is fixed or planned until its owner picks a later stop.
+    IMPROVE_DOCUMENT: "Pick the document's next stage",
     # A goal whose fix of its document ended without landing: Improve again, Review again, or Accept as it is.
     IMPROVE_AGAIN: "Decide on the document's fix",
     "merge": "Merge",
@@ -1913,10 +1913,10 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
             improve=bool(need.get("improve")),
             merged=bool(need.get("merged")),
         )
-    if action == PLAN_DOCUMENT:
-        return plain_words.review_done(str(need.get("ending") or ""))
-    if action == IMPROVE_DOCUMENT:
-        return plain_words.improve_next(str(need.get("ending") or ""), bool(need.get("fixes", True)))
+    if action in (PLAN_DOCUMENT, IMPROVE_DOCUMENT):
+        # How the stage it stopped after ended and what comes next, as the line on its page says it: never the name
+        # of a button, since the need draws one for each later stop.
+        return plain_words.stopped_said(str(need.get("ending") or ""), bool(need.get("fixes", True)))
     if action == IMPROVE_AGAIN:
         return plain_words.improve_waits(str(need.get("why") or ""))
     if action == "build_plan":
@@ -1924,7 +1924,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         written = (
             f"its {_count(count, 'task')} {'is' if count == 1 else 'are'} written" if count else "its plan is approved"
         )
-        return f"You asked for a plan only, and {written}. Build this plan starts the work."
+        return f"You asked for a plan only, and {written}. {plain_words.PLANNED_NEXT}"
     if action == "approve_plan":
         count = len((plan or {}).get("drafts") or [])
         tasks_said = f", with {count} new task{'s' if count != 1 else ''}" if count else ""

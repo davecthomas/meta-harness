@@ -82,6 +82,9 @@ STAGE_STATUS = {REVIEW: REVIEWING, IMPROVE: REVIEWING, PLAN: "planning", STOP: "
 # document, Plan this document, Build this plan. The moves (goal_moves.for_goal), the needs (stages.asks) and the
 # resume route (document_flow.next_stage) read it.
 STAGE_BUTTONS = {IMPROVE: "improve_document", PLAN: "plan_document", BUILD: "build"}
+# The move that plans a goal stopped after its review or its improvement and builds once its plan is approved: Plan
+# and build this document, the stop after build for a goal not planned yet (stop_button).
+PLAN_AND_BUILD = "plan_build_document"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -327,6 +330,28 @@ def next_stage(goal: Mapping[str, Any]) -> str | None:
     return after(type_from(goal, kept), stop_from(goal, kept))
 
 
+def later_stops(goal: Mapping[str, Any]) -> list[str]:
+    """The stops a goal that stopped after a stage (ending) may go on to, in its type's order: each stage it may stop
+    after that comes after the one it stopped after. After its review, improve, plan and build; after its improvement,
+    plan and build; after its plan, build. Its owner picks one, and the goal runs to it (document_flow.next_stage, the
+    resume route). Empty for any other goal."""
+    if ending(goal) is None:
+        return []
+    kept = kept_in(goal)
+    kind = type_from(goal, kept)
+    at = kind.stages.index(stop_from(goal, kept))
+    return [stop for stop in kind.may_stop_after if kind.stages.index(stop) > at]
+
+
+def stop_button(goal: Mapping[str, Any], stop: str) -> str:
+    """The move whose button takes a goal that stopped after a stage on to stop `stop` (later_stops): Improve this
+    document, Plan this document, Plan and build this document for a goal not planned yet (PLAN_AND_BUILD), and Build
+    this plan for one whose plan is approved."""
+    if stop == BUILD and next_stage(goal) != BUILD:
+        return PLAN_AND_BUILD
+    return STAGE_BUTTONS[stop]
+
+
 # The goal columns the questions of a row read besides its status: for a query that reads a few of a goal's columns
 # to show its status (stage_and_ending).
 ASKED_COLUMNS = ("plan_approved_at", "watch", "modality", "label", "audience", *store.TYPE_COLUMNS)
@@ -448,7 +473,13 @@ def later(kind: GoalType, one: str, other: str) -> str:
 
 
 def advance(
-    goal: Mapping[str, Any], to: str, who: str, events: Any, ending: str | None = None, open_findings: int = 0
+    goal: Mapping[str, Any],
+    to: str,
+    who: str,
+    events: Any,
+    ending: str | None = None,
+    open_findings: int = 0,
+    stop: str | None = None,
 ) -> dict | None:
     """Moves the goal to stage `to`, or with STOP ends it at the stage it stops after, in one update: the only write
     of the stage of its document (KEPT_STAGES), and of its stop and how its stage ended there. goal: its row as the
@@ -458,7 +489,8 @@ def advance(
 
     A move sets the stage, the status the stage runs under (STAGE_STATUS) and clears how a stage ended. The stop never
     stays before the stage the goal moves to: a person's next stage's button moves it on to that stage, as does
-    Improve the document on a goal that stops after its review. STOP pauses the goal at the stage it stops after,
+    Improve the document on a goal that stops after its review. stop: the stop the person picked for the move, at or
+    after `to` (later_stops), as Plan and build this document picks build. STOP pauses the goal at the stage it stops after,
     moving it there first when it is in the one before (as a review that passes on a goal that stops after its
     improvement does), and keeps how the stage ended (`ending`, one of REVIEW_ENDINGS) and for ACCEPTED how many
     findings that block it left open.
@@ -468,8 +500,8 @@ def advance(
     goal_changed for its status and stop. Returns the goal as it is now, or None when it was not where `goal` says.
 
     Raises:
-        StageError: The stage table lists no such move for the goal's type, or the goal stops after no stage the
-            stage column keeps.
+        StageError: The stage table lists no such move for the goal's type, the goal stops after no stage the
+            stage column keeps, or the stop picked is one its type does not offer or comes before `to`.
     """
     from meta_harness.planner import goal_moves
 
@@ -480,20 +512,23 @@ def advance(
         frm = stage_from(fresh, kept)
         if fresh["status"] != goal["status"] or frm != stage_from(goal, kept_in(goal)):
             return None
-        kind, stop = type_from(fresh, kept), stop_from(fresh, kept)
-        target = stop if to == STOP else to
-        if to == STOP and (stop not in KEPT_STAGES or later(kind, frm, stop) != stop):
+        kind, now_stop = type_from(fresh, kept), stop_from(fresh, kept)
+        target = now_stop if to == STOP else to
+        if to == STOP and (now_stop not in KEPT_STAGES or later(kind, frm, now_stop) != now_stop):
             raise StageError(
-                f"a {kind.name} goal that stops after its {stop} stage is never stopped in its {frm} stage"
+                f"a {kind.name} goal that stops after its {now_stop} stage is never stopped in its {frm} stage"
             )
         if target != frm and not may_move(kind, frm, target):
             raise StageError(f"a {kind.name} goal never moves from its {frm} stage to {target}")
+        picked = stop or to
+        if to != STOP and (picked not in kind.may_stop_after or later(kind, to, picked) != picked):
+            raise StageError(f"a {kind.name} goal moving to its {to} stage never stops after {picked}")
         fields: dict[str, Any] = {"status": STAGE_STATUS[to], "stage": target, "stage_ending": None}
         if to == STOP:
             fields["stage_ending"] = ending
             fields["stage_open_findings"] = open_findings if ending == ACCEPTED else None
-        elif later(kind, stop, to) != stop:
-            fields.update(stop_fields(to))
+        elif later(kind, now_stop, picked) != now_stop:
+            fields.update(stop_fields(picked))
         fresh, changed = store.update(
             conn, str(goal["id"]), only_if=goal["status"], stage_was=kept.stage, kept_changed=kept_changed, **fields
         )

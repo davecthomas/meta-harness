@@ -143,10 +143,15 @@ def test_stop_after_review_ends_reviewed_ready_to_build_with_no_blocking_finding
 
     assert (ended["status"], ended["stage"], ended["stop"]) == ("paused", "review", "review")
     assert (ended["ending"], ended["ending_said"]) == ("reviewed", "Reviewed: ready to build")
-    assert ended["moves"] == ["improve_document", "cancel"], "its next stage's button and Cancel: no Start or Resume"
+    assert ended["moves"] == [
+        "improve_document",
+        "plan_document",
+        "plan_build_document",
+        "cancel",
+    ], "a button for each later stop and Cancel: no Start or Resume"
     [need] = _needs(client, goal)
     assert need["action"] == "improve_document"
-    assert need["what"] == said.improve_next("reviewed", fixes=False), "only its author answers the advice's question"
+    assert need["what"] == said.stopped_said("reviewed", fixes=False), "only its author answers the advice's question"
     assert _reviews(tasks, goal)[0]["status"] == "closed" and len(_reviews(tasks, goal)) == 1
     assert _saved(goal) == SPEC, "a review changes nothing in the document"
     assert not [
@@ -206,7 +211,7 @@ def test_a_blocking_finding_waits_with_review_again_and_accept_as_it_is(world): 
         "accepted",
         "Accepted with 1 open finding",
     )
-    assert ended["moves"] == ["improve_document", "cancel"]
+    assert ended["moves"] == ["improve_document", "plan_document", "plan_build_document", "cancel"]
     assert ("document_review_accepted", {"goal_id": goal["id"], "open": 1}) in events.events
     assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code == 409
 
@@ -323,7 +328,7 @@ def test_plan_this_document_plans_it_and_stops_after_its_plan(world):  # noqa: F
         "improve",
         "reviewed",
     )
-    assert stopped["moves"] == ["plan_document", "cancel"]
+    assert stopped["moves"] == ["plan_document", "plan_build_document", "cancel"]
 
     planned = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
 
@@ -471,10 +476,10 @@ def test_accepting_a_document_whose_review_never_ran_ends_accepted_without_a_rev
         "unreviewed",
         "Accepted without a review",
     ), "never 'Accepted with 0 open findings': no review looked at the document"
-    assert ended["moves"] == ["improve_document", "cancel"]
+    assert ended["moves"] == ["improve_document", "plan_document", "plan_build_document", "cancel"]
     [need] = _needs(client, goal)
-    assert need["what"] == said.improve_next("unreviewed"), "no review, so nothing to fix"
-    assert "nothing to fix" in need["what"]
+    assert need["what"] == said.stopped_said("unreviewed", fixes=False), "no review, so nothing to fix"
+    assert "nothing in it to fix" in need["what"]
 
 
 def test_accept_while_a_review_runs_says_the_review_is_running(world):  # noqa: F811
