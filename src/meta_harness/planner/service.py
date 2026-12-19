@@ -967,7 +967,10 @@ def create_app(
         is read, a review that is due starts, and a yolo goal takes its plan's recommended step
         (planner/yolo.py). No step is skipped because an earlier one returned: a plan the page's read saved
         used to miss its review that way. An intake whose run is starting has nothing of its own to collect,
-        review or approve yet (plan_pass.STARTING)."""
+        review or approve yet (plan_pass.STARTING). A goal in `planning` that fixed its document tells its fix
+        issue's tracker first, which no sweep does while it plans (tell_fix)."""
+        if goal["status"] == "planning":
+            await tell_fix(goal)
         waits = await asyncio.to_thread(plan_pass.now, goal)
         if waits in plan_pass.STARTS_FIRST_RUN:
             # Its issues' statuses, or the goal's autonomy, may have changed since its owner was asked.
@@ -1029,6 +1032,17 @@ def create_app(
 
     # What each goal's document review last could not do, so the same failure is logged once.
     document_failures: dict[str, str] = {}
+    # What each goal's fix issue's tracker last could not be told, so the same failure is logged once.
+    fix_told_failures: dict[str, str] = {}
+
+    async def tell_fix(goal: dict) -> None:
+        """Tells the tracker of the goal's fix issue how its task stands (document_improve.progress), which no sweep
+        does while the goal reviews or plans. Its failure never stops the rest of the goal's turn."""
+        told = goal_tracker(tracker, goal)
+        await passes.part(
+            "telling a document fix's tracker",
+            lambda: document_improve.progress(goal, told, tasks, events, fix_told_failures),
+        )
 
     def reviewing_goals() -> list[dict]:
         """The goals whose document is in review."""
@@ -1038,13 +1052,15 @@ def create_app(
     async def review_turn(goal: dict) -> None:
         """A reviewing goal's turn: in its improve stage, its fix is watched until its pull request merges
         (document_improve.turn); in its review stage, its review is read once it ends, a new version of its document
-        gets one, and a goal whose review passed goes on to its plan or stops (document_review.turn)."""
+        gets one, and a goal whose review passed goes on to its plan or stops (document_review.turn). Then its fix
+        issue's tracker is told what changed (tell_fix)."""
         told = goal_tracker(tracker, goal)
-        if goal_types.improving(goal):
-            if not await document_improve.turn(goal, tasks, events, told):
-                return
-            goal = await asyncio.to_thread(load, goal["id"])
-        await document_review.turn(goal, tasks, events, told, load, document_failures)
+        reviews = not goal_types.improving(goal)
+        if not reviews and await document_improve.turn(goal, tasks, events, told):
+            goal, reviews = await asyncio.to_thread(load, goal["id"]), True
+        if reviews:
+            await document_review.turn(goal, tasks, events, told, load, document_failures)
+        await tell_fix(goal)
 
     async def review_now(goal: dict) -> None:
         """A goal that just moved to reviewing has its turn at once, so its review starts before the answer goes

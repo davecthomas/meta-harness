@@ -470,22 +470,6 @@ def not_started(subject: Subject, goal: dict, item: dict, reason: str, events: A
     return True
 
 
-def not_started_again(subject: Subject, goal: dict, item: dict, reason: str, events: Any) -> bool:
-    """Records that the next review of a version could not start, with why, as its next round that failed: what the
-    version holds where it lives changed and could not be read, as after a fix of a goal's document merged
-    (document_improve.py). The review keeps its findings, and its page says the version was not reviewed again and
-    offers the review again. A version with no review yet gets one that failed (`not_started`). Returns whether it
-    recorded one."""
-    found = _this_run(subject, goal["id"])
-    version = subject.version(item)
-    if row_of(found, version) is None:
-        return not_started(subject, goal, item, reason, events)
-    round_no = rounds_of(found) + 1
-    write(subject, goal["id"], version, state="failed", round=round_no, task_id=None, summary=reason)
-    _ended(subject, events, goal["id"], version, round_no, "failed", [], PLANNER)
-    return True
-
-
 def cancel(subject: Subject, goal_id: str, tasks: Any, events: Any, who: str, reason: str) -> dict | None:
     """Ends the goal's running review: cancels its task and keeps the findings it recorded, with state
     "canceled". Returns the review's row, or None when no review runs. A task that already ended is no error."""

@@ -1218,7 +1218,7 @@ A goal from before this field has a source only if it has a saved specification.
 
 A goal's specification (`planner.goal_spec`, `planner/specs.py`) keeps its name, its text and where the document
 lives (`specs.Lives`): `file`, with the repo as the goal names it and the file's path; `issue`, with its ref; or
-`upload`. Which spec? (`SpecField.tsx`) sends the source, and a file's repo (`specs.SpecIn`). The planner keeps a
+`upload`. Which document? (`SpecField.tsx`) sends the source, and a file's repo (`specs.SpecIn`). The planner keeps a
 file as an upload when the goal does not name its repo, or when the read of a file would refuse its path
 (`specs.file_path`: a `..`, or no Markdown or text extension). So Muxxy never reads a file the goal does not name. A
 specification from before the source column, or sent with none, counts as an upload. The create route and the draft
@@ -1355,7 +1355,7 @@ need `improve_document`, through the resume route) moves a goal that stopped aft
 stop to `improve` and runs the improve stage (`service.improve_document`). **Plan this document** (the move and need
 `plan_document`) moves a goal that stopped after its review or its improvement to `plan`, sets its stop to `plan`,
 reads the document where it lives and starts its planning run (`service.plan_document`). **Build this plan** moves
-the stop to `build` as before. New goal's Which spec? asks **Stop after** (Review, Improve, Plan or Build, with Build picked)
+the stop to `build` as before. New goal's Which document? asks **Stop after** (Review, Improve, Plan or Build, with Build picked)
 in place of the plan-only switch. It offers the stages the type may stop after, as `GET /v1/goals/types` serves them
 (`may_stop_after`), and sends `stops_after`, with `plan_only` beside a stop of `plan` for a planner from before
 `stops_after`. The create route refuses a stop the type does not offer, and writes `plan_only` beside a stop of
@@ -1399,9 +1399,10 @@ The document is the shared review run's second subject (`document_review.Documen
 - **A finding that blocks.** The goal stays `reviewing` and waits. The need `review_document` (`actions.py`, served in
   `GET /v1/needs`) offers **Review again** (`POST /v1/goals/{id}/document-review`), which reads the document again
   and reviews it, and **Accept as it is** (`POST /v1/goals/{id}/document-review/accept`), which leaves the findings
-  open and moves the goal on. When the review leaves a fix, the need offers a third, **Improve the document**
-  (`POST /v1/goals/{id}/document-improve`), which moves the goal's stop on to `improve` and fixes it in a pull
-  request. A review that did not finish waits with Review again and Accept as it is. A goal waits this way only
+  open and moves the goal on. When the review leaves a fix and has no fix of its own yet, the need offers a third,
+  **Improve the document** (`POST /v1/goals/{id}/document-improve`), which moves the goal's stop on to `improve` and
+  fixes it in a pull request. Both read one rule (`document_improve.improvable`), so a review whose fix merged never
+  gets a second fix issue. A review that did not finish waits with Review again and Accept as it is. A goal waits this way only
   when it stops after its review, or when the review leaves no fix; any other goal runs the improve stage at once.
   Away from the goal's page, the need's button is **Open the findings**, which opens the
   goal at them, as Approve the plan opens the plan. Accept on a goal whose review never ran ends it "Accepted
@@ -1463,12 +1464,17 @@ and the review's round, and so one fix issue, never a second.
   the request's task type only spares any other task the read (`document_fix.may_be`), since a request from a worker
   of the code before names none.
 - **The loop.** No sweep watches a `reviewing` goal, so the goal's turn reads its fix task and its pull request
-  (`document_improve.turn`). It tells the fix issue's tracker of the pull request and of its merge as the sweep would
-  (`tracker_progress.write`), since Jira and Muxxy's own tracker close an issue only when told, and no planning run
-  plans over a fix issue, open or closed (`document_improve.refs`, left out by `service.issues_found`). Once the pull request merges, the goal moves back to `review`, reads the document where
-  it lives and reviews it again. When the document cannot be read there, the goal moves back all the same, and its
-  review is kept as one that could not start, with why (`review_run.not_started_again`), so it waits with Review
-  again and Accept as it is. The fix lands only when its pull request merges. One that ends any other way (its
+  (`document_improve.turn`). Each turn of a `reviewing` or `planning` goal tells the fix issue's tracker how its task
+  stands as the sweep would (`document_improve.progress`, through `tracker_progress.write`), while the goal holds a fix
+  issue whose tracker was not told it merged (`document_improve.untold`), since Jira and Muxxy's own tracker close an
+  issue only when told. The write says only what changed, so the next turn tries a failed one again, and logs the
+  same failure once. No planning run plans over a fix issue, open or closed (`document_improve.refs`, left
+  out by `service.issues_found`). Once the pull request merges, the goal moves back to `review`, reads the document
+  where it lives and reviews it again. A read that fails keeps the fix landed, and the next pass reads it again, for
+  ten minutes from the merge (`document_improve.READ_AGAIN_SECONDS`). Past that the goal moves back all the same, with
+  why on the fix (`document_improve.unread`). The review the fix settles stays as it ran, findings and all, so the goal
+  waits with Review again and Accept as it is, and Accept goes on with those findings open. The fix lands only when
+  its pull request merges. One that ends any other way (its
   pull request closed, its task failed or canceled, or closed with no merged pull request) waits with why: the need
   `improve_again` offers **Improve again** (the same issue's task runs again), Review again and Accept as it is. A
   failed task ends the fix only once nothing moves it on without a person (`actions.moving`): a retry the Task Manager

@@ -9,12 +9,13 @@ import uuid
 from pathlib import Path
 
 import pytest
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import code_hosts, db
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.run_service import activities, document_fix, security_review
-from meta_harness.run_service.shared import MergeRequest
+from meta_harness.run_service.shared import Candidate, HarnessRequest, MergeRequest
 
 import goal_rows
 
@@ -133,6 +134,37 @@ async def test_only_a_fix_tasks_first_run_gets_the_first_commit(fix: str, origin
     assert (workspace / DOC).read_text() == SEED, "kept as read, with the line end a file has"
     message = _git("--git-dir", str(git_dir), "log", "-1", "--format=%B", cwd=workspace)
     assert message.startswith(f"Add {DOC} as Muxxy read it") and fix in message, "signed with its task"
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(("task_type", "made"), [("", True), ("docs", True), ("code", False)])
+async def test_the_harness_activity_makes_the_first_commit_only_for_a_type_a_fix_may_have(
+    fix: str, origin: Path, tmp_path: Path, monkeypatch, task_type: str, made: bool
+):
+    # A request with no type comes from a worker from before the type was passed, during a deploy.
+    async def stop(*args, **kwargs):
+        raise ApplicationError("cloned", non_retryable=True)
+
+    monkeypatch.setattr(activities.run_grants, "gateway_key", lambda: "k")
+    monkeypatch.setattr(activities.sandbox, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(activities, "_lease", stop)
+    candidate = Candidate(label="x", profile_name="pi-lean", engine="claude", model="m", profile={"image": "img"})
+    request = HarnessRequest(
+        run_id=f"{fix}:run-1", prompt="p", candidate=candidate, repo=str(origin), task_id=fix, task_type=task_type
+    )
+
+    env = ActivityEnvironment()
+    with pytest.raises(ApplicationError, match="cloned"):
+        await env.run(activities.run_harness, request)
+
+    ref = activities.ref_for(env.info.workflow_id)
+    workspace, git_dir = (
+        activities.sandbox.workspace_for(ref, request.run_id),
+        activities.sandbox.git_dir_for(ref, request.run_id),
+    )
+    subjects = _git("--git-dir", str(git_dir), "log", "--format=%s", cwd=workspace).splitlines()
+    assert (subjects[0] == f"Add {DOC} as Muxxy read it") is made and (workspace / DOC).exists() is made
+    assert subjects[-1] == "seed"
 
 
 def _merging(monkeypatch, files: list[dict]) -> list[int]:

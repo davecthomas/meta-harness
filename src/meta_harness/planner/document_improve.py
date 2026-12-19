@@ -27,13 +27,17 @@ What the planner does for a goal in its improve stage at each pass (`turn`):
   an epic or issue gets one comment that links it (`_tell`);
 - a pull request no workflow watches is read, and its end recorded, as the sweep does for an active goal's;
 - once it merges, the goal's document is read again where it lives (the new file, for an epic, an issue or an
-  upload), and the goal goes back to review, where the new version gets its review;
+  upload), and the goal goes back to review, where the new version gets its review. A read that fails is tried again
+  at each pass for READ_AGAIN_SECONDS, and past that the goal goes back to review with why (`unread`);
 - it lands only when its pull request merged. One that ends any other way (its pull request closed, its task closed
   with no merged pull request or canceled, or failed once nothing moves it on without a person: actions.moving) waits
   on the owner, says why, and offers Improve again, Review again and Accept as it is (`asks`, actions.IMPROVE_AGAIN).
   A failed task the Task Manager retries keeps the fix under way, and one a person retries on its page puts it back
   under way;
 - Review again and Accept as it is leave the fix: its issue leaves the goal and is closed as not planned (`leave`).
+
+No sweep tells the fix issue's tracker how its task stands while the goal reviews or plans, so each of those turns does
+(`progress`).
 """
 
 import asyncio
@@ -89,6 +93,9 @@ FILING, RUNNING, LANDED, ENDED, LEFT = "filing", "running", "landed", "ended", "
 # The size this stage gives the fix issue, so the issue builder files it whole and never splits it: one document's
 # fixes are one pull request.
 SIZE = "medium"
+# How long after its fix merged a document that cannot be read is read again at each pass, before the goal goes back to
+# review with why: a read right after a merge can fail and pass at the next one.
+READ_AGAIN_SECONDS = 600
 # A line of the fix run's summary that names the answer it chose for a question: it starts with the finding's id as
 # the review gives it, d<round>-<n> (document_review.parse), after a list mark if any, as its prompt asks
 # (config/prompts/document-improve-v1.txt). An id the summary names anywhere else is no choice.
@@ -151,6 +158,28 @@ def newest(goal_id: str) -> dict[str, Any] | None:
 def landed(goal_id: str) -> bool:
     """Whether a fix of the goal's document has merged: the document was improved."""
     return any(r["state"] == LANDED for r in rows(goal_id))
+
+
+def unread(goal_id: str, found: list[dict[str, Any]]) -> str:
+    """Why the review the goal's merged fix asks for did not start, for its owner: the document could not be read where
+    it lives once the fix merged (`_landed`). Kept on the fix, never on the review it settles, which ran and keeps its
+    findings. "" when the newest fix did not land, the document was read, or a review started since. found: the goal's
+    document reviews (document_review.rows)."""
+    fix = newest(goal_id)
+    if fix is None or fix["state"] != LANDED or not found or int(found[-1]["round"]) != int(fix["round"]):
+        return ""
+    return str(fix.get("why") or "")
+
+
+def under_way(goal_id: str) -> str:
+    """Why the goal's improve stage cannot be left now, for its owner: its fix is under way, or it merged and the
+    document's next review starts. "" when it can be left: its fix ended without landing, or it has none."""
+    fix = newest(goal_id)
+    if fix is not None and fix["state"] in (FILING, RUNNING):
+        return said.FIX_RUNNING
+    if fix is not None and fix["state"] == LANDED:
+        return said.FIX_LANDED
+    return ""
 
 
 def running_task(conn: psycopg.Connection, goal_id: str) -> str | None:
@@ -516,6 +545,17 @@ def fixable(goal: dict[str, Any]) -> bool:
     return leaves_a_fix(goal, _open_findings(goal["id"]), tried(goal["id"]))
 
 
+def improvable(goal: dict[str, Any]) -> bool:
+    """Whether Improve the document runs on the goal's review, which waits on its owner: the review blocks, and running
+    the improve stage leaves Muxxy something to fix (`fixable`), so a review whose fix landed or is under way gets no
+    second fix issue. The review's need offers the button (document_review.asks) and POST /document-improve takes it by
+    this one rule."""
+    from meta_harness.planner import document_review
+
+    found = document_review.rows(goal["id"])
+    return document_review.standing(goal["id"], found) == document_review.BLOCKED and fixable(goal)
+
+
 async def start(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any, who: str) -> None:
     """Runs the improve stage of a goal a person just moved into it: the fix of its newest review is filed, or, when
     that review's fix ended before, it runs again (`again`). A review that leaves nothing to fix ends the stage at
@@ -765,32 +805,77 @@ async def _link(goal: dict[str, Any], fix: dict[str, Any], task: dict[str, Any],
         return _not_posted(goal, task, err)
 
 
-async def _progress(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any) -> None:
-    """Tells the fix issue's tracker how its task stands, as the sweep tells an active goal's (tracker_progress.write),
-    which no sweep does for a reviewing goal: its pull request, and on a tracker that closes an issue only when told,
-    its merge. A write that fails is logged, and the next one tries it again."""
+def untold(goal_id: str) -> bool:
+    """Whether the goal holds a fix issue with a task whose tracker was not yet told that the fix merged: while it does,
+    each turn of the goal tells the tracker what changed (`progress`)."""
+    with db.session(autocommit=True) as conn:
+        fixed = refs(conn, goal_id)
+        if not fixed:
+            return False
+        held = store.links(conn, goal_id)
+    return any(
+        link["ref"] in fixed and link.get("task_id") and link.get("progress") != tracker_progress.TOLD_DONE
+        for link in held
+    )
+
+
+# What telling the fix issue's tracker may fail with besides a tracker's refusal, which tracker_progress.write keeps:
+# the Task API's failure, and a comment the outbound pipeline stops. The next turn tries again.
+_NOT_TOLD = (TaskApiError, remote.Unreachable, outbound.Blocked)
+
+
+async def progress(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any, failures: dict[str, str]) -> None:
+    """Tells the fix issue's tracker how its task stands, as the sweep tells an active goal's (tracker_progress.write):
+    its pull request, and on a tracker that closes an issue only when told, its merge. No sweep does it while the goal
+    reviews or plans, so each of those turns does, while the goal holds a fix issue whose tracker was not told it merged
+    (`untold`). The write says only what changed, so one that failed is tried again at the next turn. A failure is
+    logged once, until another takes its place or a write goes through. failures: what each goal's last write could
+    not do."""
+    if not await asyncio.to_thread(untold, goal["id"]):
+        failures.pop(goal["id"], None)
+        return
     failed: list[str] = []
-    await tracker_progress.write(goal, tracker, tasks, failed, events)
-    for why in failed:
+    try:
+        await tracker_progress.write(goal, tracker, tasks, failed, events)
+    except _NOT_TOLD as err:
+        failed.append(str(err))
+    why = "; ".join(failed)
+    if not why:
+        failures.pop(goal["id"], None)
+        return
+    if failures.get(goal["id"]) != why:
         log.warning(
             "goal %s: could not tell the tracker how its document's fix stands: %s",
             goal["id"],
             why,
             extra={"problem": "outside"},
         )
+    failures[goal["id"]] = why
 
 
-async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, events: Any, tasks: Any) -> bool:
+def _reads_again(fix: dict[str, Any]) -> bool:
+    """Whether a document that could not be read after its fix merged is read again at the next pass: for
+    READ_AGAIN_SECONDS from the merge. The fix's row changes no more once it landed, so its updated_at says when."""
+    try:
+        merged = datetime.fromisoformat(str(fix.get("updated_at") or ""))
+    except ValueError:
+        return False
+    return (datetime.now(UTC) - merged).total_seconds() < READ_AGAIN_SECONDS
+
+
+async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, events: Any) -> bool:
     """The fix's pull request merged: an epic, an issue or an upload now lives as the file it added, the document is
     read again where it lives, and the goal goes back to review, where its new version gets a review. Returns whether
-    its review's turn follows. A document that cannot be read sends the goal back to review all the same, with that
-    review kept as one that could not start, with why (review_run.not_started_again): the goal waits on its owner
-    with Review again and Accept as it is, and the failure is logged once."""
+    its review's turn follows.
+
+    A document that cannot be read keeps the fix landed and the goal in its improve stage, and the next pass reads it
+    again, for READ_AGAIN_SECONDS from the merge. Past that, the goal goes back to review all the same, with why on the
+    fix (`unread`): the review the fix settles stays as it ran, findings and all, and the goal waits on its owner with
+    Review again and Accept as it is. That failure is logged once."""
     if fix["state"] != LANDED:
         await asyncio.to_thread(_write, goal["id"], fix["round"], state=LANDED, why="")
         _ended(events, goal["id"], fix, LANDED, "", review_run.PLANNER)
-        # On Jira and Muxxy's own tracker, the merge closes the fix issue only once its tracker is told.
-        await _progress(goal, tracker, tasks, events)
+        fix = await asyncio.to_thread(of_round, goal["id"], fix["round"]) or {**fix, "state": LANDED}
     spec = await asyncio.to_thread(specs.of, goal["id"])
     if spec is not None and fix.get("seed") is not None and spec.get("source") != specs.FILE:
 
@@ -805,6 +890,16 @@ async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, event
         await document_lives.refresh(fresh, tracker, review_run.PLANNER)
     except document_lives.Unreadable as err:
         unread = str(err).strip().rstrip(".")
+    if unread and _reads_again(fix):
+        log.info(
+            "goal %s: its document could not be read after its fix merged, so Muxxy reads it again at its next pass: %s",
+            goal["id"],
+            unread,
+        )
+        return False
+    if unread:
+        # Before the move, so the goal is never back in review without its reason.
+        await asyncio.to_thread(_write, goal["id"], fix["round"], why=said.fix_unread(unread))
 
     def back() -> tuple[dict, dict] | None:
         return goal_types.move(
@@ -820,19 +915,6 @@ async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, event
         unread,
         extra={"problem": "outside"},
     )
-    # document_review imports this module, so it is imported here.
-    from meta_harness.planner import document_review
-
-    saved = await asyncio.to_thread(specs.of, goal["id"])
-    if saved is not None:
-        await asyncio.to_thread(
-            review_run.not_started_again,
-            document_review.DOCUMENT,
-            moved[0],
-            document_review.item_of(saved),
-            said.fix_unread(unread),
-            events,
-        )
     return False
 
 
@@ -846,7 +928,7 @@ async def turn(goal: dict[str, Any], tasks: Any, events: Any, tracker: Any) -> b
         await file_fix(goal, tracker, tasks, events, fix.get("asked_by") or review_run.PLANNER)
         return False
     if fix["state"] == LANDED:
-        return await _landed(goal, fix, tracker, events, tasks)
+        return await _landed(goal, fix, tracker, events)
     if fix["state"] not in (RUNNING, ENDED) or not fix.get("task_id"):
         return False
     try:
@@ -867,10 +949,9 @@ async def turn(goal: dict[str, Any], tasks: Any, events: Any, tracker: Any) -> b
         await asyncio.to_thread(_write, goal["id"], fix["round"], state=RUNNING, why="")
         fix = {**fix, "state": RUNNING, "why": ""}
     if task.get("pr_url") and task["pr_url"] != fix.get("pr_url"):
-        # Another pull request: its comments are posted on it, and the fix issue's tracker is told of it.
+        # Another pull request: its comments are posted on it. The goal's turn tells the fix issue's tracker (`progress`).
         await asyncio.to_thread(_write, goal["id"], fix["round"], pr_url=task["pr_url"], told_at=None, linked_at=None)
         fix = {**fix, "pr_url": task["pr_url"], "told_at": None, "linked_at": None}
-        await _progress(goal, tracker, tasks, events)
     if task.get("pr_url") and not (fix.get("told_at") and fix.get("linked_at")):
         await _tell(goal, fix, task, tracker, events)
     pull = await _pull(task) if task.get("pr_url") and task["status"] in (*AT_PULL_REQUEST, "closed") else None
@@ -880,7 +961,7 @@ async def turn(goal: dict[str, Any], tasks: Any, events: Any, tracker: Any) -> b
         # The fix landed only when its pull request merged. A run can close its task with none: the base branch had
         # the work already, or it needs a person.
         if pull is not None and pull.state == "merged":
-            return await _landed(goal, fix, tracker, events, tasks)
+            return await _landed(goal, fix, tracker, events)
         if task.get("pr_url") and pull is None:
             return False
         why = str(task.get("status_reason") or "").strip().rstrip(".") or said.FIX_CLOSED
@@ -933,15 +1014,15 @@ def register(
 
     @app.post("/v1/goals/{goal_id}/document-improve")
     async def improve(goal_id: str, who: str = Depends(operator)) -> dict:
-        """Improve the document, on a review that waits on its owner, and Improve again, after a fix that ended
-        without landing: Muxxy fixes the document in a pull request from the goal's newest review. On a goal that
-        stops after its review, the stop moves on to Improve, as Improve this document does."""
+        """Improve the document, on a review that blocks and waits on its owner with no fix of its own yet (`improvable`),
+        and Improve again, after a fix that ended without landing: Muxxy fixes the document in a pull request from the
+        goal's newest review. On a goal that stops after its review, the stop moves on to Improve, as Improve this
+        document does."""
         goal = await asyncio.to_thread(load, goal_id)
         if goal.get("status") != goal_types.REVIEWING:
             raise errors.NotNow(said.NOT_REVIEWING)
         if goal_types.in_review(goal):
-            open_now = await asyncio.to_thread(_open_findings, goal_id)
-            if not leaves_a_fix(goal, open_now, await asyncio.to_thread(tried, goal_id)):
+            if not await asyncio.to_thread(improvable, goal):
                 raise errors.NotNow(said.NOTHING_TO_IMPROVE)
             stop = goal_types.stop_fields(goal_types.IMPROVE) if goal_types.stops_after_review(goal) else {}
             moved = await asyncio.to_thread(
@@ -951,10 +1032,7 @@ def register(
                 raise errors.NotNow(said.MOVED_ON)
             await start(moved, tracker(moved), tasks, events, who)
             return await served(goal_id)
-        fix = await asyncio.to_thread(newest, goal_id)
-        if fix is not None and fix["state"] in (FILING, RUNNING):
-            raise errors.NotNow(said.FIX_RUNNING)
-        if fix is not None and fix["state"] == LANDED:
-            raise errors.NotNow(said.FIX_LANDED)
+        if why := await asyncio.to_thread(under_way, goal_id):
+            raise errors.NotNow(why)
         await start(goal, tracker(goal), tasks, events, who)
         return await served(goal_id)

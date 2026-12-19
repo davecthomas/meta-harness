@@ -9,11 +9,11 @@ import logging
 
 import pytest
 
-from meta_harness import code_hosts, db, said
+from meta_harness import code_hosts, db, outbound, said
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.config import store as config_store
 from meta_harness.planner import document_improve, document_review, membership, review_run, specs, sweep
-from meta_harness.trackers.base import DONE, TrackerError
+from meta_harness.trackers.base import DONE, IN_REVIEW, TrackerError
 
 from . import document_reviews
 from .test_document_review import ASKS, BLOCKS, SPEC, _goal, _needs, _read, _reviews
@@ -220,7 +220,183 @@ def test_a_merged_fix_issue_its_tracker_keeps_open_is_told_and_never_planned(wor
     assert f"## {ref}" not in tasks.tasks[planning["plan_task_id"]]["description"], "no plan plans over the fix"
 
 
+@pytest.fixture
+def told(world, monkeypatch) -> dict:  # noqa: F811
+    """The goal's tracker is told each issue's progress, as Jira is (tracker_progress.write). Returns what it was told,
+    (ref, status or pull request), and `fails`: while it holds an error, telling the tracker a status raises it."""
+    kept: dict = {"told": [], "fails": None}
+    tracker = world[2]
+
+    async def set_status(self, ref, status):
+        if kept["fails"] is not None:
+            raise kept["fails"]
+        kept["told"].append((ref, status))
+        return True
+
+    async def link_pull_request(self, ref, url, title):
+        kept["told"].append((ref, url))
+
+    monkeypatch.setattr(type(tracker), "writes_progress", True, raising=False)
+    monkeypatch.setattr(type(tracker), "set_status", set_status, raising=False)
+    monkeypatch.setattr(type(tracker), "link_pull_request", link_pull_request, raising=False)
+    return kept
+
+
+def test_a_fix_task_ready_after_its_pull_request_opened_is_told_in_review(world, host, told):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    ref = document_improve.newest(goal["id"])["ref"]
+    fix = _fix_task(tasks, goal)
+    fix.update(pr_url=PR, status="running")
+    document_reviews.turn(client)
+    document_reviews.turn(client)
+    assert (ref, PR) in told["told"] and (ref, IN_REVIEW) not in told["told"]
+
+    fix["status"] = "ready"
+    document_reviews.turn(client)
+
+    assert (ref, IN_REVIEW) in told["told"], "told at the turn after it changed, with no new pull request"
+
+
+def test_a_merge_its_tracker_refused_is_told_at_a_later_turn_and_logged_once(world, host, told, caplog):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    ref = document_improve.newest(goal["id"])["ref"]
+    told["fails"] = TrackerError("502 the tracker did not answer", retryable=True, status=502)
+
+    with caplog.at_level(logging.WARNING, logger="meta_harness.planner"):
+        _merged(client, tasks, host, goal)
+        planning = document_reviews.ends(
+            client, events, tasks, goal, {**document_reviews.CLEAN, "previous": [{"id": "d1-1", "fixed": True}]}
+        )
+        document_reviews.turn(client)
+
+    assert planning["status"] == "planning" and (ref, DONE) not in told["told"]
+    failed = [r for r in caplog.records if "could not tell the tracker how its document's fix stands" in r.getMessage()]
+    assert len(failed) == 1, "the same failure is logged once"
+    told["fails"] = None
+    document_reviews.turn(client)
+    assert (ref, DONE) in told["told"], "the planning turn tells it"
+    with db.session(autocommit=True) as conn:
+        from meta_harness.planner import store
+
+        assert store.link(conn, ref)["progress"] == "done"
+        assert not document_improve.untold(goal["id"]), "nothing is left to tell"
+
+
+@pytest.mark.parametrize("where", ["task_api", "blocked"])
+def test_a_failure_while_telling_the_tracker_leaves_the_turn_and_is_tried_again(world, host, told, monkeypatch, where):  # noqa: F811
+    from meta_harness.planner import tracker_progress
+    from meta_harness.tasks.client import TaskApiError
+
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    ref = document_improve.newest(goal["id"])["ref"]
+    failing = {"on": True}
+    if where == "task_api":
+        listed = type(tasks).list
+
+        def list_tasks(self, statuses=None, goal_id=None, limit=100):
+            if failing["on"] and statuses == tracker_progress.TASK_STATUSES:
+                raise TaskApiError(502, "the task service did not answer")
+            return listed(self, statuses, goal_id, limit)
+
+        monkeypatch.setattr(type(tasks), "list", list_tasks)
+    else:
+        body = tracker_progress._body
+
+        async def blocked(*args, **kwargs):
+            if failing["on"]:
+                raise outbound.Blocked("the writing pass stopped it")
+            return await body(*args, **kwargs)
+
+        monkeypatch.setattr(tracker_progress, "_body", blocked)
+
+    reviewing = _merged(client, tasks, host, goal)
+
+    assert (reviewing["stage"], len(_reviews(tasks, goal))) == ("review", 2), "the turn went on"
+    assert document_improve.untold(goal["id"]), "the merge is not saved as told"
+    failing["on"] = False
+    document_reviews.turn(client)
+    assert (ref, DONE) in told["told"] and not document_improve.untold(goal["id"])
+
+
+def _merged_unread(client, tasks, host: dict, goal: dict) -> None:
+    """The fix's pull request merges and its document's file cannot be read after, past the time Muxxy reads it again:
+    the first pass reads it once, and the next pass, a day after the merge, reads it again and gives up."""
+    _fix_task(tasks, goal).update(pr_url=PR, status="ready")
+    host["pulls"][7] = "merged"
+    del host["files"]["docs/exports.md"]
+    document_reviews.turn(client)
+    with db.session(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.document_fix SET updated_at = now() - interval '1 day' WHERE goal_id = %s", (goal["id"],)
+        )
+    document_reviews.turn(client)
+
+
 def test_a_document_unread_after_its_fix_merged_goes_back_to_review_and_waits_with_why(world, host, caplog):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    with caplog.at_level(logging.WARNING, logger="meta_harness.planner"):
+        _merged_unread(client, tasks, host, goal)
+        document_reviews.turn(client)
+
+    moved = _read(client, goal)
+    assert (moved["status"], moved["stage"]) == ("reviewing", "review")
+    [need] = _needs(client, goal)
+    assert need["action"] == "review_document" and need["blocking"] == 1, "d1-1 still blocks, as the page draws it"
+    assert "did not finish: Muxxy could not read the document after its fix merged" in need["what"]
+    unread = [r for r in caplog.records if "could not be read after its fix merged" in r.getMessage()]
+    assert len(unread) == 1, "logged once"
+    host["files"]["docs/exports.md"] = FIXED
+    again = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+    assert again.status_code == 200, again.text
+    assert specs.of(goal["id"])["text"] == FIXED and len(_reviews(tasks, goal)) == 2
+    assert not [n for n in _needs(client, goal) if n["action"] == "review_document"], "a review started: the why is old"
+
+
+def test_a_document_unread_after_its_fix_merged_keeps_its_review_and_files_no_second_fix(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, stop="improve")
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    review_task = document_review.rows(goal["id"])[0]["task_id"]
+
+    _merged_unread(client, tasks, host, goal)
+
+    [review] = document_review.rows(goal["id"])
+    assert (review["state"], review["round"], review["task_id"]) == ("done", 1, review_task), (
+        "the review stays as it ran"
+    )
+    assert document_review.reviewed([review]), "review 1 ran"
+    shown = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
+    assert shown["started"] and shown["groups"]["blocking"] == ["d1-1"]
+    [fix] = document_improve.rows(goal["id"])
+    assert fix["state"] == "landed" and "could not read the document after its fix merged" in fix["why"]
+    [need] = _needs(client, goal)
+    assert (need["blocking"], need["improve"]) == (1, False)
+
+    improved = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
+
+    assert improved.status_code == 409 and improved.json()["detail"] == said.NOTHING_TO_IMPROVE
+    assert len(document_improve.rows(goal["id"])) == 1 and len(tracker.created) == 1, "one fix issue for one review"
+    accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
+    assert accepted.status_code == 200, accepted.text
+    ended = _read(client, goal)
+    assert (ended["status"], ended["ending"]) == ("paused", "accepted"), "accepted with what blocks, never unreviewed"
+
+
+def test_a_document_unread_right_after_its_fix_merged_is_read_again_at_the_next_pass(world, host, caplog):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
     _in_a_file(goal, host)
@@ -233,17 +409,20 @@ def test_a_document_unread_after_its_fix_merged_goes_back_to_review_and_waits_wi
         document_reviews.turn(client)
         document_reviews.turn(client)
 
+    waiting = _read(client, goal)
+    assert (waiting["status"], waiting["stage"]) == ("reviewing", "improve"), "the fix stays landed while Muxxy reads"
+    assert document_improve.newest(goal["id"])["state"] == "landed"
+    assert document_review.rows(goal["id"])[0]["state"] == "done" and not _needs(client, goal)
+    assert not [r for r in caplog.records if "could not be read after its fix merged" in r.getMessage()]
+    again = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+    assert again.status_code == 409 and again.json()["detail"] == said.FIX_LANDED
+
+    host["files"]["docs/exports.md"] = FIXED
+    document_reviews.turn(client)
+
     moved = _read(client, goal)
     assert (moved["status"], moved["stage"]) == ("reviewing", "review")
-    [need] = _needs(client, goal)
-    assert need["action"] == "review_document" and need["blocking"] == 0
-    assert "did not finish: Muxxy could not read the document after its fix merged" in need["what"]
-    unread = [r for r in caplog.records if "could not be read after its fix merged" in r.getMessage()]
-    assert len(unread) == 1, "logged once"
-    host["files"]["docs/exports.md"] = FIXED
-    again = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
-    assert again.status_code == 200, again.text
-    assert specs.of(goal["id"])["text"] == FIXED and len(_reviews(tasks, goal)) == 2
+    assert specs.of(goal["id"])["text"] == FIXED and len(_reviews(tasks, goal)) == 2, "the new version's review starts"
 
 
 def test_an_issue_becomes_a_new_file_and_its_description_is_left_as_it_was(world, host):  # noqa: F811

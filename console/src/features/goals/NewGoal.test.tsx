@@ -387,7 +387,7 @@ test("a goal planned from an uploaded spec sends the file, with the title and de
   expect(created[0]).toMatchObject({ title: "Data export", statement: "Users can export their data as CSV.", modality: "feature" });
 });
 
-// Which spec? asks where a goal from a document stops, with Build picked, in place of the plan-only switch.
+// Which document? asks where a goal from a document stops, with Build picked, in place of the plan-only switch.
 test.each([
   ["Build", "build", "Save, review, and plan"],
   ["Plan", "plan", "Save, review, and plan"],
