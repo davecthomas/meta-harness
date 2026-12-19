@@ -380,8 +380,9 @@ async def _task(filing: Filing, ref: str, given: list[dict[str, Any]], tasks: An
     lands = filing.fix.lands
     limit = await asyncio.to_thread(config_store.max_usd_for_size, SIZE)
     fresh = await asyncio.to_thread(_load, filing.goal["id"])
+    # The spend limit when the task policy has one for SIZE, and the seed when the pull request adds a new file.
     spend: dict[str, Any] = {"max_usd": limit} if limit else {}
-    seed = {"seed": filing.fix.seed} if filing.fix.seed is not None else {}
+    seed: dict[str, Any] = {"seed": filing.fix.seed} if filing.fix.seed is not None else {}
     return await sweep.new_task(
         tasks,
         fresh,

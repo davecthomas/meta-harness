@@ -752,7 +752,7 @@ def create_app(
         if not tasked:
             return set()
         try:
-            found = {task["id"]: task for task in tasks.list(None, goal_id, None)}
+            found = {task["id"]: task for task in membership.current(tasks.list(None, goal_id, None))}
         except TaskApiError as err:
             raise planning.PlanError(f"the goal's tasks could not be read: {err}") from err
         kind = {task_id: task_kinds.of(found.get(task_id) or {}) for task_id in tasked}
