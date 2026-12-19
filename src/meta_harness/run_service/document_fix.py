@@ -20,6 +20,7 @@ from pathlib import Path
 from meta_harness import clients, code_hosts, db
 from meta_harness.run_service import provenance, security_review
 from meta_harness.tasks import kinds
+from meta_harness.tasks.client import TaskClient
 
 # The words the detail of a merge held for the document's owner starts with (MergeResult.held is
 # failures.HELD_IMPROVE). The workflow reads them only in a merge's answer from before `held` was sent
@@ -39,14 +40,22 @@ def path_of(task_id: str, kind: str | None, only_path: str, task_type: str) -> s
 
 def seed_of(task_id: str, kind: str | None, only_path: str, task_type: str) -> tuple[str, str] | None:
     """For a document's fix that adds the document as a new file: its path and the text its first commit holds, the
-    task's seed. None for any other task. A task or a workflow from before kinds has its fix's row say."""
+    task's seed. None for any other task. A task or a workflow from before kinds has its fix's row say.
+
+    Raises:
+        TaskApiError: The Task API would not give the task.
+    """
     if kind is None:
         found = _before_kinds(task_id, task_type)
         return (found[0], found[1]) if found and found[1] is not None else None
     if kind != kinds.DOCUMENT_FIX or not only_path or not task_id:
         return None
-    seed = clients.tasks(strict=True).get(task_id).get("seed")
+    seed = _tasks().get(task_id).get("seed")
     return (only_path, str(seed)) if seed is not None else None
+
+
+def _tasks() -> TaskClient:
+    return clients.tasks(strict=True)
 
 
 def _before_kinds(task_id: str, task_type: str) -> tuple[str, str | None] | None:

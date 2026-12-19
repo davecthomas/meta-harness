@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from meta_harness.scheduler.admission import DOCUMENT_REVIEW
+from meta_harness.tasks import kinds
 
 from .test_planner import OPERATOR, REPO
 
@@ -70,7 +70,7 @@ def reviews(tasks: Any, goal: dict) -> list[dict]:
 
 def is_review(task: dict) -> bool:
     """Whether a planning task is a document's review, by the external ref the scheduler admits it by."""
-    return bool(DOCUMENT_REVIEW.search(str(task.get("external_ref") or "")))
+    return task.get("kind") == kinds.DOCUMENT_REVIEW
 
 
 def task_of(tasks: Any, goal: dict) -> dict:

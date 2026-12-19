@@ -162,6 +162,18 @@ def test_stop_after_review_ends_reviewed_ready_to_build_with_no_blocking_finding
     )
 
 
+def test_a_page_from_before_fixed_and_dismissed_were_told_apart_draws_each_finding_no_longer_open_as_settled(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    assert review_run.settle(document_review.DOCUMENT, goal["id"], ["d1-2"], review_run.DISMISSED) == 1
+
+    found = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
+    assert found["groups"]["dismissed"] == ["d1-2"] and found["groups"]["blocking"] == ["d1-1"]
+    assert found["groups"]["settled"] == ["d1-2"], "a page on the bundle before fixed and dismissed, for one release"
+
+
 def test_a_blocking_finding_waits_with_review_again_and_accept_as_it_is(world):  # noqa: F811
     client, events, _, tasks = world
     goal = _goal(client, stop="review")

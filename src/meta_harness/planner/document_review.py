@@ -329,7 +329,7 @@ def findings_text(collected: dict) -> str:
     lines = [str(collected.get("summary") or "").strip()]
     for f in collected.get("findings") or []:
         where = f" ({', '.join(f['tasks'])}{', line ' + str(f['line']) if f.get('line') else ''})" if f["tasks"] else ""
-        mark = "Blocks" if f["severity"] == review_run.BLOCKING else "Advice"
+        mark = "Blocks" if f["severity"] == review_run.BLOCKING else "Suggestion"
         change = f" {'Question' if f.get('asks') else 'Fix'}: {f['change']}" if f.get("change") else ""
         lines.append(f"- {f['id']}, {mark}{where}: {f['says']}{change}")
     return "\n".join(line for line in lines if line)

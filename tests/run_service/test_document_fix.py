@@ -1,5 +1,6 @@
 """The fix of a goal's document as the run service meets it (run_service/document_fix.py): the control plane's first
-commit of a document Muxxy read elsewhere, and the merge Muxxy holds for a fix that changes another file. No test
+commit of a document Muxxy read elsewhere, and the merge Muxxy holds for a fix that changes another file. The task is
+a fix by its kind, with its one path on the request; one made before kinds is known by its fix's row (`fix`). No test
 reaches GitHub: the clone's origin is a local bare repo, and the code host's calls are methods replaced on
 code_hosts.GitHub."""
 
@@ -15,7 +16,9 @@ from temporalio.testing import ActivityEnvironment
 from meta_harness import code_hosts, db
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.run_service import activities, document_fix, security_review
-from meta_harness.run_service.shared import Candidate, HarnessRequest, MergeRequest
+from meta_harness.run_service.shared import Candidate, HarnessRequest, MergeRequest, RunTaskInput
+from meta_harness.supervisor import failures
+from meta_harness.tasks import kinds
 
 import goal_rows
 
@@ -59,6 +62,19 @@ def fix(conn):
     with db.connect(autocommit=True) as clean:
         clean.execute("DELETE FROM planner.document_fix WHERE goal_id = %s", (goal,))
         clean.execute("DELETE FROM planner.goal WHERE id = %s", (goal,))
+
+
+@pytest.fixture
+def seeded(monkeypatch) -> str:
+    """A fix task by its kind that adds the document as a new file, its seed on its row in the Task API: its id."""
+    task_id = f"t-{uuid.uuid4().hex[:8]}"
+
+    class Tasks:
+        def get(self, asked: str) -> dict:
+            return {"id": asked, "kind": kinds.DOCUMENT_FIX, "paths": [DOC], "seed": SEED.rstrip("\n")}
+
+    monkeypatch.setattr(document_fix, "_tasks", lambda: Tasks())
+    return task_id
 
 
 async def _clone(origin: Path, tmp_path: Path) -> tuple[Path, Path]:
@@ -123,13 +139,31 @@ async def test_an_attempt_after_the_run_edited_the_document_keeps_its_edits(orig
     assert (workspace / DOC).read_text() == edited, "the run's edits stay"
 
 
-@pytest.mark.db
-async def test_only_a_fix_tasks_first_run_gets_the_first_commit(fix: str, origin: Path, tmp_path: Path):
+async def test_only_a_fix_tasks_first_run_gets_the_first_commit_with_its_seed(
+    seeded: str, origin: Path, tmp_path: Path
+):
     workspace, git_dir = await _clone(origin, tmp_path)
 
-    assert not await document_fix.add_first("t-other", "run-1", workspace, git_dir)
+    assert not await document_fix.add_first(seeded, "run-1", workspace, git_dir, "", "", "docs")
+    assert not await document_fix.add_first(seeded, "run-1", workspace, git_dir, kinds.DOCUMENT_REVIEW, "", "plan")
     assert not (workspace / DOC).exists()
-    assert await document_fix.add_first(fix, "run-1", workspace, git_dir)
+    assert await document_fix.add_first(seeded, "run-1", workspace, git_dir, kinds.DOCUMENT_FIX, DOC, "docs")
+
+    assert (workspace / DOC).read_text() == SEED, "kept as read, with the line end a file has"
+    message = _git("--git-dir", str(git_dir), "log", "-1", "--format=%B", cwd=workspace)
+    assert message.startswith(f"Add {DOC} as Muxxy read it") and seeded in message, "signed with its task"
+
+
+@pytest.mark.db
+async def test_only_a_fix_task_made_before_kinds_gets_the_first_commit_from_its_row(
+    fix: str, origin: Path, tmp_path: Path
+):
+    workspace, git_dir = await _clone(origin, tmp_path)
+
+    assert not await document_fix.add_first("t-other", "run-1", workspace, git_dir, None, "", "docs")
+    assert not await document_fix.add_first(fix, "run-1", workspace, git_dir, None, "", "code")
+    assert not (workspace / DOC).exists()
+    assert await document_fix.add_first(fix, "run-1", workspace, git_dir, None, "", "docs")
 
     assert (workspace / DOC).read_text() == SEED, "kept as read, with the line end a file has"
     message = _git("--git-dir", str(git_dir), "log", "-1", "--format=%B", cwd=workspace)
@@ -137,11 +171,28 @@ async def test_only_a_fix_tasks_first_run_gets_the_first_commit(fix: str, origin
 
 
 @pytest.mark.db
-@pytest.mark.parametrize(("task_type", "made"), [("", True), ("docs", True), ("code", False)])
-async def test_the_harness_activity_makes_the_first_commit_only_for_a_type_a_fix_may_have(
-    fix: str, origin: Path, tmp_path: Path, monkeypatch, task_type: str, made: bool
+@pytest.mark.parametrize(
+    ("task_type", "kind", "made"),
+    [
+        # A request with no kind comes from a workflow from before kinds, and with no type from one from before the
+        # type was passed: the fix's row says.
+        ("", None, True),
+        ("docs", None, True),
+        ("code", None, False),
+        # A request with a kind is a fix by its kind alone.
+        ("docs", kinds.DOCUMENT_FIX, True),
+        ("docs", "", False),
+    ],
+)
+async def test_the_harness_activity_makes_the_first_commit_only_for_a_fix(
+    fix: str, origin: Path, tmp_path: Path, monkeypatch, task_type: str, kind: str | None, made: bool
 ):
-    # A request with no type comes from a worker from before the type was passed, during a deploy.
+    class Tasks:
+        def get(self, asked: str) -> dict:
+            return {"id": asked, "kind": kinds.DOCUMENT_FIX, "paths": [DOC], "seed": SEED.rstrip("\n")}
+
+    monkeypatch.setattr(document_fix, "_tasks", lambda: Tasks())
+
     async def stop(*args, **kwargs):
         raise ApplicationError("cloned", non_retryable=True)
 
@@ -150,7 +201,14 @@ async def test_the_harness_activity_makes_the_first_commit_only_for_a_type_a_fix
     monkeypatch.setattr(activities, "_lease", stop)
     candidate = Candidate(label="x", profile_name="pi-lean", engine="claude", model="m", profile={"image": "img"})
     request = HarnessRequest(
-        run_id=f"{fix}:run-1", prompt="p", candidate=candidate, repo=str(origin), task_id=fix, task_type=task_type
+        run_id=f"{fix}:run-1",
+        prompt="p",
+        candidate=candidate,
+        repo=str(origin),
+        task_id=fix,
+        task_type=task_type,
+        task_kind=kind,
+        only_path=DOC if kind == kinds.DOCUMENT_FIX else "",
     )
 
     env = ActivityEnvironment()
@@ -197,47 +255,53 @@ def _merge(task_id: str, **fields) -> MergeRequest:
     )
 
 
-@pytest.mark.db
-async def test_muxxy_merges_a_fix_that_changes_the_document_alone(fix: str, monkeypatch):
+# A fix by its kind, with the one file it edits on the request.
+FIXES = {"task_kind": kinds.DOCUMENT_FIX, "only_path": DOC}
+
+
+async def test_muxxy_merges_a_fix_that_changes_the_document_alone(monkeypatch):
     merges = _merging(monkeypatch, [{"path": DOC, "previous_path": None}])
 
-    merged = await ActivityEnvironment().run(activities.merge_pr, _merge(fix))
+    merged = await ActivityEnvironment().run(activities.merge_pr, _merge("t-fix", **FIXES))
 
     assert merged.state == "merged" and merges == [7]
 
 
-@pytest.mark.db
-async def test_a_fix_that_changes_another_file_waits_on_its_owner_at_every_level(fix: str, monkeypatch):
+async def test_a_fix_that_changes_another_file_waits_on_its_owner_at_every_level(monkeypatch):
     merges = _merging(
         monkeypatch, [{"path": DOC, "previous_path": None}, {"path": "src/app.py", "previous_path": None}]
     )
 
-    held = await ActivityEnvironment().run(activities.merge_pr, _merge(fix, asked_for=True))
+    held = await ActivityEnvironment().run(activities.merge_pr, _merge("t-fix", asked_for=True, **FIXES))
 
-    assert held.state == "blocked" and merges == []
-    assert held.detail.startswith(f"{document_fix.IMPROVE_HELD}: it fixes the document {DOC} and changes src/app.py")
+    assert held.state == "blocked" and merges == [] and held.held == failures.HELD_IMPROVE
+    assert held.detail.startswith(f"{document_fix.HELD_WORDS}: it fixes the document {DOC} and changes src/app.py")
     assert "use Merge on the task's page" in held.detail
     # The owner's own Merge goes through.
-    assert (await ActivityEnvironment().run(activities.merge_pr, _merge(fix, by_operator=True))).state == "merged"
+    by_owner = _merge("t-fix", by_operator=True, **FIXES)
+    assert (await ActivityEnvironment().run(activities.merge_pr, by_owner)).state == "merged"
 
 
 @pytest.mark.db
-async def test_a_request_that_names_no_task_type_is_read_by_its_fix_row(fix: str, monkeypatch):
-    # During a deploy the run workflow of a worker from before the type was passed sends none.
+async def test_a_fix_made_before_kinds_is_read_by_its_fix_row_and_a_kind_says_without_it(fix: str, monkeypatch):
+    # During a deploy the run workflow of a worker from before kinds sends none, and one from before the type was
+    # passed sends no type either.
     merges = _merging(
         monkeypatch, [{"path": DOC, "previous_path": None}, {"path": "src/app.py", "previous_path": None}]
     )
 
-    held = await ActivityEnvironment().run(activities.merge_pr, dataclasses.replace(_merge(fix), task_type=""))
-
-    assert held.state == "blocked" and merges == [], "its row says it is a fix"
-    assert document_fix.may_be("") and document_fix.may_be("docs") and not document_fix.may_be("code")
+    for task_type in ("docs", ""):
+        held = await ActivityEnvironment().run(
+            activities.merge_pr, dataclasses.replace(_merge(fix), task_type=task_type)
+        )
+        assert held.state == "blocked" and held.held == failures.HELD_IMPROVE and merges == [], "its row says"
     other = await ActivityEnvironment().run(activities.merge_pr, dataclasses.replace(_merge(fix), task_type="code"))
     assert other.state == "merged", "a type that is no fix's spares the read"
+    ordinary = await ActivityEnvironment().run(activities.merge_pr, _merge(fix, task_kind=""))
+    assert ordinary.state == "merged", "a task's kind says what it is, whatever a row says"
 
 
-@pytest.mark.db
-async def test_a_fix_with_more_files_than_github_lists_is_held(fix: str):
+async def test_a_fix_with_more_files_than_github_lists_is_held():
     many = [{"path": DOC}] + [{"path": f"f{i}.md"} for i in range(security_review.MAX_FILES)]
 
     async def pull_request_files(repo, number):
@@ -245,7 +309,7 @@ async def test_a_fix_with_more_files_than_github_lists_is_held(fix: str):
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(pull_request_files))
-        assert "changes more files than GitHub lists" in await document_fix.held(fix, "o/r", 7)
+        assert "changes more files than GitHub lists" in await document_fix.held(DOC, "o/r", 7)
 
 
 @pytest.mark.db
@@ -255,7 +319,7 @@ async def test_another_docs_task_merges_as_any_task_does(fix: str, monkeypatch):
     merged = await ActivityEnvironment().run(activities.merge_pr, _merge("t-not-a-fix"))
 
     assert merged.state == "merged" and merges == [7]
-    assert await document_fix.held("", "o/r", 7) == ""
+    assert document_fix.path_of("t-not-a-fix", None, "", "docs") == "", "no fix's row names it"
 
 
 def _branch(origin: Path, tmp_path: Path, files: dict[str, str], name: str = "mh/fix") -> str:
@@ -283,7 +347,7 @@ async def test_a_local_repos_fix_that_changes_another_file_waits_on_its_owner_to
 
     held = await ActivityEnvironment().run(activities.merge_pr, request)
 
-    assert held.state == "blocked" and held.detail.startswith(f"{document_fix.IMPROVE_HELD}: it fixes the document")
+    assert held.state == "blocked" and held.detail.startswith(f"{document_fix.HELD_WORDS}: it fixes the document")
     assert "changes src/app.py too" in held.detail
     assert _git("rev-parse", "main", cwd=origin) != head, "main did not move"
     alone = _branch(origin, tmp_path, {DOC: SEED}, "mh/alone")
@@ -291,3 +355,42 @@ async def test_a_local_repos_fix_that_changes_another_file_waits_on_its_owner_to
         task_id=fix, repo=str(origin), pr_url="", branch="mh/alone", base="main", head_sha=alone, task_type="docs"
     )
     assert (await ActivityEnvironment().run(activities.merge_pr, request)).state == "merged"
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("kind", "task_type", "row", "template"),
+    [
+        # By its kind: a fix, whatever its type, and a task of another kind is none, whatever a row says.
+        (kinds.DOCUMENT_FIX, "docs", False, activities.DOCUMENT_IMPROVE_TEMPLATE),
+        ("", "docs", True, activities.REPO_TEMPLATE),
+        # Made before kinds: a docs task whose fix's row names it, and no task of another type.
+        (None, "docs", True, activities.DOCUMENT_IMPROVE_TEMPLATE),
+        (None, "docs", False, activities.REPO_TEMPLATE),
+        (None, "code", True, activities.REPO_TEMPLATE),
+    ],
+)
+async def test_a_fix_runs_with_the_document_fix_prompt_by_its_kind_or_before_kinds_by_its_row(
+    fix: str, monkeypatch, kind: str | None, task_type: str, row: bool, template: str
+):
+    monkeypatch.setattr(code_hosts.GitHub, "check_repo", staticmethod(lambda repo: None))
+    monkeypatch.setattr(activities.earlier_rounds, "read_last_try", lambda *args: "")
+    monkeypatch.setattr(activities.own_checks, "names", _no_checks)
+    request = RunTaskInput(
+        task="Fix the document as its review asks.",
+        title="Improve docs/exports.md",
+        repo="o/r",
+        task_id=fix if row else "t-not-a-fix",
+        task_type=task_type,
+        task_kind=kind,
+        only_path=DOC if kind == kinds.DOCUMENT_FIX else "",
+        checks=["make test"],
+    )
+
+    prepared = await ActivityEnvironment().run(activities.prepare, request)
+
+    assert prepared.template == template
+
+
+async def _no_checks(repo: str) -> list[str]:
+    return []

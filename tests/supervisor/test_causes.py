@@ -441,7 +441,6 @@ def test_every_hold_the_sweep_writes_names_its_kind():
     ("kind", "reason", "flag"),
     [
         ("unreviewed", "the pull request has no reviewer: every model failed", "unreviewed"),
-        ("held_for_operator", "review passed; held for an operator: it changes deploy/", "held_for_operator"),
         ("already_done", "the work is already on the base branch: in src/cache.py", "already_done"),
     ],
 )

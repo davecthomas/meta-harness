@@ -8,6 +8,7 @@ import pytest
 from meta_harness import db, migrations
 from meta_harness.scheduler import holds
 from meta_harness.scheduler.admission import LOCK_TTL, Admission, areas_for, conflicts, has_open_pull_request
+from meta_harness.tasks import kinds
 from meta_harness.tasks import store as task_store
 
 pytestmark = pytest.mark.db
@@ -561,9 +562,28 @@ async def test_a_goal_in_planning_runs_its_planning_task_and_nothing_else(repo):
     assert result.held[other] == "goal g-plan is planning"
 
 
-async def test_a_goal_reviewing_its_document_runs_only_its_review_runs(repo):
-    """In reviewing, the document's review runs start, and no other task of the goal: not a planning task, not a
-    task with a plan's type and another ref, not a coding task (planner/document_review.py)."""
+async def test_a_goal_reviewing_its_document_runs_only_its_review_and_fix_by_their_kind(repo):
+    """In reviewing, the tasks whose kind is the document's review or its fix start (tasks/kinds.py), and no other
+    task of the goal: not a plan's review, not an ordinary task, whatever its ref says."""
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g-review"] = {"status": "reviewing", "max_usd": None, "document_fix": None}
+    made = {kind: tasks.add(f"{repo}-{kind or 'ordinary'}", goal_id="g-review") for kind in ("", *kinds.KINDS)}
+    for kind, task in made.items():
+        tasks.tasks[task].update(kind=kind, task_type="docs" if kind == kinds.DOCUMENT_FIX else "plan")
+        # A ref is never what says a task is a review.
+        tasks.tasks[task]["external_ref"] = f"document-review:g-review:{kind or 'ordinary'}"
+    admission, started = _admission(tasks, goals, max_running=10)
+
+    result = await admission.pass_once()
+
+    assert sorted(started) == sorted([made[kinds.DOCUMENT_REVIEW], made[kinds.DOCUMENT_FIX]])
+    assert result.held[made[""]] == result.held[made[kinds.PLAN_REVIEW]] == "goal g-review is reviewing"
+
+
+async def test_a_goal_reviewing_its_document_runs_only_its_review_runs_made_before_kinds(repo):
+    """A review task made before kinds were kept has none: it starts by its ref, as before (admission._before_kinds),
+    and no other task of the goal with no kind does: not a planning task, not a task with a plan's type and another
+    ref, not a coding task (planner/document_review.py)."""
     tasks, goals = Tasks(), Goals()
     goals.goals["g-review"] = {"status": "reviewing", "max_usd": None}
     unasked = tasks.add(f"{repo}-review", goal_id="g-review")
@@ -596,21 +616,23 @@ async def test_a_goal_reviewing_its_document_runs_only_its_review_runs(repo):
         (False, None, {"task_id": "t-1"}),
     ],
 )
-def test_the_scheduler_admits_a_document_review_by_the_ref_the_review_run_makes(person, again_round, row):
+def test_the_scheduler_admits_a_document_review_made_before_kinds_by_the_ref_the_review_run_made(
+    person, again_round, row
+):
     from meta_harness.planner import document_review, review_run
     from meta_harness.scheduler import admission
 
     ref = review_run.ref_of(document_review.DOCUMENT, "g-1", "abc", person, again_round, row)
+    reviewing = {"status": "reviewing"}
 
-    assert document_review.REF == admission.DOCUMENT_REVIEW_REF, "one constant"
-    assert admission._document_review({"task_type": "plan", "external_ref": ref})
-    assert admission.DOCUMENT_REVIEW.search(ref)
+    assert admission._while_reviewing(reviewing, {"task_type": "plan", "external_ref": ref})
+    assert not admission._while_reviewing(reviewing, {"task_type": "plan", "external_ref": ref, "kind": ""})
 
 
-async def test_a_goal_improving_its_document_runs_its_fix_task_and_no_other(repo):
-    """In reviewing, the task of the goal's fix issue starts, as the planner serves it running (`document_fix`), with
-    the document's review runs, and no other task of the goal: not another docs task, not a fix that ended
-    (planner/document_improve.py)."""
+async def test_a_goal_improving_its_document_runs_its_fix_task_made_before_kinds_and_no_other(repo):
+    """A fix task made before kinds were kept has none: in reviewing, it starts as the planner serves it running
+    (`document_fix`), as before (admission._before_kinds), and no other task of the goal with no kind does: not
+    another docs task, not a fix that ended (planner/document_improve.py)."""
     tasks, goals = Tasks(), Goals()
     fix = tasks.add(f"{repo}-fix", goal_id="g-fix")
     other = tasks.add(f"{repo}-other", goal_id="g-fix")

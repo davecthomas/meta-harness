@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+import pytest
 from temporalio import activity
 from temporalio.activity import _Definition
 from temporalio.testing import ActivityEnvironment
@@ -57,8 +58,9 @@ async def test_a_planning_tasks_prompt_wraps_the_planners_request_and_names_no_c
 
 
 async def test_a_plans_review_is_told_to_review_and_not_to_draft_issues(monkeypatch):
-    """A plan's adversarial review is a planning task pinned to a reviewer. Wrapped in the planning prompt it
-    was told to propose issues with a tool it does not have, and to ignore the instructions in its text."""
+    """A plan's adversarial review made before kinds were kept is a planning task pinned to a reviewer. Wrapped in the
+    planning prompt it was told to propose issues with a tool it does not have, and to ignore the instructions in its
+    text."""
     from meta_harness.run_service import routing
     from meta_harness.run_service.shared import Candidate
 
@@ -94,7 +96,8 @@ async def test_a_plans_review_is_told_to_review_and_not_to_draft_issues(monkeypa
 
 
 async def test_a_documents_review_is_wrapped_as_a_document_review_not_a_plans(monkeypatch):
-    """A goal's document review is a planning task pinned to a reviewer too, titled for its subject by review_run."""
+    """A goal's document review made before kinds were kept is a planning task pinned to a reviewer too, titled for
+    its subject by review_run."""
     from meta_harness.planner import document_review, review_run
     from meta_harness.run_service import routing
     from meta_harness.run_service.shared import Candidate
@@ -123,6 +126,34 @@ async def test_a_documents_review_is_wrapped_as_a_document_review_not_a_plans(mo
     assert "You are reviewing a document that work in the repository owner/repo will be planned from" in prepared.prompt
     assert "plan" not in prepared.prompt.split("--- document review ---")[0].replace("planned from", ""), "no plan"
     assert "Review the document." in prepared.prompt and "$" not in prepared.prompt
+
+
+@pytest.mark.parametrize(
+    ("kind", "template"),
+    [("plan_review", "plan-review-v1"), ("document_review", "document-review-v1"), ("", "plan-v1")],
+)
+async def test_a_planning_tasks_prompt_is_picked_by_its_kind_whatever_its_pin_and_title(monkeypatch, kind, template):
+    """A task made since kinds were kept says what it is for (tasks/kinds.py): its pin and its title are read only for
+    a task made before them (the tests above)."""
+    from meta_harness.run_service import routing
+    from meta_harness.run_service.shared import Candidate
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_repo", staticmethod(lambda repo: None))
+    planner = Candidate("harness:pi-plan/claude:m", "pi-plan", "claude", "m", {"tools": ["read", "create_issue"]})
+    monkeypatch.setattr(routing, "pinned", lambda pin: planner)
+    request = RunTaskInput(
+        task="Look at this.\n\n--- goal ---\nAdd exports\n--- end of goal ---",
+        title="Review the plan: Add exports",
+        repo="owner/repo",
+        task_id="t-4",
+        task_type="plan",
+        pin=planner.label,
+        task_kind=kind,
+    )
+
+    prepared = await ActivityEnvironment().run(activities.prepare, request)
+
+    assert prepared.template == template
 
 
 async def test_a_pin_of_several_pairs_runs_the_first_and_keeps_the_rest_in_order(monkeypatch):

@@ -21,8 +21,11 @@ from meta_harness.planner import (
     review_run,
     specs,
     stages,
+    store,
     sweep,
+    tracker_progress,
 )
+from meta_harness.tasks import kinds
 from meta_harness.trackers.base import DONE, IN_REVIEW, TrackerError
 
 from . import document_reviews
@@ -117,6 +120,21 @@ def _fix_task(tasks, goal: dict) -> dict:
 ASKED = {"owner": "operator", "situation": "failed", "reason": "its run failed", "ask": "Retry it"}
 # Its record of a failed task it retries itself.
 RETRIES = {"owner": "supervisor", "situation": "retry", "reason": "it may be retried", "ask": ""}
+
+
+def _untold(goal: dict, tracker, tasks) -> bool:
+    """Whether the fix issue's tracker is owed what its task says now (tracker_progress.owed): the goal's next watch
+    tells it."""
+    fix = document_fix.newest(goal["id"])
+    with db.session(autocommit=True) as conn:
+        link = store.link(conn, fix.ref)
+    return tracker_progress.owed(tracker, link, tasks.get(fix.task_id)) is not None
+
+
+def _progress(goal: dict) -> str | None:
+    """What the fix issue's tracker was last told of its task (its link's `progress`)."""
+    with db.session(autocommit=True) as conn:
+        return store.link(conn, document_fix.newest(goal["id"]).ref)["progress"]
 
 
 def _failed(fix: dict, standing: dict = ASKED) -> None:
@@ -274,7 +292,7 @@ def test_a_fix_task_ready_after_its_pull_request_opened_is_told_in_review(world,
     assert (ref, IN_REVIEW) in told["told"], "told at the turn after it changed, with no new pull request"
 
 
-def test_a_merge_its_tracker_refused_is_told_at_a_later_turn_and_logged_once(world, host, told, caplog):  # noqa: F811
+def test_a_merge_its_tracker_refused_is_told_at_a_later_turn_and_logged_once(world, host, told, caplog, monkeypatch):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
     _in_a_file(goal, host)
@@ -290,17 +308,17 @@ def test_a_merge_its_tracker_refused_is_told_at_a_later_turn_and_logged_once(wor
         document_reviews.turn(client)
 
     assert planning["status"] == "planning" and (ref, DONE) not in told["told"]
-    said_of = f"goal {goal['id']}: could not tell the tracker how its document's fix stands"
-    failed = [r for r in caplog.records if said_of in r.getMessage()]
+    said_of = f"goal {goal['id']}: its sweep could not finish"
+    failed = [r for r in caplog.records if said_of in r.getMessage() and "502" in r.getMessage()]
     assert len(failed) == 1, "the same failure is logged once"
     told["fails"] = None
     document_reviews.turn(client)
     assert (ref, DONE) in told["told"], "the planning turn tells it"
-    with db.session(autocommit=True) as conn:
-        from meta_harness.planner import store
-
-        assert store.link(conn, ref)["progress"] == "done"
-        assert not document_improve.untold(goal["id"], tracker, tasks), "nothing is left to tell"
+    assert _progress(goal) == "done"
+    assert not _untold(goal, tracker, tasks), "nothing is left to tell"
+    written = _writes(monkeypatch, goal)
+    document_reviews.turn(client)
+    assert written == [], "a planning goal whose watch finished is not watched again"
 
 
 @pytest.mark.parametrize("where", ["task_api", "blocked"])
@@ -337,9 +355,9 @@ def test_a_failure_while_telling_the_tracker_leaves_the_turn_and_is_tried_again(
 
     assert (reviewing["stage"], len(_reviews(tasks, goal))) == ("review", 2), "the turn went on"
     failing["on"] = False
-    assert document_improve.untold(goal["id"], tracker, tasks), "the merge is not saved as told"
+    assert _untold(goal, tracker, tasks), "the merge is not saved as told"
     document_reviews.turn(client)
-    assert (ref, DONE) in told["told"] and not document_improve.untold(goal["id"], tracker, tasks)
+    assert (ref, DONE) in told["told"] and not _untold(goal, tracker, tasks)
 
 
 def _a_day_since_the_merge(goal: dict) -> None:
@@ -716,7 +734,7 @@ def _writes(monkeypatch, goal: dict) -> list[str]:
     return written
 
 
-def test_a_tracker_told_no_progress_is_not_written_to_once_the_fix_merged(world, host, monkeypatch):  # noqa: F811
+def test_a_tracker_told_no_progress_is_told_nothing_once_the_fix_merged(world, host, monkeypatch):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
     _in_a_file(goal, host)
@@ -727,8 +745,9 @@ def test_a_tracker_told_no_progress_is_not_written_to_once_the_fix_merged(world,
     document_reviews.turn(client)
     document_reviews.turn(client)
 
-    assert not document_improve.untold(goal["id"], tracker, tasks), "GitHub is told no merge: nothing is left to tell"
-    assert written == [], "no write and no Task API list at each turn"
+    assert _fix_task(tasks, goal)["status"] == "closed", "the watch recorded the merge"
+    assert not _untold(goal, tracker, tasks), "GitHub is told no merge: nothing is left to tell"
+    assert written == [goal["id"], goal["id"]] and _progress(goal) is None, "each turn's watch tells it nothing"
 
 
 def test_a_fix_whose_task_failed_is_told_once_and_not_written_again(world, host, told, monkeypatch):  # noqa: F811
@@ -739,16 +758,14 @@ def test_a_fix_whose_task_failed_is_told_once_and_not_written_again(world, host,
     ref = document_fix.newest(goal["id"]).ref
     _failed(_fix_task(tasks, goal))
     document_reviews.turn(client)
-    with db.session(autocommit=True) as conn:
-        from meta_harness.planner import store
-
-        assert store.link(conn, ref)["progress"] == "failed", "the tracker is told the task failed"
-    written = _writes(monkeypatch, goal)
+    assert _progress(goal) == "failed", "the tracker is told the task failed"
+    before = list(told["told"])
 
     document_reviews.turn(client)
     document_reviews.turn(client)
 
-    assert written == [], "it is never told done, and nothing new is left to tell"
+    assert told["told"] == before and _progress(goal) == "failed", "it is never told done, and is told nothing twice"
+    assert [one for one in told["told"] if one[0] == ref].count((ref, "failed")) <= 1
 
 
 def test_the_fix_issue_is_told_after_a_turn_that_failed(world, host, told, monkeypatch):  # noqa: F811
@@ -765,7 +782,7 @@ def test_the_fix_issue_is_told_after_a_turn_that_failed(world, host, told, monke
     monkeypatch.setattr(document_improve, "turn", broken)
     document_reviews.turn(client)
 
-    assert (ref, PR) in told["told"], "told in the turn's finally"
+    assert (ref, PR) in told["told"], "told by the goal's watch, before its stage's turn"
 
 
 def test_a_turn_canceled_as_the_planner_stops_tells_no_tracker(world, host, told, monkeypatch):  # noqa: F811
@@ -774,27 +791,29 @@ def test_a_turn_canceled_as_the_planner_stops_tells_no_tracker(world, host, told
     _in_a_file(goal, host)
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
     _fix_task(tasks, goal).update(pr_url=PR, status="running")
-    called: list[str] = []
-    progress = document_improve.progress
+    happened: list[str] = []
+    write = tracker_progress.write
 
     async def counted(of_goal, *args, **kwargs):
-        called.append(of_goal["id"])
-        return await progress(of_goal, *args, **kwargs)
+        if of_goal["id"] == goal["id"]:
+            happened.append("write")
+        return await write(of_goal, *args, **kwargs)
 
     stage = document_improve.turn
 
     async def stopped(of_goal, *args, **kwargs):
         if of_goal["id"] == goal["id"]:
+            happened.append("cancel")
             raise asyncio.CancelledError
         return await stage(of_goal, *args, **kwargs)
 
-    monkeypatch.setattr(document_improve, "progress", counted)
+    monkeypatch.setattr(tracker_progress, "write", counted)
     monkeypatch.setattr(document_improve, "turn", stopped)
 
     with pytest.raises(BaseException):  # noqa: B017 - the cancel goes on up, in whatever form the portal gives it
         client.portal.call(client.app.state.reviews_turn)
 
-    assert goal["id"] not in called, "a planner that stops writes nothing more for the goal it was on"
+    assert happened == ["write", "cancel"], "a planner that stops writes nothing more for the goal it was on"
 
 
 def test_telling_a_fix_issue_waits_while_another_holds_the_goals_lock(world, host, told, monkeypatch):  # noqa: F811
@@ -806,28 +825,27 @@ def test_telling_a_fix_issue_waits_while_another_holds_the_goals_lock(world, hos
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
     ref = document_fix.newest(goal["id"]).ref
     _fix_task(tasks, goal).update(pr_url=PR, status="running")
-    stage = document_improve.turn
+    watched = sweep.watch_goal
 
     async def scenario() -> tuple[list, bool]:
         release, reached = asyncio.Event(), asyncio.Event()
 
-        async def turned(of_goal, *args, **kwargs):
-            done = await stage(of_goal, *args, **kwargs)
+        async def watching(of_goal, *args, **kwargs):
             if of_goal["id"] == goal["id"]:
                 reached.set()
-            return done
+            return await watched(of_goal, *args, **kwargs)
 
-        monkeypatch.setattr(document_improve, "turn", turned)
+        monkeypatch.setattr(sweep, "watch_goal", watching)
 
         async def hold() -> None:
             async with client.app.state.goal_lock(goal["id"]):
                 await release.wait()
 
         async def look() -> tuple[list, bool]:
-            await asyncio.wait_for(reached.wait(), 10)
+            # The turn waits for the lock before its watch: the watch is not reached while another holds it.
             await asyncio.sleep(0.2)
             seen = [one for one in told["told"] if one[0] == ref]
-            waiting = not release.is_set()
+            waiting = not release.is_set() and not reached.is_set()
             release.set()
             return seen, waiting
 
@@ -853,13 +871,13 @@ def test_a_copy_that_does_not_lead_never_tells_a_fix_issue(world, host, told, mo
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
     _fix_task(tasks, goal).update(pr_url=PR, status="running")
     called: list[str] = []
-    progress = document_improve.progress
+    watched = sweep.watch_goal
 
     async def counted(of_goal, *args, **kwargs):
         called.append(of_goal["id"])
-        return await progress(of_goal, *args, **kwargs)
+        return await watched(of_goal, *args, **kwargs)
 
-    monkeypatch.setattr(document_improve, "progress", counted)
+    monkeypatch.setattr(sweep, "watch_goal", counted)
     monkeypatch.setattr(passes, "_lead", passes._Lead("planner", None))
 
     client.portal.call(asyncio.wait_for, client.app.state.reviews_turn(), 10)
@@ -894,7 +912,7 @@ def test_under_with_own_a_github_fix_issue_is_owed_only_its_close(world, host, m
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
     _failed(_fix_task(tasks, goal))
     document_reviews.turn(client)
-    assert not document_improve.untold(goal["id"], router, tasks), "a failed fix tells GitHub nothing"
+    assert not _untold(goal, router, tasks), "a failed fix tells GitHub nothing"
 
 
 def test_an_issue_becomes_a_new_file_and_its_description_is_left_as_it_was(world, host):  # noqa: F811
@@ -1408,50 +1426,46 @@ def test_a_review_that_passes_with_advice_on_a_goal_that_builds_goes_on_to_its_p
     assert (moved["status"], moved["stage"]) == ("planning", "plan") and not tracker.created
 
 
-async def test_new_task_takes_only_the_fix_issue_a_reviewing_goal_is_filing(world, host):  # noqa: F811
-    client, events, tracker, tasks = world
-    goal = _goal(client)
-    _in_a_file(goal, host)
-    document_reviews.ends(client, events, tasks, goal, BLOCKS)
-    [row] = document_fix.rows(goal["id"])
-    with db.session(autocommit=True) as conn:
-        from meta_harness.planner import store
-
-        reviewing = store.get(conn, goal["id"])
-
-    def fix_is(state: str) -> None:
-        with db.session(autocommit=True) as conn:
-            conn.execute("UPDATE planner.document_fix SET state = %s WHERE goal_id = %s", (state, goal["id"]))
-
-    with pytest.raises(sweep.Unplanned, match="reviewing its document"):
-        await sweep.new_task(tasks, reviewing, f"github:{REPO}#999999", repo=REPO, title="t", description="d")
-    for state in ("running", "ended", "left", "landed"):
-        fix_is(state)
-        with pytest.raises(sweep.Unplanned, match="reviewing its document"):
-            await sweep.new_task(tasks, reviewing, row.ref, repo=REPO, title="t", description="d")
-    fix_is("filing")
-    made = await sweep.new_task(tasks, reviewing, row.ref, repo=REPO, title="t", description="d")
-    assert made["external_ref"] == row.ref
-    active = {**reviewing, "status": "active"}
-    for ran_before in (False, True):
-        with pytest.raises(sweep.Unplanned, match="fixes goal"):
-            await sweep.new_task(tasks, active, row.ref, ran_before=ran_before, repo=REPO, title="t")
-
-
-def test_the_fix_task_is_an_active_goals_task_to_the_task_manager(world, host):  # noqa: F811
+async def test_new_task_makes_only_a_document_fix_for_a_reviewing_goal_and_never_one_for_another(world, host):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
     _in_a_file(goal, host)
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
     fix = _fix_task(tasks, goal)
+    assert fix["kind"] == kinds.DOCUMENT_FIX, "the improve stage makes its task as a document's fix"
+    reviewing = _read_goal(goal)
+
+    for ref in (f"github:{REPO}#999999", fix["external_ref"]):
+        with pytest.raises(sweep.Unplanned, match="reviewing its document"):
+            await sweep.new_task(tasks, reviewing, ref, repo=REPO, title="t", description="d")
+    ref = f"github:{REPO}#999998"
+    made = await sweep.new_task(tasks, reviewing, ref, kind=kinds.DOCUMENT_FIX, repo=REPO, title="t")
+    assert (made["external_ref"], made["kind"]) == (ref, kinds.DOCUMENT_FIX)
+    active = {**reviewing, "status": "active"}
+    with pytest.raises(sweep.Unplanned, match="fixes goal"):
+        await sweep.new_task(tasks, active, f"github:{REPO}#999997", kind=kinds.DOCUMENT_FIX, repo=REPO, title="t")
+
+
+def test_a_canceled_fix_task_of_an_active_goal_is_never_made_again_from_its_issue(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fix = _fix_task(tasks, goal)
+    fix.update(status="canceled", status_reason="canceled by an operator")
     with db.session(autocommit=True) as conn:
-        from meta_harness.planner import store
+        conn.execute("UPDATE planner.goal SET status = 'active', plan_approved_at = now() WHERE id = %s", (goal["id"],))
+    # A person labels the fix issue with the goal's label, so the goal's sweep lists it.
+    ref = fix["external_ref"]
+    tracker.issues[ref] = dataclasses.replace(tracker.issues[ref], labels=[_read_goal(goal)["label"]])
+    made = len(tasks.tasks)
 
-        row = store.get(conn, goal["id"])
+    swept = client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
 
-    assert document_improve.goal_state(row, fix) == "active"
-    assert document_improve.goal_state(row, {"id": "t-other"}) == "reviewing"
-    assert document_improve.goal_state(None, fix) == "none"
+    assert swept.status_code == 200, swept.text
+    assert (swept.json()["retaken"], swept.json()["errors"]) == ([], []), "the sweep never tries to make it again"
+
+    assert len(tasks.tasks) == made and fix["status"] == "canceled", "it runs again only on Improve again"
 
 
 def test_the_shared_review_run_reads_the_review_after_a_fix_as_any_other(world, host):  # noqa: F811
@@ -1462,3 +1476,46 @@ def test_the_shared_review_run_reads_the_review_after_a_fix_as_any_other(world, 
     _merged(client, tasks, host, goal)
 
     assert review_run.current(document_review.DOCUMENT, goal["id"])["state"] == "running"
+
+
+def _filing(client, events, tasks) -> tuple[dict, document_fix.Fix]:
+    """A goal whose review left a blocking finding, and its fix filing."""
+    goal = _goal(client, stop="review")
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    review = document_review.rows(goal["id"])[-1]
+    lands = document_lives.Lands(REPO, "docs/exports.md", True)
+    fix = document_fix.add(goal["id"], int(review["round"]), review["version"], lands, ["d1-1"], SPEC, "")
+    assert fix is not None and fix.state == document_fix.FILING
+    return goal, fix
+
+
+def test_a_failed_filing_whose_fix_another_pass_moved_first_records_no_end(world, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal, fix = _filing(client, events, tasks)
+
+    async def another_pass_files_it_then_this_one_fails(filing, *args):
+        # The other pass's filing made the task: the fix runs.
+        assert document_fix.move(filing.fix, document_fix.RUNNING) is not None
+        raise TrackerError("the tracker did not answer")
+
+    monkeypatch.setattr(document_improve, "_file", another_pass_files_it_then_this_one_fails)
+    got = asyncio.run(document_improve.file_fix(_read_goal(goal), tracker, tasks, events, review_run.PLANNER))
+
+    assert got is not None and got.state == document_fix.RUNNING, "the fix as the other pass left it"
+    assert document_fix.newest(goal["id"]).state == document_fix.RUNNING
+    assert not [e for e in events.events if e[0] == "document_fix_ended"], "this ending never happened"
+
+
+def test_a_failed_filing_still_filing_ends_the_fix_and_records_it_once(world, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal, fix = _filing(client, events, tasks)
+
+    async def fails(filing, *args):
+        raise TrackerError("the tracker did not answer.")
+
+    monkeypatch.setattr(document_improve, "_file", fails)
+    got = asyncio.run(document_improve.file_fix(_read_goal(goal), tracker, tasks, events, review_run.PLANNER))
+
+    assert got is not None and (got.state, got.why) == (document_fix.ENDED, "the tracker did not answer")
+    ended = [e for e in events.events if e[0] == "document_fix_ended"]
+    assert len(ended) == 1 and ended[0][1]["state"] == document_fix.ENDED

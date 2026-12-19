@@ -84,6 +84,7 @@ from meta_harness.supervisor import failures
 from meta_harness.run_service.prompt_activities import loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import kinds as task_kinds
+from meta_harness.tasks.client import TaskApiError
 from meta_harness.tasks import workflow_changes
 from meta_harness import errors, prompts
 from meta_harness import passes
@@ -475,6 +476,13 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 )
             except code_hosts.CodeHostError as err:
                 raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
+            except TaskApiError as err:
+                # The task's seed could not be read: the activity's retry reads it again.
+                raise ApplicationError(
+                    f"could not read task {request.task_id}: {err}",
+                    type="TaskApiError",
+                    non_retryable=err.status == 404,
+                ) from err
     for read in request.reads:
         # A repo the run reads besides its own, at its default branch, under the same access as the run's own.
         name = code_hosts.checkout_name(read)
@@ -1256,8 +1264,6 @@ async def _who_pays(task_id: str) -> dict | None:
     """What the planner answers about who a task's runs are for: `{owner, profile_id, models, providers}`. None
     when nobody is asked: users' keys are turned off, the task is of no goal, or no planner key is set, as in a
     run service on its own. The deployment's keys and tiers then apply (docs/technical-design.md, "Users")."""
-    from meta_harness.tasks.client import TaskApiError
-
     from meta_harness import user_keys
 
     if not user_keys.enabled() or not task_id or not clients.has_key():
