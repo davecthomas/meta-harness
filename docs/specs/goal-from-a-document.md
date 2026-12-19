@@ -53,6 +53,39 @@ The findings are always on the goal page. Where the document lives decides the r
 - **An epic or issue:** one comment on it with the findings, through `outbound.prepare`.
 - **An upload:** the goal page only.
 
+## Architecture
+
+- **The stages are a state machine in one module.** One table lists the stages (review, plan, build) and the moves
+  between them, as `store.GOAL_MOVES` lists the statuses' moves. The module checks a move against the table and
+  against the stage it read, in one write, as `move_with` does for a status, so two passes moving at once make one move.
+  A repeated move changes nothing. Each move records one event, of a new registered type. No other code reads
+  the stage's columns: it asks the module.
+- **Stage and status stay two facts.** The status says whether work moves, as now. The stage says which stage the
+  work is in. A review runs under a new status, `reviewing`, which starts no task, as `planning` does. A goal that
+  stops after review or plan pauses at its stage, as a plan-only goal does now. The module serves its ending, and
+  its next stage's button resumes it. `met` keeps meaning Muxxy built the work.
+- **The review run is one template with two subjects.** The shared part reviews a subject: something with
+  versions, a prompt, a skill, and a step to take with the findings. The plan and the document are its two
+  subjects, each a module that fills in those parts. The shared part never asks which subject it has.
+- **A review is of one version.** A document's version is its text's hash, with where Muxxy read it: the commit,
+  the issue's update time, or the upload. Muxxy reviews the same version again only when a person asks. Findings
+  keep their ids across reviews, so `previous` can mark each fixed or open.
+- **Where the document lives is one interface with three adapters.** Each source reads the document's current text
+  and version, and gives the feedback: a repo file through `code_hosts.of(work)`, an epic or issue through the
+  goal's tracker and `outbound.prepare`, and an upload on the goal page. A file picked from the goal's repo keeps
+  its path as the spec's name (`SpecField.tsx`), so the fix pull request edits that file in that repo. The goal also
+  records which of the three sources the document came from, since an upload's name is a file name too.
+- **The repo's one-place rules hold** (AGENTS.md). Runs go through the run service and model calls through
+  `ai.ask`. The review's spend counts in what planning may spend unasked (`planning_spend.py`). Background work
+  runs through `passes`. Each error class takes a kind from `errors.py` and says what to do. Sentences live in
+  `said.py`, the wait in `planner/actions.py`, and a new table in `row_rules.py`.
+- **Old and new code run side by side during a deploy.** Migrations only add. Until step 7, new code writes
+  `plan_only` beside the new column, so code from before still stops a plan-only goal. The review's prompt is a
+  new prompt, and `tests/events/registered_schemas.json` holds each new event type.
+- **A stage never waits on nothing.** A goal in review with no review run starts one on the planner's next pass,
+  as a planning goal with no planning run does (`plan_pass.first_run_missing`). A review that fails says why and
+  offers Review again.
+
 ## Refactor: from today's spec goal to this design
 
 ### How it works today
@@ -79,15 +112,16 @@ Each step is one pull request and leaves the product working. Steps 1 to 3 chang
    build, for now), the stage it stops after, and the move when a stage ends. Every place in the list above asks
    it, in place of reading the three values itself. The planner serves the stage and how the goal ended, and the
    console's `goalStatus` reads that. The existing tests pass unchanged.
-2. **Store the stop.** A new goal column holds the stage the goal stops after. A goal from before reads
+2. **Store the stop and the source.** A new goal column holds the stage the goal stops after, and the goal records
+   which source its document came from (Architecture). A goal from before reads
    `plan_only` through the module (true means plan). Step 4's plan-only switch writes the column.
 3. **One review run for two reviews.** Split `plan_review.py`. What any review run needs (the reviewers in order,
    the read-only task, the skill in its prompt, reading `submit_review`, rows by version, cancel and rounds)
    becomes a shared part. What only a plan needs (its prompt, when a plan is due one, revising the plan for the
    findings) stays. The plan review works as now, and its tests pass unchanged.
-4. **Add the review stage.** The module puts review before plan. The document review is the shared review run's
-   second user, with the `document-review` skill. The wait on a blocking finding is a new action in
-   `planner/actions.py`, with its sentence and its three buttons. The goal page shows the findings with the plan
+4. **Add the review stage.** The module puts review before plan, under the `reviewing` status. The document review
+   is the shared review run's second user, with the `document-review` skill. The wait on a blocking finding is a
+   new action in `planner/actions.py`, with its sentence and its three buttons. The goal page shows the findings with the plan
    review's view of findings.
 5. **Give the feedback.** The fix is one `docs` task kept in Muxxy, through the usual task, review and pull request
    path, with each question as a comment at its line. An epic or issue gets its comment. A merged fix starts the
@@ -108,6 +142,8 @@ Each step is one pull request and leaves the product working. Steps 1 to 3 chang
 - The review run uses the task policy's reviewers.
 - The console: the card in step 1, Stop after in step 4, each ending, and the next stage's button.
 - After steps 1 and 3, the existing tests pass unchanged.
+- Each allowed and each refused move in the stage table has a test. The shared review run's tests run against both
+  subjects.
 - `docs/technical-design.md` says what changed.
 
 Paths: config/skills, src/meta_harness/planner, src/meta_harness/run_service, tests, console/src/features/goals,
