@@ -695,8 +695,9 @@ stored record: `rows` in `tasks/service.py` adds its hold, its standing with its
 whether it can be cleared. `GET /v1/tasks` and `GET /v1/tasks/{id}` both serve that row. The task's own read adds
 `retry`, which only its page shows. A person's send on a task answers with the row as it then stands: cancel, retry,
 restart, merge, clear, a budget answer, a count of attempts, a review claimed, released, decided or sent on, a
-dismissed finding and an approved workflow change. `rows` in `planner/service.py` builds a goal's row: its standing, its cost and its moves.
-`GET /v1/goals` and `GET /v1/goals/{id}` both serve it, and a goal read alone reads only its own open tasks for its
+dismissed finding and an approved workflow change. `rows` in `planner/service.py` builds a goal's row: its standing,
+its cost, its moves, the stage it is in and how it ended (`goal_types.give`). `goal_types` works the stage out from
+the goal's status and plan, in place of the stored column. `GET /v1/goals` and `GET /v1/goals/{id}` both serve it, and a goal read alone reads only its own open tasks for its
 standing. `tests/tasks/test_task_rows.py` and `tests/planner/test_goal_rows.py` fail a field one route serves and the
 other lacks.
 
@@ -1260,8 +1261,8 @@ Every type plans, then builds. A watching goal and the Self-healing system never
 (`steps/sources.ts`) name other kinds or other stops.
 
 A goal stores its type (`goal_type`) and the stage it stops after (`stops_after`). It also has a column for the stage
-it is in (`stage`), which no code writes yet. Only `goal_types` reads these columns, and the goal rows the routes
-serve leave them out (`store.TYPE_COLUMNS`). The create route stores the type the goal's fields make it
+it is in (`stage`), which no code writes yet. Every goal row the store reads holds these columns
+(`store.TYPE_COLUMNS`), and only `goal_types` reads them. The create route stores the type the goal's fields make it
 (`goal_types.for_new`) and its stop: `plan` for a plan-only goal, else the type's last stage. The create route and
 Build this plan write `plan_only` beside the stop (`goal_types.stop_fields`), so code from before still stops a
 plan-only goal. A goal from before these columns, or one old code makes during a deploy, has none of them. As the
@@ -1269,8 +1270,8 @@ planner starts, a pass stores the type of each goal that has none, once (`goal_t
 old code makes after that, and for the stop and the stage of every goal from before, the module works them out:
 
 - `goal_types.worked_out` works the type out from its fields. A watch of System health's label on a sysadmin goal is
-  `self_healing` (`self_healing.is_goal`), and any other watch is `watch`. A saved specification makes `spec`, a
-  planned modality makes `describe`, and the rest are `issues`.
+  `self_healing` (`goal_types.is_self_healing`, which `self_healing.is_goal` asks), and any other watch is `watch`. A
+  saved specification makes `spec`, a planned modality makes `describe`, and the rest are `issues`.
 - `goal_types.stops_after` reads `plan_only`, which says `plan`. A stored `plan` with `plan_only` false means old
   code's Build this plan cleared `plan_only`, so the goal builds.
 - `goal_types.stage` works the stage out from the status and the plan: `plan` before the plan's approval and during
@@ -1278,12 +1279,14 @@ old code makes after that, and for the stop and the stage of every goal from bef
   under way, stalled, out of budget or met with no approved plan. Its status says it got past its plan, so it is in
   `build`. Since no code writes `stage`, this is how it reads every goal's stage.
 
-Code asks `goal_types` what kind of goal a goal is and where it stands. No code outside it reads `plan_only`, or
-works out from a planned modality and a specification whether a goal plans from text.
-`tests/planner/test_goal_types_asked.py` fails code that does. Most code holds a goal's row and no connection, so
-`takes_in`, `stops_after_plan`, `ending` and `give` read only what the row holds (`goal_types.ROW`). That is
-`plan_only`, which the stop writes beside itself, the status and the plan for the stage, and the fields the type is
-worked out from. `of`, `stops_after` and `stage` read the stored columns. The places that ask:
+Code asks `goal_types` what kind of goal a goal is and where it stands. No code outside it reads `plan_only`, works
+out from a goal's modality whether it plans from text, or tests a goal's watch, except the readers of the watch's
+state (`goal_moves.watching`, `watch.py`, `label_watch.py`, `service.watch_of` and the task service's
+`spend.watching`). `tests/planner/test_goal_types_asked.py` fails code that does. Most code holds a goal's row and no
+connection, so `takes_in`, `stops_after_plan` and `ending` read the type columns the row holds
+(`goal_types.kept_in`). `of`, `stops_after` and `stage` read them again for code that holds a connection. The stored
+type wins over the fields `goal_types` worked it out from: no route changes a goal's modality, its specification or
+its watch after the create route saves it. The places that ask:
 
 - **The stop.** The approval pauses a goal that stops after `plan` and makes any other active (`service.activate`).
   Build this plan moves such a goal's stop to `build` (`resume`), and Plan again's way back returns it to waiting
@@ -1294,17 +1297,22 @@ worked out from. `of`, `stops_after` and `stage` read the stored columns. The pl
   you, the board and the updates that read it.
 - **Whether its issues come in by a watch.** `goal_types.takes_in` is true for `watch` and `self_healing`, with the
   watch on or stopped. The intake (`intake.due`), Plan again, the sweep, the hold for a person, the repos a save
-  needs, the running time and the needs ask it. Whether the watch is on now is the goal's state, which
-  `goal_moves.watching` says.
+  needs, the running time, the needs and the monthly budget (`budget.view`, the budget check and its need) ask it.
+  Whether the watch is on now is the goal's state, which `goal_moves.watching` says.
 - **Whether it plans from text.** A saved goal asks `specs.from_text`, which asks `goal_types.of` whether it is a
   `spec` or `describe` goal. The create route asks `goal_types.plans_from_text` of what the request sends, for its
   checks and for the source it records. `watch.refuse_new` refuses a watching goal that asks for a stop its type
   does not offer.
 
-`goal_types.give` puts each goal's `stage` and `ending` on the rows the planner serves (`service.rows`). The
-console's `goalStatus` shows the served ending, so a goal that stopped after its plan reads Planned. A goal served
-with no `ending`, as from an older planner during a deploy, reads Planned when its status is `paused`, it plans
-only, and it has an approved plan.
+The planner serves no type column. `goal_types.give` takes the type and the stop off each goal row it serves and puts
+on the stage the goal is in, worked out in place of the stored column, and how it ended. `service.rows` gives each
+row, and so do the other answers with a goal row: create, pause, Build this plan, cancel, complete, reopen and
+raise budget (`goal_types.as_served`). A short list of goals reads the columns the questions need
+(`goal_types.ASKED_COLUMNS`) and serves each goal's `started_at`, `stage` and `ending` beside its status: the search,
+similar goals, a repo's open goals, a goal started from What's left and next steps' started goals. The console's
+`goalStatus` draws each of them, so a goal that stopped after its plan reads Planned everywhere. A goal served with no
+`ending`, as from an older planner during a deploy, reads Planned when its status is `paused`, it plans only, and it
+has an approved plan.
 
 ### Autonomy and approval
 
