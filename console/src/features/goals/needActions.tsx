@@ -23,6 +23,9 @@ import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
 import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
+import type { Stage } from "../../api";
+import type { Sends } from "../../commands";
+import { stopsOf } from "./needOwners";
 import { SELF_HEALING_START } from "./steps/sources";
 import { PLAN } from "./planCommands";
 import { useData } from "../../data";
@@ -113,9 +116,17 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
   );
 }
 
+// The command of each later stop a goal that stopped after a stage may go on to: the same moves as the goal page's.
+const STOP_COMMANDS: Record<Stage, Sends<"goalAction"> | Sends<"nextStage">> = {
+  review: GOAL.improve_document,
+  improve: GOAL.improve_document,
+  plan: GOAL.plan_document,
+  build: GOAL.plan_build_document,
+};
+
 // Starts the work of a goal that only planned: the same move as the goal page's Build this plan. A refusal says why
 // beside the button. The button stays busy until every page showing the goal and the needs has read them again.
-function BuildPlan({ goalId, onDone, command = GOAL.build, label }: { goalId: string; onDone: () => void; command?: typeof GOAL.build; label?: string }) {
+function BuildPlan({ goalId, onDone, command = GOAL.build, label }: { goalId: string; onDone: () => void; command?: Sends<"goalAction"> | Sends<"nextStage">; label?: string }) {
   return <CommandButton command={command} given={{ goal: goalId }} label={label} size="xs" color="teal" doing="Starting…" leftSection={<IconPlayerPlay size={14} />} onDone={onDone} />;
 }
 
@@ -316,12 +327,17 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} onClick={send(REPLAN)}>Plan again</Button>;
     case "build_plan":
       return <BuildPlan goalId={goalId} onDone={onDone} />;
-    // A goal that stopped after its document's review: fix the document in a pull request, then stop.
+    // A goal that stopped after its document's review or its improvement: a button for each later stop it may go
+    // on to (Improve, Plan, Plan and build), or its next stage's alone from a planner that serves none.
     case "improve_document":
-      return <BuildPlan goalId={goalId} onDone={onDone} command={GOAL.improve_document} />;
-    // A goal that stopped after its document's review or its improvement: plan the document.
-    case "plan_document":
-      return <BuildPlan goalId={goalId} onDone={onDone} command={GOAL.plan_document} />;
+    case "plan_document": {
+      const stops = stopsOf(need) ?? [action === "improve_document" ? "improve" : "plan"];
+      return (
+        <Group gap="xs" wrap="wrap" data-testid="stop-buttons">
+          {stops.map((stop) => <BuildPlan key={stop} goalId={goalId} onDone={onDone} command={STOP_COMMANDS[stop]} />)}
+        </Group>
+      );
+    }
     // The document's fix ended without landing: run it again, review the document again, or go on with it as it is.
     // Away from the goal's page the button opens the goal at the document, as for its review.
     case "improve_again":

@@ -1489,8 +1489,9 @@ def test_improve_this_document_after_a_review_improves_it_and_stops_after_improv
     )
     [need] = _needs(client, goal)
     assert need["action"] == "improve_document" and need["what"] == said.stopped_said("reviewed")
+    assert need["stops"] == ["improve", "plan", "build"], "the review's advice leaves a fix, so Improve is offered"
 
-    pressed = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
+    pressed = client.post(f"/v1/goals/{goal['id']}/resume", json={"stop": "improve"}, headers=OPERATOR)
 
     assert pressed.status_code == 200, pressed.text
     moved = _read(client, goal)

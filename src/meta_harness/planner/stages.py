@@ -152,8 +152,12 @@ class Improve:
         return {"action": actions.IMPROVE_AGAIN, "why": str(asked.get("why") or "")}
 
     def button(self, goal: dict) -> dict[str, Any]:
-        # Improve this document, with whether the press leaves Muxxy something to fix: its sentence says so when not.
-        return _offers(self.name, goal, fixes=document_improve.fixable(goal))
+        # Improve this document, with whether the press leaves Muxxy something to fix: its sentence says so when not,
+        # and it offers only the stops after it, since an improvement that fixes nothing ends at once.
+        offered = _offers(self.name, goal, fixes=document_improve.fixable(goal))
+        if not offered["fixes"]:
+            offered["stops"] = [stop for stop in offered["stops"] if stop != self.name]
+        return offered
 
     def standing(self, goal: dict, tasks: Sequence[dict] | None = None) -> OfStage:
         fix = document_fix.newest(goal["id"])

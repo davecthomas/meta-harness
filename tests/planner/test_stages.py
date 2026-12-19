@@ -164,8 +164,8 @@ def test_a_goal_stopped_after_its_review_offers_improve_this_document_with_wheth
 
     assert stages.of(row) is None, "a paused goal works no stage"
     assert stages.asks(row) == [
-        {"action": "improve_document", "ending": "reviewed", "stops": ["improve", "plan", "build"], "fixes": False}
-    ]
+        {"action": "improve_document", "ending": "reviewed", "stops": ["plan", "build"], "fixes": False}
+    ], "an improvement that fixes nothing is not offered: it would end at once"
     assert stages.standing(row) is None and stages.awaited(row) == ""
 
 

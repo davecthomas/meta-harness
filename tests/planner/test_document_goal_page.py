@@ -62,7 +62,7 @@ def test_a_goal_stopped_after_improve_says_how_it_ended_and_offers_plan_and_plan
 
 
 @pytest.mark.db
-def test_a_goal_stopped_after_its_review_offers_improve_plan_and_plan_and_build(world):  # noqa: F811
+def test_a_goal_stopped_after_a_clean_review_offers_plan_and_plan_and_build(world):  # noqa: F811
     client, events, _, tasks = world
     goal = _goal(client, stop="review")
 
@@ -71,7 +71,7 @@ def test_a_goal_stopped_after_its_review_offers_improve_plan_and_plan_and_build(
     assert ended["moves"] == ["improve_document", "plan_document", "plan_build_document", "cancel"]
     assert ended["standing"]["state"] == "stopped" and ended["standing"]["stage"] == "review"
     [need] = _needs(client, goal)
-    assert need["stops"] == ["improve", "plan", "build"]
+    assert need["stops"] == ["plan", "build"], "a clean review leaves nothing to fix, so Improve is not offered"
 
 
 @pytest.mark.db

@@ -14,14 +14,15 @@ export type { GoalTab, GoalTabProps } from "./types";
 // Each names the needs that belong to it by their action (needMarks.tsx): the plan's approval and its questions
 // in Plan, a failed, held or stuck task or issue in Work, and the budget in Spend.
 export const GOAL_TABS: GoalTab[] = [
-  // A document's review and its next stage are drawn by the review's own part (DocumentReview), which marks each card.
-  { id: "overview", label: "Overview", component: OverviewTab, needs: ["no_repo_found", "review_document", "improve_document", "improve_again", "plan_document"], needAt: "goal-repos" },
+  // A document's review is drawn by the review's own part (DocumentReview), which marks each card. The later stops of
+  // a goal that stopped after a stage, and Build this plan, are drawn at the top of the page, in no tab (needOwners.ts).
+  { id: "overview", label: "Overview", component: OverviewTab, needs: ["no_repo_found", "review_document", "improve_again"], needAt: "goal-repos" },
   { id: "plan", label: "Plan", component: PlanTab, needs: ["approve_plan", "fix_plan", "answer_plan", "accept_fix"], needAt: "goal-plan" },
   {
     id: "work",
     label: "Work",
     component: WorkTab,
-    needs: ["build_plan", "merge", "review", "settle_review", "retry", "open_task", "split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "do_step", "choose_repo", "open_issue", "choose_issues", "choose_pickup", "fix_base", "raise_check_limit", "reopen_pull_request", "stuck_goal"],
+    needs: ["merge", "review", "settle_review", "retry", "open_task", "split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "do_step", "choose_repo", "open_issue", "choose_issues", "choose_pickup", "fix_base", "raise_check_limit", "reopen_pull_request", "stuck_goal"],
     needAt: "goal-issues",
   },
   { id: "spend", label: "Spend", component: SpendTab, needs: GOAL_BUDGET_NEEDS, needAt: "goal-budget" },

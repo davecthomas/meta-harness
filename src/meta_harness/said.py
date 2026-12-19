@@ -2339,7 +2339,7 @@ STOPPED = {
     "improved": "the goal stopped after Muxxy fixed its document and the next review found nothing that blocks",
     "accepted": "the goal stopped after you accepted its document with findings still open",
     "unreviewed": "the goal stopped after you accepted its document without a review",
-    "planned": "the goal stopped after its plan was approved and its issues were created",
+    "planned": "the goal stopped after its plan's approval",
 }
 # Said with a goal stopped after its review whose improvement would fix nothing (document_improve.fixable).
 NOTHING_TO_FIX = {

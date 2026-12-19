@@ -34,8 +34,8 @@ MOVES = {
     "build": "Build what the plan created: the goal adds the plan's issues and starts their tasks.",
     "improve_document": "Improve the reviewed document: Muxxy fixes it in a pull request and stops once it is improved.",
     "plan_document": "Plan the reviewed document: the goal plans it and stops once you approve the plan.",
-    "plan_build_document": "Plan the reviewed document and build it: the goal plans it, then builds once the plan is "
-    "approved.",
+    "plan_build_document": "Plan the reviewed document and build it: the goal plans it, then builds once the plan has "
+    "its approval.",
     "start": "Start the goal: it reads its issues, or plans them, and starts their tasks.",
     "resume": "Make the goal active again, so its tasks start.",
     "raise_budget": "Raise the goal's budget so its tasks start and carry on.",

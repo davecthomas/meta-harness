@@ -74,7 +74,7 @@ export interface Goal {
   create_epic?: boolean | null;
   // How a goal that stopped after a stage ended (planner/goal_types.py ending): "reviewed", "accepted" or "unreviewed"
   // once its document's review is done, until its next stage's button; "improved" once a pull request fixed the
-  // document and a new review found nothing that blocks, until Plan this document; "planned" once its plan is
+  // document and a new review found nothing that blocks, until its owner picks a later stop; "planned" once its plan is
   // approved, until Build this plan.
   // Null for any other goal, met and canceled ones too, whose status says how they ended. ending_said: the words for
   // it, as the planner says them.
@@ -169,7 +169,7 @@ export interface HealthProblem {
 }
 
 // A goal's moves (planner/goal_moves.MOVES).
-export type GoalMove = "build" | "improve_document" | "plan_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel";
+export type GoalMove = "build" | "improve_document" | "plan_document" | "plan_build_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel";
 
 // A goal's stages, in the order a goal from a document goes through them (planner/goal_types.py), and their names.
 export type Stage = "review" | "improve" | "plan" | "build";
@@ -368,7 +368,8 @@ export interface TaskHold {
 // goal's needs ask a person for something), held (paused, planning or stopped by its budget), idle or done. What it
 // needs is the needs list's to say: `yours` is always empty, and goes once no console reads it.
 export interface GoalStanding {
-  state: "moving" | "needs_you" | "held" | "idle" | "done";
+  // stopped: the goal stopped after the stage its owner set it to stop after, and goes on to the later stop they pick.
+  state: "moving" | "needs_you" | "outside" | "held" | "stopped" | "idle" | "done";
   reason: string;
   ask: string;
   yours: { task_id: string; title: string; reason: string; ask: string; since: string }[];
@@ -377,6 +378,9 @@ export interface GoalStanding {
   said?: Served;
   // The outside system the goal waits on while it is down (GET /v1/outside names it); null when none.
   outside?: string | null;
+  // The stage the standing speaks for: the stage of its document the goal works, or the one it stopped after. The
+  // goal's page draws such a standing at its top at every stage. Null for any other, and absent from an older planner.
+  stage?: Stage | null;
 }
 
 // Who has an open task, from the supervisor's last pass: its workflow, the scheduler, the planner's sweep,

@@ -1013,15 +1013,17 @@ test("a tab is marked with how many of the goal's needs are in it: Plan, Work an
   expect(mark("Settings")).toBeNull();
 });
 
-test("a goal that only planned shows Build this plan on its Work tab, as Needs you does", async () => {
-  // 2026-12-08: a plan-only goal's Work tab said each task was Paused, and nothing said what to press.
-  const what = "You asked for a plan only, and its 2 tasks are written. Build this plan starts the work.";
+test("a goal that only planned shows Build this plan once, at the top of its page", async () => {
+  // 2026-12-08: a plan-only goal's Work tab said each task was Paused, and nothing said what to press. 2026-12-19: it
+  // then showed Build this plan three times: in the header, the Work tab and the planner's Needs you.
+  const what = "You asked for a plan only, and its 2 tasks are written. Muxxy builds the plan once you start the work.";
   renderNeeds("/goals/g-1?tab=work", { now: [served("build_plan", { what, asks: "Build this plan" })] });
 
-  expect(await screen.findByRole("tab", { name: "Work 1 needs you" })).toBeTruthy();
-  const box = await screen.findByTestId("build-plan");
-  expect(box.textContent).toContain(what);
-  expect(within(box).getByRole("button", { name: "Build this plan" })).toBeTruthy();
+  const line = await screen.findByTestId("goal-standing-buttons");
+  expect(within(line).getByRole("button", { name: "Build this plan" })).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Build this plan" })).toHaveLength(1);
+  expect(screen.queryByTestId("build-plan")).toBeNull();
+  expect(screen.queryAllByTestId("tab-need-mark")).toHaveLength(0);
 });
 
 test("no tab is marked when nothing needs the user", async () => {

@@ -7,6 +7,7 @@ import { issueUrl } from "../trackers/refs";
 import { changeLink } from "./changeLink";
 import { GOAL } from "./goalCommands";
 import { needLink } from "./needLink";
+import { stopsOf } from "./needOwners";
 import { PLAN } from "./planCommands";
 
 // Each item of the needs list as a command: the first button NeedButton shows for it away from its goal's page
@@ -113,8 +114,9 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.plan_again);
     case "build_plan":
       return named(NEED.build_plan);
+    // Its first button is its first later stop: Plan when an improvement would fix nothing (needOwners.ts stopsOf).
     case "improve_document":
-      return named(NEED.improve_document);
+      return named(stopsOf(asked)?.includes("improve") === false ? NEED.plan_document : NEED.improve_document);
     case "plan_document":
       return named(NEED.plan_document);
     case "improve_again":
