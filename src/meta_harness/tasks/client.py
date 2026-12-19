@@ -43,8 +43,10 @@ class TaskClient:
         except remote.Refused as err:
             raise TaskApiError(err.status, err.detail) from err
 
-    def create(self, **task: Any) -> dict:
-        return self._call("POST", "/v1/tasks", json=task)
+    def create(self, *, kind: str = "", **task: Any) -> dict:
+        """Submit a task. kind: what it is for beside its type (tasks/kinds.py), "" for an ordinary task. It is always
+        sent, so only a task that a client from before kinds made has none."""
+        return self._call("POST", "/v1/tasks", json=task | {"kind": kind})
 
     def get(self, task_id: str) -> dict:
         return self._call("GET", f"/v1/tasks/{task_id}")

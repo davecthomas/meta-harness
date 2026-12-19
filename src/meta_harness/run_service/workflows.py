@@ -105,7 +105,7 @@ from temporalio.exceptions import ActivityError, ApplicationError, CancelledErro
 
 with workflow.unsafe.imports_passed_through():
     from meta_harness.said import capped, happened, kind_text, stopped_facts
-    from meta_harness.run_service.document_fix import IMPROVE_HELD
+    from meta_harness.run_service.document_fix import HELD_WORDS
     from meta_harness.run_service.activities import (
         HELD_FOR_OPERATOR,
         NOT_TAKEN,
@@ -351,6 +351,10 @@ class RunTask:
         # Whether that hold was for the goal's budget, and how it ended (_no_grant). Data only.
         self._ended_hold: tuple[bool, str] | None = None
         self._task_type = ""
+        # The task's kind and, for a document's fix, its one path (TaskSpec.task_kind, TaskSpec.only_path). None for a
+        # task made before kinds.
+        self._task_kind: str | None = None
+        self._only_path = ""
         # The repos the task's runs read besides their own (TaskSpec.reads).
         self._reads: list[str] = []
         # An operator's words on a review held for them, as they came: "dismiss:<round>:<n>:<why>", "proceed:<round>".
@@ -575,8 +579,11 @@ class RunTask:
             resume_by=spec.resume_by,
             retries=spec.retries,
             task_type=spec.task_type,
+            task_kind=spec.task_kind,
+            only_path=spec.only_path,
         )
         self._task_type = spec.task_type
+        self._task_kind, self._only_path = spec.task_kind, spec.only_path
         self._reads = list(spec.reads)
         self._origin = run_provenance.TaskOrigin(
             task_id=spec.task_id,
@@ -2826,12 +2833,14 @@ class RunTask:
                 by_operator=by_operator,
                 goal_id=loop.request.goal_id,
                 task_type=loop.request.task_type,
+                task_kind=loop.request.task_kind,
+                only_path=loop.request.only_path,
             ),
             start_to_close_timeout=CODE_HOST_TIMEOUT,
             retry_policy=CODE_HOST_RETRY,
         )
         workflow.logger.info("%s: merge at %s: %s", workflow.info().workflow_id, loop.head[:12], merged.state)
-        held = merged.detail.startswith((HELD_FOR_OPERATOR, IMPROVE_HELD))
+        held = held_of(merged)
         if merged.state in ("blocked", "conflict") and not held:
             workflow.logger.warning(
                 "%s: the merge of %s at %s was %s: %s",
@@ -2846,14 +2855,11 @@ class RunTask:
             merged.detail = f"{said} {_first_upper(pr)} merged."
             # Only a merge whose checks are not waited on ends here; one whose are says how they ended.
             self._because("merged", found="passed")
-        elif merged.state == "blocked" and merged.detail.startswith(HELD_FOR_OPERATOR):
-            merged.detail = f"{said} {_first_upper(pr)} is {merged.detail}"
-            self._because("held_for_operator")
-        elif merged.state == "blocked" and merged.detail.startswith(IMPROVE_HELD):
-            # A document's fix that changes another file: its owner merges it (run_service/document_fix.py). Which
+        elif held:
+            # Muxxy held it: for an operator, or for the owner of the document it fixes (failures.HELD_KINDS). Which
             # kind is data the merge's answer carries, so no patch: the same activities run in the same order.
             merged.detail = f"{said} {_first_upper(pr)} is {merged.detail}"
-            self._because("improve_held")
+            self._because(failures.HELD_KINDS[held])
         elif merged.state == "blocked":
             merged.detail = _refused(said, pr, merged, _pr_facts(loop.published.pr_url))
             # Which kind is data the merge's answer carries, so no patch: the same activities run in the same order.
@@ -3213,6 +3219,8 @@ class RunTask:
                         # A coding task's run may end needs_work: _finish reads that end before it publishes.
                         needs_work=run_kind == "task" and self._task_type not in ("plan", "smoke"),
                         task_type=self._task_type,
+                        task_kind=self._task_kind,
+                        only_path=self._only_path,
                     ),
                     start_to_close_timeout=harness_timeout(candidate),
                     heartbeat_timeout=HARNESS_HEARTBEAT_TIMEOUT,
@@ -3562,6 +3570,20 @@ def _pull_named(pr_url: str) -> str:
     """The pull request as a person is told of it: by its number, or "the pull request" for a local repo's."""
     found = re.search(r"/pull/(\d+)$", pr_url or "")
     return f"pull request #{found[1]}" if found else "the pull request"
+
+
+def held_of(merged: MergeResult) -> str:
+    """Who a merge Muxxy held waits on (MergeResult.held, failures.HELD_KINDS), or "" when Muxxy did not hold it. A
+    merge's answer from before `held` was sent says it in its detail's first words (tests/test_compat.py LEGACY)."""
+    if merged.state != "blocked":
+        return ""
+    if merged.held:
+        return merged.held
+    if merged.detail.startswith(HELD_FOR_OPERATOR):
+        return failures.HELD_OPERATOR
+    if merged.detail.startswith(HELD_WORDS):
+        return failures.HELD_IMPROVE
+    return ""
 
 
 def _first_upper(text: str) -> str:

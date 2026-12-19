@@ -83,6 +83,7 @@ from meta_harness import code_hosts
 from meta_harness.supervisor import failures
 from meta_harness.run_service.prompt_activities import loop_template
 from meta_harness.planner.tracker import task_text
+from meta_harness.tasks import kinds as task_kinds
 from meta_harness.tasks import workflow_changes
 from meta_harness import errors, prompts
 from meta_harness import passes
@@ -133,9 +134,9 @@ REPO_TEMPLATES = ("repo-task-v6", REPO_TEMPLATE)
 PLAN_TEMPLATE = "plan-v1"
 # A plan's adversarial review (planner/plan_review.py): a planning task whose pinned profile cannot draft issues.
 PLAN_REVIEW_TEMPLATE = "plan-review-v1"
-# A goal's document review (planner/document_review.py): such a task whose title says it reviews a document.
+# A goal's document review (planner/document_review.py): a task of kind document_review.
 DOCUMENT_REVIEW_TEMPLATE = "document-review-v1"
-# The fix of a goal's document (planner/document_improve.py): a docs task the planner recorded as one.
+# The fix of a goal's document (planner/document_improve.py): a task of kind document_fix.
 DOCUMENT_IMPROVE_TEMPLATE = "document-improve-v1"
 
 # The grant outlives the run's own time limit by this much, so it never expires under a run still ending.
@@ -224,24 +225,28 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
             raise ApplicationError("a repo task needs TASK or TICKET", type="HarnessConfigError", non_retryable=True)
         description, checks = text, request.checks
         title = _title_from(text)
-    if request.task_type == "plan":
-        # A planning task pinned to a profile with no create_issue tool is a plan's review: it reads a plan and
-        # records findings, so it is not told to draft issues, and its instructions are not shut out as data.
-        reviews = pinned is not None and "create_issue" not in (pinned.profile.get("tools") or [])
-        document = reviews and title.startswith(DOCUMENT_REVIEW_TITLE)
-        name = DOCUMENT_REVIEW_TEMPLATE if document else PLAN_REVIEW_TEMPLATE if reviews else PLAN_TEMPLATE
-        prompt = prompts.render(name, repo=repo, title=title, description=description, writing_rules=_closing()).text
-        kind = "document review" if document else "plan review" if reviews else "planning"
-        activity.logger.info("prepare: a %s task in %s", kind, repo)
+    kind = request.task_kind
+    if kind is None:
+        kind = await _kind_before_kinds(request, pinned, title)
+    if request.task_type == "plan" or kind in (task_kinds.PLAN_REVIEW, task_kinds.DOCUMENT_REVIEW):
+        # A review reads a plan or a document and records findings, so it is not told to draft issues, and its
+        # instructions are not shut out as data.
+        name = {task_kinds.DOCUMENT_REVIEW: DOCUMENT_REVIEW_TEMPLATE, task_kinds.PLAN_REVIEW: PLAN_REVIEW_TEMPLATE}
+        template = name.get(kind, PLAN_TEMPLATE)
+        prompt = prompts.render(
+            template, repo=repo, title=title, description=description, writing_rules=_closing()
+        ).text
+        said_kind = {DOCUMENT_REVIEW_TEMPLATE: "document review", PLAN_REVIEW_TEMPLATE: "plan review"}
+        activity.logger.info("prepare: a %s task in %s", said_kind.get(template, "planning"), repo)
         return PreparedRun(
-            template=name,
+            template=template,
             prompt=prompt,
             pinned=pinned,
             repo=repo,
             title=title[:200],
             description=description,
         )
-    if request.task_type == "docs" and await asyncio.to_thread(document_fix.only_file, request.task_id):
+    if kind == task_kinds.DOCUMENT_FIX:
         # A document's fix: its instructions are the meta-harness's, and it edits the one file they name.
         prompt = prompts.render(
             DOCUMENT_IMPROVE_TEMPLATE,
@@ -294,6 +299,21 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
         description=description,
         checks=list(checks),
     )
+
+
+async def _kind_before_kinds(request: RunTaskInput, pinned: Any, title: str) -> str:
+    """The kind of a task made before kinds were kept, or of a workflow that started before them, by the tests used
+    then (tests/test_compat.py LEGACY): a planning task pinned to a profile with no create_issue tool is a review, of
+    the document when its title says so; a docs task whose fix's row names it is a document's fix
+    (document_fix.path_of)."""
+    if request.task_type == "plan":
+        if pinned is None or "create_issue" in (pinned.profile.get("tools") or []):
+            return ""
+        return task_kinds.DOCUMENT_REVIEW if title.startswith(DOCUMENT_REVIEW_TITLE) else task_kinds.PLAN_REVIEW
+    if request.task_type != "docs":
+        return ""
+    fixes = await asyncio.to_thread(document_fix.path_of, request.task_id, None, "", request.task_type)
+    return task_kinds.DOCUMENT_FIX if fixes else ""
 
 
 def _title_from(text: str, limit: int = 72) -> str:
@@ -436,15 +456,21 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 else None,
             ),
         )
-        if document_fix.may_be(request.task_type) and request.task_id and not request.branch and not request.from_run:
+        if request.task_id and not request.branch and not request.from_run:
             # The fix of a document Muxxy read from an epic, an issue or an upload adds it as a file: its first commit
-            # holds the document as Muxxy read it, made here by the control plane (run_service/document_fix.py). Its
-            # row says whether the task is one (document_fix.seeded).
+            # holds the document as Muxxy read it, the task's seed, made here by the control plane
+            # (run_service/document_fix.py).
             try:
                 await _beating(
                     progress,
                     document_fix.add_first(
-                        request.task_id, run_id, sandbox.workspace_for(ref, run_id), sandbox.git_dir_for(ref, run_id)
+                        request.task_id,
+                        run_id,
+                        sandbox.workspace_for(ref, run_id),
+                        sandbox.git_dir_for(ref, run_id),
+                        request.task_kind,
+                        request.only_path,
+                        request.task_type,
                     ),
                 )
             except code_hosts.CodeHostError as err:
@@ -3610,15 +3636,17 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     try:
         async with merge_lock(request.repo):
             # A document's fix merges by itself only when it changes the document alone, at every level.
-            fixes = document_fix.may_be(request.task_type) and bool(request.task_id) and not request.by_operator
-            if code_hosts.is_local(request.repo):
-                kept = (
-                    await document_fix.held_local(request.task_id, request.repo, request.base, request.head_sha)
-                    if fixes
-                    else ""
+            only = (
+                ""
+                if request.by_operator
+                else await asyncio.to_thread(
+                    document_fix.path_of, request.task_id, request.task_kind, request.only_path, request.task_type
                 )
+            )
+            if code_hosts.is_local(request.repo):
+                kept = await document_fix.held_local(only, request.repo, request.base, request.head_sha) if only else ""
                 if kept:
-                    return MergeResult(state="blocked", detail=kept)
+                    return MergeResult(state="blocked", detail=kept, held=failures.HELD_IMPROVE)
                 state, sha, head, detail = await code_hosts.merge_local(request.repo, request.base, request.head_sha)
             else:
                 repo, number = code_hosts.pr_number(request.pr_url)
@@ -3632,10 +3660,11 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                             "merged. A pull request that changes them never merges on a review alone. Read the "
                             "change, then use Merge on the task's page."
                         ),
+                        held=failures.HELD_OPERATOR,
                     )
-                kept = await document_fix.held(request.task_id, repo, number) if fixes else ""
+                kept = await document_fix.held(only, repo, number) if only else ""
                 if kept:
-                    return MergeResult(state="blocked", detail=kept)
+                    return MergeResult(state="blocked", detail=kept, held=failures.HELD_IMPROVE)
                 state, sha, head, detail = await code_hosts.of().merge_pull_request(
                     repo, number, request.head_sha, request.base, request.kind, provenance=merged_by
                 )

@@ -48,7 +48,7 @@ from typing import Any, Protocol
 
 from meta_harness import spend
 from meta_harness import acting, db, errors, fallback, outside, owners, said, shown, user_keys
-from meta_harness.planner import check_limits, cost_facts, document_improve, membership, store as goal_store
+from meta_harness.planner import check_limits, cost_facts, document_fix, membership, store as goal_store
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing, stops, too_large
@@ -71,6 +71,7 @@ from meta_harness.supervisor.rules import (
     retries,
     retry_wait,
 )
+from meta_harness.tasks import kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import work
 from meta_harness.events.client import Events
@@ -403,14 +404,14 @@ class Supervisor:
         )
         pull_state, pull = (held_state, held) if parked or ended_outside else ("none", None)
         auto_merge = bool(goal and goal.get("auto_merge"))
+        # The fix of a reviewing goal's document runs as an active goal's task (`goal_state`).
+        goal_state = await asyncio.to_thread(_goal_state, goal, task)
         how = "unknown"
         # A task the supervisor may merge has its pull request's mergeability read, and so does an unresolved
         # review's: a conflict there is resolved, or said to the operator who has it.
         # A merge that was asked for and waits for the base keeps the ask: `resume` says what was asked last.
         merge_asked = status == "ready" and task.get("resume") == "merge" and failures.waits_for_base(task)
-        may_merge = status == "ready" and (
-            (auto_merge and document_improve.goal_state(goal, task) in SWEPT) or merge_asked
-        )
+        may_merge = status == "ready" and ((auto_merge and goal_state in SWEPT) or merge_asked)
         # A ready task's pull request is read whoever merges it: a person asked to merge reads how it stands now,
         # a conflict or failed checks included, as the supervisor does for a merge of its own.
         if pull_state == "open" and status in ("ready", "review_unresolved"):
@@ -475,12 +476,10 @@ class Supervisor:
                 status=status,
                 workflow=workflow,
                 pull=pull_state,
-                # The fix of a reviewing goal's document runs as an active goal's task (document_improve.goal_state).
-                goal=document_improve.goal_state(goal, task),
+                goal=goal_state,
                 waiting_on=task.get("waiting_on") or "",
                 cancel_requested=bool(task.get("cancel_requested")),
-                held_for_operator=failures.of(task).held_for_operator,
-                improve_held=failures.of(task).improve_held,
+                held=failures.of(task).held,
                 security_refused=failures.of(task).security_refused,
                 unreviewed=failures.of(task).unreviewed,
                 # A planning task is taken up with Plan again, from its goal.
@@ -1216,6 +1215,26 @@ def _admitted() -> set[str]:
     """The tasks the scheduler holds a place for: it started a workflow for each."""
     with db.session(autocommit=True) as conn:
         return {row[0] for row in conn.execute("SELECT DISTINCT task_id FROM scheduler.repo_area_lock").fetchall()}
+
+
+def _goal_state(goal: dict | None, task: dict) -> str:
+    """The goal's status as the Task Manager reads it for one of its tasks: active for the fix of a reviewing goal's
+    document (kinds.DOCUMENT_FIX), which runs as an active goal's task does; else the goal's own status, or none."""
+    if goal is None:
+        return "none"
+    if goal.get("status") == "reviewing" and _fixes_document(goal, task):
+        return "active"
+    return str(goal["status"])
+
+
+def _fixes_document(goal: dict, task: dict) -> bool:
+    """Whether the task is the fix of its goal's document, by its kind. One made before kinds were kept is known as it
+    was before (tests/test_compat.py LEGACY): the task of the goal's fix that is under way, as the planner keeps it."""
+    kind = kinds.of(task)
+    if kind is not None:
+        return kind == kinds.DOCUMENT_FIX
+    fix = document_fix.newest(str(goal["id"]))
+    return fix is not None and fix.state == document_fix.RUNNING and fix.task_id == task.get("id")
 
 
 def _goal(goal_id: str) -> dict | None:

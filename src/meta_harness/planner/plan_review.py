@@ -38,6 +38,7 @@ from psycopg.rows import dict_row
 from meta_harness import db, prompts, said
 from meta_harness.planner import plan_pass, planning, planning_spend, plans, review_run, specs
 from meta_harness.planner.tracker import task_text
+from meta_harness.tasks import kinds
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -277,6 +278,7 @@ class Plan:
     # A plan's versions are numbered in the order they were made.
     order: tuple[str, ...] = ("version",)
     ref = REF
+    kind = kinds.PLAN_REVIEW
     no_reviewer = said.NO_PLAN_REVIEWER
     restarts = planning_spend.PLAN_AGAIN
 

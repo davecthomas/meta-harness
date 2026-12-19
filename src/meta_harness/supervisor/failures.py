@@ -519,13 +519,18 @@ _HELD_STARTS = (
     ("Needs a person:", "person"),
 )
 _HELD_WITHIN = (("Muxxy may not change a workflow file", "access"), ("changed it after an operator read it", "reread"))
+# Who a merge Muxxy held waits on (run_service/shared.py MergeResult.held), and the kind the task records for each
+# (said.py KINDS): an operator, for a pull request that changes files that run with Muxxy's own access; the goal's
+# owner, for the fix of its document that changes other files too (run_service/document_fix.py).
+HELD_OPERATOR = "operator"
+HELD_IMPROVE = "improve"
+HELD_KINDS = {HELD_OPERATOR: "held_for_operator", HELD_IMPROVE: "improve_held"}
 # The task's own kinds (said.py KINDS) that each say one thing a page or a rule reads, and the words that said it
 # before kinds were recorded (run_service/shared.py NO_REVIEWER, run_service/activities.py HELD_FOR_OPERATOR,
 # run_service/shared.py ALREADY_DONE_REASON).
 _SAID = {
     "unreviewed": ("unreviewed", "the pull request has no reviewer", "start"),
-    "held_for_operator": ("held_for_operator", "held for an operator", "within"),
-    "improve_held": ("improve_held", "held for its owner", "within"),
+    "held_for_operator": (HELD_KINDS[HELD_OPERATOR], "held for an operator", "within"),
     "already_done": ("already_done", "the work is already on the base branch: ", "start"),
     "waits_for_base": ("base_failing", "its merge waits for the default branch", "within"),
 }
@@ -601,10 +606,10 @@ class Read:
     cause: str = ""
     # No model could review the pull request (said.py `unreviewed`).
     unreviewed: bool = False
-    # The merge was held for an operator, for files that run with Muxxy's own access (`held_for_operator`).
-    held_for_operator: bool = False
-    # The merge of a document's fix was held for its owner: its pull request changes other files too (`improve_held`).
-    improve_held: bool = False
+    # Who the merge Muxxy held waits on (HELD_KINDS): an operator, for files that run with Muxxy's own access
+    # (`held_for_operator`), or the goal's owner, for its document's fix that changes other files too
+    # (`improve_held`). Empty when nothing held it.
+    held: str = ""
     # A security review refused the pull request after the one fix run a refusal gets (`security_refused`): a
     # person decides, and nothing sends the task back.
     security_refused: bool = False
@@ -687,8 +692,7 @@ def read(
         return dataclasses.replace(
             found,
             unreviewed=reason_kind == _SAID["unreviewed"][0],
-            held_for_operator=reason_kind == _SAID["held_for_operator"][0],
-            improve_held=reason_kind == _SAID["improve_held"][0],
+            held=next((who for who, kind in HELD_KINDS.items() if kind == reason_kind), ""),
             security_refused=reason_kind == "security_refused",
             already_done=reason_kind == _SAID["already_done"][0],
         )
@@ -808,8 +812,7 @@ def from_words(reason: str | None) -> Read:
         missing=missing[1].strip() if missing else "",
         no_checks=bool(_NO_CHECKS.search(text)),
         unreviewed=said["unreviewed"],
-        held_for_operator=said["held_for_operator"],
-        improve_held=said["improve_held"],
+        held=HELD_OPERATOR if said["held_for_operator"] else "",
         already_done=said["already_done"],
         waits_for_base=said["waits_for_base"],
     )

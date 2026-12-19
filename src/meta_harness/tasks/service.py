@@ -72,6 +72,11 @@ class TaskIn(BaseModel):
     pin: str | None = None
     # The repos its runs read besides their own, cloned read-only at /repos/<owner>/<name>.
     reads: list[str] = Field(default_factory=list)
+    # What the task is for beside its type (tasks/kinds.py), set once when it is made: "" for an ordinary task. The task
+    # client always sends one, so a task has none only when a client from before kinds made it.
+    kind: str | None = None
+    # For the fix of a document that becomes a new file: the text its pull request's first commit adds at its path.
+    seed: str | None = None
 
 
 # A task left with its pull request open and no workflow watching it; an operator clears it.

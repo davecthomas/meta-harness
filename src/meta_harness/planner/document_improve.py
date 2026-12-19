@@ -10,11 +10,12 @@ makes that commit before the run starts (run_service/document_fix.py), and the r
 The pull request comes from one fix issue for each review that left a fix, never a second (document_fix.py keeps one
 row for each review, by its round). `file_fix` files it through the issue builder in the goal's tracker: its body is
 this code's words (said.fix_issue_body), with a Paths: line that names only the document, and this module gives the
-draft its size (SIZE), so the builder never splits it. Its task is made through sweep.new_task, which takes the fix
-issue of a goal in `reviewing` as covered by the review that asked for it. The task's prompt holds the locked skill
-`document-improve` and the findings as the reviewer wrote them (`prompt`), never the issue. The scheduler admits that
-task while the goal is reviewing (document_fix.running_task, served as the goal's `document_fix`), and the Task Manager treats it
-as an active goal's.
+draft its size (SIZE), so the builder never splits it. Its task is made through sweep.new_task as a document fix
+(kinds.DOCUMENT_FIX), which a goal in `reviewing` runs with the review that asked for it standing in for a plan. The
+task's prompt holds the locked skill `document-improve` and the findings as the reviewer wrote them (`prompt`), never
+the issue, and its one path is the document's file. By that kind the scheduler admits the task while the goal is
+reviewing, the Task Manager treats it as an active goal's, and the run service merges it only when it changes that
+path alone.
 
 The goal's autonomy decides who merges the pull request, as for any task. At every level, Muxxy merges no improve
 pull request that changes another file (run_service/activities.py merge_pr): it waits on its owner.
@@ -23,7 +24,8 @@ What the planner does for a goal in its improve stage at each pass (`turn`):
 
 - once the pull request is open, it gets one comment with the questions left for the author, each with its line, and
   the place the document lives gets one comment that links it when it takes one (`_tell`, Place.link);
-- a pull request no workflow watches is read, and its end recorded, as the sweep does for an active goal's;
+- the goal's turn watches its pull request as a sweep watches an active goal's (sweep.watch_goal), and this stage
+  reads the end its task records: closed once it merged, canceled once it closed;
 - once it merges, the goal's document is read again where it lives (the new file, for an epic, an issue or an
   upload: Place.after_merge), and the goal goes back to review, where the new version gets its review. The first read
   since the merge, at a new version, leaves the findings the fix applied revised (`was_read`). A read that fails is
@@ -36,8 +38,8 @@ What the planner does for a goal in its improve stage at each pass (`turn`):
   under way;
 - Review again and Accept as it is leave the fix: its issue leaves the goal and is closed as not planned (`leave`).
 
-No sweep tells the fix issue's tracker how its task stands while the goal reviews or plans, so each of those turns does
-while there is something to tell (`progress`).
+The same watch tells the fix issue's tracker how its task stands, at each turn of the goal while it reviews, and while
+it plans once it has a fix (service.review_turn, service.plan_turn).
 """
 
 import asyncio
@@ -51,7 +53,6 @@ from typing import Any
 
 from meta_harness import code_hosts, db, errors, outbound, prompts, remote, said
 from meta_harness import shown as task_states
-from meta_harness.code_hosts import PullRequest
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
 from meta_harness.planner import (
@@ -68,13 +69,12 @@ from meta_harness.planner import (
     specs,
     store,
     sweep,
-    tracker_progress,
 )
 from meta_harness.planner.tracker import task_text
 from meta_harness.planner.yolo import YOLO
 from meta_harness.run_service.provenance import COMMENT, Provenance
-from meta_harness.scheduler.admission import AT_PULL_REQUEST
-from meta_harness.supervisor import pulls
+from meta_harness.run_service.shared import ALREADY_DONE_REASON, NEEDS_PERSON_REASON
+from meta_harness.tasks import kinds
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
 
@@ -164,18 +164,6 @@ def was_read(goal: dict[str, Any], version: str | None, events: Any) -> None:
         # The findings stay open, and the next read revises them.
         return
     document_fix.move(fix, document_fix.LANDED, read_at=datetime.now(UTC))
-
-
-def goal_state(goal: dict[str, Any] | None, task: dict[str, Any]) -> str:
-    """The goal's status as the Task Manager reads it for one of its tasks: active for the fix of a reviewing goal's
-    document, which runs as an active goal's task does; else the goal's own status, or none."""
-    if goal is None:
-        return "none"
-    if goal.get("status") == goal_types.REVIEWING:
-        with db.session(autocommit=True) as conn:
-            if document_fix.running_task(conn, str(goal["id"])) == task.get("id"):
-                return "active"
-    return str(goal["status"])
 
 
 def fixes(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -385,17 +373,20 @@ async def _file(filing: Filing, tracker: Any, tasks: Any, events: Any) -> docume
 
 
 async def _task(filing: Filing, ref: str, given: list[dict[str, Any]], tasks: Any) -> dict[str, Any]:
-    """Makes the fix issue's task through sweep.new_task, the one way a goal's issue becomes a task: its prompt holds
-    the skill and the findings as written, its paths only the document, and its spend limit the task policy's for
-    SIZE."""
+    """Makes the fix issue's task through sweep.new_task, the one way a goal's issue becomes a task, as a document fix
+    (kinds.DOCUMENT_FIX): its prompt holds the skill and the findings as written, its one path is the document, its
+    seed the document as Muxxy read it when the pull request adds it as a new file, and its spend limit the task
+    policy's for SIZE."""
     lands = filing.fix.lands
     limit = await asyncio.to_thread(config_store.max_usd_for_size, SIZE)
     fresh = await asyncio.to_thread(_load, filing.goal["id"])
     spend: dict[str, Any] = {"max_usd": limit} if limit else {}
+    seed = {"seed": filing.fix.seed} if filing.fix.seed is not None else {}
     return await sweep.new_task(
         tasks,
         fresh,
         ref,
+        kind=kinds.DOCUMENT_FIX,
         repo=lands.repo,
         task_type="docs",
         title=task_text(filing.title)[:300],
@@ -404,6 +395,7 @@ async def _task(filing: Filing, ref: str, given: list[dict[str, Any]], tasks: An
         paths=[lands.path],
         complexity=sizing.COMPLEXITY_FOR_SIZE[SIZE],
         **spend,
+        **seed,
     )
 
 
@@ -552,43 +544,6 @@ async def _let_go(
         )
 
 
-async def _pull(task: dict[str, Any]) -> PullRequest | None:
-    """The fix task's pull request as the code host has it now, or None when it cannot be read: the next pass reads
-    it again."""
-    try:
-        repo, number = code_hosts.pr_number(task["pr_url"])
-        return await code_hosts.of().read_pull_request(repo, number)
-    except (code_hosts.CodeHostError, ValueError):
-        return None
-
-
-async def _pull_ended(
-    goal: dict[str, Any], task: dict[str, Any], pull: PullRequest, tasks: Any, events: Any
-) -> dict[str, Any]:
-    """Records the end of the pull request of a fix task that waits at it, which no sweep watches while the goal
-    reviews, by the sweep's own rule for an active goal's (sweep._record_end). Returns the task as it is now."""
-    if pull.state in ("open", "draft"):
-        return task
-    result = sweep.SweepResult(goal["id"])
-    try:
-        await sweep._record_end(goal, task, pull, tasks, events, result)
-    except TaskApiError as err:
-        log.warning(
-            "goal %s: could not record the end of its document fix's pull request %s: %s",
-            goal["id"],
-            task["pr_url"],
-            err,
-            extra={"problem": "outside"},
-        )
-        return task
-    if task["id"] not in (*result.merged, *result.canceled):
-        # Closed by the wait for its checks and not reopened (pulls.left_closed): a person reopens it.
-        return task
-    status, reason = pulls.end_of(pull.state)
-    # The end's reason is why the fix did not land, whatever the Task API's answer kept of it.
-    return {**task, "status": status, "status_reason": reason}
-
-
 def _summary(events: Any, task_id: str) -> str:
     """What the fix run said in its final message, which its pull request's description holds."""
     page = events.read(0, 500, task_id=task_id, event_type="pull_request_summary")
@@ -669,69 +624,6 @@ async def _link(goal: dict[str, Any], fix: document_fix.Fix, task: dict[str, Any
         return await document_lives.of(spec, tracker).link(goal, spec, task["pr_url"], fix.lands, task["id"])
     except _NOT_POSTED as err:
         return _not_posted(goal, task, err)
-
-
-def untold(goal_id: str, tracker: Any, tasks: Any) -> bool:
-    """Whether tracker_progress.write has something to tell the tracker of one of the goal's fix issues now: while it
-    has, each turn of the goal writes (`progress`). Each fix's task is asked what the write would tell, and whether the
-    tracker takes it for that issue (tracker_progress.owed): a fix that merged as its closed task, any other as the Task
-    API has it. tracker: the goal's tracker.
-
-    Raises:
-        TaskApiError: The Task API would not give a fix's task.
-    """
-    fixes = {fix.ref: fix for fix in document_fix.rows(goal_id) if fix.ref}
-    if not fixes:
-        return False
-    with db.session(autocommit=True) as conn:
-        held = [link for link in store.links(conn, goal_id) if link["ref"] in fixes and link.get("task_id")]
-    progress = tracker_progress.writes(tracker)
-    for link in held:
-        if not progress and link.get("state") != "open":
-            continue
-        fix = fixes[link["ref"]]
-        if fix.state == document_fix.LANDED:
-            # Its task closed with its pull request merged, and stays so: asked as that, with no read of it.
-            task = {"id": link["task_id"], "status": "closed", "pr_url": fix.pr_url}
-        else:
-            task = tasks.get(link["task_id"])
-        if tracker_progress.owed(tracker, link, task) is not None:
-            return True
-    return False
-
-
-# What telling the fix issue's tracker may fail with besides a tracker's refusal, which tracker_progress.write keeps:
-# the Task API's failure, and a comment the outbound pipeline stops. The next turn tries again.
-_NOT_TOLD = (TaskApiError, remote.Unreachable, outbound.Blocked)
-
-
-async def progress(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any, failures: dict[str, str]) -> None:
-    """Tells the trackers of the goal's issues how their tasks stand, as the sweep tells an active goal's
-    (tracker_progress.write, which covers every issue the goal holds): the fix issue's pull request, and on a tracker
-    that closes an issue only when told, its merge. No sweep does it while the goal reviews or plans, so each of those
-    turns does, while the write has something to tell of a fix issue (`untold`). The write says only what changed, so
-    one that failed is tried again at the next turn. A failure is logged once, until another takes its place or a write
-    goes through. failures: what each goal's last write could not do."""
-    failed: list[str] = []
-    try:
-        if not await asyncio.to_thread(untold, goal["id"], tracker, tasks):
-            failures.pop(goal["id"], None)
-            return
-        await tracker_progress.write(goal, tracker, tasks, failed, events)
-    except _NOT_TOLD as err:
-        failed.append(str(err))
-    why = "; ".join(failed)
-    if not why:
-        failures.pop(goal["id"], None)
-        return
-    if failures.get(goal["id"]) != why:
-        log.warning(
-            "goal %s: could not tell the tracker how its document's fix stands: %s",
-            goal["id"],
-            why,
-            extra={"problem": "outside"},
-        )
-    failures[goal["id"]] = why
 
 
 def _reads_again(fix: document_fix.Fix) -> bool:
@@ -866,7 +758,8 @@ async def turn(
         if fix.state != document_fix.RUNNING:
             return False
     if task.get("pr_url") and task["pr_url"] != fix.pr_url:
-        # Another pull request: its comments are posted on it. The goal's turn tells the fix issue's tracker (`progress`).
+        # Another pull request: its comments are posted on it. The goal's turn tells the fix issue's tracker
+        # (sweep.watch_goal).
         fix = await asyncio.to_thread(
             document_fix.move_or_read, fix, fix.state, pr_url=task["pr_url"], told_at=None, linked_at=None
         )
@@ -875,16 +768,11 @@ async def turn(
     if fix.state != document_fix.RUNNING:
         # Another pass moved the fix first: the next pass goes on from where that pass left it.
         return False
-    pull = await _pull(task) if task.get("pr_url") and task["status"] in (*AT_PULL_REQUEST, "closed") else None
-    if pull is not None and task["status"] in AT_PULL_REQUEST:
-        task = await _pull_ended(goal, task, pull, tasks, events)
     if task["status"] == "closed":
-        # The fix landed only when its pull request merged. A run can close its task with none: the base branch had
-        # the work already, or it needs a person.
-        if pull is not None and pull.state == "merged":
+        # The fix landed only when its pull request merged (`_merged`). A run can close its task with none: the base
+        # branch had the work already, or it needs a person.
+        if _merged(task):
             return await _landed(goal, fix, tracker, events, back)
-        if task.get("pr_url") and pull is None:
-            return False
         why = str(task.get("status_reason") or "").strip().rstrip(".") or said.FIX_CLOSED
         await _end(fix, why, events)
         return False
@@ -896,6 +784,15 @@ async def turn(
         why = str(task.get("status_reason") or "").strip().rstrip(".") or f"its task {task['status']}"
         await _end(fix, why, events)
     return False
+
+
+def _merged(task: dict[str, Any]) -> bool:
+    """Whether the fix's closed task closed with its pull request merged, as its end was recorded: by its run's merge,
+    or by the goal's watch of the pull request (sweep.watch_goal), which closes a task whose pull request merged and
+    cancels one whose pull request closed (pulls.end_of). A run that closes its task because the base branch has the
+    work already, or because the work needs a person, opens none."""
+    why = str(task.get("status_reason") or "")
+    return bool(task.get("pr_url")) and not why.startswith((ALREADY_DONE_REASON, NEEDS_PERSON_REASON))
 
 
 async def _end(fix: document_fix.Fix, why: str, events: Any) -> None:

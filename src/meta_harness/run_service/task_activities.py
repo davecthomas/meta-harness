@@ -31,6 +31,7 @@ from meta_harness.run_service.shared import (
     TaskStatusRequest,
 )
 from meta_harness.supervisor import failures
+from meta_harness.tasks import kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import clients
 
@@ -149,10 +150,19 @@ async def load_task(task_id: str) -> TaskSpec:
         resume_by=task.get("resume_by") or "",
         retries=int(task.get("retries") or 0),
         task_type=task.get("task_type") or "",
+        task_kind=kinds.of(task),
+        only_path=_only_path(task),
         external_ref=task.get("external_ref") or "",
         parent_task_id=task.get("parent_task_id") or "",
         reads=list(task.get("reads") or []),
     )
+
+
+def _only_path(task: dict) -> str:
+    """For a document's fix (kinds.DOCUMENT_FIX): its one path, the document's file, which its pull request may change
+    alone and still be merged by Muxxy. "" for any other task."""
+    paths = list(task.get("paths") or [])
+    return str(paths[0]) if kinds.of(task) == kinds.DOCUMENT_FIX and len(paths) == 1 else ""
 
 
 @activity.defn

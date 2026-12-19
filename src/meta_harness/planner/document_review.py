@@ -36,14 +36,14 @@ from typing import Any
 from meta_harness import prompts, said
 from meta_harness.planner import document_fix, document_lives, goal_types, review_run, specs
 from meta_harness.planner.tracker import task_text
-from meta_harness.scheduler.admission import DOCUMENT_REVIEW_REF
+from meta_harness.tasks import kinds
 
 log = logging.getLogger("meta_harness.planner")
 
 SKILL = "document-review"
 # How a document review task's external ref starts: document-review[-asked]:<goal id>:<version> (review_run.ref_of).
-# The scheduler's, so the scheduler admits exactly these runs of a reviewing goal.
-REF = DOCUMENT_REVIEW_REF
+# The scheduler admits these runs of a reviewing goal by their kind (kinds.DOCUMENT_REVIEW).
+REF = "document-review"
 KINDS = ("quality", "coherence", "completeness", "risk")
 # The line of a finding that says what would settle it: new text ("Fix"), or the author's choice ("Question").
 _ENDS = re.compile(r"\n?\s*(Fix(?:\s*\([^)]*\))?|Question)\s*:\s*", re.IGNORECASE)
@@ -159,6 +159,7 @@ class Document:
     # A version reviewed again is the newest review: its row takes the run's next round.
     order: tuple[str, ...] = ("round", "created_at")
     ref = REF
+    kind = kinds.DOCUMENT_REVIEW
     no_reviewer = said.NO_DOCUMENT_REVIEWER
     restarts = "Review again on the goal's page"
 
