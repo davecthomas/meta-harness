@@ -40,7 +40,9 @@ What a Muxxy dev or user changes now (their own goals, keys and settings) is the
 An area is invisible to a role for one of four reasons. Any other area gets the read level.
 
 - **Credential**: it holds a key, token or password.
-- **People**: it shows another person: who they are, what they spend or what they work on.
+- **People**: it shows another person: who they are, what they spend or what they work on. A Muxxy dev's
+  system goals and Muxxy Health problems are the exception: they may name other people, and the dev reads them
+  to steer the agents that fix them.
 - **Probe**: it maps the deployment for someone attacking it: raw logs, the cloud project's consoles, or repos
   the GitHub Apps reach that the reader cannot.
 - **Follows**: it serves only an area that is invisible to the role.
@@ -80,7 +82,7 @@ open.
 | Logs (`/v1/admin/logs`) | None | None | People and Probe: every user's requests and model calls, and any credential that slipped past redaction. A Muxxy dev reads a problem's lines on Muxxy Health. |
 | Reviewer findings (`/v1/reviewers`) | Read: own and system goals' tasks | Read: own tasks | The route counts only the tasks the asker may read (`store.seen`), so each reader sees their own. |
 | Kill switch (`/v1/kill-switch`) | Read | Read | Read now: the banner says it is on and who can lift it. |
-| Deploys (`/v1/admin/deploys`): version and commit | Read | Read | The version a person runs, which main's public history explains. |
+| Deploys: version and commit (`GET /v1/version`, open to every signed-in user now) | Read | Read | The version a person runs, which main's public history explains. `/v1/admin/deploys` stays the sysadmin's. |
 | Deploys: Google Cloud project, region and zone, and the Google Cloud page | None | None | Probe: links into the VM, Logs Explorer and Secret Manager, which only the project's own access opens. |
 | Getting started: the deployment's steps | None | None | Each step is something only a sysadmin can do, and a reader is never asked to do what they cannot (rule 10). |
 
@@ -112,9 +114,10 @@ open.
    areas and levels are the table above, plus a person's own goals, which their owner changes. A new role, or a
    new level for a role, is one line.
 2. **Read and change are two questions.** `may_see` becomes `may_read` and `may_change`, both answered from the
-   table. Reads keep their one SQL rule (`owners.goal_clause`, `event_clause`, `row_rules.py`). Once the role
-   reaches them (rule 6), a Muxxy dev reads a system goal's tasks, events and costs through every existing
-   reader.
+   table. Reads keep their one SQL rule (`owners.goal_clause`, `event_clause`, `row_rules.py`). For a Muxxy dev,
+   each rule adds only goals with `audience` sysadmin, with their tasks, events and costs. Rows of no goal and
+   events about nobody stay the sysadmin's. Once the role reaches them (rule 6), a Muxxy dev reads a system
+   goal's tasks, events and costs through every existing reader.
 3. **The method says which question, with one exception.** A GET asks `may_read`, and every other method asks
    `may_change`. The exception is a GET that makes the server reach an address the asker names: it asks
    `may_change`. Today that is `GET /v1/config/skills/source`, which runs `git ls-remote` on that URL.
@@ -124,7 +127,8 @@ open.
 4. **A read area holds no credential.** A credential lives in Secret Manager or the environment and is never in
    a configuration document or an answer. An area that would need one in its answer is invisible.
 5. **An area that mixes rows gives each reader theirs.** Audit and Reviewer findings return only the rows the
-   reader may read: a decision or a review of a goal they read, and no event about a person.
+   reader may read: a decision or a review of a goal they read, a configuration saved or rolled back, and the
+   kill switch turned on or off. No event about a person reaches them.
 6. **The role goes wherever the admin flag goes.** The role is admin, muxxy_dev or user. Today the admin flag
    travels to six places, and each must carry the role instead:
    - **Edge to service**: `X-MH-Role`, which the edge sets to admin or user from `admin_now`. The edge's user
@@ -145,9 +149,13 @@ open.
 
    A deploy runs old and new code side by side, so each new header and setting goes beside the old one. A later
    pull request removes the old one, once no running code reads it.
-7. **Every change asks `may_change`, in one place.** The stores' load of a goal or task for a change raises
-   `inbound.NotAllowed` for a reader, with the remedy: who can make the change. A test sends every write route
-   under a goal or task as a reader of a system goal and expects 403, so a new route that skips the check fails.
+7. **Every change asks `may_change`, in one place.** The stores' reads (`planner/store.get`, `tasks/store.get`,
+   `sees_goal`) keep answering `may_read`. Each store gets a load for a change. It raises `inbound.NotAllowed`
+   for a reader, with the remedy: who can make the change. Every write that names a goal or task uses it: the
+   goal update in `planner/store.py`, pull request comments, stuck follow-ups and Talk with Muxxy's actions. The
+   row rules' update and delete policies do not change, so this load is the only check. A test sends every
+   write route that names a goal, task or issue as a reader of a system goal and expects 403. A new route that
+   skips the check fails it.
 8. **The answer says what the asker may do.** Each goal and task row has its access for the asker, and
    `/v1/me` has the role and each area's level. The console reads these and never works access out from a
    role. A console route or menu entry names its area where it now says `admin: true`, and the menu lists an
