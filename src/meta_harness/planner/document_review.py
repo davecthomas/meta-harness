@@ -235,6 +235,7 @@ class Document:
     written_fields: tuple[str, ...] = ("says", "change")
     # A person's Review again reviews a version whose review finished, as the next round.
     reviews_again = True
+    restarts = "Review again on the goal's page"
 
     def rows(self, goal_id: str) -> list[dict]:
         return rows(goal_id)
@@ -431,7 +432,7 @@ async def start(goal: dict, tasks: Any, events: Any, tracker: Any, asked_by: str
         refreshed = await document_lives.refresh(goal, tracker, asked_by or review_run.PLANNER)
     except document_lives.Unreadable as err:
         raise review_run.ReviewError(
-            f"the document was not reviewed: {err}. Fix where it lives, or load it again, then press Review again"
+            f"the document was not reviewed: {err}. Fix the document where it lives, then press Review again"
         ) from err
     if refreshed is None:
         return None

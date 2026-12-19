@@ -36,7 +36,7 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from meta_harness import db, goal_repos, prompts
-from meta_harness.planner import plan_pass, planning, plans, review_run, specs
+from meta_harness.planner import plan_pass, planning, planning_spend, plans, review_run, specs
 from meta_harness.planner.tracker import task_text
 
 log = logging.getLogger("meta_harness.planner")
@@ -351,6 +351,7 @@ class Plan:
     )
     # A version's finished review is its last: an operator's edit makes the version that is reviewed next.
     reviews_again = False
+    restarts = planning_spend.PLAN_AGAIN
 
     def rows(self, goal_id: str) -> list[dict]:
         return rows(goal_id)

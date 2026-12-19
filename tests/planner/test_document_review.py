@@ -105,7 +105,7 @@ def test_a_document_longer_than_planning_reads_is_cut_and_the_prompt_and_page_sa
     goal = _goal(client)
 
     [task] = _reviews(tasks, goal)
-    assert "Only its first 40 characters are shown here: the rest is cut." in task["description"]
+    assert "This prompt holds only the document's first 40 characters." in task["description"]
     assert "one row per record" not in task["description"], "the end of the document is not in the prompt"
     review = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
     assert review["shown_chars"] == 40
@@ -113,11 +113,25 @@ def test_a_document_longer_than_planning_reads_is_cut_and_the_prompt_and_page_sa
     assert (
         client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]["shown_chars"] is None
     )
-    assert "characters are shown here" not in document_review.prompt(goal, {**_saved_item(goal)}, [], "skill", 10_000)
+    assert "This prompt holds only" not in document_review.prompt(goal, {**_saved_item(goal)}, [], "skill", 10_000)
 
 
 def _saved_item(goal: dict) -> dict:
     return document_review.item_of(specs.of(goal["id"]) or {})
+
+
+def test_a_review_the_spend_count_stops_says_review_again_starts_it_again(world, monkeypatch):  # noqa: F811
+    from decimal import Decimal
+
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+    monkeypatch.setattr(planning_spend, "unasked", lambda *_, **__: Decimal("13"))
+    found = planning_spend.refusal(
+        {**goal, "max_usd": None}, {"max_unasked_usd": "12"}, tasks, events, again=document_review.DOCUMENT.restarts
+    )
+
+    assert found and found.endswith("without asking. Review again on the goal's page starts the count again")
+    assert "Plan again" not in found
 
 
 def test_the_review_uses_the_task_policys_reviewers_in_order(world):  # noqa: F811

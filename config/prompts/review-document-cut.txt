@@ -1,1 +1,1 @@
-Only its first $chars characters are shown here: the rest is cut. Say in your summary that you reviewed only that part.
+This prompt holds only the document's first $chars characters. Say in your summary that you reviewed only that part.

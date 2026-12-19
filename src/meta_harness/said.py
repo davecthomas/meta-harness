@@ -2243,8 +2243,8 @@ NOTHING_TO_ACCEPT = "Nothing in the document's review blocks the goal. Reload th
 MOVED_ON = "This goal moved on since the page was read. Reload the page to see what it can do now."
 # /complete on a goal still in its document's review, paused there by its owner.
 IN_REVIEW_NOT_MET = (
-    "This goal is still in its document's review, so nothing it was asked to build is built yet. Resume it to finish "
-    "the review, or cancel it."
+    "This goal is still in its document's review, so Muxxy has built nothing yet. Resume it to finish the review, or "
+    "cancel it."
 )
 # /complete on a goal that stopped after a stage (goal_types.ending).
 STOPPED_NOT_MET = (
@@ -2263,10 +2263,10 @@ def review_done(how: str) -> str:
     how: accepted when its owner accepted the document with findings left open, unreviewed when they accepted it
     with no review that ran, else reviewed."""
     if how == "accepted":
-        return "You accepted the document as it is. Plan this document plans it, and nothing is built yet."
+        return "You accepted the document as it is. Plan this document plans it, and Muxxy builds nothing yet."
     if how == "unreviewed":
-        return "You accepted the document without a review. Plan this document plans it, and nothing is built yet."
-    return "The document's review found nothing that blocks. Plan this document plans it, and nothing is built yet."
+        return "You accepted the document without a review. Plan this document plans it, and Muxxy builds nothing yet."
+    return "The document's review found nothing that blocks. Plan this document plans it, and Muxxy builds nothing yet."
 
 
 def review_waits(blocking: int, why: str = "") -> str:

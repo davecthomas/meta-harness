@@ -81,6 +81,9 @@ class Subject(Protocol):
     finished: str
     # What the operator is told when it has no reviewer, with what to do.
     no_reviewer: str
+    # What a person presses to start the count of planning spent unasked again, said when that count stops a review
+    # the planner would start (planning_spend.refusal).
+    restarts: str
     # The fields of a finding that the reviewer wrote and people read. Each goes through the writing pass, which
     # keeps the checked text beside it as shown_<field>; the next review reads the reviewer's own.
     written_fields: tuple[str, ...]
@@ -348,7 +351,9 @@ async def start(
         subject.log_runaway(goal["id"], why)
         raise ReviewError(f"the {subject.noun} was not reviewed: {why}")
     if not person:
-        why = await asyncio.to_thread(planning_spend.refusal, goal, decided.config, tasks, events)
+        why = await asyncio.to_thread(
+            planning_spend.refusal, goal, decided.config, tasks, events, again=subject.restarts
+        )
         if why:
             raise ReviewError(f"the {subject.noun} was not reviewed: {why}")
     read = await asyncio.to_thread(subject.reads, goal)
