@@ -5,7 +5,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness.planner import epics
+from meta_harness.planner import epics, specs
 from meta_harness.planner.tracker import Issue, TrackerError
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -418,3 +418,99 @@ def test_an_issue_left_open_says_why_and_closing_fits_work_that_will_not_be_done
     # Work another goal could still take suggests nothing.
     for other in ({"task_id": "t-1"}, {"held_reason": "sized large"}, {}, {"task_id": "t-1", "set_aside": "review"}):
         assert cancel_issues.left_why({"ref": "jira:VL-4", "state": "open", **other}, [])[1] is None
+
+
+def _kept(client, goal: dict) -> tuple:
+    """Where the goal's specification lives, as its read says: its source, repo, path and ref."""
+    kept = client.get(f"/v1/goals/{goal['id']}/spec", headers=OPERATOR).json()
+    return kept["source"], kept["repo"], kept["path"], kept["ref"]
+
+
+def test_a_file_in_one_of_the_goals_repos_keeps_its_repo_as_the_goal_names_it_and_its_path(world):
+    client, *_ = world
+
+    goal = _goal(client, spec={"name": "docs/exports-prd.md", "text": SPEC, "source": "file", "repo": REPO.upper()})
+
+    assert _kept(client, goal) == ("file", REPO, "docs/exports-prd.md", None)
+
+
+def test_an_upload_and_an_issue_keep_where_they_live(world):
+    client, _, tracker, _ = world
+    sent, bare = (tracker.add(REPO, 2_000_000 + uuid.uuid4().int % 10**9, body=SPEC, labels=[]) for _ in range(2))
+
+    uploaded = _goal(client, spec={"name": "exports-prd.md", "text": SPEC, "source": "upload"})
+    by_ref = _goal(client, spec={"ref": sent, "source": "issue"})
+    # An issue sent by ref alone, as a console from before sends it, is an issue too.
+    by_ref_alone = _goal(client, spec={"ref": bare})
+
+    assert _kept(client, uploaded) == ("upload", None, None, None)
+    assert _kept(client, by_ref) == ("issue", None, None, sent)
+    assert _kept(client, by_ref_alone) == ("issue", None, None, bare)
+
+
+def test_a_file_whose_path_the_read_of_a_file_refuses_is_kept_as_an_upload(world):
+    client, *_ = world
+
+    def kept(name: str) -> tuple:
+        return _kept(client, _goal(client, spec={"name": name, "text": SPEC, "source": "file", "repo": REPO}))
+
+    assert kept("../secrets.md") == ("upload", None, None, None)
+    assert kept("docs/../../secrets.md") == ("upload", None, None, None)
+    assert kept("docs/exports.json") == ("upload", None, None, None)
+    # The path as the read of a file takes it.
+    assert kept(" /docs/exports-prd.MD ") == ("file", REPO, "docs/exports-prd.MD", None)
+
+
+def test_a_spec_saved_with_no_source_counts_as_an_upload(world):
+    from meta_harness import db
+
+    client, *_ = world
+    # As a console from before sends it, and as code from before saves it.
+    goal = _goal(client, spec={"name": "exports-prd.md", "text": SPEC})
+    with db.connect() as conn:
+        stored = conn.execute("SELECT source FROM planner.goal_spec WHERE goal_id = %s", (goal["id"],)).fetchone()
+
+    assert stored == (None,)
+    assert _kept(client, goal) == ("upload", None, None, None)
+
+
+def test_a_spec_saved_again_keeps_where_the_new_one_lives_and_nothing_of_the_old(world):
+    from meta_harness import db
+
+    client, *_ = world
+    goal = _goal(client, spec={"name": "docs/exports-prd.md", "text": SPEC, "source": "file", "repo": REPO})
+    with db.connect() as conn:
+        specs.save(conn, goal["id"], "exports-prd.md", SPEC, "dave", specs.Lives(specs.UPLOAD))
+
+    assert _kept(client, goal) == ("upload", None, None, None)
+
+
+def test_a_file_whose_repo_the_goal_does_not_name_is_kept_as_an_upload(world):
+    client, *_ = world
+
+    goal = _goal(client, spec={"name": "docs/a.md", "text": SPEC, "source": "file", "repo": "someone/else"})
+
+    assert _kept(client, goal) == ("upload", None, None, None)
+    assert client.get(f"/v1/goals/{goal['id']}/spec", headers=OPERATOR).json()["text"] == SPEC
+
+
+def test_a_source_that_does_not_match_the_rest_of_the_spec_is_refused_saying_what_to_send(world):
+    from meta_harness.planner.specs import SOURCE_MISMATCH
+
+    client, _, tracker, _ = world
+    issue = tracker.add(REPO, 2_000_000 + uuid.uuid4().int % 10**9, body=SPEC, labels=[])
+
+    def refused(spec: dict) -> str:
+        made = client.post("/v1/goals", json={"statement": "Export", "repos": [REPO], "spec": spec}, headers=OPERATOR)
+        assert made.status_code == 422, made.text
+        return str(made.json()["detail"])
+
+    for spec in (
+        {"name": "a.md", "text": "x", "source": "issue"},
+        {"ref": issue, "source": "upload"},
+        {"ref": issue, "source": "file", "repo": REPO},
+        {"name": "a.md", "text": "x", "source": "file"},
+        {"name": "a.md", "text": "x", "source": "upload", "repo": REPO},
+        {"name": "a.md", "text": "x", "repo": REPO},
+    ):
+        assert refused(spec) == SOURCE_MISMATCH, spec

@@ -22,7 +22,7 @@ from fastapi import Depends, FastAPI, Query
 from meta_harness import code_hosts, local_repos
 from meta_harness.planner import specs
 
-EXTENSIONS = (".md", ".markdown", ".mdx", ".txt")
+EXTENSIONS = specs.EXTENSIONS
 # Folders whose documents are someone else's, or built: never a goal's specification.
 SKIPPED = {"node_modules", "vendor", "dist", "build", ".git", ".venv", "site-packages", "third_party"}
 # The most files offered. A repo with more says so, and its file is still read by its typed path.
@@ -94,11 +94,12 @@ def register(
     ) -> dict:
         """One document's text, to be the goal's specification."""
         repo = await repo_of(owner, name, who)
-        path = path.strip().lstrip("/")
-        if ".." in path.split("/") or not path.lower().endswith(EXTENSIONS):
+        checked = specs.file_path(path)
+        if checked is None:
             raise errors.YoursToFix(
-                f"a specification is a Markdown or text file ({', '.join(EXTENSIONS)}), by its path in the repo: {path!r} is not one"
+                f"a specification is a Markdown or text file ({', '.join(EXTENSIONS)}), by its path in the repo: {path.strip().lstrip('/')!r} is not one"
             )
+        path = checked
         try:
             found = await code_hosts.of().file(repo, path)
         except code_hosts.CodeHostError as err:

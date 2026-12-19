@@ -309,7 +309,7 @@ test("a goal planned from an uploaded spec sends the file, with the title and de
   fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
-  expect(created[0].spec).toEqual({ name: "exports-prd.md", text: "# Exports\n\n- An export button.\n" });
+  expect(created[0].spec).toEqual({ name: "exports-prd.md", text: "# Exports\n\n- An export button.\n", source: "upload" });
   expect(created[0]).toMatchObject({ title: "Data export", statement: "Users can export their data as CSV.", modality: "feature" });
 });
 

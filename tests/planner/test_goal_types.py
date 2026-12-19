@@ -1,0 +1,303 @@
+"""Each goal type is one definition, and a goal stores its type, its stop and its stage (planner/goal_types.py;
+docs/specs/goal-from-a-document.md, steps 1 and 3)."""
+
+import uuid
+
+import goal_rows
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+
+from meta_harness import db, owners
+from meta_harness.config import store as config_store
+from meta_harness.health import settings as health_settings
+from meta_harness.planner import goal_types, intake, self_healing, specs, store
+
+from .test_planner import OPERATOR, REPO, _label, migrated, registry  # noqa: F401
+from .test_planning import _feature, _planned, draft, world  # noqa: F401
+from .test_watch import _made, api, parts  # noqa: F401
+
+WATCH = {"repos": [], "since": "2026-12-01T00:00:00+00:00", "stopped_at": None}
+STOPPED = {**WATCH, "stopped_at": "2026-12-02T00:00:00+00:00"}
+HEALTH = health_settings.LABEL
+
+
+def kept(goal_id: str) -> tuple[str | None, str | None]:
+    """The type and the stop the goal stores, read as goal_types reads them: a goal's row as the routes serve it
+    leaves them out."""
+    with db.connect() as conn:
+        found = goal_types.stored(conn, goal_id)
+    return found.goal_type, found.stops_after
+
+
+def agrees(conn: psycopg.Connection, goal: dict, kind: str) -> None:
+    """The goal's type agrees with the rules the planner's decisions still read: spec or describe exactly when it
+    plans from text (specs.from_text), watch or self_healing exactly when it takes in issues (intake.takes_in), and
+    self_healing exactly when it is the Self-healing system (self_healing.is_goal)."""
+    assert (kind in ("spec", "describe")) == specs.from_text(conn, goal), (kind, "from_text")
+    assert (kind in ("watch", "self_healing")) == intake.takes_in(goal), (kind, "takes_in")
+    assert (kind == "self_healing") == self_healing.is_goal(goal), (kind, "is_goal")
+
+
+@pytest.fixture
+def budgets_stop(monkeypatch):
+    """A watching goal needs budgets that stop its spending (watch.refuse_new)."""
+    monkeypatch.setattr(config_store, "budget_policy", lambda fresh=False: "block")
+
+
+@pytest.mark.parametrize(
+    ("fields", "has_spec", "kind"),
+    [
+        # Issues that exist, by label or picked.
+        ({"modality": "fix", "label": "bug"}, False, "issues"),
+        ({"modality": "fix", "label": None}, False, "issues"),
+        # A saved specification makes a spec goal, whatever its modality.
+        ({"modality": "feature", "label": None}, True, "spec"),
+        ({"modality": "fix", "label": "bug"}, True, "spec"),
+        # A planned modality with no specification plans from its description.
+        ({"modality": "feature", "label": None}, False, "describe"),
+        # A watch, on or stopped.
+        ({"modality": "fix", "label": "bug", "watch": WATCH}, False, "watch"),
+        ({"modality": "fix", "label": "bug", "watch": STOPPED}, False, "watch"),
+        # A watch of System health's label on a sysadmin goal is the Self-healing system.
+        ({"modality": "fix", "label": HEALTH, "watch": WATCH, "audience": owners.SYSADMIN}, False, "self_healing"),
+        # A watch of that label on a person's goal, or a sysadmin goal watching another label, only watches.
+        ({"modality": "fix", "label": HEALTH, "watch": WATCH}, False, "watch"),
+        ({"modality": "fix", "label": "bug", "watch": WATCH, "audience": owners.SYSADMIN}, False, "watch"),
+        # A goal System health made for one problem before the Self-healing system works as it was made.
+        ({"modality": "feature", "label": HEALTH, "audience": owners.SYSADMIN}, False, "describe"),
+    ],
+)
+def test_each_of_todays_goals_gets_the_type_it_works_as_from_its_fields(fields, has_spec, kind):
+    assert goal_types.worked_out(fields, has_spec).name == kind
+
+
+def test_the_five_types_plan_then_build_and_only_the_watching_ones_never_stop_after_the_plan():
+    assert [kind.name for kind in goal_types.TYPES] == ["issues", "spec", "describe", "watch", "self_healing"]
+    assert {kind.stages for kind in goal_types.TYPES} == {("plan", "build")}
+    assert {kind.name: kind.may_stop_after for kind in goal_types.TYPES} == {
+        "issues": ("plan", "build"),
+        "spec": ("plan", "build"),
+        "describe": ("plan", "build"),
+        "watch": ("build",),
+        "self_healing": ("build",),
+    }
+    assert {kind.last for kind in goal_types.TYPES} == {"build"}
+    assert [kind.name for kind in goal_types.TYPES if kind.sysadmin] == ["self_healing"]
+
+
+def test_a_goals_stop_is_written_with_plan_only_beside_it():
+    assert goal_types.stop_fields("plan") == {"stops_after": "plan", "plan_only": True}
+    assert goal_types.stop_fields("build") == {"stops_after": "build", "plan_only": False}
+
+
+@pytest.mark.parametrize(
+    ("goal", "kept", "stop"),
+    [
+        # A goal from before: plan_only says plan, else its type's last stage.
+        ({"plan_only": True}, goal_types.Stored("spec"), "plan"),
+        ({"plan_only": None}, goal_types.Stored("spec"), "build"),
+        ({"plan_only": False}, goal_types.Stored("spec"), "build"),
+        # A new goal: the stop it stores, with plan_only beside it.
+        ({"plan_only": True}, goal_types.Stored("spec", "plan"), "plan"),
+        ({"plan_only": False}, goal_types.Stored("spec", "build"), "build"),
+        # Build this plan in code from before clears plan_only and leaves the stop: the goal builds.
+        ({"plan_only": False}, goal_types.Stored("spec", "plan"), "build"),
+        # A stop the type does not offer is its last stage.
+        ({"plan_only": False}, goal_types.Stored("watch", "review"), "build"),
+    ],
+)
+def test_plan_only_decides_whether_a_goal_stops_after_its_plan_and_the_stored_stop_does_the_rest(goal, kept, stop):
+    assert goal_types.stop_from(goal, kept) == stop
+
+
+@pytest.mark.parametrize(
+    ("goal", "stage"),
+    [
+        # Planning, or not started, with no approved plan: plan.
+        ({"status": "planning", "plan_approved_at": None}, "plan"),
+        ({"status": "paused", "plan_approved_at": None}, "plan"),
+        # Planned again after its approval: plan.
+        ({"status": "planning", "plan_approved_at": "2026-12-01"}, "plan"),
+        # Under way, paused, stopped or ended after its approval: build.
+        ({"status": "active", "plan_approved_at": "2026-12-01"}, "build"),
+        ({"status": "paused", "plan_approved_at": "2026-12-01"}, "build"),
+        ({"status": "met", "plan_approved_at": "2026-12-01"}, "build"),
+        # A goal that only plans stays in plan once its plan is approved, until Build this plan.
+        ({"status": "paused", "plan_approved_at": "2026-12-01", "plan_only": True}, "plan"),
+        # Under way, stalled, out of budget or met with no approved plan: a goal made before plans needed approval,
+        # past its plan. Met means Muxxy did the work.
+        ({"status": "active", "plan_approved_at": None}, "build"),
+        ({"status": "stalled", "plan_approved_at": None}, "build"),
+        ({"status": "budget_exhausted", "plan_approved_at": None}, "build"),
+        ({"status": "met", "plan_approved_at": None}, "build"),
+        # A goal that only plans did its work once its plan was made.
+        ({"status": "met", "plan_approved_at": None, "plan_only": True}, "plan"),
+        # Canceled with no approved plan: it never got past its plan.
+        ({"status": "canceled", "plan_approved_at": None}, "plan"),
+        ({"status": "canceled", "plan_approved_at": "2026-12-01"}, "build"),
+    ],
+)
+def test_a_goals_stage_is_the_one_its_status_and_plan_say_when_it_stores_none(goal, stage):
+    assert goal_types.stage_from(goal, goal_types.Stored("spec")) == stage
+
+
+def test_a_stored_stage_is_the_goals_stage_when_its_type_has_it():
+    approved = {"status": "active", "plan_approved_at": "2026-12-01"}
+    assert goal_types.stage_from(approved, goal_types.Stored("spec", stage="plan")) == "plan"
+    assert goal_types.stage_from(approved, goal_types.Stored("spec", stage="review")) == "build"
+
+
+@pytest.mark.db
+def test_a_goal_with_no_stored_type_gets_it_worked_out_from_its_fields_and_its_saved_spec():
+    by = f"ana-{uuid.uuid4().hex[:6]}@example.com"
+    with db.connect(autocommit=True) as conn:
+        made = {
+            "issues": goal_rows.insert(conn, by),
+            "spec": goal_rows.insert(conn, by, modality="feature"),
+            "describe": goal_rows.insert(conn, by, label=None, modality="feature"),
+            "watch": goal_rows.insert(conn, by, watch=Jsonb(WATCH)),
+            # Ended, so no test that looks for the open Self-healing system goal finds it.
+            "self_healing": goal_rows.insert(
+                conn,
+                by,
+                status="canceled",
+                label=HEALTH,
+                watch=Jsonb(WATCH),
+                audience=owners.SYSADMIN,
+                owner=owners.SYSTEM,
+            ),
+            # A stored type is the goal's type, whatever its fields say.
+            "describe-stored": goal_rows.insert(conn, by, goal_type="describe"),
+        }
+        specs.save(conn, made["spec"], "exports-prd.md", "Export the data.", by, specs.Lives(specs.UPLOAD))
+        found = {name: goal_types.of(conn, store.get(conn, goal_id)).name for name, goal_id in made.items()}
+        for name, goal_id in made.items():
+            if name != "describe-stored":
+                agrees(conn, store.get(conn, goal_id), found[name])
+
+    assert found == {
+        "issues": "issues",
+        "spec": "spec",
+        "describe": "describe",
+        "watch": "watch",
+        "self_healing": "self_healing",
+        "describe-stored": "describe",
+    }
+
+
+@pytest.mark.db
+def test_the_startup_pass_stores_the_type_of_each_goal_from_before_once_and_keeps_a_stored_one():
+    by = f"ana-{uuid.uuid4().hex[:6]}@example.com"
+    with db.connect(autocommit=True) as conn:
+        made = {
+            "issues": goal_rows.insert(conn, by),
+            "spec": goal_rows.insert(conn, by, modality="feature"),
+            "describe": goal_rows.insert(conn, by, label=None, modality="feature"),
+            "watch": goal_rows.insert(conn, by, watch=Jsonb(WATCH)),
+            "self_healing": goal_rows.insert(
+                conn,
+                by,
+                status="canceled",
+                label=HEALTH,
+                watch=Jsonb(WATCH),
+                audience=owners.SYSADMIN,
+                owner=owners.SYSTEM,
+            ),
+            # Its fields make it an issues goal, and the type it stores stays.
+            "describe-stored": goal_rows.insert(conn, by, goal_type="describe"),
+        }
+        specs.save(conn, made["spec"], "exports-prd.md", "Export the data.", by, specs.Lives(specs.UPLOAD))
+
+    assert goal_types.store_worked_out() >= 5
+
+    with db.connect() as conn:
+        found = {name: goal_types.stored(conn, goal_id).goal_type for name, goal_id in made.items()}
+    assert found == {
+        "issues": "issues",
+        "spec": "spec",
+        "describe": "describe",
+        "watch": "watch",
+        "self_healing": "self_healing",
+        "describe-stored": "describe",
+    }
+    assert goal_types.store_worked_out() == 0, "every goal stores its type now"
+
+
+@pytest.mark.db
+def test_the_planner_serves_every_goal_type_in_the_order_new_goal_offers_them(world):  # noqa: F811
+    client, *_ = world
+
+    served = client.get("/v1/goals/types", headers=OPERATOR)
+
+    assert served.status_code == 200, served.text
+    types = served.json()["types"]
+    assert [t["name"] for t in types] == ["issues", "spec", "describe", "watch", "self_healing"]
+    assert types[1] == {
+        "name": "spec",
+        "stages": ["plan", "build"],
+        "may_stop_after": ["plan", "build"],
+        "comes_from": "document",
+        "sysadmin": False,
+    }
+    assert [(t["name"], t["comes_from"]) for t in types if t["sysadmin"]] == [("self_healing", "system_health")]
+    assert client.get("/v1/goals/types").status_code in (401, 403)
+
+
+@pytest.mark.db
+def test_a_new_goal_stores_the_type_it_was_made_as_and_its_stop(world):  # noqa: F811
+    client, *_ = world
+
+    issues = client.post(
+        "/v1/goals",
+        json={"statement": "Fix bugs", "repos": [REPO], "label": _label(), "start": False},
+        headers=OPERATOR,
+    ).json()
+    described = _feature(client)
+    specced = _feature(client, spec={"name": "exports-prd.md", "text": "Export the data."})
+    planned_only = _feature(client, plan_only=True)
+
+    made = (issues, described, specced, planned_only)
+    assert [(*kept(g["id"]), g["plan_only"]) for g in made] == [
+        ("issues", "build", False),
+        ("describe", "build", False),
+        ("spec", "build", False),
+        ("describe", "plan", True),
+    ]
+    # The goal's row as the routes serve it leaves them out: only goal_types reads them.
+    assert not {"goal_type", "stops_after", "stage"} & {key for g in made for key in g}
+    with db.connect() as conn:
+        for goal in made:
+            agrees(conn, goal, str(kept(goal["id"])[0]))
+    # Nothing works out a stage for a new goal yet: the module says it from the goal's status.
+    with db.connect() as conn:
+        assert goal_types.stage(conn, store.get(conn, described["id"])) == "plan"
+
+
+@pytest.mark.db
+def test_a_new_watching_goal_stores_the_watch_type_and_builds(api, budgets_stop):  # noqa: F811
+    goal = _made(api, _label())
+
+    assert (*kept(goal["id"]), goal["plan_only"]) == ("watch", "build", False)
+    with db.connect() as conn:
+        agrees(conn, goal, "watch")
+
+
+@pytest.mark.db
+def test_build_this_plan_moves_the_stop_to_build_with_plan_only_cleared(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _feature(client, plan_only=True)
+    _planned(client, events, tasks, goal, [draft("store")])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    approved = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    with db.connect() as conn:
+        assert goal_types.stage(conn, approved) == "plan", "it stopped after its plan"
+
+    built = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
+
+    assert built.status_code == 200, built.text
+    goal = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert (goal["status"], *kept(goal["id"]), goal["plan_only"]) == ("active", "describe", "build", False)
+    assert "stops_after" not in goal
+    with db.connect() as conn:
+        assert (goal_types.stops_after(conn, goal), goal_types.stage(conn, goal)) == ("build", "build")

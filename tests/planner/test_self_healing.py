@@ -14,12 +14,13 @@ from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
 from meta_harness.health import rules
 from meta_harness.health import settings as health_settings
-from meta_harness.planner import label_watch, reach, repo_pick, self_healing, store, watch
+from meta_harness.planner import goal_types, label_watch, reach, repo_pick, self_healing, store, watch
 from meta_harness.planner.service import create_app
 from meta_harness.trackers import Trackers
 from meta_harness.trackers import registry as tracker_registry
 
 from .test_goal_tracker import FakeGitHub, FakeJira
+from .test_goal_types import agrees
 from .test_label_watch import Tracker
 from .test_planner import REPO, Events, FakeTasks, _label, _no_title, _number, migrated, registry  # noqa: F401
 from .test_planner import look_ended, looks
@@ -105,6 +106,17 @@ def test_a_sysadmin_starts_the_card_and_gets_the_systems_goal_watching_where_sys
     assert client.get(f"/v1/goals/{goal['id']}", headers=ROOT).status_code == 200
     assert client.get(f"/v1/goals/{goal['id']}", headers=ANA).status_code == 404
     assert goal["id"] not in [g["id"] for g in client.get("/v1/goals", headers=ANA).json()["goals"]]
+
+
+def test_the_cards_goal_stores_the_self_healing_type_and_never_stops_after_its_plan(jira_world):
+    client, _ = jira_world
+
+    goal = _started(client)
+
+    with db.connect() as conn:
+        kept = goal_types.stored(conn, goal["id"])
+        agrees(conn, goal, str(kept.goal_type))
+    assert (kept.goal_type, kept.stops_after, goal["plan_only"]) == ("self_healing", "build", False)
 
 
 def test_anyone_but_a_sysadmin_is_refused_the_card(jira_world):

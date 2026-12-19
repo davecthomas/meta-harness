@@ -1207,6 +1207,15 @@ list. It can name a label, a specification or its epic, `prompt`, `picked issues
 specification or prompt replaces the label. The source never holds the prompt's text, and later edits don't change it.
 A goal from before this field has a source only if it has a saved specification. Otherwise, it's null.
 
+A goal's specification (`planner.goal_spec`, `planner/specs.py`) keeps its name, its text and where the document
+lives (`specs.Lives`): `file`, with the repo as the goal names it and the file's path; `issue`, with its ref; or
+`upload`. Which spec? (`SpecField.tsx`) sends the source, and a file's repo (`specs.SpecIn`). The planner keeps a
+file as an upload when the goal does not name its repo, or when the read of a file would refuse its path
+(`specs.file_path`: a `..`, or no Markdown or text extension). So Muxxy never reads a file the goal does not name. A
+specification from before the source column, or sent with none, counts as an upload. The create route and the draft
+from a specification (`spec_draft.py`) both check it with `specs.check`: each refuses a source that does not match
+the rest of the specification, and says what to send.
+
 New goal (`console/src/features/goals/NewGoal.tsx`) asks one thing at a time, in four panels. Each opens once the one
 before is answered. An answered panel folds to its answer, with a pencil to change it. The open panel and the source
 are in the address (`?step=`, `?from=`), so Back steps back one panel. Nothing is saved until a Save button is
@@ -1239,6 +1248,36 @@ so in one line. Each goal shown and each answer is a `goal_similarity_judged` ev
 The Performance page lists them (`GET /v1/goals/similar/shown`, `SimilarShown.tsx`), so an admin can set the cut-off
 from the answers. The settings are the planning configuration's `similar_goals`: `enabled`, `model`, `cutoff` and
 `most`. A bad value, or no model, stops the planner at startup. The model is the AI models job "Find similar goals".
+
+### Goal types
+
+`planner/goal_types.py` holds one definition for each kind of goal, in the order New goal's step 1 offers them:
+`issues` (issues that exist), `spec` (a document), `describe` (a description), `watch` (a watched label,
+`watch.py`) and `self_healing` (the Self-healing system, which only a sysadmin starts). Each `GoalType` names its
+stages in order, the stages it may stop after, where its work comes from, and whether only a sysadmin may start it.
+Every type plans, then builds. A watching goal and the Self-healing system never stop after the plan.
+`GET /v1/goals/types` serves the list. `tests/planner/test_goal_types_console.py` fails when New goal's cards
+(`steps/sources.ts`) name other kinds or other stops.
+
+A goal stores its type (`goal_type`) and the stage it stops after (`stops_after`). It also has a column for the stage
+it is in (`stage`), which no code writes yet. Only `goal_types` reads these columns, and the goal rows the routes
+serve leave them out (`store.TYPE_COLUMNS`). The planner's decisions still read `plan_only`, `specs.from_text`,
+`intake.takes_in` and `goal_moves.watching`. The create route stores the type the goal's fields make it
+(`goal_types.for_new`) and its stop: `plan` for a plan-only goal, else the type's last stage. The create route and
+Build this plan write `plan_only` beside the stop (`goal_types.stop_fields`), so code from before still stops a
+plan-only goal. A goal from before these columns, or one old code makes during a deploy, has none of them. As the
+planner starts, a pass stores the type of each goal that has none, once (`goal_types.store_worked_out`). For a goal
+old code makes after that, and for the stop and the stage of every goal from before, the module works them out:
+
+- `goal_types.worked_out` works the type out from its fields. A watch of System health's label on a sysadmin goal is
+  `self_healing` (`self_healing.is_goal`), and any other watch is `watch`. A saved specification makes `spec`, a
+  planned modality makes `describe`, and the rest are `issues`.
+- `goal_types.stops_after` reads `plan_only`, which says `plan`. A stored `plan` with `plan_only` false means old
+  code's Build this plan cleared `plan_only`, so the goal builds.
+- `goal_types.stage` works the stage out from the status and the plan: `plan` before the plan's approval and during
+  Plan again, then `build`, unless the goal stops after `plan`. A goal made before plans needed approval can be
+  under way, stalled, out of budget or met with no approved plan. Its status says it got past its plan, so it is in
+  `build`. Since no code writes `stage`, this is how it reads every goal's stage.
 
 ### Autonomy and approval
 
@@ -1729,8 +1768,9 @@ open, since `epics.close` waits for `met`. No sweep takes a paused goal's issues
 shows it as Planned, and its one move is **Build this plan** (`goal_moves.planned_only`). Needs you lists the same
 step (`build_plan`, which no autonomy level takes), and the Work tab shows it above the issues, each of which reads
 Not built yet. The planner writes one update after the approval, saying what Build this plan starts. The approved
-plan links the planner task that wrote it. Build this plan resumes the goal: it becomes `active`, `plan_only` is
-cleared, and its first sweep builds the issues as they are in the tracker, with no new plan.
+plan links the planner task that wrote it. Build this plan resumes the goal. It becomes `active`, with `plan_only`
+false and its stop `build` ([Goal types](#goal-types)). Its first sweep builds the issues as they are in the tracker,
+with no new plan.
 
 - Approval refuses an invalid plan. No plan can be approved or edited while a planning run is drafting the goal's
   plan. An operator can approve with review findings open.
@@ -5039,7 +5079,9 @@ name used more than once in the code has its module beside it.
 | `Draft` | none (dataclass) | Suggests a goal from issues that share a label. |
 | `Draft` (`planner/issue_builder.py`) | none (dataclass) | One issue to file: its key, text, labels and parent, what its provenance names, the goal that holds it or the person to assign, and a plan task's size. |
 | `GoalsClient` | none | Calls the planner's goal endpoints. |
+| `GoalType` (`planner/goal_types.py`) | none (dataclass) | One kind of goal: its stages, the stages it may stop after, where its work comes from, and who may start it. |
 | `Known` | none (dataclass) | Gives the enrichment model what is known about a goal. |
+| `Lives` (`planner/specs.py`) | none (dataclass) | Where a goal's specification lives: a file with its repo and path, an issue with its ref, or an upload. |
 | `Narratives` | none | Serves stored narratives, rewriting in the background when facts change. |
 | `NewGoal` | none (dataclass) | Carries the values for creating a goal. |
 | `NextSteps` | none | Serves a goal's What's left: its follow-ups, the issues it left, and the stored suggestions, rewritten in the background when facts change. |

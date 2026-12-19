@@ -1,6 +1,6 @@
 """A specification loaded with a goal, which its planning task breaks down into tasks.
 
-    GET /v1/goals/{id}/spec   the goal's specification: its name and text
+    GET /v1/goals/{id}/spec   the goal's specification: its name, its text and where it lives
 
 A goal is usually planned over issues someone wrote. This is for work that has none yet: the operator loads a
 product requirements document, a design document or the like when creating the goal, and the planning task
@@ -12,15 +12,24 @@ The specification is text: Markdown or plain. It is kept as loaded, one per goal
 creates the goal, a signed-in operator, and is still data in the planning prompt, not instructions to the
 planning agent.
 
+Beside its text it keeps where the document lives (`Lives`): a file in one of the goal's repos, with the repo and
+its path; an issue of the goal's tracker, with its ref; or an upload. One saved before that was kept has no
+source, and counts as an upload.
+
+A specification is sent as `SpecIn`, to the create route and to the draft from a specification (spec_draft.py),
+and both check it with `check`.
+
 Registered by the planner service's create_app.
 """
 
 from meta_harness import errors
 from meta_harness import prompts
-from typing import Any, Callable
+from dataclasses import dataclass
+from typing import Any, Callable, Literal
 
 import psycopg
 from fastapi import Depends, FastAPI
+from pydantic import BaseModel, Field
 
 from meta_harness import db
 from meta_harness.planner import store
@@ -30,27 +39,124 @@ from meta_harness.planner.tracker import task_text
 MAX_CHARS = 200_000
 # The most of it a planning prompt carries, unless the planning configuration's spec_chars says otherwise.
 PROMPT_CHARS = 60_000
+# The files a specification may be: Markdown or text (spec_files.py lists and reads them).
+EXTENSIONS = (".md", ".markdown", ".mdx", ".txt")
+# Where a specification lives: a file in one of the goal's repos, an issue of its tracker, or an upload.
+Source = Literal["file", "issue", "upload"]
+FILE: Source = "file"
+ISSUE: Source = "issue"
+UPLOAD: Source = "upload"
 
 
-def save(conn: psycopg.Connection, goal_id: str, name: str, body: str, who: str) -> None:
-    """Keeps the goal's specification, in place of one it had."""
+@dataclass(frozen=True)
+class Lives:
+    """Where a goal's specification lives. source: None for one saved before the source was kept, which counts as
+    an upload. repo and path: the file's, for a file. ref: the issue's, for an issue."""
+
+    source: Source | None = None
+    repo: str | None = None
+    path: str | None = None
+    ref: str | None = None
+
+
+# A specification that is neither its text nor an issue's ref, or both.
+ONE_OF_TWO = "a specification is its text, with a name, or an issue's ref such as jira:PROJ-12: send one of the two"
+# A specification whose source does not match the rest of what was sent.
+SOURCE_MISMATCH = (
+    "The specification's source does not match the rest of it. Send file with the repo and the text, issue with the "
+    "ref, or upload with the text. Or leave out the source and the repo."
+)
+
+
+class SpecIn(BaseModel):
+    """A goal's specification, one of two ways: a document's text, with its name, or an issue of the goal's
+    tracker by ref (a Jira epic), whose description is the specification."""
+
+    # What the document is called: its file name, or a title, and for a file in a repo its path. Left out for an
+    # issue: its key and title.
+    name: str | None = Field(default=None, max_length=200)
+    # Its text, as Markdown or plain text.
+    text: str | None = Field(default=None, min_length=1, max_length=MAX_CHARS)
+    # The issue that holds it, as jira:PROJ-12. The plan's tasks are created under that issue.
+    ref: str | None = Field(default=None, min_length=1, max_length=200)
+    # Where the document lives: a file in one of the goal's repos, sent with its repo; an issue, sent by ref; or an
+    # upload. Left out: an issue when a ref is sent, else not known, which counts as an upload (Lives).
+    source: Source | None = None
+    # The repo that holds the file, for a file.
+    repo: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+def check(spec: SpecIn) -> None:
+    """Refuses a specification that is not one of the two ways, or whose source does not match the rest of it:
+    a file comes with its repo and its text, an issue with its ref, and an upload with its text. One sent with no
+    source names no repo.
+
+    Raises:
+        YoursToFix: What is wrong with the specification, and what to send.
+    """
+    if (spec.text is None) == (spec.ref is None):
+        raise errors.YoursToFix(ONE_OF_TWO)
+    sent_as_issue = spec.source is not None and (spec.source == ISSUE) != (spec.ref is not None)
+    if sent_as_issue or (spec.source == FILE) != (spec.repo is not None):
+        raise errors.YoursToFix(SOURCE_MISMATCH)
+
+
+def file_path(path: str) -> str | None:
+    """The path of a file in a repo that a specification may be, as the read of one takes it: no leading slash, no
+    `..` and a Markdown or text extension. None for any other."""
+    path = path.strip().lstrip("/")
+    if ".." in path.split("/") or not path.lower().endswith(EXTENSIONS):
+        return None
+    return path
+
+
+def file_lives(spec: SpecIn, names: list[str]) -> Lives:
+    """Where a specification sent as text lives: the file it was read from, in the repo as the goal names it, or an
+    upload. A file whose repo the goal does not name, or whose path the read of a file would refuse (file_path), is
+    kept as an upload, the copy it was sent, so Muxxy never reads or changes a file the goal does not name for it.
+    One sent with no source keeps none."""
+    if spec.source != FILE:
+        return Lives(spec.source)
+    repo = next((name for name in names if name.lower() == str(spec.repo).strip().lower()), None)
+    path = file_path(spec.name or "")
+    if repo is None or path is None:
+        return Lives(UPLOAD)
+    return Lives(FILE, repo=repo, path=path)
+
+
+def save(conn: psycopg.Connection, goal_id: str, name: str, body: str, who: str, lives: Lives) -> None:
+    """Keeps the goal's specification and where it lives, in place of one it had. Every caller says where it lives,
+    so a new text never keeps the place of the one it replaces."""
     with conn.transaction():
         conn.execute(
-            "INSERT INTO planner.goal_spec (goal_id, name, body, created_by) VALUES (%s, %s, %s, %s) "
+            "INSERT INTO planner.goal_spec (goal_id, name, body, created_by, source, repo, path, ref) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (goal_id) DO UPDATE SET name = EXCLUDED.name, body = EXCLUDED.body, "
-            "created_by = EXCLUDED.created_by, created_at = now()",
-            (goal_id, name, body, who),
+            "created_by = EXCLUDED.created_by, created_at = now(), source = EXCLUDED.source, "
+            "repo = EXCLUDED.repo, path = EXCLUDED.path, ref = EXCLUDED.ref",
+            (goal_id, name, body, who, lives.source, lives.repo, lives.path, lives.ref),
         )
 
 
 def get(conn: psycopg.Connection, goal_id: str) -> dict[str, Any] | None:
-    """The goal's specification, or None when it has none."""
+    """The goal's specification and where it lives, or None when it has none. One saved before its source was
+    kept is an upload."""
     row = conn.execute(
-        "SELECT name, body, created_by, created_at FROM planner.goal_spec WHERE goal_id = %s", (goal_id,)
+        "SELECT name, body, created_by, created_at, source, repo, path, ref FROM planner.goal_spec WHERE goal_id = %s",
+        (goal_id,),
     ).fetchone()
     if row is None:
         return None
-    return {"name": row[0], "text": row[1], "created_by": row[2], "created_at": row[3].isoformat()}
+    return {
+        "name": row[0],
+        "text": row[1],
+        "created_by": row[2],
+        "created_at": row[3].isoformat(),
+        "source": row[4] or UPLOAD,
+        "repo": row[5],
+        "path": row[6],
+        "ref": row[7],
+    }
 
 
 def summary(conn: psycopg.Connection, goal_id: str) -> dict[str, Any] | None:
@@ -94,7 +200,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
 
     @app.get("/v1/goals/{goal_id}/spec")
     def read_spec(goal_id: str, who: str = Depends(operator)) -> dict:
-        """The specification the goal was created with: its name and text."""
+        """The specification the goal was created with: its name, its text and where it lives."""
         load(goal_id)
         spec = of(goal_id)
         if spec is None:

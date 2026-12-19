@@ -53,7 +53,7 @@ test("a file in the goal's repo is the first way offered: picked from the repo's
   fireEvent.click(await screen.findByRole("option", { name: "docs/exports-prd.md", hidden: true }));
 
   expect((await screen.findByTestId("spec-loaded")).textContent).toContain("docs/exports-prd.md, 10 characters.");
-  expect(seen.spec).toEqual({ name: "docs/exports-prd.md", text: "# Exports\n" });
+  expect(seen.spec).toEqual({ name: "docs/exports-prd.md", text: "# Exports\n", source: "file", repo: "o/a" });
   expect(asked).toContain("/v1/repos/o/a/spec-files");
 });
 
@@ -69,7 +69,7 @@ test("when the repo's files cannot be listed, the reason is said and the path is
   fireEvent.change(typed, { target: { value: "docs/a.md" } });
   fireEvent.blur(typed);
 
-  await waitFor(() => expect(seen.spec).toEqual({ name: "docs/a.md", text: "Build it." }));
+  await waitFor(() => expect(seen.spec).toEqual({ name: "docs/a.md", text: "Build it.", source: "file", repo: "o/a" }));
 });
 
 test("a picked file says it is being read, a file that cannot be read says why, and picking it again reads it again", async () => {
@@ -91,7 +91,7 @@ test("a picked file says it is being read, a file that cannot be read says why, 
   expect(await screen.findByText("Reading docs/a.md.")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   release();
-  await waitFor(() => expect(seen.spec).toEqual({ name: "docs/a.md", text: "Build it." }));
+  await waitFor(() => expect(seen.spec).toEqual({ name: "docs/a.md", text: "Build it.", source: "file", repo: "o/a" }));
   expect(screen.queryByText("Reading docs/a.md.")).toBeNull();
   expect(asked.filter((url) => url.includes("/spec-files/text"))).toHaveLength(2);
 });
@@ -111,7 +111,7 @@ test("an epic is picked in the panel from the tracker's list: it is the specific
   fireEvent.click(screen.getByRole("radio", { name: "An epic or issue" }));
   fireEvent.click(await screen.findByRole("option", { name: "VL-7 Data export", hidden: true }));
 
-  await waitFor(() => expect(seen.spec).toEqual({ ref: "jira:VL-7" }));
+  await waitFor(() => expect(seen.spec).toEqual({ ref: "jira:VL-7", source: "issue" }));
   expect(seen.parent).toBe("jira:VL-7");
   expect(asked.some((url) => url.includes("project=VL"))).toBe(true);
 
