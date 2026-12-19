@@ -12,7 +12,7 @@ from meta_harness import code_hosts, db, said
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.config import store as config_store
 from meta_harness.planner import document_improve, document_review, membership, review_run, specs, sweep
-from meta_harness.trackers.base import TrackerError
+from meta_harness.trackers.base import DONE, TrackerError
 
 from . import document_reviews
 from .test_document_review import ASKS, BLOCKS, SPEC, _goal, _needs, _read, _reviews
@@ -186,6 +186,37 @@ def test_the_merged_fix_gets_a_new_review_and_the_goal_ends_improved(world, host
     assert ended["moves"] == ["plan_document", "cancel"]
     assert [n["action"] for n in _needs(client, goal)] == ["plan_document"]
     assert len(tracker.created) == 1, "a review that passed after a fix landed files no second fix"
+
+
+def test_a_merged_fix_issue_its_tracker_keeps_open_is_told_and_never_planned(world, host, monkeypatch):  # noqa: F811
+    # On Jira and Muxxy's own tracker, a merge closes an issue only once the tracker is told; this one stays open.
+    client, events, tracker, tasks = world
+    told: list[tuple[str, str]] = []
+
+    async def set_status(self, ref, status):
+        told.append((ref, status))
+        return True
+
+    async def link_pull_request(self, ref, url, title):
+        told.append((ref, url))
+
+    monkeypatch.setattr(type(tracker), "writes_progress", True, raising=False)
+    monkeypatch.setattr(type(tracker), "set_status", set_status, raising=False)
+    monkeypatch.setattr(type(tracker), "link_pull_request", link_pull_request, raising=False)
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    ref = document_improve.newest(goal["id"])["ref"]
+
+    _merged(client, tasks, host, goal)
+
+    assert (ref, PR) in told and (ref, DONE) in told, "the tracker is told of the pull request, then of the merge"
+    assert tracker.issues[ref].state == "open"
+    planning = document_reviews.ends(
+        client, events, tasks, goal, {**document_reviews.CLEAN, "previous": [{"id": "d1-1", "fixed": True}]}
+    )
+    assert planning["status"] == "planning"
+    assert f"## {ref}" not in tasks.tasks[planning["plan_task_id"]]["description"], "no plan plans over the fix"
 
 
 def test_an_issue_becomes_a_new_file_and_its_description_is_left_as_it_was(world, host):  # noqa: F811

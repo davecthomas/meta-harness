@@ -666,15 +666,16 @@ def create_app(
             for issue in await epics.without([*listed, *await source.list_assigned(repo)]):
                 found.setdefault(issue.ref, issue)
 
-        def held() -> tuple[list[dict], dict[str, str], set[str]]:
+        def held() -> tuple[list[dict], dict[str, str], set[str], set[str]]:
             with app.state.pool.connection() as conn:
                 return (
                     store.links(conn, goal["id"]),
                     store.holders(conn, list(found)),
                     store.dropped_refs(conn, goal["id"]),
+                    document_improve.refs(conn, goal["id"]),
                 )
 
-        links, holders, removed = await asyncio.to_thread(held)
+        links, holders, removed, fixes = await asyncio.to_thread(held)
         for link in links:
             if taken is not None and link["ref"] in taken:
                 # In the repo the label watch gave it, which the intake's run works in.
@@ -692,6 +693,9 @@ def create_app(
         # its issues.
         tasked = {link["ref"] for link in links if link["task_id"]} if goal.get("plan_approved_at") else set()
         under_way = removed | tasked | {link["ref"] for link in links if link.get("split_into") is not None}
+        # Nor a fix issue of the goal's document: the improve stage ran it, and a tracker that closes an issue only
+        # when told may still show it open (document_improve.refs).
+        under_way |= fixes
         # Nor one an earlier plan left for a person: its step stands until a person does it, removes the issue or
         # changes the goal's repos (issue_repo.lift_person_holds).
         under_way |= {link["ref"] for link in links if link.get("held_kind") == person_steps.HOLD}

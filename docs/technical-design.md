@@ -1445,7 +1445,9 @@ and the review's round, and so one fix issue, never a second.
   merges it. The Task Manager reads the fix of a `reviewing` goal as an active goal's task
   (`document_improve.goal_state`).
 - **The loop.** No sweep watches a `reviewing` goal, so the goal's turn reads its fix task and its pull request
-  (`document_improve.turn`). Once the pull request merges, the goal moves back to `review`, reads the document where
+  (`document_improve.turn`). It tells the fix issue's tracker of the pull request and of its merge as the sweep would
+  (`tracker_progress.write`), since Jira and Muxxy's own tracker close an issue only when told, and no planning run
+  plans over a fix issue, open or closed (`document_improve.refs`, left out by `service.issues_found`). Once the pull request merges, the goal moves back to `review`, reads the document where
   it lives and reviews it again. The fix lands only when its pull request merges. One that ends any other way (its
   pull request closed, its task failed or canceled, or closed with no merged pull request) waits with why: the need
   `improve_again` offers **Improve again** (the same issue's task runs again), Review again and Accept as it is. A
