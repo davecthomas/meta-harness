@@ -371,12 +371,22 @@ def give(goals: list[dict[str, Any]]) -> None:
     change in place, so the planner gives a row only as it answers with it, and asks no question of it after."""
     for goal in goals:
         kept = kept_in(goal)
-        goal["stages"] = list(type_from(goal, kept).stages)
+        goal["stages"] = runs(goal, kept)
         goal["stop"] = stop_from(goal, kept)
         goal.update(stage_and_ending(goal))
         for column in store.TYPE_COLUMNS:
             if column != "stage":
                 goal.pop(column, None)
+
+
+def runs(goal: Mapping[str, Any], kept: Stored) -> list[str]:
+    """The stages the goal runs, in order: its type's, less the review and improve stages for a goal that stores no
+    stage. Every goal made since those stages stores its stage, and each move stores the next (`move`), so such a goal
+    is one from before them: it never reviewed or improved its document, and its page shows no stage it skipped."""
+    stages = list(type_from(goal, kept).stages)
+    if kept.stage is None:
+        return [stage for stage in stages if stage not in KEPT_STAGES]
+    return stages
 
 
 def as_served(goal: Mapping[str, Any]) -> dict[str, Any]:

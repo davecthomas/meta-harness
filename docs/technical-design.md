@@ -1324,7 +1324,8 @@ its watch after the create route saves it. The places that ask:
   does not offer.
 
 The planner serves no type column. `goal_types.give` takes the type columns off each goal row it serves and puts on
-the type's stages (`stages`), the stage the goal is in, worked out in place of the stored column where the status
+the stages the goal runs (`stages`, `goal_types.runs`: its type's, less review and improve for a goal that stores no
+stage, one from before those stages), the stage the goal is in, worked out in place of the stored column where the status
 says it, the stage it stops after (`stop`), how it ended and that ending in words (`ending_said`, from `said.ending`:
 "Reviewed: ready to build", "Accepted with N open findings" with N from `stage_open_findings`, "Accepted without a
 review", "Improved: ready to build" and "Planned").

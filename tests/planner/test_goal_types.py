@@ -399,3 +399,17 @@ def test_start_resume_and_reopen_go_to_reviewing_while_the_goal_is_in_its_review
 def _row(goal: dict, kept: goal_types.Stored) -> dict:
     """A goal row that holds what the goal stores, as the store reads it."""
     return {**goal, **{k: v for k, v in dataclasses.asdict(kept).items() if k != "has_spec"}}
+
+
+def test_a_spec_goal_from_before_its_review_and_improve_stages_is_served_only_the_stages_it_runs():
+    before = {"id": "g-1", "status": "planning", "goal_type": "spec", "stops_after": None, "stage": None}
+    since = {**before, "stage": goal_types.REVIEW, "status": goal_types.REVIEWING}
+
+    served = goal_types.as_served(before)
+
+    assert (served["stages"], served["stage"]) == (["plan", "build"], "plan"), "no Review or Improve it never ran"
+    assert goal_types.as_served(since)["stages"] == ["review", "improve", "plan", "build"]
+    assert goal_types.as_served({**since, "stage": goal_types.PLAN, "status": "planning"})["stages"][:2] == [
+        "review",
+        "improve",
+    ], "a goal that moved on from its review stores its stage"
