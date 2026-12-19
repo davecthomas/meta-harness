@@ -13,14 +13,20 @@ Where it lives is one interface (`Place`) with one adapter for each source a spe
 
 Each records where it read the text (`Read.read_from`): the commit the file was read at, the issue's update time, or
 the upload. That record never makes a new version: a document's version is its text's hash (document_review.version).
+
+Each also names the file a fix lands in (`Place.lands_in`, document_improve.py): a file in a repo is fixed in place,
+and an epic, an issue or an upload becomes a new file, `docs/<name>.md` in the goal's first repo, whose pull request's
+first commit adds the document as Muxxy read it. Once that pull request merges, the goal's specification records the
+new file (`moved_to`), and Muxxy never edits the epic's or the issue's description.
 """
 
 import asyncio
 import base64
+import re
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from meta_harness import code_hosts, db, errors, outbound, work
+from meta_harness import code_hosts, db, errors, goal_repos, outbound, work
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.planner import specs
 from meta_harness.trackers.base import TrackerError, post_decision
@@ -39,6 +45,34 @@ class Read:
     read_from: str
 
 
+@dataclass(frozen=True)
+class Lands:
+    """The one file a fix of the document edits: its repo and path, and whether the pull request adds it as a new
+    file, whose first commit holds the document as Muxxy read it."""
+
+    repo: str
+    path: str
+    new: bool
+
+
+# The folder a new file for an epic, an issue or an upload goes in, in the goal's first repo.
+NEW_FOLDER = "docs"
+
+
+def new_path(name: str, goal_id: str) -> str:
+    """The new file an epic, an issue or an upload becomes: docs/<name>.md, its name made of the document's name in
+    lower case, letters, digits and dashes, else the goal's id."""
+    stem = re.sub(r"\.(md|markdown|mdx|txt)$", "", str(name or "").strip(), flags=re.IGNORECASE)
+    slug = re.sub(r"[^a-z0-9]+", "-", stem.lower()).strip("-")[:60].strip("-")
+    return f"{NEW_FOLDER}/{slug or goal_id}.md"
+
+
+def _new_file(goal: dict[str, Any], spec: dict[str, Any]) -> Lands:
+    return Lands(
+        goal_repos.item_repo(goal.get("repos") or []), new_path(str(spec.get("name") or ""), str(goal["id"])), True
+    )
+
+
 class Place(Protocol):
     """Where a goal's document lives."""
 
@@ -49,6 +83,11 @@ class Place(Protocol):
     async def tell(self, goal: dict[str, Any], spec: dict[str, Any], text: str, who: str) -> bool:
         """Tells the place a review's findings, as `text`, a model's words through outbound.prepare, when the place
         takes them. Returns whether it was told."""
+        ...
+
+    def lands_in(self, goal: dict[str, Any], spec: dict[str, Any]) -> Lands:
+        """The one file a fix of the document edits: the file itself, or a new docs/<name>.md in the goal's first
+        repo."""
         ...
 
 
@@ -79,6 +118,9 @@ class File:
         # A file's findings are on the goal page: a review changes nothing in the repo.
         return False
 
+    def lands_in(self, goal: dict[str, Any], spec: dict[str, Any]) -> Lands:
+        return Lands(str(spec.get("repo") or ""), str(spec.get("path") or ""), False)
+
 
 class Issue:
     """An issue of the goal's tracker, whose description is the document."""
@@ -104,6 +146,9 @@ class Issue:
         # Not progress: a decision on the document, so it reaches every tracker, a router's included.
         return await post_decision(self.tracker, ref, body)
 
+    def lands_in(self, goal: dict[str, Any], spec: dict[str, Any]) -> Lands:
+        return _new_file(goal, spec)
+
 
 class Upload:
     """A document uploaded with the goal: the text it was saved with."""
@@ -113,6 +158,9 @@ class Upload:
 
     async def tell(self, goal: dict[str, Any], spec: dict[str, Any], text: str, who: str) -> bool:
         return False
+
+    def lands_in(self, goal: dict[str, Any], spec: dict[str, Any]) -> Lands:
+        return _new_file(goal, spec)
 
 
 def of(spec: dict[str, Any], tracker: Any) -> Place:
@@ -153,3 +201,9 @@ async def refresh(goal: dict[str, Any], tracker: Any, who: str) -> tuple[dict[st
         await asyncio.to_thread(save)
         return {**spec, "text": read.text}, read.read_from
     return spec, read.read_from
+
+
+def moved_to(conn: Any, goal_id: str, spec: dict[str, Any], lands: Lands, who: str) -> None:
+    """Records that the goal's document is now the file its fix added, once that fix's pull request merged: an epic,
+    an issue or an upload lives on as that file from here on. The text stays as saved until the next read of it."""
+    specs.save(conn, goal_id, lands.path, str(spec["text"]), who, specs.Lives(specs.FILE, lands.repo, lands.path))

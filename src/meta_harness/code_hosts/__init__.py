@@ -62,6 +62,7 @@ if TYPE_CHECKING:
         BROUGHT as BROUGHT,
         LEFT_MERGED as LEFT_MERGED,
         recorded_head as recorded_head,
+        local_changed as local_changed,
         merge_local as merge_local,
         run_git as run_git,
         workspace_diff as workspace_diff,

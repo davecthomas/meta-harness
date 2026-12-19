@@ -1,0 +1,2 @@
+- $id ($severity$line): $says
+  $change

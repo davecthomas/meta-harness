@@ -100,3 +100,18 @@ def test_a_task_whose_claimed_step_ran_out_stops_moving_and_the_goal_waits_on_wh
     assert goal_standing.of("active", [_claimed(claim, late=False)], _never)["state"] == "moving"
     late = goal_standing.of("active", [_claimed(claim, late=True)], lambda: [{**NEED, "task_id": claim}])
     assert (late["state"], late["moving"]) == ("needs_you", 0)
+
+
+def test_a_reviewing_goal_says_what_its_tasks_need_and_that_it_is_fixing_its_document():
+    fix = _task("b", "ready", "operator", "improve_merge_held")
+
+    waiting = goal_standing.of("reviewing", [fix], lambda: [NEED], improving=True)
+
+    assert (waiting["state"], waiting["reason"]) == ("needs_you", NEED["what"]), "the banner says what the list asks"
+    two = goal_standing.of(
+        "reviewing", [fix, _task("c", "ready", "operator")], lambda: [NEED, {**NEED, "task_id": "c"}]
+    )
+    assert (two["state"], two["reason"]) == ("needs_you", "it needs you for 2 things")
+    fixing = goal_standing.of("reviewing", [_task("b", "running", "workflow")], list, improving=True)
+    assert (fixing["state"], fixing["reason"]) == ("held", "it is fixing its document")
+    assert goal_standing.of("reviewing", [], list)["reason"] == "it is reviewing its document"

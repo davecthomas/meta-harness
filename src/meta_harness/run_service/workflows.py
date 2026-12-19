@@ -105,6 +105,7 @@ from temporalio.exceptions import ActivityError, ApplicationError, CancelledErro
 
 with workflow.unsafe.imports_passed_through():
     from meta_harness.said import capped, happened, kind_text, stopped_facts
+    from meta_harness.run_service.document_fix import IMPROVE_HELD
     from meta_harness.run_service.activities import (
         HELD_FOR_OPERATOR,
         NOT_TAKEN,
@@ -2824,12 +2825,14 @@ class RunTask:
                 asked_for=asked_for,
                 by_operator=by_operator,
                 goal_id=loop.request.goal_id,
+                task_type=loop.request.task_type,
             ),
             start_to_close_timeout=CODE_HOST_TIMEOUT,
             retry_policy=CODE_HOST_RETRY,
         )
         workflow.logger.info("%s: merge at %s: %s", workflow.info().workflow_id, loop.head[:12], merged.state)
-        if merged.state in ("blocked", "conflict") and not merged.detail.startswith(HELD_FOR_OPERATOR):
+        held = merged.detail.startswith((HELD_FOR_OPERATOR, IMPROVE_HELD))
+        if merged.state in ("blocked", "conflict") and not held:
             workflow.logger.warning(
                 "%s: the merge of %s at %s was %s: %s",
                 self._where(),
@@ -2846,6 +2849,11 @@ class RunTask:
         elif merged.state == "blocked" and merged.detail.startswith(HELD_FOR_OPERATOR):
             merged.detail = f"{said} {_first_upper(pr)} is {merged.detail}"
             self._because("held_for_operator")
+        elif merged.state == "blocked" and merged.detail.startswith(IMPROVE_HELD):
+            # A document's fix that changes another file: its owner merges it (run_service/document_fix.py). Which
+            # kind is data the merge's answer carries, so no patch: the same activities run in the same order.
+            merged.detail = f"{said} {_first_upper(pr)} is {merged.detail}"
+            self._because("improve_held")
         elif merged.state == "blocked":
             merged.detail = _refused(said, pr, merged, _pr_facts(loop.published.pr_url))
             # Which kind is data the merge's answer carries, so no patch: the same activities run in the same order.
@@ -3204,6 +3212,7 @@ class RunTask:
                         reads=self._reads,
                         # A coding task's run may end needs_work: _finish reads that end before it publishes.
                         needs_work=run_kind == "task" and self._task_type not in ("plan", "smoke"),
+                        task_type=self._task_type,
                     ),
                     start_to_close_timeout=harness_timeout(candidate),
                     heartbeat_timeout=HARNESS_HEARTBEAT_TIMEOUT,

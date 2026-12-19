@@ -30,6 +30,20 @@ BLOCKS = {
         {"path": "exports.md", "line": 1, "blocking": False, "body": "[quality] Name the format. Question: CSV?"},
     ],
 }
+# A review whose one blocking finding is a question for the author: on a goal that is not YOLO, no fix runs for it,
+# so the goal waits in its review whatever its stop (document_improve.leaves_a_fix).
+ASKS = {
+    "verdict": "changes",
+    "summary": "One question blocks.",
+    "findings": [
+        {
+            "path": "exports.md",
+            "line": 3,
+            "blocking": True,
+            "body": "[completeness] It never says who may export. Question: Who may export it?",
+        },
+    ],
+}
 
 
 def _goal(client, stop: str | None = None, **fields) -> dict:
@@ -79,7 +93,7 @@ def test_a_goal_from_a_document_starts_in_review_with_one_review_run_of_its_text
     assert not [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t not in _reviews(tasks, goal)]
     read = _read(client, goal)
     assert (read["stages"], read["stage"], read["stop"], read["ending"]) == (
-        ["review", "plan", "build"],
+        ["review", "improve", "plan", "build"],
         "review",
         "build",
         None,
@@ -176,8 +190,10 @@ def test_stop_after_review_ends_reviewed_ready_to_build_with_no_blocking_finding
 
     assert (ended["status"], ended["stage"], ended["stop"]) == ("paused", "review", "review")
     assert (ended["ending"], ended["ending_said"]) == ("reviewed", "Reviewed: ready to build")
-    assert ended["moves"] == ["plan_document", "cancel"], "its next stage's button and Cancel: no Start or Resume"
-    assert [n["action"] for n in _needs(client, goal)] == ["plan_document"]
+    assert ended["moves"] == ["improve_document", "cancel"], "its next stage's button and Cancel: no Start or Resume"
+    [need] = _needs(client, goal)
+    assert need["action"] == "improve_document"
+    assert need["what"] == said.improve_next("reviewed", fixes=False), "only its author answers the advice's question"
     assert _reviews(tasks, goal)[0]["status"] == "closed" and len(_reviews(tasks, goal)) == 1
     assert _saved(goal) == SPEC, "a review changes nothing in the document"
     assert not [
@@ -202,6 +218,7 @@ def test_a_blocking_finding_waits_with_review_again_and_accept_as_it_is(world): 
     assert need["action"] == "review_document" and need["blocking"] == 1
     assert need["asks"] == "Decide on the document's review"
     assert "found 1 problem that blocks" in need["what"]
+    assert need["improve"] and "Improve the document fixes it in a pull request." in need["what"]
     assert waiting["standing"]["state"] == "needs_you"
     found = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
     assert found["standing"] == "blocked" and found["counts"]["open"] == 1
@@ -222,7 +239,7 @@ def test_a_blocking_finding_waits_with_review_again_and_accept_as_it_is(world): 
         "accepted",
         "Accepted with 1 open finding",
     )
-    assert ended["moves"] == ["plan_document", "cancel"]
+    assert ended["moves"] == ["improve_document", "cancel"]
     assert ("document_review_accepted", {"goal_id": goal["id"], "open": 1}) in events.events
     assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code == 409
 
@@ -329,6 +346,17 @@ def test_plan_this_document_plans_it_and_stops_after_its_plan(world):  # noqa: F
     client, events, _, tasks = world
     goal = _goal(client, stop="review")
     document_reviews.ends(client, events, tasks, goal)
+    # Improve this document comes first: a review with nothing to fix ends the improve stage at once.
+    improved = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
+    assert improved.status_code == 200, improved.text
+    stopped = _read(client, goal)
+    assert (stopped["status"], stopped["stage"], stopped["stop"], stopped["ending"]) == (
+        "paused",
+        "improve",
+        "improve",
+        "reviewed",
+    )
+    assert stopped["moves"] == ["plan_document", "cancel"]
 
     planned = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
 
@@ -336,7 +364,10 @@ def test_plan_this_document_plans_it_and_stops_after_its_plan(world):  # noqa: F
     moved = _read(client, goal)
     assert (moved["status"], moved["stage"], moved["stop"], moved["plan_only"]) == ("planning", "plan", "plan", True)
     moves = [payload for kind, payload in events.events if kind == "goal_stage_moved"]
-    assert moves == [{"goal_id": goal["id"], "from": "review", "to": "plan"}]
+    assert moves == [
+        {"goal_id": goal["id"], "from": "review", "to": "improve"},
+        {"goal_id": goal["id"], "from": "improve", "to": "plan"},
+    ]
     _planned(client, events, tasks, goal, [draft("csv")])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     stopped = _read(client, goal)
@@ -347,7 +378,7 @@ def test_plan_this_document_plans_it_and_stops_after_its_plan(world):  # noqa: F
 def test_an_accepted_document_is_planned_with_its_open_findings_in_the_plan_prompt(world):  # noqa: F811
     client, events, _, tasks = world
     goal = _goal(client)
-    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    document_reviews.ends(client, events, tasks, goal, ASKS)
 
     assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code == 200
 
@@ -355,9 +386,7 @@ def test_an_accepted_document_is_planned_with_its_open_findings_in_the_plan_prom
     assert (moved["status"], moved["stage"], moved["stop"]) == ("planning", "plan", "build")
     [plan] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["status"] == "queued"]
     assert "the findings below are still open" in plan["description"]
-    assert (
-        "- d1-1 (blocking): It never says who may export. Only the data's owner may export it." in plan["description"]
-    )
+    assert "- d1-1 (blocking): It never says who may export. Who may export it?" in plan["description"]
 
 
 def test_stop_after_build_reviews_plans_then_builds(world):  # noqa: F811
@@ -473,7 +502,10 @@ def test_accepting_a_document_whose_review_never_ran_ends_accepted_without_a_rev
         "unreviewed",
         "Accepted without a review",
     ), "never 'Accepted with 0 open findings': no review looked at the document"
-    assert ended["moves"] == ["plan_document", "cancel"]
+    assert ended["moves"] == ["improve_document", "cancel"]
+    [need] = _needs(client, goal)
+    assert need["what"] == said.improve_next("unreviewed"), "no review, so nothing to fix"
+    assert "nothing to fix" in need["what"]
 
 
 def test_accept_while_a_review_runs_says_the_review_is_running(world):  # noqa: F811
@@ -500,10 +532,22 @@ def test_a_goal_paused_in_its_review_cannot_be_completed(world):  # noqa: F811
     assert (_read(client, goal)["status"], _read(client, goal)["stage"]) == ("paused", "review")
 
 
+def test_a_goal_paused_in_its_improve_stage_cannot_be_completed(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+    assert document_reviews.ends(client, events, tasks, goal, BLOCKS)["stage"] == "improve"
+    assert client.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).status_code == 200
+
+    refused = client.post(f"/v1/goals/{goal['id']}/complete", headers=OPERATOR)
+
+    assert refused.status_code == 409 and refused.json()["detail"] == said.IN_REVIEW_NOT_MET
+    assert (_read(client, goal)["status"], _read(client, goal)["stage"]) == ("paused", "improve")
+
+
 def test_the_document_is_read_where_it_lives_before_each_review_and_the_plan(world, monkeypatch):  # noqa: F811
     client, events, _, tasks = world
     goal = _goal(client)
-    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    document_reviews.ends(client, events, tasks, goal, ASKS)
     with db.session(autocommit=True) as conn:
         conn.execute(
             "UPDATE planner.goal_spec SET source = 'file', repo = %s, path = 'docs/exports.md' WHERE goal_id = %s",
@@ -532,7 +576,7 @@ def test_the_document_is_read_where_it_lives_before_each_review_and_the_plan(wor
         in _reviews(tasks, goal)[-1]["description"]
     )
     # The second review finds the earlier findings settled, so the goal goes on to its plan.
-    settled = [{"id": "d1-1", "fixed": True}, {"id": "d1-2", "fixed": True}]
+    settled = [{"id": "d1-1", "fixed": True}]
     document_reviews.ends(client, events, tasks, goal, {**document_reviews.CLEAN, "previous": settled})
 
     assert read == ["docs/exports.md", "docs/exports.md"], "once before the review, once before the plan"

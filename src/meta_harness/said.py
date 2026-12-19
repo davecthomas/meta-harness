@@ -459,6 +459,11 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} passed, and it changes files that run with Muxxy's own access once merged.",
         "Press Merge if the change to those files is right.",
     ),
+    # A document's fix whose pull request changes other files too: its owner merges it (planner/document_improve.py).
+    "improve_merge_held": Kind(
+        "{pr} fixes this goal's document and changes other files too, so a person merges it.",
+        "Press Merge if the change is right.",
+    ),
     "security_refused": Kind(
         "A security review still refused {pr} after its one fix run.",
         "Press Merge if the change is right, or cancel the task.",
@@ -775,6 +780,10 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} passed, and it changes files that run with Muxxy's own access once merged.",
         "Press Merge if the change to those files is right.",
     ),
+    "improve_held": Kind(
+        "{pr} fixes this goal's document and changes other files too, so Muxxy does not merge it.",
+        "Press Merge if the change is right.",
+    ),
     "merge_refused_by_github": Kind(
         "The review of {pr} passed, and GitHub would not merge it.", "The Task Manager handles the merge next."
     ),
@@ -846,6 +855,10 @@ KINDS: dict[str, Kind] = {
         "Muxxy is reviewing this goal's document.",
         "Its findings show on this page, and nothing is planned until you choose Plan this document.",
     ),
+    "goal_improve_awaited": Kind(
+        "Muxxy is fixing this goal's document in a pull request.",
+        "Once that pull request merges, Muxxy reviews the document again.",
+    ),
 }
 # The run's own end for the wall the Task Manager asks about (needs_sandbox_change): the same sentence, one entry.
 KINDS["sandbox_blocked"] = KINDS["needs_sandbox_change"]
@@ -862,6 +875,7 @@ GOAL_KINDS = frozenset(
         "goal_issues_awaited",
         "goal_review_awaited",
         "goal_review_only_awaited",
+        "goal_improve_awaited",
     }
 )
 
@@ -2188,6 +2202,7 @@ def awaited(
     approves_itself: bool = False,
     reviewing: bool = False,
     review_only: bool = False,
+    improving: bool = False,
 ) -> dict[str, Any]:
     """What a goal's page says of the work it waits for: the sentences for a goal with no tasks and for one with
     no issues, each served with `until`, the time of the goal's next sweep. That is the last sweep's time plus the
@@ -2195,7 +2210,9 @@ def awaited(
     waits for approval, which only then its tasks wait on. plan_only: the goal stops after its plan
     (goal_types.stops_after), so approving it writes issues and builds nothing. approves_itself: Muxxy approves the
     plan (YOLO), not the goal's owner. reviewing: the goal's document is reviewed before it is planned. review_only:
-    the goal stops after that review."""
+    the goal stops after that review. improving: the goal's document is fixed in a pull request (goal_types.IMPROVE)."""
+    if reviewing and improving:
+        return {"tasks": served("", "goal_improve_awaited"), "issues": served("", "goal_improve_awaited")}
     if reviewing:
         kind = "goal_review_only_awaited" if review_only else "goal_review_awaited"
         return {"tasks": served("", kind), "issues": served("", kind)}
@@ -2218,6 +2235,7 @@ def awaited(
 # How a goal that stopped after a stage ended, as its page and every list show it (goal_types.ending).
 ENDINGS = {
     "reviewed": "Reviewed: ready to build",
+    "improved": "Improved: ready to build",
     "accepted": "Accepted with {open} open findings",
     "accepted_one": "Accepted with 1 open finding",
     "unreviewed": "Accepted without a review",
@@ -2241,9 +2259,9 @@ DOCUMENT_REVIEW_RUNNING = "A review of the document is running now. Its findings
 NOTHING_TO_ACCEPT = "Nothing in the document's review blocks the goal. Reload the page to see where it stands."
 # A move whose goal another person or pass moved first.
 MOVED_ON = "This goal moved on since the page was read. Reload the page to see what it can do now."
-# /complete on a goal still in its document's review, paused there by its owner.
+# /complete on a goal still reviewing or improving its document, paused there by its owner (goal_types.KEPT_STAGES).
 IN_REVIEW_NOT_MET = (
-    "This goal is still in its document's review, so Muxxy has built nothing yet. Resume it to finish the review, or "
+    "This goal is still reviewing or fixing its document, so Muxxy has built nothing yet. Resume it to go on, or "
     "cancel it."
 )
 # /complete on a goal that stopped after a stage (goal_types.ending).
@@ -2259,24 +2277,166 @@ REVIEW_FIRST = (
 
 
 def review_done(how: str) -> str:
-    """What a goal that stopped after its document's review says beside Plan this document (actions.PLAN_DOCUMENT).
-    how: accepted when its owner accepted the document with findings left open, unreviewed when they accepted it
-    with no review that ran, else reviewed."""
+    """What a goal that stopped after its document's review or its improvement says beside Plan this document
+    (actions.PLAN_DOCUMENT). how: accepted when its owner accepted the document with findings left open, unreviewed
+    when they accepted it with no review that ran, improved when a pull request fixed it as its review asked, else
+    reviewed."""
     if how == "accepted":
         return "You accepted the document as it is. Plan this document plans it, and Muxxy builds nothing yet."
     if how == "unreviewed":
         return "You accepted the document without a review. Plan this document plans it, and Muxxy builds nothing yet."
+    if how == "improved":
+        return (
+            "Muxxy fixed the document as its review asked, and nothing in it blocks now. Plan this document plans it, "
+            "and Muxxy builds nothing yet."
+        )
     return "The document's review found nothing that blocks. Plan this document plans it, and Muxxy builds nothing yet."
 
 
-def review_waits(blocking: int, why: str = "") -> str:
+def improve_next(how: str, fixes: bool = True) -> str:
+    """What a goal that stopped after its document's review says beside Improve this document
+    (actions.IMPROVE_DOCUMENT). how: accepted when its owner accepted the document with findings left open,
+    unreviewed when they accepted it before any review, else reviewed. fixes: the press leaves Muxxy something to fix
+    (document_improve.fixable); without it the stage ends at once."""
+    if how == "unreviewed":
+        return (
+            "You accepted the document without a review, so Muxxy has nothing to fix. Improve this document ends at "
+            "once, and Plan this document comes next."
+        )
+    if not fixes:
+        return (
+            "The document's review left nothing Muxxy can fix: only its author can answer what is left. Improve this "
+            "document ends at once, and Plan this document comes next."
+        )
+    if how == "accepted":
+        return (
+            "You accepted the document as it is. Improve this document fixes it in a pull request as its review asks, "
+            "and stops there."
+        )
+    return (
+        "The document's review found nothing that blocks. Improve this document applies the review's other fixes in a "
+        "pull request, and stops there."
+    )
+
+
+def review_waits(blocking: int, why: str = "", questions: bool = False, improve: bool = False) -> str:
     """What a goal whose document review waits on its owner says beside its buttons (actions.REVIEW_DOCUMENT): how many
-    findings block, or why the review did not finish."""
+    findings block, or why the review did not finish. questions: every finding that blocks is a question for the
+    document's author. improve: Improve the document is offered too."""
+    if blocking and questions:
+        asked = "1 question that blocks" if blocking == 1 else f"{blocking} questions that block"
+        them = "it" if blocking == 1 else "them"
+        return (
+            f"The review of this goal's document asked {asked}, and only the document's author can answer {them}. "
+            "Change the document where it lives and press Review again, or accept it as it is."
+        )
     if blocking:
         problems = "1 problem that blocks" if blocking == 1 else f"{blocking} problems that block"
+        fix = f" Improve the document fixes {'it' if blocking == 1 else 'them'} in a pull request." if improve else ""
         return (
             f"The review of this goal's document found {problems}. Change the document where it lives and press "
-            "Review again, or accept it as it is."
+            f"Review again, or accept it as it is.{fix}"
         )
     reason = _as_clause(why) if why.strip() else "it did not finish"
     return f"The review of this goal's document did not finish: {reason}. Review again, or accept it as it is."
+
+
+def review_limit(limit: int) -> str:
+    """What a goal says when Muxxy has started as many reviews of its document as it does unasked
+    (goal_types.round_limit), and the document changed since the last one (actions.REVIEW_DOCUMENT)."""
+    times = "once" if limit == 1 else f"{limit} times"
+    return (
+        f"Muxxy reviewed this goal's document {times} by itself, as many as it does without asking, and the document "
+        "changed since. Review again, or accept it as it is."
+    )
+
+
+def improve_waits(why: str) -> str:
+    """What a goal says when the fix of its document ended without landing (actions.IMPROVE_AGAIN): why, and its three
+    buttons."""
+    reason = _as_clause(why) if why.strip() else "its task ended"
+    return (
+        f"Muxxy's fix of this goal's document did not land: {reason}. Improve again, Review again, or accept the "
+        "document as it is."
+    )
+
+
+# The improve stage's answers to its owner (planner/document_improve.py).
+FIX_RUNNING = (
+    "Muxxy is fixing the document in a pull request now. Review again and Accept as it is come back once that pull "
+    "request merges or closes."
+)
+NOTHING_TO_IMPROVE = (
+    "The document's review left nothing for Muxxy to fix: only the document's author can answer what blocks. Change "
+    "the document where it lives and press Review again, or accept it as it is."
+)
+
+
+def fix_left(who: str, accepted: bool) -> str:
+    """Why Muxxy closed the issue of a document fix its goal went on without (document_improve.leave), in the comment
+    it posts first."""
+    if accepted:
+        return f"Closed as not planned: {who} accepted the goal's document as it is, so Muxxy will not make this fix."
+    return (
+        f"Closed as not planned: {who} asked for a new review of the goal's document. Muxxy files a new issue if that "
+        "review leaves a fix."
+    )
+
+
+def fix_unread(why: str) -> str:
+    """Why the review of a goal's document did not start after Muxxy's fix of it merged: the document could not be
+    read where it lives. One sentence, which the review's need puts after "did not finish"."""
+    return f"Muxxy could not read the document after its fix merged: {why.strip().rstrip('.')}."
+
+
+# Why a fix ended whose task closed with no merged pull request and gave no reason of its own.
+FIX_CLOSED = "its task closed with no merged pull request"
+FIX_LANDED = "Muxxy's fix of the document merged, and the document's next review starts."
+# The fix issue Muxxy files for a review that left a fix (document_improve.file_fix): its title and body are this
+# code's words, and its Paths: line names only the document.
+FIX_ISSUE_TITLE = "Improve {path} as its review asks"
+
+
+def fix_issue_body(path: str, repo: str, review: int, ids: list[str], new: bool) -> str:
+    """The body of the fix issue for one review of a goal's document: the document's path, the review it settles, its
+    acceptance checks and a Paths: line that names only the document. new: the pull request adds the document as a new
+    file, first as Muxxy read it, then with the fixes."""
+    added = (
+        f" The pull request adds {path} as a new file: its first commit holds the document as Muxxy read it, and its "
+        "second holds the fixes."
+        if new
+        else ""
+    )
+    settles = ", ".join(ids) if ids else "none"
+    return (
+        f"Muxxy's review of the document {path} in {repo} left fixes to make. This issue's pull request makes them in "
+        f"{path} and changes no other file.{added}\n\n"
+        f"It settles review {review} of the document, findings {settles}.\n\n"
+        "## Acceptance checks\n\n"
+        f"- The pull request changes only {path}.\n"
+        "- Each finding with a fix is in the document at the lines it names, or the pull request says why it is not.\n"
+        "- Muxxy posts each question left for the author on the pull request.\n\n"
+        f"Paths: {path}\n"
+    )
+
+
+# The comment on the fix's pull request with the questions left for the document's author, and each one's line.
+QUESTIONS_LEFT = (
+    "Only the document's author can answer these questions from its review. Merge or close this pull request, then "
+    "change the document to answer them and press Review again on the goal's page."
+)
+
+
+def question_left(finding_id: str, line: int | None, question: str) -> str:
+    """One question left for the author, with its line, for the comment on the fix's pull request."""
+    where = f", line {line}" if line else ""
+    return f"- {finding_id}{where}: {question}"
+
+
+def fix_opened(pr_url: str, path: str, repo: str) -> str:
+    """The comment an epic or issue gets when Muxxy opens the pull request that adds its document as a file: Muxxy
+    never edits the description."""
+    return (
+        f"Muxxy fixes this document in a pull request: {pr_url}. The pull request adds it as {path} in {repo}. Once "
+        "it merges, the goal reads the document from that file, and this description stays as it is."
+    )

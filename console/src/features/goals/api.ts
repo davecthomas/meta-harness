@@ -786,6 +786,10 @@ export const goalsApi = {
     }),
   acceptDocument: (id: string) =>
     send<Goal>(`/v1/goals/${id}/document-review/accept`, { method: "POST" }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "task", "plan", "needs"], goal: id }] }),
+  // Fix the document in a pull request as its review asks (Improve the document), or run a fix that ended without
+  // landing again (Improve again). Answers the goal's row; the fix files an issue and starts its task.
+  improveDocument: (id: string) =>
+    send<Goal>(`/v1/goals/${id}/document-improve`, { method: "POST" }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "task", "issue", "needs"], goal: id }] }),
   // Where the goal's money went: each task's spend, and the goal's by kind of run.
   goalSpend: (id: string) => read<GoalSpend>(`/v1/goals/${id}/spend`, { on: ["spend", "task", "goal"], goal: id }),
   // The planner's updates on the goal, newest first; and one written now.

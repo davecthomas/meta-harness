@@ -857,6 +857,13 @@ async def merge_local(repo: str, base: str, head_sha: str) -> tuple[str, str, st
     return "merged", head_sha, head_sha, ""
 
 
+async def local_changed(repo: str, base: str, head_sha: str) -> list[str]:
+    """The paths a local bare repo's branch at head_sha changes since it left base, as merge_local would merge them:
+    each side of a rename too."""
+    listed = await _run("git", f"--git-dir={repo}", "diff", "--name-only", "-z", "--no-renames", f"{base}...{head_sha}")
+    return [path for path in listed.split("\0") if path]
+
+
 async def run_git(git_dir: Path, workspace: Path, *args: str, env: dict[str, str] | None = None) -> str:
     """One git command on the run's repository, with its git directory and work tree named outright.
 
@@ -1267,6 +1274,46 @@ class GitHub:
         current = await run_git(git_dir, workspace, "rev-parse", "--abbrev-ref", "HEAD")
         (git_dir / CLONE_DONE).write_text("")
         return current
+
+    async def add_first(self, workspace: Path, git_dir: Path, path: str, text: str, commit_message: str) -> None:
+        """Commits one file with the text given, in the run's clone before the run starts: the first commit of a pull
+        request that adds a document Muxxy read elsewhere as a file, so its diff shows the fixes apart. A clone whose
+        history holds that commit already, from an earlier attempt of the run, is left as it is, whatever the run
+        changed in its work tree since: the clone keeps the agent's edits across a retry. Every git command names
+        git_dir and the workspace outright, as publish's do.
+
+        Raises:
+            CodeHostError: The path is not a plain file in the repo, or the file is there and no commit of this clone
+                added it. Not to be retried: Muxxy never rewrites a file it did not add.
+        """
+        target = (workspace / path).resolve()
+        if not str(target).startswith(str(workspace.resolve()) + "/") or path.startswith("/"):
+            raise CodeHostError(f"{path} is not a file in the repo, so Muxxy did not add it", retryable=False)
+        # A commit on the clone's head that no branch of origin holds, and that touches the path, is the one an
+        # earlier attempt made: nothing else commits in the clone before the run is published.
+        if await run_git(git_dir, workspace, "rev-list", "HEAD", "--not", "--remotes=origin", "--", path):
+            return
+        if target.exists():
+            raise CodeHostError(
+                f"{path} is in the repo already, so Muxxy did not add the document there. Move or rename that file, "
+                "then press Improve again",
+                retryable=False,
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        await run_git(git_dir, workspace, "add", "--", path)
+        await run_git(
+            git_dir,
+            workspace,
+            "-c",
+            f"user.name={COMMIT_NAME}",
+            "-c",
+            f"user.email={COMMIT_EMAIL}",
+            "commit",
+            "--quiet",
+            "--message",
+            commit_message,
+        )
 
     async def publish(
         self,

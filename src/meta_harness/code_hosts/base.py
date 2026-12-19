@@ -334,6 +334,12 @@ class CodeHost(Protocol):
         onto: tuple[Path, str] | None = None,
     ) -> str: ...
 
+    # Commits one file with the text given, in the run's clone before the run starts, as the control plane: the first
+    # commit of a pull request that adds a document Muxxy read elsewhere as a file (planner/document_improve.py).
+    # A clone whose head holds that text already is left as it is. Raises CodeHostError, not to be retried, when
+    # the file is there with other text.
+    async def add_first(self, workspace: Path, git_dir: Path, path: str, text: str, commit_message: str) -> None: ...
+
     # Commits whatever pi changed onto a new branch, pushes it, and opens the pull request.
     async def publish(
         self,

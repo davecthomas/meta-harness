@@ -59,6 +59,7 @@ NOT_OUTSIDE = (
     "parked_no_pull_request",
     "ready",
     "merge_held",
+    "improve_merge_held",
     "security_refused",
     "merge_unreviewed",
     "merge_blocked",
@@ -224,6 +225,8 @@ class Facts:
     # Whether the task's merge is held for an operator: its pull request changes a path that runs with the
     # control plane's own authority once merged, and no security review has passed it.
     held_for_operator: bool = False
+    # The merge of a document's fix was held for its owner, since its pull request changes other files too.
+    improve_held: bool = False
     # A security review refused the pull request after its one fix run (failures.Read.security_refused).
     security_refused: bool = False
     # Whether no model could review the task's pull request: a task is ready then too, and nothing merges
@@ -1476,6 +1479,16 @@ def _parked(facts: Facts) -> Decision:
             facts=_named(facts),
         )
     merges_itself = facts.auto_merge and facts.goal in SWEPT
+    if facts.improve_held:
+        # Muxxy merges a document's fix only when it changes the document alone, at every level of autonomy.
+        return Decision(
+            "operator",
+            "improve_merge_held",
+            "its pull request fixes its goal's document and changes other files too, so a person merges it",
+            ask=f"If the change in {_pr(facts)} is right, press Merge on the task's page.",
+            kind="improve_merge_held",
+            facts=_named(facts),
+        )
     if facts.security_refused:
         # Sent back, it would be refused again: one task was, through 13 runs. A person decides, at every level.
         return Decision(
@@ -1919,6 +1932,7 @@ RULES: dict[str, Rule] = {
     # Checks that still fail after a fix round that changed nothing, with no step of Muxxy's left (_still_fail).
     "checks_still_fail_ask": Rule((failures.CHECKS_STILL_FAIL,), _OP),
     "merge_held": Rule(("merge_held",), _OP),
+    "improve_merge_held": Rule(("improve_merge_held",), _OP),
     "security_refused": Rule(("security_refused",), _OP),
     "merge_unreviewed": Rule(("merge_unreviewed",), _OP),
     "ready": Rule(("ready",), _OP),

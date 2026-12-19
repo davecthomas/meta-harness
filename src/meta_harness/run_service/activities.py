@@ -65,6 +65,7 @@ from meta_harness.run_service import (
     base_failures,
     base_repair,
     checks_again,
+    document_fix,
     events,
     harness_client,
     pr_summary,
@@ -134,6 +135,8 @@ PLAN_TEMPLATE = "plan-v1"
 PLAN_REVIEW_TEMPLATE = "plan-review-v1"
 # A goal's document review (planner/document_review.py): such a task whose title says it reviews a document.
 DOCUMENT_REVIEW_TEMPLATE = "document-review-v1"
+# The fix of a goal's document (planner/document_improve.py): a docs task the planner recorded as one.
+DOCUMENT_IMPROVE_TEMPLATE = "document-improve-v1"
 
 # The grant outlives the run's own time limit by this much, so it never expires under a run still ending.
 GRANT_GRACE_SECONDS = 300
@@ -237,6 +240,29 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
             repo=repo,
             title=title[:200],
             description=description,
+        )
+    if request.task_type == "docs" and await asyncio.to_thread(document_fix.only_file, request.task_id):
+        # A document's fix: its instructions are the meta-harness's, and it edits the one file they name.
+        prompt = prompts.render(
+            DOCUMENT_IMPROVE_TEMPLATE,
+            repo=repo,
+            title=title,
+            description=description,
+            last_try=await asyncio.to_thread(
+                earlier_rounds.read_last_try, events.client(), request.task_id, await _refused_files(request.task_id)
+            ),
+            writing_rules=_closing(),
+        )
+        activity.logger.info("prepare: a document fix in %s", repo)
+        return PreparedRun(
+            template=DOCUMENT_IMPROVE_TEMPLATE,
+            prompt=prompt.text,
+            pinned=pinned,
+            repo=repo,
+            ticket=ticket.ref if ticket else request.closes,
+            title=title[:200],
+            description=description,
+            checks=list(checks),
         )
     own = await own_checks.names(repo)
     prompt = prompts.render(
@@ -410,6 +436,19 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 else None,
             ),
         )
+        if document_fix.may_be(request.task_type) and request.task_id and not request.branch and not request.from_run:
+            # The fix of a document Muxxy read from an epic, an issue or an upload adds it as a file: its first commit
+            # holds the document as Muxxy read it, made here by the control plane (run_service/document_fix.py). Its
+            # row says whether the task is one (document_fix.seeded).
+            try:
+                await _beating(
+                    progress,
+                    document_fix.add_first(
+                        request.task_id, run_id, sandbox.workspace_for(ref, run_id), sandbox.git_dir_for(ref, run_id)
+                    ),
+                )
+            except code_hosts.CodeHostError as err:
+                raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     for read in request.reads:
         # A repo the run reads besides its own, at its default branch, under the same access as the run's own.
         name = code_hosts.checkout_name(read)
@@ -3570,7 +3609,16 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     merged_by = provenance.Provenance(provenance.COMMIT, task=request.task_id)
     try:
         async with merge_lock(request.repo):
+            # A document's fix merges by itself only when it changes the document alone, at every level.
+            fixes = document_fix.may_be(request.task_type) and bool(request.task_id) and not request.by_operator
             if code_hosts.is_local(request.repo):
+                kept = (
+                    await document_fix.held_local(request.task_id, request.repo, request.base, request.head_sha)
+                    if fixes
+                    else ""
+                )
+                if kept:
+                    return MergeResult(state="blocked", detail=kept)
                 state, sha, head, detail = await code_hosts.merge_local(request.repo, request.base, request.head_sha)
             else:
                 repo, number = code_hosts.pr_number(request.pr_url)
@@ -3585,6 +3633,9 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                             "change, then use Merge on the task's page."
                         ),
                     )
+                kept = await document_fix.held(request.task_id, repo, number) if fixes else ""
+                if kept:
+                    return MergeResult(state="blocked", detail=kept)
                 state, sha, head, detail = await code_hosts.of().merge_pull_request(
                     repo, number, request.head_sha, request.base, request.kind, provenance=merged_by
                 )

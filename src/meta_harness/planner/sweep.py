@@ -908,10 +908,24 @@ async def new_task(tasks: TaskClient, goal: dict, ref: str, ran_before: bool = F
     canceled since, so it was decided on already; a plan never decides on an issue with a task.
     `tests/planner/test_starting_work.py` fails code that makes a goal's task another way.
 
+    One case has no plan: the fix issue Muxxy is filing for a review of a reviewing goal's document
+    (document_improve.covers), which that review stands in for. A fix issue becomes a task only then, once, from the
+    prompt the improve stage writes, so no sweep renews its canceled task from the issue, and no plan covers it.
+
     Raises:
         Unplanned: The goal is not under way, or its plan does not cover the issue.
         TaskApiError: The Task API refused the task or did not answer.
     """
+    from meta_harness.planner import document_improve
+
+    if goal.get("status") == goal_types.REVIEWING:
+        if not await asyncio.to_thread(document_improve.covers, goal["id"], ref):
+            raise Unplanned(f"{ref}: goal {goal['id']} is reviewing its document, so no task starts. Plan it first")
+        return await asyncio.to_thread(
+            tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], **fields
+        )
+    if await asyncio.to_thread(document_improve.is_fix, goal["id"], ref):
+        raise Unplanned(f"{ref}: it fixes goal {goal['id']}'s document, which runs only while the goal reviews it")
     if goal.get("status") not in ("active", "budget_exhausted") or store.started(goal) != "active":
         raise Unplanned(f"{ref}: goal {goal['id']} has no approved plan, so no task starts. Plan it first")
     if not ran_before and not await asyncio.to_thread(_plan_covers, goal["id"], ref):
@@ -1003,6 +1017,12 @@ async def _retake(
         if task.get("status_reason") == PULL_REQUEST_CLOSED_REASON:
             # A person closed its pull request without merging: that is a no to this work, not a task to run
             # again with a fresh spend limit. Retry on its page takes it up when they mean it to.
+            return
+        from meta_harness.planner import document_improve
+
+        if await asyncio.to_thread(document_improve.is_fix, goal["id"], issue.ref):
+            # The fix of the goal's document runs again only on its owner's Improve again, from the findings, never
+            # from the issue (document_improve.again).
             return
         repo = issue.repo or task["repo"]
         registered = repos.settings(repo)

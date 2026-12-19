@@ -32,6 +32,7 @@ from meta_harness.scheduler.admission import AT_PULL_REQUEST
 # Every move a goal can offer, with what its button does. The console holds each one's label.
 MOVES = {
     "build": "Build what the plan created: the goal adds the plan's issues and starts their tasks.",
+    "improve_document": "Improve the reviewed document: Muxxy fixes it in a pull request and stops once it is improved.",
     "plan_document": "Plan the reviewed document: the goal plans it and stops once you approve the plan.",
     "start": "Start the goal: it reads its issues, or plans them, and starts their tasks.",
     "resume": "Make the goal active again, so its tasks start.",
@@ -42,8 +43,9 @@ MOVES = {
     "cancel": "Cancel the goal and end the work it has not finished.",
 }
 ENDED = ("met", "canceled")
-# The move that runs each stage, for a goal that stopped after the one before it: Plan this document, Build this plan.
-NEXT_STAGE = {goal_types.PLAN: "plan_document", goal_types.BUILD: "build"}
+# The move that runs each stage, for a goal that stopped after the one before it: Improve this document, Plan this
+# document, Build this plan.
+NEXT_STAGE = {goal_types.IMPROVE: "improve_document", goal_types.PLAN: "plan_document", goal_types.BUILD: "build"}
 # A task in one of these has not started: canceling its goal cancels it, unless it holds a pull request.
 NOT_STARTED = ("queued", "blocked")
 
@@ -140,8 +142,9 @@ def planned_only(goal: dict) -> bool:
 
 
 def stopped_after_stage(goal: dict) -> bool:
-    """Whether the goal stopped after a stage and waits, paused, for its next stage's button: Plan this document
-    after its review, Build this plan after its plan (goal_types.next_stage)."""
+    """Whether the goal stopped after a stage and waits, paused, for its next stage's button: Improve this document
+    after its review, Plan this document after its improvement, Build this plan after its plan
+    (goal_types.next_stage)."""
     return goal_types.next_stage(goal) is not None
 
 

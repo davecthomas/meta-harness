@@ -528,9 +528,10 @@ class Admission:
             goals[goal_id] = await asyncio.to_thread(self.goals.get, goal_id)
         goal = goals[goal_id]
         # A goal in planning runs one kind of task: the planning task that drafts its issues. A goal reviewing its
-        # document runs only that document's review runs (planner/document_review.py).
+        # document runs only that document's review runs (planner/document_review.py) and the task of its fix
+        # issue, with that task's own review and fix runs (planner/document_improve.py).
         planning = goal["status"] == "planning" and task.get("task_type") == "plan"
-        planning = planning or (goal["status"] == "reviewing" and _document_review(task))
+        planning = planning or (goal["status"] == "reviewing" and (_document_review(task) or _document_fix(goal, task)))
         # A goal stopped by its budget that the budget policy no longer stops: its next sweep makes it active.
         if goal["status"] == "budget_exhausted" and goal.get("budget_policy") == "track":
             return Hold("goal_status", f"goal {goal_id} is starting again", {"goal_id": goal_id, "status": "active"})
@@ -598,6 +599,13 @@ DOCUMENT_REVIEW = re.compile(rf"^{DOCUMENT_REVIEW_REF}(-asked)?:")
 def _document_review(task: dict) -> bool:
     """Whether the task is a run that reviews its goal's document."""
     return task.get("task_type") == "plan" and bool(DOCUMENT_REVIEW.search(str(task.get("external_ref") or "")))
+
+
+def _document_fix(goal: dict, task: dict) -> bool:
+    """Whether the task is the fix of its goal's document that is under way, as the planner serves the goal
+    (`document_fix`)."""
+    fix = goal.get("document_fix") or {}
+    return fix.get("state") == "running" and bool(fix.get("task_id")) and fix.get("task_id") == task.get("id")
 
 
 def _tasks(count: int) -> str:

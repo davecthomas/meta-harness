@@ -15,7 +15,7 @@ export type { GoalTab, GoalTabProps } from "./types";
 // in Plan, a failed, held or stuck task or issue in Work, and the budget in Spend.
 export const GOAL_TABS: GoalTab[] = [
   // A document's review and its next stage are drawn by the review's own part (DocumentReview), which marks each card.
-  { id: "overview", label: "Overview", component: OverviewTab, needs: ["no_repo_found", "review_document", "plan_document"], needAt: "goal-repos" },
+  { id: "overview", label: "Overview", component: OverviewTab, needs: ["no_repo_found", "review_document", "improve_document", "improve_again", "plan_document"], needAt: "goal-repos" },
   { id: "plan", label: "Plan", component: PlanTab, needs: ["approve_plan", "fix_plan", "answer_plan", "accept_fix"], needAt: "goal-plan" },
   {
     id: "work",

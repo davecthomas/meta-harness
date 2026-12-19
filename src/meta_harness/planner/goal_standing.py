@@ -31,14 +31,25 @@ HELD = {
 }
 
 
+# A reviewing goal in its improve stage: Muxxy is fixing its document in a pull request (planner/document_improve.py).
+IMPROVING = ("it is fixing its document", "Muxxy reviews it again once the pull request that fixes it merges.")
+
 # What a goal whose document's review waits on its owner asks (actions.REVIEW_DOCUMENT).
 REVIEW_ASK = "Change the document and press Review again, or accept it as it is, on its page."
+# What a goal that needs its owner for more than one thing asks.
+ASKS = "Each one says what to do. The goal goes on as soon as one of them is done."
+# What a goal whose fix of its document ended without landing asks (actions.IMPROVE_AGAIN).
+IMPROVE_ASK = "Press Improve again, Review again or Accept as it is on its page."
 
 
-def of(status: str, tasks: list[dict[str, Any]], needs: Callable[[], list[dict]]) -> dict[str, Any]:
+def of(
+    status: str, tasks: list[dict[str, Any]], needs: Callable[[], list[dict]], improving: bool = False
+) -> dict[str, Any]:
     """The goal's standing: {state, reason, ask, moving, outside, said}, from its status, its current tasks
     (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
-    than the tasks. outside is the id of the system outside Muxxy most of its tasks wait on, or None."""
+    than the tasks. outside is the id of the system outside Muxxy most of its tasks wait on, or None. improving: the
+    goal is reviewing in its improve stage (goal_types.improving), so its held sentence says Muxxy is fixing its
+    document."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")
     system = waits_on(tasks)
@@ -48,8 +59,24 @@ def of(status: str, tasks: list[dict[str, Any]], needs: Callable[[], list[dict]]
         asked = needs()
         if needs_list.plan_waits(asked):
             return _standing("needs_you", "its plan waits for you", HELD["planning"][1], moving, system)
-    if status == "reviewing" and needs_list.review_waits(needs()):
-        return _standing("needs_you", "its document's review waits for you", REVIEW_ASK, moving, system)
+    if status == "reviewing":
+        asked = needs()
+        if needs_list.review_waits(asked):
+            return _standing("needs_you", "its document's review waits for you", REVIEW_ASK, moving, system)
+        if needs_list.improve_waits(asked):
+            return _standing("needs_you", "its document's fix did not land", IMPROVE_ASK, moving, system)
+        # A need of one of its tasks: most often the merge of the pull request that fixes its document, which waits
+        # on its owner at Chill and Standard, and at every level when it changes another file.
+        current = {task["id"] for task in tasks}
+        of_tasks = [need for need in asked if need.get("task_id") and need["task_id"] in current]
+        if len(of_tasks) == 1 and of_tasks[0].get("what"):
+            return _standing("needs_you", str(of_tasks[0]["what"]), "", moving, system)
+        if of_tasks:
+            return _standing(
+                "needs_you", f"it needs you for {_count(len(of_tasks), 'thing', 'things')}", ASKS, moving, system
+            )
+        if improving:
+            return _standing("held", *IMPROVING, moving, system)
     if status in HELD:
         return _standing("held", *HELD[status], moving, system)
     if moving:
@@ -68,7 +95,7 @@ def of(status: str, tasks: list[dict[str, Any]], needs: Callable[[], list[dict]]
         return _standing(
             "needs_you",
             f"nothing in it is moving, and it needs you for {_count(len(asked), 'thing', 'things')}",
-            "Each one says what to do. The goal goes on as soon as one of them is done.",
+            ASKS,
             0,
             system,
         )

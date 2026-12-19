@@ -38,6 +38,7 @@ BY_GOAL = (
     "costs.daily_cost",
     "costs.hourly_cost",
     "planner.base_fix",
+    "planner.document_fix",
     "planner.document_review",
     "planner.filing",
     "planner.goal_embedding",

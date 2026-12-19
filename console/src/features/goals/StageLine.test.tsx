@@ -24,3 +24,11 @@ test("a goal that goes through every stage has no flag, and one with a single st
   show({ stages: ["build"], stage: "build", stop: "build", ended: false });
   expect(screen.queryByTestId("stage-line")).toBeNull();
 });
+
+test("a spec goal's line has Improve between Review and Plan", () => {
+  show({ stages: ["review", "improve", "plan", "build"], stage: "improve", stop: "improve", ended: false });
+  const line = screen.getByTestId("stage-line");
+  expect(line.textContent).toBe("Review·Improve·Plan·Build");
+  expect(line.querySelector("[data-current=true]")?.getAttribute("data-stage")).toBe("improve");
+  expect(screen.getByRole("img", { name: "Stops after Improve" })).toBeTruthy();
+});

@@ -15,6 +15,7 @@ import re
 import threading
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from meta_harness import fallback, github_user, outside, shown
 from meta_harness import said as plain_words
@@ -65,8 +66,15 @@ SEND_TO_SELF_HEALING = "send_to_self_healing"
 # A goal whose document's review found something that blocks, or did not finish (document_review.asks): its owner
 # presses Review again, once the document is changed where it lives, or Accept as it is.
 REVIEW_DOCUMENT = "review_document"
-# A goal that stopped after its document's review: Plan this document moves its stop on to plan, and plans it.
+# A goal that stopped after its document's review or its improvement: Plan this document moves its stop on to plan,
+# and plans it.
 PLAN_DOCUMENT = "plan_document"
+# A goal that stopped after its document's review: Improve this document moves its stop on to improve, and fixes the
+# document in a pull request (document_improve.py).
+IMPROVE_DOCUMENT = "improve_document"
+# A goal whose fix of its document ended without landing (document_improve.asks): Improve again, Review again, or
+# Accept as it is.
+IMPROVE_AGAIN = "improve_again"
 # The actions a task's or an issue's own state decides, whatever the model wrote: a review no fix settled is
 # settled on the spot (merge as is, try another fix), a failed task gets what lifts its cause (after_failure), an
 # issue held for its size is split or run as one, and a plan that cannot be approved is planned again, never
@@ -758,6 +766,8 @@ def for_goal(
     now: datetime | None = None,
     limits: list[dict] | None = None,
     review: dict | None = None,
+    improve: dict | None = None,
+    fixable: bool = False,
 ) -> list[dict]:
     """What the goal needs from the operator now, from its records alone, each as the action a page offers:
     most urgent first, `MAX_FOR_GOAL` at most. No model has a say, so a page that lists goals (the Overview)
@@ -777,7 +787,9 @@ def for_goal(
     its need.
 
     review: what the goal's document review asks its owner (document_review.asks): how many findings block, or why
-    it did not finish. None while it asks nothing.
+    it did not finish. None while it asks nothing. improve: why its fix of its document ended without landing
+    (document_improve.asks). fixable: Improve this document would leave Muxxy something to fix
+    (document_improve.fixable).
 
     Each is what `actionable` answers, with the goal it is about (`goal_id`) and that goal's label, which
     splitting a held issue needs."""
@@ -832,14 +844,33 @@ def for_goal(
     # plan. A YOLO goal waits for it too, since building is what its owner chose not to do yet.
     if goal_moves.planned_only(goal):
         found.insert(0, {"what": "", "ref": "", "action": "build_plan", "task_id": "", "pr_url": ""})
-    # The person asked for a review only: it is done, and nothing is planned until they press Plan this document.
-    if goal_types.next_stage(goal) == goal_types.PLAN:
-        ended = {"ending": goal_types.ending(goal) or ""}
-        found.insert(0, {"what": "", "ref": "", "action": PLAN_DOCUMENT, "task_id": "", "pr_url": "", **ended})
+    # The person asked for a review or an improvement only: it is done, and nothing more happens until they press
+    # the next stage's button.
+    if goal_types.next_stage(goal) in (goal_types.IMPROVE, goal_types.PLAN):
+        ended: dict[str, Any] = {"ending": goal_types.ending(goal) or ""}
+        if goal_types.next_stage(goal) == goal_types.IMPROVE:
+            # Whether the press leaves Muxxy something to fix: its sentence says so when it does not.
+            ended["fixes"] = bool(fixable)
+        action = IMPROVE_DOCUMENT if goal_types.next_stage(goal) == goal_types.IMPROVE else PLAN_DOCUMENT
+        found.insert(0, {"what": "", "ref": "", "action": action, "task_id": "", "pr_url": "", **ended})
     # A document review that blocks waits on its owner, as a plan's approval does, whatever the goal's autonomy.
     if review:
         wait = {"what": "", "ref": "", "action": REVIEW_DOCUMENT, "task_id": "", "pr_url": ""}
-        found.insert(0, {**wait, "blocking": int(review.get("blocking") or 0), "why": str(review.get("why") or "")})
+        found.insert(
+            0,
+            {
+                **wait,
+                "blocking": int(review.get("blocking") or 0),
+                "why": str(review.get("why") or ""),
+                "questions": bool(review.get("questions")),
+                "improve": bool(review.get("improve")),
+                "limit": int(review.get("limit") or 0),
+            },
+        )
+    # A fix of the document that ended without landing waits on its owner, whatever the goal's autonomy.
+    if improve:
+        wait = {"what": "", "ref": "", "action": IMPROVE_AGAIN, "task_id": "", "pr_url": ""}
+        found.insert(0, {**wait, "why": str(improve.get("why") or "")})
     # A waiting goal whose awaited goal stopped: it would wait on a goal that is not moving. It may start now when
     # its start finds something to plan. Otherwise the step is the stopped goal's, and the need opens that goal.
     if stuck := stuck_awaited(goal, awaited or []):
@@ -1708,8 +1739,13 @@ ASKS = {
     "build_plan": "Build this plan",
     # A goal's document review found something that blocks, or did not finish: Review again, or Accept as it is.
     REVIEW_DOCUMENT: "Decide on the document's review",
-    # A goal that stopped after its document's review: nothing is planned until Plan this document.
+    # A goal that stopped after its document's review or its improvement: nothing is planned until Plan this
+    # document.
     PLAN_DOCUMENT: "Plan this document",
+    # A goal that stopped after its document's review: nothing is fixed until Improve this document.
+    IMPROVE_DOCUMENT: "Improve this document",
+    # A goal whose fix of its document ended without landing: Improve again, Review again, or Accept as it is.
+    IMPROVE_AGAIN: "Decide on the document's fix",
     "merge": "Merge",
     "settle_review": "Decide on the review",
     "retry": "Retry or fix",
@@ -1905,9 +1941,20 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == "accept_fix":
         return "The planner drafted a fix for gaps in this goal's plan. Accepting it makes a new plan version."
     if action == REVIEW_DOCUMENT:
-        return plain_words.review_waits(int(need.get("blocking") or 0), str(need.get("why") or ""))
+        if need.get("limit"):
+            return plain_words.review_limit(int(need["limit"]))
+        return plain_words.review_waits(
+            int(need.get("blocking") or 0),
+            str(need.get("why") or ""),
+            questions=bool(need.get("questions")),
+            improve=bool(need.get("improve")),
+        )
     if action == PLAN_DOCUMENT:
         return plain_words.review_done(str(need.get("ending") or ""))
+    if action == IMPROVE_DOCUMENT:
+        return plain_words.improve_next(str(need.get("ending") or ""), bool(need.get("fixes", True)))
+    if action == IMPROVE_AGAIN:
+        return plain_words.improve_waits(str(need.get("why") or ""))
     if action == "build_plan":
         count = len((plan or {}).get("drafts") or [])
         written = (

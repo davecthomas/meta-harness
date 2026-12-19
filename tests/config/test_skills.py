@@ -93,6 +93,7 @@ def test_a_locked_skill_is_always_the_shipped_files_and_every_other_skill_is_ope
         "no-ai-slop2",
         "adversarial-plan-review",
         "document-review",
+        "document-improve",
         "speak-simply",
         "design-and-scope",
         "talk-with-muxxy",

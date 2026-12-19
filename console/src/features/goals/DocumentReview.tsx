@@ -1,15 +1,42 @@
 import { useMemo } from "react";
-import { Alert, Badge, Group, Paper, Stack, Text } from "@mantine/core";
-import { api, type Goal } from "../../api";
+import { Alert, Anchor, Badge, Group, Paper, Stack, Text } from "@mantine/core";
+import { api, type DocumentFixShown, type Goal } from "../../api";
 import { useData } from "../../data";
 import { SectionTitle } from "../../components/ui";
 import { AsWritten, Details } from "../../components/Said";
 import { needsOfGoal, useNeedsYou } from "../overview/needsYou";
 import { NeedButton } from "./needActions";
+import { issueUrl } from "../trackers/refs";
 import type { DocumentFinding, DocumentReviewShown } from "./api";
 
-// The needs this part draws: a review that found something that blocks, and a goal that stopped after its review.
-const DOCUMENT_NEEDS = new Set(["review_document", "plan_document"]);
+// The needs this part draws: a review that found something that blocks, a goal that stopped after its review or its
+// improvement, and a fix of the document that ended without landing.
+const DOCUMENT_NEEDS = new Set(["review_document", "improve_document", "improve_again", "plan_document"]);
+// The needs that wait on a decision about the document, drawn in orange; the others are a next stage's button.
+const DECIDE = new Set(["review_document", "improve_again"]);
+
+// Where the newest fix of the document stands, in one line (planner/document_improve.py shown). Nothing for a fix
+// that ended: its need says why, beside its buttons.
+function fixLine(fix: DocumentFixShown): string {
+  const where = fix.new ? `a new file, ${fix.path} in ${fix.repo}` : `${fix.path} in ${fix.repo}`;
+  if (fix.state === "filing") return `Muxxy is filing the issue that fixes the document in ${where}.`;
+  if (fix.state === "running") return fix.pr_url ? `Muxxy fixed the document in ${where}, and its pull request is open.` : `Muxxy is fixing the document in ${where}.`;
+  if (fix.state === "landed") return `The fix of the document in ${where} merged.`;
+  return "";
+}
+
+// The newest fix of the document: where it stands, with its pull request or its issue.
+function DocumentFix({ fix }: { fix: DocumentFixShown }) {
+  const line = fixLine(fix);
+  if (!line) return null;
+  const link = fix.pr_url ?? issueUrl(fix.ref ?? "");
+  return (
+    <Group gap="xs" data-testid="document-fix">
+      <Text size="sm">{line}</Text>
+      {link && <Anchor size="sm" href={link} target="_blank" rel="noreferrer">{fix.pr_url ? "Open the pull request" : "Open the issue"}</Anchor>}
+    </Group>
+  );
+}
 
 // One finding that blocks and is still open: where in the document, what is wrong, and the change that would settle it
 // or the question for the author. Settled in the document itself: Review again reads it once it changes.
@@ -64,8 +91,9 @@ export function DocumentReview({ goal }: { goal: Goal }) {
           </Text>
         )}
         {review?.summary && review.started && <Details label="The reviewer's summary"><AsWritten>{review.summary}</AsWritten></Details>}
+        {goal.document_fix && <DocumentFix fix={goal.document_fix} />}
         {needs.map((need) => (
-          <Alert key={need.key ?? need.action} color={need.action === "review_document" ? "orange" : "cyan"} variant="light" data-need-key={need.key}>
+          <Alert key={need.key ?? need.action} color={DECIDE.has(need.action ?? "") ? "orange" : "cyan"} variant="light" data-need-key={need.key}>
             <Stack gap="xs" align="flex-start">
               <Text size="sm">{need.what}</Text>
               <NeedButton need={need} planning={false} goalId={goal.id} label={goal.label ?? null} onDone={() => undefined} />
