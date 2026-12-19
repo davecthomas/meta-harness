@@ -8,7 +8,7 @@ import { GoalChanges } from "./GoalChanges";
 import { GOAL_TABS, openingTab, type GoalTabProps } from "./tabs";
 import { NeedMark, needTab, useTabNeeds } from "./tabs/needMarks";
 import { STEP_EVENTS } from "../tasks/path";
-import { api, trackerTitle, goalStatus, goalTitle, type Goal, type GoalMove, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
+import { api, trackerTitle, goalLabel, goalStatus, goalTitle, type Goal, type GoalMove, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
 import { goalSource } from "../trackers/refs";
 import { RunningTimer } from "./RunningTimer";
 import { WatchLine } from "./WatchLine";
@@ -369,7 +369,7 @@ export function GoalPage() {
             </Text>
             <DescriptionField goal={goal} readOnly={!open} />
             {open && <ImproveLink goal={goal} />}
-            <Group gap="xs"><StatusBadge status={goalBadge(goal)} label={goal.ending && goalBadge(goal) === goal.ending ? goal.ending_said : null} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
+            <Group gap="xs"><StatusBadge status={goalBadge(goal)} label={goalLabel(goal, goalBadge(goal))} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
             <StageLine goal={goal} />
           </Stack>
       <WatchLine goal={goal} open={open} onChanged={reload} />

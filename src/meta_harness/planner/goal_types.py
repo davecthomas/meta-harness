@@ -321,9 +321,16 @@ def columns(alias: LiteralString = "") -> LiteralString:
 
 def stage_and_ending(goal: Mapping[str, Any]) -> dict[str, str | None]:
     """The stage the goal is in (worked out by stage_from, which stands in for the stored column where its status
-    says it) and how it ended, as a page shows them beside its status. A row read with its status and ASKED_COLUMNS is
-    enough."""
-    return {"stage": stage_from(goal, kept_in(goal)), "ending": ending(goal)}
+    says it), how it ended, and the words for its ending (`ending_said`, "" for none), as a page shows them beside its
+    status. A row read with its status and ASKED_COLUMNS is enough, so a short list of goals says an ending in the
+    same words as the goal's own read."""
+    kept = kept_in(goal)
+    ended = ending(goal)
+    return {
+        "stage": stage_from(goal, kept),
+        "ending": ended,
+        "ending_said": said.ending(ended, int(kept.stage_open_findings or 0)),
+    }
 
 
 def give(goals: list[dict[str, Any]]) -> None:
@@ -336,7 +343,6 @@ def give(goals: list[dict[str, Any]]) -> None:
         goal["stages"] = list(type_from(goal, kept).stages)
         goal["stop"] = stop_from(goal, kept)
         goal.update(stage_and_ending(goal))
-        goal["ending_said"] = said.ending(goal["ending"], int(kept.stage_open_findings or 0))
         for column in store.TYPE_COLUMNS:
             if column != "stage":
                 goal.pop(column, None)

@@ -342,7 +342,24 @@ test.each([
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0].stops_after).toBe(sent);
-  expect(created[0]).not.toHaveProperty("plan_only");
+  // plan_only goes beside a stop after the plan, for a planner from before stops_after.
+  if (sent === "plan") expect(created[0].plan_only).toBe(true);
+  else expect(created[0]).not.toHaveProperty("plan_only");
+});
+
+test("Stop after offers only the stages the planner says a goal from a document may stop after", async () => {
+  const types = { types: [{ name: "spec", stages: ["review", "plan", "build"], may_stop_after: ["plan", "build"], comes_from: "text", sysadmin: false }] };
+  stub([], [], (url) =>
+    url === "/v1/goals/types" ? respond(types) : url === "/v1/goals/draft-from-spec" ? respond({ title: "Data export", statement: "Users can export their data as CSV.", spec: "exports-prd.md" }) : null,
+  );
+  show();
+  await pick("spec");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  const stops = within(await screen.findByTestId("stop-after"));
+  await waitFor(() => expect(stops.queryByRole("radio", { name: "Review" })).toBeNull());
+  expect(stops.getByRole("radio", { name: "Plan" })).toBeTruthy();
+  expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
 });
 
 // The form under a data router, so leaving it can be blocked and asked about.

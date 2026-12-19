@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { Anchor, Badge, Button, Checkbox, Group, Progress, SegmentedControl, Select, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
-import { goalTitle, api, type Goal } from "../../api";
+import { goalLabel, goalTitle, api, type Goal } from "../../api";
 import { goalBadge } from "../../components/Outside";
 import { useReadPages } from "../../readPages";
 import { Refreshing } from "../../components/Refreshing";
@@ -36,7 +36,7 @@ const HEADS: Head[] = HEAD.map((name) => (COLUMN_TIPS[name] ? [name, COLUMN_TIPS
 function goalCells(g: Goal) {
   return {
     name: <TitleLink to={`/goals/${g.id}`} title={goalTitle(g)} id={g.id} />,
-    status: <StatusBadge status={goalBadge(g)} />,
+    status: <StatusBadge status={goalBadge(g)} label={goalLabel(g, goalBadge(g))} />,
     cost: costOf(g) === null ? (
       <Tooltip label={`The cost could not be read: ${g.cost_unknown ?? "no answer"}. Reload to try again.`} multiline w={280}>
         <Text size="sm" c="dimmed" td="underline">unknown</Text>

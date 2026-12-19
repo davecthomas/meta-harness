@@ -6,7 +6,7 @@ import { OPEN_STATUSES, PAGE } from "./goalsToWaitFor";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import { refInPath } from "../trackers/refs";
 import { WRITING } from "../narratives/api";
-import type { Diagnosis, Goal, GoalShown, IssueLink, MhEvent, Page } from "../../api";
+import type { Diagnosis, Goal, GoalShown, IssueLink, MhEvent, Page, Stage } from "../../api";
 import type { Served } from "../../said";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 import type { DescriptionsFound, FoundKey, IssueList } from "./issueFinder";
@@ -223,6 +223,15 @@ export interface DocumentReviewShown {
   // Which findings are which, by id: open and blocking, open advice, and settled (fixed, revised or dismissed).
   groups: { blocking: string[]; advice: string[]; settled: string[] };
   counts: { found: number; fixed: number; open: number; advice: number };
+}
+
+// A goal type as the planner serves it (GET /v1/goals/types).
+export interface GoalTypeShown {
+  name: string;
+  stages: Stage[];
+  may_stop_after: Stage[];
+  comes_from: string;
+  sysadmin: boolean;
 }
 
 export interface PlanVersion { version: number; source: string; created_by: string; created_at: string; note: string | null; stopped_at: string | null; tasks: number; problems: number }
@@ -649,6 +658,9 @@ export const goalsApi = {
   // The system's parallel limit, which a goal inherits and may lower.
   // The most one goal may spend (the task policy's max_goal_usd), read with no goal so New goal can hold a budget to it.
   budgetCeiling: () => read<{ ceiling_usd: string }>("/v1/goals/budget-ceiling", { on: ["config"] }),
+  // Every goal type, as New goal offers them (planner/goal_types.py served): its stages in order and the stages it
+  // may stop after, which Stop after offers.
+  goalTypes: () => read<{ types: GoalTypeShown[] }>("/v1/goals/types", { on: ["config"] }),
   limits: () => read<{ max_parallel: number | null; max_sandboxes: number | null; track_new_tasks?: boolean }>("/v1/limits", { on: ["config"] }),
   createGoal: (body: Record<string, unknown>) => send<Goal>("/v1/goals", { method: "POST", body: JSON.stringify(body) }, { changes: [{ kinds: ["goal", "needs"] }] }),
   // Goals from labels: every label on the registered repos' open issues, a label's issues, and a drafted goal.

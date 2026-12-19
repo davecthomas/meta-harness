@@ -318,8 +318,11 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     // A goal that stopped after its document's review: plan the document.
     case "plan_document":
       return <BuildPlan goalId={goalId} onDone={onDone} command={GOAL.plan_document} />;
-    // A document's review found something that blocks: review it again once the document is changed, or go on.
+    // A document's review found something that blocks: review it again once the document is changed, or go on. Away
+    // from the goal's page the findings come first, as Approve the plan opens the plan: the button opens the goal at
+    // them, where these two buttons are.
     case "review_document":
+      if (away) return <Button size="xs" color="orange" onClick={openNeed("review_document")}>Open the findings</Button>;
       return (
         <Group gap="xs" wrap="wrap">
           <CommandButton command={GOAL.review_document} given={{ goal: goalId }} size="xs" color="teal" doing="Starting…" leftSection={<IconRefresh size={14} />} onDone={onDone} />

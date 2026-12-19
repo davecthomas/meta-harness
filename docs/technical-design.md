@@ -1322,13 +1322,15 @@ its watch after the create route saves it. The places that ask:
 The planner serves no type column. `goal_types.give` takes the type columns off each goal row it serves and puts on
 the type's stages (`stages`), the stage the goal is in, worked out in place of the stored column where the status
 says it, the stage it stops after (`stop`), how it ended and that ending in words (`ending_said`, from `said.ending`:
-"Reviewed: ready to build", "Accepted with N open findings" with N from `stage_open_findings`, and "Planned").
+"Reviewed: ready to build", "Accepted with N open findings" with N from `stage_open_findings`, "Accepted without a
+review" and "Planned").
 `service.rows` gives each row, and so do the other answers with a goal row: create, pause, Build this plan, Plan this
 document, cancel, complete, reopen and raise budget (`goal_types.as_served`). A short list of goals reads the columns
-the questions need (`goal_types.ASKED_COLUMNS`) and serves each goal's `started_at`, `stage` and `ending` beside its
-status: the search, similar goals, a repo's open goals, a goal started from What's left and next steps' started
-goals. The console's `goalStatus` draws each of them, so a goal that stopped after its plan reads Planned everywhere,
-and the goal's badge shows `ending_said`. A goal served with no `ending`, as from an older planner during a deploy,
+the questions need (`goal_types.ASKED_COLUMNS`) and serves each goal's `started_at`, `stage`, `ending` and
+`ending_said` beside its status (`goal_types.stage_and_ending`): the search, similar goals, a repo's open goals, a
+goal started from What's left and next steps' started goals. The console's `goalStatus` draws each of them, so a
+goal that stopped after its plan reads Planned everywhere. Wherever a goal's badge shows its ending, it shows
+`ending_said` (`goalLabel`); the console's status table gives an ending only its color and meaning. A goal served with no `ending`, as from an older planner during a deploy,
 reads Planned when its status is `paused`, it plans only, and it has an approved plan. A stage line under the badge
 (`StageLine.tsx`) names the stages in order, marks the one the goal is in and flags the one it stops after.
 
@@ -1336,8 +1338,10 @@ The next stage's button moves the stop one stage on and runs that stage. **Plan 
 `plan_document`, through the resume route) moves a reviewed goal from `review` to `plan`, sets its stop to `plan`,
 reads the document where it lives and starts its planning run (`service.plan_document`). **Build this plan** moves
 the stop to `build` as before. New goal's Which spec? asks **Stop after** (Review, Plan or Build, with Build picked)
-in place of the plan-only switch, and sends `stops_after`. The create route refuses a stop the type does not offer,
-and writes `plan_only` beside a stop of `plan`. Every other start keeps the switch.
+in place of the plan-only switch. It offers the stages the type may stop after, as `GET /v1/goals/types` serves them
+(`may_stop_after`), and sends `stops_after`, with `plan_only` beside a stop of `plan` for a planner from before
+`stops_after`. The create route refuses a stop the type does not offer, and writes `plan_only` beside a stop of
+`plan`. Every other start keeps the switch.
 
 ### Reviewing a document
 
@@ -1378,7 +1382,9 @@ The document is the shared review run's second subject (`document_review.Documen
   `GET /v1/needs`) offers **Review again** (`POST /v1/goals/{id}/document-review`), which reads the document again
   and reviews it, and **Accept as it is** (`POST /v1/goals/{id}/document-review/accept`), which leaves the findings
   open and moves the goal on. A review that did not finish waits with the same two buttons. Every goal waits this
-  way, whatever its stop.
+  way, whatever its stop. Away from the goal's page, the need's button is **Open the findings**, which opens the
+  goal at them, as Approve the plan opens the plan. Accept on a goal whose review never ran ends it "Accepted
+  without a review" (`unreviewed`), and Accept while a review runs is answered that a review is running.
 - **The end of the review.** With no finding that blocks, or once accepted, a goal that stops after its review
   pauses with its ending, `reviewed` or `accepted`, and offers Plan this document. Any other moves to `plan` and
   starts its planning run. The planning prompt of a goal whose document went through review lists the findings still open

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Anchor, Button, Group, Loader, Paper, Stack, Text } from "@mantine/core";
 import { IconExternalLink } from "@tabler/icons-react";
 import { useAction } from "../../action";
-import { api, goalStatus, type GoalShown } from "../../api";
+import { api, goalLabel, goalStatus, type GoalShown } from "../../api";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
 import { StatusBadge, SubTitle, when } from "../../components/ui";
@@ -53,7 +53,7 @@ function SimilarRow({ goal, onNotDuplicate }: { goal: SimilarGoal; onNotDuplicat
         <Stack gap={2} style={{ flex: "1 1 260px", minWidth: 0 }}>
           <Text size="sm" fw={500} style={{ overflowWrap: "anywhere" }}>{goal.title}</Text>
           <Group gap="xs">
-            <StatusBadge status={goalStatus(goal)} />
+            <StatusBadge status={goalStatus(goal)} label={goalLabel(goal)} />
             <Text size="xs" c="dimmed">since {when(goal.since)} · {percent(goal.score)}</Text>
           </Group>
         </Stack>

@@ -5,7 +5,8 @@ import { TIPS } from "../../help/tips";
 import { Anchor, Button, Checkbox, Group, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconListCheck } from "@tabler/icons-react";
 import type { ReactNode } from "react";
-import { type IssueSource, type Stage, type Tracker, STAGE_LABEL, STAGES } from "../../../api";
+import { api, type IssueSource, type Stage, type Tracker, STAGE_LABEL, STAGES } from "../../../api";
+import { useData } from "../../../data";
 import { GoalTrackerFields } from "../../trackers/GoalTrackerFields";
 import { speaking } from "../../speech/SpeakButton";
 import { LabelField } from "../LabelField";
@@ -76,6 +77,11 @@ export function MadeOfStep(props: {
   // The tracker's switches, which a locked tracker shows as they were saved.
   const switches = asked.filter((s) => !s.required && s.name !== "parent");
   const question = watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which spec?" : "What should it do?";
+  // Stop after offers the stages the goal's type may stop after, as the planner serves them (GET /v1/goals/types);
+  // every stage until they are read.
+  const types = useData(offers(source, "stop_after") ? api.goalTypes() : null).data;
+  const mayStopAfter = types?.types?.find((kind) => kind.name === source)?.may_stop_after;
+  const stopChoices = STAGES.filter((stage) => !mayStopAfter || mayStopAfter.includes(stage));
   return (
     <StepPanel n={3} question={question} answer={form.madeAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} hint={asksChange ? "Open it to add issues or describe a change." : undefined} onEdit={props.onEdit}>
       {locked.has("title") && <LockedValue lead="Title.">{title}</LockedValue>}
@@ -193,7 +199,7 @@ export function MadeOfStep(props: {
           <Stack gap={4}>
             <LabelTip label="Stop after" info={TIPS.stopAfter} />
             <SegmentedControl
-              data={STAGES.map((stage) => ({ value: stage, label: STAGE_LABEL[stage] }))}
+              data={stopChoices.map((stage) => ({ value: stage, label: STAGE_LABEL[stage] }))}
               value={stopAfter}
               onChange={(value) => form.setStopAfter(value as Stage)}
               data-testid="stop-after"

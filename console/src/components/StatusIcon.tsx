@@ -59,6 +59,7 @@ const ICONS: Record<string, Icon> = {
   reviewing: IconFileSearch,
   reviewed: IconFileCheck,
   accepted: IconFileCheck,
+  unreviewed: IconFileCheck,
   planning: IconPencil,
   active: IconPlayerPlay,
   paused: IconPlayerPause,

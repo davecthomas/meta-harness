@@ -35,3 +35,24 @@ test("a goal the palette finds that stopped after its plan reads Planned", async
   expect(screen.getByText("Not started.")).toBeTruthy();
   expect(screen.queryByText("Paused.")).toBeNull();
 });
+
+test("a goal the palette finds that was accepted with findings open reads the planner's words for it", async () => {
+  const goals = [
+    { id: "g-3", title: "Export the files", status: "paused", started_at: "2026-12-01T00:00:00Z", stage: "review", ending: "accepted", ending_said: "Accepted with 2 open findings" },
+  ];
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(new Response(JSON.stringify({ goals, tasks: [] }), { status: 200, headers: { "Content-Type": "application/json" } })),
+  );
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/"]}>
+        <CommandPalette admin={false} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  fireEvent.change(await screen.findByLabelText("Search the console"), { target: { value: "export" } });
+
+  expect(await screen.findByText("Accepted with 2 open findings.")).toBeTruthy();
+  expect(screen.queryByText("Accepted with open findings.")).toBeNull();
+});

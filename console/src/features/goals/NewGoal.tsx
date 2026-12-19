@@ -542,7 +542,8 @@ export function NewGoal() {
       ...(follow ? { follows: follow } : {}),
       ...(started && waits ? { start_after: startAfter } : {}),
       ...(asksEpic ? { create_epic: createEpic } : {}),
-      ...(stopsAfter ? { stops_after: stopsAfter } : plansOnly ? { plan_only: true } : {}),
+      // plan_only beside a stop after the plan, so a planner from before stops_after stops it there too.
+      ...(stopsAfter ? { stops_after: stopsAfter, ...(stopsAfter === "plan" ? { plan_only: true } : {}) } : plansOnly ? { plan_only: true } : {}),
       ...(source === "spec" && spec ? { spec } : {}),
       // Where its issues come from: issues that exist, which its plan decides on, or its plan's own.
       modality: (source === "issues" && !untracked) || watching ? "fix" : "feature",

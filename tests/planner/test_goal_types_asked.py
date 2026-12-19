@@ -519,6 +519,7 @@ def test_a_goal_started_from_whats_left_is_shown_with_its_stage_and_ending():
         "started_at": approved.isoformat(),
         "stage": "plan",
         "ending": "planned",
+        "ending_said": "Planned",
     }
     assert set(goal_types.ASKED_COLUMNS) <= set(row), "the query reads every column the questions of a row read"
 
