@@ -109,7 +109,7 @@ def test_the_source_of_an_existing_goal_is_filled_only_where_a_saved_spec_proves
     migration = Path(store.__file__).parent / "migrations" / "0064_goal_source.sql"
     fill = [line for line in migration.read_text().splitlines() if line.startswith("UPDATE")][0]
     with db.connect() as conn:
-        specs.save(conn, specced["id"], "old-prd.md", "Text", "dave")
+        specs.save(conn, specced["id"], "old-prd.md", "Text", "dave", specs.Lives(specs.UPLOAD))
         conn.execute("UPDATE planner.goal SET source = NULL WHERE id = ANY(%s)", ([old["id"], specced["id"]],))
         conn.execute(fill)
     assert _source(client, specced["id"]) == ["old-prd.md"]

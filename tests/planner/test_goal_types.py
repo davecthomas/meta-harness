@@ -149,7 +149,7 @@ def test_a_goal_with_no_stored_type_gets_it_worked_out_from_its_fields_and_its_s
             # A stored type is the goal's type, whatever its fields say.
             "describe-stored": goal_rows.insert(conn, by, goal_type="describe"),
         }
-        specs.save(conn, made["spec"], "exports-prd.md", "Export the data.", by)
+        specs.save(conn, made["spec"], "exports-prd.md", "Export the data.", by, specs.Lives(specs.UPLOAD))
         found = {name: goal_types.of(conn, store.get(conn, goal_id)).name for name, goal_id in made.items()}
 
     assert found == {

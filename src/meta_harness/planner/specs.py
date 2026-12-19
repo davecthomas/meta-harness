@@ -53,8 +53,9 @@ class Lives:
     ref: str | None = None
 
 
-def save(conn: psycopg.Connection, goal_id: str, name: str, body: str, who: str, lives: Lives = Lives()) -> None:
-    """Keeps the goal's specification and where it lives, in place of one it had."""
+def save(conn: psycopg.Connection, goal_id: str, name: str, body: str, who: str, lives: Lives) -> None:
+    """Keeps the goal's specification and where it lives, in place of one it had. Every caller says where it lives,
+    so a new text never keeps the place of the one it replaces."""
     with conn.transaction():
         conn.execute(
             "INSERT INTO planner.goal_spec (goal_id, name, body, created_by, source, repo, path, ref) "

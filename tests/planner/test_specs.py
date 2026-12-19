@@ -5,7 +5,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness.planner import epics
+from meta_harness.planner import epics, specs
 from meta_harness.planner.tracker import Issue, TrackerError
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -458,6 +458,17 @@ def test_a_spec_saved_with_no_source_counts_as_an_upload(world):
         stored = conn.execute("SELECT source FROM planner.goal_spec WHERE goal_id = %s", (goal["id"],)).fetchone()
 
     assert stored == (None,)
+    assert _kept(client, goal) == ("upload", None, None, None)
+
+
+def test_a_spec_saved_again_keeps_where_the_new_one_lives_and_nothing_of_the_old(world):
+    from meta_harness import db
+
+    client, *_ = world
+    goal = _goal(client, spec={"name": "docs/exports-prd.md", "text": SPEC, "source": "file", "repo": REPO})
+    with db.connect() as conn:
+        specs.save(conn, goal["id"], "exports-prd.md", SPEC, "dave", specs.Lives(specs.UPLOAD))
+
     assert _kept(client, goal) == ("upload", None, None, None)
 
 
