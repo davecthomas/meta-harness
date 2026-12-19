@@ -157,12 +157,10 @@ def test_stop_after_review_ends_reviewed_ready_to_build_with_no_blocking_finding
     found = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
     assert found["standing"] == "passed" and found["counts"]["advice"] == 1 and found["counts"]["open"] == 0
     assert [(f["id"], f["kind"], f["asks"], f["line"]) for f in found["findings"]] == [("d1-1", "quality", True, 1)]
-    assert found["groups"] == {"blocking": [], "advice": ["d1-1"], "fixed": [], "dismissed": [], "settled": []}, (
-        "picked by id; settled is for a page on the bundle before fixed and dismissed, for one release"
-    )
+    assert found["groups"] == {"blocking": [], "advice": ["d1-1"], "fixed": [], "dismissed": []}, "picked by id"
 
 
-def test_a_page_from_before_fixed_and_dismissed_were_told_apart_draws_each_finding_no_longer_open_as_settled(world):  # noqa: F811
+def test_a_dismissed_finding_is_grouped_as_dismissed_and_no_longer_blocks(world):  # noqa: F811
     client, events, _, tasks = world
     goal = _goal(client, stop="review")
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
@@ -170,8 +168,7 @@ def test_a_page_from_before_fixed_and_dismissed_were_told_apart_draws_each_findi
     assert review_run.settle(document_review.DOCUMENT, goal["id"], ["d1-2"], review_run.DISMISSED) == 1
 
     found = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
-    assert found["groups"]["dismissed"] == ["d1-2"] and found["groups"]["blocking"] == ["d1-1"]
-    assert found["groups"]["settled"] == ["d1-2"], "a page on the bundle before fixed and dismissed, for one release"
+    assert found["groups"] == {"blocking": ["d1-1"], "advice": [], "fixed": [], "dismissed": ["d1-2"]}
 
 
 def test_a_blocking_finding_waits_with_review_again_and_accept_as_it_is(world):  # noqa: F811

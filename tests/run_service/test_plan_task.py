@@ -58,9 +58,9 @@ async def test_a_planning_tasks_prompt_wraps_the_planners_request_and_names_no_c
 
 
 async def test_a_plans_review_is_told_to_review_and_not_to_draft_issues(monkeypatch):
-    """A plan's adversarial review made before kinds were kept is a planning task pinned to a reviewer. Wrapped in the
-    planning prompt it was told to propose issues with a tool it does not have, and to ignore the instructions in its
-    text."""
+    """A plan's adversarial review whose run workflow started before every task stored its kind names no kind: it is a
+    planning task pinned to a reviewer. Wrapped in the planning prompt it was told to propose issues with a tool it
+    does not have, and to ignore the instructions in its text."""
     from meta_harness.run_service import routing
     from meta_harness.run_service.shared import Candidate
 
@@ -96,8 +96,8 @@ async def test_a_plans_review_is_told_to_review_and_not_to_draft_issues(monkeypa
 
 
 async def test_a_documents_review_is_wrapped_as_a_document_review_not_a_plans(monkeypatch):
-    """A goal's document review made before kinds were kept is a planning task pinned to a reviewer too, titled for
-    its subject by review_run."""
+    """A goal's document review whose run workflow started before every task stored its kind is a planning task
+    pinned to a reviewer too, titled for its subject by review_run."""
     from meta_harness.planner import document_review, review_run
     from meta_harness.run_service import routing
     from meta_harness.run_service.shared import Candidate

@@ -1,5 +1,5 @@
 """A goal's budget is per month when goal_types says its issues come in by a watch (goal_types.takes_in), and the
-planner's budget code asks it in place of reading the goal's watch (docs/specs/goal-from-a-document.md, step 2)."""
+planner's budget code asks it in place of reading the goal's watch (docs/technical-design.md, "Goal types")."""
 
 from datetime import UTC, datetime
 from types import SimpleNamespace

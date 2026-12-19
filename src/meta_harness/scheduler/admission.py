@@ -43,7 +43,6 @@ dependencies close.
 """
 
 import asyncio
-import re
 import logging
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -531,7 +530,7 @@ class Admission:
         # A goal in planning runs one kind of task: the planning task that drafts its issues. A goal reviewing its
         # document runs only that document's review runs and the task of its fix (`_while_reviewing`).
         planning = goal["status"] == "planning" and task.get("task_type") == "plan"
-        planning = planning or (goal["status"] == "reviewing" and _while_reviewing(goal, task))
+        planning = planning or (goal["status"] == "reviewing" and _while_reviewing(task))
         # A goal stopped by its budget that the budget policy no longer stops: its next sweep makes it active.
         if goal["status"] == "budget_exhausted" and goal.get("budget_policy") == "track":
             return Hold("goal_status", f"goal {goal_id} is starting again", {"goal_id": goal_id, "status": "active"})
@@ -590,28 +589,11 @@ async def _read(limit: int | Callable[[], int]) -> int:
     return limit if isinstance(limit, int) else await asyncio.to_thread(limit)
 
 
-def _while_reviewing(goal: dict, task: dict) -> bool:
+def _while_reviewing(task: dict) -> bool:
     """Whether a goal reviewing its document runs the task while it holds every other: a review of its document
     (planner/document_review.py) or its fix (planner/document_improve.py), with that task's own review and fix runs.
     The task's kind says which (kinds.WHILE_REVIEWING)."""
-    kind = kinds.of(task)
-    if kind is None:
-        return _before_kinds(goal, task)
-    return kind in kinds.WHILE_REVIEWING
-
-
-# How the external ref of a document review's task starts (planner/document_review.py REF), for a task made before
-# kinds were kept (`_before_kinds`).
-_REVIEW_REF = re.compile(r"^document-review(-asked)?:")
-
-
-def _before_kinds(goal: dict, task: dict) -> bool:
-    """`_while_reviewing` for a task made before kinds were kept (tests/test_compat.py LEGACY): a review of the
-    document by its external ref, or the fix under way as the planner serves the goal (`document_fix`)."""
-    if task.get("task_type") == "plan" and _REVIEW_REF.search(str(task.get("external_ref") or "")):
-        return True
-    fix = goal.get("document_fix") or {}
-    return fix.get("state") == "running" and bool(fix.get("task_id")) and fix.get("task_id") == task.get("id")
+    return kinds.of(task) in kinds.WHILE_REVIEWING
 
 
 def _tasks(count: int) -> str:

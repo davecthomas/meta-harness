@@ -103,7 +103,6 @@ from meta_harness.planner import (
     goal_save,
     goal_cleanup,
     goal_types,
-    document_fix,
     document_flow,
     document_lives,
     document_improve,
@@ -287,8 +286,8 @@ class GoalIn(BaseModel):
     create_epic: bool | None = None
     # The stage the goal stops after (goal_types): one its type offers. Left out: its type's last stage.
     stops_after: goal_types.Stop | None = None
-    # Sent alone by a New goal page loaded before stops_after and saved after a deploy: True asks for a stop after
-    # plan (goal_types.asked_stop). Read until the column goes (tests/test_compat.py).
+    # Sent alone by a New goal page loaded before stops_after, its form half filled: True asks for a stop after plan
+    # (goal_types.asked_stop). Only the request carries it: the goal stores its stop alone.
     plan_only: bool | None = None
     # The goal this one continues, by id (follow_on.py): its page links back, and its planning reads that goal's
     # record. Set by Add follow-on goal on a goal's Next steps.
@@ -742,8 +741,7 @@ def create_app(
 
     def fixes_of(goal_id: str, links: list[dict]) -> set[str]:
         """The goal's issues whose task fixes its document (task_kinds.DOCUMENT_FIX), however it ended: no plan plans
-        over one, since the improve stage ran it from its own prompt. A task made before kinds were kept is known as
-        before (fixes_before_kinds).
+        over one, since the improve stage ran it from its own prompt.
 
         Raises:
             PlanError: The Task API would not list the goal's tasks.
@@ -755,15 +753,9 @@ def create_app(
             found = {task["id"]: task for task in membership.current(tasks.list(None, goal_id, None))}
         except TaskApiError as err:
             raise planning.PlanError(f"the goal's tasks could not be read: {err}") from err
-        kind = {task_id: task_kinds.of(found.get(task_id) or {}) for task_id in tasked}
-        fixes = {ref for task_id, ref in tasked.items() if kind[task_id] == task_kinds.DOCUMENT_FIX}
-        before = {ref for task_id, ref in tasked.items() if kind[task_id] is None}
-        return fixes | (fixes_before_kinds(goal_id, before) if before else set())
-
-    def fixes_before_kinds(goal_id: str, refs: set[str]) -> set[str]:
-        """Of these issues of the goal, whose tasks were made before kinds were kept, the ones a fix of its document
-        was filed as (tests/test_compat.py LEGACY)."""
-        return {fix.ref for fix in document_fix.rows(goal_id) if fix.ref in refs}
+        return {
+            ref for task_id, ref in tasked.items() if task_kinds.of(found.get(task_id) or {}) == task_kinds.DOCUMENT_FIX
+        }
 
     def with_latest(goal_id: str) -> tuple[dict, dict | None]:
         """The goal and its newest plan, which tells a stranded intake from one with a plan of its own."""

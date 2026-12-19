@@ -245,12 +245,8 @@ def current(goal_id: str) -> dict | None:
     spec, chars = specs.of(goal_id), shown_chars()
     text = str(spec["text"]) if spec else ""
     cut = bool(found) and document_lives.version(text) == found[-1]["version"] and is_cut(text, chars)
-    # Legacy, for one release: a page still on the bundle before fixed and dismissed reads the findings no longer
-    # open as settled. A later pull request removes it.
-    settled = [f["id"] for f in review["findings"] if f.get("status") != review_run.OPEN]
     return {
         **review,
-        "groups": {**review["groups"], "settled": settled},
         "standing": review_run.standing(found),
         "read_from": found[-1]["read_from"] if found else "",
         "shown_chars": chars if cut else None,

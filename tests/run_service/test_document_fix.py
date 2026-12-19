@@ -1,6 +1,7 @@
 """The fix of a goal's document as the run service meets it (run_service/document_fix.py): the control plane's first
 commit of a document Muxxy read elsewhere, and the merge Muxxy holds for a fix that changes another file. The task is
-a fix by its kind, with its one path on the request; one made before kinds is known by its fix's row (`fix`). No test
+a fix by its kind, with its one path on the request; a request from a run workflow that started before every task
+stored its kind names none, and is known by its fix's row (`fix`). No test
 reaches GitHub: the clone's origin is a local bare repo, and the code host's calls are methods replaced on
 code_hosts.GitHub."""
 
@@ -412,7 +413,8 @@ async def test_a_local_repos_fix_that_changes_another_file_waits_on_its_owner_to
         # By its kind: a fix, whatever its type, and a task of another kind is none, whatever a row says.
         (kinds.DOCUMENT_FIX, "docs", False, activities.DOCUMENT_IMPROVE_TEMPLATE),
         ("", "docs", True, activities.REPO_TEMPLATE),
-        # Made before kinds: a docs task whose fix's row names it, and no task of another type.
+        # From a run workflow that started before every task stored its kind: a docs task whose fix's row names it,
+        # and no task of another type.
         (None, "docs", True, activities.DOCUMENT_IMPROVE_TEMPLATE),
         (None, "docs", False, activities.REPO_TEMPLATE),
         (None, "code", True, activities.REPO_TEMPLATE),
