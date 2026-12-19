@@ -2619,7 +2619,7 @@ def create_app(
             passes.once("titling of a goal", title_one(goal))
         # What happened to the issues another goal had, and to each picked one that did not move, for the console
         # to say once the goal is saved.
-        return {**goal, "said": [*(said or []), *unmoved]}
+        return {**goal_types.as_served(goal), "said": [*(said or []), *unmoved]}
 
     @app.get("/v1/goals")
     def list_goals(
@@ -2643,7 +2643,8 @@ def create_app(
         goal_moves.give(goals)
         # Whether the page shows the goal's plan (plan_pass.planning).
         plan_pass.give(goals)
-        # The stage each goal is in and how it ended, when it stopped after one (goal_types.py).
+        # The stage each goal is in and how it ended, when it stopped after one, in place of its type columns
+        # (goal_types.give). Last, as the type columns go.
         goal_types.give(goals)
         return goals
 
@@ -2738,10 +2739,11 @@ def create_app(
             plan_only=goal_types.stops_after_plan(goal),
             approves_itself=goal.get("autonomy") == yolo.YOLO,
         )
-        # The row every list shows for the goal: how it stands, what it has cost, what a person may do to it.
-        await asyncio.to_thread(rows, [goal])
         # How long the goal has run, worked out from its records so every open page agrees (running_time.py).
         await asyncio.to_thread(running_time.give, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
+        # The row every list shows for the goal: how it stands, what it has cost, what a person may do to it. It is
+        # given here (goal_types.give), after the last question of its type.
+        await asyncio.to_thread(rows, [goal])
         # What the goal watches, with when it last took issues in, and which.
         goal["watch"] = await asyncio.to_thread(watch_of, goal)
         if owners.for_sysadmin(goal):
@@ -3198,7 +3200,7 @@ def create_app(
         turn, keeping its work, until it resumes. Reviews, checks and merges in progress go on."""
         goal = await asyncio.to_thread(change, goal_id, who, status="paused")
         await asyncio.to_thread(tell_running, goal_id, "pause", who)
-        return goal
+        return goal_types.as_served(goal)
 
     @app.post("/v1/goals/{goal_id}/resume")
     async def resume(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -3210,7 +3212,7 @@ def create_app(
         current = await asyncio.to_thread(load, goal_id)
         if await asyncio.to_thread(has_newer_plan, current):
             goal = await plan_again(goal_id, who)
-            return {**goal, "said": [goal_changes_apply.NEWER_PLAN]}
+            return {**goal_types.as_served(goal), "said": [goal_changes_apply.NEWER_PLAN]}
         # A goal that waits for others starts now: it takes the issues it waited for, and the wait ends.
         said: list[str] = []
         left: list[tuple[str, str]] = []
@@ -3231,7 +3233,7 @@ def create_app(
                 raise errors.NotNow(
                     f"the goal has no open issue to plan yet. {where} with Add issues, then start it again"
                 )
-            return {**await asyncio.to_thread(load, goal_id), **({"said": said} if said else {})}
+            return {**goal_types.as_served(await asyncio.to_thread(load, goal_id)), **({"said": said} if said else {})}
         goal, changed = await asyncio.to_thread(
             move_with, goal_id, who, "active", {"active", "paused", "stalled", "budget_exhausted"}, **clears
         )
@@ -3246,7 +3248,7 @@ def create_app(
         if watch.watching(goal) and current["status"] != "active":
             # What its label gained while the goal was stopped joins now.
             look_at_once(goal)
-        return {**goal, "said": said} if said else goal
+        return {**goal_types.as_served(goal), **({"said": said} if said else {})}
 
     @app.post("/v1/goals/{goal_id}/cancel")
     async def cancel(goal_id: str, body: CancelIn | None = None, who: str = Depends(operator)) -> dict:
@@ -3264,7 +3266,7 @@ def create_app(
         for error in done["errors"]:
             log.warning("goal %s: could not end a task on cancel: %s", goal_id, error, extra={"problem": "outside"})
         if body is None or not body.close_issues:
-            return {**goal, "tasks": done}
+            return {**goal_types.as_served(goal), "tasks": done}
         try:
             kept = await cancel_issues.with_open_pull_request(goal_id, tasks)
         except TaskApiError as err:
@@ -3272,14 +3274,14 @@ def create_app(
                 "goal %s: could not read its tasks to close its issues: %s", goal_id, err, extra={"problem": "work"}
             )
             why = f"the goal's tasks could not be read ({err}), so no issue was closed. Close them from the goal's page"
-            return {**goal, "tasks": done, "issues": {"closed": [], "errors": [why]}}
+            return {**goal_types.as_served(goal), "tasks": done, "issues": {"closed": [], "errors": [why]}}
         closed = await cancel_issues.close_created(goal, goal_tracker(tracker, goal), who, kept)
         for error in closed["errors"]:
             # Most often the tracker failed; a tracker with no not-planned close also lands here.
             log.warning(
                 "goal %s: could not close an issue its plan created: %s", goal_id, error, extra={"problem": "outside"}
             )
-        return {**goal, "tasks": done, "issues": closed}
+        return {**goal_types.as_served(goal), "tasks": done, "issues": closed}
 
     @app.post("/v1/goals/{goal_id}/complete")
     def complete(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -3293,7 +3295,7 @@ def create_app(
                 actor=who,
                 tags={"goal_id": goal_id},
             )
-        return goal
+        return goal_types.as_served(goal)
 
     @app.post("/v1/goals/{goal_id}/reopen")
     async def reopen(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -3302,9 +3304,9 @@ def create_app(
         if goal["status"] == "planning":
             # A goal from before every goal was planned is planned first (store.started).
             await plan_one(goal, who)
-            return await asyncio.to_thread(load, goal_id)
+            return goal_types.as_served(await asyncio.to_thread(load, goal_id))
         passes.once("sweep of one goal", sweep_one(goal))
-        return goal
+        return goal_types.as_served(goal)
 
     @app.post("/v1/goals/{goal_id}/sweep")
     async def sweep_now(goal_id: str, who: str = Depends(operator)) -> dict:

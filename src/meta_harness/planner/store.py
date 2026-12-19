@@ -53,9 +53,11 @@ GOAL_COLUMNS = (
     "create_epic, epic_ref, source, plan_only, audience, repo_reasons, start_after, start_after_refs, watch, intake_at, "
     "budget_reached_month"
 )
-# The goal's type, the stage it stops after and the stage it is in. The store writes them, only goal_types reads
-# them, and the goal rows the routes serve leave them out.
+# The goal's type, the stage it stops after and the stage it is in. The store writes them and holds them on every
+# goal row it reads, only goal_types reads them, and goal_types.give takes them off a row the planner serves.
 TYPE_COLUMNS = ("goal_type", "stops_after", "stage")
+# What a goal row holds: its columns and its type columns.
+ROW_COLUMNS = f"{GOAL_COLUMNS}, {', '.join(TYPE_COLUMNS)}"
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
 # full: the same, and a clean pull request merges by itself (auto_merge).
@@ -238,7 +240,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
             f"VALUES (%s, %s, %s, %s, %s, %s, "
             f"'operator', %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
             f"%s, %s, %s, %s, %s, %s, %s, %s) "
-            f"RETURNING {GOAL_COLUMNS}",
+            f"RETURNING {ROW_COLUMNS}",
             (
                 goal_id,
                 created_by,
@@ -280,7 +282,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
 
 def get(conn: psycopg.Connection, goal_id: str) -> dict:
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(f"SELECT {GOAL_COLUMNS} FROM planner.goal WHERE id = %s", (goal_id,))
+        cur.execute(f"SELECT {ROW_COLUMNS} FROM planner.goal WHERE id = %s", (goal_id,))
         row = cur.fetchone()
     # A goal a console user does not own is, to them, no goal at all.
     if row is None or not owners.allowed(row):
@@ -352,7 +354,7 @@ def page_goals(
     where, params = _seen(f"WHERE {' AND '.join(conditions)}" if conditions else "", [statuses] if statuses else [])
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            f"SELECT {GOAL_COLUMNS} FROM planner.goal {where} ORDER BY created_at DESC, id LIMIT %s OFFSET %s",
+            f"SELECT {ROW_COLUMNS} FROM planner.goal {where} ORDER BY created_at DESC, id LIMIT %s OFFSET %s",
             [*params, limit, offset],
         )
         rows = [_goal(row) for row in cur.fetchall()]
@@ -369,7 +371,7 @@ def search_goals(conn: psycopg.Connection, q: str, limit: int = 10) -> list[dict
     )
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            f"SELECT {GOAL_COLUMNS} FROM planner.goal {where} ORDER BY created_at DESC LIMIT %s",
+            f"SELECT {ROW_COLUMNS} FROM planner.goal {where} ORDER BY created_at DESC LIMIT %s",
             [*params, limit],
         )
         return [_goal(row) for row in cur.fetchall()]
@@ -385,8 +387,8 @@ def update(
     """Change title, statement, label, repos, auto_merge, priority, max_usd, budget_mode,
     budget_overage_percent, max_parallel, strict_issues, provenance, plan_only, stops_after, repo_reasons or status.
     Returns (goal, the fields that changed with their old values). plan_only and stops_after change together
-    (goal_types.stop_fields). stops_after is written, and left out of the goal and of what changed, as the goal
-    rows the routes serve leave it out (TYPE_COLUMNS).
+    (goal_types.stop_fields). stops_after is left out of what changed, which goal_changed records: only goal_types
+    reads it (TYPE_COLUMNS).
 
     only_if: change nothing unless the goal's status is this one when its row is locked.
 
@@ -424,9 +426,7 @@ def update(
     if "start_after" in fields:
         fields["start_after"] = fields["start_after"] or None
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            f"SELECT {GOAL_COLUMNS}, {', '.join(TYPE_COLUMNS)} FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,)
-        )
+        cur.execute(f"SELECT {ROW_COLUMNS} FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
         row = cur.fetchone()
         if row is None or not owners.allowed(row):
             raise NotFound(goal_id)
@@ -497,7 +497,7 @@ def update(
             # A goal reopened or started from before every goal was planned is planned now.
             sets.append("planned = true")
         cur.execute(
-            f"UPDATE planner.goal SET {', '.join(sets)} WHERE id = %s RETURNING {GOAL_COLUMNS}",
+            f"UPDATE planner.goal SET {', '.join(sets)} WHERE id = %s RETURNING {ROW_COLUMNS}",
             [*values, goal_id],
         )
         return _goal(cur.fetchone()), {k: v for k, v in changed.items() if k not in TYPE_COLUMNS}
@@ -526,7 +526,7 @@ def record_spend(
 def untitled(conn: psycopg.Connection) -> list[dict]:
     """Every goal with no title yet, oldest first."""
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(f"SELECT {GOAL_COLUMNS} FROM planner.goal WHERE title IS NULL ORDER BY created_at")
+        cur.execute(f"SELECT {ROW_COLUMNS} FROM planner.goal WHERE title IS NULL ORDER BY created_at")
         return [_goal(row) for row in cur.fetchall()]
 
 
@@ -558,7 +558,7 @@ def watching_goals(conn: psycopg.Connection) -> list[dict]:
     """The open goals whose watch is on (it has no stopped_at), the oldest watch first."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            f"SELECT {GOAL_COLUMNS} FROM planner.goal WHERE watch IS NOT NULL AND status = ANY(%s) "
+            f"SELECT {ROW_COLUMNS} FROM planner.goal WHERE watch IS NOT NULL AND status = ANY(%s) "
             f"AND (watch->>'stopped_at') IS NULL ORDER BY watch->>'since', id",
             (list(OPEN_GOAL_STATUSES),),
         )
@@ -1426,8 +1426,6 @@ def _lists(row: dict) -> dict:
 
 
 def _goal(row: dict) -> dict:
-    for column in TYPE_COLUMNS:
-        row.pop(column, None)
     row.update(_lists(row))
     row["autonomy"] = autonomy_of(row)
     row["intake_at"] = row["intake_at"].isoformat() if row["intake_at"] else None

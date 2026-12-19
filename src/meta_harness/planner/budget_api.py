@@ -26,7 +26,7 @@ from meta_harness import db
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
-from meta_harness.planner import budget, goal_moves, store
+from meta_harness.planner import budget, goal_moves, goal_types, store
 from meta_harness.tasks import spend
 from meta_harness.run_service.shared import DEFAULT_SPEND_LIMIT_USD
 
@@ -232,7 +232,7 @@ def register(
         await asyncio.to_thread(_save, goal_id, spent, None)
         told = await wake_held(found["tasks"], tasks, who)
         return {
-            "goal": await asyncio.to_thread(load, goal_id),
+            "goal": goal_types.as_served(await asyncio.to_thread(load, goal_id)),
             "from": str(old),
             "to": str(new),
             "spent_usd": str(spent.quantize(budget.CENT)),

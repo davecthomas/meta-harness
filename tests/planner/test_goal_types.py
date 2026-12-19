@@ -264,8 +264,13 @@ def test_a_new_goal_stores_the_type_it_was_made_as_and_its_stop(world):  # noqa:
         ("spec", "build", False),
         ("describe", "plan", True),
     ]
-    # The goal's row as the routes serve it leaves them out: only goal_types reads them.
-    assert not {"goal_type", "stops_after", "stage"} & {key for g in made for key in g}
+    # The goal's row as the routes serve it leaves the type and the stop out: only goal_types reads them. Its stage is
+    # the one goal_types works out, in place of the stored column.
+    with db.connect() as conn:
+        for goal in made:
+            for row in (goal, client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()):
+                assert not {"goal_type", "stops_after"} & set(row)
+                assert row["stage"] == goal_types.stage(conn, store.get(conn, goal["id"]))
     with db.connect() as conn:
         for goal in made:
             agrees(conn, goal, str(kept(goal["id"])[0]))

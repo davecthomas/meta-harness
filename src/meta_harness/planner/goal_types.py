@@ -5,19 +5,21 @@
 
 A type is one record in TYPES, in the order New goal offers them. A goal stores its type (`goal_type`) and the stage
 it stops after (`stops_after`), beside a column for the stage it is in (`stage`) that no code writes yet. This
-module is the one reader of those columns (`of`, `stops_after` and `stage`), and the goal rows the routes serve
-leave them out (store.TYPE_COLUMNS). A goal saved before them, or by code from before them while a deploy runs old
-and new code side by side, has none. Its type is worked out from the fields that said it before (`worked_out`), its
-stop from `plan_only`, and its stage from its status and its plan's approval. As the planner starts, it stores the
-worked-out type of each goal with none, once (`store_worked_out`).
+module is the one reader of those columns (store.TYPE_COLUMNS). A goal saved before them, or by code from before them
+while a deploy runs old and new code side by side, has none. Its type is worked out from the fields that said it
+before (`worked_out`), its stop from `plan_only`, and its stage from its status and its plan's approval. As the
+planner starts, it stores the worked-out type of each goal with none, once (`store_worked_out`).
 
 `plan_only` is written beside the stop (`stop_fields`), so code from before stops a goal that stops after plan.
 
 Code asks this module what kind of goal a goal is and where it stands, and reads none of the fields that said so
-before. Most code holds a goal's row and no connection, so the questions of a row read what the row carries (ROW):
+before. Every goal row the store reads holds the type columns (`kept_in`), so most code asks of the row it holds:
 `takes_in` (its issues come in by a watch), `stops_after_plan`, and `ending` (how a goal that stopped after a stage
-ended). `give` serves the stage and the ending on every goal row the planner serves. `plans_from_text` answers for a
-goal not saved yet, from what was sent.
+ended). `of`, `stops_after` and `stage` read the columns again for code that holds a connection. `plans_from_text`
+answers for a goal not saved yet, from what was sent.
+
+The planner serves no type column. Every goal row a route answers with goes through `give` or `as_served`, which put
+on it the stage the goal is in and how it ended, and take the type and the stop off.
 """
 
 import dataclasses
@@ -100,10 +102,13 @@ class Stored:
     has_spec: bool = False
 
 
-# What a goal row carries of what the goal stores: none of it, since the rows leave those columns out
-# (store.TYPE_COLUMNS). A question of a row reads plan_only, which stop_fields writes beside the stop for readers of
-# the row, its status and plan for its stage, which no code writes yet, and the fields its type is worked out from.
-ROW = Stored()
+def kept_in(goal: Mapping[str, Any]) -> Stored:
+    """What the goal stores, as its row holds it: every goal row the store reads holds the type columns
+    (store.TYPE_COLUMNS). The row says nothing of a specification, so a goal with no stored type is worked out as one
+    with none. Code from before makes such a goal while a deploy runs, until the next start stores its type. For that
+    goal the row's answers are still right: a watch decides whether its issues come in before a specification could,
+    and every type stops after the same last stage."""
+    return Stored(goal.get("goal_type"), goal.get("stops_after"), goal.get("stage"))
 
 
 def stored(conn: psycopg.Connection, goal_id: str) -> Stored:
@@ -155,7 +160,7 @@ def takes_in(goal: Mapping[str, Any]) -> bool:
     or is the Self-healing system, with its watch on or stopped. Such a goal never moves to planning. A watch makes
     its type one of those before a specification could (worked_out), so the row says it. Whether the watch is on now
     is the goal's state, which goal_moves.watching says."""
-    return type_from(goal, ROW) in WATCHING
+    return type_from(goal, kept_in(goal)) in WATCHING
 
 
 def plans_from_text(modality: str | None, has_spec: bool) -> bool:
@@ -167,8 +172,8 @@ def plans_from_text(modality: str | None, has_spec: bool) -> bool:
 
 
 def stops_after_plan(goal: Mapping[str, Any]) -> bool:
-    """Whether the goal stops after its plan, as its row says (stop_from, ROW)."""
-    return stop_from(goal, ROW) == PLAN
+    """Whether the goal stops after its plan, as its row says (stop_from, kept_in)."""
+    return stop_from(goal, kept_in(goal)) == PLAN
 
 
 def ending(goal: Mapping[str, Any]) -> str | None:
@@ -180,10 +185,21 @@ def ending(goal: Mapping[str, Any]) -> str | None:
 
 
 def give(goals: list[dict[str, Any]]) -> None:
-    """Put on each goal row the stage it is in (`stage`) and how it ended (`ending`), as its row says them, so the
-    console reads them in place of working them out. Called on the rows every page shows (service.rows)."""
+    """Make each goal row ready to serve: put on it the stage the goal is in (`stage`, worked out by stage_from, which
+    stands in for the stored column) and how it ended (`ending`), and take off the type and the stop, which no page
+    reads. The console shows them in place of working them out. The rows change in place, so the planner gives a row
+    only as it answers with it, and asks no question of it after."""
     for goal in goals:
-        goal["stage"], goal["ending"] = stage_from(goal, ROW), ending(goal)
+        goal["stage"], goal["ending"] = stage_from(goal, kept_in(goal)), ending(goal)
+        goal.pop("goal_type", None)
+        goal.pop("stops_after", None)
+
+
+def as_served(goal: Mapping[str, Any]) -> dict[str, Any]:
+    """One goal row ready to serve (give), as a copy: for a route that answers with a goal row it read or changed."""
+    served_row = dict(goal)
+    give([served_row])
+    return served_row
 
 
 def of(conn: psycopg.Connection, goal: Mapping[str, Any]) -> GoalType:

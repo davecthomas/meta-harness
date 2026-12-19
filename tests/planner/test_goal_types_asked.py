@@ -2,13 +2,17 @@
 that said them before (docs/specs/goal-from-a-document.md, step 2; docs/technical-design.md, "Goal types")."""
 
 import ast
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
+import goal_rows
 import pytest
+from psycopg.types.json import Jsonb
 
-from meta_harness import errors, owners
+from meta_harness import db, errors, owners
 from meta_harness.health import settings as health_settings
-from meta_harness.planner import goal_moves, goal_types, intake, later_work, specs, watch
+from meta_harness.planner import goal_moves, goal_types, intake, later_work, specs, store, watch
 
 from .test_planner import OPERATOR, REPO, migrated, registry  # noqa: F401
 from .test_planning import _feature, _planned, draft, world  # noqa: F401
@@ -257,3 +261,49 @@ def test_a_new_goal_asks_goal_types_whether_it_plans_from_text(world, monkeypatc
 
     assert refused.status_code == 422, refused.text
     assert "a goal needs issues to work on" in refused.text
+
+
+@pytest.mark.db
+def test_a_goals_row_answers_as_its_stored_columns_say_for_each_type_and_each_stop_it_may_store():
+    """The questions of a row (kept_in) give what a read of the stored columns gives (of, stops_after, stage), for
+    each type, each stop it may store, each stage it may store or none, and the statuses a goal passes through. A
+    stored stop of plan with plan_only cleared is one old code's Build this plan cleared."""
+    by = f"ana-{uuid.uuid4().hex[:6]}@example.com"
+    approved = datetime(2026, 12, 1, tzinfo=UTC)
+    moments = (("planning", None), ("paused", None), ("paused", approved), ("active", approved), ("met", approved))
+    made: list[str] = []
+    with db.connect(autocommit=True) as conn:
+        for kind in goal_types.TYPES:
+            fields: dict = {"watch": Jsonb(WATCH)} if kind in goal_types.WATCHING else {}
+            if kind is goal_types.SELF_HEALING:
+                fields |= {"label": health_settings.LABEL, "audience": owners.SYSADMIN}
+            for stop in kind.may_stop_after:
+                for plan_only in {stop == goal_types.PLAN, False}:
+                    for stage in (None, *kind.stages):
+                        for status, approved_at in moments:
+                            made.append(
+                                goal_rows.insert(
+                                    conn,
+                                    by,
+                                    status=status,
+                                    plan_approved_at=approved_at,
+                                    goal_type=kind.name,
+                                    stops_after=stop,
+                                    plan_only=plan_only,
+                                    stage=stage,
+                                    **fields,
+                                )
+                            )
+
+    with db.connect() as conn:
+        for goal_id in made:
+            row = store.get(conn, goal_id)
+            kind, stop = goal_types.of(conn, row), goal_types.stops_after(conn, row)
+            served = goal_types.as_served(row)
+            assert goal_types.kept_in(row) == goal_types.stored(conn, goal_id), goal_id
+            assert goal_types.takes_in(row) == (kind in goal_types.WATCHING), goal_id
+            assert goal_types.stops_after_plan(row) == (stop == goal_types.PLAN), goal_id
+            assert served["stage"] == goal_types.stage(conn, row), goal_id
+            stopped = row["status"] == "paused" and row["plan_approved_at"] and stop == goal_types.PLAN
+            assert served["ending"] == (goal_types.PLANNED if stopped else None), goal_id
+            assert not {"goal_type", "stops_after"} & set(served), goal_id
