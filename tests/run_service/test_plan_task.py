@@ -94,8 +94,8 @@ async def test_a_plans_review_is_told_to_review_and_not_to_draft_issues(monkeypa
 
 
 async def test_a_documents_review_is_wrapped_as_a_document_review_not_a_plans(monkeypatch):
-    """A goal's document review is a planning task pinned to a reviewer too, titled by document_review.Document."""
-    from meta_harness.planner import document_review
+    """A goal's document review is a planning task pinned to a reviewer too, titled for its subject by review_run."""
+    from meta_harness.planner import document_review, review_run
     from meta_harness.run_service import routing
     from meta_harness.run_service.shared import Candidate
 
@@ -110,7 +110,7 @@ async def test_a_documents_review_is_wrapped_as_a_document_review_not_a_plans(mo
     monkeypatch.setattr(routing, "pinned", lambda pin: reviewer)
     request = RunTaskInput(
         task="Review the document.\n\n--- goal ---\nAdd exports\n--- end of goal ---",
-        title=document_review.DOCUMENT.title({"title": "Add exports", "statement": "Add exports"}),
+        title=review_run.title(document_review.DOCUMENT, {"title": "Add exports", "statement": "Add exports"}),
         repo="owner/repo",
         task_id="t-3",
         task_type="plan",
