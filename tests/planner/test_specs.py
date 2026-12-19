@@ -9,6 +9,7 @@ from meta_harness.planner import epics, specs
 from meta_harness.planner.tracker import Issue, TrackerError
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
+from . import document_reviews
 from .test_planning import WritingTracker, _planned, draft
 
 SPEC = """# Exports
@@ -74,12 +75,13 @@ def _goal(client, **fields) -> dict:
 
 
 def test_a_goal_created_with_a_specification_is_planned_from_it_with_no_issue_or_label(world):
-    client, _, _, tasks = world
+    client, events, _, tasks = world
 
     goal = _goal(client, spec={"name": "exports-prd.md", "text": SPEC})
 
-    assert goal["status"] == "planning", "a goal with a specification needs no label and no issues to start"
-    [task] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]
+    assert goal["status"] == "reviewing", "a goal with a specification needs no label and no issues to start"
+    document_reviews.passed(client, events, tasks, goal)
+    [task] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["status"] == "queued"]
     prompt = task["description"]
     assert task["task_type"] == "plan"
     assert "The goal comes with a specification, exports-prd.md" in prompt
@@ -103,6 +105,7 @@ def test_a_goal_created_with_a_specification_is_planned_from_it_with_no_issue_or
 def test_approving_a_plan_made_from_a_specification_creates_one_epic_with_its_tasks_under_it(world):
     client, events, tracker, tasks = world
     goal = _goal(client, spec={"name": "exports-prd.md", "text": SPEC})
+    document_reviews.passed(client, events, tasks, goal)
     _planned(client, events, tasks, goal, [draft("button"), draft("csv", ("button",))])
     tracker.refuse_at = 2
 
@@ -149,6 +152,7 @@ def test_a_goal_from_a_prompt_that_asks_for_an_epic_gets_one_with_its_tasks_unde
 def test_a_goal_that_turns_the_epic_off_gets_none_even_from_a_specification(world):
     client, events, tracker, tasks = world
     goal = _goal(client, spec={"name": "exports-prd.md", "text": SPEC}, create_epic=False)
+    document_reviews.passed(client, events, tasks, goal)
     _planned(client, events, tasks, goal, [draft("store")])
 
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
@@ -256,6 +260,7 @@ def test_canceling_a_goal_closes_the_open_issues_its_plan_created_when_asked(wor
 
     tracker.close_unplanned = close_unplanned
     goal = _goal(client, spec={"name": "exports-prd.md", "text": SPEC})
+    document_reviews.passed(client, events, tasks, goal)
     _planned(client, events, tasks, goal, [draft("button"), draft("csv", ("button",))])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     made = [i.ref for i in tracker.created]
@@ -282,6 +287,7 @@ def test_canceling_a_goal_closes_nothing_in_the_tracker_unless_asked(world):
 
     tracker.close_unplanned = close_unplanned
     goal = _goal(client, spec={"name": "exports-prd.md", "text": SPEC})
+    document_reviews.passed(client, events, tasks, goal)
     _planned(client, events, tasks, goal, [draft("button")])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
 
@@ -307,6 +313,7 @@ def test_an_ended_goal_lists_what_it_left_open_and_closes_it_on_request(world):
 
     tracker.close_unplanned = close_unplanned
     goal = _goal(client, spec={"name": "exports-prd.md", "text": SPEC})
+    document_reviews.passed(client, events, tasks, goal)
     _planned(client, events, tasks, goal, [draft("button"), draft("csv", ("button",))])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     made = [i.ref for i in tracker.created]
@@ -354,6 +361,7 @@ def test_a_met_goals_left_open_issues_are_not_told_it_was_canceled_and_a_copy_na
 
     tracker.close_unplanned = close_unplanned
     goal = _goal(client, spec={"name": "exports-prd.md", "text": SPEC})
+    document_reviews.passed(client, events, tasks, goal)
     _planned(client, events, tasks, goal, [draft("button"), draft("csv", ("button",)), draft("pdf", ("button",))])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     first, copy, other = [i.ref for i in tracker.created]
@@ -386,6 +394,7 @@ def test_an_issue_the_goal_signed_counts_as_its_own_though_no_plan_recorded_it(w
     failed to record them. Each still said, in its own text, which goal's plan made it."""
     client, events, tracker, tasks = world
     goal = _goal(client, spec={"name": "exports-prd.md", "text": SPEC})
+    document_reviews.passed(client, events, tasks, goal)
     _planned(client, events, tasks, goal, [draft("button")])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     [made] = [i.ref for i in tracker.created]

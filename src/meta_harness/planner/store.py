@@ -20,29 +20,37 @@ MODALITIES = {"fix", "feature", "new-system"}
 BUILT_MODALITIES = {"fix", "feature"}
 # The modalities whose goal starts with a plan an operator approves before any work (planning.py).
 PLANNED_MODALITIES = {"feature"}
-GOAL_STATUSES = {"planning", "active", "paused", "met", "stalled", "budget_exhausted", "canceled"}
+GOAL_STATUSES = {"reviewing", "planning", "active", "paused", "met", "stalled", "budget_exhausted", "canceled"}
 GOAL_MOVES = {
+    # A goal whose document is reviewed before it is planned (goal_types.REVIEW): once the review passes, or its
+    # owner accepts the document as it is, it plans. A goal that stops after its review pauses there.
+    "reviewing": {"planning", "paused", "canceled"},
     # A feature goal plans first: its planning task drafts issues, and an operator approves the plan.
     # A goal whose first plan has nothing to plan over (no open issue yet) goes back to not started (paused).
     "planning": {"active", "canceled", "paused"},
     # A planned goal that is under way may be planned again: its running tasks go on, and nothing new starts
     # until the new plan is approved.
     "active": {"paused", "met", "stalled", "budget_exhausted", "canceled", "planning"},
-    "paused": {"active", "planning", "met", "canceled"},
+    # A goal paused in its review goes back to it (started).
+    "paused": {"active", "planning", "reviewing", "met", "canceled"},
     "stalled": {"active", "met", "canceled", "planning"},
     # One with no approved plan is planned first when its budget is raised (started).
     "budget_exhausted": {"active", "canceled", "planning"},
     # An operator reopens a met or canceled goal, and the planner takes in its label's open issues again. One
     # with no approved plan is planned first (started).
     "met": {"active", "planning"},
-    "canceled": {"active", "planning"},
+    "canceled": {"active", "planning", "reviewing"},
 }
 
 
 def started(goal: dict[str, Any]) -> str:
-    """The status a goal starts in: active once its plan is approved, planning until then. Every start, resume
-    and reopen asks this, so no goal works without an approved plan."""
-    return "active" if goal.get("plan_approved_at") else "planning"
+    """The status a goal starts in: reviewing while its stage is review, active once its plan is approved, planning
+    until then (goal_types.started_status). Every start, resume, reopen and raised budget asks this, so no goal works
+    without an approved plan, and none skips its review."""
+    # goal_types imports this module: it is imported where it is used.
+    from meta_harness.planner import goal_types
+
+    return goal_types.started_status(goal)
 
 
 GOAL_COLUMNS = (
@@ -53,11 +61,14 @@ GOAL_COLUMNS = (
     "create_epic, epic_ref, source, plan_only, audience, repo_reasons, start_after, start_after_refs, watch, intake_at, "
     "budget_reached_month"
 )
-# The goal's type, the stage it stops after and the stage it is in. The store writes them and holds them on every
-# goal row it reads, only goal_types reads them, and goal_types.give takes them off a row the planner serves.
-TYPE_COLUMNS = ("goal_type", "stops_after", "stage")
+# The goal's type, the stage it stops after, the stage it is in, and how the stage it stopped after ended. The store
+# writes them and holds them on every goal row it reads, only goal_types reads them, and goal_types.give takes them off
+# a row the planner serves.
+TYPE_COLUMNS = ("goal_type", "stops_after", "stage", "stage_ending", "stage_open_findings")
 # What a goal row holds: its columns and its type columns.
 ROW_COLUMNS = f"{GOAL_COLUMNS}, {', '.join(TYPE_COLUMNS)}"
+# Any stage: store.update changes the goal whatever its stage column holds.
+ANY_STAGE = object()
 # How much is done for a goal's tasks without asking. ask: the Task Manager asks before each of its own
 # actions. standard: it takes the clear next steps itself, and a clean pull request waits for the operator.
 # full: the same, and a clean pull request merges by itself (auto_merge).
@@ -169,9 +180,11 @@ class NewGoal:
     start_after_refs: list[tuple[str, str]] | None = None
     # The label watch, {"repos": [...], "since": "<time>", "stopped_at": null}. None: the goal watches nothing.
     watch: dict | None = None
-    # The goal's type and the stage it stops after, as goal_types.for_new says. None: goal_types works them out.
+    # The goal's type, the stage it stops after and the stage it starts in, as goal_types.for_new says. None:
+    # goal_types works them out.
     goal_type: str | None = None
     stops_after: str | None = None
+    stage: str | None = None
 
 
 def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = None) -> None:
@@ -230,16 +243,20 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
     if waits_for and goal_id in waits_for:
         raise Invalid("a goal cannot start after itself")
     start = goal.start and not waits_for
-    # Every goal is planned before any of its work: a started one begins in planning (docs/technical-design.md, "Creating a goal").
+    # Every goal is planned before any of its work: a started one begins in planning, or in reviewing when its
+    # document is reviewed first (docs/technical-design.md, "Creating a goal"; started).
+    kept = {"goal_type": goal.goal_type, "stops_after": goal.stops_after, "stage": goal.stage}
+    status = started({**kept, "plan_approved_at": None}) if start else "paused"
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
             f"auto_merge, max_usd, priority, status, started_at, title, max_parallel, budget_mode, "
             f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner, "
-            f"create_epic, source, plan_only, audience, start_after, start_after_refs, watch, goal_type, stops_after) "
+            f"create_epic, source, plan_only, audience, start_after, start_after_refs, watch, goal_type, stops_after, "
+            f"stage) "
             f"VALUES (%s, %s, %s, %s, %s, %s, "
             f"'operator', %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-            f"%s, %s, %s, %s, %s, %s, %s, %s) "
+            f"%s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {ROW_COLUMNS}",
             (
                 goal_id,
@@ -251,7 +268,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 goal.auto_merge,
                 goal.max_usd,
                 goal.priority,
-                "planning" if start else "paused",
+                status,
                 False,
                 goal.title,
                 goal.max_parallel,
@@ -275,6 +292,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 Jsonb(goal.watch) if goal.watch else None,
                 goal.goal_type,
                 goal.stops_after,
+                goal.stage,
             ),
         )
         return _goal(cur.fetchone())
@@ -382,15 +400,20 @@ def update(
     goal_id: str,
     only_if: str | None = None,
     dropped: list[str] | None = None,
+    stage_was: object = ANY_STAGE,
+    kept_changed: dict[str, Any] | None = None,
     **fields: Any,
 ) -> tuple[dict, dict]:
     """Change title, statement, label, repos, auto_merge, priority, max_usd, budget_mode,
-    budget_overage_percent, max_parallel, strict_issues, provenance, plan_only, stops_after, repo_reasons or status.
-    Returns (goal, the fields that changed with their old values). plan_only and stops_after change together
-    (goal_types.stop_fields). stops_after is left out of what changed, which goal_changed records: only goal_types
-    reads it (TYPE_COLUMNS).
+    budget_overage_percent, max_parallel, strict_issues, provenance, plan_only, stops_after, stage, stage_ending,
+    stage_open_findings, repo_reasons or status. Returns (goal, the fields that changed with their old values). plan_only and stops_after
+    change together (goal_types.stop_fields). The type's columns (TYPE_COLUMNS) are only goal_types' to read: what
+    changed leaves them out, so goal_changed records no column only goal_types reads. kept_changed, when given, gets
+    those of them that changed, with their old values.
 
-    only_if: change nothing unless the goal's status is this one when its row is locked.
+    only_if: change nothing unless the goal's status is this one when its row is locked. stage_was: change nothing
+    unless the goal's stage column holds this (None for none) when its row is locked, so two passes moving a goal's
+    stage at once make one move (goal_types.move).
 
     A goal with no label needs picked issues, ones an operator added by ref, so it still has issues to take
     in: a label goes to None, or a labelless goal's repos change, only when it holds one in its repos.
@@ -412,6 +435,9 @@ def update(
         "autonomy",
         "plan_only",
         "stops_after",
+        "stage",
+        "stage_ending",
+        "stage_open_findings",
         "repo_reasons",
         "start_after",
         "start_after_refs",
@@ -431,6 +457,8 @@ def update(
         if row is None or not owners.allowed(row):
             raise NotFound(goal_id)
         if only_if is not None and row["status"] != only_if:
+            return _goal(row), {}
+        if stage_was is not ANY_STAGE and row["stage"] != stage_was:
             return _goal(row), {}
         if "repos" in fields:
             _check_holder(conn, owners.owner_of(row), list(fields["repos"] or []))
@@ -491,7 +519,7 @@ def update(
             changed["started_at"] = None
         if fields.get("status") in {"met", "canceled"}:
             sets.append("closed_at = now()")
-        elif fields.get("status") in ("active", "planning"):
+        elif fields.get("status") in ("active", "planning", "reviewing"):
             sets.append("closed_at = NULL")
         if fields.get("status") == "planning":
             # A goal reopened or started from before every goal was planned is planned now.
@@ -500,6 +528,8 @@ def update(
             f"UPDATE planner.goal SET {', '.join(sets)} WHERE id = %s RETURNING {ROW_COLUMNS}",
             [*values, goal_id],
         )
+        if kept_changed is not None:
+            kept_changed.update({k: v for k, v in changed.items() if k in TYPE_COLUMNS})
         return _goal(cur.fetchone()), {k: v for k, v in changed.items() if k not in TYPE_COLUMNS}
 
 
@@ -573,7 +603,7 @@ def link(conn: psycopg.Connection, ref: str) -> dict | None:
 
 
 # A goal in one of these still holds its issues: an issue it holds is not offered to another goal.
-OPEN_GOAL_STATUSES = ("planning", "active", "paused", "stalled", "budget_exhausted")
+OPEN_GOAL_STATUSES = ("reviewing", "planning", "active", "paused", "stalled", "budget_exhausted")
 
 
 def goal_title(title: str | None, statement: str) -> str:

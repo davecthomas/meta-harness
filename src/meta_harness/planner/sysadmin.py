@@ -39,7 +39,7 @@ FROM planner.console_user u
 LEFT JOIN (
     SELECT lower(COALESCE(owner, created_by)) AS email,
            count(*) AS goals,
-           count(*) FILTER (WHERE status IN ('planning', 'active', 'paused', 'budget_exhausted')) AS open_goals
+           count(*) FILTER (WHERE status IN ('reviewing', 'planning', 'active', 'paused', 'budget_exhausted')) AS open_goals
     FROM planner.goal WHERE audience IS DISTINCT FROM 'sysadmin' GROUP BY 1
 ) g ON g.email = u.email
 LEFT JOIN (
@@ -89,7 +89,7 @@ def users(conn: Any) -> list[dict[str, Any]]:
 SYSTEM_STATS = """
 SELECT (SELECT count(*) FROM planner.goal WHERE audience = 'sysadmin') AS goals,
        (SELECT count(*) FROM planner.goal WHERE audience = 'sysadmin'
-            AND status IN ('planning', 'active', 'paused', 'budget_exhausted')) AS open_goals,
+            AND status IN ('reviewing', 'planning', 'active', 'paused', 'budget_exhausted')) AS open_goals,
        (SELECT count(*) FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id
             WHERE goal.audience = 'sysadmin') AS tasks,
        (SELECT count(*) FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id

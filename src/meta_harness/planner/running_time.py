@@ -94,7 +94,7 @@ def _total(goal: dict, events: list[dict], now: datetime) -> tuple[float | None,
     if start is None:
         # Never started: only a goal still saved, or canceled before it started, has nothing to count.
         return (0.0, None) if status in {"paused", "canceled"} else (None, None)
-    if not chain and status not in {"planning", "active"}:
+    if not chain and status not in {"reviewing", "planning", "active"}:
         return None, None
 
     current = chain[0][0] if chain else status

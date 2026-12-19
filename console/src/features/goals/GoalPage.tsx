@@ -8,7 +8,7 @@ import { GoalChanges } from "./GoalChanges";
 import { GOAL_TABS, openingTab, type GoalTabProps } from "./tabs";
 import { NeedMark, needTab, useTabNeeds } from "./tabs/needMarks";
 import { STEP_EVENTS } from "../tasks/path";
-import { api, trackerTitle, goalStatus, goalTitle, type Goal, type GoalMove, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
+import { api, trackerTitle, goalLabel, goalStatus, goalTitle, type Goal, type GoalMove, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
 import { goalSource } from "../trackers/refs";
 import { RunningTimer } from "./RunningTimer";
 import { WatchLine } from "./WatchLine";
@@ -17,6 +17,7 @@ import { CancelGoal } from "./CancelGoal";
 import { NoSuchRecord, readNotFound } from "../../components/NoSuchRecord";
 import { WaitsFor } from "./WaitsFor";
 import { GoalStanding } from "./GoalStanding";
+import { StageLine } from "./StageLine";
 import { HealthProblem } from "./HealthProblem";
 import { useGoalNeeds } from "../overview/needsYou";
 import { goalBadge } from "../../components/Outside";
@@ -40,6 +41,7 @@ const REFRESH_FAILED = "The goal could not be refreshed";
 // cancel have dialogs of their own. doing: what the button says from the click until the service answers.
 const MOVE_BUTTONS: Partial<Record<GoalMove, { command: Sends<"goalAction">; doing: string; icon: ReactNode; variant?: string }>> = {
   build: { command: GOAL.build, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
+  plan_document: { command: GOAL.plan_document, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
   start: { command: GOAL.start, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
   resume: { command: GOAL.resume, doing: "Resuming…", icon: <IconPlayerPlay size={16} /> },
   reopen: { command: GOAL.reopen, doing: "Reopening…", icon: <IconArrowBackUp size={16} /> },
@@ -367,7 +369,8 @@ export function GoalPage() {
             </Text>
             <DescriptionField goal={goal} readOnly={!open} />
             {open && <ImproveLink goal={goal} />}
-            <Group gap="xs"><StatusBadge status={goalBadge(goal)} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
+            <Group gap="xs"><StatusBadge status={goalBadge(goal)} label={goalLabel(goal, goalBadge(goal))} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
+            <StageLine goal={goal} />
           </Stack>
       <WatchLine goal={goal} open={open} onChanged={reload} />
       <WaitsFor goal={goal} />

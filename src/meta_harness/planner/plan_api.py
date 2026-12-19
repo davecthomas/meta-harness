@@ -22,6 +22,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import db, overrides, owners
+from meta_harness import said as plain_words
 from meta_harness.said import capped
 from meta_harness.config import store as config_store
 from meta_harness.planner import (
@@ -31,6 +32,7 @@ from meta_harness.planner import (
     goal_changes,
     goal_changes_apply,
     goal_moves,
+    goal_types,
     intake,
     plan_pass,
     plan_review,
@@ -386,6 +388,9 @@ def register(
         offers Plan again (goal_moves.replannable). A note is saved as a change: a start refused after that answers
         with `said`, why no run started, and the note stays saved (goal_changes_apply.revise)."""
         goal = load(goal_id)
+        if goal["status"] == goal_types.REVIEWING:
+            # It has no plan yet: its document changes where it lives, and Review again reads it.
+            raise errors.NotNow(plain_words.REVIEW_FIRST)
         if not plan_pass.planning(goal) and not goal_moves.replannable(goal):
             raise errors.NotNow(
                 f"this goal cannot be planned again: it is {goal['status']}. Reload the page to see what it can do now"

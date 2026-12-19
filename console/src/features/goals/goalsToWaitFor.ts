@@ -3,7 +3,7 @@
 import type { Goal } from "../../api";
 
 // The statuses of a goal that has not ended: the ones a new goal may wait for (planner/store.py OPEN_GOAL_STATUSES).
-export const OPEN_STATUSES = ["planning", "active", "paused", "stalled", "budget_exhausted"];
+export const OPEN_STATUSES = ["planning", "active", "paused", "stalled", "budget_exhausted", "reviewing"];
 
 // The most goals one page of GET /v1/goals serves.
 export const PAGE = 1000;

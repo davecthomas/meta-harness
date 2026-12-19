@@ -24,6 +24,11 @@ const cancelAsks = (says: string): Asks => ({ title: "Cancel the goal", says, co
 
 export const GOAL = {
   build: asMove("build", sending("goals.build", "Build this plan", "Adds the plan's issues to the goal and starts their tasks.", ["goal"], move("resume"))),
+  // A goal that stopped after its document's review: its next stage plans the document, and it stops after the plan.
+  plan_document: asMove("plan_document", sending("goals.plan_document", "Plan this document", "Plans the reviewed document, then stops once the plan has its approval.", ["goal"], move("resume"))),
+  // A document's review that found something that blocks: review the document again, or go on with the findings open.
+  review_document: sending("goals.review_document", "Review again", "Reads the document where it lives and reviews it again.", ["goal"], sends("reviewDocument", (given) => [goal(given)])),
+  accept_document: sending("goals.accept_document", "Accept as it is", "Leaves the review's open findings open and moves the goal on.", ["goal"], sends("acceptDocument", (given) => [goal(given)])),
   start: asMove("start", sending("goals.start", { label: "Start the goal", short: "Start" }, "Starts the goal, which reads its issues or plans them, then starts their tasks.", ["goal"], move("resume"))),
   resume: asMove("resume", sending("goals.resume", { label: "Resume the goal", short: "Resume" }, "Makes the goal active again, so its tasks start.", ["goal"], move("resume"))),
   pause: asMove("pause", sending("goals.pause", { label: "Pause the goal", short: "Pause" }, "Pauses the goal, so no new task starts until it is resumed.", ["goal"], move("pause"))),

@@ -169,11 +169,18 @@ def unasked(
     return spent_by([str(t["id"]) for t in planning[first:]], events)
 
 
-def refusal(goal: dict, config: dict[str, Any], tasks: Any, events: Any, later: bool = False) -> str | None:
+# What a person presses to start the count of planning spent unasked again, for a run about the plan.
+PLAN_AGAIN = "Plan again on the plan's page"
+
+
+def refusal(
+    goal: dict, config: dict[str, Any], tasks: Any, events: Any, later: bool = False, again: str = PLAN_AGAIN
+) -> str | None:
     """Why the planner may not start another run of its own on the goal now; None when it may. The goal has
     started more planning runs than any goal should (runaway), planning has spent what it may without asking,
     or the goal's budget is used up. later: the run asked about plans the goal's later work, which starts the
-    count again for a goal with a budget, so only the first and the last can refuse it."""
+    count again for a goal with a budget, so only the first and the last can refuse it. again: what a person
+    presses to start the count again, for the run asked about (a document's review: its Review again)."""
     planning = runs(goal["id"], tasks)
     if why := runaway(goal["id"], tasks, planning=planning):
         return why
@@ -185,7 +192,7 @@ def refusal(goal: dict, config: dict[str, Any], tasks: Any, events: Any, later: 
     if spent >= most:
         return (
             f"planning has spent ${spent.quantize(Decimal('0.01'))} of the ${most} it may spend on this goal "
-            "without asking. Plan again on the plan's page starts the count again"
+            f"without asking. {again} starts the count again"
         )
     return over_budget(goal)
 

@@ -81,6 +81,9 @@ class Subject(Protocol):
     finished: str
     # What the operator is told when it has no reviewer, with what to do.
     no_reviewer: str
+    # What a person presses to start the count of planning spent unasked again, said when that count stops a review
+    # the planner would start (planning_spend.refusal).
+    restarts: str
     # The fields of a finding that the reviewer wrote and people read. Each goes through the writing pass, which
     # keeps the checked text beside it as shown_<field>; the next review reads the reviewer's own.
     written_fields: tuple[str, ...]
@@ -252,6 +255,12 @@ def _this_run(subject: Subject, goal_id: str) -> list[dict]:
     return subject.this_run(goal_id, subject.rows(goal_id))
 
 
+def rounds_of(found: list[dict]) -> int:
+    """How many rounds the rows of one run of reviews hold: their highest round. A version reviewed again keeps one
+    row, whose round is its newest, so the count is not the rows'."""
+    return max([len(found), *(int(r["round"]) for r in found)])
+
+
 def _planning_settings() -> dict[str, Any]:
     """The planning configuration. What planning may spend unasked is counted against it, whatever the subject."""
     # Imported here: planning imports a subject (plan_pass imports plan_review), which imports this module.
@@ -306,9 +315,24 @@ def _decide(subject: Subject, goal: dict, item: dict, asked_by: str | None) -> _
         again=again,
         reviewers=others,
         # One that runs again after a review that did not read the version through keeps that one's round.
-        round_no=row["round"] if row and not again else len(found) + 1,
+        # Any other is the run's next round, after its highest, so a finding's id (round and number) names one finding.
+        round_no=row["round"] if row and not again else rounds_of(found) + 1,
         earlier=[f for r in found if r is not row or again for f in r["findings"] if f["status"] in (OPEN, REVISED)],
         limit=subject.limit(config),
+    )
+
+
+def ref_of(
+    subject: Subject, goal_id: str, version: Any, person: bool, again_round: int | None, row: dict | None
+) -> str:
+    """A review task's external ref: <ref>[-asked]:<goal id>:<version>[:round-<n>][:after-<task id>]. One a person
+    asked for is theirs, and is not counted as planning done unasked. One that reviews a version again names its round
+    (again_round), and one that follows an earlier review of the version is a task of its own, named for that one.
+    The scheduler knows a document's review by how it starts (scheduler/admission.py DOCUMENT_REVIEW)."""
+    return (
+        f"{subject.ref}{'-asked' if person else ''}:{goal_id}:{version}"
+        + (f":round-{again_round}" if again_round is not None else "")
+        + (f":after-{row['task_id']}" if row and row.get("task_id") else "")
     )
 
 
@@ -341,7 +365,9 @@ async def start(
         subject.log_runaway(goal["id"], why)
         raise ReviewError(f"the {subject.noun} was not reviewed: {why}")
     if not person:
-        why = await asyncio.to_thread(planning_spend.refusal, goal, decided.config, tasks, events)
+        why = await asyncio.to_thread(
+            planning_spend.refusal, goal, decided.config, tasks, events, again=subject.restarts
+        )
         if why:
             raise ReviewError(f"the {subject.noun} was not reviewed: {why}")
     read = await asyncio.to_thread(subject.reads, goal)
@@ -353,12 +379,7 @@ async def start(
             raise ReviewError(f"its prompt leaves out the {subject.skill} skill. Report this to your Muxxy admin")
         repo, reads = goal_repos.run_repos(goal["repos"])
         return tasks.create(
-            # One a person asked for is theirs, and is not counted as planning done unasked. One that reviews a
-            # version again names its round, and one that follows an earlier review of the version is a task of its
-            # own, named for that one.
-            external_ref=f"{subject.ref}{'-asked' if person else ''}:{goal['id']}:{version}"
-            + (f":round-{round_no}" if decided.again else "")
-            + (f":after-{row['task_id']}" if row and row.get("task_id") else ""),
+            external_ref=ref_of(subject, goal["id"], version, person, round_no if decided.again else None, row),
             repo=repo,
             reads=reads,
             task_type="plan",
@@ -434,7 +455,7 @@ def not_started(subject: Subject, goal: dict, item: dict, reason: str, events: A
     version = subject.version(item)
     if row_of(found, version) is not None:
         return False
-    round_no = len(found) + 1
+    round_no = rounds_of(found) + 1
     with db.session(autocommit=True) as conn:
         made = conn.execute(
             sql.SQL(
@@ -588,7 +609,7 @@ def current(subject: Subject, goal_id: str) -> dict | None:
     return {
         "reviewer": latest["reviewer"],
         "model": latest["reviewer"].rpartition(":")[2],
-        "rounds": len(found),
+        "rounds": rounds_of(found),
         "state": latest["state"],
         "version": latest["version"],
         "task_id": latest["task_id"],

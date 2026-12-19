@@ -98,3 +98,17 @@ test("for every situation the badge, the step list and the panel name the same o
     unmount();
   }
 });
+
+test("a goal's badge shows how it ended in the planner's words, and the table's color and meaning", async () => {
+  const { goalLabel, goalStatus } = await import("../api");
+  const accepted = { status: "paused", started_at: "2026-12-01T00:00:00Z", ending: "accepted" as const, ending_said: "Accepted with 2 open findings" };
+  expect(goalStatus(accepted)).toBe("accepted");
+  expect(goalLabel(accepted)).toBe("Accepted with 2 open findings");
+  expect(goalLabel(accepted, "waits_outside")).toBeNull();
+  expect(goalLabel({ status: "active" })).toBeNull();
+  expect(goalLabel({ status: "paused", ending: "accepted" })).toBeNull();
+  render(<MantineProvider theme={theme}><StatusBadge status={goalStatus(accepted)} label={goalLabel(accepted)} /></MantineProvider>);
+  const badge = screen.getByText("Accepted with 2 open findings");
+  expect(badge.closest("[data-status]")?.getAttribute("data-status")).toBe("accepted");
+  expect(badge.closest("[aria-label]")?.getAttribute("aria-label")).toBe(`Accepted with 2 open findings: ${STATUSES.accepted.meaning}`);
+});

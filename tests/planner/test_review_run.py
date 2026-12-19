@@ -41,6 +41,7 @@ class Notes:
     no_reviewer = "no reviewer is set for notes. Add one to the notes' reviewers"
     written_fields: tuple[str, ...] = ("says",)
     reviews_again = True
+    restarts = "Review again on the notes' page"
 
     def __init__(self, since: int = 0) -> None:
         self.named = [FIRST, SECOND]
@@ -420,17 +421,29 @@ def test_standing_and_current_say_where_the_review_stands_and_what_it_found(run,
 
 
 def test_the_planners_review_is_held_to_what_planning_may_spend_unasked_and_a_persons_is_not(run, monkeypatch):
-    monkeypatch.setattr(planning_spend, "refusal", lambda goal, config, tasks, events: "planning has spent $12")
+    monkeypatch.setattr(
+        planning_spend,
+        "refusal",
+        lambda goal, config, tasks, events, again: f"planning has spent $12. {again} starts the count again",
+    )
 
-    with pytest.raises(review_run.ReviewError, match=f"the {run.subject.noun} was not reviewed: planning has spent"):
+    with pytest.raises(
+        review_run.ReviewError, match=f"the {run.subject.noun} was not reviewed: planning has spent"
+    ) as err:
         run.start(1)
+    assert f"{run.subject.restarts} starts the count again" in str(err.value), "the subject's own button"
     assert run.rows() == []
     assert run.start(1, asked_by="dave") is not None, "a person's asking is theirs to pay for"
 
 
 def test_planning_counts_what_a_review_the_planner_started_spent_and_not_what_a_persons_did(run):
     assert ("plan-review", "plan_review_started") in planning_spend.REVIEWS, "the plan registered its own"
-    assert set(planning_spend.REQUESTS) == {"plan_requested", "plan_review_started", "note_review_started"}
+    assert set(planning_spend.REQUESTS) == {
+        "plan_requested",
+        "plan_review_started",
+        "document_review_started",
+        "note_review_started",
+    }
     spent = lambda: planning_spend.unasked(run.goal["id"], run.tasks, run.events)  # noqa: E731
 
     planners = run.start(1)

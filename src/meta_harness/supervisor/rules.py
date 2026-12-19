@@ -151,13 +151,15 @@ WORKFLOWS = ("running", "ended", "none", "unknown")
 PULLS = ("none", "open", "merged", "closed", "unknown")
 # A goal's status, or "none" for a task of no goal, or "left" for a task whose issue its goal no longer holds
 # (planner/membership.py gone): for that task, its goal has ended.
-GOALS = ("none", "planning", "active", "paused", "stalled", "budget_exhausted", "met", "canceled", "left")
+GOALS = ("none", "reviewing", "planning", "active", "paused", "stalled", "budget_exhausted", "met", "canceled", "left")
 # How a task's goal ended, in the words its decisions use: one table, so each says it the same way.
 ENDED = {"canceled": "was canceled", "met": "was completed", "left": "no longer holds its issue"}
 # The ended goals whose work is stopped, whatever it was doing: canceled, or no longer holding the task's issue.
 STOPPED = ("canceled", "left")
 # The goals whose sweep moves their tasks.
 SWEPT = ("active", "budget_exhausted")
+# What the owner of a goal in its document's review does to let its tasks start.
+REVIEWING_ASK = "Settle the goal's document review on its page, then approve its plan."
 WAITING_ON = ("", "budget", "review", "operator_review", "workflow_change")
 # What the supervisor does itself. None: nothing, someone else has the task.
 ACTIONS = (
@@ -1158,15 +1160,21 @@ def _queued(facts: Facts) -> Decision:
         return waiting_on("temporal")
     if facts.admitted:
         return Decision("workflow", "starting", "the scheduler started it, and it is about to run", kind="starting")
-    if facts.goal in ("paused", "stalled", "planning"):
+    if facts.goal in ("paused", "stalled", "planning", "reviewing"):
         return Decision(
             "operator",
             "goal_not_active",
             f"its goal is {facts.goal}, so it does not start",
-            ask="Resume the goal to let it start, or cancel the goal to end its tasks."
-            if facts.goal != "planning"
-            else "Approve the goal's plan to let it start.",
-            kind="goal_planning" if facts.goal == "planning" else "goal_not_active",
+            ask="Approve the goal's plan to let it start."
+            if facts.goal == "planning"
+            else REVIEWING_ASK
+            if facts.goal == "reviewing"
+            else "Resume the goal to let it start, or cancel the goal to end its tasks.",
+            kind="goal_planning"
+            if facts.goal == "planning"
+            else "goal_reviewing"
+            if facts.goal == "reviewing"
+            else "goal_not_active",
             facts={"goal": facts.goal},
         )
     return Decision("scheduler", "queued", "it is queued: the scheduler starts it, or says why it waits", kind="queued")
@@ -1231,10 +1239,16 @@ def _blocked(facts: Facts) -> Decision:
         "operator",
         "goal_not_active",
         f"it waits on other issues, and its goal is {facts.goal}, so nothing will queue it when they close",
-        ask="Resume the goal, or cancel it to end its tasks."
-        if facts.goal != "planning"
-        else "Approve the goal's plan.",
-        kind="goal_planning" if facts.goal == "planning" else "goal_not_active",
+        ask="Approve the goal's plan."
+        if facts.goal == "planning"
+        else REVIEWING_ASK
+        if facts.goal == "reviewing"
+        else "Resume the goal, or cancel it to end its tasks.",
+        kind="goal_planning"
+        if facts.goal == "planning"
+        else "goal_reviewing"
+        if facts.goal == "reviewing"
+        else "goal_not_active",
         facts={"goal": facts.goal},
     )
 
@@ -1868,6 +1882,7 @@ RULES: dict[str, Rule] = {
     "working": Rule(("working",), _WF),
     "starting": Rule(("starting",), _WF),
     "goal_planning": Rule(("goal_not_active",), _OP),
+    "goal_reviewing": Rule(("goal_not_active",), _OP),
     "goal_not_active": Rule(("goal_not_active",), _OP),
     PAUSED_WAITS: Rule(("goal_not_active",), _OP),
     "queued": Rule(("queued",), ("scheduler",)),

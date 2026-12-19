@@ -4,6 +4,7 @@ import { AlreadyDone } from "../AlreadyDone";
 import { GoalSummary } from "../GoalSummary";
 import { PlannerUpdates } from "../PlannerUpdates";
 import { SpecView } from "../SpecView";
+import { DocumentReview } from "../DocumentReview";
 import { WhatsLeft } from "../WhatsLeft";
 import { Narrative } from "../../narratives/Narrative";
 import { trackerTitle } from "../../../api";
@@ -18,6 +19,8 @@ export function OverviewTab({ goal, open, progress }: GoalTabProps) {
     <>
       <GoalSummary goal={goal} open={open} />
       {goal.spec && <SpecView goalId={goal.id} spec={goal.spec} />}
+      {/* A goal whose document is reviewed before it is planned: what the review found, and what it asks. */}
+      {goal.stages?.includes("review") && <DocumentReview goal={goal} />}
       {/* A goal still being planned has no work to tell of, and its plan is in the Plan tab. */}
       {!planning && <Narrative title="Narrative so far" goalId={goal.id} />}
       {!planning && <PlannerUpdates goalId={goal.id} open={open} label={goal.label ?? null} />}

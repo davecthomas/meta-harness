@@ -23,7 +23,12 @@ def test_the_cards_and_the_goal_types_name_the_same_kinds_with_the_same_stops():
     sysadmin = re.findall(r'\{ value: "(\w+)",[^\n]*sysadmin: true', text)
 
     assert cards == [kind.name for kind in goal_types.TYPES]
-    assert {card: '"plan_only"' in offers[card] for card in cards} == {
+    # A card offers a stop where its type may stop after its plan: the plan-only switch, or Stop after for a type
+    # that may also stop after its review.
+    assert {card: '"plan_only"' in offers[card] or '"stop_after"' in offers[card] for card in cards} == {
         kind.name: goal_types.PLAN in kind.may_stop_after for kind in goal_types.TYPES
+    }
+    assert {card: '"stop_after"' in offers[card] for card in cards} == {
+        kind.name: goal_types.REVIEW in kind.may_stop_after for kind in goal_types.TYPES
     }
     assert sysadmin == [kind.name for kind in goal_types.TYPES if kind.sysadmin]

@@ -2646,6 +2646,102 @@
     ],
     "additionalProperties": true
   },
+  "document_review_started v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "round": {
+        "type": "integer"
+      },
+      "task_id": {
+        "type": "string"
+      },
+      "reviewer": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id",
+      "version",
+      "round",
+      "task_id",
+      "reviewer"
+    ],
+    "additionalProperties": true
+  },
+  "document_review_finished v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "round": {
+        "type": "integer"
+      },
+      "state": {
+        "type": "string"
+      },
+      "findings": {
+        "type": "integer"
+      },
+      "blocking": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "goal_id",
+      "version",
+      "round",
+      "state",
+      "findings",
+      "blocking"
+    ],
+    "additionalProperties": true
+  },
+  "document_review_accepted v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "open": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "goal_id",
+      "open"
+    ],
+    "additionalProperties": true
+  },
+  "goal_stage_moved v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id",
+      "from",
+      "to"
+    ],
+    "additionalProperties": true
+  },
   "plan_findings_settled v1": {
     "type": "object",
     "properties": {

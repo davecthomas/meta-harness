@@ -54,6 +54,11 @@ def run_id_for(workflow_id: str, attempt: int) -> str:
     return f"{workflow_id}:run-{attempt}"
 
 
+# How a document review task's title starts (planner/document_review.py Document.title): prepare wraps such a review
+# in the document review's prompt, not the plan review's.
+DOCUMENT_REVIEW_TITLE = "Review the document: "
+
+
 @dataclass
 class RunTaskInput:
     """What the starter asks for. Secrets stay out: workflow history is visible in the web UI."""

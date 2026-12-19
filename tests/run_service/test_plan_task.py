@@ -93,6 +93,38 @@ async def test_a_plans_review_is_told_to_review_and_not_to_draft_issues(monkeypa
     assert (await ActivityEnvironment().run(activities.prepare, request)).template == "plan-v1"
 
 
+async def test_a_documents_review_is_wrapped_as_a_document_review_not_a_plans(monkeypatch):
+    """A goal's document review is a planning task pinned to a reviewer too, titled by document_review.Document."""
+    from meta_harness.planner import document_review
+    from meta_harness.run_service import routing
+    from meta_harness.run_service.shared import Candidate
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_repo", staticmethod(lambda repo: None))
+    reviewer = Candidate(
+        "harness:pi-review/openai-responses:m",
+        "pi-review",
+        "openai-responses",
+        "m",
+        {"tools": ["read", "submit_review"]},
+    )
+    monkeypatch.setattr(routing, "pinned", lambda pin: reviewer)
+    request = RunTaskInput(
+        task="Review the document.\n\n--- goal ---\nAdd exports\n--- end of goal ---",
+        title=document_review.DOCUMENT.title({"title": "Add exports", "statement": "Add exports"}),
+        repo="owner/repo",
+        task_id="t-3",
+        task_type="plan",
+        pin=reviewer.label,
+    )
+
+    prepared = await ActivityEnvironment().run(activities.prepare, request)
+
+    assert prepared.template == "document-review-v1"
+    assert "You are reviewing a document that work in the repository owner/repo will be planned from" in prepared.prompt
+    assert "plan" not in prepared.prompt.split("--- document review ---")[0].replace("planned from", ""), "no plan"
+    assert "Review the document." in prepared.prompt and "$" not in prepared.prompt
+
+
 async def test_a_pin_of_several_pairs_runs_the_first_and_keeps_the_rest_in_order(monkeypatch):
     from meta_harness.run_service import routing
     from meta_harness.run_service.shared import Candidate

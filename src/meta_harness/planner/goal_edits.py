@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
 from meta_harness import db, errors, shown, work
+from meta_harness import said as plain_words
 from meta_harness.planner import (
     actions,
     board,
@@ -122,6 +123,8 @@ def _dropping(conn: psycopg.Connection, goal_id: str, refs: list[str]) -> list[d
 
 def _kept(goal: dict) -> str:
     """Why a save only keeps the change for the next planning run, by the goal's state."""
+    if goal["status"] == goal_types.REVIEWING:
+        return plain_words.REVIEW_FIRST
     if goal["status"] == "budget_exhausted" or goal_moves.budget_state(goal) == "blocked":
         return (
             "The goal's budget stopped it. If the new budget lets it go on, the save plans the goal again. "

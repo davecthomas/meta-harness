@@ -61,6 +61,8 @@ export const NEED = {
   approve_plan: forNeed("approve_plan", "Approve the plan", "Opens the plan, where you approve it.", opens((given) => `/goals/${goal(given)}/plan?do=approve`)),
   plan_again: forNeed("plan_again", "Plan again", "Opens the plan, where you ask for a new one.", opens((given) => `/goals/${goal(given)}/plan?do=replan`)),
   build_plan: forGoal("build_plan", GOAL.build),
+  plan_document: forGoal("plan_document", GOAL.plan_document),
+  review_document: forNeed("review_document", "Open the findings", "Opens the goal at its document's findings, where you review it again or accept it as it is.", opens(atNeed("review_document"))),
   start_now: forGoal("start_now", GOAL.start, { label: "Start now", says: "Starts the goal now, without the goal it waits for." }),
   open_awaited: forNeed("open_awaited", "Open the goal it waits for", "Opens the goal this one waits for, which has stopped.", opens((given) => `/goals/${need(given).awaited_id || goal(given)}`)),
   answer_plan: forNeed("answer_plan", "Answer the plan's question", "Opens the plan, where its question and the answers are.", opens((given) => `/goals/${goal(given)}/plan`)),
@@ -109,6 +111,10 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.plan_again);
     case "build_plan":
       return named(NEED.build_plan);
+    case "plan_document":
+      return named(NEED.plan_document);
+    case "review_document":
+      return named(NEED.review_document);
     case "resume":
       return named(NEED.start_now);
     case "awaited_stopped":

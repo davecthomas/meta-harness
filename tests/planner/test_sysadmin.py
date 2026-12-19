@@ -62,6 +62,40 @@ def test_the_sysadmin_sees_each_users_counts_and_a_regular_user_is_refused():
         assert word not in seen.text and goal["id"] not in seen.text, "counts only: nothing of her work"
 
 
+def test_a_goal_reviewing_its_document_counts_as_open_on_both_lines():
+    from meta_harness.planner import store, sysadmin
+
+    ana, admin = f"ana-{uuid.uuid4().hex[:6]}@example.com", f"admin-{uuid.uuid4().hex[:6]}@example.com"
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES "
+            "(%s, 'user', 'active', 'test'), (%s, 'admin', 'active', 'test')",
+            (ana, admin),
+        )
+        before = conn.execute(sysadmin.SYSTEM_STATS, ("system",)).fetchone()
+    app = create_app(
+        Events(), FakeTracker(), FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    with TestClient(app) as client:
+        body = {"statement": "Count reviewing goals.", "repos": [REPO], "label": _label(), "start": False}
+        mine = client.post("/v1/goals", json=body, headers=_as(ana)).json()
+        theirs = client.post("/v1/goals", json=body, headers=_as(ana)).json()
+        with db.connect(autocommit=True) as conn:
+            conn.execute(
+                "UPDATE planner.goal SET status = 'reviewing' WHERE id = ANY(%s)", ([mine["id"], theirs["id"]],)
+            )
+            conn.execute("UPDATE planner.goal SET audience = 'sysadmin' WHERE id = %s", (theirs["id"],))
+            after = conn.execute(sysadmin.SYSTEM_STATS, ("system",)).fetchone()
+
+        seen = client.get("/v1/sysadmin/users", headers=_as(admin, "admin")).json()
+
+    assert "reviewing" in store.OPEN_GOAL_STATUSES
+    hers = next(u for u in seen["users"] if u["email"] == ana)
+    assert hers["open_goals"] == 1, "her reviewing goal is open"
+    assert after is not None and before is not None and after[1] == before[1] + 1, "so is a sysadmin goal reviewing"
+
+
 def test_the_sysadmin_sees_sandboxes_in_use_and_tasks_waiting_only_for_one(monkeypatch):
     from meta_harness.planner import sysadmin
 

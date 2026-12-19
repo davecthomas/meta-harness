@@ -26,7 +26,7 @@ from meta_harness.supervisor import failures
 log = logging.getLogger("meta_harness.planner")
 
 # The goals whose work an outage can hold: every one that is not over.
-OPEN = ("planning", "active", "stalled", "budget_exhausted")
+OPEN = ("reviewing", "planning", "active", "stalled", "budget_exhausted")
 # The tasks an outage can hold: every one that is not over, and a failed one, which waits for the system that
 # failed it to come back (shown.of_task).
 WAITING = [*shown.NOT_OVER, "failed"]

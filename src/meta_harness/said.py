@@ -355,6 +355,10 @@ KINDS: dict[str, Kind] = {
     "working": Kind("The task is running.", "Muxxy says when it needs anything."),
     "starting": Kind("The task was started.", "Its run begins once Muxxy gives it a sandbox."),
     "goal_planning": Kind("The task's goal is still planning.", "Approve the goal's plan to let it start."),
+    "goal_reviewing": Kind(
+        "The task's goal is still reviewing its document.",
+        "Settle the goal's document review on its page, then approve its plan.",
+    ),
     "goal_not_active": Kind(
         "The task's goal is {goal}, so the task does not start.", "Resume the goal to let it start."
     ),
@@ -835,6 +839,13 @@ KINDS: dict[str, Kind] = {
         "Muxxy picks up an issue for this goal at {sweep}.",
         "Press Check for new issues now to read the goal's issues right away.",
     ),
+    "goal_review_awaited": Kind(
+        "Muxxy is reviewing this goal's document.", "It plans the document once nothing in the review blocks."
+    ),
+    "goal_review_only_awaited": Kind(
+        "Muxxy is reviewing this goal's document.",
+        "Its findings show on this page, and nothing is planned until you choose Plan this document.",
+    ),
 }
 # The run's own end for the wall the Task Manager asks about (needs_sandbox_change): the same sentence, one entry.
 KINDS["sandbox_blocked"] = KINDS["needs_sandbox_change"]
@@ -849,6 +860,8 @@ GOAL_KINDS = frozenset(
         "goal_plan_awaited_yolo",
         "goal_plan_only_awaited",
         "goal_issues_awaited",
+        "goal_review_awaited",
+        "goal_review_only_awaited",
     }
 )
 
@@ -2173,13 +2186,19 @@ def awaited(
     planning: bool = False,
     plan_only: bool = False,
     approves_itself: bool = False,
+    reviewing: bool = False,
+    review_only: bool = False,
 ) -> dict[str, Any]:
     """What a goal's page says of the work it waits for: the sentences for a goal with no tasks and for one with
     no issues, each served with `until`, the time of the goal's next sweep. That is the last sweep's time plus the
     planner's interval; with no sweep yet, or no timed sweep, no time is promised. planning: the goal's plan
     waits for approval, which only then its tasks wait on. plan_only: the goal stops after its plan
     (goal_types.stops_after), so approving it writes issues and builds nothing. approves_itself: Muxxy approves the
-    plan (YOLO), not the goal's owner."""
+    plan (YOLO), not the goal's owner. reviewing: the goal's document is reviewed before it is planned. review_only:
+    the goal stops after that review."""
+    if reviewing:
+        kind = "goal_review_only_awaited" if review_only else "goal_review_awaited"
+        return {"tasks": served("", kind), "issues": served("", kind)}
     facts: dict[str, Any] = {}
     try:
         when = datetime.fromisoformat(swept_at).astimezone(UTC) + timedelta(seconds=interval) if swept_at else None
@@ -2194,3 +2213,70 @@ def awaited(
         else served("", "goal_tasks_awaited", facts),
         "issues": served("", "goal_issues_awaited", facts),
     }
+
+
+# How a goal that stopped after a stage ended, as its page and every list show it (goal_types.ending).
+ENDINGS = {
+    "reviewed": "Reviewed: ready to build",
+    "accepted": "Accepted with {open} open findings",
+    "accepted_one": "Accepted with 1 open finding",
+    "unreviewed": "Accepted without a review",
+    "planned": "Planned",
+}
+
+
+def ending(kind: str | None, open_findings: int = 0) -> str:
+    """The words for how a goal that stopped after a stage ended (ENDINGS), or "" for a goal that did not. open_findings:
+    how many findings that block a goal accepted as it is left open."""
+    if not kind:
+        return ""
+    if kind == "accepted":
+        return ENDINGS["accepted_one"] if open_findings == 1 else ENDINGS["accepted"].format(open=open_findings)
+    return ENDINGS.get(kind, "")
+
+
+# A document review's answers to its owner (planner/document_review.py).
+NOT_REVIEWING = "This goal is not reviewing its document now. Reload the page to see what it can do."
+DOCUMENT_REVIEW_RUNNING = "A review of the document is running now. Its findings show on the goal's page when it ends."
+NOTHING_TO_ACCEPT = "Nothing in the document's review blocks the goal. Reload the page to see where it stands."
+# A move whose goal another person or pass moved first.
+MOVED_ON = "This goal moved on since the page was read. Reload the page to see what it can do now."
+# /complete on a goal still in its document's review, paused there by its owner.
+IN_REVIEW_NOT_MET = (
+    "This goal is still in its document's review, so Muxxy has built nothing yet. Resume it to finish the review, or "
+    "cancel it."
+)
+# /complete on a goal that stopped after a stage (goal_types.ending).
+STOPPED_NOT_MET = (
+    "This goal stopped after a stage, so nothing it was asked to build is built yet. Press its next stage's button "
+    "to go on, or cancel it."
+)
+# Plan again, or a saved change, on a goal that is still reviewing its document.
+REVIEW_FIRST = (
+    "This goal is reviewing its document, so it has no plan to change yet. Change the document where it lives, then "
+    "press Review again."
+)
+
+
+def review_done(how: str) -> str:
+    """What a goal that stopped after its document's review says beside Plan this document (actions.PLAN_DOCUMENT).
+    how: accepted when its owner accepted the document with findings left open, unreviewed when they accepted it
+    with no review that ran, else reviewed."""
+    if how == "accepted":
+        return "You accepted the document as it is. Plan this document plans it, and Muxxy builds nothing yet."
+    if how == "unreviewed":
+        return "You accepted the document without a review. Plan this document plans it, and Muxxy builds nothing yet."
+    return "The document's review found nothing that blocks. Plan this document plans it, and Muxxy builds nothing yet."
+
+
+def review_waits(blocking: int, why: str = "") -> str:
+    """What a goal whose document review waits on its owner says beside its buttons (actions.REVIEW_DOCUMENT): how many
+    findings block, or why the review did not finish."""
+    if blocking:
+        problems = "1 problem that blocks" if blocking == 1 else f"{blocking} problems that block"
+        return (
+            f"The review of this goal's document found {problems}. Change the document where it lives and press "
+            "Review again, or accept it as it is."
+        )
+    reason = _as_clause(why) if why.strip() else "it did not finish"
+    return f"The review of this goal's document did not finish: {reason}. Review again, or accept it as it is."

@@ -31,7 +31,7 @@ from meta_harness import ai, work
 log = logging.getLogger("meta_harness.planner")
 
 # The goals a new one is compared with: every goal that is not over.
-OPEN = ("planning", "active", "paused", "stalled", "budget_exhausted")
+OPEN = ("reviewing", "planning", "active", "paused", "stalled", "budget_exhausted")
 # A description shorter than this says too little to compare.
 MIN_CHARS = 40
 MODEL_PATTERN = re.compile(r"^[a-z0-9-]+:[A-Za-z0-9._-]+$")

@@ -32,6 +32,7 @@ from meta_harness.scheduler.admission import AT_PULL_REQUEST
 # Every move a goal can offer, with what its button does. The console holds each one's label.
 MOVES = {
     "build": "Build what the plan created: the goal adds the plan's issues and starts their tasks.",
+    "plan_document": "Plan the reviewed document: the goal plans it and stops once you approve the plan.",
     "start": "Start the goal: it reads its issues, or plans them, and starts their tasks.",
     "resume": "Make the goal active again, so its tasks start.",
     "raise_budget": "Raise the goal's budget so its tasks start and carry on.",
@@ -41,6 +42,8 @@ MOVES = {
     "cancel": "Cancel the goal and end the work it has not finished.",
 }
 ENDED = ("met", "canceled")
+# The move that runs each stage, for a goal that stopped after the one before it: Plan this document, Build this plan.
+NEXT_STAGE = {goal_types.PLAN: "plan_document", goal_types.BUILD: "build"}
 # A task in one of these has not started: canceling its goal cancels it, unless it holds a pull request.
 NOT_STARTED = ("queued", "blocked")
 
@@ -136,6 +139,12 @@ def planned_only(goal: dict) -> bool:
     return goal_types.ending(goal) == goal_types.PLANNED
 
 
+def stopped_after_stage(goal: dict) -> bool:
+    """Whether the goal stopped after a stage and waits, paused, for its next stage's button: Plan this document
+    after its review, Build this plan after its plan (goal_types.next_stage)."""
+    return goal_types.next_stage(goal) is not None
+
+
 def replannable(goal: dict) -> bool:
     """Whether the goal's approved plan may be planned again, which sends the goal back to planning: it works
     under that plan, active or stalled, or it only planned and waits for Build this plan (planned_only). The one
@@ -160,8 +169,11 @@ def for_goal(goal: dict) -> list[str]:
     if status in ENDED:
         return ["reopen"]
     first: list[str] = []
-    if planned_only(goal):
-        first.append("build")
+    # A goal that stopped after a stage offers its next stage's button (goal_types.next_stage), and no Start or
+    # Resume.
+    after = goal_types.next_stage(goal)
+    if after:
+        first.append(NEXT_STAGE[after])
     elif status == "paused" and not goal.get("started_at"):
         first.append("start")
     elif status in ("paused", "stalled"):
