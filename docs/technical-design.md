@@ -1447,7 +1447,9 @@ and the review's round, and so one fix issue, never a second.
   (`document_improve.turn`). Once the pull request merges, the goal moves back to `review`, reads the document where
   it lives and reviews it again. The fix lands only when its pull request merges. One that ends any other way (its
   pull request closed, its task failed or canceled, or closed with no merged pull request) waits with why: the need
-  `improve_again` offers **Improve again** (the same issue's task runs again), Review again and Accept as it is.
+  `improve_again` offers **Improve again** (the same issue's task runs again), Review again and Accept as it is. A
+  failed task ends the fix only once nothing moves it on without a person (`actions.moving`): a retry the Task Manager
+  takes keeps the fix under way, and a person's Retry on the task's page puts an ended fix back under way.
   Review again and Accept as it is leave the fix (`document_improve.leave`): its issue leaves the goal
   (`membership.leave`) and is closed as not planned after a comment that says why, so no plan plans over it and the
   goal can be met. A fix left for a review that is still the newest is filed anew if it runs again. Reviews Muxxy starts by itself stop at the round limit, and the goal then waits

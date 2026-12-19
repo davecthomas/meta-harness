@@ -98,6 +98,17 @@ def _fix_task(tasks, goal: dict) -> dict:
     return tasks.tasks[document_improve.newest(goal["id"])["task_id"]]
 
 
+# The Task Manager's record of a failed task it asks a person about: nothing moves it on without one.
+ASKED = {"owner": "operator", "situation": "failed", "reason": "its run failed", "ask": "Retry it"}
+# Its record of a failed task it retries itself.
+RETRIES = {"owner": "supervisor", "situation": "retry", "reason": "it may be retried", "ask": ""}
+
+
+def _failed(fix: dict, standing: dict = ASKED) -> None:
+    """The fix's task failed, and the Task Manager recorded who has it."""
+    fix.update(status="failed", status_reason="the run stopped", standing=dict(standing))
+
+
 def _merged(client, tasks, host: dict, goal: dict, text: str = FIXED) -> dict:
     """The fix's pull request merges with text in the document's file, and the planner's pass reads it."""
     fix = _fix_task(tasks, goal)
@@ -288,7 +299,7 @@ def test_a_tracker_comment_that_fails_is_tried_again_alone_and_the_questions_are
     assert len(host["comments"]) == 1
     assert len([body for ref, body in getattr(tracker, "comments", []) if ref == epic and PR in body]) == 1
     assert document_improve.newest(goal["id"])["linked_at"]
-    fix["status"] = "failed"
+    _failed(fix)
     document_reviews.turn(client)
     assert client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR).status_code == 200
     document_reviews.turn(client)
@@ -391,7 +402,7 @@ def test_improve_again_runs_the_same_fix_issue_again(world, host):  # noqa: F811
     _in_a_file(goal, host)
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
     fix = _fix_task(tasks, goal)
-    fix["status"] = "failed"
+    _failed(fix)
     document_reviews.turn(client)
 
     again = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
@@ -402,6 +413,33 @@ def test_improve_again_runs_the_same_fix_issue_again(world, host):  # noqa: F811
     running = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
     assert running.status_code == 409 and running.json()["detail"] == said.FIX_RUNNING
     assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code == 409
+
+
+def test_a_failed_fix_task_the_task_manager_retries_stays_under_way(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fix = _fix_task(tasks, goal)
+
+    _failed(fix, RETRIES)
+    document_reviews.turn(client)
+
+    assert document_improve.newest(goal["id"])["state"] == "running", "the Task Manager owns the retry"
+    assert "improve_again" not in [n["action"] for n in _needs(client, goal)]
+    fix.update(status="queued", standing=None)
+    document_reviews.turn(client)
+    assert document_improve.newest(goal["id"])["state"] == "running"
+
+    _failed(fix)
+    document_reviews.turn(client)
+    assert document_improve.newest(goal["id"])["state"] == "ended", "final once it asks a person"
+    assert "improve_again" in [n["action"] for n in _needs(client, goal)]
+
+    fix.update(status="queued", standing=None)
+    document_reviews.turn(client)
+    assert document_improve.newest(goal["id"])["state"] == "running", "a person's Retry on its page goes on with it"
+    assert "improve_again" not in [n["action"] for n in _needs(client, goal)]
 
 
 def test_review_again_after_a_fix_ended_goes_back_to_review(world, host):  # noqa: F811

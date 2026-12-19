@@ -28,8 +28,12 @@ What the planner does for a goal in its improve stage at each pass (`turn`):
 - a pull request no workflow watches is read, and its end recorded, as the sweep does for an active goal's;
 - once it merges, the goal's document is read again where it lives (the new file, for an epic, an issue or an
   upload), and the goal goes back to review, where the new version gets its review;
-- a fix that ends without landing (its pull request closed, or its task failed or was canceled) waits on the owner,
-  says why, and offers Improve again, Review again and Accept as it is (`asks`, actions.IMPROVE_AGAIN).
+- it lands only when its pull request merged. One that ends any other way (its pull request closed, its task closed
+  with no merged pull request or canceled, or failed once nothing moves it on without a person: actions.moving) waits
+  on the owner, says why, and offers Improve again, Review again and Accept as it is (`asks`, actions.IMPROVE_AGAIN).
+  A failed task the Task Manager retries keeps the fix under way, and one a person retries on its page puts it back
+  under way;
+- Review again and Accept as it is leave the fix: its issue leaves the goal and is closed as not planned (`leave`).
 """
 
 import asyncio
@@ -47,10 +51,12 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import code_hosts, db, errors, outbound, prompts, remote, said
+from meta_harness import shown as task_states
 from meta_harness.code_hosts import PullRequest
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
 from meta_harness.planner import (
+    actions,
     closing,
     document_lives,
     goal_types,
@@ -792,7 +798,7 @@ async def turn(goal: dict[str, Any], tasks: Any, events: Any, tracker: Any) -> b
         return False
     if fix["state"] == LANDED:
         return await _landed(goal, fix, tracker, events)
-    if fix["state"] != RUNNING or not fix.get("task_id"):
+    if fix["state"] not in (RUNNING, ENDED) or not fix.get("task_id"):
         return False
     try:
         task = await asyncio.to_thread(tasks.get, fix["task_id"])
@@ -805,6 +811,12 @@ async def turn(goal: dict[str, Any], tasks: Any, events: Any, tracker: Any) -> b
             extra={"problem": "outside"},
         )
         return False
+    if fix["state"] == ENDED:
+        if task["status"] not in ("queued", *task_states.LIVE):
+            return False
+        # Its task runs again, on a person's Retry on its page: the fix is under way again.
+        await asyncio.to_thread(_write, goal["id"], fix["round"], state=RUNNING, why="")
+        fix = {**fix, "state": RUNNING, "why": ""}
     if task.get("pr_url") and task["pr_url"] != fix.get("pr_url"):
         # Another pull request: its comments are posted on it.
         await asyncio.to_thread(_write, goal["id"], fix["round"], pr_url=task["pr_url"], told_at=None, linked_at=None)
@@ -824,6 +836,10 @@ async def turn(goal: dict[str, Any], tasks: Any, events: Any, tracker: Any) -> b
         why = str(task.get("status_reason") or "").strip().rstrip(".") or said.FIX_CLOSED
         await asyncio.to_thread(_write, goal["id"], fix["round"], state=ENDED, why=why)
         _ended(events, goal["id"], fix, ENDED, why, review_run.PLANNER)
+        return False
+    if task["status"] == "failed" and actions.moving(task):
+        # The Task Manager has its next step, a retry most often, or has yet to look: a failure is final only once
+        # nothing moves the task on without a person (actions.moving, the rule its needs and its standing read).
         return False
     if task["status"] in ("failed", "canceled"):
         why = str(task.get("status_reason") or "").strip().rstrip(".") or f"its task {task['status']}"
