@@ -2383,6 +2383,12 @@ def fix_left(who: str, accepted: bool) -> str:
     )
 
 
+def fix_unread(why: str) -> str:
+    """Why the review of a goal's document did not start after Muxxy's fix of it merged: the document could not be
+    read where it lives. One sentence, which the review's need puts after "did not finish"."""
+    return f"Muxxy could not read the document after its fix merged: {why.strip().rstrip('.')}."
+
+
 # Why a fix ended whose task closed with no merged pull request and gave no reason of its own.
 FIX_CLOSED = "its task closed with no merged pull request"
 FIX_LANDED = "Muxxy's fix of the document merged, and the document's next review starts."

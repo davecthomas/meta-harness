@@ -783,7 +783,9 @@ async def _progress(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any)
 async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, events: Any, tasks: Any) -> bool:
     """The fix's pull request merged: an epic, an issue or an upload now lives as the file it added, the document is
     read again where it lives, and the goal goes back to review, where its new version gets a review. Returns whether
-    the goal moved. A document that cannot be read is tried again at the next pass."""
+    its review's turn follows. A document that cannot be read sends the goal back to review all the same, with that
+    review kept as one that could not start, with why (review_run.not_started_again): the goal waits on its owner
+    with Review again and Accept as it is, and the failure is logged once."""
     if fix["state"] != LANDED:
         await asyncio.to_thread(_write, goal["id"], fix["round"], state=LANDED, why="")
         _ended(events, goal["id"], fix, LANDED, "", review_run.PLANNER)
@@ -798,23 +800,40 @@ async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, event
 
         await asyncio.to_thread(moved)
     fresh = await asyncio.to_thread(_load, goal["id"])
+    unread = ""
     try:
         await document_lives.refresh(fresh, tracker, review_run.PLANNER)
     except document_lives.Unreadable as err:
-        log.warning(
-            "goal %s: its document could not be read after its fix merged, so its next review waits: %s",
-            goal["id"],
-            err,
-            extra={"problem": "outside"},
-        )
-        return False
+        unread = str(err).strip().rstrip(".")
 
     def back() -> tuple[dict, dict] | None:
         return goal_types.move(
             goal["id"], goal_types.IMPROVE, goal_types.REVIEW, review_run.PLANNER, events, only_if=goal_types.REVIEWING
         )
 
-    return await asyncio.to_thread(back) is not None
+    moved = await asyncio.to_thread(back)
+    if moved is None or not unread:
+        return moved is not None
+    log.warning(
+        "goal %s: its document could not be read after its fix merged, so its next review waits: %s",
+        goal["id"],
+        unread,
+        extra={"problem": "outside"},
+    )
+    # document_review imports this module, so it is imported here.
+    from meta_harness.planner import document_review
+
+    saved = await asyncio.to_thread(specs.of, goal["id"])
+    if saved is not None:
+        await asyncio.to_thread(
+            review_run.not_started_again,
+            document_review.DOCUMENT,
+            moved[0],
+            document_review.item_of(saved),
+            said.fix_unread(unread),
+            events,
+        )
+    return False
 
 
 async def turn(goal: dict[str, Any], tasks: Any, events: Any, tracker: Any) -> bool:

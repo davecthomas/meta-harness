@@ -1452,7 +1452,9 @@ and the review's round, and so one fix issue, never a second.
   (`document_improve.turn`). It tells the fix issue's tracker of the pull request and of its merge as the sweep would
   (`tracker_progress.write`), since Jira and Muxxy's own tracker close an issue only when told, and no planning run
   plans over a fix issue, open or closed (`document_improve.refs`, left out by `service.issues_found`). Once the pull request merges, the goal moves back to `review`, reads the document where
-  it lives and reviews it again. The fix lands only when its pull request merges. One that ends any other way (its
+  it lives and reviews it again. When the document cannot be read there, the goal moves back all the same, and its
+  review is kept as one that could not start, with why (`review_run.not_started_again`), so it waits with Review
+  again and Accept as it is. The fix lands only when its pull request merges. One that ends any other way (its
   pull request closed, its task failed or canceled, or closed with no merged pull request) waits with why: the need
   `improve_again` offers **Improve again** (the same issue's task runs again), Review again and Accept as it is. A
   failed task ends the fix only once nothing moves it on without a person (`actions.moving`): a retry the Task Manager

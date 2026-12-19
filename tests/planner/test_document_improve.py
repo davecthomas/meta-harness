@@ -5,6 +5,7 @@ call the stage makes to the code host is a method replaced on code_hosts.GitHub.
 import asyncio
 import base64
 import dataclasses
+import logging
 
 import pytest
 
@@ -217,6 +218,32 @@ def test_a_merged_fix_issue_its_tracker_keeps_open_is_told_and_never_planned(wor
     )
     assert planning["status"] == "planning"
     assert f"## {ref}" not in tasks.tasks[planning["plan_task_id"]]["description"], "no plan plans over the fix"
+
+
+def test_a_document_unread_after_its_fix_merged_goes_back_to_review_and_waits_with_why(world, host, caplog):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _fix_task(tasks, goal).update(pr_url=PR, status="ready")
+    host["pulls"][7] = "merged"
+    del host["files"]["docs/exports.md"]
+
+    with caplog.at_level(logging.WARNING, logger="meta_harness.planner"):
+        document_reviews.turn(client)
+        document_reviews.turn(client)
+
+    moved = _read(client, goal)
+    assert (moved["status"], moved["stage"]) == ("reviewing", "review")
+    [need] = _needs(client, goal)
+    assert need["action"] == "review_document" and need["blocking"] == 0
+    assert "did not finish: Muxxy could not read the document after its fix merged" in need["what"]
+    unread = [r for r in caplog.records if "could not be read after its fix merged" in r.getMessage()]
+    assert len(unread) == 1, "logged once"
+    host["files"]["docs/exports.md"] = FIXED
+    again = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+    assert again.status_code == 200, again.text
+    assert specs.of(goal["id"])["text"] == FIXED and len(_reviews(tasks, goal)) == 2
 
 
 def test_an_issue_becomes_a_new_file_and_its_description_is_left_as_it_was(world, host):  # noqa: F811
