@@ -1780,3 +1780,423 @@ def test_the_journal_goes_to_cloud_logging_without_command_lines():
     processors = [agent["processors"][name] for name in agent["service"]["pipelines"]["mh"]["processors"]]
     dropped = [p["fields"]["jsonPayload._CMDLINE"]["omit_if"] for p in processors if p["type"] == "modify_fields"]
     assert dropped == ['jsonPayload._CMDLINE =~ ".*"']
+
+
+def _deploy_issue():
+    spec = importlib.util.spec_from_file_location("deploy_issue", ROOT / "deploy" / "deploy_issue.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_deploy_issue_opens_one_issue_and_comments_on_repeat_failures():
+    module = _deploy_issue()
+    calls: list[tuple[str, str, dict | None]] = []
+    open_pages: list[list[dict]] = [[]]
+
+    def api(method: str, path: str, payload: dict | None = None, *, paginate: bool = False) -> object:
+        calls.append((method, path, payload))
+        if method == "GET":
+            assert paginate
+            return open_pages
+        if path.endswith("/issues"):
+            return {"number": 101, "html_url": "https://example.test/o/r/issues/101"}
+        return {"id": 501, "html_url": "https://example.test/o/r/issues/101#issuecomment-501"}
+
+    title = "Deploy of abc1234 blocked: a check failed on main"
+    body1 = "The deploy of abc1234567890 did not start: https://example.test/run/1"
+    body2 = "The deploy of abc1234567890 did not start: https://example.test/run/2"
+
+    assert module.report("o/r", title, body1, "meta-harness:operations", api=api) == ("opened", 101)
+    assert calls[-1] == (
+        "POST",
+        "repos/o/r/issues",
+        {"title": title, "body": body1, "labels": ["meta-harness:operations"]},
+    )
+
+    # Second failure while the issue is open comments instead of creating a duplicate.
+    # If two duplicates already exist, it picks the oldest (lowest-numbered) issue deterministically.
+    open_pages[:] = [
+        [
+            {"number": 105, "title": title, "state": "open"},
+            {"number": 101, "title": title, "state": "open"},
+        ]
+    ]
+    assert module.report("o/r", title, body2, "meta-harness:operations", api=api) == ("commented", 101)
+    assert calls[-1] == (
+        "POST",
+        "repos/o/r/issues/101/comments",
+        {"body": f"Another deploy run hit the same problem.\n\n{body2}"},
+    )
+    with pytest.raises(ValueError, match="label"):
+        module.report("o/r", title, body1, "  ", api=api)
+
+
+def test_deploy_issue_opens_new_for_other_commit_kind_closed_pr_or_non_exact_title_and_reads_all_pages():
+    module = _deploy_issue()
+    target = "Deploy of abc1234 failed"
+    non_matches = [
+        {"number": 10, "title": "Deploy of abc1234 blocked: a check failed on main", "state": "open"},
+        {"number": 11, "title": "Deploy of def5678 failed", "state": "open"},
+        {"number": 12, "title": f"{target} again", "state": "open"},
+        {"number": 13, "title": f"Re: {target}", "state": "open"},
+        {"number": 14, "title": target.lower(), "state": "open"},
+        {"number": 15, "title": target, "state": "closed"},
+        {"number": 16, "title": target, "state": "open", "pull_request": {"url": "https://example.test/pr/16"}},
+    ]
+    assert module.find_open([non_matches], target) is None
+
+    # Exact match on a later page is still found.
+    pages = [non_matches, [{"number": 42, "title": target, "state": "open"}]]
+    assert module.find_open(pages, target) == 42
+
+    # Different alert kind or closed prior issue opens a fresh issue.
+    posted: list[tuple[str, dict | None]] = []
+
+    def api(method: str, path: str, payload: dict | None = None, *, paginate: bool = False) -> object:
+        if method == "GET":
+            assert "state=open" in path and "labels=meta-harness%3Aoperations" in path and "per_page=100" in path
+            return [non_matches]
+        posted.append((path, payload))
+        return {"number": 99, "html_url": "https://example.test/o/r/issues/99"}
+
+    assert module.report("o/r", target, "The deploy failed.", "meta-harness:operations", api=api) == ("opened", 99)
+    assert posted == [
+        ("repos/o/r/issues", {"title": target, "body": "The deploy failed.", "labels": ["meta-harness:operations"]})
+    ]
+
+
+def test_deploy_issue_retries_transient_errors_and_falls_back_on_lookup_or_comment_failure(monkeypatch):
+    module = _deploy_issue()
+    waits: list[float] = []
+    monkeypatch.setattr(module.time, "sleep", waits.append)
+
+    # 1. Lookup fails twice with 503, then succeeds and comments on the matching issue.
+    responses = iter(
+        [
+            subprocess.CalledProcessError(1, "gh", stderr="gh: Service Unavailable (HTTP 503)"),
+            subprocess.CalledProcessError(1, "gh", stderr="gh: Service Unavailable (HTTP 503)"),
+            subprocess.CompletedProcess(
+                ["gh"], 0, stdout=json.dumps([[{"number": 77, "title": "Deploy of abc1234 failed", "state": "open"}]])
+            ),
+            subprocess.CompletedProcess(["gh"], 0, stdout=json.dumps({"id": 1, "html_url": "https://x/77#c1"})),
+        ]
+    )
+
+    def flaky_run(cmd, **kwargs):
+        item = next(responses)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    monkeypatch.setattr(module.subprocess, "run", flaky_run)
+    assert module.report("o/r", "Deploy of abc1234 failed", "details", "meta-harness:operations") == ("commented", 77)
+    assert waits == [2.0, 4.0]
+
+    # 2. Lookup fails every try -> falls back to opening a new issue so no failure is hidden.
+    waits.clear()
+    calls: list[list[str]] = []
+
+    def lookup_down(cmd, **kwargs):
+        calls.append(cmd)
+        if "--paginate" in cmd:
+            raise subprocess.CalledProcessError(1, "gh", stderr="gh: Bad Gateway (HTTP 502)")
+        return subprocess.CompletedProcess(["gh"], 0, stdout=json.dumps({"number": 88, "html_url": "https://x/88"}))
+
+    monkeypatch.setattr(module.subprocess, "run", lookup_down)
+    assert module.report("o/r", "Deploy of abc1234 failed", "details", "meta-harness:operations") == ("opened", 88)
+    assert waits == [2.0, 4.0, 8.0]
+    assert sum("--paginate" in cmd for cmd in calls) == 4
+    assert calls[-1][:4] == ["gh", "api", "--method", "POST"]
+
+    # 3. Comment fails because the issue was deleted (404/410) or locked (403, message in stderr or stdout)
+    # -> falls back to opening a new issue without retrying.
+    for stderr, stdout in (
+        ("gh: Not Found (HTTP 404)", ""),
+        ("gh: Gone (HTTP 410)", ""),
+        ("gh: Forbidden (HTTP 403)", '{"message":"Issue is locked","status":"403"}'),
+    ):
+        waits.clear()
+
+        def gone_comment(cmd, *, _stderr=stderr, _stdout=stdout, **kwargs):
+            if "--paginate" in cmd:
+                return subprocess.CompletedProcess(
+                    ["gh"], 0, stdout=json.dumps([[{"number": 77, "title": "T", "state": "open"}]])
+                )
+            if any(arg.endswith("/comments") for arg in cmd):
+                raise subprocess.CalledProcessError(1, "gh", output=_stdout, stderr=_stderr)
+            return subprocess.CompletedProcess(["gh"], 0, stdout=json.dumps({"number": 90, "html_url": "https://x/90"}))
+
+        monkeypatch.setattr(module.subprocess, "run", gone_comment)
+        assert module.report("o/r", "T", "details", "meta-harness:operations") == ("opened", 90)
+        assert waits == [], "404/410/locked is not retried before falling back"
+
+    # 4. Non-fallback comment errors (timeout, 500, non-locked 403) raise without repeating or opening a duplicate.
+    for err in (
+        subprocess.TimeoutExpired(["gh"], 30),
+        subprocess.CalledProcessError(1, "gh", stderr="gh: Internal Server Error (HTTP 500)"),
+        subprocess.CalledProcessError(
+            1, "gh", output='{"message":"Resource not accessible by integration"}', stderr="gh: Forbidden (HTTP 403)"
+        ),
+    ):
+        waits.clear()
+        post_paths: list[str] = []
+
+        def failed_comment(cmd, *, _err=err, **kwargs):
+            if "--paginate" in cmd:
+                return subprocess.CompletedProcess(
+                    ["gh"], 0, stdout=json.dumps([[{"number": 77, "title": "T", "state": "open"}]])
+                )
+            post_paths.append(next(arg for arg in cmd if arg.startswith("repos/")))
+            raise _err
+
+        monkeypatch.setattr(module.subprocess, "run", failed_comment)
+        with pytest.raises(module.GitHubError):
+            module.report("o/r", "T", "details", "meta-harness:operations")
+        assert post_paths == ["repos/o/r/issues/77/comments"] and waits == []
+
+    # 5. Write turned away unread (503, 429, or 403 secondary rate limit) retries and honors Retry-After;
+    # timeout or 500 on create is not repeated since it may have been acted on.
+    for err, expected_wait in (
+        (subprocess.CalledProcessError(1, "gh", stderr="gh: Service Unavailable (HTTP 503)"), [2.0]),
+        (
+            subprocess.CalledProcessError(
+                1,
+                "gh",
+                output='{"message":"You have exceeded a secondary rate limit"}',
+                stderr="gh: Forbidden (HTTP 403)\nRetry-After: 7",
+            ),
+            [7.0],
+        ),
+    ):
+        waits.clear()
+        post_tries = 0
+
+        def transient_post(cmd, *, _err=err, **kwargs):
+            nonlocal post_tries
+            if "--paginate" in cmd:
+                return subprocess.CompletedProcess(["gh"], 0, stdout="[[]]")
+            post_tries += 1
+            if post_tries == 1:
+                raise _err
+            return subprocess.CompletedProcess(["gh"], 0, stdout=json.dumps({"number": 91, "html_url": "https://x/91"}))
+
+        monkeypatch.setattr(module.subprocess, "run", transient_post)
+        assert module.report("o/r", "T", "details", "meta-harness:operations") == ("opened", 91)
+        assert post_tries == 2 and waits == expected_wait
+
+    for err in (
+        subprocess.TimeoutExpired(["gh"], 30),
+        subprocess.CalledProcessError(1, "gh", stderr="gh: Internal Server Error (HTTP 500)"),
+    ):
+        waits.clear()
+        attempts = 0
+
+        def maybe_acted(cmd, *, _err=err, **kwargs):
+            nonlocal attempts
+            if "--paginate" in cmd:
+                return subprocess.CompletedProcess(["gh"], 0, stdout="[[]]")
+            attempts += 1
+            raise _err
+
+        monkeypatch.setattr(module.subprocess, "run", maybe_acted)
+        with pytest.raises(module.GitHubError):
+            module.report("o/r", "T", "details", "meta-harness:operations")
+        assert attempts == 1 and waits == [], "a write that may have landed is not repeated"
+
+
+_GH_ISSUES_STUB = r"""#!/usr/bin/env python3
+import json, os, sys
+from urllib.parse import parse_qs, urlparse
+
+path = os.path.join(os.environ["GH_STATE"], "state.json")
+state = json.load(open(path)) if os.path.exists(path) else {"issues": [], "comments": []}
+args = sys.argv[1:]
+
+if args[:2] == ["issue", "create"]:
+    title = args[args.index("--title") + 1]
+    label = args[args.index("--label") + 1]
+    body = sys.stdin.read().rstrip("\n") if "--body-file" in args else args[args.index("--body") + 1]
+    number = len(state["issues"]) + 1
+    issue = {
+        "number": number,
+        "title": title,
+        "body": body,
+        "labels": [label],
+        "state": "open",
+        "html_url": f"https://example.test/issues/{number}",
+    }
+    state["issues"].append(issue)
+    json.dump(state, open(path, "w"))
+    sys.stdout.write(issue["html_url"] + "\n")
+    sys.exit(0)
+
+assert args[0] == "api", args
+
+method = "GET"
+if "--method" in args:
+    method = args[args.index("--method") + 1]
+endpoint = next(a for a in args[1:] if a.startswith("repos/"))
+
+if method == "GET":
+    parsed = urlparse(endpoint)
+    params = parse_qs(parsed.query)
+    wanted_state = params.get("state", ["open"])[0]
+    wanted_label = params.get("labels", [""])[0]
+    matched = [
+        i for i in state["issues"]
+        if i["state"] == wanted_state and (not wanted_label or wanted_label in i["labels"])
+    ]
+    # Return as two pages so --paginate --slurp handling is exercised end to end.
+    out = [matched[:1], matched[1:]] if len(matched) > 1 else [matched]
+    sys.stdout.write(json.dumps(out))
+elif method == "POST":
+    payload = json.loads(sys.stdin.read())
+    if endpoint.endswith("/issues"):
+        number = len(state["issues"]) + 1
+        issue = {
+            "number": number,
+            "title": payload["title"],
+            "body": payload["body"],
+            "labels": payload.get("labels", []),
+            "state": "open",
+            "html_url": f"https://example.test/{endpoint}/{number}",
+        }
+        state["issues"].append(issue)
+        json.dump(state, open(path, "w"))
+        sys.stdout.write(json.dumps(issue))
+    elif endpoint.endswith("/comments"):
+        number = int(endpoint.split("/")[-2])
+        comment = {
+            "issue": number,
+            "body": payload["body"],
+            "html_url": f"https://example.test/issues/{number}#comment-{len(state['comments']) + 1}",
+        }
+        state["comments"].append(comment)
+        json.dump(state, open(path, "w"))
+        sys.stdout.write(json.dumps(comment))
+    else:
+        sys.stderr.write(f"unexpected endpoint {endpoint}\n")
+        sys.exit(1)
+"""
+
+
+def test_deploy_issue_workflow_step_deduplicates_and_handles_special_characters(tmp_path):
+    """Runs the actual bash step from deploy.yml under GitHub Actions' shell flags (-eo pipefail) with stub gh and
+    gcloud, covering blocked and failed paths, missing smoke.txt/failed-checks.txt, unset ZONE/PROJECT,
+    pre-checkout fallback, and shell metacharacters in logs."""
+    import yaml
+
+    workflow = yaml.safe_load((WORKFLOWS / "deploy.yml").read_text())
+    step = next(
+        s for s in workflow["jobs"]["deploy"]["steps"] if s.get("name") == "open an issue for the failed deploy"
+    )
+    assert "deploy/deploy_issue.py" in step["run"]
+
+    bindir = tmp_path / "bin"
+    state_dir = tmp_path / "state"
+    work = tmp_path / "work"
+    for d in (bindir, state_dir, work):
+        d.mkdir()
+    (bindir / "gh").write_text(_GH_ISSUES_STUB)
+    (bindir / "gh").chmod(0o755)
+    (bindir / "gcloud").write_text("#!/bin/bash\nprintf '%s' \"$GCLOUD_RESULT\"\n")
+    (bindir / "gcloud").chmod(0o755)
+    # Symlink deploy/ into the temporary working directory so `python3 deploy/deploy_issue.py` runs the real script.
+    (work / "deploy").symlink_to(ROOT / "deploy")
+
+    def run_step(
+        checks_outcome: str,
+        run_url: str,
+        gcloud_result: str = "",
+        *,
+        cwd: Path = work,
+        sha: str = "abcdef1234567890abcdef1234567890abcdef12",
+        with_zone_project: bool = True,
+    ) -> None:
+        script = step["run"].replace("${{ steps.checks.outcome }}", checks_outcome)
+        assert "${{" not in script, "every workflow expression in run: must be accounted for"
+        env = {
+            **os.environ,
+            "PATH": f"{bindir}:{os.environ['PATH']}",
+            "GH_STATE": str(state_dir),
+            "GITHUB_REPOSITORY": "octo/muxxy",
+            "GITHUB_SHA": sha,
+            "RUN_URL": run_url,
+            "PLATFORM_OUTCOME": "success",
+            "APPLY_OUTCOME": "failure",
+            "EDGE_OUTCOME": "not reached",
+            "GCLOUD_RESULT": gcloud_result,
+        }
+        if with_zone_project:
+            env["ZONE"] = "us-central1-a"
+            env["PROJECT"] = "p"
+        else:
+            env.pop("ZONE", None)
+            env.pop("PROJECT", None)
+        ran = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert ran.returncode == 0, ran.stdout + ran.stderr
+
+    # 1. Blocked deploy without failed-checks.txt falls back cleanly, then repeat with metacharacters comments safely.
+    run_step("failure", "https://example.test/runs/0")
+    nasty = "- check: $(touch pwned) `id` \"$HOME\" 'q' --flag \\end\n"
+    (work / "failed-checks.txt").write_text(nasty)
+    run_step("failure", "https://example.test/runs/1")
+    assert not (work / "pwned").exists()
+
+    state = json.loads((state_dir / "state.json").read_text())
+    assert len(state["issues"]) == 1
+    assert state["issues"][0]["title"] == "Deploy of abcdef1 blocked: a check failed on main"
+    assert state["issues"][0]["labels"] == ["meta-harness:operations"]
+    assert "The failed check could not be read; see the run." in state["issues"][0]["body"]
+    assert "https://example.test/runs/0" in state["issues"][0]["body"]
+    assert len(state["comments"]) == 1
+    assert state["comments"][0]["issue"] == 1
+    assert state["comments"][0]["body"].startswith("Another deploy run hit the same problem.\n\n")
+    assert "https://example.test/runs/1" in state["comments"][0]["body"]
+    assert nasty.strip() in state["comments"][0]["body"]
+
+    # 2. Deploy failed without smoke.txt or ZONE/PROJECT (early failure), then again with smoke.txt metacharacters.
+    run_step(
+        "success",
+        "https://example.test/runs/3",
+        gcloud_result="failed abcdef1 $(touch pwned2)",
+        with_zone_project=False,
+    )
+    (work / "smoke.txt").write_text('[smoke] failed: `boom` $(touch pwned3) "$VAR"\n')
+    run_step("success", "https://example.test/runs/4", gcloud_result="ok abcdef1")
+    assert not (work / "pwned2").exists() and not (work / "pwned3").exists()
+
+    state = json.loads((state_dir / "state.json").read_text())
+    assert len(state["issues"]) == 2
+    assert state["issues"][1]["title"] == "Deploy of abcdef1 failed"
+    assert "https://example.test/runs/3" in state["issues"][1]["body"]
+    assert "failed abcdef1 $(touch pwned2)" in state["issues"][1]["body"]
+    assert len(state["comments"]) == 2
+    assert state["comments"][1]["issue"] == 2
+    assert "https://example.test/runs/4" in state["comments"][1]["body"]
+    assert '    [smoke] failed: `boom` $(touch pwned3) "$VAR"' in state["comments"][1]["body"]
+
+    # 3. Pre-checkout failure (deploy/deploy_issue.py absent): falls back to gh issue create via stdin.
+    empty_work = tmp_path / "no-checkout"
+    empty_work.mkdir()
+    run_step(
+        "skipped",
+        "https://example.test/runs/5",
+        cwd=empty_work,
+        sha="1234567890abcdef1234567890abcdef12345678",
+        with_zone_project=False,
+    )
+    state = json.loads((state_dir / "state.json").read_text())
+    assert len(state["issues"]) == 3
+    assert state["issues"][2]["title"] == "Deploy of 1234567 failed"
+    assert state["issues"][2]["labels"] == ["meta-harness:operations"]
+    assert "https://example.test/runs/5" in state["issues"][2]["body"]

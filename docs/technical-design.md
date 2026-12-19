@@ -5007,6 +5007,9 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
 - **Platform guard:** it refuses to delete or replace anything except IAM members and firewall rules. It keeps the
   grants the deploy account needs. It also refuses to create or update any `*_iam_policy` or `*_iam_binding`, or
   change an `attribute_condition`. Apply a refused plan by hand with `make platform`.
+- **Failed deploys:** a failed or blocked deploy opens a `meta-harness:operations` issue (`deploy/deploy_issue.py`).
+  When an open issue with that label and the exact title already exists, it adds a comment with the new run details.
+  If the lookup fails, or the open issue is gone or locked, it opens a new issue so no failure is lost.
 - **Deploy access:** GitHub has no Google Cloud key. Only this repo's main branch can sign in as `mh-deploy-sa`, which
   can give itself any role in the project. Checks, reviews, the guard and [merge approval](#run-lifecycle) protect it.
 - **Outside images:** `deploy/edge.Dockerfile`, `images/harness-pi/Dockerfile` and the sample egress proxy's
