@@ -2507,7 +2507,10 @@ choose its button. Every page reads its answer:
 
 - The goal's standing (`planner/goal_standing.py`) waits on a person exactly when nothing in the goal moves
   (`actions.moving`, the one rule for whether a task moves) and its needs ask for something. The banner shows that
-  standing's one sentence, and the needs list below says what each thing is.
+  standing's one sentence, and the needs list below says what each thing is. A reviewing goal waits on a person
+  whenever its needs ask for something: its review, its fix that did not land, or a need of one of its tasks, such as
+  the merge of the pull request that fixes its document, in that need's words. Otherwise it says it is reviewing its
+  document, or fixing it in its improve stage.
 - The Tasks page's Waits on you lists the tasks the needs name (the Task API's `ids`), the same set whose status reads
   Needs you. The needs list's rows draw from those tasks.
 - Unstick acts only on the tasks a goal's needs ask about, and the Activity tab's waiting and blocked follow the needs'

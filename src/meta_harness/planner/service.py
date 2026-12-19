@@ -2751,7 +2751,10 @@ def create_app(
         for goal in wanted:
             of_goal = by_goal.get(goal["id"], [])
             goal["standing"] = goal_standing.of(
-                goal["status"], of_goal, functools.partial(needs.of_goal, goal, of_goal)
+                goal["status"],
+                of_goal,
+                functools.partial(needs.of_goal, goal, of_goal),
+                goal_types.improving(goal),
             )
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether

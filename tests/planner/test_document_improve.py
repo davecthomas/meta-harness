@@ -355,6 +355,36 @@ def test_a_fix_task_closed_with_no_merged_pull_request_did_not_land(world, host)
     assert need["action"] == "improve_again" and "did not land: the base branch already has the work" in need["what"]
 
 
+def test_the_banner_says_what_the_fix_task_needs_as_the_list_does(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fixing = _read(client, goal)["standing"]
+    assert (fixing["state"], fixing["reason"]) == ("held", "it is fixing its document")
+    fix = _fix_task(tasks, goal)
+
+    fix.update(pr_url=PR, status="ready")
+    document_reviews.turn(client)
+
+    [need] = _needs(client, goal)
+    ready = _read(client, goal)["standing"]
+    assert need["task_id"] == fix["id"], "at Standard its owner merges the fix"
+    assert (ready["state"], ready["reason"]) == ("needs_you", need["what"])
+
+    fix["standing"] = {
+        "owner": "operator",
+        "situation": "improve_merge_held",
+        "reason": "it changes other files too",
+        "ask": "Press Merge if the change is right.",
+        "since": "2026-12-19T10:00:00+00:00",
+    }
+    [held] = _needs(client, goal)
+    standing = _read(client, goal)["standing"]
+    assert held["task_id"] == fix["id"]
+    assert (standing["state"], standing["reason"]) == ("needs_you", held["what"])
+
+
 def test_improve_again_runs_the_same_fix_issue_again(world, host):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
