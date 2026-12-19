@@ -72,6 +72,7 @@ FLIPS: dict[str, tuple] = {
             "admitted",
             "auto_merge",
             "held_for_operator",
+            "improve_held",
             "unreviewed",
             "merge_asked",
             "stopped_by_switch",
@@ -310,7 +311,9 @@ def _obvious(facts: Facts) -> str:
     # stop the same way.
     by_cause = facts.cause in (*failures.CHECK_CAUSES, *failures.PERSON_LIFTS)
     parked = parked and not (facts.status == "review_unresolved" and by_cause)
-    clear = not (facts.permission or facts.held_for_operator or facts.unreviewed or facts.security_refused)
+    clear = not (
+        facts.permission or facts.held_for_operator or facts.improve_held or facts.unreviewed or facts.security_refused
+    )
     if parked and clear and facts.goal in rules.SWEPT and facts.drives_left:
         merges = facts.auto_merge or facts.status == "review_unresolved"
         if facts.mergeable == "conflict" and merges:

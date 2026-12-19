@@ -59,7 +59,7 @@ NOT_OUTSIDE = (
     "parked_no_pull_request",
     "ready",
     "merge_held",
-    "improve_held",
+    "improve_merge_held",
     "security_refused",
     "merge_unreviewed",
     "merge_blocked",
@@ -1483,10 +1483,10 @@ def _parked(facts: Facts) -> Decision:
         # Muxxy merges a document's fix only when it changes the document alone, at every level of autonomy.
         return Decision(
             "operator",
-            "improve_held",
+            "improve_merge_held",
             "its pull request fixes its goal's document and changes other files too, so a person merges it",
             ask=f"If the change in {_pr(facts)} is right, press Merge on the task's page.",
-            kind="improve_held",
+            kind="improve_merge_held",
             facts=_named(facts),
         )
     if facts.security_refused:
@@ -1932,7 +1932,7 @@ RULES: dict[str, Rule] = {
     # Checks that still fail after a fix round that changed nothing, with no step of Muxxy's left (_still_fail).
     "checks_still_fail_ask": Rule((failures.CHECKS_STILL_FAIL,), _OP),
     "merge_held": Rule(("merge_held",), _OP),
-    "improve_held": Rule(("improve_held",), _OP),
+    "improve_merge_held": Rule(("improve_merge_held",), _OP),
     "security_refused": Rule(("security_refused",), _OP),
     "merge_unreviewed": Rule(("merge_unreviewed",), _OP),
     "ready": Rule(("ready",), _OP),

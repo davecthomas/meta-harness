@@ -459,6 +459,11 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} passed, and it changes files that run with Muxxy's own access once merged.",
         "Press Merge if the change to those files is right.",
     ),
+    # A document's fix whose pull request changes other files too: its owner merges it (planner/document_improve.py).
+    "improve_merge_held": Kind(
+        "{pr} fixes this goal's document and changes other files too, so a person merges it.",
+        "Press Merge if the change is right.",
+    ),
     "security_refused": Kind(
         "A security review still refused {pr} after its one fix run.",
         "Press Merge if the change is right, or cancel the task.",
@@ -776,9 +781,8 @@ KINDS: dict[str, Kind] = {
         "Press Merge if the change to those files is right.",
     ),
     "improve_held": Kind(
-        "{pr} fixes this goal's document, and it changes other files too.",
-        "Muxxy merges a document's fix only when it changes the document alone. Read the change, then press Merge if "
-        "it is right.",
+        "{pr} fixes this goal's document and changes other files too, so Muxxy does not merge it.",
+        "Press Merge if the change is right.",
     ),
     "merge_refused_by_github": Kind(
         "The review of {pr} passed, and GitHub would not merge it.", "The Task Manager handles the merge next."

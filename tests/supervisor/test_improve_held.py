@@ -31,15 +31,20 @@ def test_a_fix_that_merges_by_itself_at_its_level_is_merged_and_a_held_one_never
     assert (clean.owner, clean.action) == (("supervisor", "merge") if merges_itself else ("operator", ""))
 
     held = decide(_ready(merges_itself, improve_held=True))
-    assert (held.owner, held.situation, held.action, held.kind) == ("operator", "improve_held", "", "improve_held")
+    assert (held.owner, held.situation, held.action, held.kind) == (
+        "operator",
+        "improve_merge_held",
+        "",
+        "improve_merge_held",
+    )
     assert "press Merge on the task's page" in held.ask
 
 
 def test_the_hold_is_read_from_the_runs_words_and_its_first_step_is_merge():
     read = failures.from_words(HELD)
     assert read.improve_held and not read.held_for_operator
-    assert moves.ranked("improve_held", _ready(True, improve_held=True)) == ("merge", "open_pull_request")
-    assert "improve_held" in said.KINDS
+    assert moves.ranked("improve_merge_held", _ready(True, improve_held=True)) == ("merge", "open_pull_request")
+    assert "improve_held" in said.RUN_KINDS and "improve_merge_held" in said.DECISION_KINDS
 
 
 def test_a_goal_that_is_not_reviewing_is_read_as_it_stands():

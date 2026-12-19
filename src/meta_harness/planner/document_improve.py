@@ -40,6 +40,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
+from psycopg import sql
 from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -174,10 +175,12 @@ def is_fix(goal_id: str, ref: str) -> bool:
 
 
 def _write(goal_id: str, round_no: int, **fields: Any) -> None:
-    sets = ", ".join(f"{name} = %s" for name in fields)
+    sets = sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(name)) for name in fields)
     with db.session(autocommit=True) as conn:
         conn.execute(
-            f"UPDATE planner.document_fix SET {sets}, updated_at = now() WHERE goal_id = %s AND round = %s",
+            sql.SQL("UPDATE planner.document_fix SET {}, updated_at = now() WHERE goal_id = %s AND round = %s").format(
+                sets
+            ),
             (*fields.values(), goal_id, round_no),
         )
 
@@ -414,6 +417,7 @@ async def _task(
     SIZE."""
     limit = await asyncio.to_thread(config_store.max_usd_for_size, SIZE)
     fresh = await asyncio.to_thread(_load, goal["id"])
+    spend: dict[str, Any] = {"max_usd": limit} if limit else {}
     return await sweep.new_task(
         tasks,
         fresh,
@@ -428,7 +432,7 @@ async def _task(
         ],
         paths=[lands.path],
         complexity=sizing.COMPLEXITY_FOR_SIZE[SIZE],
-        **({"max_usd": limit} if limit else {}),
+        **spend,
     )
 
 

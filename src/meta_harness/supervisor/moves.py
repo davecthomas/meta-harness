@@ -184,7 +184,7 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
     if situation in ("merge_blocked", "merge_unreviewed"):
         # What GitHub wants, an approval, or a review a person gives, is given on the pull request.
         return ("open_pull_request", "merge")
-    if situation in ("merge_held", "merge_refused", "improve_held"):
+    if situation in ("merge_held", "merge_refused", "improve_merge_held"):
         return ("merge", "open_pull_request")
     if situation == "security_refused":
         # Reading the change comes first, so no one press merges every such task of a goal (planner/unstick_api.py).

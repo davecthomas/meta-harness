@@ -26,7 +26,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from meta_harness import code_hosts, db, errors, outbound, work
+from meta_harness import code_hosts, db, errors, goal_repos, outbound, work
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.planner import specs
 from meta_harness.trackers.base import TrackerError, post_decision
@@ -68,7 +68,9 @@ def new_path(name: str, goal_id: str) -> str:
 
 
 def _new_file(goal: dict[str, Any], spec: dict[str, Any]) -> Lands:
-    return Lands(str(goal["repos"][0]), new_path(str(spec.get("name") or ""), str(goal["id"])), True)
+    return Lands(
+        goal_repos.item_repo(goal.get("repos") or []), new_path(str(spec.get("name") or ""), str(goal["id"])), True
+    )
 
 
 class Place(Protocol):
