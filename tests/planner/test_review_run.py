@@ -1,5 +1,4 @@
-"""One review run for every review the planner starts (review_run.py), shown with a stand-in subject: what a
-second subject fills in, with no change to the shared part."""
+"""One review run for every review the planner starts (review_run.py), shown with a stand-in subject."""
 
 import ast
 import asyncio

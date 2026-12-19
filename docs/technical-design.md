@@ -1769,8 +1769,8 @@ person's last choice in their settings (`planner.plan_review`). A request that l
 the creator's saved choice, whatever the autonomy.
 
 The review runs as the planner's one review run (`planner/review_run.py`), which reviews a subject and never asks
-which one it has. A subject has versions, a prompt, a skill, and a step to take with the findings. The plan is the
-first (`plan_review.Plan`). The review run holds what any review needs: it pins the subject's reviewers in order
+which one it has. A subject has versions, a prompt, a skill, and a step to take with the findings. The plan is its
+subject (`plan_review.Plan`). The review run holds what any review needs: it pins the subject's reviewers in order
 and starts a read-only planning task with the locked skill in its prompt. It reads what the reviewer recorded with
 `submit_review`, keeps one row for each version with its round, and cancels. `plan_review.py` holds what only a
 plan has: its prompt, when a plan is due a review (`owed`, `standing`), and revising the plan for the findings.

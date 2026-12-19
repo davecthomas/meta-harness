@@ -1,7 +1,7 @@
 """One review run for every review the planner starts before work is built from what it reviews.
 
 A review run reviews a subject: something with versions, a prompt, a skill, and a step to take with the findings.
-The plan is the first (plan_review.py). This module holds what every review run needs, and never asks which
+The plan is its subject (plan_review.py). This module holds what every review run needs, and never asks which
 subject it has:
 
 - the reviewers in order: the subject names them, and the task pins every one in that order, so the run moves to
