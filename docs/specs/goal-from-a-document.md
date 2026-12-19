@@ -212,8 +212,9 @@ Each step is one pull request and leaves the product working. Steps 1 to 4 chang
    second user, with the `document-review` skill, listed in `config/skills/locked.json`. Muxxy reads the document
    where it lives before each review and before the plan, and a new plan prompt holds the open findings. The
    wait on a blocking finding is a new action in `planner/actions.py`, with Review again and Accept as it is. Until
-   step 6, a blocking finding makes every goal wait so, whatever its stop. The console gets the findings on the goal page (the plan review's view of findings), Stop after with Review, Plan
-   and Build in place of the plan-only switch, the endings, Plan this document, and the stage line.
+   step 6, a blocking finding makes every goal wait so, whatever its stop. The console gets the findings on the
+   goal page (the plan review's view of findings), Stop after with Review, Plan and Build in place of the
+   plan-only switch, the endings, Plan this document, and the stage line.
 6. **The improve stage, with its console.** The module puts improve after review, with the `document-improve`
    skill, also locked. The fix issue, its task through `sweep.new_task`, the first commit for an epic, an issue or an
    upload, the questions' comment, the autonomy rules, the bounded loop and the round limit, all as Improve says.
