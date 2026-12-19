@@ -1,0 +1,250 @@
+"""One review run for every review the planner starts (review_run.py), shown with a stand-in subject: what a
+second subject fills in, with no change to the shared part."""
+
+import ast
+import asyncio
+import inspect
+from typing import Any
+
+import pytest
+from psycopg.rows import dict_row
+
+from meta_harness import db
+from meta_harness.planner import plan_review, review_run
+
+from .test_planner import migrated, registry  # noqa: F401
+from .test_planning import _feature
+from .test_planning import world  # noqa: F401
+from .test_plan_review import _goal
+
+FIRST, SECOND = "harness:r/openai-responses:m", "harness:r/gemini:m"
+
+
+class Notes:
+    """A stand-in subject: a goal's notes, numbered as they are written. Its reviews are kept in a table with the
+    review run's columns (the plan review's), and its findings read as the reviewer wrote them."""
+
+    noun = "note"
+    skill = plan_review.SKILL
+    table = "plan_review"
+    ref = "note-review"
+    started, finished = "note_review_started", "note_review_finished"
+    no_reviewer = "no reviewer is set for notes. Add one to the notes' reviewers"
+
+    def __init__(self, reviewers: tuple[str, ...] = (FIRST, SECOND)) -> None:
+        self.named = list(reviewers)
+
+    def rows(self, goal_id: str) -> list[dict]:
+        with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"SELECT {review_run.COLUMNS} FROM planner.plan_review WHERE goal_id = %s ORDER BY version", (goal_id,)
+            )
+            return [review_run.as_read(r) for r in cur.fetchall()]
+
+    def this_run(self, goal_id: str, found: list[dict]) -> list[dict]:
+        return found
+
+    def version(self, item: dict) -> Any:
+        return item["version"]
+
+    def may_review(self, goal: dict, item: dict, asked_by: str | None) -> bool:
+        return bool(item.get("text"))
+
+    def owed(self, goal: dict, item: dict, found: list[dict]) -> bool:
+        return len(found) < 2
+
+    def reviewers(self) -> list[str]:
+        return self.named
+
+    def limit(self) -> Any:
+        return "3.50"
+
+    def title(self, goal: dict) -> str:
+        return f"Review the notes: {goal['statement']}"
+
+    def reads(self, goal: dict) -> Any:
+        return "what the notes are about"
+
+    def prompt(self, goal: dict, item: dict, read: Any, earlier: list[dict[str, Any]]) -> str:
+        earlier_ids = " ".join(f["id"] for f in earlier)
+        return f"{review_run.skill_text(self)}\n\n{item['text']}\n{read}\nEarlier: {earlier_ids}"
+
+    def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": f"n{round_no}-{n}",
+                "severity": review_run.BLOCKING if raw.get("blocking", True) else review_run.ADVICE,
+                "says": str(raw.get("body") or ""),
+                "status": review_run.OPEN,
+            }
+            for n, raw in enumerate(review.get("findings") or [], start=1)
+        ]
+
+    async def written(self, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{**f, "shown": f["says"].upper()} for f in findings]
+
+
+def _start(notes: Notes, goal: dict, item: dict, tasks, events, asked_by: str | None = None) -> dict | None:
+    return asyncio.run(review_run.start(notes, goal, item, tasks, events, asked_by))
+
+
+def _ends(notes: Notes, goal: dict, task: dict, tasks, events, review: dict | None, status: str = "closed"):
+    """The review's run ends, having recorded this, and the review run collects it. Returns what it collected
+    and each review the subject's step was given."""
+    if review is not None:
+        events.emit("review_submitted", review, task_id=task["id"])
+    task["status"] = status
+    stepped: list[dict] = []
+
+    async def step(collected: dict) -> None:
+        stepped.append(collected)
+
+    return asyncio.run(review_run.collect(notes, goal, tasks, events, step)), stepped
+
+
+def _goal_of(client) -> dict:
+    return _goal(client, _feature(client, autonomy="ask"))
+
+
+def test_a_version_of_any_subject_gets_one_read_only_task_that_pins_its_reviewers_in_order(world):  # noqa: F811
+    client, events, _, tasks = world
+    notes, goal = Notes(), _goal_of(client)
+
+    task = _start(notes, goal, {"version": 1, "text": "Ship exports."}, tasks, events)
+
+    assert task["external_ref"] == f"note-review:{goal['id']}:1" and task["task_type"] == "plan"
+    assert task["pin"] == f"{FIRST},{SECOND}" and task["max_usd"] == "3.50"
+    assert task["title"] == "Review the notes: Add exports" and task["goal_id"] == goal["id"]
+    assert task["repo"] == goal["repos"][0] and task["acceptance_checks"] == []
+    assert task["description"].startswith(review_run.skill_text(notes)), "the locked skill's text, in its prompt"
+    assert "Ship exports.\nwhat the notes are about" in task["description"]
+    [row] = notes.rows(goal["id"])
+    assert (row["version"], row["round"], row["state"], row["reviewer"]) == (1, 1, "running", FIRST)
+    assert events.events[-1] == (
+        "note_review_started",
+        {"goal_id": goal["id"], "version": 1, "round": 1, "task_id": task["id"], "reviewer": FIRST},
+    )
+    assert _start(notes, goal, {"version": 1, "text": "Ship exports."}, tasks, events) is None, "reviewed once"
+
+
+def test_the_subject_decides_whether_a_version_may_be_reviewed_and_is_owed_one(world):  # noqa: F811
+    client, events, _, tasks = world
+    notes, goal = Notes(), _goal_of(client)
+
+    assert _start(notes, goal, None, tasks, events) is None
+    assert _start(notes, goal, {"version": 1, "text": ""}, tasks, events) is None, "may_review said no"
+    for version in (1, 2):
+        task = _start(notes, goal, {"version": version, "text": "Notes."}, tasks, events)
+        _ends(notes, goal, task, tasks, events, {"verdict": "clean", "summary": "", "findings": []})
+    assert _start(notes, goal, {"version": 3, "text": "Notes."}, tasks, events) is None, "owed no third"
+    asked = _start(notes, goal, {"version": 3, "text": "Notes."}, tasks, events, asked_by="dave")
+    assert asked["external_ref"] == f"note-review-asked:{goal['id']}:3", "a person's asking is theirs"
+    assert notes.rows(goal["id"])[-1]["round"] == 3
+
+
+def test_a_version_whose_review_could_not_start_is_reviewed_again_only_when_a_person_asks(world):  # noqa: F811
+    client, events, _, tasks = world
+    notes, goal = Notes(), _goal_of(client)
+    item = {"version": 1, "text": "Notes."}
+
+    assert review_run.not_started(notes, goal, item, "no reviewer could start", events) is True
+    assert review_run.not_started(notes, goal, item, "again", events) is False, "the version has a review"
+    [row] = notes.rows(goal["id"])
+    assert (row["state"], row["task_id"], row["summary"]) == ("failed", None, "no reviewer could start")
+    assert events.events[-1][0] == "note_review_finished" and events.events[-1][1]["state"] == "failed"
+
+    assert _start(notes, goal, item, tasks, events) is None
+    task = _start(notes, goal, item, tasks, events, asked_by="dave")
+    assert task["external_ref"] == f"note-review-asked:{goal['id']}:1"
+    [row] = notes.rows(goal["id"])
+    assert (row["state"], row["round"], row["task_id"]) == ("running", 1, task["id"])
+
+
+def test_with_no_reviewer_the_subject_says_what_to_do(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal_of(client)
+
+    with pytest.raises(review_run.ReviewError, match="no reviewer is set for notes"):
+        _start(Notes(reviewers=()), goal, {"version": 1, "text": "Notes."}, tasks, events)
+
+
+def test_collect_records_the_subjects_findings_and_takes_its_step_with_them(world):  # noqa: F811
+    client, events, _, tasks = world
+    notes, goal = Notes(), _goal_of(client)
+    first = _start(notes, goal, {"version": 1, "text": "Notes."}, tasks, events)
+    found = [{"blocking": True, "body": "The order is wrong."}, {"blocking": False, "body": "Say why."}]
+
+    collected, stepped = _ends(
+        notes, goal, first, tasks, events, {"verdict": "changes", "summary": "Two problems.", "findings": found}
+    )
+
+    assert collected["state"] == "done" and [f["id"] for f in collected["findings"]] == ["n1-1", "n1-2"]
+    assert collected["findings"][0]["shown"] == "THE ORDER IS WRONG.", "through the subject's writing pass"
+    assert stepped == [collected], "the subject's step gets what was collected, once"
+    assert notes.rows(goal["id"])[0]["findings"] == collected["findings"]
+    assert events.events[-1] == (
+        "note_review_finished",
+        {"goal_id": goal["id"], "version": 1, "round": 1, "state": "done", "findings": 2, "blocking": 1},
+    )
+
+    # The next version's review is round 2, shown the open findings, and says which it now finds fixed.
+    second = _start(notes, goal, {"version": 2, "text": "Notes, fixed."}, tasks, events)
+    assert "Earlier: n1-1 n1-2" in second["description"]
+    previous = [{"id": "n1-1", "fixed": True}, {"id": "n1-2", "fixed": False}]
+    _ends(notes, goal, second, tasks, events, {"verdict": "clean", "summary": "", "findings": [], "previous": previous})
+    rows = notes.rows(goal["id"])
+    assert [f["status"] for f in rows[0]["findings"]] == ["fixed", "open"]
+    assert (rows[1]["round"], rows[1]["state"]) == (2, "done")
+
+
+def test_a_run_that_recorded_nothing_is_never_a_clean_review_and_takes_no_step(world):  # noqa: F811
+    client, events, _, tasks = world
+    notes, goal = Notes(), _goal_of(client)
+    task = _start(notes, goal, {"version": 1, "text": "Notes."}, tasks, events)
+
+    assert asyncio.run(review_run.collect(notes, goal, tasks, events)) is None, "its run has not ended"
+    collected, stepped = _ends(notes, goal, task, tasks, events, None, status="failed")
+
+    assert collected is not None and collected["state"] == "failed" and stepped == []
+    assert notes.rows(goal["id"])[0]["state"] == "failed"
+    assert events.events[-1][1] == {
+        "goal_id": goal["id"],
+        "version": 1,
+        "round": 1,
+        "state": "failed",
+        "findings": 0,
+        "blocking": 0,
+    }
+
+
+def test_cancel_ends_the_running_review_and_keeps_what_it_recorded(world):  # noqa: F811
+    client, events, _, tasks = world
+    notes, goal = Notes(), _goal_of(client)
+    task = _start(notes, goal, {"version": 1, "text": "Notes."}, tasks, events)
+    events.emit("review_submitted", {"summary": "One problem.", "findings": [{"body": "Wrong."}]}, task_id=task["id"])
+
+    row = review_run.cancel(notes, goal["id"], tasks, events, "dave", "notes edited")
+
+    assert tasks.tasks[task["id"]]["status"] == "canceled"
+    assert row["state"] == "canceled" and row["summary"] == "One problem." and row["findings"][0]["id"] == "n1-1"
+    assert notes.rows(goal["id"])[0]["state"] == "canceled"
+    assert events.events[-1][0] == "note_review_finished" and events.events[-1][1]["state"] == "canceled"
+    assert review_run.cancel(notes, goal["id"], tasks, events, "dave", "again") is None
+
+
+def test_settle_gives_each_named_finding_its_status(world):  # noqa: F811
+    client, events, _, tasks = world
+    notes, goal = Notes(), _goal_of(client)
+    task = _start(notes, goal, {"version": 1, "text": "Notes."}, tasks, events)
+    _ends(notes, goal, task, tasks, events, {"summary": "", "findings": [{"body": "A."}, {"body": "B."}]})
+
+    assert review_run.settle(notes, goal["id"], ["n1-2"], review_run.DISMISSED) == 1
+    assert review_run.settle(notes, goal["id"], ["n1-2"], review_run.DISMISSED) == 0
+    assert [f["status"] for f in notes.rows(goal["id"])[0]["findings"]] == ["open", "dismissed"]
+
+
+def test_the_review_run_never_asks_which_subject_it_has():
+    tree = ast.parse(inspect.getsource(review_run))
+    imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names}
+    assert "plan_review" not in imported and "plans" not in imported and "specs" not in imported
+    assert isinstance(plan_review.PLAN, plan_review.Plan)

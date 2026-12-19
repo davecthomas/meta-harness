@@ -51,7 +51,9 @@ OPEN, FIXED, REVISED, DISMISSED = review_run.OPEN, review_run.FIXED, review_run.
 NOT_READ = review_run.NOT_READ
 PLANNER = review_run.PLANNER
 ReviewError = review_run.ReviewError
-_REF = re.compile(r"^plan-review(-asked)?:")
+# How a plan review task's external ref starts: plan-review[-asked]:<goal id>:<version>.
+REF = "plan-review"
+_REF = re.compile(rf"^{REF}(-asked)?:")
 _KIND = re.compile(r"^\s*\[(\w+)\]\s*")
 _CHANGE = re.compile(r"\n?\s*Change:\s*", re.IGNORECASE)
 
@@ -381,7 +383,7 @@ class Plan:
     noun = "plan"
     skill = SKILL
     table = "plan_review"
-    ref = "plan-review"
+    ref = REF
     started, finished = "plan_review_started", "plan_review_finished"
     no_reviewer = (
         "no reviewer of another model family than the planner's is configured, so the plan was not reviewed. "

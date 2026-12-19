@@ -26,10 +26,10 @@ from typing import Any, Protocol
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, errors, goal_repos, outbound
+from meta_harness import db, errors, goal_repos, outbound, shown
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
-from meta_harness.planner import planning, planning_spend
+from meta_harness.planner import planning_spend
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -238,6 +238,9 @@ async def start(
         log.error("goal %s: no %s review was started: %s", goal["id"], subject.noun, why, extra={"problem": "defect"})
         raise ReviewError(f"the {subject.noun} was not reviewed: {why}")
     if not person:
+        # Imported here: planning imports a subject (plan_pass imports plan_review), which imports this module.
+        from meta_harness.planner import planning
+
         why = await asyncio.to_thread(planning_spend.refusal, goal, planning.settings(), tasks, events)
         if why:
             raise ReviewError(f"the {subject.noun} was not reviewed: {why}")
@@ -358,7 +361,7 @@ async def collect(
             extra={"problem": "outside"},
         )
         return None
-    if task["status"] not in planning.ENDED:
+    if task["status"] not in shown.RUN_ENDED:
         return None
 
     review = await asyncio.to_thread(submitted, events, task["id"])
