@@ -115,6 +115,17 @@ def test_the_stop_reads_plan_only_for_a_goal_from_before_and_the_stored_stop_oth
         ({"status": "met", "plan_approved_at": "2026-12-01"}, "build"),
         # A goal that only plans stays in plan once its plan is approved, until Build this plan.
         ({"status": "paused", "plan_approved_at": "2026-12-01", "plan_only": True}, "plan"),
+        # Under way, stalled, out of budget or met with no approved plan: a goal from before plans were approved,
+        # past its plan. Met means Muxxy did the work.
+        ({"status": "active", "plan_approved_at": None}, "build"),
+        ({"status": "stalled", "plan_approved_at": None}, "build"),
+        ({"status": "budget_exhausted", "plan_approved_at": None}, "build"),
+        ({"status": "met", "plan_approved_at": None}, "build"),
+        # A goal that only plans did its work once its plan was made.
+        ({"status": "met", "plan_approved_at": None, "plan_only": True}, "plan"),
+        # Canceled with no approved plan: it never got past its plan.
+        ({"status": "canceled", "plan_approved_at": None}, "plan"),
+        ({"status": "canceled", "plan_approved_at": "2026-12-01"}, "build"),
     ],
 )
 def test_a_goals_stage_is_the_one_its_status_and_plan_say_when_it_stores_none(goal, stage):

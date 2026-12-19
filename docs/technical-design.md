@@ -1273,8 +1273,9 @@ plan-only goal. A goal from before these columns, or one old code makes during a
 - `goal_types.stops_after` reads `plan_only`, which says `plan`. A stored `plan` with `plan_only` false means old
   code's Build this plan cleared `plan_only`, so the goal builds.
 - `goal_types.stage` works the stage out from the status and the plan: `plan` before the plan's approval and during
-  Plan again, then `build`, unless the goal stops after `plan`. Since no code writes `stage`, this is how it reads
-  every goal's stage.
+  Plan again, then `build`, unless the goal stops after `plan`. A goal from before plans were approved can be under
+  way, stalled, out of budget or met with no approved plan. Its status says it got past its plan, so it is in
+  `build`. Since no code writes `stage`, this is how it reads every goal's stage.
 
 ### Autonomy and approval
 

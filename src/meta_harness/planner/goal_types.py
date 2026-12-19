@@ -109,13 +109,19 @@ def stop_from(goal: Mapping[str, Any], kept: Stored) -> str:
     return kind.last
 
 
+# The statuses only a goal past its plan reaches: under way, stalled, out of budget, or met, when Muxxy has done its
+# work. Each needs an approved plan, but a goal from before plans were approved has none.
+PAST_THE_PLAN = ("active", "stalled", "budget_exhausted", "met")
+
+
 def stage_from(goal: Mapping[str, Any], kept: Stored) -> str:
     """The stage the goal is in: the one it stores, else the one its status and its plan say. A goal is in plan
-    until its plan is approved, and again while it is planned again. Once its plan is approved it builds, unless it
-    stops after plan, when it stays in plan."""
+    while it plans, the first time or again, and while it has no approved plan, unless its status says it got past
+    its plan (PAST_THE_PLAN). A goal past its plan builds, unless it stops after plan, when it stays in plan."""
     if kept.stage and kept.stage in type_from(goal, kept).stages:
         return kept.stage
-    if goal.get("status") == "planning" or not goal.get("plan_approved_at"):
+    status = goal.get("status")
+    if status == "planning" or (status not in PAST_THE_PLAN and not goal.get("plan_approved_at")):
         return PLAN
     return PLAN if stop_from(goal, kept) == PLAN else BUILD
 
