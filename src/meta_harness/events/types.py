@@ -1936,6 +1936,35 @@ REGISTRY: list[EventType] = [
         1,
         _object({"goal_id": {"type": "string"}, "open": {"type": "integer"}}, ["goal_id", "open"]),
     ),
+    # The fix issue Muxxy filed for a review of a goal's document that left a fix, and its task
+    # (planner/document_improve.py), and how that fix ended: landed (its pull request merged) or ended (its pull
+    # request closed, or its task failed or was canceled), with why.
+    EventType(
+        "document_fix_filed",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "version": {"type": "string"},
+                "ref": {"type": "string"},
+                "task_id": {"type": "string"},
+            },
+            ["goal_id", "version", "ref", "task_id"],
+        ),
+    ),
+    EventType(
+        "document_fix_ended",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "version": {"type": "string"},
+                "state": {"type": "string"},
+                "why": {"type": "string"},
+            },
+            ["goal_id", "version", "state", "why"],
+        ),
+    ),
     # A goal moved from one stage of its type to the next (planner/goal_types.py move).
     EventType(
         "goal_stage_moved",
@@ -2182,6 +2211,9 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "document_review_finished": ("goal", "needs"),
     "document_review_accepted": ("goal", "needs"),
     "goal_stage_moved": ("goal", "needs"),
+    # The fix of a goal's document: its issue's card shows on the goal's board, and a fix that ended is a need.
+    "document_fix_filed": ("goal", "task", "needs"),
+    "document_fix_ended": ("goal", "task", "needs"),
     "plan_gap_dismissed": ("plan", "needs"),
     "plan_requested": ("plan", "needs"),
     "plan_review_finished": ("plan", "needs"),
