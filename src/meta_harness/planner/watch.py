@@ -46,8 +46,8 @@ LAST_READ = 200
 
 NEEDS_LABEL = "Pick the label to watch: the goal takes in each issue with that label."
 PLANS_EACH = (
-    "A goal that watches a label plans each issue as it comes. Leave out the specification, the plan from the "
-    "description and Plan only."
+    "A goal that watches a label plans each issue as it comes. Leave out the specification and the plan from the "
+    "description, and leave Stop after on Build."
 )
 NO_BUDGET = "Set a budget: a goal that watches a label keeps taking in issues until its budget stops it."
 TRACKED = (

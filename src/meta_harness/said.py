@@ -2186,10 +2186,10 @@ def supervisor_failed(raw: str | None, failed_at: str | None, every_seconds: flo
     return served(raw, "supervisor_check_failed", {"at": f"{nxt:%H:%M} UTC", "until": nxt.isoformat()})
 
 
-def _plan_awaited(plan_only: bool, approves_itself: bool) -> str:
-    """The kind a planning goal's page says of its tasks: a goal that only plans gets issues and no tasks, and a
-    YOLO goal's plan is approved by Muxxy."""
-    if plan_only:
+def _plan_awaited(stop: str | None, approves_itself: bool) -> str:
+    """The kind a planning goal's page says of its tasks: a goal that stops after its plan gets issues and no tasks,
+    and a YOLO goal's plan is approved by Muxxy. stop: a stage's name (goal_types)."""
+    if stop == "plan":
         return "goal_plan_only_awaited"
     return "goal_plan_awaited_yolo" if approves_itself else "goal_plan_awaited"
 
@@ -2198,23 +2198,23 @@ def awaited(
     swept_at: str | None,
     interval: float,
     planning: bool = False,
-    plan_only: bool = False,
+    stop: str | None = None,
     approves_itself: bool = False,
     reviewing: bool = False,
-    review_only: bool = False,
     improving: bool = False,
 ) -> dict[str, Any]:
     """What a goal's page says of the work it waits for: the sentences for a goal with no tasks and for one with
     no issues, each served with `until`, the time of the goal's next sweep. That is the last sweep's time plus the
     planner's interval; with no sweep yet, or no timed sweep, no time is promised. planning: the goal's plan
-    waits for approval, which only then its tasks wait on. plan_only: the goal stops after its plan
-    (goal_types.stops_after), so approving it writes issues and builds nothing. approves_itself: Muxxy approves the
-    plan (YOLO), not the goal's owner. reviewing: the goal's document is reviewed before it is planned. review_only:
-    the goal stops after that review. improving: the goal's document is fixed in a pull request (goal_types.IMPROVE)."""
+    waits for approval, which only then its tasks wait on. stop: the stage the goal stops after (goal_types.stop_of),
+    which words its plan's and its review's wait: one that stops after its plan writes issues and builds nothing, and
+    one that stops after its review is not planned. approves_itself: Muxxy approves the plan (YOLO), not the goal's
+    owner. reviewing: the goal's document is reviewed before it is planned. improving: the goal's document is fixed
+    in a pull request (goal_types.IMPROVE)."""
     if reviewing and improving:
         return {"tasks": served("", "goal_improve_awaited"), "issues": served("", "goal_improve_awaited")}
     if reviewing:
-        kind = "goal_review_only_awaited" if review_only else "goal_review_awaited"
+        kind = "goal_review_only_awaited" if stop == "review" else "goal_review_awaited"
         return {"tasks": served("", kind), "issues": served("", kind)}
     facts: dict[str, Any] = {}
     try:
@@ -2225,7 +2225,7 @@ def awaited(
         facts = {"sweep": f"{when:%H:%M} UTC", "until": when.isoformat()}
     return {
         # Approving the plan sweeps the goal at once (service.activate), so its tasks wait on no sweep's time.
-        "tasks": served("", _plan_awaited(plan_only, approves_itself))
+        "tasks": served("", _plan_awaited(stop, approves_itself))
         if planning
         else served("", "goal_tasks_awaited", facts),
         "issues": served("", "goal_issues_awaited", facts),

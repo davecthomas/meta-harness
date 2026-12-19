@@ -2,6 +2,7 @@
 docs/specs/goal-from-a-document.md, steps 1, 3 and 7)."""
 
 import dataclasses
+import typing
 import uuid
 
 import goal_rows
@@ -114,6 +115,31 @@ def test_each_goal_type_has_one_card_for_new_goals_step_1_and_the_list_serves_it
 def test_a_goals_stop_is_written_with_plan_only_beside_it():
     assert goal_types.stop_fields("plan") == {"stops_after": "plan", "plan_only": True}
     assert goal_types.stop_fields("build") == {"stops_after": "build", "plan_only": False}
+
+
+@pytest.mark.parametrize(
+    ("stops_after", "plan_only", "stop"),
+    [
+        # The stop a request names wins, whatever plan_only says beside it.
+        ("plan", None, "plan"),
+        ("plan", True, "plan"),
+        ("build", True, "build"),
+        ("review", None, "review"),
+        # An older page, still open after a deploy, sends only plan_only.
+        (None, True, "plan"),
+        (None, False, None),
+        # No stop asked for: the goal stops after its type's last stage (for_new).
+        (None, None, None),
+    ],
+)
+def test_a_request_asks_for_its_stop_by_stops_after_and_an_older_pages_plan_only_still_says_plan(
+    stops_after, plan_only, stop
+):
+    assert goal_types.asked_stop(stops_after, plan_only) == stop
+
+
+def test_the_stop_a_request_may_name_is_one_of_the_stages():
+    assert typing.get_args(goal_types.Stop) == goal_types.SPEC.stages
 
 
 @pytest.mark.parametrize(
@@ -310,6 +336,33 @@ def test_a_new_goal_stores_the_type_it_was_made_as_and_its_stop(world):  # noqa:
     # Nothing works out a stage for a new goal yet: the module says it from the goal's status.
     with db.connect() as conn:
         assert goal_types.stage(conn, store.get(conn, described["id"])) == "plan"
+
+
+@pytest.mark.db
+def test_an_issues_goal_and_a_describe_goal_stop_after_the_stage_sent_and_an_older_pages_plan_only(world):  # noqa: F811
+    client, *_ = world
+    issues = client.post(
+        "/v1/goals",
+        json={"statement": "Fix bugs", "repos": [REPO], "label": _label(), "start": False, "stops_after": "plan"},
+        headers=OPERATOR,
+    ).json()
+    described = _feature(client, stops_after="plan")
+    built = _feature(client, stops_after="build")
+    older = _feature(client, plan_only=True)
+
+    made = (issues, described, built, older)
+    assert [(*kept(g["id"]), g["stop"], g["plan_only"]) for g in made] == [
+        ("issues", "plan", "plan", True),
+        ("describe", "plan", "plan", True),
+        ("describe", "build", "build", False),
+        ("describe", "plan", "plan", True),
+    ]
+    refused = client.post(
+        "/v1/goals",
+        json={"statement": "Add exports", "repos": [REPO], "modality": "feature", "stops_after": "review"},
+        headers=OPERATOR,
+    )
+    assert refused.status_code == 422 and "can't stop after its review stage" in refused.text
 
 
 @pytest.mark.db
