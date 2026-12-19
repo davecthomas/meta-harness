@@ -44,6 +44,7 @@ from meta_harness.planner import (
     budget,
     filings,
     goal_moves,
+    goal_types,
     informs,
     plan_pass,
     planning,
@@ -140,6 +141,7 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
                 limits=check_limits.for_goal(goal),
                 review=document_review.asks(goal),
                 improve=document_improve.asks(goal),
+                fixable=goal_types.next_stage(goal) == goal_types.IMPROVE and document_improve.fixable(goal),
             ),
         ),
     )

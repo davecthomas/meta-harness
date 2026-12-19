@@ -191,7 +191,9 @@ def test_stop_after_review_ends_reviewed_ready_to_build_with_no_blocking_finding
     assert (ended["status"], ended["stage"], ended["stop"]) == ("paused", "review", "review")
     assert (ended["ending"], ended["ending_said"]) == ("reviewed", "Reviewed: ready to build")
     assert ended["moves"] == ["improve_document", "cancel"], "its next stage's button and Cancel: no Start or Resume"
-    assert [n["action"] for n in _needs(client, goal)] == ["improve_document"]
+    [need] = _needs(client, goal)
+    assert need["action"] == "improve_document"
+    assert need["what"] == said.improve_next("reviewed", fixes=False), "only its author answers the advice's question"
     assert _reviews(tasks, goal)[0]["status"] == "closed" and len(_reviews(tasks, goal)) == 1
     assert _saved(goal) == SPEC, "a review changes nothing in the document"
     assert not [
@@ -501,6 +503,9 @@ def test_accepting_a_document_whose_review_never_ran_ends_accepted_without_a_rev
         "Accepted without a review",
     ), "never 'Accepted with 0 open findings': no review looked at the document"
     assert ended["moves"] == ["improve_document", "cancel"]
+    [need] = _needs(client, goal)
+    assert need["what"] == said.improve_next("unreviewed"), "no review, so nothing to fix"
+    assert "nothing to fix" in need["what"]
 
 
 def test_accept_while_a_review_runs_says_the_review_is_running(world):  # noqa: F811

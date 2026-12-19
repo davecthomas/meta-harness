@@ -2293,10 +2293,21 @@ def review_done(how: str) -> str:
     return "The document's review found nothing that blocks. Plan this document plans it, and Muxxy builds nothing yet."
 
 
-def improve_next(how: str) -> str:
+def improve_next(how: str, fixes: bool = True) -> str:
     """What a goal that stopped after its document's review says beside Improve this document
-    (actions.IMPROVE_DOCUMENT). how: accepted when its owner accepted the document with findings left open, else
-    reviewed."""
+    (actions.IMPROVE_DOCUMENT). how: accepted when its owner accepted the document with findings left open,
+    unreviewed when they accepted it before any review, else reviewed. fixes: the press leaves Muxxy something to fix
+    (document_improve.fixable); without it the stage ends at once."""
+    if how == "unreviewed":
+        return (
+            "You accepted the document without a review, so Muxxy has nothing to fix. Improve this document ends at "
+            "once, and Plan this document comes next."
+        )
+    if not fixes:
+        return (
+            "The document's review left nothing Muxxy can fix: only its author can answer what is left. Improve this "
+            "document ends at once, and Plan this document comes next."
+        )
     if how == "accepted":
         return (
             "You accepted the document as it is. Improve this document fixes it in a pull request as its review asks, "

@@ -484,10 +484,24 @@ def enter(goal_id: str, who: str, events: Any, frm: str, **also: Any) -> dict[st
     return done[0] if done else None
 
 
+def fixable(goal: dict[str, Any]) -> bool:
+    """Whether running the goal's improve stage now leaves Muxxy something to fix (`start`): the newest review's fix
+    is to be filed or to run again, or that review leaves a fix (`leaves_a_fix`). False when it ends the stage at
+    once: no review ran, or what is left only the document's author can answer."""
+    reviewed = _reviewed(goal["id"])
+    if reviewed is None:
+        return False
+    found = of_round(goal["id"], reviewed[1])
+    if found is not None:
+        return found["state"] in (FILING, ENDED, LEFT)
+    return leaves_a_fix(goal, _open_findings(goal["id"]), tried(goal["id"]))
+
+
 async def start(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any, who: str) -> None:
     """Runs the improve stage of a goal a person just moved into it: the fix of its newest review is filed, or, when
     that review's fix ended before, it runs again (`again`). A review that leaves nothing to fix ends the stage at
-    once, as its review left the document (document_review.go_on)."""
+    once, as its review left the document (document_review.go_on). The rule is `fixable`'s, which Improve this
+    document's sentence reads."""
     reviewed = await asyncio.to_thread(_reviewed, goal["id"])
     found = await asyncio.to_thread(of_round, goal["id"], reviewed[1]) if reviewed else None
     if found is not None and found["state"] in (ENDED, LEFT):
@@ -497,8 +511,7 @@ async def start(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any, who
         if found["state"] == FILING:
             await file_fix(goal, tracker, tasks, events, who)
         return
-    open_now = await asyncio.to_thread(_open_findings, goal["id"])
-    if reviewed is not None and leaves_a_fix(goal, open_now, await asyncio.to_thread(tried, goal["id"])):
+    if await asyncio.to_thread(fixable, goal):
         await file_fix(goal, tracker, tasks, events, who)
         return
     # document_review imports this module, so it is imported here.

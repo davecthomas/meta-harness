@@ -766,6 +766,7 @@ def for_goal(
     limits: list[dict] | None = None,
     review: dict | None = None,
     improve: dict | None = None,
+    fixable: bool = False,
 ) -> list[dict]:
     """What the goal needs from the operator now, from its records alone, each as the action a page offers:
     most urgent first, `MAX_FOR_GOAL` at most. No model has a say, so a page that lists goals (the Overview)
@@ -785,7 +786,9 @@ def for_goal(
     its need.
 
     review: what the goal's document review asks its owner (document_review.asks): how many findings block, or why
-    it did not finish. None while it asks nothing.
+    it did not finish. None while it asks nothing. improve: why its fix of its document ended without landing
+    (document_improve.asks). fixable: Improve this document would leave Muxxy something to fix
+    (document_improve.fixable).
 
     Each is what `actionable` answers, with the goal it is about (`goal_id`) and that goal's label, which
     splitting a held issue needs."""
@@ -844,6 +847,9 @@ def for_goal(
     # the next stage's button.
     if goal_types.next_stage(goal) in (goal_types.IMPROVE, goal_types.PLAN):
         ended = {"ending": goal_types.ending(goal) or ""}
+        if goal_types.next_stage(goal) == goal_types.IMPROVE:
+            # Whether the press leaves Muxxy something to fix: its sentence says so when it does not.
+            ended["fixes"] = bool(fixable)
         action = IMPROVE_DOCUMENT if goal_types.next_stage(goal) == goal_types.IMPROVE else PLAN_DOCUMENT
         found.insert(0, {"what": "", "ref": "", "action": action, "task_id": "", "pr_url": "", **ended})
     # A document review that blocks waits on its owner, as a plan's approval does, whatever the goal's autonomy.
@@ -1945,7 +1951,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == PLAN_DOCUMENT:
         return plain_words.review_done(str(need.get("ending") or ""))
     if action == IMPROVE_DOCUMENT:
-        return plain_words.improve_next(str(need.get("ending") or ""))
+        return plain_words.improve_next(str(need.get("ending") or ""), bool(need.get("fixes", True)))
     if action == IMPROVE_AGAIN:
         return plain_words.improve_waits(str(need.get("why") or ""))
     if action == "build_plan":

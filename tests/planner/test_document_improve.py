@@ -531,7 +531,8 @@ def test_improve_this_document_after_a_review_improves_it_and_stops_after_improv
     advice = {**BLOCKS, "verdict": "clean", "findings": [{**BLOCKS["findings"][0], "blocking": False}]}
     ended = document_reviews.ends(client, events, tasks, goal, advice)
     assert (ended["ending"], ended["moves"]) == ("reviewed", ["improve_document", "cancel"])
-    assert [n["action"] for n in _needs(client, goal)] == ["improve_document"]
+    [need] = _needs(client, goal)
+    assert need["action"] == "improve_document" and need["what"] == said.improve_next("reviewed")
 
     pressed = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
 
