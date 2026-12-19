@@ -298,6 +298,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const pace = watching || last?.approving ? APPROVING : last?.planning_task_id || last?.decision?.state === "waiting" ? DRAFTING : undefined;
   const read = useData(api.goalPlan(goal.id, pace));
   const shown = read.data;
+  // Where each issue stands now: the read the goal's page shares.
+  const nowRead = useData(api.goalIssuesChecked(goal.id)).data?.issues;
   useEffect(() => onShown?.(shown), [shown, onShown]);
   // The drafts as edited here and not yet saved; null when they are the saved version's.
   const [edited, setEdited] = useState<PlanDraft[] | null>(null);
@@ -537,7 +539,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             // On the plan itself the decision bar and the figures say where it stands: one quiet line names
             // the version and leads to the run that planned it.
             <Group gap="xs" data-testid="plan-version-line">
-              <Text size="xs" c="dimmed">Version {plan.version} · {when(plan.created_at)}</Text>
+              <Text size="xs" c="dimmed">
+                Version {plan.version} · {approvedHere(shown, plan.version) ? approvalSaid(shown!) : when(plan.created_at)}
+              </Text>
               {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="xs">The planning run</Anchor>}
             </Group>
           ) : (
@@ -591,7 +595,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {issues.length > 0 && (
             <div>
               <SubTitle>The goal's issues</SubTitle>
-              <IssueDecisions issues={issues} items={items} drafts={base} onChange={drafting ? undefined : setEditedItems} onRemoveDrafts={drafting ? undefined : removeDrafts} />
+              <IssueDecisions issues={issues} items={items} drafts={base} progress={approvedHere(shown, plan.version) ? nowRead : undefined} onChange={drafting ? undefined : setEditedItems} onRemoveDrafts={drafting ? undefined : removeDrafts} />
             </div>
           )}
           {(drafts.length > 0 || issues.length > 0) && (
@@ -733,6 +737,16 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   );
 }
 
+// Whether the plan read is an approved version: the approval is of this version, or of one the planner does not name.
+function approvedHere(shown: Plan | undefined, version: number): boolean {
+  return !!shown?.approved_at && (shown.approved_version == null || shown.approved_version === version);
+}
+
+// Who approved the version and when, such as "Approved by Muxxy, Dec 18, 2026, 3:05 PM CST".
+function approvalSaid(shown: Plan): string {
+  return `Approved${shown.approved_by ? ` by ${shown.approved_by}` : ""}, ${when(shown.approved_at!)}`;
+}
+
 // An approved plan, kept readable on the goal's page: what the planner said of it, and, when asked for, what it
 // decided for each issue and the new tasks it added. It is read only: the goal is running it.
 // A plan nobody approved (the decision's not_approved: its goal was canceled or paused while it planned) shows
@@ -742,6 +756,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
 // onPlanAgain: called once the goal went back to planning; given where this section draws its own button.
 export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: () => void }) {
   const shown = useData(api.goalPlan(goal.id)).data;
+  // Where each issue stands now: the read the goal's page shares.
+  const progress = useData(api.goalIssuesChecked(goal.id)).data?.issues;
   const [open, setOpen] = useState(true);
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
@@ -760,6 +776,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
   }, [replan]);
   const plan = shown?.plan;
   const approved = shown?.approved_at ?? null;
+  const by = shown?.approved_by ? ` by ${shown.approved_by},` : "";
   if (!plan || (!approved && shown?.decision?.state !== "not_approved")) return null;
   const drafts = inOrder(plan.drafts);
   const items = plan.items ?? [];
@@ -769,7 +786,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
     <Stack gap="sm" mb="md" data-testid="approved-plan">
       <Group gap="sm">
         <Text size="sm" c="dimmed">
-          {approved ? `Plan version ${plan.version}, approved ${when(approved)}. ${planSentence(drafts, items).replace("Approving this plan", "It")}` : `Plan version ${plan.version}.`}
+          {approved ? `Plan version ${plan.version}, approved${by} ${when(approved)}. ${planSentence(drafts, items).replace("Approving this plan", "It")}` : `Plan version ${plan.version}.`}
           {approved && drafts.length > 0 && (kept ? " The new tasks exist only in Muxxy." : ` The new tasks are issues in ${trackerTitle(goal.tracker ?? "github")}.`)}
         </Text>
         {(issues.length > 0 || drafts.length > 0) && (
@@ -795,7 +812,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
       {open && (
         <Stack gap="md">
           {tasksOf(drafts, items, issues).length > 1 && <OrderOfWork tasks={tasksOf(drafts, items, issues)} />}
-          <IssueDecisions issues={issues} items={items} drafts={drafts} />
+          <IssueDecisions issues={issues} items={items} drafts={drafts} progress={approved ? progress : undefined} />
           {drafts.map((draft, index) => <DraftCard key={draft.draft_id} draft={draft} index={index} />)}
         </Stack>
       )}
