@@ -7,10 +7,13 @@ its author's. A plan decides every pull request after it, and had none.
 For a goal with `adversarial_review` on, once a plan is settled (no planning run in flight, and it can be
 approved), a reviewer whose model family is not the planner's reads the goal, its specification, the code and
 the plan, and records findings. Its instructions are the locked skill `adversarial-plan-review`, put in its
-prompt: a pull request changes them, never a save. Every reviewer of another family is pinned, in list order, so the run moves to the next when one cannot go on;
-the review records the first. Its run is a planning task like any other (type `plan`, a
-read-only run that opens no pull request), told apart by its external ref, and it records its findings with
-the review tool every review run has, `submit_review`.
+prompt: a pull request changes them, never a save. Every reviewer of another family is pinned, in list order,
+so the run moves to the next when one cannot go on; the review records the first.
+
+The run itself is the planner's one review run (review_run.py): a read-only planning task that records its
+findings with `submit_review`, one row for each version, its rounds, and cancel. The plan is its subject (Plan):
+this module says what only a plan has, which is its prompt, when a plan is due a review, and revising the plan
+for the findings.
 
 When a review has findings that block, the planner revises the plan for them, changing only what they name
 (plans.merge), and the reviewer looks again, for the planning configuration's `adversarial_review.max_rounds`
@@ -31,14 +34,10 @@ import re
 from typing import Any
 
 from psycopg.rows import dict_row
-from psycopg.types.json import Jsonb
 
 from meta_harness import db, goal_repos, outbound, prompts, said
-from meta_harness.config import skills as shipped_skills
-from meta_harness.config import store as config_store
-from meta_harness.planner import plan_pass, planning, plans, specs
+from meta_harness.planner import plan_pass, planning, plans, review_run, specs
 from meta_harness.planner.tracker import task_text
-from meta_harness import errors
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -46,18 +45,15 @@ SKILL = "adversarial-plan-review"
 # How many reviews one plan gets, unless the planning configuration says: a review, a revision, a second look.
 DEFAULT_ROUNDS = 2
 KINDS = ("missing_step", "order", "size", "repo", "check", "risk", "scope")
-BLOCKING, ADVICE = "blocking", "advice"
-# A finding's status. open: nothing has settled it. fixed: the reviewer said a revision fixed it. revised: the
-# planner was sent back for it and nobody has looked again. dismissed: an operator said it is not a problem.
-OPEN, FIXED, REVISED, DISMISSED = "open", "fixed", "revised", "dismissed"
-COLUMNS = "goal_id, version, round, task_id, reviewer, state, summary, findings, created_at, updated_at"
+# The review run's words, under the names this module's callers use.
+BLOCKING, ADVICE = review_run.BLOCKING, review_run.ADVICE
+OPEN, FIXED, REVISED, DISMISSED = review_run.OPEN, review_run.FIXED, review_run.REVISED, review_run.DISMISSED
+NOT_READ = review_run.NOT_READ
+PLANNER = review_run.PLANNER
+ReviewError = review_run.ReviewError
 _REF = re.compile(r"^plan-review(-asked)?:")
 _KIND = re.compile(r"^\s*\[(\w+)\]\s*")
 _CHANGE = re.compile(r"\n?\s*Change:\s*", re.IGNORECASE)
-
-
-class ReviewError(errors.NotNow, RuntimeError):
-    """The review cannot be done as asked. The message says why and what to do, for the operator."""
 
 
 def is_review(task: dict) -> bool:
@@ -82,12 +78,7 @@ def reviewers() -> list[str]:
     named = (planning.settings().get("adversarial_review") or {}).get("reviewers")
     if named:
         return [str(r) for r in named]
-    try:
-        return [
-            str(r) for r in (config_store.current_document("task_policy").get("review") or {}).get("reviewers") or []
-        ]
-    except Exception:  # noqa: BLE001 - with no policy to read there is no reviewer, and the plan says so
-        return []
+    return review_run.policy_reviewers()
 
 
 def pick(planner_candidate: str, candidates: list[str]) -> list[str]:
@@ -112,14 +103,13 @@ def max_rounds() -> int:
 
 
 def skill_text() -> str:
-    """The reviewer's instructions: the shipped skill's text, without its frontmatter. Never the stored copy:
-    the control plane puts this in a prompt, so a pull request decides what it says."""
-    return shipped_skills.shipped_text(SKILL)
+    """The reviewer's instructions: the shipped skill's text, without its frontmatter (review_run.skill_text)."""
+    return review_run.skill_text(PLAN)
 
 
 def check_settings() -> None:
     """Raises RuntimeError when the reviewer's skill is missing or not locked."""
-    shipped_skills.check_locked([SKILL])
+    review_run.check_skill(PLAN)
 
 
 def parse(review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
@@ -222,17 +212,13 @@ def revision_note(findings: list[dict[str, Any]]) -> str:
     return prompts.render("revise-plan", findings="\n".join(lines)).text
 
 
-def _row(row: dict) -> dict:
-    for key in ("created_at", "updated_at"):
-        row[key] = row[key].isoformat()
-    return row
-
-
 def rows(goal_id: str) -> list[dict]:
-    """The goal's reviews, oldest first."""
+    """The goal's reviews, oldest first: a plan's versions are numbered in the order they were made."""
     with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(f"SELECT {COLUMNS} FROM planner.plan_review WHERE goal_id = %s ORDER BY version", (goal_id,))
-        return [_row(r) for r in cur.fetchall()]
+        cur.execute(
+            f"SELECT {review_run.COLUMNS} FROM planner.plan_review WHERE goal_id = %s ORDER BY version", (goal_id,)
+        )
+        return [review_run.as_read(r) for r in cur.fetchall()]
 
 
 def _since_operator(goal_id: str, found: list[dict]) -> list[dict]:
@@ -248,51 +234,10 @@ def _since_operator(goal_id: str, found: list[dict]) -> list[dict]:
     return [r for r in found if r["version"] >= edited]
 
 
-def _submitted(events: Any, task_id: str) -> dict | None:
-    """What the task's reviewer last recorded with the review tool, or None."""
-    page = events.read(0, 5000, task_id=task_id, event_type="review_submitted")
-    last = max(page["events"], key=lambda e: e["position"], default=None)
-    return (last or {}).get("payload")
-
-
 def cancel(goal_id: str, tasks: Any, events: Any, who: str, reason: str) -> dict | None:
-    """Ends the goal's running review: cancels its task and keeps the findings it recorded, with state
-    "canceled". Returns the review's row, or None when no review runs. A task that already ended is no error."""
-    running = next((r for r in rows(goal_id) if r["state"] == "running"), None)
-    if running is None:
-        return None
-    try:
-        tasks.cancel(running["task_id"], reason, who)
-    except Exception as err:  # noqa: BLE001 - a task that already ended cannot be canceled, and the review ends
-        log.info("goal %s: plan review task %s was not canceled: %s", goal_id, running["task_id"], err)
-    review = _submitted(events, running["task_id"])
-    findings = parse(review, running["round"]) if review else []
-    summary = str((review or {}).get("summary") or "").strip()
-    _set(goal_id, running["version"], state="canceled", findings=findings, summary=summary)
-    events.emit(
-        "plan_review_finished",
-        {
-            "goal_id": goal_id,
-            "version": running["version"],
-            "round": running["round"],
-            "state": "canceled",
-            "findings": len(findings),
-            "blocking": sum(1 for f in findings if f["severity"] == BLOCKING),
-        },
-        actor=who,
-        tags={"goal_id": goal_id},
-    )
-    return {**running, "state": "canceled", "findings": findings, "summary": summary}
-
-
-def _set(goal_id: str, version: int, **fields: Any) -> None:
-    sets = ", ".join(f"{name} = %s" for name in fields)
-    values = [Jsonb(v) if name == "findings" else v for name, v in fields.items()]
-    with db.session(autocommit=True) as conn:
-        conn.execute(
-            f"UPDATE planner.plan_review SET {sets}, updated_at = now() WHERE goal_id = %s AND version = %s",
-            (*values, goal_id, version),
-        )
+    """Ends the goal's running review, keeping the findings it recorded (review_run.cancel). Returns the review's
+    row, or None when no review runs."""
+    return review_run.cancel(PLAN, goal_id, tasks, events, who, reason)
 
 
 # How long a saved plan version waits for its review to start. Past that the review reads as not started, and
@@ -302,15 +247,6 @@ DUE_SECONDS = 180
 # its next pass. RUNNING. UNFINISHED: one it is owed did not start, failed or was canceled, so the version has
 # not been reviewed. DONE: a review of it ended with what it found.
 NONE, DUE, RUNNING, UNFINISHED, DONE = "", "due", "running", "unfinished", "done"
-# The states of a review that ended without reading the plan through.
-NOT_READ = ("failed", "canceled")
-# Who a run is recorded as when the planner starts it itself.
-PLANNER = "planner"
-
-
-def _row_of(found: list[dict], plan: dict) -> dict | None:
-    """This run of reviews' row for the plan's version, or None."""
-    return next((r for r in found if r["version"] == plan["version"]), None)
 
 
 def owed(goal: dict, plan: dict | None, found: list[dict]) -> bool:
@@ -321,7 +257,7 @@ def owed(goal: dict, plan: dict | None, found: list[dict]) -> bool:
         plan
         and goal.get("adversarial_review")
         and _settled(goal, plan)
-        and _row_of(found, plan) is None
+        and review_run.row_of(found, plan["version"]) is None
         and len(found) < max_rounds()
     )
 
@@ -332,7 +268,7 @@ def standing(goal: dict, plan: dict | None, now: datetime | None = None) -> str:
     if not plan:
         return NONE
     found = _since_operator(goal["id"], rows(goal["id"]))
-    row = _row_of(found, plan)
+    row = review_run.row_of(found, plan["version"])
     if row is not None:
         if row["state"] == "running":
             return RUNNING
@@ -354,35 +290,10 @@ def due(goal: dict, plan: dict | None, now: datetime | None = None) -> bool:
 
 
 def not_started(goal: dict, plan: dict, reason: str, events: Any) -> bool:
-    """Records that the review the version is owed could not start, with why, as a review that failed. The
-    plan's page then says the plan was not reviewed and offers the review again, and the planner stops trying
-    at each pass. Returns False when the version already has a review."""
-    found = _since_operator(goal["id"], rows(goal["id"]))
-    if _row_of(found, plan) is not None:
-        return False
-    round_no = len(found) + 1
-    with db.session(autocommit=True) as conn:
-        made = conn.execute(
-            "INSERT INTO planner.plan_review (goal_id, version, round, task_id, reviewer, state, summary) "
-            "VALUES (%s, %s, %s, NULL, '', 'failed', %s) ON CONFLICT DO NOTHING",
-            (goal["id"], plan["version"], round_no, reason),
-        )
-    if made.rowcount != 1:
-        return False
-    events.emit(
-        "plan_review_finished",
-        {
-            "goal_id": goal["id"],
-            "version": plan["version"],
-            "round": round_no,
-            "state": "failed",
-            "findings": 0,
-            "blocking": 0,
-        },
-        actor=PLANNER,
-        tags={"goal_id": goal["id"]},
-    )
-    return True
+    """Records that the review the version is owed could not start, with why, as a review that failed
+    (review_run.not_started). The plan's page then says the plan was not reviewed and offers the review again,
+    and the planner stops trying at each pass. Returns False when the version already has a review."""
+    return review_run.not_started(PLAN, goal, plan, reason, events)
 
 
 def marked(goal_id: str, plan: dict | None, goal: dict | None = None) -> dict | None:
@@ -462,10 +373,72 @@ def _settled(goal: dict, plan: dict | None) -> bool:
     )
 
 
+class Plan:
+    """The plan as a review run's subject (review_run.Subject): an item is a plan version as saved. Each method
+    calls this module's function at call time, so code or a test that replaces one, such as `reviewers` or
+    `rows`, replaces it for the review run too."""
+
+    noun = "plan"
+    skill = SKILL
+    table = "plan_review"
+    ref = "plan-review"
+    started, finished = "plan_review_started", "plan_review_finished"
+    no_reviewer = (
+        "no reviewer of another model family than the planner's is configured, so the plan was not reviewed. "
+        "Add one to the task policy's review.reviewers, or to the planning configuration's "
+        "adversarial_review.reviewers"
+    )
+
+    def rows(self, goal_id: str) -> list[dict]:
+        return rows(goal_id)
+
+    def this_run(self, goal_id: str, found: list[dict]) -> list[dict]:
+        return _since_operator(goal_id, found)
+
+    def version(self, item: dict) -> Any:
+        return item["version"]
+
+    def may_review(self, goal: dict, item: dict, asked_by: str | None) -> bool:
+        """A goal with reviews on has a settled plan reviewed. A person may ask for a review of any version that
+        can be approved and has nothing writing another, whatever the goal's setting."""
+        if not goal.get("adversarial_review") and not asked_by:
+            return False
+        return _settled(goal, item) or bool(asked_by and not item.get("invalid") and not goal.get("plan_task_id"))
+
+    def owed(self, goal: dict, item: dict, found: list[dict]) -> bool:
+        return owed(goal, item, found)
+
+    def reviewers(self) -> list[str]:
+        """Every reviewer whose model family is not the planner's, in list order (pick)."""
+        return pick(str(planning.settings()["candidate"]), reviewers())
+
+    def limit(self) -> Any:
+        return review_limit(planning.settings())
+
+    def title(self, goal: dict) -> str:
+        return f"Review the plan: {goal.get('title') or goal['statement']}"[:300]
+
+    def reads(self, goal: dict) -> Any:
+        """The goal's specification, which the prompt shows."""
+        return specs.of(goal["id"])
+
+    def prompt(self, goal: dict, item: dict, read: Any, earlier: list[dict[str, Any]]) -> str:
+        return prompt(goal, item, read, earlier)
+
+    def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
+        return parse(review, round_no)
+
+    async def written(self, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return await _written(findings)
+
+
+PLAN = Plan()
+
+
 async def maybe_start(
     goal: dict, plan: dict | None, tasks: Any, events: Any, asked_by: str | None = None
 ) -> dict | None:
-    """Starts a review of the goal's plan when it is due one. Returns the review's task, or None.
+    """Starts a review of the goal's plan when it is due one (review_run.start). Returns the review's task, or None.
 
     A plan is due one when its goal has reviews on, it is settled, it has not been reviewed, and this run of
     reviews has rounds left (owed). asked_by: who asked for this review ("Review again"), so it is started for
@@ -476,86 +449,7 @@ async def maybe_start(
     Raises:
         ReviewError: No reviewer of another model family is configured, or the task could not be started.
     """
-    person = bool(asked_by) and asked_by != PLANNER
-    if plan is None or (not goal.get("adversarial_review") and not asked_by):
-        return None
-    if not _settled(goal, plan) and not (
-        asked_by and plan and not plan.get("invalid") and not goal.get("plan_task_id")
-    ):
-        return None
-    found = _since_operator(goal["id"], await asyncio.to_thread(rows, goal["id"]))
-    row = _row_of(found, plan)
-    if row is not None and not (asked_by and row["state"] in NOT_READ):
-        return None
-    if not asked_by and not owed(goal, plan, found):
-        return None
-    config = planning.settings()
-    others = pick(str(config["candidate"]), reviewers())
-    if not others:
-        raise ReviewError(
-            "no reviewer of another model family than the planner's is configured, so the plan was not reviewed. "
-            "Add one to the task policy's review.reviewers, or to the planning configuration's "
-            "adversarial_review.reviewers"
-        )
-    reviewer = others[0]
-    round_no = row["round"] if row else len(found) + 1
-    earlier = [f for r in found if r is not row for f in r["findings"] if f["status"] in (OPEN, REVISED)]
-    limit = review_limit(config)
-    from meta_harness.planner import planning_spend
-
-    if why := await asyncio.to_thread(planning_spend.runaway, goal["id"], tasks):
-        log.error("goal %s: no plan review was started: %s", goal["id"], why, extra={"problem": "defect"})
-        raise ReviewError(f"the plan was not reviewed: {why}")
-    if not person:
-        why = await asyncio.to_thread(planning_spend.refusal, goal, config, tasks, events)
-        if why:
-            raise ReviewError(f"the plan was not reviewed: {why}")
-    spec = await asyncio.to_thread(specs.of, goal["id"])
-    try:
-        task = await asyncio.to_thread(
-            tasks.create,
-            # One an operator asked for is theirs, and is not counted as planning done unasked. One that
-            # follows a review of this version that did not finish is a task of its own, named for that one.
-            external_ref=f"plan-review{'-asked' if person else ''}:{goal['id']}:{plan['version']}"
-            + (f":after-{row['task_id']}" if row and row.get("task_id") else ""),
-            repo=goal_repos.run_repos(goal["repos"])[0],
-            reads=goal_repos.run_repos(goal["repos"])[1],
-            task_type="plan",
-            priority=goal["priority"],
-            title=f"Review the plan: {goal.get('title') or goal['statement']}"[:300],
-            description=prompt(goal, plan, spec, earlier),
-            acceptance_checks=[],
-            goal_id=goal["id"],
-            pin=",".join(others),
-            max_usd=str(limit),
-        )
-    except Exception as err:  # noqa: BLE001 - said to the operator, and tried again at the next pass
-        raise ReviewError(f"could not start the plan's review: {err}") from err
-
-    def record() -> None:
-        with db.session(autocommit=True) as conn:
-            conn.execute(
-                "INSERT INTO planner.plan_review AS r (goal_id, version, round, task_id, reviewer, state) "
-                "VALUES (%s, %s, %s, %s, %s, 'running') ON CONFLICT (goal_id, version) DO UPDATE SET "
-                "task_id = EXCLUDED.task_id, reviewer = EXCLUDED.reviewer, state = 'running', summary = '', "
-                "findings = '[]', updated_at = now() WHERE r.state IN ('failed', 'canceled')",
-                (goal["id"], plan["version"], round_no, task["id"], reviewer),
-            )
-
-    await asyncio.to_thread(record)
-    events.emit(
-        "plan_review_started",
-        {
-            "goal_id": goal["id"],
-            "version": plan["version"],
-            "round": round_no,
-            "task_id": task["id"],
-            "reviewer": reviewer,
-        },
-        actor=asked_by or "planner",
-        tags={"goal_id": goal["id"]},
-    )
-    return task
+    return await review_run.start(PLAN, goal, plan, tasks, events, asked_by)
 
 
 async def _say(texts: list[str]) -> list[str]:
@@ -587,91 +481,32 @@ def _served(finding: dict[str, Any]) -> dict[str, Any]:
 
 
 async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict | None:
-    """Reads an ended review's findings into the plan's record, and sends the planner back for those that
-    block when this run of reviews has a round left. Returns the review collected, or None when none ended."""
-    found = await asyncio.to_thread(rows, goal["id"])
-    running = next((r for r in found if r["state"] == "running"), None)
-    if running is None:
-        return None
-    try:
-        task = await asyncio.to_thread(tasks.get, running["task_id"])
-    except Exception as err:  # noqa: BLE001 - read again at the next pass
-        log.warning(
-            "goal %s: could not read its plan review's task %s: %s",
-            goal["id"],
-            running["task_id"],
-            err,
-            extra={"problem": "outside"},
-        )
-        return None
-    if task["status"] not in planning.ENDED:
-        return None
+    """Reads an ended review's findings into the plan's record (review_run.collect), and sends the planner back
+    for those that block when this run of reviews has a round left. Returns the review collected, or None when
+    none ended."""
 
-    review = await asyncio.to_thread(_submitted, events, task["id"])
-    this_run = _since_operator(goal["id"], found)
-    if review is None:
-        # Its run ended with nothing recorded: said as it is, never as a clean review.
-        state = "canceled" if task["status"] == "canceled" else "failed"
-        await asyncio.to_thread(_set, goal["id"], running["version"], state=state)
-        events.emit(
-            "plan_review_finished",
-            {
-                "goal_id": goal["id"],
-                "version": running["version"],
-                "round": running["round"],
-                "state": state,
-                "findings": 0,
-                "blocking": 0,
-            },
-            actor="planner",
-            tags={"goal_id": goal["id"]},
-        )
-        return {**running, "state": state}
-    findings = await _written(parse(review, running["round"]))
-    # What the reviewer says of its earlier findings, on the rows that hold them.
-    fixed = {str(p.get("id") or "").strip(): bool(p.get("fixed")) for p in review.get("previous") or []}
-    for row in this_run:
-        if row["version"] == running["version"] or not row["findings"]:
-            continue
-        changed = [
-            {**f, "status": FIXED if fixed.get(f["id"]) else OPEN}
-            if f["id"] in fixed and f["status"] in (OPEN, REVISED)
-            else f
-            for f in row["findings"]
-        ]
-        if changed != row["findings"]:
-            await asyncio.to_thread(_set, goal["id"], row["version"], findings=changed)
-    state = "done" if task["status"] == "closed" else "canceled" if task["status"] == "canceled" else "partial"
-    summary = str(review.get("summary") or "").strip()
-    # The summary is the reviewer's own words, shown with its findings: through the writing pass like them.
-    [summary] = [str(s).strip() or summary for s in await outbound.plain([summary])] if summary else [summary]
-    await asyncio.to_thread(_set, goal["id"], running["version"], state=state, findings=findings, summary=summary)
+    async def revise(collected: dict) -> None:
+        await _revise(goal, collected, tasks, events, issues_of)
+
+    return await review_run.collect(PLAN, goal, tasks, events, revise)
+
+
+async def _revise(goal: dict, collected: dict, tasks: Any, events: Any, issues_of: Any) -> None:
+    """The obvious next step, taken without asking: the planner revises its own plan for what blocks, while the
+    reviewed version is still the newest and this run of reviews has a round left."""
+    findings = collected["findings"]
     blocking = [f for f in findings if f["severity"] == BLOCKING]
-    events.emit(
-        "plan_review_finished",
-        {
-            "goal_id": goal["id"],
-            "version": running["version"],
-            "round": running["round"],
-            "state": state,
-            "findings": len(findings),
-            "blocking": len(blocking),
-        },
-        actor="planner",
-        tags={"goal_id": goal["id"]},
-    )
-    collected = {**running, "state": state, "findings": findings, "summary": summary}
-    if not blocking or state == "canceled" or running["round"] >= max_rounds():
-        return collected
+    if not blocking or collected["state"] == "canceled" or collected["round"] >= max_rounds():
+        return
+    version = collected["version"]
 
     def untouched() -> bool:
         with db.session(autocommit=True) as conn:
             latest = plans.latest(conn, goal["id"])
-        return bool(latest and latest["version"] == running["version"]) and not goal.get("plan_task_id")
+        return bool(latest and latest["version"] == version) and not goal.get("plan_task_id")
 
     if not await asyncio.to_thread(untouched):
-        return collected
-    # The obvious next step, taken without asking: the planner revises its own plan for what blocks.
+        return
     try:
         await planning.start(
             goal,
@@ -680,7 +515,7 @@ async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict |
             "planner",
             note=revision_note(findings),
             issues=await issues_of(goal),
-            external_ref=f"plan:{goal['id']}:{running['version']}:review{running['round']}",
+            external_ref=f"plan:{goal['id']}:{version}:review{collected['round']}",
             unasked=True,
         )
     except Exception as err:  # noqa: BLE001 - the findings stay open, and the operator can have them fixed
@@ -692,14 +527,14 @@ async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict |
             err,
             extra={"problem": "work"},
         )
-        return collected
+        return
     await asyncio.to_thread(
-        _set,
+        review_run.write,
+        PLAN,
         goal["id"],
-        running["version"],
+        version,
         findings=[{**f, "status": REVISED} if f["severity"] == BLOCKING else f for f in findings],
     )
-    return collected
 
 
 def open_blocking(goal_id: str) -> list[dict]:
@@ -711,13 +546,5 @@ def open_blocking(goal_id: str) -> list[dict]:
 
 
 def settle(goal_id: str, finding_ids: list[str], status: str) -> int:
-    """Gives each named finding the status. Returns how many changed."""
-    changed = 0
-    for row in rows(goal_id):
-        new = [
-            {**f, "status": status} if f["id"] in finding_ids and f["status"] != status else f for f in row["findings"]
-        ]
-        if new != row["findings"]:
-            changed += sum(1 for a, b in zip(new, row["findings"], strict=True) if a != b)
-            _set(goal_id, row["version"], findings=new)
-    return changed
+    """Gives each named finding the status (review_run.settle). Returns how many changed."""
+    return review_run.settle(PLAN, goal_id, finding_ids, status)
