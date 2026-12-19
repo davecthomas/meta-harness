@@ -39,7 +39,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
-from meta_harness import db, errors, goal_repos, outbound, prompts, said
+from meta_harness import db, errors, goal_repos, prompts, said
 from meta_harness.planner import document_lives, goal_types, plan_review, review_run, specs, store
 from meta_harness.planner.tracker import task_text
 
@@ -211,6 +211,10 @@ class Document:
         "no pull request reviewer is set in the task policy, so the document was not reviewed. Add one to the task "
         "policy's review.reviewers, then press Review again"
     )
+    # What the reviewer wrote that people read: through the writing pass (review_run.written).
+    written_fields = ("says", "change")
+    # A person's Review again reviews a version whose review finished, as the next round.
+    reviews_again = True
 
     def rows(self, goal_id: str) -> list[dict]:
         return rows(goal_id)
@@ -223,11 +227,16 @@ class Document:
     def version(self, item: dict) -> Any:
         return item["version"]
 
+    def saved_at(self, item: dict) -> str:
+        # The document is read and saved just before its review starts (start), so a version is never left waiting
+        # unreviewed: the planner starts a review of any version with none (turn).
+        return str(item.get("saved_at") or "")
+
     def may_review(self, goal: dict, item: dict, asked_by: str | None) -> bool:
         """A document with text is reviewed while its goal is reviewing."""
         return bool(str(item.get("text") or "").strip()) and goal.get("status") == goal_types.REVIEWING
 
-    def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any]) -> bool:
+    def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any] | None) -> bool:
         return owed(goal, item, found)
 
     def reviewers(self, config: dict[str, Any]) -> list[str]:
@@ -250,9 +259,6 @@ class Document:
     def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
         return parse(review, round_no)
 
-    async def written(self, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return await _written(findings)
-
     # The document review's own log lines, with its own words: System health knows each problem by them
     # (problems.signature).
     def log_runaway(self, goal_id: str, why: str) -> None:
@@ -271,82 +277,43 @@ class Document:
 DOCUMENT = review_run.register(Document())
 
 
-async def _written(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The findings as the reviewer wrote them, each with what it says and its fix or question through the writing
-    pass beside them (`shown_says`, `shown_change`). The next review and the plan read the reviewer's own text, and
-    the console serves the checked one."""
-    texts = await outbound.plain([t for f in findings for t in (f["says"], f["change"])])
-    return [
-        {**f, "shown_says": str(texts[2 * n]).strip(), "shown_change": str(texts[2 * n + 1]).strip()}
-        for n, f in enumerate(findings)
-    ]
-
-
-def _served(finding: dict[str, Any]) -> dict[str, Any]:
-    """A finding as the console shows it: the checked text where the pass stored one."""
-    shown = {k: finding[f"shown_{k}"] for k in ("says", "change") if finding.get(f"shown_{k}")}
-    return {**{k: v for k, v in finding.items() if not k.startswith("shown_")}, **shown}
-
-
 def open_findings(found: list[dict]) -> list[dict]:
     """The findings still open across the goal's reviews, as their rows keep them."""
     return [f for r in found for f in r["findings"] if f["status"] == review_run.OPEN]
 
 
-def open_blocking(found: list[dict]) -> list[dict]:
-    """The findings that block and are still open."""
-    return [f for f in open_findings(found) if f["severity"] == review_run.BLOCKING]
-
-
-def standing(found: list[dict], newest: str | None = None) -> str:
-    """Where the goal's document review stands, from its rows (NONE, RUNNING, BLOCKED, UNFINISHED or PASSED).
-    newest: the version of the document as saved now, which has no review yet when no row has it."""
-    if not found:
+def standing(goal_id: str, found: list[dict], newest: str | None = None) -> str:
+    """Where the goal's document review stands (NONE, RUNNING, BLOCKED, UNFINISHED or PASSED): the review of the
+    newest version, else of the last one reviewed. found: the goal's rows. newest: the version of the document as saved
+    now, which has no review yet when no row has it. A finished review blocks while a finding that blocks is open
+    across the goal's reviews (review_run.open_blocking)."""
+    row = review_run.row_of(found, newest) if newest is not None else (found[-1] if found else None)
+    if row is None:
         return NONE
-    latest = found[-1]
-    if latest["state"] == "running":
+    if row["state"] == "running":
         return RUNNING
-    if newest is not None and review_run.row_of(found, newest) is None:
-        return NONE
-    if latest["state"] in review_run.NOT_READ:
+    if row["state"] in review_run.NOT_READ:
         return UNFINISHED
-    return BLOCKED if open_blocking(found) else PASSED
+    return BLOCKED if review_run.open_blocking(DOCUMENT, goal_id) else PASSED
 
 
 def current(goal_id: str) -> dict | None:
-    """The document's review as its page shows it: who reviewed, how many reviews, where it stands, where Muxxy read
-    the text, and every finding with its status. None when there is none."""
-    found = rows(goal_id)
-    if not found:
+    """The document's review as its page shows it (review_run.current), with where it stands, where Muxxy read the
+    text, and which findings are which by id, so no page decides from a finding's fields. None when there is none."""
+    review = review_run.current(DOCUMENT, goal_id)
+    if review is None:
         return None
-    findings = [f for r in found for f in r["findings"]]
-    latest = found[-1]
-    stands = standing(found)
+    found = rows(goal_id)
+    findings = review["findings"]
+    is_open = lambda f: f["status"] == review_run.OPEN  # noqa: E731
     return {
-        "reviewer": latest["reviewer"],
-        "model": latest["reviewer"].rpartition(":")[2],
-        "rounds": len(found),
-        "state": latest["state"],
-        "standing": stands,
-        "version": latest["version"],
-        "task_id": latest["task_id"],
-        "read_from": latest["read_from"],
-        # False for a review that could not start: its summary says why.
-        "started": bool(latest["task_id"]),
-        "summary": said.checked(latest["summary"] or ""),
-        "findings": [_served(f) for f in findings],
-        # Which findings are which, by id, as the page shows them: so no page decides from a finding's fields.
+        **review,
+        "standing": standing(goal_id, found),
+        "read_from": found[-1]["read_from"] if found else "",
         "groups": {
-            "blocking": [f["id"] for f in open_blocking(found)],
-            "advice": [f["id"] for f in open_findings(found) if f["severity"] == review_run.ADVICE],
-            "settled": [f["id"] for f in findings if f["status"] != review_run.OPEN],
-        },
-        "counts": {
-            "found": len(findings),
-            "fixed": sum(1 for f in findings if f["status"] in (review_run.FIXED, review_run.REVISED)),
-            "open": len(open_blocking(found)),
-            "advice": sum(1 for f in findings if f["status"] == review_run.OPEN and f["severity"] == review_run.ADVICE),
-            "dismissed": sum(1 for f in findings if f["status"] == review_run.DISMISSED),
+            "blocking": [f["id"] for f in findings if is_open(f) and f["severity"] == review_run.BLOCKING],
+            "advice": [f["id"] for f in findings if is_open(f) and f["severity"] == review_run.ADVICE],
+            "settled": [f["id"] for f in findings if not is_open(f)],
         },
     }
 
@@ -358,26 +325,12 @@ def asks(goal: dict) -> dict | None:
     if goal.get("status") != goal_types.REVIEWING:
         return None
     found = rows(goal["id"])
-    stands = standing(found)
+    stands = standing(goal["id"], found)
     if stands == BLOCKED:
-        return {"blocking": len(open_blocking(found)), "why": ""}
+        return {"blocking": len(review_run.open_blocking(DOCUMENT, goal["id"])), "why": ""}
     if stands == UNFINISHED:
         return {"blocking": 0, "why": str(found[-1]["summary"] or "").strip()}
     return None
-
-
-def ended_open(goal_ids: list[str]) -> dict[str, int]:
-    """For each goal, how many findings that block are still open across its document's reviews: what "Accepted with
-    N open findings" counts. One read for every goal asked for."""
-    if not goal_ids:
-        return {}
-    with db.session(autocommit=True) as conn:
-        found = conn.execute(
-            "SELECT goal_id, count(*) FROM planner.document_review r, jsonb_array_elements(r.findings) f "
-            "WHERE r.goal_id = ANY(%s) AND f->>'status' = %s AND f->>'severity' = %s GROUP BY goal_id",
-            (goal_ids, review_run.OPEN, review_run.BLOCKING),
-        ).fetchall()
-    return {goal_id: int(count) for goal_id, count in found}
 
 
 def plan_block(goal_id: str) -> prompts.Prompt | None:
@@ -483,7 +436,7 @@ async def go_on(goal_id: str, who: str, events: Any, how: str) -> dict | None:
         with db.session(autocommit=True) as conn:
             row, kept = store.get(conn, goal_id), goal_types.stored(conn, goal_id)
         if goal_types.stop_from(row, kept) == goal_types.REVIEW:
-            left_open = len(open_blocking(rows(goal_id))) if how == goal_types.ACCEPTED else 0
+            left_open = len(review_run.open_blocking(DOCUMENT, goal_id)) if how == goal_types.ACCEPTED else 0
             return goal_types.stop_at_stage(goal_id, how, who, events, left_open)
         moved = goal_types.move(
             goal_id, goal_types.REVIEW, goal_types.PLAN, who, events, only_if=goal_types.REVIEWING, status="planning"
@@ -517,7 +470,7 @@ async def turn(
         return None
     found = await asyncio.to_thread(rows, goal["id"])
     newest = await asyncio.to_thread(_newest, goal["id"])
-    stands = standing(found, newest)
+    stands = await asyncio.to_thread(standing, goal["id"], found, newest)
     if stands == NONE and newest is not None:
         item = {"version": newest}
         if not owed(fresh, item, found):
@@ -568,14 +521,14 @@ def register(
     @app.post("/v1/goals/{goal_id}/document-review")
     async def review_again(goal_id: str, who: str = Depends(operator)) -> dict:
         """Review again: Muxxy reads the document where it lives and reviews it, however many reviews it has had. A
-        version whose review finished is not reviewed again: change the document first."""
+        version whose review finished is reviewed again as its next round (Document.reviews_again)."""
         goal = await asyncio.to_thread(reviewing, goal_id)
         try:
             started = await start(goal, tasks, events, tracker(goal), asked_by=who)
         except review_run.ReviewError as err:
             raise errors.NotNow(str(err)) from err
         if started is None:
-            raise errors.NotNow(said.DOCUMENT_UNCHANGED)
+            raise errors.NotNow(said.DOCUMENT_REVIEW_RUNNING)
         return {"review": await asyncio.to_thread(current, goal_id)}
 
     @app.post("/v1/goals/{goal_id}/document-review/accept")
@@ -584,14 +537,15 @@ def register(
         review ends "Accepted with N open findings"; any other is planned, with the findings in its plan prompt."""
         await asyncio.to_thread(reviewing, goal_id)
         found = await asyncio.to_thread(rows, goal_id)
-        if standing(found) not in (BLOCKED, UNFINISHED):
+        if await asyncio.to_thread(standing, goal_id, found) not in (BLOCKED, UNFINISHED):
             raise errors.NotNow(said.NOTHING_TO_ACCEPT)
+        left_open = len(await asyncio.to_thread(review_run.open_blocking, DOCUMENT, goal_id))
         goal = await go_on(goal_id, who, events, goal_types.ACCEPTED)
         if goal is None:
             raise errors.NotNow(said.NOT_REVIEWING)
         events.emit(
             "document_review_accepted",
-            {"goal_id": goal_id, "open": len(open_blocking(found))},
+            {"goal_id": goal_id, "open": left_open},
             actor=who,
             tags={"goal_id": goal_id},
         )

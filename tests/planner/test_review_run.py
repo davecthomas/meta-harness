@@ -430,7 +430,12 @@ def test_the_planners_review_is_held_to_what_planning_may_spend_unasked_and_a_pe
 
 def test_planning_counts_what_a_review_the_planner_started_spent_and_not_what_a_persons_did(run):
     assert ("plan-review", "plan_review_started") in planning_spend.REVIEWS, "the plan registered its own"
-    assert set(planning_spend.REQUESTS) == {"plan_requested", "plan_review_started", "note_review_started"}
+    assert set(planning_spend.REQUESTS) == {
+        "plan_requested",
+        "plan_review_started",
+        "document_review_started",
+        "note_review_started",
+    }
     spent = lambda: planning_spend.unasked(run.goal["id"], run.tasks, run.events)  # noqa: E731
 
     planners = run.start(1)

@@ -506,6 +506,8 @@ def test_a_goal_started_from_whats_left_is_shown_with_its_stage_and_ending():
         "goal_type": "describe",
         "stops_after": "plan",
         "stage": None,
+        "stage_ending": None,
+        "stage_open_findings": None,
     }
 
     shown = started_items._goal(row)

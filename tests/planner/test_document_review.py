@@ -188,22 +188,26 @@ def test_a_blocking_finding_waits_with_review_again_and_accept_as_it_is(world): 
     assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code == 409
 
 
-def test_review_again_reads_the_document_again_and_restarts_the_round_count(world):  # noqa: F811
+def test_review_again_reviews_the_same_version_again_as_its_next_round_and_restarts_the_round_count(world):  # noqa: F811
     client, events, _, tasks = world
     goal = _goal(client, stop="review")
     document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    version = document_review.rows(goal["id"])[-1]["version"]
 
-    unchanged = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
-    assert unchanged.status_code == 409 and "has not changed since its last review" in unchanged.json()["detail"]
-
-    _save(goal, SPEC + "\nOnly the data's owner may export it.\n")
     again = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
 
     assert again.status_code == 200, again.text
     asked = _reviews(tasks, goal)[-1]
-    assert asked["external_ref"].startswith(f"document-review-asked:{goal['id']}:")
-    assert document_review.rows(goal["id"])[-1]["asked_by"] == "dave"
+    assert asked["external_ref"].startswith(f"document-review-asked:{goal['id']}:{version}:round-2")
+    [row] = document_review.rows(goal["id"])
+    assert (row["round"], row["state"], row["asked_by"]) == (2, "running", "dave"), "one row, its next round"
+    assert row["findings"], "the row keeps the first round's findings"
+    assert "d1-1" in asked["description"], "the reviewer is told the earlier findings"
     assert not planning_spend.is_unasked(asked), "a person's asking is theirs to pay for"
+    assert document_review.unasked_since_asked(document_review.rows(goal["id"])) == 0, "the round count starts again"
+
+    running = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+    assert running.status_code == 409 and "running now" in running.json()["detail"]
 
 
 def test_muxxy_starts_at_most_the_round_limit_of_reviews_unasked(world, monkeypatch):  # noqa: F811

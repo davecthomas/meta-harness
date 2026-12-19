@@ -383,4 +383,4 @@ def test_start_resume_and_reopen_go_to_reviewing_while_the_goal_is_in_its_review
 
 def _row(goal: dict, kept: goal_types.Stored) -> dict:
     """A goal row that holds what the goal stores, as the store reads it."""
-    return {**goal, store.KEPT: {k: v for k, v in dataclasses.asdict(kept).items() if k != "has_spec"}}
+    return {**goal, **{k: v for k, v in dataclasses.asdict(kept).items() if k != "has_spec"}}

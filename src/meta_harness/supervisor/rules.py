@@ -158,11 +158,8 @@ ENDED = {"canceled": "was canceled", "met": "was completed", "left": "no longer 
 STOPPED = ("canceled", "left")
 # The goals whose sweep moves their tasks.
 SWEPT = ("active", "budget_exhausted")
-# A goal before its approved plan: what holds its tasks, and what its owner does to let them start.
-BEFORE_THE_PLAN = {
-    "planning": ("goal_planning", "Approve the goal's plan to let it start."),
-    "reviewing": ("goal_reviewing", "Settle the goal's document review on its page, then approve its plan."),
-}
+# What the owner of a goal in its document's review does to let its tasks start.
+REVIEWING_ASK = "Settle the goal's document review on its page, then approve its plan."
 WAITING_ON = ("", "budget", "review", "operator_review", "workflow_change")
 # What the supervisor does itself. None: nothing, someone else has the task.
 ACTIONS = (
@@ -1164,15 +1161,20 @@ def _queued(facts: Facts) -> Decision:
     if facts.admitted:
         return Decision("workflow", "starting", "the scheduler started it, and it is about to run", kind="starting")
     if facts.goal in ("paused", "stalled", "planning", "reviewing"):
-        kind, ask = BEFORE_THE_PLAN.get(
-            facts.goal, ("goal_not_active", "Resume the goal to let it start, or cancel the goal to end its tasks.")
-        )
         return Decision(
             "operator",
             "goal_not_active",
             f"its goal is {facts.goal}, so it does not start",
-            ask=ask,
-            kind=kind,
+            ask="Approve the goal's plan to let it start."
+            if facts.goal == "planning"
+            else REVIEWING_ASK
+            if facts.goal == "reviewing"
+            else "Resume the goal to let it start, or cancel the goal to end its tasks.",
+            kind="goal_planning"
+            if facts.goal == "planning"
+            else "goal_reviewing"
+            if facts.goal == "reviewing"
+            else "goal_not_active",
             facts={"goal": facts.goal},
         )
     return Decision("scheduler", "queued", "it is queued: the scheduler starts it, or says why it waits", kind="queued")
@@ -1233,13 +1235,20 @@ def _blocked(facts: Facts) -> Decision:
             "it waits on other issues and has no goal, so nothing will queue it when they close",
             kind="blocked_no_goal",
         )
-    kind, ask = BEFORE_THE_PLAN.get(facts.goal, ("goal_not_active", "Resume the goal, or cancel it to end its tasks."))
     return Decision(
         "operator",
         "goal_not_active",
         f"it waits on other issues, and its goal is {facts.goal}, so nothing will queue it when they close",
-        ask=ask,
-        kind=kind,
+        ask="Approve the goal's plan."
+        if facts.goal == "planning"
+        else REVIEWING_ASK
+        if facts.goal == "reviewing"
+        else "Resume the goal, or cancel it to end its tasks.",
+        kind="goal_planning"
+        if facts.goal == "planning"
+        else "goal_reviewing"
+        if facts.goal == "reviewing"
+        else "goal_not_active",
         facts={"goal": facts.goal},
     )
 
@@ -1873,6 +1882,7 @@ RULES: dict[str, Rule] = {
     "working": Rule(("working",), _WF),
     "starting": Rule(("starting",), _WF),
     "goal_planning": Rule(("goal_not_active",), _OP),
+    "goal_reviewing": Rule(("goal_not_active",), _OP),
     "goal_not_active": Rule(("goal_not_active",), _OP),
     PAUSED_WAITS: Rule(("goal_not_active",), _OP),
     "queued": Rule(("queued",), ("scheduler",)),

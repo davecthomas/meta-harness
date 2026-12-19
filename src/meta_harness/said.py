@@ -2236,9 +2236,7 @@ def ending(kind: str | None, open_findings: int = 0) -> str:
 
 # A document review's answers to its owner (planner/document_review.py).
 NOT_REVIEWING = "This goal is not reviewing its document now. Reload the page to see what it can do."
-DOCUMENT_UNCHANGED = (
-    "The document has not changed since its last review. Change it where it lives, then press Review again."
-)
+DOCUMENT_REVIEW_RUNNING = "A review of the document is running now. Its findings show on the goal's page when it ends."
 NOTHING_TO_ACCEPT = "Nothing in the document's review blocks the goal. Reload the page to see where it stands."
 # A move whose goal another person or pass moved first.
 MOVED_ON = "This goal moved on since the page was read. Reload the page to see what it can do now."

@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db
 from meta_harness.costs import model_source
-from meta_harness.planner import narratives, planning
+from meta_harness.planner import narratives, planning, store
 
 from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _goal, _label, _no_title, migrated, registry  # noqa: F401
 from meta_harness import spend, work
@@ -205,7 +205,7 @@ def test_the_overviews_summary_is_written_from_the_goals_narratives_and_kept_unt
     client, _, _, writer = world
     with db.connect(autocommit=True) as conn:
         conn.execute(
-            "UPDATE planner.goal SET status = 'canceled' WHERE status IN ('active', 'planning', 'paused', 'stalled', 'budget_exhausted')"
+            "UPDATE planner.goal SET status = 'canceled' WHERE status = ANY(%s)", (list(store.OPEN_GOAL_STATUSES),)
         )
     first, second = _goal(client, _label()), _goal(client, _label())
 
