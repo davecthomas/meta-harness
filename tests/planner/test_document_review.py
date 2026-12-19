@@ -532,6 +532,18 @@ def test_a_goal_paused_in_its_review_cannot_be_completed(world):  # noqa: F811
     assert (_read(client, goal)["status"], _read(client, goal)["stage"]) == ("paused", "review")
 
 
+def test_a_goal_paused_in_its_improve_stage_cannot_be_completed(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+    assert document_reviews.ends(client, events, tasks, goal, BLOCKS)["stage"] == "improve"
+    assert client.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).status_code == 200
+
+    refused = client.post(f"/v1/goals/{goal['id']}/complete", headers=OPERATOR)
+
+    assert refused.status_code == 409 and refused.json()["detail"] == said.IN_REVIEW_NOT_MET
+    assert (_read(client, goal)["status"], _read(client, goal)["stage"]) == ("paused", "improve")
+
+
 def test_the_document_is_read_where_it_lives_before_each_review_and_the_plan(world, monkeypatch):  # noqa: F811
     client, events, _, tasks = world
     goal = _goal(client)

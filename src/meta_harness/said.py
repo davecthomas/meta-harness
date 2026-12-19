@@ -2259,9 +2259,9 @@ DOCUMENT_REVIEW_RUNNING = "A review of the document is running now. Its findings
 NOTHING_TO_ACCEPT = "Nothing in the document's review blocks the goal. Reload the page to see where it stands."
 # A move whose goal another person or pass moved first.
 MOVED_ON = "This goal moved on since the page was read. Reload the page to see what it can do now."
-# /complete on a goal still in its document's review, paused there by its owner.
+# /complete on a goal still reviewing or improving its document, paused there by its owner (goal_types.KEPT_STAGES).
 IN_REVIEW_NOT_MET = (
-    "This goal is still in its document's review, so Muxxy has built nothing yet. Resume it to finish the review, or "
+    "This goal is still reviewing or fixing its document, so Muxxy has built nothing yet. Resume it to go on, or "
     "cancel it."
 )
 # /complete on a goal that stopped after a stage (goal_types.ending).
