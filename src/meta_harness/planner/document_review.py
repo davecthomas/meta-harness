@@ -43,13 +43,15 @@ from meta_harness import db, errors, goal_repos, prompts, said
 from meta_harness.planner import document_lives, goal_types, plan_review, review_run, specs, store
 from meta_harness.planner.tracker import task_text
 from meta_harness.run_service.shared import DOCUMENT_REVIEW_TITLE
+from meta_harness.scheduler.admission import DOCUMENT_REVIEW, DOCUMENT_REVIEW_REF
 
 log = logging.getLogger("meta_harness.planner")
 
 SKILL = "document-review"
-# How a document review task's external ref starts: document-review[-asked]:<goal id>:<version>.
-REF = "document-review"
-_REF = re.compile(rf"^{REF}(-asked)?:")
+# How a document review task's external ref starts: document-review[-asked]:<goal id>:<version> (review_run.ref_of).
+# The scheduler's, so the scheduler admits exactly these runs of a reviewing goal.
+REF = DOCUMENT_REVIEW_REF
+_REF = DOCUMENT_REVIEW
 KINDS = ("quality", "coherence", "completeness", "risk")
 _KIND = re.compile(r"^\s*\[(\w+)\]\s*")
 _ENDS = re.compile(r"\n?\s*(Fix(?:\s*\([^)]*\))?|Question)\s*:\s*", re.IGNORECASE)

@@ -587,6 +587,26 @@ async def test_a_goal_reviewing_its_document_runs_only_its_review_runs(repo):
     assert result.held[plan] == result.held[coding] == "goal g-review is reviewing"
 
 
+@pytest.mark.parametrize(
+    ("person", "again_round", "row"),
+    [
+        (False, None, None),
+        (True, None, None),
+        (True, 2, {"task_id": "t-1"}),
+        (False, None, {"task_id": "t-1"}),
+    ],
+)
+def test_the_scheduler_admits_a_document_review_by_the_ref_the_review_run_makes(person, again_round, row):
+    from meta_harness.planner import document_review, review_run
+    from meta_harness.scheduler import admission
+
+    ref = review_run.ref_of(document_review.DOCUMENT, "g-1", "abc", person, again_round, row)
+
+    assert document_review.REF == admission.DOCUMENT_REVIEW_REF, "one constant"
+    assert admission._document_review({"task_type": "plan", "external_ref": ref})
+    assert document_review.is_review({"external_ref": ref})
+
+
 async def test_a_watching_goals_queued_task_is_admitted_while_its_intakes_plan_waits(repo):
     """An intake (planner/intake.py) plans a watching goal's new issues while the goal stays active."""
     tasks, goals = Tasks(), Goals()

@@ -322,6 +322,20 @@ def _decide(subject: Subject, goal: dict, item: dict, asked_by: str | None) -> _
     )
 
 
+def ref_of(
+    subject: Subject, goal_id: str, version: Any, person: bool, again_round: int | None, row: dict | None
+) -> str:
+    """A review task's external ref: <ref>[-asked]:<goal id>:<version>[:round-<n>][:after-<task id>]. One a person
+    asked for is theirs, and is not counted as planning done unasked. One that reviews a version again names its round
+    (again_round), and one that follows an earlier review of the version is a task of its own, named for that one.
+    The scheduler knows a document's review by how it starts (scheduler/admission.py DOCUMENT_REVIEW)."""
+    return (
+        f"{subject.ref}{'-asked' if person else ''}:{goal_id}:{version}"
+        + (f":round-{again_round}" if again_round is not None else "")
+        + (f":after-{row['task_id']}" if row and row.get("task_id") else "")
+    )
+
+
 async def start(
     subject: Subject, goal: dict, item: dict | None, tasks: Any, events: Any, asked_by: str | None = None
 ) -> dict | None:
@@ -365,12 +379,7 @@ async def start(
             raise ReviewError(f"its prompt leaves out the {subject.skill} skill. Report this to your Muxxy admin")
         repo, reads = goal_repos.run_repos(goal["repos"])
         return tasks.create(
-            # One a person asked for is theirs, and is not counted as planning done unasked. One that reviews a
-            # version again names its round, and one that follows an earlier review of the version is a task of its
-            # own, named for that one.
-            external_ref=f"{subject.ref}{'-asked' if person else ''}:{goal['id']}:{version}"
-            + (f":round-{round_no}" if decided.again else "")
-            + (f":after-{row['task_id']}" if row and row.get("task_id") else ""),
+            external_ref=ref_of(subject, goal["id"], version, person, round_no if decided.again else None, row),
             repo=repo,
             reads=reads,
             task_type="plan",

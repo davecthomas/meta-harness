@@ -589,9 +589,10 @@ async def _read(limit: int | Callable[[], int]) -> int:
     return limit if isinstance(limit, int) else await asyncio.to_thread(limit)
 
 
-# How a document review's task's external ref starts (planner/document_review.py REF): the one task a goal reviewing
-# its document runs.
-DOCUMENT_REVIEW = re.compile(r"^document-review(-asked)?:")
+# How a document review's task's external ref starts: the one task a goal reviewing its document runs. The planner's
+# document review takes its ref from here (planner/document_review.py REF), so the two never part.
+DOCUMENT_REVIEW_REF = "document-review"
+DOCUMENT_REVIEW = re.compile(rf"^{DOCUMENT_REVIEW_REF}(-asked)?:")
 
 
 def _document_review(task: dict) -> bool:
