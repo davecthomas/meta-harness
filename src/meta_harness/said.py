@@ -2376,7 +2376,7 @@ def fix_left(who: str, accepted: bool) -> str:
     """Why Muxxy closed the issue of a document fix its goal went on without (document_improve.leave), in the comment
     it posts first."""
     if accepted:
-        return f"Closed as not planned: {who} accepted the goal's document as it is, so this fix is not needed."
+        return f"Closed as not planned: {who} accepted the goal's document as it is, so Muxxy will not make this fix."
     return (
         f"Closed as not planned: {who} asked for a new review of the goal's document. Muxxy files a new issue if that "
         "review leaves a fix."
@@ -2385,7 +2385,7 @@ def fix_left(who: str, accepted: bool) -> str:
 
 # Why a fix ended whose task closed with no merged pull request and gave no reason of its own.
 FIX_CLOSED = "its task closed with no merged pull request"
-FIX_LANDED = "Muxxy's fix of the document merged, and the document's next review starts. Reload the page to see it."
+FIX_LANDED = "Muxxy's fix of the document merged, and the document's next review starts."
 # The fix issue Muxxy files for a review that left a fix (document_improve.file_fix): its title and body are this
 # code's words, and its Paths: line names only the document.
 FIX_ISSUE_TITLE = "Improve {path} as its review asks"
@@ -2409,15 +2409,15 @@ def fix_issue_body(path: str, repo: str, review: int, ids: list[str], new: bool)
         "## Acceptance checks\n\n"
         f"- The pull request changes only {path}.\n"
         "- Each finding with a fix is in the document at the lines it names, or the pull request says why it is not.\n"
-        "- The pull request lists each question left for the author.\n\n"
+        "- Muxxy posts each question left for the author on the pull request.\n\n"
         f"Paths: {path}\n"
     )
 
 
 # The comment on the fix's pull request with the questions left for the document's author, and each one's line.
 QUESTIONS_LEFT = (
-    "The review asked these questions, and only the document's author can answer them. To answer one, change the "
-    "document, then press Review again on the goal's page."
+    "Only the document's author can answer these questions from its review. Merge or close this pull request, then "
+    "change the document to answer them and press Review again on the goal's page."
 )
 
 

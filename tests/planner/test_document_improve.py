@@ -504,7 +504,7 @@ def test_accept_after_a_fix_ended_plans_the_document_as_it_is_without_the_fix_is
     assert ref not in [i["ref"] for i in moved["issues"]], "the goal holds the fix issue no longer"
     assert closes == [ref] and tracker.issues[ref].state == "closed"
     [(_, why)] = [(r, body) for r, body in tracker.comments if r == ref]
-    assert "Closed as not planned: dave accepted the goal's document as it is" in why
+    assert "Closed as not planned: dave accepted the goal's document as it is, so Muxxy will not make" in why
     plan = tasks.tasks[moved["plan_task_id"]]
     assert ref not in plan["description"], "the plan does not plan over the fix issue"
     with db.session(autocommit=True) as conn:
