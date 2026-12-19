@@ -157,14 +157,19 @@ def writes(tracker: Tracker) -> bool:
     return bool(getattr(tracker, "writes_progress", False))
 
 
-def owed(link: dict, task: dict | None, progress: bool) -> Told | None:
+def owed(tracker: Tracker, link: dict, task: dict | None) -> Told | None:
     """What `write` tells the issue's tracker now, given its link and its task (None: the task was not read), or None
-    when it tells nothing: the task's state says nothing new, the tracker was told it already, or the tracker is told
-    no progress (progress False) and this is not told to every tracker."""
+    when it tells nothing: the task's state says nothing new, the tracker was told it already, the tracker is told no
+    progress and this is not told to every tracker, or the tracker takes no part of it for this issue (`_takes`: under
+    WithOwn, a GitHub issue takes only a close, DONE)."""
     told = told_for(task, link.get("progress")) if task else None
-    if told is None or told.key == link.get("progress") or not (progress or told.every_tracker):
+    if told is None or told.key == link.get("progress") or not (writes(tracker) or told.every_tracker):
         return None
-    return told
+    ref = link["ref"]
+    takes_status = bool(told.status) and _takes(tracker, "tells_status", ref, str(told.status))
+    if told.every_tracker or takes_status or _takes(tracker, "tells_progress", ref):
+        return told
+    return None
 
 
 async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=None) -> list[str]:
@@ -183,7 +188,7 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
     written = []
     for link in links:
         task = by_id.get(link["task_id"])
-        told = owed(link, task, progress)
+        told = owed(tracker, link, task)
         if task is None or told is None:
             continue
         ref = link["ref"]

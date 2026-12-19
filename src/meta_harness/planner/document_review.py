@@ -459,9 +459,10 @@ async def start(goal: dict, tasks: Any, events: Any, tracker: Any, asked_by: str
         return None
     from meta_harness.planner import document_improve
 
-    # Read: a fix that merged keeps no reason the document could not be read, whether this review starts or not.
-    await asyncio.to_thread(document_improve.was_read, goal["id"])
     spec, read_from = refreshed
+    # Read, whether this review starts or not: a fix that merged keeps no reason the document could not be read, and the
+    # findings it applied read as revised when the document changed since its review.
+    await asyncio.to_thread(document_improve.was_read, goal, version(str(spec["text"])), events)
     item = item_of(spec, read_from)
     task = await review_run.start(DOCUMENT, goal, item, tasks, events, asked_by)
     if task is not None:

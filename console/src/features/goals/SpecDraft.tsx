@@ -108,7 +108,7 @@ export function useSpecDraft({ spec, repos, tracker, trackerSettings, title, sta
       <Anchor component="button" type="button" size="sm" onClick={useSpecs}>Use the one written from {name}</Anchor>
     </Text>
   ) : made ? (
-    <Text size="sm" c="dimmed" data-testid="spec-draft-filled">Muxxy wrote the title and description from {name}. You can edit them. The planner still reads the full spec.</Text>
+    <Text size="sm" c="dimmed" data-testid="spec-draft-filled">Muxxy wrote the title and description from {name}. You can edit them. The planner still reads the full document.</Text>
   ) : null;
   return { writing, element };
 }

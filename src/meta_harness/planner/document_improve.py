@@ -27,9 +27,10 @@ What the planner does for a goal in its improve stage at each pass (`turn`):
   an epic or issue gets one comment that links it (`_tell`);
 - a pull request no workflow watches is read, and its end recorded, as the sweep does for an active goal's;
 - once it merges, the goal's document is read again where it lives (the new file, for an epic, an issue or an
-  upload), the findings the fix was given read as revised, and the goal goes back to review, where the new version
-  gets its review. A read that fails is tried again at each pass for READ_AGAIN_SECONDS from the merge, and past that
-  the goal goes back to review with why (`unread`);
+  upload), and the goal goes back to review, where the new version gets its review. The first read at a new version
+  leaves the findings the fix applied revised (`was_read`). A read that fails is tried again at each pass for
+  READ_AGAIN_SECONDS from the merge, and past that the goal goes back to review with why and its findings open
+  (`unread`);
 - it lands only when its pull request merged. One that ends any other way (its pull request closed, its task closed
   with no merged pull request or canceled, or failed once nothing moves it on without a person: actions.moving) waits
   on the owner, says why, and offers Improve again, Review again and Accept as it is (`asks`, actions.IMPROVE_AGAIN).
@@ -161,6 +162,16 @@ def landed(goal_id: str) -> bool:
     return any(r["state"] == LANDED for r in rows(goal_id))
 
 
+# The lead of the sentence the code before kept as why on a fix whose document could not be read after it merged, around
+# the read's own error: taken off, so the goal's sentences say it once (`read_error`).
+_OLD_UNREAD = "Muxxy could not read the document after its fix merged: "
+
+
+def read_error(fix: dict[str, Any]) -> str:
+    """Why the fix's document could not be read after it merged: the read's own error, kept as the fix's why."""
+    return str(fix.get("why") or "").removeprefix(_OLD_UNREAD)
+
+
 def unread(goal_id: str, found: list[dict[str, Any]]) -> str:
     """Why the document could not be read where it lives once the goal's fix merged (`_landed`), so the review that fix
     asks for did not start: the read's own error, for said.fix_unread. Kept on the fix, never on the review it settles,
@@ -169,7 +180,7 @@ def unread(goal_id: str, found: list[dict[str, Any]]) -> str:
     fix = newest(goal_id)
     if fix is None or fix["state"] != LANDED or not found or int(found[-1]["round"]) != int(fix["round"]):
         return ""
-    return str(fix.get("why") or "")
+    return read_error(fix)
 
 
 def under_way(goal_id: str) -> str:
@@ -181,7 +192,7 @@ def under_way(goal_id: str) -> str:
         return said.FIX_RUNNING
     if fix is not None and fix["state"] == LANDED:
         if fix.get("why"):
-            return said.fix_reads_again(str(fix["why"]), READ_AGAIN_SECONDS // 60)
+            return said.fix_reads_again(read_error(fix), READ_AGAIN_SECONDS // 60)
         return said.FIX_LANDED
     return ""
 
@@ -200,14 +211,22 @@ def not_improvable(goal_id: str) -> str:
     return said.FIX_MERGED if fix is not None and fix["state"] == LANDED else said.NOTHING_TO_IMPROVE
 
 
-def was_read(goal_id: str) -> None:
-    """The goal's document was read where it lives: a fix that merged keeps no reason it could not be read, so the
-    review's need gives none (`unread`)."""
-    with db.session(autocommit=True) as conn:
-        conn.execute(
-            "UPDATE planner.document_fix SET why = '', updated_at = now() WHERE goal_id = %s AND state = %s AND why <> ''",
-            (goal_id, LANDED),
-        )
+def was_read(goal: dict[str, Any], version: str | None, events: Any) -> None:
+    """The goal's document was read where it lives, at this version (None: it has none): at a pass after its fix
+    merged (`_landed`), at Review again (document_review.start) or before a plan (service.read_document). The newest
+    fix, when it merged, keeps no reason the document could not be read (`unread`). When no review started since that
+    fix and the document changed from the version its review read, the findings it applied read as revised
+    (`_revise`). A document that reads as it was keeps them open."""
+    from meta_harness.planner import document_review
+
+    fix = newest(goal["id"])
+    if fix is None or fix["state"] != LANDED:
+        return
+    if fix.get("why"):
+        _write(goal["id"], fix["round"], why="")
+    found = document_review.rows(goal["id"])
+    if version is not None and version != fix["version"] and found and int(found[-1]["round"]) == int(fix["round"]):
+        _revise(goal, fix, events)
 
 
 def running_task(conn: psycopg.Connection, goal_id: str) -> str | None:
@@ -835,9 +854,9 @@ async def _link(goal: dict[str, Any], fix: dict[str, Any], task: dict[str, Any],
 
 def untold(goal_id: str, tracker: Any, tasks: Any) -> bool:
     """Whether tracker_progress.write has something to tell the tracker of one of the goal's fix issues now: while it
-    has, each turn of the goal writes (`progress`). A tracker that is told no progress, such as GitHub, is told only a
-    close of an open issue whose task found the work done; a fix that merged was told once its tracker took the merge.
-    Any other fix's task is read, and asked what it would tell (tracker_progress.owed). tracker: the goal's tracker.
+    has, each turn of the goal writes (`progress`). Each fix's task is asked what the write would tell, and whether the
+    tracker takes it for that issue (tracker_progress.owed): a fix that merged as its closed task, any other as the Task
+    API has it. tracker: the goal's tracker.
 
     Raises:
         TaskApiError: The Task API would not give a fix's task.
@@ -851,12 +870,13 @@ def untold(goal_id: str, tracker: Any, tasks: Any) -> bool:
     for link in held:
         if not progress and link.get("state") != "open":
             continue
-        if fixes[link["ref"]]["state"] == LANDED:
-            # Its task closed with its pull request merged, which tells a tracker of progress it is done, and no other.
-            if progress and link.get("progress") != tracker_progress.TOLD_DONE:
-                return True
-            continue
-        if tracker_progress.owed(link, tasks.get(link["task_id"]), progress) is not None:
+        fix = fixes[link["ref"]]
+        if fix["state"] == LANDED:
+            # Its task closed with its pull request merged, and stays so: asked as that, with no read of it.
+            task = {"id": link["task_id"], "status": "closed", "pr_url": fix.get("pr_url") or ""}
+        else:
+            task = tasks.get(link["task_id"])
+        if tracker_progress.owed(tracker, link, task) is not None:
             return True
     return False
 
@@ -905,16 +925,20 @@ def _reads_again(fix: dict[str, Any]) -> bool:
     return (datetime.now(UTC) - landed_at).total_seconds() < READ_AGAIN_SECONDS
 
 
-def _revise(goal_id: str, fix: dict[str, Any]) -> None:
-    """The findings the merged fix was given that are still open read as revised (review_run.REVISED): they block
+def _revise(goal: dict[str, Any], fix: dict[str, Any], events: Any) -> None:
+    """The findings the merged fix applied that are still open read as revised (review_run.REVISED): they block
     nothing, no plan lists them and Accept counts none of them, and the next review still gets them to mark fixed or
-    open."""
+    open. It applied each one given it that ends with a fix, and on a YOLO goal each question its run's summary names as
+    answered (`_CHOSE`, as `_ask_on_pull` reads it). Every other question stays open: no fix answered it."""
     from meta_harness.planner import document_review
 
     given = set(fix.get("finding_ids") or [])
-    still = [f["id"] for f in _open_findings(goal_id) if f["id"] in given]
-    if still:
-        review_run.settle(document_review.DOCUMENT, goal_id, still, review_run.REVISED)
+    chose = set(_CHOSE.findall(_summary(events, fix["task_id"]))) if is_yolo(goal) and fix.get("task_id") else set()
+    applied = [
+        f["id"] for f in _open_findings(goal["id"]) if f["id"] in given and (not f.get("asks") or f["id"] in chose)
+    ]
+    if applied:
+        review_run.settle(document_review.DOCUMENT, goal["id"], applied, review_run.REVISED)
 
 
 async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, events: Any) -> bool:
@@ -922,11 +946,12 @@ async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, event
     read again where it lives, and the goal goes back to review, where its new version gets a review. Returns whether
     its review's turn follows.
 
-    The findings the fix was given read as revised once the goal goes back (`_revise`), unless the document read the
-    same as before the fix. A document that cannot be read keeps the fix landed, with why, and the goal in its improve
-    stage, and the next pass reads it again, for READ_AGAIN_SECONDS from the merge. Past that, the goal goes back to
-    review all the same, with why on the fix (`unread`): the review the fix settles stays as it ran, and the goal waits
-    on its owner with Review again and Accept as it is. That failure is logged once. A read that works clears why."""
+    A document read at a new version leaves the findings the fix applied revised (`was_read`). A document that cannot
+    be read keeps the fix landed, with why, and the goal in its improve stage, and the next pass reads it again, for
+    READ_AGAIN_SECONDS from the merge. Past that, the goal goes back to review all the same, with why on the fix
+    (`unread`) and its findings open, since the saved text is still the one before the fix: the review the fix settles
+    stays as it ran, and the goal waits on its owner with Review again and Accept as it is. That failure is logged
+    once. The next read that works revises them (`was_read`)."""
     from meta_harness.planner import document_review
 
     if fix["state"] != LANDED:
@@ -947,7 +972,10 @@ async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, event
         read = await document_lives.refresh(fresh, tracker, review_run.PLANNER)
     except document_lives.Unreadable as err:
         unread = str(err).strip().rstrip(".")
-    if unread != str(fix.get("why") or ""):
+    if not unread:
+        version = document_review.version(str(read[0]["text"])) if read else None
+        await asyncio.to_thread(was_read, fresh, version, events)
+    elif unread != read_error(fix):
         # Before the move, so the goal is never back in review without its reason, nor with an old one.
         await asyncio.to_thread(_write, goal["id"], fix["round"], why=unread)
     if unread and _reads_again(fix):
@@ -957,8 +985,6 @@ async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, event
             unread,
         )
         return False
-    if unread or read is None or document_review.version(str(read[0]["text"])) != fix["version"]:
-        await asyncio.to_thread(_revise, goal["id"], fix)
 
     def back() -> tuple[dict, dict] | None:
         return goal_types.move(

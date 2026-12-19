@@ -756,15 +756,22 @@ def create_app(
 
     async def read_document(goal: dict, who: str) -> None:
         """Reads a goal's document where it lives and saves that text as its specification, so its plan reads the
-        document as it is now. A document that cannot be read leaves the saved copy, which the plan reads."""
+        document as it is now. A document that cannot be read leaves the saved copy, which the plan reads. One read at
+        a new version after its fix merged leaves the findings that fix applied revised, so the plan lists none of
+        them (document_improve.was_read)."""
         try:
-            await document_lives.refresh(goal, goal_tracker(tracker, goal), who)
+            read = await document_lives.refresh(goal, goal_tracker(tracker, goal), who)
         except document_lives.Unreadable as err:
             log.warning(
                 "goal %s: its document could not be read where it lives, so its plan reads the saved copy: %s",
                 goal["id"],
                 err,
                 extra={"problem": "outside"},
+            )
+            return
+        if read is not None:
+            await asyncio.to_thread(
+                document_improve.was_read, goal, document_review.version(str(read[0]["text"])), events
             )
 
     async def plan_one(goal: dict, who: str) -> bool:
@@ -1060,7 +1067,8 @@ def create_app(
         """A reviewing goal's turn: in its improve stage, its fix is watched until its pull request merges
         (document_improve.turn); in its review stage, its review is read once it ends, a new version of its document
         gets one, and a goal whose review passed goes on to its plan or stops (document_review.turn). Then its fix
-        issue's tracker is told what changed (tell_fix), even when the rest of the turn failed."""
+        issue's tracker is told what changed (tell_fix), even when the rest of the turn failed, but not when it was
+        canceled."""
         told = goal_tracker(tracker, goal)
         try:
             reviews = not goal_types.improving(goal)
@@ -1068,8 +1076,11 @@ def create_app(
                 goal, reviews = await asyncio.to_thread(load, goal["id"]), True
             if reviews:
                 await document_review.turn(goal, tasks, events, told, load, document_failures)
-        finally:
+        except Exception:
+            # Never on a cancel: a planner that stops, as a deploy stops it, writes nothing more.
             await tell_fix(goal)
+            raise
+        await tell_fix(goal)
 
     async def review_now(goal: dict) -> None:
         """A goal that just moved to reviewing has its turn at once, so its review starts before the answer goes
@@ -1507,6 +1518,8 @@ def create_app(
     app.state.plans_turn = plans_turn
     # Every reviewing goal's turn in the pass, before the plans' (document_review.turn).
     app.state.reviews_turn = reviews_turn
+    # Holds a goal for work that changes it, one at a time (goal_lock).
+    app.state.goal_lock = goal_lock
     app.state.supervisor = supervisor
     app.state.title_untitled = title_untitled
 

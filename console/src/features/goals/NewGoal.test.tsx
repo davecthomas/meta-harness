@@ -419,6 +419,24 @@ test.each([
   else expect(created[0]).not.toHaveProperty("plan_only");
 });
 
+test("a goal from a document says document where Muxxy writes its title and description", async () => {
+  stub([], [], (url) =>
+    url === "/v1/goals/draft-from-spec" ? respond({ title: "Data export", statement: "Users can export their data as CSV.", spec: "exports-prd.md" }) : null,
+  );
+  show();
+  await pick("spec");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.click(screen.getByRole("radio", { name: "Upload a file" }));
+  const file = new File(["# Exports\n"], "exports-prd.md", { type: "text/markdown" });
+  fireEvent.change(screen.getByTestId("spec-field").querySelector("input[type=file]")!, { target: { files: [file] } });
+  await screen.findByTestId("spec-loaded");
+  await next(3);
+
+  expect((await screen.findByTestId("spec-draft-filled")).textContent).toContain("The planner still reads the full document.");
+  expect(await screen.findByText("Muxxy writes this from the document. Change it, or add anything the document leaves out.")).toBeTruthy();
+});
+
 test("Stop after offers only the stages the planner says a goal from a document may stop after", async () => {
   const types = { types: [kind("spec", "A document", "Muxxy reviews a document, plans it and builds it.", ["plan", "build"])] };
   stub([], [], (url) =>
