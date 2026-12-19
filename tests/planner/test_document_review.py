@@ -317,7 +317,7 @@ def test_plan_this_document_plans_it_and_stops_after_its_plan(world):  # noqa: F
 
     assert planned.status_code == 200, planned.text
     moved = _read(client, goal)
-    assert (moved["status"], moved["stage"], moved["stop"], moved["plan_only"]) == ("planning", "plan", "plan", True)
+    assert (moved["status"], moved["stage"], moved["stop"]) == ("planning", "plan", "plan")
     moves = [payload for kind, payload in events.events if kind == "goal_stage_moved"]
     assert moves == [
         {"goal_id": goal["id"], "from": "review", "to": "review", "ending": "reviewed"},
@@ -359,11 +359,11 @@ def test_stop_after_build_reviews_plans_then_builds(world):  # noqa: F811
     assert (built["status"], built["stage"], built["ending"]) == ("active", "build", None)
 
 
-def test_stop_after_plan_reviews_then_stops_after_its_plan_as_plan_only_did(world):  # noqa: F811
+def test_stop_after_plan_reviews_then_stops_after_its_plan(world):  # noqa: F811
     client, events, _, tasks = world
-    for sent in ({"stop": "plan"}, {"plan_only": True}):
+    for sent in ({"stop": "plan"},):
         goal = _goal(client, **sent)
-        assert goal["plan_only"] is True and goal["status"] == "reviewing"
+        assert goal["stop"] == "plan" and goal["status"] == "reviewing"
         document_reviews.passed(client, events, tasks, goal)
         _planned(client, events, tasks, goal, [draft("csv")])
         assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200

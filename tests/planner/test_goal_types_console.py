@@ -41,7 +41,7 @@ def test_the_console_knows_the_same_starts_as_the_goal_types_and_keeps_no_stops_
     assert [name for name, _, _ in _kept()] == cards
     # No start keeps a stop: Stop after offers what the planner serves.
     assert set(offers) == set(cards)
-    assert [card for card in cards if "plan_only" in offers[card] or "stop_after" in offers[card]] == []
+    assert [card for card in cards if re.search(r"plan|stop", offers[card])] == []
 
 
 def test_the_labels_the_console_shows_until_the_list_is_read_are_the_planners():

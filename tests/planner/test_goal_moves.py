@@ -42,24 +42,26 @@ def test_each_status_offers_its_owner_the_goals_controls_best_first_at_every_aut
 
 @pytest.mark.parametrize("autonomy", AUTONOMY)
 def test_a_goal_that_only_planned_offers_build_this_plan_once_its_plan_is_approved(autonomy):
-    planned = _goal("paused", autonomy, started_at=None, plan_only=True, plan_approved_at="2026-12-04T15:00:00+00:00")
+    planned = _goal(
+        "paused", autonomy, started_at=None, stops_after="plan", plan_approved_at="2026-12-04T15:00:00+00:00"
+    )
     assert goal_moves.for_goal(planned) == ["build", "cancel"]
     # Paused while it still plans: its plan is not approved, so there is nothing to build yet.
-    assert goal_moves.for_goal(_goal("paused", autonomy, started_at=None, plan_only=True)) == ["start", "cancel"]
+    assert goal_moves.for_goal(_goal("paused", autonomy, started_at=None, stops_after="plan")) == ["start", "cancel"]
     # Once it builds, it is a goal like any other.
-    assert goal_moves.for_goal(_goal("active", autonomy, plan_only=False)) == ["pause", "cancel"]
+    assert goal_moves.for_goal(_goal("active", autonomy, stops_after="build")) == ["pause", "cancel"]
 
 
 def test_a_goal_at_work_under_its_approved_plan_or_that_only_planned_may_plan_again():
     approved = "2026-12-04T15:00:00+00:00"
     assert goal_moves.replannable(_goal("active", plan_approved_at=approved))
     assert goal_moves.replannable(_goal("stalled", plan_approved_at=approved))
-    assert goal_moves.replannable(_goal("paused", plan_only=True, plan_approved_at=approved))
+    assert goal_moves.replannable(_goal("paused", stops_after="plan", plan_approved_at=approved))
     # Paused by its owner, ended, stopped by its budget or still planning: no move takes it back to planning.
     for status in ("paused", "met", "canceled", "budget_exhausted", "planning"):
         assert not goal_moves.replannable(_goal(status, plan_approved_at=approved))
     # Paused while it still plans: it has no approved plan to plan again.
-    assert not goal_moves.replannable(_goal("paused", plan_only=True))
+    assert not goal_moves.replannable(_goal("paused", stops_after="plan"))
 
 
 @pytest.mark.parametrize("autonomy", AUTONOMY)

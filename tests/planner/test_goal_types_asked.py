@@ -33,33 +33,6 @@ def _modules() -> list[tuple[str, ast.Module]]:
     ]
 
 
-def _reads_plan_only(node: ast.AST) -> bool:
-    """Whether the node reads a goal's plan_only: goal.get("plan_only"), goal["plan_only"] or goal.plan_only. A
-    request's field (body.plan_only) is what a person asked for, and a dict that holds plan_only writes it."""
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
-        return bool(node.args) and isinstance(node.args[0], ast.Constant) and node.args[0].value == "plan_only"
-    if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
-        return isinstance(node.slice, ast.Constant) and node.slice.value == "plan_only"
-    if isinstance(node, ast.Attribute) and node.attr == "plan_only" and isinstance(node.ctx, ast.Load):
-        return not (isinstance(node.value, ast.Name) and node.value.id == "body")
-    return False
-
-
-def test_no_code_but_goal_types_reads_a_goals_plan_only():
-    # store.py writes a new goal's row, plan_only with it.
-    found = [
-        f"{name}:{node.lineno}"
-        for name, tree in _modules()
-        if name != "planner/store.py"
-        for node in ast.walk(tree)
-        if _reads_plan_only(node)
-    ]
-    assert found == [], (
-        f"{found} read a goal's plan_only. Ask goal_types: stops_after for where it stops, stage for where it is, "
-        "and ending for how it ended."
-    )
-
-
 def _reads_modality(node: ast.AST) -> bool:
     """Whether the node reads a modality: goal.get("modality"), goal["modality"], body.modality or a name modality."""
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
@@ -254,11 +227,11 @@ def test_a_goal_not_saved_yet_plans_from_text_with_a_specification_or_a_planned_
     ("goal", "ending"),
     [
         # Paused at its stop after plan, once the plan is approved.
-        ({"status": "paused", "plan_approved_at": APPROVED, "plan_only": True}, "planned"),
+        ({"status": "paused", "plan_approved_at": APPROVED, "stops_after": "plan"}, "planned"),
         # Not approved yet, not paused, or it builds.
-        ({"status": "paused", "plan_approved_at": None, "plan_only": True}, None),
-        ({"status": "active", "plan_approved_at": APPROVED, "plan_only": True}, None),
-        ({"status": "paused", "plan_approved_at": APPROVED, "plan_only": False}, None),
+        ({"status": "paused", "plan_approved_at": None, "stops_after": "plan"}, None),
+        ({"status": "active", "plan_approved_at": APPROVED, "stops_after": "plan"}, None),
+        ({"status": "paused", "plan_approved_at": APPROVED, "stops_after": "build"}, None),
         ({"status": "paused", "plan_approved_at": APPROVED}, None),
     ],
 )
@@ -268,8 +241,8 @@ def test_a_goal_that_stopped_after_its_plan_ended_planned(goal, ending):
 
 def test_each_goal_row_is_served_with_its_stage_and_how_it_ended():
     goals = [
-        {"id": "a", "status": "paused", "plan_approved_at": APPROVED, "plan_only": True},
-        {"id": "b", "status": "active", "plan_approved_at": APPROVED, "plan_only": False},
+        {"id": "a", "status": "paused", "plan_approved_at": APPROVED, "stops_after": "plan"},
+        {"id": "b", "status": "active", "plan_approved_at": APPROVED, "stops_after": "build"},
         {"id": "c", "status": "planning", "plan_approved_at": None},
     ]
 
@@ -279,7 +252,7 @@ def test_each_goal_row_is_served_with_its_stage_and_how_it_ended():
 
 
 def test_a_goal_only_planned_and_may_be_planned_again_when_goal_types_says_it_ended_planned(monkeypatch):
-    goal = {"id": "g", "status": "paused", "started_at": APPROVED, "plan_approved_at": APPROVED, "plan_only": False}
+    goal = {"id": "g", "status": "paused", "started_at": APPROVED, "plan_approved_at": APPROVED, "stops_after": "build"}
     assert not goal_moves.planned_only(goal)
 
     monkeypatch.setattr(goal_types, "ending", lambda goal: goal_types.PLANNED)
@@ -290,7 +263,7 @@ def test_a_goal_only_planned_and_may_be_planned_again_when_goal_types_says_it_en
 
 
 def test_later_work_asks_goal_types_where_the_goal_stops_and_how_its_issues_come_in(monkeypatch):
-    goal = {"id": "g", "plan_only": False}
+    goal = {"id": "g", "stops_after": "build"}
     assert later_work.applies(goal)
 
     monkeypatch.setattr(goal_types, "stops_after_plan", lambda goal: True)
@@ -343,14 +316,14 @@ def test_the_approval_pauses_a_goal_that_goal_types_says_stops_after_its_plan(wo
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
 
     approved = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
-    assert (approved["status"], approved["plan_only"]) == ("paused", False)
+    assert approved["status"] == "paused"
     assert (approved["ending"], approved["moves"][0]) == ("planned", "build")
 
 
 @pytest.mark.db
 def test_build_this_plan_moves_the_stop_on_only_when_goal_types_says_the_goal_stops_after_its_plan(world, monkeypatch):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, plan_only=True)
+    goal = _feature(client, stops_after="plan")
     _planned(client, events, tasks, goal, [draft("store")])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     monkeypatch.setattr(goal_types, "stops_after_plan", lambda row: False)
@@ -360,13 +333,13 @@ def test_build_this_plan_moves_the_stop_on_only_when_goal_types_says_the_goal_st
     assert built.status_code == 200, built.text
     goal = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
     # goal_types said it builds already, so Build this plan wrote no stop.
-    assert (goal["status"], goal["plan_only"]) == ("active", True)
+    assert (goal["status"], goal["stop"]) == ("active", "plan")
 
 
 @pytest.mark.db
 def test_a_goal_is_served_its_stage_and_ending_through_its_plan_and_build_this_plan(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, plan_only=True)
+    goal = _feature(client, stops_after="plan")
     shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
     assert (shown["stage"], shown["ending"]) == ("plan", None)
     assert shown["awaited"]["tasks"]["kind"] == "goal_plan_only_awaited"
@@ -411,8 +384,7 @@ def test_a_new_goal_asks_goal_types_whether_it_plans_from_text(world, monkeypatc
 @pytest.mark.db
 def test_a_goals_row_answers_as_its_stored_columns_say_for_each_type_and_each_stop_it_may_store():
     """The questions of a row (kept_in) give what a read of the stored columns gives (of, stops_after, stage), for
-    each type, each stop it may store, each stage it may store or none, and the statuses a goal passes through. A
-    stored stop of plan with plan_only cleared is one old code's Build this plan cleared."""
+    each type, each stop it may store, each stage it may store or none, and the statuses a goal passes through."""
     by = f"ana-{uuid.uuid4().hex[:6]}@example.com"
     approved = datetime(2026, 12, 1, tzinfo=UTC)
     moments = (("planning", None), ("paused", None), ("paused", approved), ("active", approved), ("met", approved))
@@ -423,22 +395,20 @@ def test_a_goals_row_answers_as_its_stored_columns_say_for_each_type_and_each_st
             if kind is goal_types.SELF_HEALING:
                 fields |= {"label": health_settings.LABEL, "audience": owners.SYSADMIN}
             for stop in kind.may_stop_after:
-                for plan_only in {stop == goal_types.PLAN, False}:
-                    for stage in (None, *kind.stages):
-                        for status, approved_at in moments:
-                            made.append(
-                                goal_rows.insert(
-                                    conn,
-                                    by,
-                                    status=status,
-                                    plan_approved_at=approved_at,
-                                    goal_type=kind.name,
-                                    stops_after=stop,
-                                    plan_only=plan_only,
-                                    stage=stage,
-                                    **fields,
-                                )
+                for stage in (None, *kind.stages):
+                    for status, approved_at in moments:
+                        made.append(
+                            goal_rows.insert(
+                                conn,
+                                by,
+                                status=status,
+                                plan_approved_at=approved_at,
+                                goal_type=kind.name,
+                                stops_after=stop,
+                                stage=stage,
+                                **fields,
                             )
+                        )
 
     with db.connect() as conn:
         for goal_id in made:
@@ -448,7 +418,7 @@ def test_a_goals_row_answers_as_its_stored_columns_say_for_each_type_and_each_st
             assert goal_types.kept_in(row) == goal_types.stored(conn, goal_id), goal_id
             assert goal_types.takes_in(row) == (kind in goal_types.WATCHING), goal_id
             assert goal_types.stops_after_plan(row) == (stop == goal_types.PLAN), goal_id
-            assert served["stage"] == goal_types.stage_from(row, goal_types.stored(conn, row["id"])), goal_id
+            assert served["stage"] == goal_types.stage_from(row, goal_types.stored(conn, goal_id)), goal_id
             stopped = row["status"] == "paused" and row["plan_approved_at"] and stop == goal_types.PLAN
             assert served["ending"] == (goal_types.PLANNED if stopped else None), goal_id
             assert not {"goal_type", "stops_after"} & set(served), goal_id
@@ -468,7 +438,7 @@ def test_the_self_healing_system_is_told_by_one_rule_of_goal_types(monkeypatch):
 @pytest.mark.db
 def test_every_goal_answer_and_short_list_says_a_goal_that_stopped_after_its_plan_ended_planned(world):  # noqa: F811
     client, events, _, tasks = world
-    goal = _feature(client, plan_only=True, title=f"Exports {uuid.uuid4().hex[:8]}")
+    goal = _feature(client, stops_after="plan", title=f"Exports {uuid.uuid4().hex[:8]}")
     assert (goal["stage"], goal["ending"]) == ("plan", None), "the create answer"
     assert not {"goal_type", "stops_after"} & set(goal)
     _planned(client, events, tasks, goal, [draft("store")])
@@ -498,7 +468,6 @@ def test_a_goal_started_from_whats_left_is_shown_with_its_stage_and_ending():
         "status": "paused",
         "started_at": approved,
         "plan_approved_at": approved,
-        "plan_only": True,
         "watch": None,
         "modality": "feature",
         "label": None,

@@ -13,7 +13,7 @@ picked issue. `fields` says how it is planned: a goal of issues alone is planned
 suggestion in it is planned from its statement too, with the issues as the ones it already holds. The body names
 the stage the goal stops after (`stops_after`), and the goal is made with it as POST /v1/goals makes one
 (goal_types.for_new): "Plan it first" is a stop after plan, so its approved plan's issues are created and it stops
-until Build this plan.
+until Build this plan. A body that names no stop is "Plan it first".
 
 The items are recorded in the transaction that saves the goal (started_items.py), whose key lets one item start
 one goal. So pressing Start twice, in two tabs or on two services at once, makes one goal, and a save that fails
@@ -49,11 +49,9 @@ class StartIn(BaseModel):
     # Each item's key in the next-steps read: a suggestion's id, or an issue's ref.
     items: list[str] = Field(min_length=1, max_length=50)
     # The stage the goal stops after, one its type offers: plan is "Plan it first", so the plan's issues are created
-    # and nothing is built until Build this plan, and build is "Plan and build".
-    stops_after: goal_types.Stop | None = None
-    # Sent by an older page, still open after a deploy, in place of stops_after (goal_types.asked_stop). Its default
-    # is "Plan it first", as it always was, for a request that names no stop.
-    plan_only: bool = True
+    # and nothing is built until Build this plan, and build is "Plan and build". Left out: "Plan it first", as a start
+    # from What's left always was.
+    stops_after: goal_types.Stop = "plan"
 
 
 def _title(item: Item) -> str:
@@ -231,7 +229,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         """Starts one goal from one or more items of the goal's What's left. The same items again answer with the
         goal they started."""
         goal = await asyncio.to_thread(load, goal_id)
-        return await starts.start(goal, body.items, goal_types.asked_stop(body.stops_after, body.plan_only), who)
+        return await starts.start(goal, body.items, body.stops_after, who)
 
     @app.post("/v1/goals/{goal_id}/next-steps/{step}/goal", status_code=201)
     async def start_from_step(goal_id: str, step: str, who: str = Depends(operator)) -> dict:

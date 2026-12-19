@@ -113,7 +113,7 @@ def _by_ref(items: list[dict]) -> dict[str, dict]:
     return {item["ref"]: item for item in items}
 
 
-def test_a_follow_up_starts_a_goal_that_holds_its_issue_with_plan_only_on_and_the_first_goals_settings(world):
+def test_a_follow_up_starts_a_goal_that_holds_its_issue_stops_after_its_plan_and_has_the_first_goals_settings(world):
     client, events, tracker, tasks, _ = world
     goal = _feature(client, max_usd="40", strict_issues=True, priority=3, auto_merge=True, title="Exports")
     ref = _follow_up(events, tracker, goal)
@@ -121,7 +121,7 @@ def test_a_follow_up_starts_a_goal_that_holds_its_issue_with_plan_only_on_and_th
     new = _started(client, goal, ref)
 
     assert [issue["ref"] for issue in new["issues"]] == [ref]
-    assert new["plan_only"] is True and new["status"] == "planning"
+    assert new["stop"] == "plan" and new["status"] == "planning"
     assert (new["repos"], new["tracker"], Decimal(new["max_usd"])) == (goal["repos"], goal["tracker"], Decimal(40))
     assert (new["strict_issues"], new["priority"], new["auto_merge"]) == (True, 3, True)
     # It names the issue and the goal it came from, and is planned from the issue it holds.
@@ -188,21 +188,26 @@ def test_an_issue_whose_title_is_not_known_is_named_by_its_ref_once_and_the_plan
     assert new["statement"].count(left) == 1 and new["statement"].endswith(f"- {left}") and not new["title"]
 
 
-def test_a_start_stops_after_the_stage_it_sends_and_an_older_pages_plan_only_still_decides(world):
+def test_a_start_that_names_no_stop_asks_for_plan_it_first():
+    assert start_items.StartIn(items=["abc"]).stops_after == "plan"
+    assert start_items.StartIn.model_validate({"items": ["abc"], "plan_only": False}).stops_after == "plan"
+
+
+def test_a_start_stops_after_the_stage_it_sends_and_one_that_names_none_is_plan_it_first(world):
     client, events, tracker, _, _ = world
     goal = _feature(client)
     bodies = [
-        # Plan it first and Plan and build, as the console sends them: plan_only goes beside a stop after plan.
-        ({"stops_after": "plan", "plan_only": True}, "plan"),
-        ({"stops_after": "build", "plan_only": False}, "build"),
-        # The stop alone decides, whatever plan_only's default says.
+        # Plan it first and Plan and build, as the console sends them.
         ({"stops_after": "plan"}, "plan"),
         ({"stops_after": "build"}, "build"),
-        # An older page, still open after a deploy, sends only plan_only.
-        ({"plan_only": True}, "plan"),
-        ({"plan_only": False}, "build"),
-        # A start that names no stop is Plan it first, as it always was.
+        # A page loaded before this planner sends plan_only beside the stop: the stop decides.
+        ({"stops_after": "plan", "plan_only": True}, "plan"),
+        ({"stops_after": "build", "plan_only": False}, "build"),
+        # A start that names no stop is Plan it first, as it always was, whatever plan_only says: so a page from
+        # before stops_after never starts a build its person did not see.
         ({}, "plan"),
+        ({"plan_only": True}, "plan"),
+        ({"plan_only": False}, "plan"),
     ]
 
     started = [
@@ -210,12 +215,13 @@ def test_a_start_stops_after_the_stage_it_sends_and_an_older_pages_plan_only_sti
         for n, (body, _) in enumerate(bodies)
     ]
 
-    assert [(new["stop"], new["plan_only"]) for new in started] == [(stop, stop == "plan") for _, stop in bodies]
+    assert [new["stop"] for new in started] == [stop for _, stop in bodies]
+    assert not any("plan_only" in new for new in started)
     # The new goal's type checks the stop: an issues goal never stops after a review.
     refused = _start(client, goal, _follow_up(events, tracker, goal, title="Fix again"), stops_after="review")
     assert refused.status_code == 422 and "can't stop after its review stage" in refused.text
-    # A plan_only of null says neither, so it is refused, never taken as Plan and build.
-    unsaid = _start(client, goal, _follow_up(events, tracker, goal, title="Fix once more"), plan_only=None)
+    # A stop of null names no stage, so it is refused, never taken as Plan and build.
+    unsaid = _start(client, goal, _follow_up(events, tracker, goal, title="Fix once more"), stops_after=None)
     assert unsaid.status_code == 422
 
 
@@ -444,7 +450,7 @@ def test_the_old_route_records_its_step_and_starts_it_planned_and_built(world):
 
     assert made.status_code == 201 and made.json() == {"goal_id": made.json()["goal_id"], "already": False}
     new = client.get(f"/v1/goals/{made.json()['goal_id']}", headers=OPERATOR).json()
-    assert (new["plan_only"], new["title"], new["statement"]) == (False, step["title"], step["statement"])
+    assert (new["stop"], new["title"], new["statement"]) == ("build", step["title"], step["statement"])
     assert started_items.of(goal["id"])[step["id"]].goal_id == new["id"]
     writer.steps = OTHER_STEPS
     shown = _shown(client, goal, write=True)

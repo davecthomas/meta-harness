@@ -72,13 +72,12 @@ export interface Goal {
   adversarial_review?: boolean;
   // Whether approving the plan makes an epic, with the plan's tasks under it.
   create_epic?: boolean | null;
-  // Whether the goal only plans: approving its plan creates the issues, and it waits, paused, for Build this plan.
-  plan_only?: boolean | null;
   // How a goal that stopped after a stage ended (planner/goal_types.py ending): "reviewed", "accepted" or "unreviewed"
   // once its document's review is done, until its next stage's button; "improved" once a pull request fixed the
   // document and a new review found nothing that blocks, until Plan this document; "planned" once its plan is
   // approved, until Build this plan.
-  // Null for any other goal; absent from an older planner. ending_said: the words for it, as the planner says them.
+  // Null for any other goal, met and canceled ones too, whose status says how they ended. ending_said: the words for
+  // it, as the planner says them.
   ending?: Ending | null;
   ending_said?: string;
   // Its type's stages in order, the stage it is in, and the one it stops after (planner/goal_types.py give).
@@ -215,21 +214,23 @@ export function goalTitle(goal: Pick<Goal, "title" | "statement">): string {
 
 // What a goal's status is shown from: a goal row, or a goal in a short list (search, similar goals, a repo's goals, a
 // goal started from What's left), which the planner serves with when it started, how it ended and the words for that.
-export type GoalShown = Pick<Goal, "status"> & Partial<Pick<Goal, "started_at" | "plan_only" | "plan_approved_at" | "ending" | "ending_said">>;
+export type GoalShown = Pick<Goal, "status"> & Partial<Pick<Goal, "started_at" | "ending" | "ending_said">>;
 
-// The status a goal shows: a paused goal that never started is "not_started", told apart from one paused after running,
-// and one that stopped after a stage shows how it ended, as the planner serves it (`ending`). An older planner serves
-// no ending: then a paused goal that only plans, with its plan approved, is "planned". A short list from an older
-// planner serves no started_at either, and its paused goal shows as paused.
+// The status a goal shows: one that stopped after a stage shows how it ended, as the planner serves it (`ending`), and
+// a paused goal that never started is "not_started", told apart from one paused after running. A goal shown from no
+// more than its status, as some lists hold it, shows its status.
 export function goalStatus(goal: GoalShown): string {
-  const ending = goal.ending !== undefined ? goal.ending : goal.status === "paused" && goal.plan_only && goal.plan_approved_at ? "planned" : null;
-  if (ending) return ending;
+  if (goal.ending) return goal.ending;
   return goal.status === "paused" && goal.started_at !== undefined && !goal.started_at ? "not_started" : goal.status;
 }
 
+// The statuses of a goal that has not ended (planner/store.py OPEN_GOAL_STATUSES): the Goals page's Open filter, and
+// the goals a new goal may wait for.
+export const OPEN_GOAL_STATUSES = ["planning", "active", "paused", "stalled", "budget_exhausted", "reviewing"];
+
 // The words a goal's badge shows when the badge shows how the goal ended: the planner's (ending_said), such as
-// "Accepted with 2 open findings". The status table gives an ending only its color and meaning. Null for any other
-// status, and for an older planner that serves no words, so the badge reads as the table says.
+// "Accepted with 2 open findings", served beside every ending. The status table gives an ending only its color and
+// meaning. Null for any other status, so the badge reads as the table says.
 export function goalLabel(goal: GoalShown, status: string = goalStatus(goal)): string | null {
   return goal.ending && status === goal.ending && goal.ending_said ? goal.ending_said : null;
 }

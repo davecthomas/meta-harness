@@ -25,13 +25,11 @@ from pydantic import BaseModel, Field
 
 from meta_harness import db, owners
 from meta_harness.config import kinds
-from meta_harness.planner import goal_types, planning
+from meta_harness.planner import goal_types, planning, store
 from meta_harness import ai, work
 
 log = logging.getLogger("meta_harness.planner")
 
-# The goals a new one is compared with: every goal that is not over.
-OPEN = ("reviewing", "planning", "active", "paused", "stalled", "budget_exhausted")
 # A description shorter than this says too little to compare.
 MIN_CHARS = 40
 MODEL_PATTERN = re.compile(r"^[a-z0-9-]+:[A-Za-z0-9._-]+$")
@@ -114,7 +112,7 @@ def open_goals() -> list[dict]:
             f"WHERE g.status = ANY(%s){where} ORDER BY g.created_at"
         )
         # The owner's clause is this code's own text (owners.goal_clause); every value is a parameter.
-        cur.execute(cast("LiteralString", query), (list(OPEN), *values))
+        cur.execute(cast("LiteralString", query), (list(store.OPEN_GOAL_STATUSES), *values))
         return cur.fetchall()
 
 

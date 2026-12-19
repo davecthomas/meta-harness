@@ -21,6 +21,11 @@ BUILT_MODALITIES = {"fix", "feature"}
 # The modalities whose goal starts with a plan an operator approves before any work (planning.py).
 PLANNED_MODALITIES = {"feature"}
 GOAL_STATUSES = {"reviewing", "planning", "active", "paused", "met", "stalled", "budget_exhausted", "canceled"}
+# A goal in one of these has not ended: it still holds its issues, so an issue it holds is not offered to another
+# goal, and a new goal may wait for it.
+OPEN_GOAL_STATUSES = ("reviewing", "planning", "active", "paused", "stalled", "budget_exhausted")
+# An open goal that is not paused: Muxxy works on it now, or it waits for a person to unblock it.
+RUNNING_GOAL_STATUSES = tuple(status for status in OPEN_GOAL_STATUSES if status != "paused")
 GOAL_MOVES = {
     # A goal whose document is reviewed before it is planned (goal_types.REVIEW): once the review passes, or its
     # owner accepts the document as it is, it plans. A goal that stops after its review pauses there.
@@ -58,7 +63,7 @@ GOAL_COLUMNS = (
     "status, created_at, updated_at, started_at, closed_at, title, max_parallel, plan_task_id, plan_approved_at, "
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
-    "create_epic, epic_ref, source, plan_only, audience, repo_reasons, start_after, start_after_refs, watch, intake_at, "
+    "create_epic, epic_ref, source, audience, repo_reasons, start_after, start_after_refs, watch, intake_at, "
     "budget_reached_month"
 )
 # The goal's type, the stage it stops after, the stage it is in, and how the stage it stopped after ended. The store
@@ -166,8 +171,6 @@ class NewGoal:
     # What the goal was created from, saved once: label names, a spec's name, an epic's key, "prompt",
     # "picked issues" or "assigned issues". Never the prompt's text. None: not known.
     source: list[str] | None = None
-    # True: approving the plan creates its issues, and the goal then stops, paused, with nothing built.
-    plan_only: bool | None = None
     # Who the goal is for. None: its owner. "sysadmin": a sysadmin goal, which only a sysadmin sees (owners.py).
     # Only Muxxy's own code sets it (health/goals.py, self_healing.py): no route takes it from a person.
     audience: str | None = None
@@ -252,11 +255,11 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
             f"INSERT INTO planner.goal (id, created_by, statement, repos, label, modality, modality_source, "
             f"auto_merge, max_usd, priority, status, started_at, title, max_parallel, budget_mode, "
             f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner, "
-            f"create_epic, source, plan_only, audience, start_after, start_after_refs, watch, goal_type, stops_after, "
+            f"create_epic, source, audience, start_after, start_after_refs, watch, goal_type, stops_after, "
             f"stage) "
             f"VALUES (%s, %s, %s, %s, %s, %s, "
             f"'operator', %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-            f"%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            f"%s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {ROW_COLUMNS}",
             (
                 goal_id,
@@ -283,7 +286,6 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 (goal.owner or created_by).strip().lower(),
                 goal.create_epic,
                 goal.source,
-                goal.plan_only,
                 goal.audience,
                 waits_for,
                 Jsonb([{"ref": ref, "repo": repo} for ref, repo in goal.start_after_refs])
@@ -405,9 +407,8 @@ def update(
     **fields: Any,
 ) -> tuple[dict, dict]:
     """Change title, statement, label, repos, auto_merge, priority, max_usd, budget_mode,
-    budget_overage_percent, max_parallel, strict_issues, provenance, plan_only, stops_after, stage, stage_ending,
-    stage_open_findings, repo_reasons or status. Returns (goal, the fields that changed with their old values). plan_only and stops_after
-    change together (goal_types.stop_fields). The type's columns (TYPE_COLUMNS) are only goal_types' to read: what
+    budget_overage_percent, max_parallel, strict_issues, provenance, stops_after, stage, stage_ending,
+    stage_open_findings, repo_reasons or status. Returns (goal, the fields that changed with their old values). The type's columns (TYPE_COLUMNS) are only goal_types' to read: what
     changed leaves them out, so goal_changed records no column only goal_types reads. kept_changed, when given, gets
     those of them that changed, with their old values.
 
@@ -433,7 +434,6 @@ def update(
         "strict_issues",
         "provenance",
         "autonomy",
-        "plan_only",
         "stops_after",
         "stage",
         "stage_ending",
@@ -600,10 +600,6 @@ def link(conn: psycopg.Connection, ref: str) -> dict | None:
         cur.execute(f"SELECT {LINK_COLUMNS} FROM planner.issue_link WHERE ref = %s", (ref,))
         row = cur.fetchone()
     return _link(row) if row else None
-
-
-# A goal in one of these still holds its issues: an issue it holds is not offered to another goal.
-OPEN_GOAL_STATUSES = ("reviewing", "planning", "active", "paused", "stalled", "budget_exhausted")
 
 
 def goal_title(title: str | None, statement: str) -> str:

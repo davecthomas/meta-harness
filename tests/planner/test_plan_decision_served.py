@@ -129,7 +129,7 @@ def test_an_approved_plan_of_a_goal_that_only_planned_offers_plan_again_at_every
 ) -> None:
     # Its route takes it back to planning (goal_moves.replannable), so its owner need not send a change or build a
     # plan they no longer want to get a new one.
-    goal = _goal(autonomy, "paused", plan_only=True, plan_approved_at="2026-12-01T10:00:00Z")
+    goal = _goal(autonomy, "paused", stops_after="plan", plan_approved_at="2026-12-01T10:00:00Z")
     shown = yolo.for_page(goal, PLAN, actions.plan_decision(goal, PLAN, planning_usd="4.00"))
     assert shown["state"] == "approved" and shown["planning"] is False
     assert shown["buttons"] == [{"action": "replan", "label": "Plan again (up to $4)"}]

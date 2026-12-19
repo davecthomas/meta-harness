@@ -171,8 +171,10 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const lastStage = stages[stages.length - 1];
   const stopsAfter: Stage | null = stopChoices.length < 2 ? null : stopAfter && stopChoices.includes(stopAfter) ? stopAfter : lastStage;
   const plansOnly = stopsAfter === "plan";
-  // Whether the goal stops before it is planned: after its document's review, or once its fix lands.
-  const stopsBeforePlan = stopsAfter !== null && stages.includes("plan") && stages.indexOf(stopsAfter) < stages.indexOf("plan");
+  // Whether the goal stops before it is planned: after its document's review, or once its fix lands. Only a goal
+  // whose document is reviewed first has a stage before its plan, even while the list is not read and Stop after
+  // offers every stage.
+  const stopsBeforePlan = reviewsFirst && stopsAfter !== null && stages.includes("plan") && stages.indexOf(stopsAfter) < stages.indexOf("plan");
   const reviewing = offers(source, "more") && reviews;
   const viaLabel = useMemo(() => (labeled ?? []).filter((i) => !i.held_by).map((i) => i.ref), [labeled]);
   const takesAssigned = asked.some((s) => s.name === "assigned" && s.kind === "switch") && trackerSettings.assigned === "yes";

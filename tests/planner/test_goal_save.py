@@ -77,7 +77,7 @@ def test_removing_a_repo_with_started_tasks_needs_running(served):
 
 
 @pytest.mark.parametrize(
-    "name", ["source", "tracker", "tracker_settings", "spec", "create_epic", "plan_only", "start_after"]
+    "name", ["source", "tracker", "tracker_settings", "spec", "create_epic", "stops_after", "start_after"]
 )
 def test_a_setting_fixed_at_creation_is_refused(served, name):
     client, _ = served

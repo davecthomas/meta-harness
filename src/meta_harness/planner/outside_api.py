@@ -25,8 +25,6 @@ from meta_harness.supervisor import failures
 
 log = logging.getLogger("meta_harness.planner")
 
-# The goals whose work an outage can hold: every one that is not over.
-OPEN = ("reviewing", "planning", "active", "stalled", "budget_exhausted")
 # The tasks an outage can hold: every one that is not over, and a failed one, which waits for the system that
 # failed it to come back (shown.of_task).
 WAITING = [*shown.NOT_OVER, "failed"]
@@ -48,7 +46,8 @@ def held(tasks: Any) -> dict[str, int]:
         log.info("the tasks an outage holds could not be counted, and are counted again at the next read: %s", err)
     try:
         with db.session(autocommit=True) as conn:
-            goals = store.list_goals(conn, list(OPEN))
+            # The goals whose work an outage can hold: every one that runs.
+            goals = store.list_goals(conn, list(store.RUNNING_GOAL_STATUSES))
             repos = sorted({str(name).lower() for goal in goals for name in goal.get("repos") or []})
             for goal in goals:
                 for link in store.links(conn, goal["id"]):

@@ -121,9 +121,8 @@ test("an ended goal shows its suggestions by itself, each one click from a new g
   expect(button.textContent).toBe("Starting…");
 
   expect(await screen.findByText("the new goal's page")).toBeTruthy();
-  // One item, planned first: the panel opens on "Plan it first", a stop after the plan. plan_only goes beside the
-  // stop for a planner from before stops_after.
-  expect(asked).toContainEqual({ url: "/v1/goals/g-1/whats-left/goal", method: "POST", body: { items: ["abc123abc123"], stops_after: "plan", plan_only: true } });
+  // One item, planned first: the panel opens on "Plan it first", a stop after the plan.
+  expect(asked).toContainEqual({ url: "/v1/goals/g-1/whats-left/goal", method: "POST", body: { items: ["abc123abc123"], stops_after: "plan" } });
   expect(asked.some((a) => a.url.includes("/next-steps/abc123abc123/goal"))).toBe(false);
   // The new goal's plan needs the operator, so what needs them is read again at once.
   const started = asked.findIndex((a) => a.method === "POST");
@@ -163,7 +162,7 @@ test("Plan and build says what it does in place of Plan it first, and its start 
   fireEvent.click(screen.getByRole("button", { name: "Start a goal from this" }));
 
   expect(await screen.findByText("the new goal's page")).toBeTruthy();
-  expect(asked).toContainEqual({ url: "/v1/goals/g-1/whats-left/goal", method: "POST", body: { items: ["abc123abc123"], stops_after: "build", plan_only: false } });
+  expect(asked).toContainEqual({ url: "/v1/goals/g-1/whats-left/goal", method: "POST", body: { items: ["abc123abc123"], stops_after: "build" } });
 });
 
 test("a running goal writes none until asked, then says it is writing them, with no time promised, and shows them once written", async () => {
@@ -505,9 +504,9 @@ test("items checked in different groups start one goal in one request, and the b
   expect(await screen.findByText("the new goal's page")).toBeTruthy();
   const posts = startedPosts(asked);
   expect(posts).toHaveLength(1);
-  const body = posts[0].body as { items: string[]; stops_after: string; plan_only: boolean };
+  const body = posts[0].body as { items: string[]; stops_after: string };
   expect([...body.items].sort()).toEqual(["abc123abc123", "jira:VL-16307"]);
-  expect([body.stops_after, body.plan_only]).toEqual(["plan", true]);
+  expect(body).toEqual({ items: body.items, stops_after: "plan" });
 });
 
 test("a started item in each group shows its goal, where it stands and a link to it, with no button or checkbox", async () => {
@@ -569,7 +568,7 @@ test("an item checked that a new read says can no longer start a goal leaves the
 
   fireEvent.click(screen.getByRole("button", { name: "Start a goal from the one checked" }));
   expect(await screen.findByText("the new goal's page")).toBeTruthy();
-  expect(startedPosts(asked).map((a) => a.body)).toEqual([{ items: ["abc123abc123"], stops_after: "plan", plan_only: true }]);
+  expect(startedPosts(asked).map((a) => a.body)).toEqual([{ items: ["abc123abc123"], stops_after: "plan" }]);
 });
 
 test("a start the same items made before goes to the goal they started", async () => {
@@ -578,7 +577,7 @@ test("a start the same items made before goes to the goal they started", async (
   fireEvent.click(await screen.findByRole("button", { name: "Start a goal from this" }));
 
   expect(await screen.findByText("the new goal's page")).toBeTruthy();
-  expect(startedPosts(asked).map((a) => a.body)).toEqual([{ items: ["jira:VL-16307"], stops_after: "plan", plan_only: true }]);
+  expect(startedPosts(asked).map((a) => a.body)).toEqual([{ items: ["jira:VL-16307"], stops_after: "plan" }]);
 });
 
 test("a start from several that is refused says why beside its button, and keeps the picks", async () => {

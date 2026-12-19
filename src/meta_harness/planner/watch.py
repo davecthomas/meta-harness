@@ -46,7 +46,7 @@ LAST_READ = 200
 
 NEEDS_LABEL = "Pick the label to watch: the goal takes in each issue with that label."
 PLANS_EACH = (
-    "A goal that watches a label plans each issue as it comes. Leave out the specification, the plan in the "
+    "A goal that watches a label plans each issue as it comes. Leave out the specification, the plan from the "
     "description and any stop before build."
 )
 NO_BUDGET = "Set a budget: a goal that watches a label keeps taking in issues until its budget stops it."
@@ -103,7 +103,7 @@ def refuse_new(label: str | None, max_usd: Any, from_text: bool, stop: str) -> N
     """Refuses a watching goal that cannot be one: no label, planned from its own words, a stop its type does not
     offer (it never stops after its plan), no budget, or saved while budgets only track spend, when nothing would
     stop it. from_text: the request plans from text (goal_types.plans_from_text). stop: the stage it asks to stop
-    after (goal_types.asked_stop)."""
+    after, as its request names it (stops_after)."""
     if not label:
         raise errors.YoursToFix(NEEDS_LABEL)
     if from_text or stop not in goal_types.WATCH.may_stop_after:

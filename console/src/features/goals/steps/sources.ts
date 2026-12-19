@@ -28,13 +28,12 @@ export interface Card {
 }
 // The value a source has in the address (?from=), the server's name for the preset included.
 export const isSource = (value: string | null | undefined): value is Source => !!value && Object.hasOwn(KEPT, value);
-// Step 1's cards: one for each goal type the planner serves, in its order. A type this console has no start for is
-// left out, since the form knows only its own (OFFERS). Until the list is read, or when it cannot be, each start with
-// its label and no words. A planner from before the cards, which a deploy runs for a few seconds beside this console,
-// serves a type with no label or words: the card shows the label kept here.
+// Step 1's cards: one for each goal type the planner serves, in its order, with its label and words. A type this
+// console has no start for is left out, since the form knows only its own (OFFERS). Until the list is read, or when it
+// cannot be, each start with its label and no words.
 export function cardsOf(types: readonly GoalTypeShown[] | null | undefined): Card[] {
   if (!types) return (Object.keys(KEPT) as Source[]).map((value) => ({ value, label: KEPT[value].label, says: "", icon: KEPT[value].icon, sysadmin: !!KEPT[value].sysadmin }));
-  return types.flatMap((kind) => (isSource(kind.name) ? [{ value: kind.name, label: kind.label || KEPT[kind.name].label, says: kind.says ?? "", icon: KEPT[kind.name].icon, sysadmin: kind.sysadmin }] : []));
+  return types.flatMap((kind) => (isSource(kind.name) ? [{ value: kind.name, label: kind.label, says: kind.says, icon: KEPT[kind.name].icon, sysadmin: kind.sysadmin }] : []));
 }
 // New goal with the Self-healing system card picked, for a page that offers to start its goal.
 export const SELF_HEALING_START = "/goals/new?from=self_healing&step=4";

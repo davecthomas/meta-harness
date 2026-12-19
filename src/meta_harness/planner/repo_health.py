@@ -28,8 +28,6 @@ from meta_harness.planner import base_fix, goal_types, reach, repos, store
 from meta_harness.run_service import base_repair
 
 log = logging.getLogger("meta_harness.planner")
-# The goals whose repos are listed: every one that is not over.
-OPEN = ("reviewing", "planning", "active", "stalled", "budget_exhausted")
 # A task in one of these has ended: it is no longer work in its repo.
 ENDED = ("closed", "canceled")
 # How far back a re-run counts, and how many of the newest events of a kind are read for the whole page.
@@ -189,7 +187,7 @@ def gather(
     on its default branch's newest commit (last_deploy in the planner service). names: each repo's check
     names on that commit, running ones too, where the deploy job is looked for."""
     with db.session(autocommit=True) as conn:
-        goals = store.list_goals(conn, list(OPEN))
+        goals = store.list_goals(conn, list(store.RUNNING_GOAL_STATUSES))
     registered = repos.registry()
     by_task: dict[str, dict | None] = {}
     work: dict[str, dict] = {}
@@ -362,9 +360,9 @@ def register(
     host = kept.Answers()
 
     def names() -> dict[str, str]:
-        """Each repo on GitHub with an open goal or a registry entry, with whose access it is read (readers)."""
+        """Each repo on GitHub with a running goal or a registry entry, with whose access it is read (readers)."""
         with db.session(autocommit=True) as conn:
-            goals = store.list_goals(conn, list(OPEN))
+            goals = store.list_goals(conn, list(store.RUNNING_GOAL_STATUSES))
         found = readers(goals, (r.name for r in repos.registry().values()), _reaches, acting.connected)
         return {name: reader for name, reader in found.items() if "/" in name and not name.startswith(("/", "."))}
 

@@ -145,8 +145,8 @@ def test_a_watching_goal_needs_a_label_a_budget_and_budgets_that_stop(api, monke
     no_budget = _watching(api, _label(), max_usd=None)
     assert no_budget.status_code == 422 and no_budget.json()["detail"] == watch.NO_BUDGET
 
-    plan_only = _watching(api, _label(), plan_only=True)
-    assert plan_only.status_code == 422 and plan_only.json()["detail"] == watch.PLANS_EACH
+    planned = _watching(api, _label(), stops_after="plan")
+    assert planned.status_code == 422 and planned.json()["detail"] == watch.PLANS_EACH
 
     monkeypatch.setattr(config_store, "budget_policy", lambda fresh=False: "track")
     tracked = _watching(api, _label())

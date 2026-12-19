@@ -18,6 +18,7 @@ from psycopg.rows import dict_row
 from meta_harness.work import Work
 from meta_harness import auth, owners, shown
 from meta_harness.config import kinds
+from meta_harness.planner import store
 
 # A task in the Running stage, as the Board and the Tasks page count it (shown.py).
 RUNNING = shown.stage_sql([shown.RUNNING], "task")
@@ -39,7 +40,7 @@ FROM planner.console_user u
 LEFT JOIN (
     SELECT lower(COALESCE(owner, created_by)) AS email,
            count(*) AS goals,
-           count(*) FILTER (WHERE status IN ('reviewing', 'planning', 'active', 'paused', 'budget_exhausted')) AS open_goals
+           count(*) FILTER (WHERE status = ANY(%(open)s)) AS open_goals
     FROM planner.goal WHERE audience IS DISTINCT FROM 'sysadmin' GROUP BY 1
 ) g ON g.email = u.email
 LEFT JOIN (
@@ -63,7 +64,7 @@ ORDER BY u.status = 'deprovisioned', COALESCE(c.usd, 0) DESC, u.email
 def users(conn: Any) -> list[dict[str, Any]]:
     """Each console user with what they have used, most spend first, deprovisioned users last."""
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(STATS)
+        cur.execute(STATS, {"open": list(store.OPEN_GOAL_STATUSES)})
         rows = cur.fetchall()
     return [
         {
@@ -89,19 +90,19 @@ def users(conn: Any) -> list[dict[str, Any]]:
 SYSTEM_STATS = """
 SELECT (SELECT count(*) FROM planner.goal WHERE audience = 'sysadmin') AS goals,
        (SELECT count(*) FROM planner.goal WHERE audience = 'sysadmin'
-            AND status IN ('reviewing', 'planning', 'active', 'paused', 'budget_exhausted')) AS open_goals,
+            AND status = ANY(%(open)s)) AS open_goals,
        (SELECT count(*) FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id
             WHERE goal.audience = 'sysadmin') AS tasks,
        (SELECT count(*) FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id
             WHERE goal.audience = 'sysadmin' AND RUNNING_STAGE) AS running_tasks,
-       (SELECT COALESCE(sum(usd), 0) FROM costs.daily_cost WHERE lower(operator) = %s) AS spent_usd
+       (SELECT COALESCE(sum(usd), 0) FROM costs.daily_cost WHERE lower(operator) = %(system)s) AS spent_usd
 """.replace("RUNNING_STAGE", RUNNING)
 
 
 def system(conn: Any) -> dict[str, Any]:
     """The System line: the sysadmin goals' goals, tasks and spend, apart from every user's."""
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(SYSTEM_STATS, (owners.SYSTEM,))
+        cur.execute(SYSTEM_STATS, {"open": list(store.OPEN_GOAL_STATUSES), "system": owners.SYSTEM})
         row = cur.fetchone()
     return {
         "goals": int(row["goals"]),

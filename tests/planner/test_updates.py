@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from meta_harness import said as plain_words
 from meta_harness import db
 from meta_harness.config import kinds
-from meta_harness.planner import planning, updates
+from meta_harness.planner import planning, store, updates
 from meta_harness.planner.service import create_app
 
 from .test_goal_changes_waiting import OFF, python_clock_off
@@ -77,6 +77,12 @@ def _write(goal: dict, tasks, events, writer, **more) -> dict | None:
 
 def _goal(client, goal_id: str) -> dict:
     return client.get(f"/v1/goals/{goal_id}", headers=OPERATOR).json()
+
+
+def _row(goal_id: str) -> dict:
+    """The goal's row as the store reads it, as a pass gives it to updates.write (updates.goals)."""
+    with db.connect() as conn:
+        return store.get(conn, goal_id)
 
 
 def _found(**issue) -> dict:
@@ -364,7 +370,7 @@ def test_updates_turned_off_write_nothing_and_asking_says_where_to_turn_them_on(
 def test_a_goal_that_only_planned_gets_an_update_after_its_approval_and_a_paused_one_does_not(world, at_once):
     """2026-12-08: a plan-only goal pauses at approval, and its page kept the update that asked for approval."""
     client, events, tasks, writer = world
-    planned, paused = _feature(client, plan_only=True), _feature(client)
+    planned, paused = _feature(client, stops_after="plan"), _feature(client)
     _write(planned, tasks, events, writer)
     _planned(client, events, tasks, planned, [draft("store")])
     assert client.post(f"/v1/goals/{planned['id']}/approve", headers=OPERATOR).status_code == 200
@@ -373,7 +379,7 @@ def test_a_goal_that_only_planned_gets_an_update_after_its_approval_and_a_paused
     covered = {goal["id"] for goal in updates.goals()}
 
     assert planned["id"] in covered and paused["id"] not in covered
-    after = _write(_goal(client, planned["id"]), tasks, events, writer)
+    after = _write(_row(planned["id"]), tasks, events, writer)
     assert after is not None and writer.calls[-1][0]["plan"]["only_planned"] is True
 
 

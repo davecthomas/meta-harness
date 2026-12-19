@@ -327,17 +327,6 @@ test("when the list of goal types cannot be read, step 1 says why and still offe
   expect(screen.getByTestId("step-2").getAttribute("data-open")).toBe("true");
 });
 
-test("a list from a planner before the cards, with no labels or words, shows each card by the label the console keeps", async () => {
-  const served = { types: TYPES.types.map(({ label: _label, says: _says, ...rest }) => rest) };
-  stub([], [], (url) => (url === "/v1/goals/types" ? respond(served) : null));
-  show();
-
-  const spec = await screen.findByTestId("source-spec");
-  expect(spec.textContent).toBe("A document");
-  expect(screen.getByTestId("source-describe").textContent).toBe("I'll describe it");
-  expect(screen.queryByTestId("read-failed")).toBeNull();
-});
-
 test("until the list of goal types is read, step 1 says it is reading it and offers no card", async () => {
   let release: () => void = () => {};
   const held = new Promise<Response>((resolve) => (release = () => resolve(new Response(JSON.stringify(TYPES), { status: 200, headers: { "Content-Type": "application/json" } }))));
@@ -417,9 +406,6 @@ test.each([
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0].stops_after).toBe(sent);
-  // plan_only goes beside a stop after the plan, for a planner from before stops_after.
-  if (sent === "plan") expect(created[0].plan_only).toBe(true);
-  else expect(created[0]).not.toHaveProperty("plan_only");
 });
 
 test("a goal from a document says document where Muxxy writes its title and description", async () => {
@@ -633,7 +619,7 @@ test("adversarial plan review starts off and then keeps the last choice", async 
 test.each([
   [false, "Save, plan, and build"],
   [true, "Save and plan"],
-])("at YOLO the main button says it builds too, unless the goal stops after its plan: %s", async (planOnly, label) => {
+])("at YOLO the main button says it builds too, unless the goal stops after its plan: %s", async (stopsAtPlan, label) => {
   const created: Record<string, unknown>[] = [];
   const mine = { planner: { repos: [], modality: "fix", latitude: null, max_usd: null, auto_merge: true, autonomy: "yolo" }, appearance: "system", notifications: false };
   stub(created, [], (url, init) => (url === "/v1/me/settings" ? respond(init?.method === "PUT" ? JSON.parse(String(init.body)) : mine) : null));
@@ -642,7 +628,7 @@ test.each([
   await screen.findByRole("checkbox", { name: "o/a", checked: true });
   await next(2);
   fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
-  if (planOnly) fireEvent.click(within(await screen.findByTestId("stop-after")).getByRole("radio", { name: "Plan" }));
+  if (stopsAtPlan) fireEvent.click(within(await screen.findByTestId("stop-after")).getByRole("radio", { name: "Plan" }));
   await next(3);
 
   expect(await screen.findByRole("button", { name: label })).toBeTruthy();
@@ -708,12 +694,7 @@ test.each([["Plan"], ["Build"]])("a described goal offers Stop after, on Build a
   else expect(screen.queryByTestId("plans-only")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
   await waitFor(() => expect(created.length).toBe(1));
-  // plan_only goes beside a stop after the plan, for a planner from before stops_after.
-  if (stage === "Plan") expect(created[0]).toMatchObject({ stops_after: "plan", plan_only: true });
-  else {
-    expect(created[0].stops_after).toBe("build");
-    expect(created[0]).not.toHaveProperty("plan_only");
-  }
+  expect(created[0].stops_after).toBe(stage === "Plan" ? "plan" : "build");
 });
 
 // The list of goal types that cannot be read: step 1 says why, and offers each card by the label the console keeps.
@@ -736,7 +717,7 @@ test("when the list of goal types cannot be read, Stop after says why, offers ev
   await next(3);
   fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
   await waitFor(() => expect(created.length).toBe(1));
-  expect(created[0]).toMatchObject({ stops_after: "plan", plan_only: true });
+  expect(created[0]).toMatchObject({ stops_after: "plan" });
 });
 
 test("when the list of goal types cannot be read, a document still says Muxxy reviews it before it plans", async () => {
@@ -773,7 +754,7 @@ test("a goal on issues that exist offers Stop after and sends the stage picked",
   fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
-  expect(created[0]).toMatchObject({ label: "bug", stops_after: "plan", plan_only: true });
+  expect(created[0]).toMatchObject({ label: "bug", stops_after: "plan" });
 });
 
 test("a type that may stop after one stage only shows no Stop after", async () => {
@@ -1381,7 +1362,7 @@ test("a watching goal sends none of the choices Watch a label hides, and its ans
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0]).toMatchObject({ label: "bug", watch: { repos: [] }, start: true });
-  for (const hidden of ["plan_only", "stops_after", "start_after", "priority", "max_parallel", "adversarial_review", "budget_overage_percent"]) {
+  for (const hidden of ["stops_after", "start_after", "priority", "max_parallel", "adversarial_review", "budget_overage_percent"]) {
     expect(created[0]).not.toHaveProperty(hidden);
   }
 });

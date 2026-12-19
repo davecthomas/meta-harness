@@ -155,22 +155,20 @@ def of_repos(repos: Iterable[str] | None = None) -> dict[str, TooLow]:
             usual[(repo.lower(), check.key)] = check
         return entry
 
-    from meta_harness.planner.needs import OPEN  # not at module level: the needs read the actions, which read this
-
     for task in _waiting(wanted):
         check = of_task(task)
         if check is None:
             continue
         entry = add(str(task["repo"]), check)
         entry.tasks.append((str(task["id"]), check.key))
-        if task.get("goal_status") in OPEN and str(task["repo"]).lower() not in first_goal:
+        if task.get("goal_status") in store.RUNNING_GOAL_STATUSES and str(task["repo"]).lower() not in first_goal:
             first_goal[str(task["repo"]).lower()] = str(task["goal_id"])
     for row in _bases(wanted):
         for kept in row["checks"]:
             check = _check(str(kept.get("command") or ""), kept.get("limit_seconds"), kept.get("usual_seconds"))
             if check is not None:
                 add(str(row["repo"]), check)
-        if row.get("goal_status") in OPEN:
+        if row.get("goal_status") in store.RUNNING_GOAL_STATUSES:
             first_goal.setdefault(str(row["repo"]).lower(), str(row["goal_id"]))
     for (repo, _key), check in usual.items():
         found[repo].checks.append(check)
@@ -243,9 +241,7 @@ def raising(checks: Mapping[str, Iterable[Check]]) -> dict[str, dict[tuple[str, 
 def needs_of(goal: dict) -> list[TooLow]:
     """The repos whose time limit this goal's operator is asked to have raised: listed under this goal, with a check
     no open issue raises yet. At every level of autonomy, since a repo's time limit is the repo's to raise."""
-    from meta_harness.planner.needs import OPEN
-
-    if goal.get("status") not in OPEN:
+    if goal.get("status") not in store.RUNNING_GOAL_STATUSES:
         return []
     found = of_repos(goal.get("repos") or [])
     return [entry for entry in found.values() if entry.goal_id == goal["id"] and entry.unraised]
