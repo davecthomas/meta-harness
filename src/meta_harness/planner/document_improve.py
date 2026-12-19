@@ -794,11 +794,11 @@ async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, event
     spec = await asyncio.to_thread(specs.of, goal["id"])
     if spec is not None and fix.get("seed") is not None and spec.get("source") != specs.FILE:
 
-        def moved() -> None:
+        def lives_there() -> None:
             with db.session(autocommit=True) as conn:
                 document_lives.moved_to(conn, goal["id"], spec, _lands_of(fix), review_run.PLANNER)
 
-        await asyncio.to_thread(moved)
+        await asyncio.to_thread(lives_there)
     fresh = await asyncio.to_thread(_load, goal["id"])
     unread = ""
     try:
