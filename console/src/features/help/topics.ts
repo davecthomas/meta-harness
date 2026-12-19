@@ -565,7 +565,7 @@ export const TOPICS: Topic[] = [
           ["A key could not be checked", "Save it again. If the check still fails, look at the provider's status page."],
           ["You need to connect GitHub", "Press Connect GitHub, then create the goal again."],
           ["A repository is missing or refused", "Check that your GitHub account can push to it. In [Settings](/settings), check Accounts and organizations Muxxy uses. If connecting GitHub is off, ask the sysadmin to add the repository."],
-          ["Issues that already exist is unavailable", "Ask the sysadmin to set up an issue tracker. You can still start from a spec file or a description."],
+          ["Issues that already exist is unavailable", "Ask the sysadmin to set up an issue tracker. You can still start from a document or a description."],
           ["Planning waits for your choice", "Some issues [aren't ready](#issues). Press Choose issues."],
           ["The Jira project has no Pick-up status", "Muxxy can't start a goal on it, and an open goal on it waits. Ask the sysadmin to choose one in [Issue trackers](/config?kind=trackers)."],
           ["No issue to plan", "Add an issue, or put the goal's label on one. Then press Start. If its issues [aren't ready](#issues), include one or change its status in Jira."],
