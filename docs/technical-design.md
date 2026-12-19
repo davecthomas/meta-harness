@@ -1444,8 +1444,8 @@ and the review's round, and so one fix issue, never a second.
   (`document_improve.goal_state`).
 - **The loop.** No sweep watches a `reviewing` goal, so the goal's turn reads its fix task and its pull request
   (`document_improve.turn`). Once the pull request merges, the goal moves back to `review`, reads the document where
-  it lives and reviews it again. A fix that ends without landing (its pull request closed, its task failed or
-  canceled) waits with why: the need `improve_again` offers **Improve again** (the same issue's task runs again),
+  it lives and reviews it again. The fix lands only when its pull request merges. One that ends any other way (its
+  pull request closed, its task failed or canceled, or closed with no merged pull request) waits with why: the need `improve_again` offers **Improve again** (the same issue's task runs again),
   Review again and Accept as it is. Reviews Muxxy starts by itself stop at the round limit, and the goal then waits
   with Review again (`review_document`, with `limit`). A goal that stops after `improve` ends "Improved: ready to
   build" once a review after a landed fix finds nothing that blocks; any other goal goes on to its plan.

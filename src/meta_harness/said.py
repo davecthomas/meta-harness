@@ -2359,6 +2359,8 @@ NOTHING_TO_IMPROVE = (
     "The document's review left nothing for Muxxy to fix: only the document's author can answer what blocks. Change "
     "the document where it lives and press Review again, or accept it as it is."
 )
+# Why a fix ended whose task closed with no merged pull request and gave no reason of its own.
+FIX_CLOSED = "its task closed with no merged pull request"
 FIX_LANDED = "Muxxy's fix of the document merged, and the document's next review starts. Reload the page to see it."
 # The fix issue Muxxy files for a review that left a fix (document_improve.file_fix): its title and body are this
 # code's words, and its Paths: line names only the document.

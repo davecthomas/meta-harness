@@ -298,6 +298,25 @@ def test_a_fix_that_ends_without_landing_waits_with_improve_again_review_again_a
     assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code in (200, 409)
 
 
+def test_a_fix_task_closed_with_no_merged_pull_request_did_not_land(world, host):  # noqa: F811
+    # A run closes its task with no pull request when the base branch has the work already, or when it needs a person.
+    client, events, tracker, tasks = world
+    goal = _goal(client, stop="improve")
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fix = _fix_task(tasks, goal)
+    fix.update(status="closed", status_reason="the base branch already has the work: it says who may export.")
+
+    document_reviews.turn(client)
+
+    still = _read(client, goal)
+    assert (still["status"], still["stage"], still.get("ending")) == ("reviewing", "improve", None)
+    assert document_improve.rows(goal["id"])[0]["state"] == "ended"
+    assert specs.of(goal["id"])["text"] == SPEC and len(_reviews(tasks, goal)) == 1, "the document was not fixed"
+    [need] = _needs(client, goal)
+    assert need["action"] == "improve_again" and "did not land: the base branch already has the work" in need["what"]
+
+
 def test_improve_again_runs_the_same_fix_issue_again(world, host):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)

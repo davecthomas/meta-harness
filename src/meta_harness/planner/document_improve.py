@@ -46,6 +46,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import code_hosts, db, errors, outbound, prompts, remote, said
+from meta_harness.code_hosts import PullRequest
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
 from meta_harness.planner import document_lives, goal_types, issue_builder, review_run, sizing, specs, store, sweep
@@ -545,22 +546,26 @@ async def after_review(goal: dict[str, Any], blocks: bool, tracker: Any, tasks: 
     return True
 
 
-async def _pull_ended(goal: dict[str, Any], task: dict[str, Any], tasks: Any, events: Any) -> dict[str, Any]:
-    """Reads the pull request of a fix task that waits at it, which no sweep watches while the goal reviews, and
-    records its end as the sweep does for an active goal's (pulls.end_of). Returns the task as it is now."""
+async def _pull(task: dict[str, Any]) -> PullRequest | None:
+    """The fix task's pull request as the code host has it now, or None when it cannot be read: the next pass reads
+    it again."""
     try:
         repo, number = code_hosts.pr_number(task["pr_url"])
-        pull = await code_hosts.of().read_pull_request(repo, number)
+        return await code_hosts.of().read_pull_request(repo, number)
     except (code_hosts.CodeHostError, ValueError):
+        return None
+
+
+async def _pull_ended(
+    goal: dict[str, Any], task: dict[str, Any], pull: PullRequest, tasks: Any, events: Any
+) -> dict[str, Any]:
+    """Records the end of the pull request of a fix task that waits at it, which no sweep watches while the goal
+    reviews, by the sweep's own rule for an active goal's (sweep._record_end). Returns the task as it is now."""
+    if pull.state in ("open", "draft"):
         return task
-    if pull.state in ("open", "draft") or pulls.left_closed(task, pull):
-        return task
-    status, reason = pulls.end_of(pull.state)
+    result = sweep.SweepResult(goal["id"])
     try:
-        await sweep.record_pull_request_end(goal, task, pull, events)
-        ended = await asyncio.to_thread(tasks.set_status, task["id"], status, reason)
-        # The end's reason is why the fix did not land, whatever the Task API's answer kept of it.
-        return {**ended, "status": status, "status_reason": reason}
+        await sweep._record_end(goal, task, pull, tasks, events, result)
     except TaskApiError as err:
         log.warning(
             "goal %s: could not record the end of its document fix's pull request %s: %s",
@@ -570,6 +575,12 @@ async def _pull_ended(goal: dict[str, Any], task: dict[str, Any], tasks: Any, ev
             extra={"problem": "outside"},
         )
         return task
+    if task["id"] not in (*result.merged, *result.canceled):
+        # Closed by the wait for its checks and not reopened (pulls.left_closed): a person reopens it.
+        return task
+    status, reason = pulls.end_of(pull.state)
+    # The end's reason is why the fix did not land, whatever the Task API's answer kept of it.
+    return {**task, "status": status, "status_reason": reason}
 
 
 def _summary(events: Any, task_id: str) -> str:
@@ -694,10 +705,20 @@ async def turn(goal: dict[str, Any], tasks: Any, events: Any, tracker: Any) -> b
         fix = {**fix, "pr_url": task["pr_url"], "told_at": None}
     if task.get("pr_url") and not fix.get("told_at"):
         await _tell(goal, fix, task, tracker, events)
-    if task["status"] in AT_PULL_REQUEST and task.get("pr_url"):
-        task = await _pull_ended(goal, task, tasks, events)
+    pull = await _pull(task) if task.get("pr_url") and task["status"] in (*AT_PULL_REQUEST, "closed") else None
+    if pull is not None and task["status"] in AT_PULL_REQUEST:
+        task = await _pull_ended(goal, task, pull, tasks, events)
     if task["status"] == "closed":
-        return await _landed(goal, fix, tracker, events)
+        # The fix landed only when its pull request merged. A run can close its task with none: the base branch had
+        # the work already, or it needs a person.
+        if pull is not None and pull.state == "merged":
+            return await _landed(goal, fix, tracker, events)
+        if task.get("pr_url") and pull is None:
+            return False
+        why = str(task.get("status_reason") or "").strip().rstrip(".") or said.FIX_CLOSED
+        await asyncio.to_thread(_write, goal["id"], fix["round"], state=ENDED, why=why)
+        _ended(events, goal["id"], fix, ENDED, why, review_run.PLANNER)
+        return False
     if task["status"] in ("failed", "canceled"):
         why = str(task.get("status_reason") or "").strip().rstrip(".") or f"its task {task['status']}"
         await asyncio.to_thread(_write, goal["id"], fix["round"], state=ENDED, why=why)
