@@ -1770,16 +1770,19 @@ the creator's saved choice, whatever the autonomy.
 
 The review runs as the planner's one review run (`planner/review_run.py`), which reviews a subject and never asks
 which one it has. A subject has versions, a prompt, a skill, and a step to take with the findings. The plan is its
-subject (`plan_review.Plan`). The review run holds what any review needs: it pins the subject's reviewers in order
+subject (`plan_review.Plan`). The review run holds what any review needs. It pins the subject's reviewers in order
 and starts a read-only planning task with the locked skill in its prompt. It reads what the reviewer recorded with
 `submit_review`, keeps one row for each version with its round, and cancels. It also says where a version's
 review stands (`standing`), serves the review as a page shows it (`current`), and runs the findings through the
 writing pass. `plan_review.py` holds what only a plan has: its prompt, when a plan is owed a review (`owed`), and
 revising the plan for the findings.
+
 A start that finds a review of the version recorded first records nothing and cancels the task it made. A subject
-may let a person have a version whose review finished reviewed again (`reviews_again`): that review is the next
-round, in the version's row, which keeps the earlier findings. The plan does not, since an operator's edit makes
-the version that is reviewed next.
+may let a person have a finished version reviewed again (`reviews_again`). That review is the next round, in the
+version's row, which keeps the earlier findings. The plan does not, since an operator's edit makes the version
+that is reviewed next. A subject registers itself (`review_run.register`). The planner's startup checks that its
+skill is locked. Planning counts a review the planner starts against what it may spend unasked, by the review's
+ref and started event (`planning_spend.REVIEWS`).
 
 - The reviewers are every configured candidate from a different model family than the planner, pinned in order, so
   the run moves to the next when one cannot go on. The review records the first. With none, there is no review.
