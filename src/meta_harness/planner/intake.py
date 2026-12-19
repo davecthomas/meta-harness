@@ -27,8 +27,8 @@ import psycopg
 
 from meta_harness import db, errors
 
-# planning.py is imported where it is used: the sweep reads HELD and takes_in, and planning.py imports the sweep.
-from meta_harness.planner import person_steps, planning_spend, plans, store
+# planning.py is imported where it is used: the sweep reads HELD, and planning.py imports the sweep.
+from meta_harness.planner import goal_types, person_steps, planning_spend, plans, store
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -61,12 +61,6 @@ def begin() -> None:
         )
 
 
-def takes_in(goal: dict[str, Any]) -> bool:
-    """Whether the goal takes its new issues in by an intake: it has a watch, stopped or not (watch.watching).
-    Such a goal never moves to planning."""
-    return bool(goal.get("watch"))
-
-
 def opened_at(goal: dict[str, Any]) -> datetime | None:
     """When the goal's open intake started; None when none is open."""
     at = goal.get("intake_at")
@@ -77,10 +71,11 @@ def opened_at(goal: dict[str, Any]) -> datetime | None:
 
 
 def due(goal: dict[str, Any], latest: dict[str, Any] | None) -> bool:
-    """Whether an intake may start for the goal now: it watches, it is active, it has no open intake, or only
-    one left stranded (latest: the goal's newest plan), no planning task, and its budget is not spent."""
+    """Whether an intake may start for the goal now: its issues come in by a watch (goal_types.takes_in), it is
+    active, it has no open intake, or only one left stranded (latest: the goal's newest plan), no planning task, and
+    its budget is not spent."""
     return (
-        takes_in(goal)
+        goal_types.takes_in(goal)
         and goal["status"] == "active"
         and (opened_at(goal) is None or stranded(goal, latest))
         and not goal.get("plan_task_id")

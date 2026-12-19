@@ -25,6 +25,7 @@ from meta_harness.planner import (
     check_limits,
     filings,
     goal_moves,
+    goal_types,
     intake,
     issue_repo,
     person_steps,
@@ -38,7 +39,6 @@ from meta_harness.planner import (
 )
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves, rules
-from meta_harness.tasks import spend
 from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 
 log = logging.getLogger("meta_harness.planner")
@@ -211,7 +211,7 @@ def lifts_itself(goal: dict, link: dict | None) -> bool:
     intake's plan is what asks its owner. At Assertive and YOLO any goal plans it again by itself (sweep.py). One
     the issue builder could not make ready is tried again at every level (LIFTED_BY_MUXXY)."""
     hold = failures.hold_of(link or {})
-    if link and hold == "after_plan" and (intake.takes_in(goal) or aside.asks_nobody(goal)):
+    if link and hold == "after_plan" and (goal_types.takes_in(goal) or aside.asks_nobody(goal)):
         return True
     return bool(link) and hold in LIFTED_BY_MUXXY
 
@@ -428,7 +428,7 @@ def _drafting_note(goal: dict, plan: dict | None) -> str:
         shown = f"Version {plan.get('version')} had problems, so Muxxy is planning again. "
     else:
         shown = f"Version {plan.get('version')} stays below until the new one is ready. The new one then shows here by itself. "
-    if intake.takes_in(goal) and goal.get("intake_at"):
+    if goal_types.takes_in(goal) and goal.get("intake_at"):
         then = "Muxxy approves this plan itself." if yolo else "They start once you approve it."
         return shown + f"New issues wait for this plan. {then} The goal's other tasks keep running."
     if yolo:
@@ -1825,11 +1825,11 @@ def _held_said(link: dict | None) -> str:
 
 
 def _budget_said(goal: dict, watching: bool) -> str:
-    """The sentence of a goal's budget need. A goal that has or had a watch keeps a monthly budget (spend.watching),
-    so its work starts again next month. Stop watching takes no more issues and leaves that hold in place, so it
+    """The sentence of a goal's budget need. A goal whose issues come in by a watch, on or stopped, keeps a monthly
+    budget (goal_types.takes_in), so its work starts again next month. Stop watching takes no more issues and leaves that hold in place, so it
     is named only while the goal watches (watching: the need is WATCH_BUDGET)."""
     budget = f"${goal.get('max_usd')}"
-    monthly = spend.watching(goal)
+    monthly = goal_types.takes_in(goal)
     month = " for this month" if monthly else ""
     if goal.get("status") != "budget_exhausted" and goal.get("budget_state") == "over":
         return f"The goal is past its budget of {budget}{month} and keeps running."

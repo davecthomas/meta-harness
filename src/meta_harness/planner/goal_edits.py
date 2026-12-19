@@ -18,7 +18,18 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
 from meta_harness import db, errors, shown, work
-from meta_harness.planner import actions, board, goal_changes, goal_moves, plan_api, plans, planning, repo_pick, store
+from meta_harness.planner import (
+    actions,
+    board,
+    goal_changes,
+    goal_moves,
+    goal_types,
+    plan_api,
+    plans,
+    planning,
+    repo_pick,
+    store,
+)
 
 # The statuses of a task that has started: it runs, a person took it over, or it waits on an open pull request.
 STARTED = (*shown.LIVE, "ready", "review_unresolved")
@@ -138,7 +149,7 @@ def _refused(
     """Each reason the save would refuse the change, in the save's words (store.update and the route's repos)."""
     refused = []
     # A watching goal's repos are the ones its issues are in, so it may have none yet (watch.py).
-    if not now and not goal.get("watch"):
+    if not now and not goal_types.takes_in(goal):
         refused.append(NO_REPO)
     if unreachable:
         refused.append(unreachable)

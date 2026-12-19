@@ -23,7 +23,7 @@ from meta_harness import db, errors
 from meta_harness.planner import (
     goal_changes,
     goal_moves,
-    intake,
+    goal_types,
     issue_repo,
     person_steps,
     plan_pass,
@@ -83,7 +83,7 @@ def register(
             raise errors.NotNow(
                 f"{ref} is not waiting for a person in this goal. Reload the page to see where it stands"
             )
-        watching = intake.takes_in(goal)
+        watching = goal_types.takes_in(goal)
         if not (watching or plan_pass.planning(goal) or goal_moves.replannable(goal)):
             raise errors.NotNow(
                 f"this goal is {goal['status']}, so it cannot be planned again now. Reload the page to see what it can do"

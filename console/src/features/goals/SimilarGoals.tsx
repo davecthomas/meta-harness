@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Anchor, Button, Group, Loader, Paper, Stack, Text } from "@mantine/core";
 import { IconExternalLink } from "@tabler/icons-react";
 import { useAction } from "../../action";
-import { api } from "../../api";
+import { api, goalStatus, type GoalShown } from "../../api";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
 import { StatusBadge, SubTitle, when } from "../../components/ui";
@@ -14,10 +14,9 @@ import { useLatestAction } from "./useLatestAction";
 // what the operator can do about it, and asks one question at save while a row still shows. Nothing here
 // blocks a save. Every answer is recorded, which is what the cut-off is set from.
 
-export interface SimilarGoal {
+export interface SimilarGoal extends GoalShown {
   goal_id: string;
   title: string;
-  status: string;
   since: string;
   // Cosine similarity, 0 to 1.
   score: number;
@@ -54,7 +53,7 @@ function SimilarRow({ goal, onNotDuplicate }: { goal: SimilarGoal; onNotDuplicat
         <Stack gap={2} style={{ flex: "1 1 260px", minWidth: 0 }}>
           <Text size="sm" fw={500} style={{ overflowWrap: "anywhere" }}>{goal.title}</Text>
           <Group gap="xs">
-            <StatusBadge status={goal.status} />
+            <StatusBadge status={goalStatus(goal)} />
             <Text size="xs" c="dimmed">since {when(goal.since)} · {percent(goal.score)}</Text>
           </Group>
         </Stack>

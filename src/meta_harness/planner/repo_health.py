@@ -24,7 +24,7 @@ from fastapi import Depends, FastAPI
 
 from meta_harness import acting, code_hosts, db, kept, owners, said, work
 from meta_harness.planner import goal_standing, membership
-from meta_harness.planner import base_fix, reach, repos, store
+from meta_harness.planner import base_fix, goal_types, reach, repos, store
 from meta_harness.run_service import base_repair
 
 log = logging.getLogger("meta_harness.planner")
@@ -210,6 +210,9 @@ def gather(
                     "id": goal["id"],
                     "title": goal.get("title") or (goal.get("statement") or "")[:80],
                     "status": goal.get("status") or "",
+                    # Where it stands, so a goal that stopped after its plan reads Planned (goal_types).
+                    "started_at": goal.get("started_at"),
+                    **goal_types.stage_and_ending(goal),
                     # The outside system the goal's work waits on (goal_standing.waits_on), or None.
                     "outside": goal_standing.waits_on(its_tasks)
                     if goal.get("status") not in ("met", "canceled")

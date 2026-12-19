@@ -3,7 +3,7 @@ import { SideScroll } from "../../components/SideScroll";
 import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, type RepoHealth } from "../../api";
+import { api, goalStatus, type RepoHealth } from "../../api";
 import { ErrorAlert, PageHeader, StatusBadge, when, usePageTitle } from "../../components/ui";
 import { KindPanel } from "../config/ConfigPage";
 import { span } from "../tasks/path";
@@ -158,7 +158,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
                 {repo.goals.map((g) => (
                   <Table.Tr key={g.id}>
                     <Table.Td><Anchor component={Link} to={`/goals/${g.id}`} size="sm">{g.title || g.id}</Anchor></Table.Td>
-                    <Table.Td w={140} ta="right">{g.status && <StatusBadge status={g.status} />}</Table.Td>
+                    <Table.Td w={140} ta="right">{g.status && <StatusBadge status={goalStatus({ ...g, status: g.status })} />}</Table.Td>
                   </Table.Tr>
                 ))}
               </Table.Tbody>

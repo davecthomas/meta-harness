@@ -32,7 +32,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import db
-from meta_harness.planner import store
+from meta_harness.planner import goal_types
 from meta_harness.planner.tracker import task_text
 
 # The most a specification holds. Longer than this is several goals' worth of work.
@@ -172,10 +172,15 @@ def of(goal_id: str) -> dict[str, Any] | None:
 
 
 def from_text(conn: psycopg.Connection, goal: dict[str, Any]) -> bool:
-    """Whether a saved goal plans from text, so it needs no open issue to plan: a feature goal drafts its own
-    issues, and a goal with a specification breaks that down. Its first planning run and the wait of a goal saved
-    with Start after both ask this one rule."""
-    return goal.get("modality") in store.PLANNED_MODALITIES or get(conn, goal["id"]) is not None
+    """Whether a saved goal plans from text, so it needs no open issue to plan: its type is a spec goal, which breaks
+    its specification down, or a describe goal, which drafts its own issues (goal_types.FROM_TEXT). Its first planning
+    run and the wait of a goal saved with Start after both ask this one rule.
+
+    The type the goal stores wins over its fields: a goal stored as an issues goal plans from issues whatever its
+    modality, and one stored as a spec goal plans from its specification. The two agree because the type is worked out
+    from those fields once, as the goal is saved (goal_types.for_new), and no route changes a goal's modality, its
+    specification or its watch after that. A route that does must store the type its new fields make."""
+    return goal_types.of(conn, goal) in goal_types.FROM_TEXT
 
 
 def prompt_block(spec: dict[str, Any], chars: int = PROMPT_CHARS) -> str:

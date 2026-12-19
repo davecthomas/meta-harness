@@ -26,7 +26,7 @@ from meta_harness import db
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
-from meta_harness.planner import budget, goal_moves, store
+from meta_harness.planner import budget, goal_moves, goal_types, store
 from meta_harness.tasks import spend
 from meta_harness.run_service.shared import DEFAULT_SPEND_LIMIT_USD
 
@@ -96,7 +96,7 @@ async def check(goal: dict, tasks: Any, events: Any) -> None:
         mode = budget.mode_in_effect(goal)
         line = budget.block_at(max_usd, mode, goal["budget_overage_percent"])
         # A watching goal's budget is per month, so reaching it is recorded once a month. Any other goal's, once.
-        month = spend.month_start(now).date() if spend.watching(goal) else None
+        month = spend.month_start(now).date() if goal_types.takes_in(goal) else None
         reached = None
         if spent >= max_usd and not _recorded(goal, max_usd, month):
             # Recorded before it is saved as recorded: a failed emit is tried again at the next sweep.
@@ -232,7 +232,7 @@ def register(
         await asyncio.to_thread(_save, goal_id, spent, None)
         told = await wake_held(found["tasks"], tasks, who)
         return {
-            "goal": await asyncio.to_thread(load, goal_id),
+            "goal": goal_types.as_served(await asyncio.to_thread(load, goal_id)),
             "from": str(old),
             "to": str(new),
             "spent_usd": str(spent.quantize(budget.CENT)),

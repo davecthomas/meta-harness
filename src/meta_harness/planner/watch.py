@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import db, errors, owners, work
 from meta_harness.config import store as config_store
-from meta_harness.planner import goal_moves, plans, store
+from meta_harness.planner import goal_moves, goal_types, plans, store
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -99,12 +99,14 @@ def statement(label: str) -> str:
     return f"Fix each open issue labeled {label} as it appears."
 
 
-def refuse_new(label: str | None, max_usd: Any, from_text: bool, plan_only: bool) -> None:
-    """Refuses a watching goal that cannot be one: no label, planned from its own words, no budget, or saved
-    while budgets only track spend, when nothing would stop it."""
+def refuse_new(label: str | None, max_usd: Any, from_text: bool, stop: str) -> None:
+    """Refuses a watching goal that cannot be one: no label, planned from its own words, a stop its type does not
+    offer (it never stops after its plan), no budget, or saved while budgets only track spend, when nothing would
+    stop it. from_text: the request plans from text (goal_types.plans_from_text). stop: the stage it asks to stop
+    after (goal_types.asked_stop)."""
     if not label:
         raise errors.YoursToFix(NEEDS_LABEL)
-    if from_text or plan_only:
+    if from_text or stop not in goal_types.WATCH.may_stop_after:
         raise errors.YoursToFix(PLANS_EACH)
     if max_usd is None:
         raise errors.YoursToFix(NO_BUDGET)

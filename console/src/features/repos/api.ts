@@ -1,3 +1,4 @@
+import type { GoalShown } from "../../api";
 import { ApiError, query, read } from "../../client";
 
 // One repo's health, from GET /v1/repos/health: how its base stands, how long its checks usually take and which
@@ -30,7 +31,8 @@ export interface RepoHealth {
   fix: { asked: boolean; goal_id: string; ref: string; task_id: string; open: boolean } | null;
   usual_seconds: number | null;
   reruns: { check: string; times: number }[];
-  goals: { id: string; title: string; status?: string }[];
+  // Each open goal in the repo, with when it started and how it ended, so its status reads as everywhere (goalStatus).
+  goals: ({ id: string; title: string; status?: string } & Partial<Omit<GoalShown, "status">>)[];
   tasks: number;
   pulls: number;
   live: { task_id: string; title: string; at: string; deploy_check: string } | null;
