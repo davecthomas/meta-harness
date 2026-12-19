@@ -172,6 +172,13 @@ test("Help names Change goal where it used to name the goal's Settings tab", () 
   expect(all).not.toContain("goal's Settings tab");
 });
 
+test("Which document? in Help says document, never spec, as New goal's step 3 does", () => {
+  const terms = TOPICS.flatMap((t) => t.blocks).flatMap((b) => (b.kind === "terms" ? b.items : []));
+  const [, text] = terms.find(([term]) => term === "Which document?") ?? ["", ""];
+  expect(text).toContain("if its description is the document. As soon as you choose the document,");
+  expect(text).not.toMatch(/\bspec\b/);
+});
+
 // vitest empties a stylesheet imported as text, so the file is read from disk.
 const nodeProcess = (globalThis as unknown as { process: { getBuiltinModule: (id: string) => { readFileSync: (path: string, enc: string) => string } } }).process;
 const css = nodeProcess.getBuiltinModule("node:fs").readFileSync("src/styles.css", "utf8");

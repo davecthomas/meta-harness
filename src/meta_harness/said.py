@@ -2349,11 +2349,15 @@ def improve_next(how: str, fixes: bool = True) -> str:
     )
 
 
-def review_waits(blocking: int, why: str = "", questions: bool = False, improve: bool = False) -> str:
+def review_waits(
+    blocking: int, why: str = "", questions: bool = False, improve: bool = False, merged: bool = False
+) -> str:
     """What a goal whose document review waits on its owner says beside its buttons (actions.REVIEW_DOCUMENT): why the
-    review did not finish, when it says, else how many findings block. A review whose fix merged and whose document
-    could not be read after keeps what blocks, and says why. questions: every finding that blocks is a question for the
-    document's author. improve: Improve the document is offered too."""
+    review did not finish, when it says, else how many findings block. questions: every finding that blocks is a
+    question for the document's author. improve: Improve the document is offered too. merged: the review finished and
+    Muxxy's fix of it merged, but the document could not be read after (why), so the next review did not start."""
+    if merged:
+        return fix_unread(why, blocking)
     if why.strip():
         return f"The review of this goal's document did not finish: {_as_clause(why)}. Review again, or accept it as it is."
     if blocking and questions:
@@ -2402,6 +2406,11 @@ NOTHING_TO_IMPROVE = (
     "The document's review left nothing for Muxxy to fix: only the document's author can answer what blocks. Change "
     "the document where it lives and press Review again, or accept it as it is."
 )
+# Improve the document on a review whose fix merged already (document_improve.not_improvable).
+FIX_MERGED = (
+    "Muxxy's fix for this review already merged, so it leaves nothing more to fix. Press Review again for a new "
+    "review, or accept the document as it is."
+)
 
 
 def fix_left(who: str, accepted: bool) -> str:
@@ -2415,10 +2424,32 @@ def fix_left(who: str, accepted: bool) -> str:
     )
 
 
-def fix_unread(why: str) -> str:
-    """Why the review of a goal's document did not start after Muxxy's fix of it merged: the document could not be
-    read where it lives. One sentence, which the review's need puts after "did not finish"."""
-    return f"Muxxy could not read the document after its fix merged: {why.strip().rstrip('.')}."
+def fix_unread(why: str, blocking: int) -> str:
+    """What a goal says when Muxxy's fix of its document merged and the document could not be read where it lives
+    after, past the time Muxxy reads it again, so the next review did not start (document_improve.unread): why, how
+    many findings still block, and its two buttons."""
+    reason = _as_clause(why) if why.strip() else "it gave no reason"
+    still = ""
+    if blocking:
+        still = (
+            " 1 problem that blocks is still open."
+            if blocking == 1
+            else f" {blocking} problems that block are still open."
+        )
+    return (
+        f"Muxxy's fix of this goal's document merged. Then Muxxy could not read the document: {reason}.{still} Review "
+        "again, or accept it as it is."
+    )
+
+
+def fix_reads_again(why: str, minutes: int) -> str:
+    """Why a goal whose document's fix merged cannot leave its improve stage yet (document_improve.under_way): the
+    document could not be read after the merge, and Muxxy reads it again for `minutes` from the merge."""
+    reason = _as_clause(why) if why.strip() else "it gave no reason"
+    return (
+        f"Muxxy's fix of the document merged. Then Muxxy could not read the document: {reason}. It tries again for up "
+        f"to {minutes} minutes. After that, Review again and Accept as it is come back."
+    )
 
 
 # Why a fix ended whose task closed with no merged pull request and gave no reason of its own.

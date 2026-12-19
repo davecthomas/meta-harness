@@ -276,7 +276,8 @@ def test_a_merge_its_tracker_refused_is_told_at_a_later_turn_and_logged_once(wor
         document_reviews.turn(client)
 
     assert planning["status"] == "planning" and (ref, DONE) not in told["told"]
-    failed = [r for r in caplog.records if "could not tell the tracker how its document's fix stands" in r.getMessage()]
+    said_of = f"goal {goal['id']}: could not tell the tracker how its document's fix stands"
+    failed = [r for r in caplog.records if said_of in r.getMessage()]
     assert len(failed) == 1, "the same failure is logged once"
     told["fails"] = None
     document_reviews.turn(client)
@@ -285,7 +286,7 @@ def test_a_merge_its_tracker_refused_is_told_at_a_later_turn_and_logged_once(wor
         from meta_harness.planner import store
 
         assert store.link(conn, ref)["progress"] == "done"
-        assert not document_improve.untold(goal["id"]), "nothing is left to tell"
+        assert not document_improve.untold(goal["id"], tracker, tasks), "nothing is left to tell"
 
 
 @pytest.mark.parametrize("where", ["task_api", "blocked"])
@@ -321,10 +322,18 @@ def test_a_failure_while_telling_the_tracker_leaves_the_turn_and_is_tried_again(
     reviewing = _merged(client, tasks, host, goal)
 
     assert (reviewing["stage"], len(_reviews(tasks, goal))) == ("review", 2), "the turn went on"
-    assert document_improve.untold(goal["id"]), "the merge is not saved as told"
     failing["on"] = False
+    assert document_improve.untold(goal["id"], tracker, tasks), "the merge is not saved as told"
     document_reviews.turn(client)
-    assert (ref, DONE) in told["told"] and not document_improve.untold(goal["id"])
+    assert (ref, DONE) in told["told"] and not document_improve.untold(goal["id"], tracker, tasks)
+
+
+def _a_day_since_the_merge(goal: dict) -> None:
+    """The goal's fix merged a day ago."""
+    with db.session(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.document_fix SET landed_at = now() - interval '1 day' WHERE goal_id = %s", (goal["id"],)
+        )
 
 
 def _merged_unread(client, tasks, host: dict, goal: dict) -> None:
@@ -334,18 +343,31 @@ def _merged_unread(client, tasks, host: dict, goal: dict) -> None:
     host["pulls"][7] = "merged"
     del host["files"]["docs/exports.md"]
     document_reviews.turn(client)
-    with db.session(autocommit=True) as conn:
-        conn.execute(
-            "UPDATE planner.document_fix SET updated_at = now() - interval '1 day' WHERE goal_id = %s", (goal["id"],)
-        )
+    _a_day_since_the_merge(goal)
     document_reviews.turn(client)
+
+
+# A review with a finding that blocks and has no fix, beside BLOCKS's two: no fix is given it, so it stays open once the
+# fix of the other two merges.
+WITH_NO_FIX = {
+    **BLOCKS,
+    "findings": [
+        *BLOCKS["findings"],
+        {
+            "path": "exports.md",
+            "line": 2,
+            "blocking": True,
+            "body": "[scope] It never says how large an export may be.",
+        },
+    ],
+}
 
 
 def test_a_document_unread_after_its_fix_merged_goes_back_to_review_and_waits_with_why(world, host, caplog):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
     _in_a_file(goal, host)
-    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    document_reviews.ends(client, events, tasks, goal, WITH_NO_FIX)
 
     with caplog.at_level(logging.WARNING, logger="meta_harness.planner"):
         _merged_unread(client, tasks, host, goal)
@@ -354,8 +376,12 @@ def test_a_document_unread_after_its_fix_merged_goes_back_to_review_and_waits_wi
     moved = _read(client, goal)
     assert (moved["status"], moved["stage"]) == ("reviewing", "review")
     [need] = _needs(client, goal)
-    assert need["action"] == "review_document" and need["blocking"] == 1, "d1-1 still blocks, as the page draws it"
-    assert "did not finish: Muxxy could not read the document after its fix merged" in need["what"]
+    assert need["action"] == "review_document" and need["blocking"] == 1, "d1-3, which no fix was given, still blocks"
+    why = document_improve.newest(goal["id"])["why"]
+    assert why.startswith("docs/exports.md in") and "could not be read" in why, "the read's own error"
+    assert need["what"] == said.fix_unread(why, 1), "the review finished: its fix merged and the read failed after"
+    assert need["what"].startswith("Muxxy's fix of this goal's document merged. Then Muxxy could not read the document")
+    assert "1 problem that blocks is still open." in need["what"] and "did not finish" not in need["what"]
     unread = [r for r in caplog.records if "could not be read after its fix merged" in r.getMessage()]
     assert len(unread) == 1, "logged once"
     host["files"]["docs/exports.md"] = FIXED
@@ -380,20 +406,20 @@ def test_a_document_unread_after_its_fix_merged_keeps_its_review_and_files_no_se
     )
     assert document_review.reviewed([review]), "review 1 ran"
     shown = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
-    assert shown["started"] and shown["groups"]["blocking"] == ["d1-1"]
+    assert shown["started"] and shown["groups"]["settled"] == ["d1-1", "d1-2"], "the merged fix revised both"
     [fix] = document_improve.rows(goal["id"])
-    assert fix["state"] == "landed" and "could not read the document after its fix merged" in fix["why"]
+    assert fix["state"] == "landed" and "could not be read" in fix["why"]
     [need] = _needs(client, goal)
-    assert (need["blocking"], need["improve"]) == (1, False)
+    assert (need["blocking"], need["improve"]) == (0, False)
 
     improved = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
 
-    assert improved.status_code == 409 and improved.json()["detail"] == said.NOTHING_TO_IMPROVE
+    assert improved.status_code == 409 and improved.json()["detail"] == said.FIX_MERGED, "its fix merged: Review again"
     assert len(document_improve.rows(goal["id"])) == 1 and len(tracker.created) == 1, "one fix issue for one review"
     accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
     assert accepted.status_code == 200, accepted.text
     ended = _read(client, goal)
-    assert (ended["status"], ended["ending"]) == ("paused", "accepted"), "accepted with what blocks, never unreviewed"
+    assert (ended["status"], ended["ending"]) == ("paused", "accepted"), "accepted after its review, never unreviewed"
 
 
 def test_a_document_unread_right_after_its_fix_merged_is_read_again_at_the_next_pass(world, host, caplog):  # noqa: F811
@@ -411,11 +437,19 @@ def test_a_document_unread_right_after_its_fix_merged_is_read_again_at_the_next_
 
     waiting = _read(client, goal)
     assert (waiting["status"], waiting["stage"]) == ("reviewing", "improve"), "the fix stays landed while Muxxy reads"
-    assert document_improve.newest(goal["id"])["state"] == "landed"
+    fix = document_improve.newest(goal["id"])
+    assert fix["state"] == "landed" and "could not be read" in fix["why"]
     assert document_review.rows(goal["id"])[0]["state"] == "done" and not _needs(client, goal)
     assert not [r for r in caplog.records if "could not be read after its fix merged" in r.getMessage()]
+    assert (waiting["standing"]["reason"], waiting["standing"]["ask"]) == (
+        "its document's fix merged",
+        "Muxxy reads the document and reviews it again.",
+    ), "the banner says the fix merged, never that it waits for the merge"
     again = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
-    assert again.status_code == 409 and again.json()["detail"] == said.FIX_LANDED
+    assert again.status_code == 409 and again.json()["detail"] == said.fix_reads_again(fix["why"], 10)
+    assert again.json()["detail"].startswith(
+        "Muxxy's fix of the document merged. Then Muxxy could not read the document"
+    )
 
     host["files"]["docs/exports.md"] = FIXED
     document_reviews.turn(client)
@@ -423,6 +457,159 @@ def test_a_document_unread_right_after_its_fix_merged_is_read_again_at_the_next_
     moved = _read(client, goal)
     assert (moved["status"], moved["stage"]) == ("reviewing", "review")
     assert specs.of(goal["id"])["text"] == FIXED and len(_reviews(tasks, goal)) == 2, "the new version's review starts"
+    assert document_improve.newest(goal["id"])["why"] == "", "the document was read: no reason is left on the fix"
+
+
+def test_the_time_muxxy_reads_again_counts_from_the_merge_not_the_fixs_last_change(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _fix_task(tasks, goal).update(pr_url=PR, status="ready")
+    host["pulls"][7] = "merged"
+    del host["files"]["docs/exports.md"]
+    document_reviews.turn(client)
+    fix = document_improve.newest(goal["id"])
+    assert fix["landed_at"] and fix["why"], "when it merged, and why the read failed"
+
+    _a_day_since_the_merge(goal)
+    document_reviews.turn(client)
+
+    moved = _read(client, goal)
+    assert (moved["status"], moved["stage"]) == ("reviewing", "review"), "a write since the merge moves no clock"
+
+
+def test_review_again_that_reads_the_document_clears_why_it_could_not_be_read(world, host, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _merged_unread(client, tasks, host, goal)
+    assert document_improve.newest(goal["id"])["why"]
+    host["files"]["docs/exports.md"] = FIXED
+
+    async def spent(*args, **kwargs):
+        raise review_run.ReviewError("planning may spend no more this month. Raise the limit, then press Review again")
+
+    monkeypatch.setattr(review_run, "start", spent)
+    again = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+
+    assert again.status_code == 409 and "planning may spend no more" in again.json()["detail"]
+    assert specs.of(goal["id"])["text"] == FIXED
+    assert document_improve.newest(goal["id"])["why"] == "", "the read worked, though the review did not start"
+    assert not [n for n in _needs(client, goal) if "could not read" in n["what"]]
+
+
+def test_a_merged_fix_revises_its_findings_so_accept_plans_none_of_them(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    _merged_unread(client, tasks, host, goal)
+
+    statuses = {f["id"]: f["status"] for f in document_review.rows(goal["id"])[0]["findings"]}
+    assert statuses == {"d1-1": review_run.REVISED, "d1-2": review_run.REVISED}
+    assert document_review.plan_block(goal["id"]) is None, "no plan lists a finding the merged fix was given"
+    shown = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
+    assert shown["groups"]["blocking"] == [] and shown["counts"]["open"] == 0
+    accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["status"] == "planning"
+    assert ("document_review_accepted", {"goal_id": goal["id"], "open": 0}) in events.events
+
+
+def test_a_merged_fix_that_left_the_document_as_it_was_keeps_its_findings_open(world, host):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    moved = _merged(client, tasks, host, goal, text=SPEC)
+
+    assert (moved["status"], moved["stage"]) == ("reviewing", "review")
+    assert [f["id"] for f in document_review.open_findings(document_review.rows(goal["id"]))] == ["d1-1", "d1-2"]
+    assert [n["action"] for n in _needs(client, goal)] == ["review_document"], "it never passes as reviewed"
+
+
+def _writes(monkeypatch, goal: dict) -> list[str]:
+    """Each write of the goal's issues' progress (tracker_progress.write), by goal id."""
+    from meta_harness.planner import tracker_progress
+
+    written: list[str] = []
+    write = tracker_progress.write
+
+    async def counted(of_goal, *args, **kwargs):
+        if of_goal["id"] == goal["id"]:
+            written.append(of_goal["id"])
+        return await write(of_goal, *args, **kwargs)
+
+    monkeypatch.setattr(tracker_progress, "write", counted)
+    return written
+
+
+def test_a_tracker_told_no_progress_is_not_written_to_once_the_fix_merged(world, host, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _merged(client, tasks, host, goal)
+    written = _writes(monkeypatch, goal)
+
+    document_reviews.turn(client)
+    document_reviews.turn(client)
+
+    assert not document_improve.untold(goal["id"], tracker, tasks), "GitHub is told no merge: nothing is left to tell"
+    assert written == [], "no write and no Task API list at each turn"
+
+
+def test_a_fix_whose_task_failed_is_told_once_and_not_written_again(world, host, told, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    ref = document_improve.newest(goal["id"])["ref"]
+    _failed(_fix_task(tasks, goal))
+    document_reviews.turn(client)
+    with db.session(autocommit=True) as conn:
+        from meta_harness.planner import store
+
+        assert store.link(conn, ref)["progress"] == "failed", "the tracker is told the task failed"
+    written = _writes(monkeypatch, goal)
+
+    document_reviews.turn(client)
+    document_reviews.turn(client)
+
+    assert written == [], "it is never told done, and nothing new is left to tell"
+
+
+def test_the_fix_issue_is_told_after_a_turn_that_failed(world, host, told, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    ref = document_improve.newest(goal["id"])["ref"]
+    _fix_task(tasks, goal).update(pr_url=PR, status="running")
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("the turn broke")
+
+    monkeypatch.setattr(document_improve, "turn", broken)
+    document_reviews.turn(client)
+
+    assert (ref, PR) in told["told"], "told in the turn's finally"
+
+
+def test_telling_a_fix_issue_takes_the_goals_lock_as_a_sweep_does():
+    """A sweep and a follow-up write a goal's progress under its lock (service.goal_lock); the review and planning turns
+    tell a fix issue's tracker under it too, so one comment is never posted twice."""
+    import inspect
+
+    from meta_harness.planner import service
+
+    source = inspect.getsource(service.create_app)
+    body = source.split("async def tell_fix(goal: dict) -> None:", 1)[1].split("\n    async def ", 1)[0]
+    assert 'async with goal_lock(goal["id"]):' in body and "document_improve.progress(" in body
 
 
 def test_an_issue_becomes_a_new_file_and_its_description_is_left_as_it_was(world, host):  # noqa: F811

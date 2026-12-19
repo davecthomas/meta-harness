@@ -1037,12 +1037,19 @@ def create_app(
 
     async def tell_fix(goal: dict) -> None:
         """Tells the tracker of the goal's fix issue how its task stands (document_improve.progress), which no sweep
-        does while the goal reviews or plans. Its failure never stops the rest of the goal's turn."""
+        does while the goal reviews or plans. Under the goal's lock, as a sweep and a follow-up write the same
+        progress, so a tracker never gets one comment twice. Its failure never stops the rest of the goal's turn."""
         told = goal_tracker(tracker, goal)
-        await passes.part(
-            "telling a document fix's tracker",
-            lambda: document_improve.progress(goal, told, tasks, events, fix_told_failures),
-        )
+
+        async def tell() -> None:
+            if not passes.leads():
+                # Only the copy that leads holds a goal's lock, and its next pass tells the tracker: a request this copy
+                # serves during a deploy never waits for the lead.
+                return
+            async with goal_lock(goal["id"]):
+                await document_improve.progress(goal, told, tasks, events, fix_told_failures)
+
+        await passes.part("telling a document fix's tracker", tell)
 
     def reviewing_goals() -> list[dict]:
         """The goals whose document is in review."""
@@ -1053,14 +1060,16 @@ def create_app(
         """A reviewing goal's turn: in its improve stage, its fix is watched until its pull request merges
         (document_improve.turn); in its review stage, its review is read once it ends, a new version of its document
         gets one, and a goal whose review passed goes on to its plan or stops (document_review.turn). Then its fix
-        issue's tracker is told what changed (tell_fix)."""
+        issue's tracker is told what changed (tell_fix), even when the rest of the turn failed."""
         told = goal_tracker(tracker, goal)
-        reviews = not goal_types.improving(goal)
-        if not reviews and await document_improve.turn(goal, tasks, events, told):
-            goal, reviews = await asyncio.to_thread(load, goal["id"]), True
-        if reviews:
-            await document_review.turn(goal, tasks, events, told, load, document_failures)
-        await tell_fix(goal)
+        try:
+            reviews = not goal_types.improving(goal)
+            if not reviews and await document_improve.turn(goal, tasks, events, told):
+                goal, reviews = await asyncio.to_thread(load, goal["id"]), True
+            if reviews:
+                await document_review.turn(goal, tasks, events, told, load, document_failures)
+        finally:
+            await tell_fix(goal)
 
     async def review_now(goal: dict) -> None:
         """A goal that just moved to reviewing has its turn at once, so its review starts before the answer goes
@@ -2775,6 +2784,7 @@ def create_app(
                 of_goal,
                 functools.partial(needs.of_goal, goal, of_goal),
                 goal_types.improving(goal),
+                goal_types.improving(goal) and document_improve.merged(goal["id"]),
             )
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
