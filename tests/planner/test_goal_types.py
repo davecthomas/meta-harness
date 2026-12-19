@@ -176,7 +176,9 @@ def test_a_new_goal_stores_the_type_it_was_made_as_and_its_stop(world):  # noqa:
     client, *_ = world
 
     issues = client.post(
-        "/v1/goals", json={"statement": "Fix bugs", "repos": [REPO], "label": _label(), "start": False}, headers=OPERATOR
+        "/v1/goals",
+        json={"statement": "Fix bugs", "repos": [REPO], "label": _label(), "start": False},
+        headers=OPERATOR,
     ).json()
     described = _feature(client)
     specced = _feature(client, spec={"name": "exports-prd.md", "text": "Export the data."})
