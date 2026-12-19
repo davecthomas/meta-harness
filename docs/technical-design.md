@@ -1347,9 +1347,9 @@ The document is the shared review run's second subject (`document_review.Documen
 ([Reviewing the plan](#reviewing-the-plan)).
 
 - **Where Muxxy reads it.** Before each review and before the plan, Muxxy reads the document where it lives
-  (`planner/document_lives.py`): a file through `code_hosts.of(work)` at its repo, path and the head of the default
-  branch, an issue through the goal's tracker, and an upload as stored. It saves that text as the goal's spec with
-  `specs.save` and its `Lives`. A read that fails before a review counts as a review that did not start, with the
+  (`planner/document_lives.py`): a file through `code_hosts.of(work)` at its repo and path, read at the default
+  branch's newest commit, which `read_from` names; an issue through the goal's tracker; and an upload as stored. It
+  saves that text as the goal's spec with `specs.save` and its `Lives`, keeping who first saved the spec. A read that fails before a review counts as a review that did not start, with the
   reason, and the goal waits with Review again. One that fails before the plan plans the saved copy and logs a
   warning.
 - **Versions.** A version is the text's SHA-256 hash, and the row keeps where Muxxy read it beside it (`read_from`).
@@ -1366,7 +1366,8 @@ The document is the shared review run's second subject (`document_review.Documen
 - **The findings.** They are on the goal page (`GET /v1/goals/{id}/document-review`, drawn by
   `DocumentReview.tsx`): the review run's `current`, with where the review stands, where Muxxy read the text, and the
   findings grouped by the planner into blocking, advice and settled. An epic or issue also gets one
-  comment with them through `outbound.prepare`, written as the model's.
+  comment with them through `outbound.prepare`, written as the model's, posted as a decision
+  (`trackers.base.post_decision`) so it reaches every tracker.
 - **A finding that blocks.** The goal stays `reviewing` and waits. The need `review_document` (`actions.py`, served in
   `GET /v1/needs`) offers **Review again** (`POST /v1/goals/{id}/document-review`), which reads the document again
   and reviews it, and **Accept as it is** (`POST /v1/goals/{id}/document-review/accept`), which leaves the findings

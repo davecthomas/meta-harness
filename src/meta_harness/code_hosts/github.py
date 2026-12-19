@@ -1173,10 +1173,11 @@ class GitHub:
             await self._github(repo, READ_CODE, "GET", f"/repos/{repo}/git/trees/HEAD", params={"recursive": "1"}) or {}
         )
 
-    async def file(self, repo: str, path: str) -> Any:
-        """One path on the default branch as GitHub gives it: a file's type, encoding and content, or a folder's
-        entries."""
-        return await self._github(repo, READ_CODE, "GET", f"/repos/{repo}/contents/{quote(path)}")
+    async def file(self, repo: str, path: str, ref: str = "") -> Any:
+        """One path as GitHub gives it: a file's type, encoding and content, or a folder's entries. ref: the commit,
+        branch or tag to read it at; empty reads the default branch."""
+        at = f"?ref={quote(ref, safe='')}" if ref else ""
+        return await self._github(repo, READ_CODE, "GET", f"/repos/{repo}/contents/{quote(path)}{at}")
 
     async def read_ticket(self, ref: str) -> Ticket:
         """A GitHub issue's title, body and acceptance checks. Reads only."""

@@ -4,15 +4,15 @@ A spec goal's document is reviewed, and then planned, from one text: before each
 reads the document where it lives and saves that text as the goal's specification (specs.save), with where it lives.
 Where it lives is one interface (`Place`) with one adapter for each source a specification has (specs.Lives):
 
-- **A file in one of the goal's repos:** its text on the default branch, through the code host as the goal's work
-  (code_hosts.of). The findings are on the goal page.
+- **A file in one of the goal's repos:** its text at the default branch's newest commit, through the code host as the
+  goal's work (code_hosts.of). The findings are on the goal page.
 - **An issue of the goal's tracker** (an epic, or an issue whose description is the document): its description,
   through the goal's tracker. The findings are on the goal page, and the issue gets them in one comment, through
   outbound.prepare.
 - **An upload:** the text as it was saved. The findings are on the goal page.
 
-Each records where it read the text (`Read.read_from`): the file's newest commit, the issue's update time, or the
-upload. That record never makes a new version: a document's version is its text's hash (document_review.version).
+Each records where it read the text (`Read.read_from`): the commit the file was read at, the issue's update time, or
+the upload. That record never makes a new version: a document's version is its text's hash (document_review.version).
 """
 
 import asyncio
@@ -23,7 +23,7 @@ from typing import Any, Protocol
 from meta_harness import code_hosts, db, errors, outbound, work
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.planner import specs
-from meta_harness.trackers.base import TrackerError
+from meta_harness.trackers.base import TrackerError, post_decision
 
 
 class Unreadable(errors.OutsideError):
@@ -53,14 +53,15 @@ class Place(Protocol):
 
 
 class File:
-    """A file in one of the goal's repos, on its default branch."""
+    """A file in one of the goal's repos, at its default branch's newest commit."""
 
     async def read(self, goal: dict[str, Any], spec: dict[str, Any]) -> Read:
         repo, path = str(spec.get("repo") or ""), str(spec.get("path") or "")
         host = code_hosts.of(work.current())
         try:
-            head = await host.head_commit(repo)
-            found = await host.file(repo, path)
+            # Read at the commit it names, so the text is that commit's even when another lands between the calls.
+            sha = str((await host.head_commit(repo) or {}).get("sha") or "")
+            found = await host.file(repo, path, ref=sha)
         except code_hosts.CodeHostError as err:
             raise Unreadable(f"{path} in {repo} could not be read: {err}") from err
         if not isinstance(found, dict) or found.get("type") != "file" or found.get("encoding") != "base64":
@@ -71,7 +72,7 @@ class File:
             raise Unreadable(f"{path} in {repo} is not a text file: {err}") from err
         if not text.strip():
             raise Unreadable(f"{path} in {repo} is empty")
-        commit = str((head or {}).get("sha") or "")[:12]
+        commit = sha[:12]
         return Read(text[: specs.MAX_CHARS], f"{repo} {path} at commit {commit}" if commit else f"{repo} {path}")
 
     async def tell(self, goal: dict[str, Any], spec: dict[str, Any], text: str, who: str) -> bool:
@@ -100,8 +101,8 @@ class Issue:
         ref = str(spec.get("ref") or "")
         signed = Provenance(COMMENT, goal=goal["id"], by=who)
         body = await outbound.for_tracker(text, ref, outbound.COMMENT, outbound.GENERATED, provenance=signed)
-        await self.tracker.comment(ref, body, progress=False)
-        return True
+        # Not progress: a decision on the document, so it reaches every tracker, a router's included.
+        return await post_decision(self.tracker, ref, body)
 
 
 class Upload:
@@ -133,6 +134,8 @@ async def refresh(goal: dict[str, Any], tracker: Any, who: str) -> tuple[dict[st
     the review and the plan read one text. Returns the specification saved and where its text was read, or None for
     a goal with none.
 
+    A new text keeps the specification's first author: who saved the document, not the reader who found it changed.
+
     Raises:
         Unreadable: The document could not be read where it lives. The specification is left as it was.
     """
@@ -145,7 +148,7 @@ async def refresh(goal: dict[str, Any], tracker: Any, who: str) -> tuple[dict[st
 
         def save() -> None:
             with db.session() as conn:
-                specs.save(conn, goal["id"], spec["name"], read.text, who, lives(spec))
+                specs.save(conn, goal["id"], spec["name"], read.text, spec.get("created_by") or who, lives(spec))
 
         await asyncio.to_thread(save)
         return {**spec, "text": read.text}, read.read_from
