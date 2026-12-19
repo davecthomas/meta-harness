@@ -175,7 +175,7 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["Issues that already exist", "Muxxy works on open issues in GitHub or Jira."],
-          ["A document", "Muxxy reviews a document, an epic or an issue, improves it, plans it into tasks and builds them. You pick where it stops."],
+          ["A document", "Muxxy reviews a document, an epic or an issue, fixes it when the review asks, plans it into tasks and builds them. You pick where it stops."],
           ["I'll describe it", "A planner splits your description into tasks."],
           ["Watch a label", "Muxxy takes in each open issue with the label, and plans and fixes it. See A goal that watches a label, below."],
           ["Self-healing system", "Only a sysadmin sees this card. Muxxy fixes the problems System health finds in Muxxy itself. See Self-healing system, below."],
