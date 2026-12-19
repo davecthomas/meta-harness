@@ -10,6 +10,7 @@ from meta_harness import code_hosts, db, said
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.config import store as config_store
 from meta_harness.planner import document_improve, document_review, review_run, specs, sweep
+from meta_harness.trackers.base import TrackerError
 
 from . import document_reviews
 from .test_document_review import ASKS, BLOCKS, SPEC, _goal, _needs, _read, _reviews
@@ -255,6 +256,41 @@ def test_a_question_left_for_the_author_goes_on_the_pull_request_with_its_line(w
     [(repo, number, body)] = host["comments"]
     assert (repo, number) == (REPO, 7)
     assert said.QUESTIONS_LEFT in body and "- d1-2, line 1: CSV or JSON?" in body
+
+
+def test_a_tracker_comment_that_fails_is_tried_again_alone_and_the_questions_are_posted_once(world, host, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    epic = tracker.add(REPO, 42, body=SPEC, labels=(), title="Exports")
+    goal = _goal(client)
+    with db.session(autocommit=True) as conn:
+        specs.save(conn, goal["id"], "Exports", SPEC, "dave", specs.Lives(specs.ISSUE, ref=epic))
+    document_reviews.ends(client, events, tasks, goal, WITH_QUESTION)
+    fix = _fix_task(tasks, goal)
+    fix.update(pr_url=PR, status="ready")
+    comment = type(tracker).comment
+
+    async def refused(self, ref, body):
+        raise TrackerError("502 the tracker did not answer", retryable=True, status=502)
+
+    monkeypatch.setattr(type(tracker), "comment", refused)
+    document_reviews.turn(client)
+    document_reviews.turn(client)
+
+    assert len(host["comments"]) == 1, "the pull request's comment is posted once, whatever the tracker's does"
+    row = document_improve.newest(goal["id"])
+    assert row["told_at"] and not row["linked_at"]
+    monkeypatch.setattr(type(tracker), "comment", comment)
+    document_reviews.turn(client)
+    document_reviews.turn(client)
+
+    assert len(host["comments"]) == 1
+    assert len([body for ref, body in getattr(tracker, "comments", []) if ref == epic and PR in body]) == 1
+    assert document_improve.newest(goal["id"])["linked_at"]
+    fix["status"] = "failed"
+    document_reviews.turn(client)
+    assert client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR).status_code == 200
+    document_reviews.turn(client)
+    assert len(host["comments"]) == 1, "Improve again on the same open pull request posts nothing again"
 
 
 def test_a_yolo_question_a_fix_left_open_is_about_scope_and_files_no_second_fix(world, host, yolo_offered):  # noqa: F811

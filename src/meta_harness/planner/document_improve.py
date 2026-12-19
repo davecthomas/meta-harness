@@ -73,8 +73,8 @@ SIZE = "medium"
 # A finding's id as the review gives it (document_review.parse): d<round>-<n>.
 _FINDING_ID = re.compile(r"\bd\d+-\d+\b")
 COLUMNS = (
-    "goal_id, round, version, ref, task_id, repo, path, finding_ids, seed, state, why, pr_url, told_at, asked_by, "
-    "created_at, updated_at"
+    "goal_id, round, version, ref, task_id, repo, path, finding_ids, seed, state, why, pr_url, told_at, linked_at, "
+    "asked_by, created_at, updated_at"
 )
 
 
@@ -104,7 +104,7 @@ def skill_text() -> str:
 
 
 def _read(row: dict[str, Any]) -> dict[str, Any]:
-    for key in ("created_at", "updated_at", "told_at"):
+    for key in ("created_at", "updated_at", "told_at", "linked_at"):
         row[key] = row[key].isoformat() if row.get(key) is not None else None
     return row
 
@@ -506,7 +506,9 @@ async def again(
         await asyncio.to_thread(tasks.retry, fix["task_id"], None, who)
     except TaskApiError as err:
         raise errors.NotNow(f"The fix could not run again: {err}. Try again in a minute.") from err
-    await asyncio.to_thread(_write, goal["id"], fix["round"], state=RUNNING, why="", pr_url="", told_at=None)
+    # Its pull request and the marks of its comments stay: a run that opens another clears them when the next pass
+    # finds its address (turn), and one still open got its comments already.
+    await asyncio.to_thread(_write, goal["id"], fix["round"], state=RUNNING, why="")
     return await asyncio.to_thread(of_round, goal["id"], fix["round"])
 
 
@@ -592,53 +594,81 @@ def _summary(events: Any, task_id: str) -> str:
 
 async def _tell(goal: dict[str, Any], fix: dict[str, Any], task: dict[str, Any], tracker: Any, events: Any) -> None:
     """Once the fix's pull request is open: one comment on it with the questions left for the author, each with its
-    line, and one comment that links it on an epic or issue whose document it adds as a file. On a YOLO goal a
-    question its run chose an answer for, which its final message names by id, is not left. A comment that fails is
-    logged, and the next pass tries again."""
-    given = await asyncio.to_thread(_given, goal["id"], fix)
-    asked = questions(given)
+    line, and one comment that links it on an epic or issue whose document it adds as a file. Each is marked once it
+    is posted (told_at, linked_at), and the marks stay while the pull request is the same one, so neither is posted
+    twice. A comment that fails is logged, and the next pass tries that one again."""
+    if not fix.get("told_at") and await _ask_on_pull(goal, fix, task, events):
+        await asyncio.to_thread(_write, goal["id"], fix["round"], told_at=datetime.now(UTC))
+    if not fix.get("linked_at") and await _link(goal, fix, task, tracker):
+        await asyncio.to_thread(_write, goal["id"], fix["round"], linked_at=datetime.now(UTC))
+
+
+# What a comment the fix posts may fail with: the next pass posts it again.
+_NOT_POSTED = (
+    code_hosts.CodeHostError,
+    TrackerError,
+    outbound.Blocked,
+    remote.Unreachable,
+    remote.Refused,
+    ValueError,
+)
+
+
+def _not_posted(goal: dict[str, Any], task: dict[str, Any], err: Exception) -> bool:
+    log.warning(
+        "goal %s: could not post the questions or the link of its document fix's pull request %s: %s",
+        goal["id"],
+        task["pr_url"],
+        err,
+        extra={"problem": "outside"},
+    )
+    return False
+
+
+async def _ask_on_pull(goal: dict[str, Any], fix: dict[str, Any], task: dict[str, Any], events: Any) -> bool:
+    """Posts the questions left for the author on the fix's pull request, in one comment, each with its line. On a
+    YOLO goal a question its run chose an answer for, which its final message names by id, is not left. Returns
+    whether nothing is left to post: True once posted, or when no question is left."""
     try:
+        asked = questions(await asyncio.to_thread(_given, goal["id"], fix))
         if asked and is_yolo(goal):
             chose = set(_FINDING_ID.findall(await asyncio.to_thread(_summary, events, task["id"])))
             asked = [f for f in asked if f["id"] not in chose]
-        if asked:
-            lines = [said.question_left(f["id"], f.get("line"), f["change"]) for f in asked]
-            body = await outbound.prepare(
-                "\n".join([said.QUESTIONS_LEFT, "", *lines]),
-                outbound.Context(outbound.GITHUB, outbound.COMMENT, outbound.GENERATED),
-            )
-            repo, number = code_hosts.pr_number(task["pr_url"])
-            signed = Provenance(COMMENT, goal=goal["id"], task=task["id"])
-            await code_hosts.of().comment(repo, number, body, provenance=signed)
-        spec = await asyncio.to_thread(specs.of, goal["id"])
-        if fix.get("seed") is not None and spec and spec.get("source") == specs.ISSUE and spec.get("ref"):
-            ref = str(spec["ref"])
-            linked = await outbound.for_tracker(
-                said.fix_opened(task["pr_url"], fix["path"], fix["repo"]),
-                ref,
-                outbound.COMMENT,
-                outbound.FIXED,
-                provenance=Provenance(COMMENT, goal=goal["id"], task=task["id"]),
-            )
-            # Not progress: where the document's fix went, so it reaches every tracker, a router's included.
-            await post_decision(tracker, ref, linked)
-    except (
-        code_hosts.CodeHostError,
-        TrackerError,
-        outbound.Blocked,
-        remote.Unreachable,
-        remote.Refused,
-        ValueError,
-    ) as err:
-        log.warning(
-            "goal %s: could not post the questions or the link of its document fix's pull request %s: %s",
-            goal["id"],
-            task["pr_url"],
-            err,
-            extra={"problem": "outside"},
+        if not asked:
+            return True
+        lines = [said.question_left(f["id"], f.get("line"), f["change"]) for f in asked]
+        body = await outbound.prepare(
+            "\n".join([said.QUESTIONS_LEFT, "", *lines]),
+            outbound.Context(outbound.GITHUB, outbound.COMMENT, outbound.GENERATED),
         )
-        return
-    await asyncio.to_thread(_write, goal["id"], fix["round"], told_at=datetime.now(UTC))
+        repo, number = code_hosts.pr_number(task["pr_url"])
+        signed = Provenance(COMMENT, goal=goal["id"], task=task["id"])
+        await code_hosts.of().comment(repo, number, body, provenance=signed)
+        return True
+    except _NOT_POSTED as err:
+        return _not_posted(goal, task, err)
+
+
+async def _link(goal: dict[str, Any], fix: dict[str, Any], task: dict[str, Any], tracker: Any) -> bool:
+    """Posts the comment that links the fix's pull request on the epic or issue whose document it adds as a file, as a
+    decision: where the document's fix went, so it reaches every tracker, a router's included. Muxxy never edits that
+    issue's description. Returns whether nothing is left to post: True once posted, or for any other document."""
+    try:
+        spec = await asyncio.to_thread(specs.of, goal["id"])
+        if fix.get("seed") is None or not spec or spec.get("source") != specs.ISSUE or not spec.get("ref"):
+            return True
+        ref = str(spec["ref"])
+        linked = await outbound.for_tracker(
+            said.fix_opened(task["pr_url"], fix["path"], fix["repo"]),
+            ref,
+            outbound.COMMENT,
+            outbound.FIXED,
+            provenance=Provenance(COMMENT, goal=goal["id"], task=task["id"]),
+        )
+        await post_decision(tracker, ref, linked)
+        return True
+    except _NOT_POSTED as err:
+        return _not_posted(goal, task, err)
 
 
 async def _landed(goal: dict[str, Any], fix: dict[str, Any], tracker: Any, events: Any) -> bool:
@@ -701,9 +731,10 @@ async def turn(goal: dict[str, Any], tasks: Any, events: Any, tracker: Any) -> b
         )
         return False
     if task.get("pr_url") and task["pr_url"] != fix.get("pr_url"):
-        await asyncio.to_thread(_write, goal["id"], fix["round"], pr_url=task["pr_url"], told_at=None)
-        fix = {**fix, "pr_url": task["pr_url"], "told_at": None}
-    if task.get("pr_url") and not fix.get("told_at"):
+        # Another pull request: its comments are posted on it.
+        await asyncio.to_thread(_write, goal["id"], fix["round"], pr_url=task["pr_url"], told_at=None, linked_at=None)
+        fix = {**fix, "pr_url": task["pr_url"], "told_at": None, "linked_at": None}
+    if task.get("pr_url") and not (fix.get("told_at") and fix.get("linked_at")):
         await _tell(goal, fix, task, tracker, events)
     pull = await _pull(task) if task.get("pr_url") and task["status"] in (*AT_PULL_REQUEST, "closed") else None
     if pull is not None and task["status"] in AT_PULL_REQUEST:

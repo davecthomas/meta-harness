@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS planner.document_fix (
     state text NOT NULL DEFAULT 'filing',
     why text NOT NULL DEFAULT '',
     pr_url text NOT NULL DEFAULT '',
-    -- When the pull request got its comment with the questions left for the author, and an epic or issue its link.
+    -- When the pull request got its comment with the questions left for the author (linked_at, 0120: the link).
     told_at timestamptz,
     -- Who asked for it. Empty: the planner, by itself.
     asked_by text NOT NULL DEFAULT '',
