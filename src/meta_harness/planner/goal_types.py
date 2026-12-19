@@ -25,7 +25,7 @@ a few of their columns reads ASKED_COLUMNS too and serves `stage_and_ending` bes
 
 import dataclasses
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
 from fastapi import Depends, FastAPI
@@ -199,9 +199,10 @@ def ending(goal: Mapping[str, Any]) -> str | None:
 ASKED_COLUMNS = ("plan_approved_at", "plan_only", "watch", "modality", "label", "audience", *store.TYPE_COLUMNS)
 
 
-def columns(alias: str = "") -> str:
-    """ASKED_COLUMNS for a query's select list, each under the table's alias when one is given."""
-    return ", ".join(f"{alias}.{name}" if alias else name for name in ASKED_COLUMNS)
+def columns(alias: LiteralString = "") -> LiteralString:
+    """ASKED_COLUMNS for a query's select list, each under the table's alias when one is given. This code's own text,
+    so a query may hold it."""
+    return cast(LiteralString, ", ".join(f"{alias}.{name}" if alias else name for name in ASKED_COLUMNS))
 
 
 def stage_and_ending(goal: Mapping[str, Any]) -> dict[str, str | None]:

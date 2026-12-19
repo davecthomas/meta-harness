@@ -697,9 +697,9 @@ whether it can be cleared. `GET /v1/tasks` and `GET /v1/tasks/{id}` both serve t
 restart, merge, clear, a budget answer, a count of attempts, a review claimed, released, decided or sent on, a
 dismissed finding and an approved workflow change. `rows` in `planner/service.py` builds a goal's row: its standing,
 its cost, its moves, the stage it is in and how it ended (`goal_types.give`). `goal_types` works the stage out from
-the goal's status and plan, in place of the stored column. `GET /v1/goals` and `GET /v1/goals/{id}` both serve it, and a goal read alone reads only its own open tasks for its
-standing. `tests/tasks/test_task_rows.py` and `tests/planner/test_goal_rows.py` fail a field one route serves and the
-other lacks.
+the goal's status and plan, in place of the stored column. `GET /v1/goals` and `GET /v1/goals/{id}` both serve it,
+and a goal read alone reads only its own open tasks for its standing. `tests/tasks/test_task_rows.py` and
+`tests/planner/test_goal_rows.py` fail a field one route serves and the other lacks.
 
 **When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
 rule, served as each issue's column (`finished` in `planner/board.py`). An issue with a task is Done only when the task
