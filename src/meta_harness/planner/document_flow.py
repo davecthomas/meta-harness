@@ -42,14 +42,14 @@ async def ended(goal_id: str, how: str, who: str, deps: Deps) -> dict | None:
         goal = deps.load(goal_id)
         if goal.get("status") != goal_types.REVIEWING:
             return None
-        stop = goal_types.stop_from(goal, goal_types.kept_in(goal))
+        stop = goal_types.stop_of(goal)
         if stop not in goal_types.KEPT_STAGES:
             return goal_types.advance(goal, goal_types.PLAN, who, deps.events)
         ending = how
         if how == goal_types.REVIEWED and stop == goal_types.IMPROVE and document_fix.landed(goal_id):
             ending = goal_types.IMPROVED
         left_open = (
-            len(review_run.open_blocking(document_review.DOCUMENT, goal_id)) if how == goal_types.ACCEPTED else 0
+            len(document_review.still_blocking(document_review.rows(goal_id))) if how == goal_types.ACCEPTED else 0
         )
         return goal_types.advance(goal, goal_types.STOP, who, deps.events, ending, left_open)
 
@@ -189,7 +189,9 @@ def register(app: FastAPI, operator: Callable[..., str], deps: Deps) -> None:
         except document_lives.Unreadable:
             # The findings stay open: the plan reads the saved copy, and its read tries again.
             pass
-        left_open = len(await asyncio.to_thread(review_run.open_blocking, document_review.DOCUMENT, goal_id))
+        # Read again after the document's read, which may have revised what a merged fix applied.
+        found = await asyncio.to_thread(document_review.rows, goal_id)
+        left_open = len(document_review.still_blocking(found))
         how = goal_types.ACCEPTED if document_review.reviewed(found) else goal_types.UNREVIEWED
         moved = await ended(goal_id, how, who, deps)
         if moved is None:

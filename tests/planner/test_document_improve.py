@@ -639,7 +639,7 @@ def test_a_merged_fix_leaves_a_blocking_question_it_did_not_answer_open(world, h
     assert _statuses(goal) == {"d1-1": review_run.REVISED, "d1-2": review_run.OPEN}, (
         "a goal that is not YOLO: no answer"
     )
-    assert [f["id"] for f in review_run.open_blocking(document_review.DOCUMENT, goal["id"])] == ["d1-2"]
+    assert [f["id"] for f in document_review.still_blocking(document_review.rows(goal["id"]))] == ["d1-2"]
     assert "- d1-2 (blocking)" in str(document_review.plan_block(goal["id"]))
 
 

@@ -305,8 +305,11 @@ async def file_fix(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any, 
             "goal %s: Muxxy could not file the fix of its document: %s", goal["id"], why, extra={"problem": "work"}
         )
         ended = await asyncio.to_thread(document_fix.move, fix, document_fix.ENDED, why=why)
+        if ended is None:
+            # Another pass moved the fix first: it records what that move was, and this ending never happened.
+            return await asyncio.to_thread(document_fix.of_round, goal["id"], round_no)
         _ended(events, fix, document_fix.ENDED, why, who)
-        return ended or await asyncio.to_thread(document_fix.of_round, goal["id"], round_no)
+        return ended
 
 
 @dataclass(frozen=True)
@@ -441,7 +444,7 @@ def due(goal: dict[str, Any], blocks: bool) -> bool:
     """Whether the goal's review that just ended moves it to improve, when it stops after a stage past review: a
     finding blocks, or it stops after Improve and no fix of it has landed yet, and the review leaves a fix that was
     not filed before (document_flow.review_ended)."""
-    stop = goal_types.stop_from(goal, goal_types.kept_in(goal))
+    stop = goal_types.stop_of(goal)
     if stop == goal_types.REVIEW or not (blocks or stop == goal_types.IMPROVE):
         return False
     reviewed = _reviewed(goal["id"])

@@ -2342,7 +2342,7 @@ REVIEW_LINES: dict[str, dict[str, str]] = {
         "not_started": "The review did not start: {why}",
         "unfinished": "The review did not finish.",
         "clean": "The review looked for problems and found none.",
-        "found": "The review found {found}: {open} that {blocks}, {advice} advice, {fixed} fixed.",
+        "found": "The review found {found}: {open} that {blocks}, {advice}, {fixed} fixed.",
     },
 }
 
@@ -2373,7 +2373,8 @@ def review_line(noun: str, review: dict[str, Any], newest: Any = None) -> str:
         fixed=counts["fixed"],
         open=counts["open"],
         blocks="blocks" if counts["open"] == 1 else "block",
-        advice=counts["advice"],
+        # Advice is counted as suggestions, as the page's counts that open say it (ReviewFindings).
+        advice=f"{counts['advice']} suggestion{'' if counts['advice'] == 1 else 's'}",
         partial=words.get("partial", "") if state == "partial" else "",
     )
 

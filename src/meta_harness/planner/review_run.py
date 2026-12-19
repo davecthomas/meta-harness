@@ -291,15 +291,15 @@ def blocking(findings: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return [f for f in findings if f.get("status") == OPEN and f.get("severity") == BLOCKING]
 
 
-def groups(findings: list[dict[str, Any]]) -> dict[str, list[str]]:
+def groups(findings: list[dict[str, Any]]) -> dict[str, list[Any]]:
     """The findings' ids as a page groups them, so no page decides from a finding's fields: blocking (open, and it
     blocks), advice (open, and only advice), fixed (fixed or revised) and dismissed."""
     is_open = lambda f: f.get("status") == OPEN  # noqa: E731
     return {
-        "blocking": [f["id"] for f in blocking(findings)],
-        "advice": [f["id"] for f in findings if is_open(f) and f.get("severity") == ADVICE],
-        "fixed": [f["id"] for f in findings if f.get("status") in (FIXED, REVISED)],
-        "dismissed": [f["id"] for f in findings if f.get("status") == DISMISSED],
+        "blocking": [f.get("id") for f in blocking(findings)],
+        "advice": [f.get("id") for f in findings if is_open(f) and f.get("severity") == ADVICE],
+        "fixed": [f.get("id") for f in findings if f.get("status") in (FIXED, REVISED)],
+        "dismissed": [f.get("id") for f in findings if f.get("status") == DISMISSED],
     }
 
 
@@ -742,7 +742,8 @@ def current(subject: Subject, goal_id: str, newest: Any = None) -> dict | None:
 
 def open_blocking(subject: Subject, goal_id: str) -> list[dict]:
     """The findings that block and are still open across this run of reviews, as a page shows them (current): none
-    for a review of the version before an edit."""
+    for a review of the version before an edit. The plan's (plan_review.open_blocking): a document's reviews are
+    one run, and it counts them from its rows (document_review.still_blocking)."""
     review = current(subject, goal_id)
     return blocking(review["findings"]) if review and review["counts"]["open"] else []
 

@@ -92,7 +92,6 @@ def test_the_guard_catches_each_way_of_naming_a_stage(source: str):
     assert not _names_a_stage('need["action"] == "review"'), "the review of a pull request is no stage"
 
 
-@pytest.mark.db
 @pytest.mark.parametrize("stop", ["review", "build"])
 def test_a_reviewing_goals_wait_is_worded_from_the_stage_it_stops_after(stop: str) -> None:
     row = {"status": goal_types.REVIEWING, "goal_type": "spec", "stops_after": stop, "stage": goal_types.REVIEW}
@@ -103,6 +102,7 @@ def test_a_reviewing_goals_wait_is_worded_from_the_stage_it_stops_after(stop: st
     assert said.awaited(None, 60, stop=stop, stage=kind)["tasks"]["kind"] == kind, "the page says the stage's kind"
 
 
+@pytest.mark.db
 def test_a_goal_in_review_is_its_review_stage_until_its_review_waits_on_its_owner(world):  # noqa: F811
     client, events, _, tasks = world
     goal = document_reviews.goal(client)

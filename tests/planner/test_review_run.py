@@ -772,10 +772,10 @@ def test_a_document_reviews_line_says_what_blocks_and_has_no_line_for_a_canceled
     assert line("canceled", 2) == "The review did not finish.", "the plan's canceled line is the plan's"
     assert line() == "The review looked for problems and found none."
     assert line("done", 2, counts={"open": 1, "advice": 1}) == (
-        "The review found 2 problems: 1 that blocks, 1 advice, 0 fixed."
+        "The review found 2 problems: 1 that blocks, 1 suggestion, 0 fixed."
     )
     assert line("done", 3, counts={"open": 2, "fixed": 1}) == (
-        "The review found 3 problems: 2 that block, 0 advice, 1 fixed."
+        "The review found 3 problems: 2 that block, 0 suggestions, 1 fixed."
     )
     assert line("failed", started=False, summary="the document could not be read") == (
         "The review did not start: the document could not be read."

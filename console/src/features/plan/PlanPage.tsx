@@ -255,7 +255,8 @@ const REVIEW_SETTING = "review-setting";
 export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { plan: Plan; goal: Goal; onChanged: () => void; openInDecision?: boolean }) {
   const action = useAction();
   const review = plan.review ?? null;
-  // Which findings are which, and what the section offers, are the plan's decision's (planner/actions.py).
+  // Which findings are which is the review's (review.groups, planner/review_run.py); what the section offers is the
+  // plan's decision's (planner/actions.py).
   const decision = plan.decision;
   const planning = !!decision?.planning;
   // Each send changes the goal or its plan, and the page showing this part is told (onChanged).

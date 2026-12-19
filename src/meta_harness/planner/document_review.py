@@ -244,8 +244,12 @@ def current(goal_id: str) -> dict | None:
     spec, chars = specs.of(goal_id), shown_chars()
     text = str(spec["text"]) if spec else ""
     cut = bool(found) and document_lives.version(text) == found[-1]["version"] and is_cut(text, chars)
+    # Legacy, for one release: a page still on the bundle before fixed and dismissed reads the findings no longer
+    # open as settled. A later pull request removes it.
+    settled = [f["id"] for f in review["findings"] if f.get("status") != review_run.OPEN]
     return {
         **review,
+        "groups": {**review["groups"], "settled": settled},
         "standing": review_run.standing(found),
         "read_from": found[-1]["read_from"] if found else "",
         "shown_chars": chars if cut else None,
@@ -266,7 +270,7 @@ def asks(goal: dict) -> dict | None:
     if found and newest is not None and not owed(goal, {"version": newest}, found):
         if review_run.row_of(found, newest) is None:
             return {"blocking": 0, "why": "", "limit": goal_types.round_limit()}
-    blocking = review_run.blocking(review_run.findings_of(found))
+    blocking = still_blocking(found)
     if why := document_fix.unread(goal["id"], found):
         return {"blocking": len(blocking), "why": why, "merged": True}
     stands = review_run.standing(found)
@@ -281,13 +285,19 @@ def asks(goal: dict) -> dict | None:
     return None
 
 
+def still_blocking(found: list[dict]) -> list[dict]:
+    """The findings that block and are still open across the document's reviews (its rows, `rows`): what its need
+    counts, what Accept leaves open and what decides how its stage ended."""
+    return review_run.blocking(review_run.findings_of(found))
+
+
 def how_left(goal_id: str) -> str:
     """How the goal's document review left the document, for a stage that ends as it did (document_flow.improve):
     UNREVIEWED when no review ran, ACCEPTED while a finding that blocks is open, else REVIEWED."""
     found = rows(goal_id)
     if not reviewed(found):
         return goal_types.UNREVIEWED
-    return goal_types.ACCEPTED if review_run.blocking(review_run.findings_of(found)) else goal_types.REVIEWED
+    return goal_types.ACCEPTED if still_blocking(found) else goal_types.REVIEWED
 
 
 def plan_block(goal_id: str) -> prompts.Prompt | None:

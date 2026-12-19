@@ -22,7 +22,7 @@ const SETTLED = { id: "d1-3", kind: "risk", severity: "blocking", says: "No one 
 // The review as the planner serves it (planner/document_review.py current): its line, its findings and their groups.
 const REVIEW = {
   model: "m", rounds: 1, state: "done", standing: "blocked", read_from: "o/r docs/exports.md at commit abc123", started: true, summary: "One gap.",
-  says: "The review found 3 problems: 1 that blocks, 1 advice, 0 fixed.",
+  says: "The review found 3 problems: 1 that blocks, 1 suggestion, 0 fixed.",
   findings: [BLOCKS, ADVICE, SETTLED], groups: { blocking: ["d1-1"], advice: ["d1-2"], fixed: [], dismissed: ["d1-3"] },
   counts: { found: 3, fixed: 0, open: 1, advice: 1, dismissed: 1 },
 };

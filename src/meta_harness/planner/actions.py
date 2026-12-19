@@ -494,8 +494,12 @@ def _around(
             "action": "review_plan",
             "label": f"Review again{up_to}",
         }
+    grouped = review_run.groups((review or {}).get("findings") or [])
     around: dict = {
         "planning": planning,
+        # Legacy, for one release: a page still on the bundle before the review served its own groups
+        # (review_run.current) reads the plan's open findings here. A later pull request removes it.
+        "findings": {"blocking": grouped["blocking"], "advice": grouped["advice"], "fixed": grouped["fixed"]},
         "review_first": state == "running" or bool(((review or {}).get("counts") or {}).get("open")),
         "review_button": review_button,
         "review_again": review_again,

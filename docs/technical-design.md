@@ -2008,7 +2008,9 @@ its own file, since System health knows a problem by its file and words. `plan_r
 has: its prompt, when a plan is owed a review (`owed`), when it is about to start one (`standing`'s `due`), and
 revising the plan for the findings. The console draws both reviews with one component
 (`console/src/features/plan/ReviewFindings.tsx`): the line, each open finding that blocks as a card, and what is
-fixed, advice or dismissed as counts that open.
+fixed, advice or dismissed as counts that open. For one release, while a tab may still run the bundle from before,
+the plan's decision also serves the plan's groups as `findings` (`actions._around`) and the document's review serves
+the findings no longer open as `groups.settled`.
 
 A start that finds a review of the version recorded first records nothing and cancels the task it made. A subject
 may let a person have a finished version reviewed again (`Subject.may_review`, given the version's row). That

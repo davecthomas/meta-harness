@@ -80,7 +80,7 @@ class Review:
         if asked is None:
             return None
         blocking = int(asked.get("blocking") or 0)
-        stop = goal_types.stop_from(goal, goal_types.kept_in(goal))
+        stop = goal_types.stop_of(goal)
         return {
             "action": actions.REVIEW_DOCUMENT,
             "blocking": blocking,
