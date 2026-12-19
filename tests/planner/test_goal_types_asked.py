@@ -12,11 +12,12 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors, owners
 from meta_harness.health import settings as health_settings
-from meta_harness.planner import goal_moves, goal_types, intake, later_work, self_healing, specs, started_items, store
-from meta_harness.planner import watch
+from meta_harness.planner import actions, goal_moves, goal_types, intake, later_work, self_healing, specs
+from meta_harness.planner import started_items, store, watch
 
+from .test_goal_budget import _goal, _sweep
 from .test_planner import OPERATOR, REPO, migrated, registry  # noqa: F401
-from .test_planning import _feature, _planned, draft, world  # noqa: F401
+from .test_planning import CHECKS, _decided, _feature, _planned, draft, planned, untracked, world  # noqa: F401
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "meta_harness"
 WATCH = {"repos": [], "since": "2026-12-01T00:00:00+00:00", "stopped_at": None}
@@ -59,6 +60,39 @@ def test_no_code_but_goal_types_reads_a_goals_plan_only():
     )
 
 
+def _reads_modality(node: ast.AST) -> bool:
+    """Whether the node reads a modality: goal.get("modality"), goal["modality"], body.modality or a name modality."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+        return bool(node.args) and isinstance(node.args[0], ast.Constant) and node.args[0].value == "modality"
+    if isinstance(node, ast.Subscript):
+        return isinstance(node.slice, ast.Constant) and node.slice.value == "modality"
+    return (isinstance(node, ast.Attribute) and node.attr == "modality") or (
+        isinstance(node, ast.Name) and node.id == "modality"
+    )
+
+
+def _names_feature(node: ast.AST) -> bool:
+    """Whether the node is the planned modality's name, "feature", alone or in a tuple, list or set."""
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return any(_names_feature(one) for one in node.elts)
+    return isinstance(node, ast.Constant) and node.value == "feature"
+
+
+def _plans_from_text_by_hand(node: ast.AST) -> bool:
+    """Whether the node works out by hand whether a goal plans from text: it reads PLANNED_MODALITIES, imports it,
+    or compares a modality with "feature"."""
+    if isinstance(node, ast.Attribute) and node.attr == "PLANNED_MODALITIES":
+        return True
+    if isinstance(node, ast.Name) and node.id == "PLANNED_MODALITIES":
+        return True
+    if isinstance(node, ast.ImportFrom):
+        return any(alias.name == "PLANNED_MODALITIES" for alias in node.names)
+    if isinstance(node, ast.Compare):
+        sides = [node.left, *node.comparators]
+        return any(_names_feature(side) for side in sides) and any(_reads_modality(side) for side in sides)
+    return False
+
+
 def test_no_code_but_goal_types_works_out_whether_a_goal_plans_from_text():
     # A planned modality planning from text is the rule specs.from_text and goal_types.plans_from_text ask
     # goal_types for. store.py defines the modalities.
@@ -67,12 +101,122 @@ def test_no_code_but_goal_types_works_out_whether_a_goal_plans_from_text():
         for name, tree in _modules()
         if name != "planner/store.py"
         for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute) and node.attr == "PLANNED_MODALITIES"
+        if _plans_from_text_by_hand(node)
     ]
     assert found == [], (
-        f"{found} read PLANNED_MODALITIES to tell whether a goal plans from text. Ask goal_types: "
+        f"{found} work out from a goal's modality whether it plans from text. Ask goal_types: "
         "plans_from_text for a goal not saved yet, specs.from_text for a saved one."
     )
+
+
+def test_the_plans_from_text_guard_finds_each_way_of_working_it_out_by_hand():
+    caught = [
+        "goal['modality'] in store.PLANNED_MODALITIES",
+        "from meta_harness.planner.store import PLANNED_MODALITIES",
+        "goal.get('modality') == 'feature'",
+        "body.modality in ('feature', 'fix')",
+        "'feature' != modality",
+    ]
+    passed = ["kind == 'feature'", "task_type == 'feature'", "goal.get('modality') == 'fix'"]
+    assert [any(_plans_from_text_by_hand(n) for n in ast.walk(ast.parse(code))) for code in caught] == [True] * 5
+    assert [any(_plans_from_text_by_hand(n) for n in ast.walk(ast.parse(code))) for code in passed] == [False] * 3
+
+
+# The readers of a goal's watch as its state: whether it is on now, its repos, when it last read and what it holds.
+# Each file named reads it throughout; each function named reads it there. tasks/spend.py's watching is the task
+# service's sum of a goal's spend, which the scheduler and run service share and which reads a goal the planner
+# serves, with no type columns: every watching type has a watch.
+WATCH_STATE_FILES = ("planner/watch.py", "planner/label_watch.py")
+WATCH_STATE_FUNCTIONS = (
+    ("planner/goal_moves.py", "watching"),
+    ("planner/service.py", "watch_of"),
+    ("tasks/spend.py", "watching"),
+)
+
+
+def _reads_watch(node: ast.AST) -> bool:
+    """Whether the node reads a goal's watch: goal.get("watch") or goal["watch"]."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+        return bool(node.args) and isinstance(node.args[0], ast.Constant) and node.args[0].value == "watch"
+    if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+        return isinstance(node.slice, ast.Constant) and node.slice.value == "watch"
+    return False
+
+
+def _tested(node: ast.AST) -> list[ast.AST]:
+    """The expressions the node tests for truth: an if's, a loop's, a ternary's and an assert's test, a
+    comprehension's conditions, each operand of and, or and not, and what bool() is given."""
+    if isinstance(node, (ast.If, ast.While, ast.IfExp, ast.Assert)):
+        return [node.test]
+    if isinstance(node, ast.comprehension):
+        return list(node.ifs)
+    if isinstance(node, ast.BoolOp):
+        return list(node.values)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return [node.operand]
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "bool":
+        return list(node.args[:1])
+    return []
+
+
+def _watch_truth_tests(tree: ast.AST) -> list[tuple[int, str]]:
+    """Each truth test of a goal's watch in the module, by its line and the function it is in ("" at the top): of a
+    read of the watch, or of a name a read of the watch was given in the same function."""
+    found: list[tuple[int, str]] = []
+
+    def visit(scope: ast.AST, function: str) -> None:
+        held = {
+            target.id
+            for node in ast.walk(scope)
+            if isinstance(node, ast.Assign) and _reads_watch(node.value)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
+        for node in ast.iter_child_nodes(scope):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(node, node.name)
+                continue
+            for inner in ast.walk(node):
+                if isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)) and inner is not node:
+                    continue
+                for tested in _tested(inner):
+                    if _reads_watch(tested) or (isinstance(tested, ast.Name) and tested.id in held):
+                        found.append((tested.lineno, function))
+
+    visit(tree, "")
+    return sorted(set(found))
+
+
+def test_no_code_but_goal_types_and_the_readers_of_its_state_tests_a_goals_watch():
+    # Whether a goal's issues come in by a watch is its type (goal_types.takes_in). Whether the watch is on now, its
+    # repos and when it last read are its state, which the readers named above keep.
+    found = [
+        f"{name}:{line} ({function or 'module'})"
+        for name, tree in _modules()
+        if name not in WATCH_STATE_FILES
+        for line, function in _watch_truth_tests(tree)
+        if (name, function) not in WATCH_STATE_FUNCTIONS
+    ]
+    assert found == [], (
+        f"{found} test a goal's watch. Ask goal_types.takes_in whether its issues come in by a watch, or "
+        "goal_moves.watching whether the watch is on now."
+    )
+
+
+def test_the_watch_guard_finds_a_test_of_the_watch_and_of_a_name_that_holds_it():
+    code = """
+def a(goal):
+    if goal.get("watch"):
+        return 1
+def b(goal):
+    watch = goal["watch"]
+    return bool(watch) and not watch.get("stopped_at")
+def c(goal):
+    return (goal.get("watch") or {}).get("repos")
+def d(goal):
+    return goal.get("watch")
+"""
+    assert _watch_truth_tests(ast.parse(code)) == [(3, "a"), (7, "b"), (9, "c")]
 
 
 @pytest.mark.parametrize(
@@ -375,3 +519,91 @@ def test_a_goal_started_from_whats_left_is_shown_with_its_stage_and_ending():
         "ending": "planned",
     }
     assert set(goal_types.ASKED_COLUMNS) <= set(row), "the query reads every column the questions of a row read"
+
+
+def test_the_drafting_note_says_new_issues_wait_as_goal_types_says(monkeypatch):
+    goal = {"id": "g", "status": "planning", "intake_at": APPROVED, "autonomy": "standard"}
+    assert "New issues wait" not in actions._drafting_note(goal, None)
+
+    monkeypatch.setattr(goal_types, "takes_in", lambda goal: True)
+
+    assert "New issues wait" in actions._drafting_note(goal, None)
+
+
+@pytest.mark.db
+def test_the_sweep_lists_a_goals_label_only_when_goal_types_says_its_issues_do_not_come_in_by_a_watch(
+    world,  # noqa: F811
+    monkeypatch,
+):
+    client, _, tracker, _ = world
+    goal = _goal(client, tracker)
+    listed: list[str] = []
+    list_open = tracker.list_open
+
+    async def listing(repo: str, label: str) -> list:
+        listed.append(label)
+        return await list_open(repo, label)
+
+    monkeypatch.setattr(tracker, "list_open", listing)
+    _sweep(client, goal)
+    assert goal["label"] in listed
+    listed.clear()
+
+    monkeypatch.setattr(goal_types, "takes_in", lambda goal: True)
+    _sweep(client, goal)
+
+    assert goal["label"] not in listed
+
+
+@pytest.mark.db
+def test_a_goal_with_no_issue_to_plan_waits_in_planning_when_goal_types_says_a_watch_brings_them(
+    world,  # noqa: F811
+    real_plans,
+    monkeypatch,
+):
+    client, *_ = world
+    body = {"statement": "Fix bugs", "repos": [REPO], "label": f"bug-{uuid.uuid4().hex[:6]}"}
+    assert client.post("/v1/goals", json=body, headers=OPERATOR).json()["status"] == "paused"
+
+    monkeypatch.setattr(goal_types, "takes_in", lambda goal: True)
+    waiting = client.post("/v1/goals", json={**body, "label": f"bug-{uuid.uuid4().hex[:6]}"}, headers=OPERATOR)
+
+    assert waiting.json()["status"] == "planning"
+
+
+@pytest.mark.db
+def test_a_new_goals_source_is_the_prompt_when_goal_types_says_it_plans_from_text(world, monkeypatch):  # noqa: F811
+    client, *_ = world
+    label = f"bug-{uuid.uuid4().hex[:6]}"
+    body = {"statement": "Fix bugs", "repos": [REPO], "label": label, "start": False}
+    assert client.post("/v1/goals", json=body, headers=OPERATOR).json()["source"] == [label]
+
+    monkeypatch.setattr(goal_types, "plans_from_text", lambda modality, has_spec: True)
+    made = client.post("/v1/goals", json=body, headers=OPERATOR)
+
+    assert made.status_code == 201, made.text
+    assert made.json()["source"] == ["prompt"]
+
+
+@pytest.mark.db
+def test_a_plan_again_whose_run_cannot_start_goes_back_to_waiting_when_goal_types_says_it_stops_after_its_plan(
+    planned,  # noqa: F811
+    monkeypatch,
+):
+    from meta_harness.planner import planning
+
+    client, events, github, tasks, _ = planned
+    goal, _, _ = _decided(client, events, tasks, github)
+    client.patch(f"/v1/goals/{goal['id']}", json={"autonomy": "full"}, headers=OPERATOR)
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+
+    async def refused(*args, **kwargs):
+        raise planning.PlanError("planning has spent what it may on this goal without asking")
+
+    monkeypatch.setattr(planning, "start", refused)
+    monkeypatch.setattr(goal_types, "stops_after_plan", lambda goal: True)
+    late = github.add(REPO, 1_000_000 + uuid.uuid4().int % 10**12, labels=[goal["label"]], body=f"Later.\n\n{CHECKS}")
+    swept = client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).json()
+
+    assert swept["unplanned"] == [late]
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "paused"

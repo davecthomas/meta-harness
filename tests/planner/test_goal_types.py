@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import db, owners
 from meta_harness.config import store as config_store
 from meta_harness.health import settings as health_settings
-from meta_harness.planner import goal_types, self_healing, specs, store
+from meta_harness.planner import goal_types, specs, store
 
 from .test_planner import OPERATOR, REPO, _label, migrated, registry  # noqa: F401
 from .test_planning import _feature, _planned, draft, world  # noqa: F401
@@ -31,12 +31,15 @@ def kept(goal_id: str) -> tuple[str | None, str | None]:
 
 
 def agrees(conn: psycopg.Connection, goal: dict, kind: str) -> None:
-    """The goal's type agrees with the rules the planner's decisions still read: spec or describe exactly when it
-    plans from text (specs.from_text), watch or self_healing exactly when it takes in issues (goal_types.takes_in), and
-    self_healing exactly when it is the Self-healing system (self_healing.is_goal)."""
-    assert (kind in ("spec", "describe")) == specs.from_text(conn, goal), (kind, "from_text")
-    assert (kind in ("watch", "self_healing")) == goal_types.takes_in(goal), (kind, "takes_in")
-    assert (kind == "self_healing") == self_healing.is_goal(goal), (kind, "is_goal")
+    """The goal's type agrees with the rules its fields said before goal types: spec or describe exactly when it plans
+    from text (a planned modality, or a specification saved), watch or self_healing exactly when it has a watch, and
+    self_healing exactly when it is a sysadmin goal that watches System health's label."""
+    from_text = goal["modality"] in store.PLANNED_MODALITIES or specs.get(conn, goal["id"]) is not None
+    watches = bool(goal.get("watch"))
+    healing = goal.get("audience") == owners.SYSADMIN and watches and str(goal.get("label")).lower() == HEALTH.lower()
+    assert (kind in ("spec", "describe")) == from_text, (kind, "from_text")
+    assert (kind in ("watch", "self_healing")) == watches, (kind, "watch")
+    assert (kind == "self_healing") == healing, (kind, "self_healing")
 
 
 @pytest.fixture
