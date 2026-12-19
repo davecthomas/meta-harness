@@ -134,6 +134,8 @@ def test_the_line_at_the_top_says_what_muxxy_does_at_each_stage(world, host):  #
     fix = _fix_task(tasks, goal)
     fix.update(pr_url=PR, status="running")
     document_reviews.turn(client)
+    served = _read(client, goal)["standing"]
+    assert (served["reason"], served["ask"]) == said.stage("improve", "pull", 7), "its task is open: it is fixing"
     assert stages.standing(_row(goal), [fix]).works == said.stage("improve", "pull", 7)
     assert stages.standing(_row(goal), []).works == said.stage("improve", "merged"), (
         "its task closed with its pull request: the line says the fix merged before the next pass records it"

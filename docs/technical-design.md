@@ -1401,7 +1401,7 @@ ending only its color and meaning. A stage line under the badge
 
 A goal that stopped after a stage offers a button for each later stop, and each moves the stop there and runs the
 next stage, through the resume route with the stop picked (`POST /v1/goals/{id}/resume` with `{"stop": ...}`,
-`document_flow.next_stage`). A stop the goal no longer offers is answered with `said.MOVED_ON`; with no body the goal
+`document_flow.next_stage`). For a stop the goal no longer offers, the route says `said.MOVED_ON`; with no body the goal
 goes on to its next stage, as a page from before the pick asks. **Improve** (the move `improve_document`) moves a goal
 that stopped after its review to `improve`, sets its stop to `improve` and runs the improve stage
 (`service.improve_document`). **Plan** (the move `plan_document`) moves a goal that stopped after its review or its
