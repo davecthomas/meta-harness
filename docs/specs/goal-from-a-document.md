@@ -49,8 +49,9 @@ author.
 
 Where the document lives decides how the change lands:
 
-- **A file in the goal's repo:** one `docs` task, through the usual task, review and pull request path. Muxxy
-  posts each question on the pull request as a comment at its line (`CodeHost.comment_on_lines`).
+- **A file in the goal's repo:** one issue, filed through the issue builder (`issue_builder.write`) in the goal's
+  tracker. Its task opens the pull request through the usual task, review and pull request path. Muxxy posts each
+  question on the pull request as a comment at its line (`CodeHost.comment_on_lines`).
 - **An epic or issue:** Muxxy rewrites its description through the goal's tracker and `outbound.prepare`, and
   comments with what changed and the questions.
 - **An upload:** the new text becomes the goal's spec, and the goal page shows what changed.
@@ -69,10 +70,32 @@ fix, and for at most the plan review's round limit (`adversarial_review.max_roun
 that, or a blocking question, waits on the owner with Review again and Accept as it is. The author answers a
 question by changing the document, then presses Review again.
 
+## The board
+
+The board's columns stay as they are. Each shows where one issue's work stands (`planner/board.py`), and that means
+the same in every goal type. A type changes which cards appear and when.
+
+- **Review:** the goal has no issues yet, as during planning now. The goal's banner says it is reviewing, and the
+  findings are on the goal page. A blocking finding is a need in Needs you and the banner, as a plan's approval is.
+- **Improve:** the fix issue for a file gets an ordinary card. It moves Queued, Running, In review, Done, and sits
+  in Needs attention when its pull request waits on you. An epic, an issue or an upload gets no fix issue, and its
+  Apply is a need, as a review's wait is.
+- **Plan and build:** as now.
+
+A stage line on the goal page reads Review · Improve · Plan · Build. It marks the stage the goal is in and the one
+it stops after, from what the planner serves.
+
 ## Architecture
 
-- **The stages are a state machine in one module.** One table lists the stages (review, improve, plan,
-  build) and the moves
+- **Each goal type is one definition, in code.** A module holds the list of goal types, one record each: its
+  stages in order and the ones it may stop after, how its work comes in (a label sweep, a watch, a document, a
+  description, or System health), who may start it, and its step 1 card and endings in `said.py`. A goal stores its
+  type. Code asks the type's definition in place of working it out from `plan_only`, `from_text`,
+  `intake.takes_in` or `watch.watching`. Today's five types join the list as they work now. The spec type, shown as
+  "A document", adds review and improve. A type's settings that people tune, such as its round limit or its default
+  stop, go in `config/` under the type's name. Who may see a goal (`audience`) stays out: the read-only access spec
+  owns it.
+- **The stages are a state machine in the same module.** One table lists each type's stages and the moves
   between them, as `store.GOAL_MOVES` lists the statuses' moves. The module checks a move against the table and
   against the stage it read, in one write, as `move_with` does for a status, so two passes moving at once make one move.
   A repeated move changes nothing. Each move records one event, of a new registered type. No other code reads
@@ -89,7 +112,7 @@ question by changing the document, then presses Review again.
   the issue's update time, or the upload. Muxxy reviews the same version again only when a person asks. Findings
   keep their ids across reviews, so `previous` can mark each fixed or open.
 - **Where the document lives is one interface with three adapters.** Each source reads the document's current text
-  and version, posts the findings and questions, and lands the improved text: a repo file through a `docs` task's
+  and version, posts the findings and questions, and lands the improved text: a repo file through the fix issue's
   pull request and `code_hosts.of(work)`, an epic or issue through the goal's tracker and `outbound.prepare`, and
   an upload as the goal's spec. A file picked from the goal's repo keeps its path as the spec's name
   (`SpecField.tsx`), so the pull request edits that file in that repo. The goal also
@@ -98,7 +121,7 @@ question by changing the document, then presses Review again.
   `ai.ask`. The review's spend counts in what planning may spend unasked (`planning_spend.py`). Background work
   runs through `passes`. Each error class takes a kind from `errors.py` and says what to do. Sentences live in
   `said.py`, the wait in `planner/actions.py`, and a new table in `row_rules.py`.
-- **Old and new code run side by side during a deploy.** Migrations only add. Until step 7, new code writes
+- **Old and new code run side by side during a deploy.** Migrations only add. Until step 8, new code writes
   `plan_only` beside the new column, so code from before still stops a plan-only goal. The review's prompt is a
   new prompt, and `tests/events/registered_schemas.json` holds each new event type.
 - **A stage never waits on nothing.** A goal in review with no review run starts one on the planner's next pass,
@@ -108,6 +131,10 @@ question by changing the document, then presses Review again.
 ## Refactor: from today's spec goal to this design
 
 ### How it works today
+
+A goal stores no type. Step 1's five choices live only in the console (`steps/sources.ts`), and the server works
+the type out again from separate fields wherever it needs it: `plan_only` (33 lines in 7 files), `from_text` (17 in
+4), `intake.takes_in` (9 in 5) and `watch.watching` (8 in 4).
 
 A spec goal has no named stages. Each place that needs to know where it stands works it out from three values:
 `plan_only`, the goal's status and `plan_approved_at`. Those places are:
@@ -125,30 +152,35 @@ All of it assumes a plan.
 
 ### Steps
 
-Each step is one pull request and leaves the product working. Steps 1 to 3 change nothing a person sees.
+Each step is one pull request and leaves the product working. Steps 1 to 4 change nothing a person sees.
 
-1. **Name the stages, with no change in behavior.** A new planner module owns a document goal's stages (plan and
-   build, for now), the stage it stops after, and the move when a stage ends. Every place in the list above asks
-   it, in place of reading the three values itself. The planner serves the stage and how the goal ended, and the
-   console's `goalStatus` reads that. The existing tests pass unchanged.
-2. **Store the stop and the source.** A new goal column holds the stage the goal stops after, and the goal records
+1. **Store each goal's type.** A new goal column holds it, and a new planner module holds the list of goal types,
+   with today's five as they work now (plan and build). A goal with no type, from before or made by old code during
+   a deploy, gets it worked out from today's fields, in the module and nowhere else. The planner serves the list.
+2. **Ask the type, with no change in behavior.** Every place that works out a goal's type or stage from the fields
+   above asks the module instead. A field that also holds state, such as whether a watch is on, keeps that part.
+   The planner serves each goal's stage and how it ended, and the console's `goalStatus` reads that. The existing
+   tests pass unchanged.
+3. **Store the stop and the source.** A new goal column holds the stage the goal stops after, and the goal records
    which source its document came from (Architecture). A goal from before reads
-   `plan_only` through the module (true means plan). Step 4's plan-only switch writes the column.
-3. **One review run for two reviews.** Split `plan_review.py`. What any review run needs (the reviewers in order,
+   `plan_only` through the module (true means plan). New goal's plan-only switch writes the column.
+4. **One review run for two reviews.** Split `plan_review.py`. What any review run needs (the reviewers in order,
    the read-only task, the skill in its prompt, reading `submit_review`, rows by version, cancel and rounds)
    becomes a shared part. What only a plan needs (its prompt, when a plan is due one, revising the plan for the
    findings) stays. The plan review works as now, and its tests pass unchanged.
-4. **Add the review stage.** The module puts review before plan, under the `reviewing` status. The document review
-   is the shared review run's second user, with the `document-review` skill, listed in `config/skills/locked.json`.
+5. **Add the review stage.** The module puts review before plan in the spec type, under the `reviewing` status.
+   The document review is the shared review run's second user, with the `document-review` skill, listed in
+   `config/skills/locked.json`.
    The wait on a blocking finding is a new action in `planner/actions.py`, with its sentence and its three
    buttons. The goal page shows the findings with the plan review's view of findings, and an epic or issue gets
    its comment.
-5. **Add the improve stage.** The module puts improve after review, with the `document-improve` skill, also
+6. **Add the improve stage.** The module puts improve after review, with the `document-improve` skill, also
    locked. Each source lands the change as Improve says, the goal's autonomy decides who finishes it, and a landed
    change starts the next review, within the round limit.
-6. **The console.** Step 1's card, Stop after with its four stages in place of the plan-only switch, Apply for an
-   epic's or upload's new text, each ending, and the next stage's button.
-7. **Remove `plan_only`,** in a later pull request, once no running code reads it (AGENTS.md).
+7. **The console.** Step 1 draws its cards from the served list of goal types. Then the "A document" card, Stop
+   after with its four stages in place of the plan-only switch, Apply for an epic's or upload's new text, each
+   ending, the next stage's button, and the stage line.
+8. **Remove `plan_only`,** in a later pull request, once no running code reads it (AGENTS.md).
 
 ## Checks
 
@@ -162,8 +194,13 @@ Each step is one pull request and leaves the product working. Steps 1 to 3 chang
 - Stop after Plan stops as `plan_only` did, and a goal from before with `plan_only` still does.
 - Stop after Build: review, improve when the review found something, plan, then build.
 - The review run uses the task policy's reviewers.
-- The console: the card in step 1, Stop after in step 4, Apply, each ending, and the next stage's button.
-- After steps 1 and 3, the existing tests pass unchanged.
+- The console: step 1's cards from the served list, Stop after in step 4, Apply, each ending, the next stage's
+  button, and the stage line.
+- After steps 1, 2 and 4, the existing tests pass unchanged.
+- Each of today's goals gets the type it works as now, from its fields, and no code outside the module reads those
+  fields to decide a goal's type.
+- The board keeps its columns. The fix issue for a file moves through them, and the stage line shows the stage and
+  the stop.
 - Each allowed and each refused move in the stage table has a test. The shared review run's tests run against both
   subjects.
 - `docs/technical-design.md` says what changed.
