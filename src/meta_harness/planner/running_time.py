@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from meta_harness.planner import intake, planning_spend
+from meta_harness.planner import goal_types, planning_spend
 
 # While the goal has one of these statuses, time does not count.
 STOPPED_STATUSES = frozenset({"paused", "met", "canceled"})
@@ -68,7 +68,7 @@ def _total(goal: dict, events: list[dict], now: datetime) -> tuple[float | None,
     plan_times = [_time(e.get("time_utc")) for e in ordered if e["event_type"] == "plan_requested"]
     plan_times = [t for t in plan_times if t is not None]
     started_at = _time(goal.get("started_at"))
-    if intake.takes_in(goal):
+    if goal_types.takes_in(goal):
         # A watching goal's first plan is saved with no planning run, and its intakes plan while it is active:
         # it starts when it starts, or at a planning run from before it watched.
         begins = [t for t in (*plan_times, started_at) if t is not None]

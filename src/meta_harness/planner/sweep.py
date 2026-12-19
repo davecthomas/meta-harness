@@ -117,6 +117,7 @@ from meta_harness.planner import (
     epics,
     filings,
     goal_moves,
+    goal_types,
     intake,
     issue_repo,
     later_work,
@@ -221,7 +222,7 @@ async def sweep_goal(
             # the repo. It takes the issues an operator added by ref, and those assigned to the meta-harness
             # in the tracker when the goal asked for them.
             # A goal with a watch lists none by label either: the watch adds its label's issues to it.
-            by_label = goal["label"] and not goal.get("watch")
+            by_label = goal["label"] and not goal_types.takes_in(goal)
             issues = await tracker.list_open(repo, goal["label"]) if by_label else []
             issues = await epics.without([*issues, *await tracker.list_assigned(repo)])
         except TrackerError as err:
@@ -446,7 +447,7 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
     if watch.watching(goal):
         return
     links = await asyncio.to_thread(_links, goal["id"])
-    stopped_empty = bool(goal.get("watch")) and not links
+    stopped_empty = goal_types.takes_in(goal) and not links
     if goal["status"] != "active" or not (stopped_empty or issues_done(links, goal)):
         return
     left = {link["task_id"] for link in links if link.get("set_aside") and link.get("task_id")}
@@ -462,7 +463,7 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
     # The label may have picked up an issue since the sweep listed it: look once more before closing the goal.
     # A goal that stopped watching ends with what it holds.
     by_ref = {link["ref"]: link for link in links}
-    for repo in goal["repos"] if goal["label"] and not goal.get("watch") else []:
+    for repo in goal["repos"] if goal["label"] and not goal_types.takes_in(goal) else []:
         try:
             issues = await epics.without(await goal_tracker(tracker, goal).list_open(repo, goal["label"]))
         except TrackerError as err:
@@ -788,7 +789,7 @@ async def _take_in_one(
                 result.held.append(issue.ref)
             return
     if not covered:
-        if intake.takes_in(goal):
+        if goal_types.takes_in(goal):
             reason = intake.HELD
         elif aside.asks_nobody(goal):
             reason = "it joined the goal after its plan was approved. The goal is planned again to take it in"
@@ -918,7 +919,7 @@ async def new_task(tasks: TaskClient, goal: dict, ref: str, ran_before: bool = F
     made = await asyncio.to_thread(
         tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], **fields
     )
-    if goal.get("watch") and made.get("status") == "closed":
+    if goal_types.takes_in(goal) and made.get("status") == "closed":
         # An issue the goal fixed that was opened again (label_watch.py): the task service answers with the
         # task it has, closed. Make it over from the issue as it is now, so its new pull request closes the issue
         # again and its earlier runs stay in its history.

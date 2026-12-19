@@ -2177,8 +2177,9 @@ def awaited(
     """What a goal's page says of the work it waits for: the sentences for a goal with no tasks and for one with
     no issues, each served with `until`, the time of the goal's next sweep. That is the last sweep's time plus the
     planner's interval; with no sweep yet, or no timed sweep, no time is promised. planning: the goal's plan
-    waits for approval, which only then its tasks wait on. plan_only: approving it writes issues and builds
-    nothing. approves_itself: Muxxy approves the plan (YOLO), not the goal's owner."""
+    waits for approval, which only then its tasks wait on. plan_only: the goal stops after its plan
+    (goal_types.stops_after), so approving it writes issues and builds nothing. approves_itself: Muxxy approves the
+    plan (YOLO), not the goal's owner."""
     facts: dict[str, Any] = {}
     try:
         when = datetime.fromisoformat(swept_at).astimezone(UTC) + timedelta(seconds=interval) if swept_at else None

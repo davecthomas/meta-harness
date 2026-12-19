@@ -30,7 +30,7 @@ import re
 from typing import Any, Awaitable, Callable
 
 from meta_harness import db, outbound, prompts
-from meta_harness.planner import goal_moves, plans, store
+from meta_harness.planner import goal_moves, goal_types, plans, store
 
 # How a planning run starts a gap that names work for a later plan (config/prompts/plan-goal-later.txt).
 OPENING = "Later:"
@@ -63,9 +63,10 @@ def check(config: dict[str, Any]) -> list[str]:
 
 
 def applies(goal: dict[str, Any]) -> bool:
-    """Whether the goal is built a few tasks at a time. A goal that only plans is asked for every task now,
-    since nothing is built that a later plan could follow. A watching goal takes its issues in as they come."""
-    return not goal.get("plan_only") and not goal.get("watch")
+    """Whether the goal is built a few tasks at a time. A goal that stops after its plan is asked for every task
+    now, since nothing is built that a later plan could follow. A watching goal takes its issues in as they come
+    (goal_types)."""
+    return not goal_types.stops_after_plan(goal) and not goal_types.takes_in(goal)
 
 
 def rule(config: dict[str, Any]) -> prompts.Prompt:

@@ -12,6 +12,12 @@ stop from `plan_only`, and its stage from its status and its plan's approval. As
 worked-out type of each goal with none, once (`store_worked_out`).
 
 `plan_only` is written beside the stop (`stop_fields`), so code from before stops a goal that stops after plan.
+
+Code asks this module what kind of goal a goal is and where it stands, and reads none of the fields that said so
+before. Most code holds a goal's row and no connection, so the questions of a row read what the row carries (ROW):
+`takes_in` (its issues come in by a watch), `stops_after_plan`, and `ending` (how a goal that stopped after a stage
+ended). `give` serves the stage and the ending on every goal row the planner serves. `plans_from_text` answers for a
+goal not saved yet, from what was sent.
 """
 
 import dataclasses
@@ -23,10 +29,12 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
 from meta_harness import db, work
-from meta_harness.planner import self_healing, store
+from meta_harness.planner import store
 
 # The stages, in the order a goal's work goes through them.
 PLAN, BUILD = "plan", "build"
+# How a goal that stopped after its plan ended: planned, until Build this plan moves its stop on.
+PLANNED = "planned"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -58,6 +66,10 @@ WATCH = GoalType("watch", (PLAN, BUILD), (BUILD,), "watch")
 SELF_HEALING = GoalType("self_healing", (PLAN, BUILD), (BUILD,), "system_health", sysadmin=True)
 TYPES = (ISSUES, SPEC, DESCRIBE, WATCH, SELF_HEALING)
 _BY_NAME = {kind.name: kind for kind in TYPES}
+# The types whose issues come in as they come, by a watch of a label, through an intake (intake.py).
+WATCHING = (WATCH, SELF_HEALING)
+# The types that plan their issues from text, a document or what the person describes, so they need no open issue.
+FROM_TEXT = (SPEC, DESCRIBE)
 
 
 def worked_out(goal: Mapping[str, Any], has_spec: bool) -> GoalType:
@@ -65,6 +77,9 @@ def worked_out(goal: Mapping[str, Any], has_spec: bool) -> GoalType:
     health's label on a sysadmin goal is the Self-healing system, and any other watch watches a label. A goal with a
     specification is planned from it, one with a planned modality from its description, and the rest work on issues
     that exist. has_spec: whether the goal has a specification saved, or is being saved with one."""
+    # self_healing imports watch and goal_moves, which ask this module: it is imported where it is used.
+    from meta_harness.planner import self_healing
+
     if goal.get("watch"):
         return SELF_HEALING if self_healing.is_goal(dict(goal)) else WATCH
     if has_spec:
@@ -83,6 +98,12 @@ class Stored:
     stops_after: str | None = None
     stage: str | None = None
     has_spec: bool = False
+
+
+# What a goal row carries of what the goal stores: none of it, since the rows leave those columns out
+# (store.TYPE_COLUMNS). A question of a row reads plan_only, which stop_fields writes beside the stop for readers of
+# the row, its status and plan for its stage, which no code writes yet, and the fields its type is worked out from.
+ROW = Stored()
 
 
 def stored(conn: psycopg.Connection, goal_id: str) -> Stored:
@@ -127,6 +148,42 @@ def stage_from(goal: Mapping[str, Any], kept: Stored) -> str:
     if status == "planning" or (status not in PAST_THE_PLAN and not goal.get("plan_approved_at")):
         return PLAN
     return PLAN if stop_from(goal, kept) == PLAN else BUILD
+
+
+def takes_in(goal: Mapping[str, Any]) -> bool:
+    """Whether the goal's issues come in as they come, by its watch, through an intake (intake.py): it watches a label
+    or is the Self-healing system, with its watch on or stopped. Such a goal never moves to planning. A watch makes
+    its type one of those before a specification could (worked_out), so the row says it. Whether the watch is on now
+    is the goal's state, which goal_moves.watching says."""
+    return type_from(goal, ROW) in WATCHING
+
+
+def plans_from_text(modality: str | None, has_spec: bool) -> bool:
+    """Whether a goal sent with this modality, and with a specification or none, plans its issues from text
+    (worked_out, FROM_TEXT): a specification is broken down, and a planned modality drafts the issues from the goal's
+    description. Such a goal needs no open issue and no label. For a goal not saved yet: a saved goal's type is
+    `of`'s."""
+    return worked_out({"modality": modality}, has_spec) in FROM_TEXT
+
+
+def stops_after_plan(goal: Mapping[str, Any]) -> bool:
+    """Whether the goal stops after its plan, as its row says (stop_from, ROW)."""
+    return stop_from(goal, ROW) == PLAN
+
+
+def ending(goal: Mapping[str, Any]) -> str | None:
+    """How the goal ended, when it stopped after a stage and waits there: planned, once a goal that stops after its
+    plan has that plan approved and pauses (service.activate), until Build this plan moves its stop on. None for any
+    other goal: met and canceled say how one that ended its work ended."""
+    stopped = goal.get("status") == "paused" and bool(goal.get("plan_approved_at"))
+    return PLANNED if stopped and stops_after_plan(goal) else None
+
+
+def give(goals: list[dict[str, Any]]) -> None:
+    """Put on each goal row the stage it is in (`stage`) and how it ended (`ending`), as its row says them, so the
+    console reads them in place of working them out. Called on the rows every page shows (service.rows)."""
+    for goal in goals:
+        goal["stage"], goal["ending"] = stage_from(goal, ROW), ending(goal)
 
 
 def of(conn: psycopg.Connection, goal: Mapping[str, Any]) -> GoalType:
@@ -175,11 +232,17 @@ def stop_fields(stop: str) -> dict[str, Any]:
     return {"stops_after": stop, "plan_only": stop == PLAN}
 
 
+def asked_stop(kind: GoalType, plan_only: bool | None) -> str:
+    """The stage a new goal of the type stops after, as it was asked: plan when its plan-only switch is on, else the
+    type's last stage."""
+    return PLAN if plan_only else kind.last
+
+
 def for_new(new: store.NewGoal, has_spec: bool) -> dict[str, Any]:
-    """What a new goal stores of its type and its stop: the type its fields make it (worked_out), and the stop its
-    plan_only asks for, else its type's last stage. has_spec: whether it is saved with a specification."""
+    """What a new goal stores of its type and its stop: the type its fields make it (worked_out), and the stop it
+    asks for (asked_stop). has_spec: whether it is saved with a specification."""
     kind = worked_out(dataclasses.asdict(new), has_spec)
-    return {"goal_type": kind.name, **stop_fields(PLAN if new.plan_only else kind.last)}
+    return {"goal_type": kind.name, **stop_fields(asked_stop(kind, new.plan_only))}
 
 
 def served(kind: GoalType) -> dict[str, Any]:

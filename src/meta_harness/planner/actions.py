@@ -25,6 +25,7 @@ from meta_harness.planner import (
     check_limits,
     filings,
     goal_moves,
+    goal_types,
     intake,
     issue_repo,
     person_steps,
@@ -211,7 +212,7 @@ def lifts_itself(goal: dict, link: dict | None) -> bool:
     intake's plan is what asks its owner. At Assertive and YOLO any goal plans it again by itself (sweep.py). One
     the issue builder could not make ready is tried again at every level (LIFTED_BY_MUXXY)."""
     hold = failures.hold_of(link or {})
-    if link and hold == "after_plan" and (intake.takes_in(goal) or aside.asks_nobody(goal)):
+    if link and hold == "after_plan" and (goal_types.takes_in(goal) or aside.asks_nobody(goal)):
         return True
     return bool(link) and hold in LIFTED_BY_MUXXY
 
@@ -428,7 +429,7 @@ def _drafting_note(goal: dict, plan: dict | None) -> str:
         shown = f"Version {plan.get('version')} had problems, so Muxxy is planning again. "
     else:
         shown = f"Version {plan.get('version')} stays below until the new one is ready. The new one then shows here by itself. "
-    if intake.takes_in(goal) and goal.get("intake_at"):
+    if goal_types.takes_in(goal) and goal.get("intake_at"):
         then = "Muxxy approves this plan itself." if yolo else "They start once you approve it."
         return shown + f"New issues wait for this plan. {then} The goal's other tasks keep running."
     if yolo:

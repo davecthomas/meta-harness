@@ -562,7 +562,7 @@ def create_app(
             # goal plans it by an intake, at every level, and stays active (intake.py). Any other goal that asks
             # nobody plans again now, as the planner presses Plan again for a yolo goal (yolo.py); any other
             # asks its owner.
-            if result.unplanned and intake.takes_in(goal):
+            if result.unplanned and goal_types.takes_in(goal):
                 fresh, latest = await asyncio.to_thread(with_latest, goal["id"])
                 if intake.due(fresh, latest):
                     try:
@@ -649,7 +649,7 @@ def create_app(
         found: dict[str, Any] = {}
         # A watching goal plans only its intake's issues, read one by one (intake.py): its label's issues reach
         # it through the label watch, and one that joined after the intake started waits for the next.
-        taken = await asyncio.to_thread(intake_refs, goal) if intake.takes_in(goal) else None
+        taken = await asyncio.to_thread(intake_refs, goal) if goal_types.takes_in(goal) else None
         for repo in goal["repos"] if taken is None else []:
             listed = await source.list_open(repo, goal["label"]) if goal["label"] else []
             for issue in await epics.without([*listed, *await source.list_assigned(repo)]):
@@ -787,7 +787,7 @@ def create_app(
             if undecided and goal.get("autonomy") != yolo.YOLO:
                 return True
             from_text = await asyncio.to_thread(plans_from_text, goal)
-            if not issues and not from_text and goal.get("watch"):
+            if not issues and not from_text and goal_types.takes_in(goal):
                 # A watching goal waits for its issues as it is: no planning run starts until one comes.
                 return True
             if not issues and not from_text and not goal.get("plan_approved_at"):
@@ -2395,7 +2395,8 @@ def create_app(
         found: list[str] = []
         if body.spec is not None:
             found.append(splits.short(body.spec.ref) if body.spec.ref else (body.spec.name or "").strip())
-        elif body.modality in store.PLANNED_MODALITIES:
+        elif goal_types.plans_from_text(body.modality, has_spec=False):
+            # Planned from what the person describes, whose text is never kept.
             found.append("prompt")
         elif body.label:
             found.append(body.label)
@@ -2420,7 +2421,7 @@ def create_app(
         label is refused too: it takes the issues that carry it in the goal's repos, which the pick never sees.
         So the checks the route runs before the pick read no repo name."""
         own_access = owners.asking() is not None and github_user.settings() is not None
-        from_text = body.modality in store.PLANNED_MODALITIES or (body.spec is not None and body.spec.text is not None)
+        from_text = goal_types.plans_from_text(body.modality, body.spec is not None and body.spec.text is not None)
         by_ref = body.refs or (body.spec is not None and body.spec.ref is not None)
         if not (own_access and from_text) or by_ref or body.label:
             raise errors.YoursToFix(
@@ -2482,9 +2483,12 @@ def create_app(
             )
         # A goal with a specification is planned from it, whatever else it takes in. Every goal is planned before
         # its work starts (goals.make); this one plans its issues from its own words.
-        from_text = body.modality in store.PLANNED_MODALITIES or body.spec is not None
+        from_text = goal_types.plans_from_text(body.modality, body.spec is not None)
         if body.watch is not None:
-            watch.refuse_new(body.label, body.max_usd, from_text, bool(body.plan_only))
+            # The Self-healing system is a preset of a watch, and stops where a watch does.
+            watch.refuse_new(
+                body.label, body.max_usd, from_text, goal_types.asked_stop(goal_types.WATCH, body.plan_only)
+            )
         if body.watch is not None and not healing:
             # Its words come from its label: other words the person sent are refused, never dropped.
             watch.refuse_text(str(body.label), body.title, body.statement)
@@ -2639,6 +2643,8 @@ def create_app(
         goal_moves.give(goals)
         # Whether the page shows the goal's plan (plan_pass.planning).
         plan_pass.give(goals)
+        # The stage each goal is in and how it ended, when it stopped after one (goal_types.py).
+        goal_types.give(goals)
         return goals
 
     def standings(goals: list[dict]) -> None:
@@ -2729,7 +2735,7 @@ def create_app(
             (goal["sweep"] or {}).get("at"),
             interval,
             planning=plan_pass.planning(goal),
-            plan_only=bool(goal.get("plan_only")),
+            plan_only=goal_types.stops_after_plan(goal),
             approves_itself=goal.get("autonomy") == yolo.YOLO,
         )
         # The row every list shows for the goal: how it stands, what it has cost, what a person may do to it.
@@ -3231,7 +3237,7 @@ def create_app(
         )
         if current["status"] == "paused":
             await asyncio.to_thread(tell_running, goal_id, "resume", who)
-        if goal.get("plan_only"):
+        if goal_types.stops_after_plan(goal):
             # Build this plan: the goal that only planned now builds what it planned, and a later plan of it
             # builds too.
             goal = await asyncio.to_thread(change, goal_id, who, **goal_types.stop_fields(goal_types.BUILD))
@@ -3326,7 +3332,7 @@ def create_app(
             swept = await asyncio.to_thread(load, goal_id)
             await passes.part("sweep of one goal", lambda: sweep_one(swept))
             return
-        if current.get("plan_only"):
+        if goal_types.stops_after_plan(current):
             await asyncio.to_thread(move_with, goal_id, who, "paused", {"planning"})
             return
         goal, _ = await asyncio.to_thread(move_with, goal_id, who, "active", {"planning"})
@@ -3343,10 +3349,10 @@ def create_app(
         its intake runs again (intake.again), and ends when it has no plan of its own and its run did not start
         (intake.back)."""
         goal = await asyncio.to_thread(load, goal_id)
-        if intake.takes_in(goal):
+        if goal_types.takes_in(goal):
             return await asyncio.to_thread(intake.back if back else intake.again, goal_id)
         if back:
-            to = "paused" if goal.get("plan_only") else "active"
+            to = "paused" if goal_types.stops_after_plan(goal) else "active"
             goal, _ = await asyncio.to_thread(move_with, goal_id, who, to, {"planning"})
         else:
             # move_with refuses a goal the rule does not take, or one whose status changed since this read.
@@ -3385,7 +3391,7 @@ def create_app(
                 return issue_repo.place(conn, goal), issue_repo.lift_person_holds(conn, goal)
 
         placed, lifted = await asyncio.to_thread(place)
-        if not (placed or lifted) or intake.takes_in(goal):
+        if not (placed or lifted) or goal_types.takes_in(goal):
             return
         try:
             asked = await asyncio.to_thread(goal_changes.add, goal["id"], issue_repo.note(placed, lifted), who, events)
