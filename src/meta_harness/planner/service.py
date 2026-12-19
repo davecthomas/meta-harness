@@ -103,7 +103,6 @@ from meta_harness.planner import (
     goal_save,
     goal_cleanup,
     goal_types,
-    document_fix,
     document_flow,
     document_lives,
     document_improve,
@@ -739,8 +738,7 @@ def create_app(
 
     def fixes_of(goal_id: str, links: list[dict]) -> set[str]:
         """The goal's issues whose task fixes its document (task_kinds.DOCUMENT_FIX), however it ended: no plan plans
-        over one, since the improve stage ran it from its own prompt. A task made before kinds were kept is known as
-        before (fixes_before_kinds).
+        over one, since the improve stage ran it from its own prompt.
 
         Raises:
             PlanError: The Task API would not list the goal's tasks.
@@ -752,15 +750,9 @@ def create_app(
             found = {task["id"]: task for task in membership.current(tasks.list(None, goal_id, None))}
         except TaskApiError as err:
             raise planning.PlanError(f"the goal's tasks could not be read: {err}") from err
-        kind = {task_id: task_kinds.of(found.get(task_id) or {}) for task_id in tasked}
-        fixes = {ref for task_id, ref in tasked.items() if kind[task_id] == task_kinds.DOCUMENT_FIX}
-        before = {ref for task_id, ref in tasked.items() if kind[task_id] is None}
-        return fixes | (fixes_before_kinds(goal_id, before) if before else set())
-
-    def fixes_before_kinds(goal_id: str, refs: set[str]) -> set[str]:
-        """Of these issues of the goal, whose tasks were made before kinds were kept, the ones a fix of its document
-        was filed as (tests/test_compat.py LEGACY)."""
-        return {fix.ref for fix in document_fix.rows(goal_id) if fix.ref in refs}
+        return {
+            ref for task_id, ref in tasked.items() if task_kinds.of(found.get(task_id) or {}) == task_kinds.DOCUMENT_FIX
+        }
 
     def with_latest(goal_id: str) -> tuple[dict, dict | None]:
         """The goal and its newest plan, which tells a stranded intake from one with a plan of its own."""

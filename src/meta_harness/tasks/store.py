@@ -115,9 +115,8 @@ class NewTask:
     pin: str | None = None
     # The repos its runs read besides their own, cloned read-only at /repos/<owner>/<name>.
     reads: list[str] | None = None
-    # What the task is for beside its type (tasks/kinds.py), set once here: "" for an ordinary task. None from a caller
-    # from before kinds, kept as none, so each reader knows the task by the test it used before.
-    kind: str | None = None
+    # What the task is for beside its type (tasks/kinds.py), set once here: "" for an ordinary task.
+    kind: str = ""
     # For the fix of a document that becomes a new file: the text its pull request's first commit adds at its path.
     seed: str | None = None
 

@@ -351,8 +351,8 @@ class RunTask:
         # Whether that hold was for the goal's budget, and how it ended (_no_grant). Data only.
         self._ended_hold: tuple[bool, str] | None = None
         self._task_type = ""
-        # The task's kind and, for a document's fix, its one path (TaskSpec.task_kind, TaskSpec.only_path). None for a
-        # task made before kinds.
+        # The task's kind and, for a document's fix, its one path (TaskSpec.task_kind, TaskSpec.only_path). None in a
+        # workflow that started before every task stored its kind.
         self._task_kind: str | None = None
         self._only_path = ""
         # The repos the task's runs read besides their own (TaskSpec.reads).

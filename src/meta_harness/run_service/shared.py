@@ -55,7 +55,8 @@ def run_id_for(workflow_id: str, attempt: int) -> str:
 
 
 # How a document review task's title starts (planner/document_review.py Document.title). Prepare reads it only for a
-# task made before kinds were kept (activities._kind_before_kinds); every other task's kind says.
+# run workflow that started before every task stored its kind (activities._kind_before_kinds); every other run's kind
+# says.
 DOCUMENT_REVIEW_TITLE = "Review the document: "
 
 
@@ -99,7 +100,7 @@ class RunTaskInput:
     # The Task API task's type. plan: a goal's planning task, whose run drafts issues and changes no file.
     task_type: str = ""
     # What the task is for beside its type (tasks/kinds.py), which picks its prompt: "" for an ordinary task. None
-    # from a workflow from before kinds, or for a task made before them, known as it was then (activities.py).
+    # from a run workflow that started before every task stored its kind, known as it was then (activities.py).
     task_kind: str | None = None
     # For a document's fix (kinds.DOCUMENT_FIX): the one file it edits, its task's one path.
     only_path: str = ""
@@ -200,7 +201,8 @@ class HarnessRequest:
     # (run_service/document_fix.py). Empty from a workflow from before it was sent.
     task_type: str = ""
     # The task's kind (tasks/kinds.py) and, for a document's fix, its one path, where the first commit adds the
-    # document. None from a workflow from before kinds: the type above and the fix's row say (document_fix.path_of).
+    # document. None from a run workflow that started before every task stored its kind: the type above and the
+    # fix's row say (document_fix.path_of).
     task_kind: str | None = None
     only_path: str = ""
 
@@ -365,8 +367,8 @@ class TaskSpec:
     # How many times the task was sent back: its workflows after the first say so in what they record.
     retries: int = 0
     task_type: str = ""
-    # What the task is for beside its type (tasks/kinds.py). None for a task made before kinds, or from a Task API
-    # from before them.
+    # What the task is for beside its type (tasks/kinds.py). None in a run workflow that started before every task
+    # stored its kind (tasks migration 0025), whose history recorded none.
     task_kind: str | None = None
     # For a document's fix (kinds.DOCUMENT_FIX): its one path, the file its pull request may change and still merge.
     only_path: str = ""
@@ -736,7 +738,8 @@ class MergeRequest:
     # alone (run_service/document_fix.py). Empty from a workflow from before it was sent.
     task_type: str = ""
     # The task's kind (tasks/kinds.py) and, for a document's fix, the one file its pull request may change and still
-    # be merged by Muxxy. None from a workflow from before kinds: the type above and the fix's row say.
+    # be merged by Muxxy. None from a run workflow that started before every task stored its kind: the type above and
+    # the fix's row say.
     task_kind: str | None = None
     only_path: str = ""
 

@@ -1031,12 +1031,6 @@ def _ran_for_person(goal_id: str, ref: str, task_id: str, step: str, fix_at: str
         return held
 
 
-def _fix_before_kinds(goal: dict, issue: Issue) -> bool:
-    """For a task made before kinds were kept (tests/test_compat.py LEGACY): whether its issue was filed as a fix of the
-    goal's document (document_fix.filed_as)."""
-    return document_fix.filed_as(goal["id"], issue.ref)
-
-
 async def _retake(
     task_id: str, goal: dict, issue: Issue, tasks: TaskClient, result: SweepResult, done: list[dict] | None = None
 ) -> None:
@@ -1060,8 +1054,7 @@ async def _retake(
             # A person closed its pull request without merging: that is a no to this work, not a task to run
             # again with a fresh spend limit. Retry on its page takes it up when they mean it to.
             return
-        kind = kinds.of(task)
-        if kind == kinds.DOCUMENT_FIX or (kind is None and await asyncio.to_thread(_fix_before_kinds, goal, issue)):
+        if kinds.of(task) == kinds.DOCUMENT_FIX:
             # The fix of the goal's document runs again only on its owner's Improve again, from the findings, never
             # from the issue (document_improve.again).
             return

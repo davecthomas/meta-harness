@@ -1429,8 +1429,9 @@ The document is the shared review run's second subject (`document_review.Documen
 - **Instructions.** The reviewer follows the locked skill `document-review` (`config/skills/document-review/`),
   which the run puts into the prompt (`review-document`). The run service wraps that task in `document-review-v1`, as
   it wraps a plan's review in `plan-review-v1`, telling the two apart by the task's kind (`tasks/kinds.py`, set by
-  `review_run.start` from its subject). A task made before kinds were kept has none, and is told apart by its pin
-  and its title, as before (`activities._kind_before_kinds`, listed in `tests/test_compat.py`). The prompt holds as much of the document as a planning prompt
+  `review_run.start` from its subject). A run whose workflow started before every task stored its kind carries none,
+  and is told apart by its pin and its title, as before (`activities._kind_before_kinds`, listed in
+  `tests/test_compat.py`). The prompt holds as much of the document as a planning prompt
   holds (the planning setting `spec_chars`). A longer document is cut there, and the prompt and the goal page say so
   (`review-document-cut`, `shown_chars`). A later review gets the earlier findings, and marks each one fixed, revised
   or still open.
@@ -1464,9 +1465,8 @@ The document is the shared review run's second subject (`document_review.Documen
   (`scheduler/admission.py` `_goal_hold`). That includes the tasks of its older fixes, so a person's
   Retry or Start over of the task of a fix Muxxy no longer runs (one left, landed or followed by a newer fix) runs
   nothing and points to the goal's page, whose steps depend on where the goal stands (`said.FIX_TASK_LEFT`,
-  `tasks/service.py` `_fix_left`). A task made before kinds were
-  kept is admitted by the review's ref, or as the task of the goal's fix under way, as the planner serves the goal
-  (`admission._before_kinds`, listed in `tests/test_compat.py`). Deprovisioning a user pauses their `reviewing` goals as it pauses the rest. Plan again, and a saved
+  `tasks/service.py` `_fix_left`). Deprovisioning a user pauses their `reviewing` goals as it pauses the rest. Plan
+  again, and a saved
   change to the goal, say to change the document and press Review again (`said.REVIEW_FIRST`).
 
 The events are `document_review_started`, `document_review_finished`, `document_review_accepted` and
@@ -1492,8 +1492,7 @@ and the review's round, and so one fix issue, never a second.
   makes a task of that kind only for a `reviewing` goal, and no other task for one: the review that asked for it
   stands in for the plan. That is the one task `sweep.new_task` makes for a goal with no approved plan. No task of
   another kind is ever made from a fix issue (`document_fix.filed_as`), and no sweep makes its canceled task again
-  from the issue, known by its kind, or before kinds by its issue (`sweep._fix_before_kinds`, listed in
-  `tests/test_compat.py`). Its one path is the document's file. Its seed is the document as Muxxy read it, when the
+  from the issue, known by its kind. Its one path is the document's file. Its seed is the document as Muxxy read it, when the
   pull request adds a new file: the Task API keeps it with the task, and serves it only from a read of its own
   (`GET /v1/tasks/{id}/seed`, which the edge takes only from a service), since it may hold a whole document and
   every list of tasks holds the task's row.
@@ -1522,12 +1521,12 @@ and the review's round, and so one fix issue, never a second.
   `MergeResult.held`: `improve` here, `operator` for a change to a path only an operator merges. The workflow records
   the kind for it (`failures.HELD_KINDS`: `improve_held`, `held_for_operator`), the failure reading holds it as one
   fact (`failures.Read.held`), and one rule picks what the Task Manager asks (`rules._HELD`: `improve_merge_held`,
-  `merge_held`). A merge's answer from a worker from before the field says it in its detail's first words
-  (`workflows.held_of`). The Task Manager reads each fix task of a `reviewing` goal as an active goal's task, by its
+  `merge_held`). A merge's answer recorded before the field says it in its detail's first words
+  (`workflows.held_of`, listed in `tests/test_compat.py`). The Task Manager reads each fix task of a `reviewing` goal as an active goal's task, by its
   kind (`supervisor/loop.py` `_goal_state`): when it retries the task of a fix that ended without landing, the fix is
   under way again, as on a person's Retry. The run service knows a fix by the kind and the one path on its request, for
-  the first commit and the hold alike. A request with no kind, from a workflow from before kinds or for a task made
-  before them, is known by the fix's row, as before (`run_service/document_fix.py` `_before_kinds`, listed in
+  the first commit and the hold alike. A request with no kind, from a run workflow that started before every task
+  stored its kind, is known by the fix's row, as before (`run_service/document_fix.py` `_before_kinds`, listed in
   `tests/test_compat.py`).
 - **The loop.** No sweep covers a `reviewing` goal, so each of its turns starts with the sweep's own watch
   (`sweep.watch_goal`, from `service.review_turn`): each open pull request no workflow watches is read, its checks
@@ -1544,7 +1543,7 @@ and the review's round, and so one fix issue, never a second.
   Jira and Muxxy's own tracker close an issue only when told. Where Muxxy's own tracker is set up, a GitHub goal's
   tracker is `WithOwn` (`trackers/router.py`), under which a GitHub issue takes only a close: the merge's done, and a
   close of an issue whose task found the work done. No planning run plans over a fix issue, open or closed: its
-  task's kind says (`service.issues_found`), and for a task made before kinds, the fix's row (`fixes_before_kinds`).
+  task's kind says (`service.issues_found`).
   Once the
   pull request merges, the document lives where the fix put it (`Place.after_merge`), and the goal moves back to `review` (`document_flow.improve_turn`), reads the document where it lives and reviews it again. The
   first read since the merge (`read_at`), when it is at a version other than the one the fix's review read, leaves the
@@ -2389,9 +2388,13 @@ A task's kind says what it is for beside its type, set once when it is made and 
 `tasks.task.kind`): `plan_review` and `document_review` for a review `review_run.start` makes, `document_fix` for the
 fix of a goal's document, and empty for any other task. Only a control-plane service sets one. Every service that
 treats such a task differently reads its kind and nothing else: the scheduler, the Task Manager, the run service's
-prompt and its merge, and the planner's choice of issues to plan. The task client names a kind with every task it
-submits, so a task has none only when a client from before kinds made it. Each reader knows such a task by the test
-it used before, listed in `tests/test_compat.py` until none is left.
+prompt and its merge, and the planner's choice of issues to plan. Every task stores a kind: the task client names
+one with every task it submits, the Task API stores an empty kind for a request that names none, and tasks migration
+0025 stored the kind of each task made before kinds were kept, by the test each reader used then. That migration
+reads the planner's `document_fix` table, which `mh migrate` has made by then: it applies the components in name
+order, the planner's before the tasks'. A run workflow records its task's kind when it starts, so one that started
+before that migration may carry none, and the run service knows its run by the test it used before, listed in
+`tests/test_compat.py`.
 
 Submitting a canceled or failed task's issue again remakes the task from the current text (`tasks.store.renew`). **Its
 spending starts again at zero.** Sweeps also remake canceled tasks of open issues in active goals. If the kill switch

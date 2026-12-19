@@ -303,9 +303,9 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
 
 
 async def _kind_before_kinds(request: RunTaskInput, pinned: Any, title: str) -> str:
-    """The kind of a task made before kinds were kept, or of a workflow that started before them, by the tests used
-    then (tests/test_compat.py LEGACY): a planning task pinned to a profile with no create_issue tool is a review, of
-    the document when its title says so; a docs task whose fix's row names it is a document's fix
+    """The kind of a run whose workflow started before every task stored its kind, so its request carries none, by
+    the tests used then (tests/test_compat.py LEGACY): a planning task pinned to a profile with no create_issue tool is
+    a review, of the document when its title says so; a docs task whose fix's row names it is a document's fix
     (document_fix.path_of)."""
     if request.task_type == "plan":
         if pinned is None or "create_issue" in (pinned.profile.get("tools") or []):

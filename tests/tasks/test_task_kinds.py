@@ -1,6 +1,6 @@
 """What a task is for beside its type, its kind, set once when it is made (tasks/kinds.py) and served on the task's
 row, and the seed of a document's fix, read apart from the row. Only Muxxy's services set them; the task client names
-a kind with every task it submits, so only a task an older client made has none. These tests need Postgres."""
+a kind with every task it submits, and a task made with none is an ordinary one. These tests need Postgres."""
 
 import uuid
 
@@ -50,12 +50,12 @@ def test_no_list_of_tasks_carries_a_fix_tasks_seed(api):  # noqa: F811
     assert len(by_goal.content) < 50_000, f"a list of one task is {len(by_goal.content):,} bytes"
 
 
-def test_an_ordinary_task_is_of_kind_empty_and_one_an_older_client_made_has_none(api):  # noqa: F811
+def test_an_ordinary_task_is_of_kind_empty_and_so_is_one_made_with_none(api):  # noqa: F811
     ordinary = api.post("/v1/tasks", json=_task(kind=""), headers=_as(CALLER_KEY))
-    older = api.post("/v1/tasks", json=_task(), headers=_as(SERVICE_KEY))
+    unnamed = api.post("/v1/tasks", json=_task(), headers=_as(SERVICE_KEY))
 
     assert ordinary.status_code == 201 and ordinary.json()["kind"] == ""
-    assert older.status_code == 201 and older.json()["kind"] is None, "each reader knows it by the test it used before"
+    assert unnamed.status_code == 201 and unnamed.json()["kind"] == "", "every task stores a kind"
 
 
 def test_only_muxxy_sets_a_kind_or_a_seed_and_only_a_fix_of_one_file_has_a_seed(api):  # noqa: F811
@@ -93,7 +93,6 @@ FIX_TASKS = {
     "an older fix that ended, a newer one filing": ([("ended", True), ("filing", False)], kinds.DOCUMENT_FIX, 409),
     "a fix task with no fix row": ([], kinds.DOCUMENT_FIX, 409),
     "an ordinary task": ([("left", True)], "", 202),
-    "a left fix's task made before kinds": ([("left", True)], None, 202),
 }
 
 
@@ -107,7 +106,7 @@ def test_a_persons_retry_runs_a_fix_task_only_while_muxxy_works_on_its_fix(api, 
     person = {**_as(SERVICE_KEY), "X-MH-Actor": "op@example.com", "X-MH-Role": "user"}
     with db.connect(autocommit=True) as conn:
         goal = goal_rows.insert(conn, "op@example.com", status="reviewing", repos=["davecthomas/meta-harness"])
-    body = _task(task_type="docs", paths=[DOC], goal_id=goal) | ({"kind": kind} if kind is not None else {})
+    body = _task(task_type="docs", paths=[DOC], goal_id=goal, kind=kind)
     task = api.post("/v1/tasks", json=body, headers=_as(SERVICE_KEY)).json()["id"]
     try:
         with db.connect(autocommit=True) as conn:

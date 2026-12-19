@@ -7,6 +7,7 @@ here with the condition that ends it. The pull request that meets the condition 
 the list only shrinks: a new entry is a finding of the design-and-scope scan, as NOT_MOVED's is.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Each piece by its file and the name it goes by there, with the condition that ends it.
 LEGACY: dict[str, str] = {
-    "console/src/components/status.ts::Accepted with open findings": (
+    "console/src/components/status.ts::unreviewed": (
         "The ending labels in the status table copy said.ENDINGS, for a page that draws a goal's ending with no "
         "served words: a goal's dot in the history tree (GoalHistory.tsx, StatusIcon). Ends once each such page "
         "takes the goal's ending_said, as its badge does (goalLabel)."
@@ -31,38 +32,24 @@ LEGACY: dict[str, str] = {
         "every goal from before types had its type stored at a planner start, so only store.create from a test makes "
         "such a row. Ends once store.NewGoal requires goal_type."
     ),
-    "src/meta_harness/scheduler/admission.py::_before_kinds": (
-        "A task with no kind, which a task client from before kinds made, is a document's review by its ref and its "
-        "fix by the goal's served document_fix. Ends once no tasks.task row with no kind is queued or blocked."
-    ),
-    "src/meta_harness/planner/sweep.py::_fix_before_kinds": (
-        "A canceled task with no kind is a fix's when its issue was filed as a fix of the goal's document, so the "
-        "sweep never makes it again from its issue. Ends once no tasks.task row with no kind is canceled in an open "
-        "goal."
-    ),
-    "src/meta_harness/supervisor/loop.py::_fix_before_kinds": (
-        "A task with no kind is a reviewing goal's fix when it is the task of the fix under way. Ends once no "
-        "tasks.task row with no kind is open."
-    ),
-    "src/meta_harness/planner/service.py::fixes_before_kinds": (
-        "A goal's issue whose task has no kind is a fix issue when a fix of its document was filed as it, so no plan "
-        "plans over it. Ends once no planner.document_fix row names a task with no kind."
-    ),
     "src/meta_harness/run_service/document_fix.py::_before_kinds": (
-        "A request with no kind, from a run workflow from before kinds or for a task with none, is a document's fix "
-        'when its fix\'s row names its task, for a docs task or one whose type is "" (a worker from before the type '
-        "was passed): the row gives its one path and its seed. Ends once no run workflow from before kinds is running "
-        "and no tasks.task row with no kind is open."
+        "A request with no kind is a document's fix when its fix's row names its task, for a docs task or one whose "
+        'type is "" (a worker from before the type was passed): the row gives its one path and its seed. The run '
+        "workflow records the task's kind when it starts (load_task), so a workflow that started before tasks "
+        "migration 0025 stored every task's kind may carry none. Ends once no run workflow that started before that "
+        "migration's deploy is running."
     ),
     "src/meta_harness/run_service/activities.py::_kind_before_kinds": (
         "A request with no kind is a review when it is a planning task pinned to a profile with no create_issue tool, "
-        "of the document when its title starts with shared.DOCUMENT_REVIEW_TITLE, and a fix by its row. Ends once no "
-        "run workflow from before kinds is running and no tasks.task row with no kind is open."
+        "of the document when its title starts with shared.DOCUMENT_REVIEW_TITLE, and a fix by its row. The run "
+        "workflow records the task's kind when it starts (load_task), so a workflow that started before tasks "
+        "migration 0025 stored every task's kind may carry none. Ends once no run workflow that started before that "
+        "migration's deploy is running."
     ),
     "src/meta_harness/run_service/workflows.py::HELD_WORDS": (
-        "A merge's answer with no held says who it waits on in its detail's first words (held_of), from a worker from "
-        "before MergeResult.held was sent or a history recorded before it. Ends once no run workflow from before then "
-        "is running."
+        "A merge's answer with no held says who it waits on in its detail's first words (held_of), in a history "
+        "recorded before MergeResult.held was sent. Ends once no run workflow that started before PR #1847's deploy "
+        "(1.93.3) is running."
     ),
     "src/meta_harness/planner/document_fix.py::_OLD_UNREAD": (
         "The lead the code before kept on a fix's why when its document could not be read after it merged. Ends once "
@@ -74,3 +61,9 @@ LEGACY: dict[str, str] = {
 def test_each_piece_of_compat_code_is_still_there():
     gone = [entry for entry in LEGACY if entry.split("::")[1] not in (ROOT / entry.split("::")[0]).read_text()]
     assert gone == [], f"{gone} are gone: take them off LEGACY"
+
+
+def test_each_piece_goes_by_a_name():
+    """A name stays while its code does: a fragment of code, with its quotes and brackets, breaks on a reformat."""
+    unnamed = [entry for entry in LEGACY if not re.fullmatch(r"[A-Za-z_]\w*", entry.split("::")[1])]
+    assert unnamed == [], f"{unnamed}: key each by the name of its function, constant or field"

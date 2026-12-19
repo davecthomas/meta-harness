@@ -10,8 +10,8 @@ never the run's:
 - Muxxy merges a document's fix only when its pull request changes the document alone (`held`), at every level of
   autonomy. One that changes another file waits on its owner, whose Merge on the task's page merges it.
 
-A task made before kinds, or a workflow that started before them, sends no kind: its fix's row says, as the planner
-wrote it (`path_of`, `seed_of`, tests/test_compat.py LEGACY).
+A run workflow that started before every task stored its kind sends none: its fix's row says, as the planner wrote
+it (`path_of`, `seed_of`, tests/test_compat.py LEGACY).
 """
 
 import asyncio
@@ -31,8 +31,8 @@ HELD_WORDS = "held for its owner"
 def path_of(task_id: str, kind: str | None, only_path: str, task_type: str) -> str | None:
     """The one file a document's fix edits, which its pull request may change alone and still be merged by Muxxy: ""
     for a fix that names no one file, whose pull request is always held (`held`), and None for any other task. kind and
-    only_path: as the request carries them; kind None for a task or a workflow from before kinds, whose type and fix's
-    row say (`_before_kinds`)."""
+    only_path: as the request carries them; kind None from a run workflow that started before every task stored its
+    kind, whose type and fix's row say (`_before_kinds`)."""
     if kind is not None:
         return only_path if kind == kinds.DOCUMENT_FIX else None
     found = _before_kinds(task_id, task_type)
@@ -41,7 +41,8 @@ def path_of(task_id: str, kind: str | None, only_path: str, task_type: str) -> s
 
 def seed_of(task_id: str, kind: str | None, only_path: str, task_type: str) -> tuple[str, str] | None:
     """For a document's fix that adds the document as a new file: its path and the text its first commit holds, the
-    task's seed. None for any other task. A task or a workflow from before kinds has its fix's row say.
+    task's seed. None for any other task. A run workflow from before every task stored its kind has its fix's row
+    say.
 
     Raises:
         TaskApiError: The Task API would not give the task.
@@ -60,9 +61,9 @@ def _tasks() -> TaskClient:
 
 
 def _before_kinds(task_id: str, task_type: str) -> tuple[str, str | None] | None:
-    """For a task or a workflow from before kinds (tests/test_compat.py LEGACY): the path and seed of the document fix
-    whose task it is, read from the fix's row as the planner wrote it, or None. Only a docs task may be one, or a
-    request that names no type, from a workflow from before the type was sent."""
+    """For a run workflow that started before every task stored its kind (tests/test_compat.py LEGACY): the path and
+    seed of the document fix whose task it is, read from the fix's row as the planner wrote it, or None. Only a docs
+    task may be one, or a request that names no type, from a workflow from before the type was sent."""
     if not task_id or task_type not in ("docs", ""):
         return None
     with db.session(autocommit=True) as conn:

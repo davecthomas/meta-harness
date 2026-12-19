@@ -43,7 +43,6 @@ dependencies close.
 """
 
 import asyncio
-import re
 import logging
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -594,24 +593,7 @@ def _while_reviewing(goal: dict, task: dict) -> bool:
     """Whether a goal reviewing its document runs the task while it holds every other: a review of its document
     (planner/document_review.py) or its fix (planner/document_improve.py), with that task's own review and fix runs.
     The task's kind says which (kinds.WHILE_REVIEWING)."""
-    kind = kinds.of(task)
-    if kind is None:
-        return _before_kinds(goal, task)
-    return kind in kinds.WHILE_REVIEWING
-
-
-# How the external ref of a document review's task starts (planner/document_review.py REF), for a task made before
-# kinds were kept (`_before_kinds`).
-_REVIEW_REF = re.compile(r"^document-review(-asked)?:")
-
-
-def _before_kinds(goal: dict, task: dict) -> bool:
-    """`_while_reviewing` for a task made before kinds were kept (tests/test_compat.py LEGACY): a review of the
-    document by its external ref, or the fix under way as the planner serves the goal (`document_fix`)."""
-    if task.get("task_type") == "plan" and _REVIEW_REF.search(str(task.get("external_ref") or "")):
-        return True
-    fix = goal.get("document_fix") or {}
-    return fix.get("state") == "running" and bool(fix.get("task_id")) and fix.get("task_id") == task.get("id")
+    return kinds.of(task) in kinds.WHILE_REVIEWING
 
 
 def _tasks(count: int) -> str:

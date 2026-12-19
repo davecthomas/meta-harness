@@ -48,7 +48,7 @@ from typing import Any, Protocol
 
 from meta_harness import spend
 from meta_harness import acting, db, errors, fallback, outside, owners, said, shown, user_keys
-from meta_harness.planner import check_limits, cost_facts, document_fix, membership, store as goal_store
+from meta_harness.planner import check_limits, cost_facts, membership, store as goal_store
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing, stops, too_large
@@ -1222,22 +1222,9 @@ def _goal_state(goal: dict | None, task: dict) -> str:
     document (kinds.DOCUMENT_FIX), which runs as an active goal's task does; else the goal's own status, or none."""
     if goal is None:
         return "none"
-    if goal.get("status") == "reviewing" and _fixes_document(goal, task):
+    if goal.get("status") == "reviewing" and kinds.of(task) == kinds.DOCUMENT_FIX:
         return "active"
     return str(goal["status"])
-
-
-def _fixes_document(goal: dict, task: dict) -> bool:
-    """Whether the task is the fix of its goal's document, by its kind (kinds.DOCUMENT_FIX)."""
-    kind = kinds.of(task)
-    return _fix_before_kinds(goal, task) if kind is None else kind == kinds.DOCUMENT_FIX
-
-
-def _fix_before_kinds(goal: dict, task: dict) -> bool:
-    """For a task made before kinds were kept (tests/test_compat.py LEGACY): whether it is the task of the goal's fix
-    that is under way, as the planner keeps it."""
-    fix = document_fix.newest(str(goal["id"]))
-    return fix is not None and fix.state == document_fix.RUNNING and fix.task_id == task.get("id")
 
 
 def _goal(goal_id: str) -> dict | None:

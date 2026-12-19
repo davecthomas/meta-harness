@@ -130,9 +130,7 @@ class Improve:
         return "goal_improve_awaited"
 
     def shown(self, goal: dict) -> dict[str, Any]:
-        # The newest fix of its document: its issue, task, pull request and how it ended. The scheduler admits a
-        # reviewing goal's fix task by its kind, and by this only when the task was made before kinds
-        # (admission._before_kinds).
+        # The newest fix of its document: its issue, task, pull request and how it ended, for the goal's page.
         return {"document_fix": document_improve.shown(goal["id"])}
 
 

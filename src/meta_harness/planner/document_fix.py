@@ -5,8 +5,8 @@ never a second, so the row is keyed by the goal and that review's round. This mo
 writer in the planner: the row as a record (`Fix`), the states it moves through, the table of the moves allowed
 between them (FIX_MOVES), and one guarded move (`move`), shaped as goal_types.advance is. A turn reads the row once
 and passes the record on. Every other service knows the fix's task by its kind (kinds.DOCUMENT_FIX), and its file by
-its one path; only for a task made before kinds does the run service read the row by its task
-(run_service/document_fix.py).
+its one path; only for a run workflow that started before every task stored its kind does the run service read the
+row by its task (run_service/document_fix.py).
 
 A fix is FILING while its issue is filed, RUNNING while its task is under way, LANDED once its pull request merged,
 ENDED when its pull request closed, its task failed or was canceled, or it could not be filed (`why` says which), and

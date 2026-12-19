@@ -12,9 +12,9 @@ The scheduler starts a reviewing goal's document review and fix (scheduler/admis
 fix as an active goal's task (supervisor/loop.py), and the run service picks each one's prompt and holds a fix's merge
 to its one file (run_service/activities.py, run_service/document_fix.py).
 
-An ordinary task's kind is "": the task client sends a kind with every task it submits (TaskClient.create). So only a
-task that a client from before kinds made has none (None), and each reader knows it by the test it used before, until
-no such task is left (tests/test_compat.py LEGACY).
+An ordinary task's kind is "". Every task stores one: the task client sends a kind with every task it submits
+(TaskClient.create), the Task API stores "" for a request that names none, and tasks migration 0025 stored the kind of
+each task made before kinds were kept.
 """
 
 from collections.abc import Mapping
@@ -28,7 +28,6 @@ KINDS = (PLAN_REVIEW, DOCUMENT_REVIEW, DOCUMENT_FIX)
 WHILE_REVIEWING = (DOCUMENT_REVIEW, DOCUMENT_FIX)
 
 
-def of(task: Mapping[str, Any]) -> str | None:
-    """The task's kind: one of KINDS, "" for an ordinary task, or None for one made before kinds were kept."""
-    kind = task.get("kind")
-    return None if kind is None else str(kind)
+def of(task: Mapping[str, Any]) -> str:
+    """The task's kind: one of KINDS, or "" for an ordinary task."""
+    return str(task.get("kind") or "")
