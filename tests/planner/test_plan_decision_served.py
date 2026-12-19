@@ -87,9 +87,7 @@ def test_the_findings_are_grouped_as_the_page_draws_them_and_the_decision_is_abo
         "dismissed": ["r1-5"],
     }
     decision = actions.plan_decision(_goal("standard"), PLAN, review=review)
-    # Legacy, for one release: a page on the bundle before the review served its own groups reads them here. A later
-    # pull request removes the field and this assertion.
-    assert decision["findings"] == {"blocking": ["r1-1"], "advice": ["r1-2"], "fixed": ["r1-3", "r1-4"]}
+    assert "findings" not in decision, "the review serves its own groups (review_run.current)"
     assert _actions(decision)[:2] == ["fix_findings", "approve_plan"]
     assert decision["buttons"][0]["label"].startswith("Fix it"), "one finding blocks"
     assert decision["review_first"] is True, "a review with a problem open is read before the tasks"
