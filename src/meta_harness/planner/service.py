@@ -125,6 +125,7 @@ from meta_harness.planner import (
     narratives,
     plan_pass,
     plan_review,
+    review_run,
     reach,
     repo_pick,
     lessons,
@@ -1493,7 +1494,7 @@ def create_app(
     health_assess.check_settings()
     costs_api.check_settings()
     planning.check_settings()
-    plan_review.check_settings()
+    review_run.check_settings()
     spend.check_settings()
     health_summary.check_settings()
     talk.check_settings()

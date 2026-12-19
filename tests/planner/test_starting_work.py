@@ -16,10 +16,11 @@ from meta_harness.planner import store
 SRC = pathlib.Path(__file__).resolve().parents[2] / "src" / "meta_harness"
 STORE_MODULE = "meta_harness.planner.store"
 # The one maker of goals, and the only function that makes a task for a goal's issue. A planning or review task
-# is the planner's own run over the goal, which makes the plan: planning.py and plan_review.py make those.
+# is the planner's own run over the goal, which makes the plan: planning.py makes a planning task, and
+# review_run.py a review task.
 MAKES_GOALS = {"planner/goals.py"}
 MAKES_ISSUE_TASKS = {("planner/sweep.py", "new_task")}
-MAKES_PLANNER_RUNS = {"planner/planning.py", "planner/plan_review.py"}
+MAKES_PLANNER_RUNS = {"planner/planning.py", "planner/review_run.py"}
 
 
 def _files() -> list[tuple[str, ast.Module]]:

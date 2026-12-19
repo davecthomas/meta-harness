@@ -1768,8 +1768,25 @@ A second model can review a plan before approval (`planner/plan_review.py`). New
 person's last choice in their settings (`planner.plan_review`). A request that leaves `adversarial_review` out uses
 the creator's saved choice, whatever the autonomy.
 
-- The reviewer is the first configured candidate from a different model family than the planner. With none, there is
-  no review. Its instructions are the shipped, locked skill `adversarial-plan-review`, never a saved copy.
+The review runs as the planner's one review run (`planner/review_run.py`), which reviews a subject and never asks
+which one it has. A subject has versions, a prompt, a skill, and a step to take with the findings. The plan is its
+subject (`plan_review.Plan`). The review run holds what any review needs. It pins the subject's reviewers in order
+and starts a read-only planning task with the locked skill in its prompt. It reads what the reviewer recorded with
+`submit_review`, keeps one row for each version with its round, and cancels. It also says where a version's
+review stands (`standing`), serves the review as a page shows it (`current`), and runs the findings through the
+writing pass. `plan_review.py` holds what only a plan has: its prompt, when a plan is owed a review (`owed`), and
+revising the plan for the findings.
+
+A start that finds a review of the version recorded first records nothing and cancels the task it made. A subject
+may let a person have a finished version reviewed again (`reviews_again`). That review is the next round, in the
+version's row, which keeps the earlier findings. The plan does not, since an operator's edit makes the version
+that is reviewed next. A subject registers itself (`review_run.register`). The planner's startup checks that its
+skill is locked. Planning counts a review the planner starts against what it may spend unasked, by the review's
+ref and started event (`planning_spend.REVIEWS`).
+
+- The reviewers are every configured candidate from a different model family than the planner, pinned in order, so
+  the run moves to the next when one cannot go on. The review records the first. With none, there is no review.
+  Its instructions are the shipped, locked skill `adversarial-plan-review`, never a saved copy.
 - The planner revises the plan for blocking findings, then the reviewer looks again. `adversarial_review.max_rounds`
   caps automatic reviews, at two by default. An operator's edit restarts that count.
 - Each review can spend `adversarial_review.max_usd`, or else the planning run's `max_usd`.
@@ -5123,6 +5140,7 @@ name used more than once in the code has its module beside it.
 | `Overview` | none | Keeps one Overview's report and its daily model costs. |
 | `Overviews` | none | Keeps each owner's `Overview` separate, plus one over every goal. |
 | `Part` (`planner/issue_builder.py`) | none (dataclass) | Says which part of a split an issue the builder filed is, of how many, and the earlier parts it waits for. |
+| `Plan` | none; meets `review_run.Subject` | Gives the review run what only a plan has: its versions, prompt, reviewers and findings. |
 | `Proposal` | none (dataclass) | Returns a proposed goal statement, its additions, questions and cost. |
 | `Repo` | none (dataclass) | Describes a registered repo, its tracker and its checks. |
 | `Reads` | none (dataclass) | Names the planner's own reads a conversation's tools answer from: the goal list, a goal's row, its plan and the search. |

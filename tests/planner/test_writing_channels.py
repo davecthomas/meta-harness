@@ -6,7 +6,7 @@ import inspect
 
 import httpx
 
-from meta_harness.planner import narratives, next_steps, overview, plan_review, sizing, updates
+from meta_harness.planner import narratives, next_steps, overview, review_run, sizing, updates
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service import writing
 
@@ -16,7 +16,7 @@ MODEL_WRITTEN = {
     "overview reports and answers": overview,
     "narratives": narratives,
     "next steps": next_steps,
-    "plan findings and gaps": plan_review,
+    "plan findings and gaps": review_run,
     "sizing reasons": sizing,
 }
 

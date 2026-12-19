@@ -18,7 +18,6 @@ NOT_MOVED = {
     "intake.py",
     "lessons.py",
     "plan_api.py",
-    "plan_review.py",
     "ready_api.py",
     "unstick_api.py",
     "user_keys_api.py",

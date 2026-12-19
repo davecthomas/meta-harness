@@ -21,7 +21,9 @@ goal once planned itself again every minute, each run recorded as its owner's, s
 none of them (VL-15333).
 
 A run is the planner's own when its external ref says so: `...:continue`, `...:resizeN`, `...:reviewN`,
-`plan-fix:...`, `plan-review:...`. A review an operator asks for is `plan-review-asked:...`, and is theirs.
+`plan-fix:...`, or the start of a review's ref, such as `plan-review:...`. A review an operator asks for adds
+`-asked`, such as `plan-review-asked:...`, and is theirs. Each kind of review adds its ref's start and the event
+that records who started one (counts_review), in REVIEWS.
 """
 
 import re
@@ -38,7 +40,11 @@ PLANNING_TYPES = ("plan",)
 # The most planning runs one goal may start in an hour. Its plan, its resize rounds, its reviews and their
 # revisions come to under ten, and a person asks for a few more.
 MAX_RUNS_AN_HOUR = 20
-_UNASKED = re.compile(r"(:continue|:resize\d+|:review\d+|:later)$|^plan-fix:|^plan-review:")
+# Each kind of review the planner runs, as (how its tasks' refs start, the event that records who started one):
+# review_run.register adds a subject's. _UNASKED and REQUESTS are built from it.
+REVIEWS: set[tuple[str, str]] = set()
+_OWN = r"(:continue|:resize\d+|:review\d+|:later)$|^plan-fix:"
+_UNASKED = re.compile(_OWN)
 # The run that plans a goal's later work (later_work.ref).
 _LATER = re.compile(r":later$")
 
@@ -51,8 +57,17 @@ def is_unasked(task: dict, requester: str | None = None) -> bool:
     return bool(_UNASKED.search(str(task.get("external_ref") or "")))
 
 
-# The events that say who asked for a planning run: a plan, or a review of one.
-REQUESTS = ("plan_requested", "plan_review_started")
+# The events that say who asked for a planning run: a plan, or a review (REVIEWS).
+REQUESTS: tuple[str, ...] = ("plan_requested",)
+
+
+def counts_review(ref: str, started: str) -> None:
+    """Adds a kind of review to REVIEWS: a task whose ref starts `<ref>:` is the planner's own, and `started` says
+    who asked for each, so one a person asks for (`<ref>-asked:`) is counted as theirs."""
+    global _UNASKED, REQUESTS
+    REVIEWS.add((ref, started))
+    _UNASKED = re.compile(_OWN + "".join(f"|^{re.escape(start)}:" for start, _ in sorted(REVIEWS)))
+    REQUESTS = ("plan_requested", *sorted({event for _, event in REVIEWS}))
 
 
 def requesters(goal_id: str, events: Any) -> dict[str, str]:
