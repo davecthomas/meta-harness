@@ -18,8 +18,17 @@ ROOT = Path(__file__).resolve().parents[1]
 # Where the pieces are: the control plane's code and the console's, which the console's own check runs this file for.
 SOURCES = (ROOT / "src" / "meta_harness", ROOT / "console" / "src")
 
-# Each piece by its file and the name it goes by there, with the condition that ends it.
+# Each piece by its file and the name it goes by there, with the condition that ends it. A file that names plan_only
+# has an entry by that name.
 LEGACY: dict[str, str] = {
+    "src/meta_harness/planner/goal_types.py::plan_only": (
+        "asked_stop reads a request's plan_only when it names no stops_after: a New goal page loaded before 1.93.0 "
+        "(PR #1840), its form half filled, is not reloaded by a new version and sends plan_only alone, and its Plan "
+        "only must not build. Ends once no New goal page loaded before 1.93.0 can still be open."
+    ),
+    "src/meta_harness/planner/service.py::plan_only": (
+        "GoalIn.plan_only, the field asked_stop reads. Ends with asked_stop's read of it."
+    ),
     "console/src/components/status.ts::Accepted with open findings": (
         "The ending labels in the status table copy said.ENDINGS, for a page that draws a goal's ending with no "
         "served words: a goal's dot in the history tree (GoalHistory.tsx, StatusIcon). Ends once each such page "
@@ -73,3 +82,15 @@ def test_each_piece_goes_by_a_name():
     piece with no name of its own goes by the words it holds."""
     unnamed = [entry for entry in LEGACY if not re.fullmatch(r"[A-Za-z_][\w ]*", entry.split("::")[1])]
     assert unnamed == [], f"{unnamed}: key each by the name of its function, constant or field"
+
+
+def test_no_code_names_plan_only_but_what_legacy_lists():
+    """A goal's stop is its stops_after column alone, and planner.goal has no plan_only (migration 0124). Only the
+    reader of an older page's request names it, so no code reads or writes a column that is gone."""
+    files = [*SOURCES[0].rglob("*.py"), *SOURCES[1].rglob("*.ts"), *SOURCES[1].rglob("*.tsx")]
+    found = sorted(str(path.relative_to(ROOT)) for path in files if re.search(r"\bplan_only\b", path.read_text()))
+    listed = sorted(entry.split("::")[0] for entry in LEGACY if entry.endswith("::plan_only"))
+    assert found == listed, (
+        f"{sorted(set(found) - set(listed))} name plan_only. Ask goal_types where a goal stops (stop_of) and how it "
+        "ended (ending). A request names its stop as stops_after."
+    )

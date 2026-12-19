@@ -30,6 +30,10 @@ ALLOWED = {
         "it drops health_problem.draft, which no code reads since the check replaced the draft: the word draft "
         "the scan finds is a plan's draft or a draft pull request"
     ),
+    "src/meta_harness/planner/migrations/0124_goal_plan_only_dropped.sql": (
+        "it drops planner.goal.plan_only, which no code reads or writes since 1.93.2: the plan_only the scan finds is "
+        "a field of a new goal's request (tests/test_compat.py LEGACY)"
+    ),
 }
 
 NAME = r'"?([a-z_][a-z0-9_]*)"?'

@@ -12,9 +12,10 @@ The scheduler starts a reviewing goal's document review and fix (scheduler/admis
 fix as an active goal's task (supervisor/loop.py), and the run service picks each one's prompt and holds a fix's merge
 to its one file (run_service/activities.py, run_service/document_fix.py).
 
-An ordinary task's kind is "". Every task stores one: the task client sends a kind with every task it submits
-(TaskClient.create), the Task API stores "" for a request that names none, and tasks migration 0025 stored the kind of
-each task made before kinds were kept.
+An ordinary task's kind is "". The task client sends a kind with every task it submits (TaskClient.create), the Task
+API stores "" for a request that names none, and tasks migration 0025 stored the kind of each task made before kinds
+were kept. The column takes no kind too, as a Task API from before this one stores for a request that names none: a
+task with no kind is an ordinary one (`of`).
 """
 
 from collections.abc import Mapping

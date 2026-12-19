@@ -124,6 +124,24 @@ def test_a_goals_stop_is_written_as_its_stop_alone():
     assert goal_types.stop_fields("build") == {"stops_after": "build"}
 
 
+@pytest.mark.parametrize(
+    "stops_after, plan_only, asked",
+    [
+        # The stop decides, whatever plan_only says.
+        ("plan", None, "plan"),
+        ("build", True, "build"),
+        ("review", False, "review"),
+        # A New goal page from before stops_after sends plan_only alone: True is a stop after plan.
+        (None, True, "plan"),
+        # Neither asks for a stop: the type's last stage.
+        (None, False, None),
+        (None, None, None),
+    ],
+)
+def test_a_request_asks_for_its_stop_and_an_older_pages_plan_only_asks_for_plan(stops_after, plan_only, asked):
+    assert goal_types.asked_stop(stops_after, plan_only) == asked
+
+
 def test_the_stop_a_request_may_name_is_one_of_the_stages():
     assert typing.get_args(goal_types.Stop) == goal_types.SPEC.stages
 
@@ -284,7 +302,7 @@ def test_a_new_goal_stores_the_type_it_was_made_as_and_its_stop(world):  # noqa:
 
 
 @pytest.mark.db
-def test_an_issues_goal_and_a_describe_goal_stop_after_the_stage_sent_and_plan_only_is_ignored(world):  # noqa: F811
+def test_an_issues_goal_and_a_describe_goal_stop_after_the_stage_sent_or_an_older_pages_plan_only(world):  # noqa: F811
     client, *_ = world
     issues = client.post(
         "/v1/goals",
@@ -293,15 +311,17 @@ def test_an_issues_goal_and_a_describe_goal_stop_after_the_stage_sent_and_plan_o
     ).json()
     described = _feature(client, stops_after="plan")
     built = _feature(client, stops_after="build")
-    # GoalIn takes no plan_only, and drops it as it drops any field it does not know: the stop decides, and a
-    # request that names none stops after its type's last stage.
-    beside = _feature(client, stops_after="plan", plan_only=False)
+    # A page loaded before this planner sends plan_only beside the stop: the stop decides.
+    beside = _feature(client, stops_after="build", plan_only=True)
+    # A New goal page loaded before stops_after, its form half filled, sends plan_only alone: it stops after plan.
     alone = _feature(client, plan_only=True)
+    neither = _feature(client, plan_only=False)
 
-    made = (issues, described, built, beside, alone)
+    made = (issues, described, built, beside, alone, neither)
     assert [(*kept(g["id"]), g["stop"]) for g in made] == [
         ("issues", "plan", "plan"),
         ("describe", "plan", "plan"),
+        ("describe", "build", "build"),
         ("describe", "build", "build"),
         ("describe", "plan", "plan"),
         ("describe", "build", "build"),

@@ -55,7 +55,7 @@ def test_an_ordinary_task_is_of_kind_empty_and_so_is_one_made_with_none(api):  #
     unnamed = api.post("/v1/tasks", json=_task(), headers=_as(SERVICE_KEY))
 
     assert ordinary.status_code == 201 and ordinary.json()["kind"] == ""
-    assert unnamed.status_code == 201 and unnamed.json()["kind"] == "", "every task stores a kind"
+    assert unnamed.status_code == 201 and unnamed.json()["kind"] == "", "the Task API stores an ordinary task's kind"
 
 
 def test_only_muxxy_sets_a_kind_or_a_seed_and_only_a_fix_of_one_file_has_a_seed(api):  # noqa: F811
