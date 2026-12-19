@@ -1,5 +1,5 @@
 """Each goal type is one definition, and a goal stores its type, its stop and its stage (planner/goal_types.py;
-docs/specs/goal-from-a-document.md, steps 1, 3 and 7)."""
+docs/technical-design.md, "Goal types")."""
 
 import dataclasses
 import typing
@@ -124,24 +124,6 @@ def test_a_goals_stop_is_written_as_its_stop_alone():
     assert goal_types.stop_fields("build") == {"stops_after": "build"}
 
 
-@pytest.mark.parametrize(
-    "stops_after, plan_only, asked",
-    [
-        # The stop decides, whatever plan_only says.
-        ("plan", None, "plan"),
-        ("build", True, "build"),
-        ("review", False, "review"),
-        # A New goal page from before stops_after sends plan_only alone: True is a stop after plan.
-        (None, True, "plan"),
-        # Neither asks for a stop: the type's last stage.
-        (None, False, None),
-        (None, None, None),
-    ],
-)
-def test_a_request_asks_for_its_stop_and_an_older_pages_plan_only_asks_for_plan(stops_after, plan_only, asked):
-    assert goal_types.asked_stop(stops_after, plan_only) == asked
-
-
 def test_the_stop_a_request_may_name_is_one_of_the_stages():
     assert typing.get_args(goal_types.Stop) == goal_types.SPEC.stages
 
@@ -149,16 +131,14 @@ def test_the_stop_a_request_may_name_is_one_of_the_stages():
 @pytest.mark.parametrize(
     ("goal", "kept", "stop"),
     [
-        # The stop the goal stores. The plan_only the database keeps beside it for code from before is never read.
+        # The stop the goal stores.
         ({}, goal_types.Stored("spec", "plan"), "plan"),
-        ({"plan_only": None}, goal_types.Stored("spec", "plan"), "plan"),
-        ({"plan_only": False}, goal_types.Stored("spec", "plan"), "plan"),
-        ({"plan_only": True}, goal_types.Stored("spec", "build"), "build"),
+        ({}, goal_types.Stored("spec", "build"), "build"),
         ({}, goal_types.Stored("spec", "review"), "review"),
         ({}, goal_types.Stored("spec", "improve"), "improve"),
-        # No stop stored: its type's last stage, whatever plan_only says.
+        # No stop stored: its type's last stage.
         ({}, goal_types.Stored("spec"), "build"),
-        ({"plan_only": True}, goal_types.Stored("describe"), "build"),
+        ({}, goal_types.Stored("describe"), "build"),
         # A stop the type does not offer is its last stage.
         ({}, goal_types.Stored("watch", "review"), "build"),
         ({}, goal_types.Stored("watch", "plan"), "build"),
@@ -304,7 +284,7 @@ def test_a_new_goal_stores_the_type_it_was_made_as_and_its_stop(world):  # noqa:
 
 
 @pytest.mark.db
-def test_an_issues_goal_and_a_describe_goal_stop_after_the_stage_sent_or_an_older_pages_plan_only(world):  # noqa: F811
+def test_an_issues_goal_and_a_describe_goal_stop_after_the_stage_sent_and_plan_only_is_ignored(world):  # noqa: F811
     client, *_ = world
     issues = client.post(
         "/v1/goals",
@@ -313,17 +293,15 @@ def test_an_issues_goal_and_a_describe_goal_stop_after_the_stage_sent_or_an_olde
     ).json()
     described = _feature(client, stops_after="plan")
     built = _feature(client, stops_after="build")
-    # A page loaded before this planner sends plan_only beside the stop: the stop decides.
-    beside = _feature(client, stops_after="build", plan_only=True)
-    # A New goal page from before stops_after, saved after the deploy, sends plan_only alone: it stops after plan.
+    # GoalIn takes no plan_only, and drops it as it drops any field it does not know: the stop decides, and a
+    # request that names none stops after its type's last stage.
+    beside = _feature(client, stops_after="plan", plan_only=False)
     alone = _feature(client, plan_only=True)
-    neither = _feature(client, plan_only=False)
 
-    made = (issues, described, built, beside, alone, neither)
+    made = (issues, described, built, beside, alone)
     assert [(*kept(g["id"]), g["stop"]) for g in made] == [
         ("issues", "plan", "plan"),
         ("describe", "plan", "plan"),
-        ("describe", "build", "build"),
         ("describe", "build", "build"),
         ("describe", "plan", "plan"),
         ("describe", "build", "build"),
@@ -477,58 +455,49 @@ def test_a_finished_goal_with_no_stored_ending_is_served_the_ending_its_status_a
     assert "plan_only" not in served
 
 
-MIGRATION = migrations.PACKAGE_DIR / "planner" / "migrations" / "0123_goal_plan_only_follows_stop.sql"
-TRIGGER = "goal_plan_only_follows_stop"
+FOLLOWS = migrations.PACKAGE_DIR / "planner" / "migrations" / "0123_goal_plan_only_follows_stop.sql"
+DROPPED = migrations.PACKAGE_DIR / "planner" / "migrations" / "0124_goal_plan_only_dropped.sql"
 
 
 @pytest.mark.db
-def test_the_migration_stores_the_stop_of_each_goal_from_before_as_code_from_before_reads_it(migrated):  # noqa: F811
+def test_the_migration_drops_plan_only_its_trigger_and_its_function_and_keeps_every_stop(migrated):  # noqa: F811
     by = f"ana-{uuid.uuid4().hex[:6]}@example.com"
-    # Saved as code from before stops_after saved them, with nothing to keep plan_only in step with the stop. One
-    # transaction, so no other connection ever writes a goal while the trigger is off.
+    # One transaction, rolled back at the end, so every other test reads the schema mh migrate made.
     with db.connect() as conn:
-        conn.execute(f"ALTER TABLE planner.goal DISABLE TRIGGER {TRIGGER}")
-        made = {
-            # Saved before stops_after: plan_only says plan, and the rest build.
-            "plan only": goal_rows.insert(conn, by, status="paused", plan_only=True, stops_after=None),
-            "neither": goal_rows.insert(conn, by, status="paused", plan_only=None, stops_after=None),
-            "plan only cleared": goal_rows.insert(conn, by, status="paused", plan_only=False, stops_after=None),
-            # Build this plan in code from before stops_after cleared plan_only and left the stop: it builds.
-            "stop left": goal_rows.insert(conn, by, status="paused", plan_only=False, stops_after="plan"),
-            # A stop stored with plan_only beside it, as code since stops_after writes it, stays.
-            "stop kept": goal_rows.insert(conn, by, status="paused", plan_only=True, stops_after="plan"),
-            "review kept": goal_rows.insert(conn, by, status="paused", goal_type="spec", stops_after="review"),
-        }
-        conn.execute(f"ALTER TABLE planner.goal ENABLE TRIGGER {TRIGGER}")
-    with db.connect(autocommit=True) as conn:
-        conn.execute(MIGRATION.read_text())
+        try:
+            # The database as 1.93.2 left it: the column, and migration 0123's trigger keeping it in step with the stop.
+            conn.execute("ALTER TABLE planner.goal ADD COLUMN plan_only boolean")
+            conn.execute(FOLLOWS.read_text())
+            made = {
+                "plan": goal_rows.insert(conn, by, status="paused", goal_type="describe", stops_after="plan"),
+                "build": goal_rows.insert(conn, by, status="paused", goal_type="describe", stops_after="build"),
+                "review": goal_rows.insert(conn, by, status="paused", goal_type="spec", stops_after="review"),
+            }
+            ids = list(made.values())
 
-    assert {name: kept(goal_id)[1] for name, goal_id in made.items()} == {
-        "plan only": "plan",
-        "neither": "build",
-        "plan only cleared": "build",
-        "stop left": "build",
-        "stop kept": "plan",
-        "review kept": "review",
-    }
+            def column(name: str) -> dict[str, object]:
+                rows = conn.execute(f"SELECT id, {name} FROM planner.goal WHERE id = ANY(%s)", (ids,)).fetchall()
+                found = dict(rows)
+                return {key: found[goal_id] for key, goal_id in made.items()}
 
+            assert column("plan_only") == {"plan": True, "build": False, "review": False}, "the trigger is in place"
 
-@pytest.mark.db
-def test_plan_only_follows_the_stop_for_code_from_before_that_reads_it(world):  # noqa: F811
-    client, *_ = world
+            conn.execute(DROPPED.read_text())
 
-    def plan_only(goal_id: str) -> bool | None:
-        with db.connect() as conn:
-            row = conn.execute("SELECT plan_only FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
-        return row[0] if row else None
-
-    planned, built = _feature(client, stops_after="plan"), _feature(client, stops_after="build")
-    assert (plan_only(planned["id"]), plan_only(built["id"])) == (True, False)
-
-    # Build this plan writes the stop alone, and plan_only follows it.
-    with db.connect(autocommit=True) as conn:
-        store.update(conn, planned["id"], **goal_types.stop_fields(goal_types.BUILD))
-    assert plan_only(planned["id"]) is False
-    with db.connect(autocommit=True) as conn:
-        store.update(conn, built["id"], **goal_types.stop_fields(goal_types.PLAN))
-    assert plan_only(built["id"]) is True
+            left = conn.execute(
+                "SELECT count(*) FROM information_schema.columns "
+                "WHERE table_schema = 'planner' AND table_name = 'goal' AND column_name = 'plan_only'"
+            ).fetchone()
+            trigger = conn.execute(
+                "SELECT count(*) FROM pg_trigger WHERE tgrelid = 'planner.goal'::regclass "
+                "AND tgname = 'goal_plan_only_follows_stop'"
+            ).fetchone()
+            function = conn.execute("SELECT to_regprocedure('planner.goal_plan_only_follows_stop()')").fetchone()
+            assert (left[0], trigger[0], function[0]) == (0, 0, None)
+            assert column("stops_after") == {"plan": "plan", "build": "build", "review": "review"}
+            # A write of the stop, as Build this plan makes, and a new goal fire nothing that names the column.
+            conn.execute("UPDATE planner.goal SET stops_after = 'build' WHERE id = %s", (made["plan"],))
+            goal_rows.insert(conn, by, status="paused", goal_type="describe", stops_after="plan")
+            assert column("stops_after")["plan"] == "build"
+        finally:
+            conn.rollback()

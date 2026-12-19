@@ -287,9 +287,6 @@ class GoalIn(BaseModel):
     create_epic: bool | None = None
     # The stage the goal stops after (goal_types): one its type offers. Left out: its type's last stage.
     stops_after: goal_types.Stop | None = None
-    # Sent alone by a New goal page loaded before stops_after and saved after a deploy: True asks for a stop after
-    # plan (goal_types.asked_stop). Read until the column goes (tests/test_compat.py).
-    plan_only: bool | None = None
     # The goal this one continues, by id (follow_on.py): its page links back, and its planning reads that goal's
     # record. Set by Add follow-on goal on a goal's Next steps.
     follows: str | None = Field(default=None, min_length=1, max_length=100)
@@ -2642,7 +2639,7 @@ def create_app(
         # its work starts (goals.make); this one plans its issues from its own words.
         from_text = goal_types.plans_from_text(body.modality, body.spec is not None)
         # The stage the request asks the goal to stop after, or None for its type's last.
-        stop = goal_types.asked_stop(body.stops_after, body.plan_only)
+        stop = body.stops_after
         if body.watch is not None:
             # The Self-healing system is a preset of a watch, and stops where a watch does.
             watch.refuse_new(body.label, body.max_usd, from_text, stop or goal_types.WATCH.last)
@@ -2696,7 +2693,6 @@ def create_app(
                     "follows",
                     "watch",
                     "stops_after",
-                    "plan_only",
                 }
             ),
             "watch": watched,

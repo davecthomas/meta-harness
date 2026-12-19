@@ -1291,13 +1291,9 @@ for a goal that stopped after its review or its improvement, how that stage ende
 `accepted`, `unreviewed` or `improved`) with the findings that block it left open (`stage_open_findings`). Every goal row the store reads holds these columns
 (`store.TYPE_COLUMNS`), and only `goal_types` reads them. The create route stores the type the goal's fields make it
 (`goal_types.for_new`) and its stop: the one the request names (`stops_after`), else the type's last stage. A goal's
-stop is its `stops_after` column alone (`goal_types.stop_fields`). Code from before reads the older `plan_only`
-column during a deploy, so the database keeps it in step with the stop (migration 0123's trigger). That migration
-also stored the stop of each goal saved before `stops_after`. A start from What's left that names no stop is Plan it
-first, as it always was, so a page from before `stops_after` that sends only `plan_only` starts no build its person
-did not see. A New goal page from before `stops_after` sends only `plan_only` too: a new version does not reload a
-page whose form is half filled, so the create route reads it when the request names no `stops_after`, and true there
-is a stop after `plan` (`goal_types.asked_stop`).
+stop is its `stops_after` column alone (`goal_types.stop_fields`). A start from What's left that names no stop is
+Plan it first. Neither the create route nor a start reads any other field for the stop, and each drops a field it
+does not know.
 
 - `goal_types.worked_out` works a new goal's type out from its fields. A watch of System health's label on a
   sysadmin goal is `self_healing` (`goal_types.is_self_healing`, which `self_healing.is_goal` asks), and any other
@@ -1311,8 +1307,8 @@ is a stop after `plan` (`goal_types.asked_stop`).
   `build`. The stored stage counts only for `review` and `improve` (`goal_types.KEPT_STAGES`): a goal leaves them only
   by a stage move, and the plan and build stages follow from the status and the plan as before.
 
-`tests/test_compat.py` lists each piece of code kept for what came before (`LEGACY`), with the condition that ends it,
-and fails when code it does not list names `plan_only`. The list only shrinks.
+`tests/test_compat.py` lists each piece of code kept for what came before (`LEGACY`), with the condition that ends it.
+The list only shrinks.
 
 Every stage move is `goal_types.advance(goal, to, who, events)`: one `store.update` that sets the stage, the status
 the stage runs under (`goal_types.STAGE_STATUS`), the stop and how the stage ended together, on the condition that the
