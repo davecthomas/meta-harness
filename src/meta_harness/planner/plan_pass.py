@@ -21,7 +21,7 @@ Every other planning run is asked for by a person or by a step that is bounded (
 """
 
 from meta_harness import db, work
-from meta_harness.planner import intake, plan_review, plans, ready
+from meta_harness.planner import intake, plan_review, plans, ready, review_run
 
 NOT_PLANNING = ""
 PLANNING_STATUS = "planning"
@@ -61,9 +61,9 @@ def waits_on(goal: dict, plan: dict | None, review: str, choosing: bool, approvi
         return STARTING
     if approving:
         return APPROVING
-    if review == plan_review.RUNNING:
+    if review == review_run.RUNNING:
         return REVIEWING
-    if review == plan_review.DUE:
+    if review == review_run.DUE:
         return REVIEW_DUE
     return DECISION
 
@@ -78,7 +78,7 @@ def now(goal: dict) -> str:
         plan = plans.latest(conn, goal["id"])
         approving = plans.approval(conn, goal["id"])["approving"] if plan else False
     if plan is None:
-        return waits_on(goal, None, plan_review.NONE, ready.waits_for_choice(goal["id"]))
+        return waits_on(goal, None, review_run.NONE, ready.waits_for_choice(goal["id"]))
     return waits_on(goal, plan, plan_review.standing(goal, plan), False, approving)
 
 

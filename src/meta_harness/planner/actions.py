@@ -33,6 +33,7 @@ from meta_harness.planner import (
     plan_pass,
     plans,
     ready,
+    review_run,
     splits,
     watch,
     yolo,
@@ -409,8 +410,6 @@ def plan_decision(
     the goal's status, its autonomy or the review's findings:
 
         planning       whether the plan is still being decided: the goal is planning
-        findings       the review's finding ids as a page groups them: blocking (open and serious), advice (open,
-                       only advice) and fixed (fixed or revised)
         review_first   whether the review still asks something (it runs, or left a problem open), so a page
                        shows it before the tasks
         review_button  the review section's own button, {action, label}, or None: offered while the goal plans
@@ -469,12 +468,6 @@ def _around(
 ) -> dict:
     """What a page draws beside the decision's sentence and buttons (plan_decision)."""
     planning = plan_pass.planning(goal)
-    findings = (review or {}).get("findings") or []
-    grouped = {
-        "blocking": [f.get("id") for f in findings if f.get("status") == "open" and f.get("severity") == "blocking"],
-        "advice": [f.get("id") for f in findings if f.get("status") == "open" and f.get("severity") == "advice"],
-        "fixed": [f.get("id") for f in findings if f.get("status") in ("fixed", "revised")],
-    }
     state = (review or {}).get("state")
     this_version = review is not None and plan is not None and review.get("version") == plan.get("version")
     up_to = f" (up to {_usd(review_usd)})" if review_usd is not None else ""
@@ -503,7 +496,6 @@ def _around(
         }
     around: dict = {
         "planning": planning,
-        "findings": grouped,
         "review_first": state == "running" or bool(((review or {}).get("counts") or {}).get("open")),
         "review_button": review_button,
         "review_again": review_again,
@@ -678,9 +670,7 @@ def _decision(
     figures = glance or {}
     repos = len(figures.get("repos") or [])
     spend = figures.get("may_spend_usd")
-    still = [
-        f for f in (review or {}).get("findings") or [] if f.get("status") == "open" and f.get("severity") == "blocking"
-    ]
+    still = review_run.blocking((review or {}).get("findings") or [])
     if still:
         n = len(still)
         # The sentence says what the plan may spend; an amount on the button read as the goal's limit.

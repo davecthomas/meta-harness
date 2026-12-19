@@ -2320,6 +2320,60 @@ NO_DOCUMENT_REVIEWER = (
     "no pull request reviewer is set in the task policy, so the document was not reviewed. Add one to the task "
     "policy's review.reviewers, then press Review again"
 )
+# What a review of a goal's plan or document found, in one line, by its subject (review_run.Subject.noun) and where
+# it stands (review_line). {found}: how many problems; {where}: the plan version a canceled review read, when it is
+# not the newest; {why}: why it did not start.
+REVIEW_LINES: dict[str, dict[str, str]] = {
+    "plan": {
+        "running": "A second model is reviewing the plan now.",
+        "canceled": "The plan review was canceled. It recorded {found}{where}.",
+        "not_started": "The plan review did not start: {why}",
+        "unfinished": "The plan review did not finish, so this plan has not been reviewed.",
+        "clean": "The plan review looked for problems and found none.",
+        "found": "The plan review found {found}: {fixed} fixed, {open} open{partial}.",
+        "partial": ". It stopped before it finished",
+    },
+    "document": {
+        "running": "Muxxy is reviewing the document now.",
+        "not_started": "The review did not start: {why}",
+        "unfinished": "The review did not finish.",
+        "clean": "The review looked for problems and found none.",
+        "found": "The review found {found}: {open} that {blocks}, {advice} advice, {fixed} fixed.",
+    },
+}
+
+
+def review_line(noun: str, review: dict[str, Any], newest: Any = None) -> str:
+    """What the review found, in one line, for its part of the goal's page (review_run.current). newest: the version
+    of the subject now, when a canceled review of an earlier one says which it read."""
+    words, counts = REVIEW_LINES[noun], review["counts"]
+    found = f"{counts['found']} problem{'' if counts['found'] == 1 else 's'}"
+    state = review["state"]
+    if state == "running":
+        return words["running"]
+    if state == "canceled" and review["findings"] and "canceled" in words:
+        where = (
+            f" in version {review['version']} of the {noun}"
+            if newest is not None and newest != review["version"]
+            else ""
+        )
+        return words["canceled"].format(found=found, where=where)
+    if state == "failed" and not review["started"] and review["summary"]:
+        return words["not_started"].format(why=re.sub(r"\.?\s*$", ".", review["summary"], count=1))
+    if state in ("failed", "canceled"):
+        return words["unfinished"]
+    if not counts["found"]:
+        return words["clean"]
+    return words["found"].format(
+        found=found,
+        fixed=counts["fixed"],
+        open=counts["open"],
+        blocks="blocks" if counts["open"] == 1 else "block",
+        advice=counts["advice"],
+        partial=words.get("partial", "") if state == "partial" else "",
+    )
+
+
 # A document review's answers to its owner (planner/document_review.py).
 NOT_REVIEWING = "This goal is not reviewing its document now. Reload the page to see what it can do."
 DOCUMENT_REVIEW_RUNNING = "A review of the document is running now. Its findings show on the goal's page when it ends."
@@ -2499,6 +2553,23 @@ def fix_reads_again(why: str, minutes: int) -> str:
 # Why a fix ended whose task closed with no merged pull request and gave no reason of its own.
 FIX_CLOSED = "its task closed with no merged pull request"
 FIX_LANDED = "Muxxy's fix of the document merged, and the document's next review starts."
+
+
+def fix_line(fix: dict[str, Any]) -> str:
+    """Where the goal's newest fix of its document stands, in one line, for its part of the goal's page
+    (document_improve.shown). "" for a fix that ended: its need says why, beside its buttons."""
+    where = f"a new file, {fix['path']} in {fix['repo']}" if fix["new"] else f"{fix['path']} in {fix['repo']}"
+    if fix["state"] == "filing":
+        return f"Muxxy is filing the issue that fixes the document in {where}."
+    if fix["state"] == "running":
+        if fix["pr_url"]:
+            return f"Muxxy fixed the document in {where}, and its pull request is open."
+        return f"Muxxy is fixing the document in {where}."
+    if fix["state"] == "landed":
+        return f"The fix of the document in {where} merged."
+    return ""
+
+
 # The fix issue Muxxy files for a review that left a fix (document_improve.file_fix): its title and body are this
 # code's words, and its Paths: line names only the document.
 FIX_ISSUE_TITLE = "Improve {path} as its review asks"

@@ -28,14 +28,14 @@ findings, until a review of a later version starts, and its findings do not bloc
 """
 
 import asyncio
-from datetime import datetime
+from datetime import UTC, datetime
 import logging
 import re
 from typing import Any
 
 from psycopg.rows import dict_row
 
-from meta_harness import db, goal_repos, prompts, said
+from meta_harness import db, prompts, said
 from meta_harness.planner import plan_pass, planning, planning_spend, plans, review_run, specs
 from meta_harness.planner.tracker import task_text
 
@@ -46,21 +46,15 @@ SKILL = "adversarial-plan-review"
 DEFAULT_ROUNDS = 2
 KINDS = ("missing_step", "order", "size", "repo", "check", "risk", "scope")
 # The review run's words, under the names this module's callers use.
-BLOCKING, ADVICE = review_run.BLOCKING, review_run.ADVICE
-OPEN, FIXED, REVISED, DISMISSED = review_run.OPEN, review_run.FIXED, review_run.REVISED, review_run.DISMISSED
-NOT_READ = review_run.NOT_READ
 PLANNER = review_run.PLANNER
 ReviewError = review_run.ReviewError
 # How a plan review task's external ref starts: plan-review[-asked]:<goal id>:<version>.
 REF = "plan-review"
-_REF = re.compile(rf"^{REF}(-asked)?:")
-_KIND = re.compile(r"^\s*\[(\w+)\]\s*")
+# The line of a finding that says what would settle it.
 _CHANGE = re.compile(r"\n?\s*Change:\s*", re.IGNORECASE)
-
-
-def is_review(task: dict) -> bool:
-    """Whether a planning task is a plan's review, by its external ref."""
-    return bool(_REF.search(str(task.get("external_ref") or "")))
+# How long a saved version waits for its review to start. Past that the review reads as not started: a review
+# that cannot start holds nothing without saying why.
+DUE_SECONDS = 180
 
 
 def set_enabled(goal_id: str, on: bool) -> None:
@@ -90,12 +84,6 @@ def pick(planner_candidate: str, candidates: list[str]) -> list[str]:
     return [c for c in candidates if engine_of(c) and engine_of(c) != family]
 
 
-def review_limit(config: dict[str, Any]) -> Any:
-    """The spend limit of one plan review: the planning configuration's `adversarial_review.max_usd`, else its
-    `max_usd`."""
-    return (config.get("adversarial_review") or {}).get("max_usd") or config["max_usd"]
-
-
 def max_rounds(config: dict[str, Any] | None = None) -> int:
     """How many reviews one plan gets unasked: the planning configuration's `adversarial_review.max_rounds`.
     config: the planning configuration, when the caller has read it."""
@@ -107,38 +95,6 @@ def max_rounds(config: dict[str, Any] | None = None) -> int:
     return found if found > 0 else DEFAULT_ROUNDS
 
 
-def skill_text() -> str:
-    """The reviewer's instructions: the shipped skill's text, without its frontmatter (review_run.skill_text)."""
-    return review_run.skill_text(PLAN)
-
-
-def parse(review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
-    """A review's findings as the plan keeps them, each with an id that stays its own: r<round>-<n>.
-
-    The reviewer records with `submit_review`: `path` is the task a finding is about, and `body` is the kind
-    in square brackets, what is wrong, and a line starting "Change:" with what would settle it. A finding that
-    does not keep to that is still kept, with what it said."""
-    found = []
-    for n, raw in enumerate(review.get("findings") or [], start=1):
-        body = str(raw.get("body") or "").strip()
-        kind = _KIND.match(body)
-        rest = body[kind.end() :] if kind else body
-        says, change = (part.strip() for part in (_CHANGE.split(rest, maxsplit=1) + [""])[:2])
-        task = str(raw.get("path") or "").strip()
-        found.append(
-            {
-                "id": f"r{round_no}-{n}",
-                "kind": kind.group(1).lower() if kind and kind.group(1).lower() in KINDS else "",
-                "severity": BLOCKING if raw.get("blocking", True) else ADVICE,
-                "says": says,
-                "change": change,
-                "tasks": [task] if task else [],
-                "status": OPEN,
-            }
-        )
-    return found
-
-
 def _block(text: str) -> str:
     """A block of the prompt with the blank line that ends it, or nothing."""
     return f"{text}\n\n" if text else ""
@@ -147,7 +103,7 @@ def _block(text: str) -> str:
 def prompt(goal: dict, plan: dict, spec: dict | None, earlier: list[dict[str, Any]], skill: str | None = None) -> str:
     """What the reviewer is asked (config/prompts/review-plan.txt): its instructions, the goal, its specification,
     the plan in full with the planner's own summary and gaps, and on a later round its earlier findings. skill:
-    the instructions' text, when the caller has read it (skill_text)."""
+    the instructions' text, when the caller has read it (review_run.skill_text)."""
     shown = (
         prompts.render(
             "review-plan-spec", name=spec["name"], body=task_text(spec["text"]).strip()[: specs.PROMPT_CHARS]
@@ -165,12 +121,8 @@ def prompt(goal: dict, plan: dict, spec: dict | None, earlier: list[dict[str, An
     )
     return prompts.render(
         "review-plan",
-        skill=skill_text() if skill is None else skill,
-        title=goal.get("title") or "",
-        statement=goal["statement"],
-        repo=goal_repos.run_repos(goal["repos"])[0],
-        repos=", ".join(goal["repos"]),
-        others=goal_repos.where_others(goal["repos"]),
+        skill=review_run.skill_text(PLAN) if skill is None else skill,
+        **review_run.goal_fields(goal),
         spec=_block(shown),
         version=str(plan["version"]),
         drafts=drafts,
@@ -206,50 +158,17 @@ def revision_note(findings: list[dict[str, Any]]) -> str:
             change=f" {change}" if change else "",
         ).text
 
-    lines = [said(f) for f in findings if f["severity"] == BLOCKING]
-    advice = [said(f) for f in findings if f["severity"] == ADVICE]
+    lines = [said(f) for f in findings if f["severity"] == review_run.BLOCKING]
+    advice = [said(f) for f in findings if f["severity"] == review_run.ADVICE]
     if advice:
         lines.append(prompts.render("revise-plan-advice", advice="\n".join(advice)).text)
     return prompts.render("revise-plan", findings="\n".join(lines)).text
-
-
-def rows(goal_id: str) -> list[dict]:
-    """The goal's reviews, oldest first: a plan's versions are numbered in the order they were made."""
-    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            f"SELECT {review_run.COLUMNS} FROM planner.plan_review WHERE goal_id = %s ORDER BY version", (goal_id,)
-        )
-        return [review_run.as_read(r) for r in cur.fetchall()]
-
-
-def _since_operator(goal_id: str, found: list[dict]) -> list[dict]:
-    """The reviews of the plan as the planner has made it since an operator last made a version: one run of
-    reviews and revisions. A version an operator made starts another."""
-    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            "SELECT coalesce(max(version), 0) AS v FROM planner.plan WHERE goal_id = %s AND source = 'edited' "
-            "AND created_by <> 'planner'",
-            (goal_id,),
-        )
-        edited = cur.fetchone()["v"]
-    return [r for r in found if r["version"] >= edited]
 
 
 def cancel(goal_id: str, tasks: Any, events: Any, who: str, reason: str) -> dict | None:
     """Ends the goal's running review, keeping the findings it recorded (review_run.cancel). Returns the review's
     row, or None when no review runs."""
     return review_run.cancel(PLAN, goal_id, tasks, events, who, reason)
-
-
-# Where the newest version's review stands, and how long it waits to start (review_run.standing).
-DUE_SECONDS = review_run.DUE_SECONDS
-NONE, DUE, RUNNING, UNFINISHED, DONE = (
-    review_run.NONE,
-    review_run.DUE,
-    review_run.RUNNING,
-    review_run.UNFINISHED,
-    review_run.DONE,
-)
 
 
 def owed(goal: dict, plan: dict | None, found: list[dict], config: dict[str, Any] | None = None) -> bool:
@@ -267,16 +186,28 @@ def owed(goal: dict, plan: dict | None, found: list[dict], config: dict[str, Any
 
 
 def standing(goal: dict, plan: dict | None, now: datetime | None = None) -> str:
-    """Where the review of the plan's newest version stands, from its records: NONE, DUE, RUNNING, UNFINISHED
-    or DONE (review_run.standing). The plan's decision, the planner's pass and YOLO read this one answer."""
-    return review_run.standing(PLAN, goal, plan, now)
+    """Where the review of the plan's newest version stands (review_run.standing), and DUE while the review it is
+    owed waits to start, for DUE_SECONDS after the version was saved; past that it reads UNFINISHED. The plan's
+    decision, the planner's pass and YOLO read this one answer."""
+    if not plan:
+        return review_run.NONE
+    found = review_run.this_run(PLAN, goal["id"])
+    stands = review_run.standing(found, plan["version"])
+    if stands != review_run.NONE or not owed(goal, plan, found):
+        return stands
+    try:
+        saved = datetime.fromisoformat(str(plan.get("created_at") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return review_run.UNFINISHED
+    waited = ((now or datetime.now(UTC)) - saved).total_seconds()
+    return review_run.DUE if waited < DUE_SECONDS else review_run.UNFINISHED
 
 
 def due(goal: dict, plan: dict | None, now: datetime | None = None) -> bool:
     """Whether the plan's newest version is about to be reviewed (standing). A review starts at the sweep after
     a version is saved, so for that moment the plan read as ready, asked its open question and offered Approve,
     and then took all of it back when the review began."""
-    return standing(goal, plan, now) == DUE
+    return standing(goal, plan, now) == review_run.DUE
 
 
 def not_started(goal: dict, plan: dict, reason: str, events: Any) -> bool:
@@ -296,27 +227,29 @@ def marked(goal_id: str, plan: dict | None, goal: dict | None = None) -> dict | 
     if goal:
         stands = standing(goal, plan)
     else:
-        found = rows(goal_id)
+        found = review_run.rows(PLAN, goal_id)
         latest = found[-1] if found else None
         running = bool(latest and latest["state"] == "running" and latest["version"] == plan.get("version"))
-        stands = RUNNING if running else NONE
+        stands = review_run.RUNNING if running else review_run.NONE
     # And while an approval is creating its tasks: Approve is not asked for a second time.
     with db.session(autocommit=True) as conn:
         approving = plans.approval(conn, goal_id)["approving"]
     return {
         **plan,
-        "reviewing": stands in (RUNNING, DUE),
-        "review_due": stands == DUE,
-        "review_unfinished": stands == UNFINISHED,
+        "reviewing": stands in (review_run.RUNNING, review_run.DUE),
+        "review_due": stands == review_run.DUE,
+        "review_unfinished": stands == review_run.UNFINISHED,
         "approving": approving,
     }
 
 
 def current(goal_id: str) -> dict | None:
     """The plan's review as its page shows it: who reviewed, how many rounds, whether one is running, and
-    every finding of this run of reviews with its status, merged across rounds (review_run.current). None when
-    there is none."""
-    return review_run.current(PLAN, goal_id)
+    every finding of this run of reviews with its status, merged across rounds (review_run.current), said against
+    the plan's newest version. None when there is none."""
+    with db.session(autocommit=True) as conn:
+        latest = plans.latest(conn, goal_id)
+    return review_run.current(PLAN, goal_id, latest["version"] if latest else None)
 
 
 def _settled(goal: dict, plan: dict | None) -> bool:
@@ -334,36 +267,37 @@ def _settled(goal: dict, plan: dict | None) -> bool:
 
 
 class Plan:
-    """The plan as a review run's subject (review_run.Subject): an item is a plan version as saved. Each method
-    calls this module's function at call time, so code or a test that replaces one, such as `reviewers` or
-    `rows`, replaces it for the review run too."""
+    """The plan as a review run's subject (review_run.Subject): an item is a plan version as saved. `reviewers` and
+    `owed` call this module's functions at call time, so code or a test that replaces one replaces it for the review
+    run too."""
 
     noun = "plan"
     skill = SKILL
     table = "plan_review"
+    # A plan's versions are numbered in the order they were made.
+    order: tuple[str, ...] = ("version",)
     ref = REF
-    started, finished = "plan_review_started", "plan_review_finished"
-    written_fields: tuple[str, ...] = ("says", "change")
     no_reviewer = said.NO_PLAN_REVIEWER
-    # A version's finished review is its last: an operator's edit makes the version that is reviewed next.
-    reviews_again = False
     restarts = planning_spend.PLAN_AGAIN
 
-    def rows(self, goal_id: str) -> list[dict]:
-        return rows(goal_id)
-
     def this_run(self, goal_id: str, found: list[dict]) -> list[dict]:
-        return _since_operator(goal_id, found)
+        """The reviews of the plan as the planner has made it since an operator last made a version: a version an
+        operator made starts another run of reviews and revisions."""
+        with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT coalesce(max(version), 0) AS v FROM planner.plan WHERE goal_id = %s AND source = 'edited' "
+                "AND created_by <> 'planner'",
+                (goal_id,),
+            )
+            edited = cur.fetchone()["v"]
+        return [r for r in found if r["version"] >= edited]
 
-    def version(self, item: dict) -> Any:
-        return item["version"]
-
-    def saved_at(self, item: dict) -> str:
-        return str(item.get("created_at") or "")
-
-    def may_review(self, goal: dict, item: dict, asked_by: str | None) -> bool:
+    def may_review(self, goal: dict, item: dict, asked_by: str | None, row: dict | None) -> bool:
         """A goal with reviews on has a settled plan reviewed. A person may ask for a review of any version that
-        can be approved and has nothing writing another, whatever the goal's setting."""
+        can be approved and has nothing writing another, whatever the goal's setting. A version's finished review
+        is its last: an operator's edit makes the version that is reviewed next."""
+        if row is not None and row["state"] not in (*review_run.NOT_READ, "running"):
+            return False
         if not goal.get("adversarial_review") and not asked_by:
             return False
         return _settled(goal, item) or bool(asked_by and not item.get("invalid") and not goal.get("plan_task_id"))
@@ -375,12 +309,6 @@ class Plan:
         """Every reviewer whose model family is not the planner's, in list order (pick)."""
         return pick(str(config["candidate"]), reviewers())
 
-    def limit(self, config: dict[str, Any]) -> Any:
-        return review_limit(config)
-
-    def title(self, goal: dict) -> str:
-        return f"Review the plan: {goal.get('title') or goal['statement']}"[:300]
-
     def reads(self, goal: dict) -> Any:
         """The goal's specification, which the prompt shows."""
         return specs.of(goal["id"])
@@ -389,7 +317,14 @@ class Plan:
         return prompt(goal, item, read, earlier, skill)
 
     def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
-        return parse(review, round_no)
+        """A review's findings as the plan keeps them, each with an id that stays its own: r<round>-<n>. The
+        reviewer records with `submit_review`: `path` is the task a finding is about, and `body` is the kind in square
+        brackets, what is wrong, and a line starting "Change:" with what would settle it."""
+        return review_run.parse_findings(review, round_no, "r", KINDS, _CHANGE)
+
+    def extra(self, item: dict, person: str) -> dict[str, Any]:
+        # A plan's table keeps only what every review has.
+        return {}
 
     # The plan's own log lines, in this file and with these words: System health knows each problem by them
     # (problems.signature).
@@ -441,7 +376,7 @@ async def _revise(goal: dict, collected: dict, tasks: Any, events: Any, issues_o
     """The obvious next step, taken without asking: the planner revises its own plan for what blocks, while the
     reviewed version is still the newest and this run of reviews has a round left."""
     findings = collected["findings"]
-    blocking = [f for f in findings if f["severity"] == BLOCKING]
+    blocking = [f for f in findings if f["severity"] == review_run.BLOCKING]
     if not blocking or collected["state"] == "canceled" or collected["round"] >= max_rounds():
         return
     version = collected["version"]
@@ -479,7 +414,7 @@ async def _revise(goal: dict, collected: dict, tasks: Any, events: Any, issues_o
         PLAN,
         goal["id"],
         version,
-        findings=[{**f, "status": REVISED} if f["severity"] == BLOCKING else f for f in findings],
+        findings=[{**f, "status": review_run.REVISED} if f["severity"] == review_run.BLOCKING else f for f in findings],
     )
 
 

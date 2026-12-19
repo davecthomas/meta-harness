@@ -91,7 +91,7 @@ SIZE = "medium"
 READ_AGAIN_SECONDS = 600
 # A line of the fix run's summary that names the answer it chose for a question, in the form its prompt asks
 # (config/prompts/document-improve-v1.txt): the finding's id as the review gives it, d<round>-<n>
-# (document_review.parse), after a list mark if any, then a colon and "chose". Any other line is no choice, such as
+# (document_review.Document.parse), after a list mark if any, then a colon and "chose". Any other line is no choice, such as
 # one that starts with the id and says the question was left for the author.
 _CHOSE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(d\d+-\d+)[ \t]*:[ \t]*chose\b", re.MULTILINE | re.IGNORECASE)
 
@@ -458,7 +458,7 @@ def improvable(goal: dict[str, Any]) -> bool:
     second fix issue. The review's need offers the button (stages.Review.asks) and POST /document-improve takes it by
     this one rule."""
     found = document_review.rows(goal["id"])
-    return document_review.standing(goal["id"], found) == document_review.BLOCKED and fixable(goal)
+    return review_run.standing(found) == review_run.BLOCKED and fixable(goal)
 
 
 async def start(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any, who: str) -> bool:
@@ -906,12 +906,12 @@ def asks(goal: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def shown(goal_id: str) -> dict[str, Any] | None:
-    """The goal's newest fix as its page shows it: where it stands, its issue, its task, its pull request and why it
-    ended. None when the goal has none."""
+    """The goal's newest fix as its page shows it: where it stands, its issue, its task, its pull request, why it
+    ended, and where it stands in one line (said.fix_line). None when the goal has none."""
     fix = document_fix.newest(goal_id)
     if fix is None:
         return None
-    return {
+    found = {
         "round": fix.round,
         "state": fix.state,
         "ref": fix.ref,
@@ -922,6 +922,7 @@ def shown(goal_id: str) -> dict[str, Any] | None:
         "why": fix.why,
         "new": fix.seed is not None,
     }
+    return {**found, "says": said.fix_line(found)}
 
 
 # Every read of a goal's document settles what its merged fix applied (`was_read`).

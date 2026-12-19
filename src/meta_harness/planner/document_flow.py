@@ -89,12 +89,12 @@ async def review_ended(goal: dict, stands: str, deps: Deps) -> None:
     found = await asyncio.to_thread(document_review.rows, goal["id"])
     if await asyncio.to_thread(document_fix.unread, goal["id"], found):
         return
-    if await asyncio.to_thread(document_improve.due, goal, stands == document_review.BLOCKED):
+    if await asyncio.to_thread(document_improve.due, goal, stands == review_run.BLOCKED):
         moved = await asyncio.to_thread(goal_types.advance, goal, goal_types.IMPROVE, review_run.PLANNER, deps.events)
         if moved is not None:
             await document_improve.file_fix(moved, deps.tracker(moved), deps.tasks, deps.events, review_run.PLANNER)
         return
-    if stands == document_review.PASSED:
+    if stands == review_run.PASSED:
         await ended(goal["id"], goal_types.REVIEWED, review_run.PLANNER, deps)
 
 
@@ -169,7 +169,7 @@ def register(app: FastAPI, operator: Callable[..., str], deps: Deps) -> None:
     @app.post("/v1/goals/{goal_id}/document-review")
     async def review_again(goal_id: str, who: str = Depends(operator)) -> dict:
         """Review again: Muxxy reads the document where it lives and reviews it, however many reviews it has had. A
-        version whose review finished is reviewed again as its next round (Document.reviews_again). A goal whose fix
+        version whose review finished is reviewed again as its next round (Document.may_review). A goal whose fix
         of its document ended without landing goes back to review."""
         goal = await asyncio.to_thread(reviewing, goal_id)
         goal = await back_to_review(goal, who, deps)
@@ -194,7 +194,7 @@ def register(app: FastAPI, operator: Callable[..., str], deps: Deps) -> None:
             if why := await asyncio.to_thread(document_improve.under_way, goal_id):
                 raise errors.NotNow(why)
             await document_improve.leave(goal, deps.tracker(goal), deps.tasks, deps.events, who, accepted=True)
-        elif await asyncio.to_thread(document_review.standing, goal_id, found) == document_review.RUNNING:
+        elif review_run.standing(found) == review_run.RUNNING:
             raise errors.NotNow(said.DOCUMENT_REVIEW_RUNNING)
         elif await asyncio.to_thread(document_review.asks, goal) is None:
             raise errors.NotNow(said.NOTHING_TO_ACCEPT)

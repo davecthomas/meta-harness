@@ -3,7 +3,7 @@ findings block, whether a review is offered again, and an approved plan's Plan a
 
 import pytest
 
-from meta_harness.planner import actions, yolo
+from meta_harness.planner import actions, review_run, yolo
 
 AUTONOMY = ("ask", "standard", "full", "yolo")
 PLAN = {"version": 2, "drafts": [{"draft_id": "a"}], "invalid": []}
@@ -73,16 +73,23 @@ def test_while_the_planner_drafts_the_note_says_what_happens_next_at_the_goals_a
     assert actions.plan_decision(_goal(autonomy), PLAN)["note"] == "", "said only while the planner drafts"
 
 
-def test_the_findings_are_grouped_as_the_page_draws_them() -> None:
+def test_the_findings_are_grouped_as_the_page_draws_them_and_the_decision_is_about_those_that_block() -> None:
     review = {
         "state": "done",
         "version": 2,
         "counts": {"found": 5, "open": 2},
         "findings": [OPEN_BLOCKING, OPEN_ADVICE, FIXED, REVISED, DISMISSED],
     }
+    assert review_run.groups(review["findings"]) == {
+        "blocking": ["r1-1"],
+        "advice": ["r1-2"],
+        "fixed": ["r1-3", "r1-4"],
+        "dismissed": ["r1-5"],
+    }
     decision = actions.plan_decision(_goal("standard"), PLAN, review=review)
-    assert decision["findings"] == {"blocking": ["r1-1"], "advice": ["r1-2"], "fixed": ["r1-3", "r1-4"]}
+    assert "findings" not in decision, "the review serves its own groups (review_run.current)"
     assert _actions(decision)[:2] == ["fix_findings", "approve_plan"]
+    assert decision["buttons"][0]["label"].startswith("Fix it"), "one finding blocks"
     assert decision["review_first"] is True, "a review with a problem open is read before the tasks"
     assert decision["review_button"] is None, "a finished review of this version is not offered again"
     settled = {**review, "counts": {"found": 1, "open": 0}, "findings": [FIXED]}

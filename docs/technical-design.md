@@ -1405,7 +1405,8 @@ The document is the shared review run's second subject (`document_review.Documen
 - **Versions.** A version is the text's SHA-256 hash, and the row keeps where Muxxy read it beside it (`read_from`).
   Muxxy reviews a version once by itself (`planner.document_review`, one row per version). A person's Review again on
   a version whose review finished reviews it again as the next round in the same row, told the earlier findings
-  (`Document.reviews_again`). Review again while a review runs says so (`said.DOCUMENT_REVIEW_RUNNING`).
+  (`Document.may_review`). The review's row records where Muxxy read the version and who asked in the insert that
+  starts it (`Document.extra`). Review again while a review runs says so (`said.DOCUMENT_REVIEW_RUNNING`).
 - **Reviewers and limits.** The reviewers are the task policy's pull request reviewers, in order
   (`review_run.policy_reviewers`), as a plan review falls back to. Each review may spend what a plan review may.
   Reviews Muxxy starts by itself stop at the spec type's round limit (`config/goal_types.json`, `spec.round_limit`,
@@ -1418,8 +1419,9 @@ The document is the shared review run's second subject (`document_review.Documen
   (`review-document-cut`, `shown_chars`). A later review gets the earlier findings, and marks each one fixed, revised
   or still open.
 - **The findings.** They are on the goal page (`GET /v1/goals/{id}/document-review`, drawn by
-  `DocumentReview.tsx`): the review run's `current`, with where the review stands, where Muxxy read the text, and the
-  findings grouped by the planner into blocking, advice and settled. An epic or issue also gets one
+  `DocumentReview.tsx` with the plan review's `ReviewFindings`): the review run's `current`, with where the review
+  stands, where Muxxy read the text, its line and its groups. The goal's newest fix shows beside them with its line
+  (`said.fix_line`, served by `document_improve.shown`). An epic or issue also gets one
   comment with them through `outbound.prepare`, written as the model's, posted as a decision
   (`trackers.base.post_decision`) so it reaches every tracker.
 - **A finding that blocks.** The goal stays `reviewing` and waits. The need `review_document` (`actions.py`, served in
@@ -1988,16 +1990,24 @@ The review runs as the planner's one review run (`planner/review_run.py`), which
 which one it has. A subject has versions, a prompt, a skill, and a step to take with the findings. The plan is its
 first subject (`plan_review.Plan`), and a goal's document its second (`document_review.Document`,
 [Reviewing a document](#reviewing-a-document)). The review run holds what any review needs. It pins the subject's reviewers in order
-and starts a read-only planning task with the locked skill in its prompt. It reads what the reviewer recorded with
-`submit_review`, keeps one row for each version with its round, and cancels. It also says where a version's
-review stands (`standing`), serves the review as a page shows it (`current`), and runs the findings through the
-writing pass. `plan_review.py` holds what only a plan has: its prompt, when a plan is owed a review (`owed`), and
-revising the plan for the findings.
+and starts a read-only planning task, titled for its subject (`title`) and held to one review's limit
+(`spend_limit`), with the locked skill and the goal's fields in its prompt (`goal_fields`). It reads what the
+reviewer recorded with `submit_review` into findings (`parse_findings`, given each subject's kinds and the line
+that ends a finding). It keeps one row for each version with its round (`rows`), written with who asked and the
+subject's own columns in the insert that starts it (`Subject.extra`), and cancels. It also says where a version's
+review stands (`standing`), which findings block (`blocking`), how a page groups them (`groups`: blocking, advice,
+fixed, dismissed), and serves the review as a page shows it (`current`), with what it found in one line
+(`said.review_line`). It runs the findings through the writing pass. Each subject keeps its own two log lines in
+its own file, since System health knows a problem by its file and words. `plan_review.py` holds what only a plan
+has: its prompt, when a plan is owed a review (`owed`), when it is about to start one (`standing`'s `due`), and
+revising the plan for the findings. The console draws both reviews with one component
+(`console/src/features/plan/ReviewFindings.tsx`): the line, each open finding that blocks as a card, and what is
+fixed, advice or dismissed as counts that open.
 
 A start that finds a review of the version recorded first records nothing and cancels the task it made. A subject
-may let a person have a finished version reviewed again (`reviews_again`). That review is the next round, in the
-version's row, which keeps the earlier findings. The plan does not, since an operator's edit makes the version
-that is reviewed next. A subject registers itself (`review_run.register`). The planner's startup checks that its
+may let a person have a finished version reviewed again (`Subject.may_review`, given the version's row). That
+review is the next round, in the version's row, which keeps the earlier findings. The plan does not, since an
+operator's edit makes the version that is reviewed next. A subject registers itself (`review_run.register`). The planner's startup checks that its
 skill is locked. Planning counts a review the planner starts against what it may spend unasked, by the review's
 ref and started event (`planning_spend.REVIEWS`).
 
@@ -2012,8 +2022,8 @@ ref and started event (`planning_spend.REVIEWS`).
   limit cannot be read, the button has no figure.
 - A review that records nothing is `canceled` or `failed`, never clean. A review that could not start is recorded
   the same way, as `failed` with the reason and no task (`plan_review.not_started`).
-- `plan_review.standing` says where a version's review stands: `due`, `running`, `done`, `unfinished`, or none
-  owed. An unfinished review puts "Review the plan" first in the plan's decision, with "Approve without a review"
+- `plan_review.standing` says where a version's review stands, in the review run's words: `due`, `running`,
+  `blocked`, `passed`, `unfinished`, or none owed. An unfinished review puts "Review the plan" first in the plan's decision, with "Approve without a review"
   second, and the sentence says no second model has checked the plan. A person can approve without it. The review
   runs again on the same version.
 - A YOLO goal's plan is never approved unreviewed while its goal has reviews on. Muxxy takes the review once more for

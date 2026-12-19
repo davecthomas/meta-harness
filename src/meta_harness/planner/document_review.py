@@ -33,13 +33,10 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from psycopg.rows import dict_row
-
-from meta_harness import db, goal_repos, prompts, said
-from meta_harness.planner import document_fix, document_lives, goal_types, plan_review, review_run, specs
+from meta_harness import prompts, said
+from meta_harness.planner import document_fix, document_lives, goal_types, review_run, specs
 from meta_harness.planner.tracker import task_text
-from meta_harness.run_service.shared import DOCUMENT_REVIEW_TITLE
-from meta_harness.scheduler.admission import DOCUMENT_REVIEW, DOCUMENT_REVIEW_REF
+from meta_harness.scheduler.admission import DOCUMENT_REVIEW_REF
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -47,14 +44,9 @@ SKILL = "document-review"
 # How a document review task's external ref starts: document-review[-asked]:<goal id>:<version> (review_run.ref_of).
 # The scheduler's, so the scheduler admits exactly these runs of a reviewing goal.
 REF = DOCUMENT_REVIEW_REF
-_REF = DOCUMENT_REVIEW
 KINDS = ("quality", "coherence", "completeness", "risk")
-_KIND = re.compile(r"^\s*\[(\w+)\]\s*")
+# The line of a finding that says what would settle it: new text ("Fix"), or the author's choice ("Question").
 _ENDS = re.compile(r"\n?\s*(Fix(?:\s*\([^)]*\))?|Question)\s*:\s*", re.IGNORECASE)
-# Where a goal's document review stands (standing). NONE: none of its newest version yet. RUNNING. BLOCKED: it ended
-# with a finding that blocks still open. UNFINISHED: it did not start, failed or was canceled. PASSED: it ended
-# with nothing that blocks open.
-NONE, RUNNING, BLOCKED, UNFINISHED, PASSED = "", "running", "blocked", "unfinished", "passed"
 
 
 def check_settings() -> None:
@@ -80,14 +72,9 @@ def item_of(spec: dict[str, Any], read_from: str = "") -> dict[str, Any]:
 
 
 def rows(goal_id: str) -> list[dict]:
-    """The goal's document reviews, oldest first."""
-    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            f"SELECT {review_run.COLUMNS}, read_from, asked_by FROM planner.document_review WHERE goal_id = %s "
-            "ORDER BY round, created_at",
-            (goal_id,),
-        )
-        return [review_run.as_read(r) for r in cur.fetchall()]
+    """The goal's document reviews, oldest first, with where Muxxy read each version and who asked (review_run.rows).
+    Every review of the document is one run of reviews (Document.this_run)."""
+    return review_run.rows(DOCUMENT, goal_id)
 
 
 def unasked_since_asked(found: list[dict]) -> int:
@@ -152,11 +139,7 @@ def prompt(
     return prompts.render(
         "review-document",
         skill=review_run.skill_text(DOCUMENT) if skill is None else skill,
-        title=goal.get("title") or "",
-        statement=goal["statement"],
-        repo=goal_repos.run_repos(goal["repos"])[0],
-        repos=", ".join(goal["repos"]),
-        others=goal_repos.where_others(goal["repos"]),
+        **review_run.goal_fields(goal),
         name=str(item.get("name") or ""),
         where=_where(item),
         cut=" " + prompts.render("review-document-cut", chars=f"{chars:,}").text if cut else "",
@@ -165,75 +148,28 @@ def prompt(
     ).text
 
 
-def parse(review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
-    """A review's findings as the document keeps them, each with an id that stays its own: d<round>-<n>.
-
-    The reviewer records with `submit_review` (the skill's "Recording the review"): `path` is the document's path
-    or the section a finding is about, `line` its first line, and `body` the kind in square brackets, what is wrong,
-    and a line that starts "Fix" with new text or "Question" with the author's choice. A finding that does not keep
-    to that is still kept, with what it said."""
-    found = []
-    for n, raw in enumerate(review.get("findings") or [], start=1):
-        body = str(raw.get("body") or "").strip()
-        kind = _KIND.match(body)
-        rest = body[kind.end() :] if kind else body
-        split = _ENDS.split(rest, maxsplit=1)
-        says = split[0].strip()
-        label, change = (split[1], split[2].strip()) if len(split) == 3 else ("", "")
-        where = str(raw.get("path") or "").strip()
-        line = raw.get("line")
-        found.append(
-            {
-                "id": f"d{round_no}-{n}",
-                "kind": kind.group(1).lower() if kind and kind.group(1).lower() in KINDS else "",
-                "severity": review_run.BLOCKING if raw.get("blocking", True) else review_run.ADVICE,
-                "says": says,
-                "change": change,
-                # A question waits on the author's choice; a fix is new text for the lines it names.
-                "asks": label.lower().startswith("question"),
-                "tasks": [where] if where else [],
-                "line": line if isinstance(line, int) else None,
-                "status": review_run.OPEN,
-            }
-        )
-    return found
-
-
 class Document:
     """A goal's document as a review run's subject (review_run.Subject): an item is one version of its text, as
-    saved. Each method calls this module's function at call time, so a test that replaces one replaces it for the
-    review run too."""
+    saved, with where Muxxy read it (`read_from`). `owed` calls this module's function at call time, so a test that
+    replaces it replaces it for the review run too."""
 
     noun = "document"
     skill = SKILL
     table = "document_review"
+    # A version reviewed again is the newest review: its row takes the run's next round.
+    order: tuple[str, ...] = ("round", "created_at")
     ref = REF
-    started, finished = "document_review_started", "document_review_finished"
     no_reviewer = said.NO_DOCUMENT_REVIEWER
-    # What the reviewer wrote that people read: through the writing pass (review_run.written).
-    written_fields: tuple[str, ...] = ("says", "change")
-    # A person's Review again reviews a version whose review finished, as the next round.
-    reviews_again = True
     restarts = "Review again on the goal's page"
-
-    def rows(self, goal_id: str) -> list[dict]:
-        return rows(goal_id)
 
     def this_run(self, goal_id: str, found: list[dict]) -> list[dict]:
         # Every review of the document is one run: its findings keep their ids, and each later review is told the
         # earlier ones. The round limit counts from a person's asking (unasked_since_asked).
         return found
 
-    def version(self, item: dict) -> Any:
-        return item["version"]
-
-    def saved_at(self, item: dict) -> str:
-        # The document is read and saved just before its review starts (start), so a version is never left waiting
-        # unreviewed: the planner starts a review of any version with none (turn).
-        return str(item.get("saved_at") or "")
-
-    def may_review(self, goal: dict, item: dict, asked_by: str | None) -> bool:
-        """A document with text is reviewed while its goal is reviewing."""
+    def may_review(self, goal: dict, item: dict, asked_by: str | None, row: dict | None) -> bool:
+        """A document with text is reviewed while its goal is reviewing. A person's Review again reviews a version
+        whose review finished, as the next round."""
         return bool(str(item.get("text") or "").strip()) and goal.get("status") == goal_types.REVIEWING
 
     def owed(self, goal: dict, item: dict, found: list[dict], config: dict[str, Any] | None) -> bool:
@@ -243,13 +179,6 @@ class Document:
         """The task policy's pull request reviewers, in order: a document review has no model setting of its own."""
         return review_run.policy_reviewers()
 
-    def limit(self, config: dict[str, Any]) -> Any:
-        """One review's spend limit: as a plan review's, from the planning configuration."""
-        return plan_review.review_limit(config)
-
-    def title(self, goal: dict) -> str:
-        return f"{DOCUMENT_REVIEW_TITLE}{goal.get('title') or goal['statement']}"[:300]
-
     def reads(self, goal: dict) -> Any:
         """How much of the document the prompt holds (shown_chars)."""
         return shown_chars()
@@ -258,7 +187,23 @@ class Document:
         return prompt(goal, item, earlier, skill, chars=int(read))
 
     def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
-        return parse(review, round_no)
+        """A review's findings as the document keeps them, each with an id that stays its own: d<round>-<n>.
+
+        The reviewer records with `submit_review` (the skill's "Recording the review"): `path` is the document's
+        path or the section a finding is about, `line` its first line, and `body` the kind in square brackets, what
+        is wrong, and a line that starts "Fix" with new text or "Question" with the author's choice."""
+
+        def more(label: str, raw: dict[str, Any]) -> dict[str, Any]:
+            line = raw.get("line")
+            # A question waits on the author's choice; a fix is new text for the lines it names.
+            return {"asks": label.lower().startswith("question"), "line": line if isinstance(line, int) else None}
+
+        return review_run.parse_findings(review, round_no, "d", KINDS, _ENDS, more)
+
+    def extra(self, item: dict, person: str) -> dict[str, Any]:
+        """Where Muxxy read the version, and who asked for its review: the round limit counts from a person's
+        asking (unasked_since_asked)."""
+        return {"read_from": str(item.get("read_from") or ""), "asked_by": person}
 
     # The document review's own log lines, with its own words: System health knows each problem by them
     # (problems.signature).
@@ -288,25 +233,10 @@ def reviewed(found: list[dict]) -> bool:
     return any(r["state"] not in (*review_run.NOT_READ, "running") for r in found)
 
 
-def standing(goal_id: str, found: list[dict], newest: str | None = None) -> str:
-    """Where the goal's document review stands (NONE, RUNNING, BLOCKED, UNFINISHED or PASSED): the review of the
-    newest version, else of the last one reviewed. found: the goal's rows. newest: the version of the document as saved
-    now, which has no review yet when no row has it. A finished review blocks while a finding that blocks is open
-    across the goal's reviews (review_run.open_blocking)."""
-    row = review_run.row_of(found, newest) if newest is not None else (found[-1] if found else None)
-    if row is None:
-        return NONE
-    if row["state"] == "running":
-        return RUNNING
-    if row["state"] in review_run.NOT_READ:
-        return UNFINISHED
-    return BLOCKED if review_run.open_blocking(DOCUMENT, goal_id) else PASSED
-
-
 def current(goal_id: str) -> dict | None:
-    """The document's review as its page shows it (review_run.current), with where it stands, where Muxxy read the
-    text, how many characters of it the review read when that was not all of it (shown_chars, else None), and which
-    findings are which by id, so no page decides from a finding's fields. None when there is none."""
+    """The document's review as its page shows it (review_run.current), with where its newest review stands
+    (review_run.standing), where Muxxy read the text, and how many characters of it the review read when that was
+    not all of it (shown_chars, else None). None when there is none."""
     review = review_run.current(DOCUMENT, goal_id)
     if review is None:
         return None
@@ -314,18 +244,11 @@ def current(goal_id: str) -> dict | None:
     spec, chars = specs.of(goal_id), shown_chars()
     text = str(spec["text"]) if spec else ""
     cut = bool(found) and document_lives.version(text) == found[-1]["version"] and is_cut(text, chars)
-    findings = review["findings"]
-    is_open = lambda f: f["status"] == review_run.OPEN  # noqa: E731
     return {
         **review,
-        "standing": standing(goal_id, found),
+        "standing": review_run.standing(found),
         "read_from": found[-1]["read_from"] if found else "",
         "shown_chars": chars if cut else None,
-        "groups": {
-            "blocking": [f["id"] for f in findings if is_open(f) and f["severity"] == review_run.BLOCKING],
-            "advice": [f["id"] for f in findings if is_open(f) and f["severity"] == review_run.ADVICE],
-            "settled": [f["id"] for f in findings if not is_open(f)],
-        },
     }
 
 
@@ -343,17 +266,17 @@ def asks(goal: dict) -> dict | None:
     if found and newest is not None and not owed(goal, {"version": newest}, found):
         if review_run.row_of(found, newest) is None:
             return {"blocking": 0, "why": "", "limit": goal_types.round_limit()}
+    blocking = review_run.blocking(review_run.findings_of(found))
     if why := document_fix.unread(goal["id"], found):
-        return {"blocking": len(review_run.open_blocking(DOCUMENT, goal["id"])), "why": why, "merged": True}
-    stands = standing(goal["id"], found)
-    if stands == BLOCKED:
-        blocking = review_run.open_blocking(DOCUMENT, goal["id"])
+        return {"blocking": len(blocking), "why": why, "merged": True}
+    stands = review_run.standing(found)
+    if stands == review_run.BLOCKED:
         return {
             "blocking": len(blocking),
             "why": "",
             "questions": bool(blocking) and all(f.get("asks") for f in blocking),
         }
-    if stands == UNFINISHED:
+    if stands == review_run.UNFINISHED:
         return {"blocking": 0, "why": str(found[-1]["summary"] or "").strip()}
     return None
 
@@ -361,9 +284,10 @@ def asks(goal: dict) -> dict | None:
 def how_left(goal_id: str) -> str:
     """How the goal's document review left the document, for a stage that ends as it did (document_flow.improve):
     UNREVIEWED when no review ran, ACCEPTED while a finding that blocks is open, else REVIEWED."""
-    if not reviewed(rows(goal_id)):
+    found = rows(goal_id)
+    if not reviewed(found):
         return goal_types.UNREVIEWED
-    return goal_types.ACCEPTED if review_run.open_blocking(DOCUMENT, goal_id) else goal_types.REVIEWED
+    return goal_types.ACCEPTED if review_run.blocking(review_run.findings_of(found)) else goal_types.REVIEWED
 
 
 def plan_block(goal_id: str) -> prompts.Prompt | None:
@@ -437,19 +361,7 @@ async def start(goal: dict, tasks: Any, events: Any, tracker: Any, asked_by: str
     if current is None:
         return None
     item = {**current.spec, "version": current.version, "read_from": current.read_from}
-    task = await review_run.start(DOCUMENT, goal, item, tasks, events, asked_by)
-    if task is not None:
-
-        def mark() -> None:
-            person = asked_by if asked_by and asked_by != review_run.PLANNER else ""
-            with db.session(autocommit=True) as conn:
-                conn.execute(
-                    "UPDATE planner.document_review SET read_from = %s, asked_by = %s WHERE goal_id = %s AND version = %s",
-                    (current.read_from, person, goal["id"], item["version"]),
-                )
-
-        await asyncio.to_thread(mark)
-    return task
+    return await review_run.start(DOCUMENT, goal, item, tasks, events, asked_by)
 
 
 def _newest(goal_id: str) -> str | None:
@@ -482,8 +394,8 @@ async def turn(
         return None
     found = await asyncio.to_thread(rows, goal["id"])
     newest = await asyncio.to_thread(_newest, goal["id"])
-    stands = await asyncio.to_thread(standing, goal["id"], found, newest)
-    if stands == NONE and newest is not None:
+    stands = review_run.standing(found, newest)
+    if stands == review_run.NONE and newest is not None:
         item = {"version": newest}
         if not owed(fresh, item, found):
             return None
@@ -499,6 +411,6 @@ async def turn(
             if spec is not None:
                 await asyncio.to_thread(review_run.not_started, DOCUMENT, fresh, item_of(spec), str(err), events)
         return None
-    if stands not in (BLOCKED, PASSED):
+    if stands not in (review_run.BLOCKED, review_run.PASSED):
         return None
     return fresh, stands

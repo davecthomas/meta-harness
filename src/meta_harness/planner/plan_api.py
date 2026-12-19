@@ -41,6 +41,7 @@ from meta_harness.planner import (
     planning_spend,
     plans,
     ready,
+    review_run,
     sound,
     yolo,
     specs,
@@ -137,7 +138,7 @@ def _planning_usd() -> str | None:
 def _review_usd() -> str | None:
     """The spend limit of one plan review, with two decimals, for the button that starts one to name."""
     try:
-        return f"{Decimal(str(plan_review.review_limit(planning.settings()))):.2f}"
+        return f"{Decimal(str(review_run.spend_limit(planning.settings()))):.2f}"
     except Exception:  # noqa: BLE001 - the button is still offered, without the figure
         return None
 
@@ -259,7 +260,7 @@ def register(
         suggestion = suggestions.current(goal["id"])
         glance = plan_view.glance(goal, plan, *_limits(goal)) if plan else None
         review = plan_review.current(goal["id"])
-        stands = plan_review.standing(goal, plan) if plan else plan_review.NONE
+        stands = plan_review.standing(goal, plan)
         yolo_stop = None
         if goal.get("autonomy") == yolo.YOLO and plan and not goal.get("plan_task_id"):
             yolo_stop = planning_spend.refusal(goal, planning.settings(), tasks, events)
@@ -269,8 +270,8 @@ def register(
             # moment, or owed and not read through, so the decision offers the review first.
             {
                 **plan,
-                "review_due": stands == plan_review.DUE,
-                "review_unfinished": stands == plan_review.UNFINISHED,
+                "review_due": stands == review_run.DUE,
+                "review_unfinished": stands == review_run.UNFINISHED,
                 "approving": approval["approving"],
             }
             if plan
@@ -478,7 +479,7 @@ def register(
             unasked=who == plan_review.PLANNER,
         )
         ids = [f["id"] for f in still]
-        await asyncio.to_thread(plan_review.settle, goal_id, ids, plan_review.REVISED)
+        await asyncio.to_thread(plan_review.settle, goal_id, ids, review_run.REVISED)
         events.emit(
             "plan_findings_settled",
             {"goal_id": goal_id, "findings": ids, "how": "sent_back"},
@@ -491,7 +492,7 @@ def register(
     def dismiss_finding(goal_id: str, finding_id: str, who: str = Depends(operator)) -> dict:
         """Say a review's finding is not a problem: it stops asking, and the plan's history keeps who said so."""
         planning_goal(goal_id)
-        if not plan_review.settle(goal_id, [finding_id], plan_review.DISMISSED):
+        if not plan_review.settle(goal_id, [finding_id], review_run.DISMISSED):
             raise errors.NotThere(f"the plan's review has no open finding {finding_id}. Reload the plan")
         events.emit(
             "plan_findings_settled",
