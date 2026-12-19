@@ -666,9 +666,15 @@ def test_a_look_records_when_it_read_the_label_and_a_failed_read_records_nothing
     assert read_at and api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["watch"]["read_at"] == read_at
 
     def told() -> list:
-        return [p for t, p in events.events if t == "goal_changed" and p["changes"].get("watch", {}).get("read_at")]
+        """The changes that say this goal's watch read its label. A turn looks at every watching goal on the
+        worker's database, and a test before this one may have left one open there."""
+        return [
+            p
+            for t, p in events.events
+            if t == "goal_changed" and p["goal_id"] == goal["id"] and p["changes"].get("watch", {}).get("read_at")
+        ]
 
-    assert len(told()) == 1 and told()[0]["goal_id"] == goal["id"]
+    assert len(told()) == 1
     _turn(app)
     assert len(told()) == 1
 
