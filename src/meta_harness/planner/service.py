@@ -635,11 +635,15 @@ def create_app(
                 await title_one(goal)
 
     async def issues_to_plan(goal: dict) -> list:
-        """The issues a goal's planning task plans over (issues_found), without those that wait for a status.
+        """The issues a goal's planning task plans over (issues_found), without those that wait for a status. Every
+        planning run but a goal's first is given these as it starts (Plan again, a saved change, a revision, later
+        work), so this first reads the goal's document where it lives (read_document): each run plans the document as
+        it is now. The first run reads it in plan_one.
 
         Raises:
             TrackerError: The goal's tracker could not be read.
         """
+        await read_document(goal, plan_review.PLANNER)
         return (await issues_found(goal))[0]
 
     async def issues_found(goal: dict) -> tuple[list, list]:

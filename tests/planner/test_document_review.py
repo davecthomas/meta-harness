@@ -541,6 +541,35 @@ def test_the_document_is_read_where_it_lives_before_each_review_and_the_plan(wor
     assert "Only the owner exports, as CSV." in plan["description"], "the plan reads the document as it is now"
 
 
+def test_plan_again_reads_the_document_where_it_lives_before_its_run_starts(world, monkeypatch):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+    with db.session(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.goal_spec SET source = 'file', repo = %s, path = 'docs/exports.md' WHERE goal_id = %s",
+            (REPO, goal["id"]),
+        )
+    texts = [SPEC + "\nOnly the owner exports.\n", SPEC + "\nOnly the owner exports, once a day.\n"]
+    read: list[str] = []
+
+    async def from_the_repo(self, goal, spec):
+        read.append(spec["path"])
+        return document_review.document_lives.Read(texts[min(len(read), len(texts)) - 1], "the repo")
+
+    monkeypatch.setattr(document_review.document_lives.File, "read", from_the_repo)
+    document_reviews.passed(client, events, tasks, goal)
+    _planned(client, events, tasks, goal, [draft("csv")])
+    assert len(read) == 1, "before the first plan"
+
+    again = client.post(f"/v1/goals/{goal['id']}/replan", headers=OPERATOR)
+
+    assert again.status_code == 202, again.text
+    assert len(read) == 2, "once more, before Plan again's run"
+    assert specs.of(goal["id"])["text"].endswith("once a day.\n")
+    [plan] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["status"] == "queued"]
+    assert "Only the owner exports, once a day." in plan["description"], "Plan again plans the document as it is now"
+
+
 def test_the_document_runs_through_the_shared_review_run_as_its_second_subject(world):  # noqa: F811
     """The review run's own steps, with the document as its subject: one read-only task for a version, its findings
     recorded and given to the document's step, a cancel that keeps what was recorded, and a settle."""

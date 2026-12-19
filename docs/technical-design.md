@@ -1346,12 +1346,14 @@ The document is the shared review run's second subject (`document_review.Documen
 `review_run.register`), so the run reviews, records and cancels it as it does a plan
 ([Reviewing the plan](#reviewing-the-plan)).
 
-- **Where Muxxy reads it.** Before each review and before the plan, Muxxy reads the document where it lives
-  (`planner/document_lives.py`): a file through `code_hosts.of(work)` at its repo and path, read at the default
-  branch's newest commit, which `read_from` names; an issue through the goal's tracker; and an upload as stored. It
-  saves that text as the goal's spec with `specs.save` and its `Lives`, keeping who first saved the spec. A read that fails before a review counts as a review that did not start, with the
-  reason, and the goal waits with Review again. One that fails before the plan plans the saved copy and logs a
-  warning.
+- **Where Muxxy reads it.** Before each review and before every planning run (the first, Plan again, a saved
+  change, a revision and later work, each given the goal's issues by the service's `issues_to_plan`), Muxxy reads
+  the document where it lives (`planner/document_lives.py`). A file is read through `code_hosts.of(work)` at its
+  repo and path, at the default branch's newest commit, which `read_from` names. An issue is read through the
+  goal's tracker, and an upload as stored. Muxxy saves that text as the goal's spec with `specs.save` and its
+  `Lives`, keeping who first saved the spec. A read that fails before a review counts as a review that did not
+  start, with the reason, and the goal waits with Review again. One that fails before a planning run plans the
+  saved copy and logs a warning.
 - **Versions.** A version is the text's SHA-256 hash, and the row keeps where Muxxy read it beside it (`read_from`).
   Muxxy reviews a version once by itself (`planner.document_review`, one row per version). A person's Review again on
   a version whose review finished reviews it again as the next round in the same row, told the earlier findings
