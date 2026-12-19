@@ -25,6 +25,7 @@ from meta_harness.planner import (
     sweep,
     tracker_progress,
 )
+from meta_harness.run_service.shared import ALREADY_DONE_REASON, NEEDS_PERSON_REASON
 from meta_harness.tasks import kinds
 from meta_harness.trackers.base import DONE, IN_REVIEW, TrackerError
 
@@ -1180,6 +1181,24 @@ def test_a_fix_task_closed_with_no_merged_pull_request_did_not_land(world, host)
     assert specs.of(goal["id"])["text"] == SPEC and len(_reviews(tasks, goal)) == 1, "the document was not fixed"
     [need] = _needs(client, goal)
     assert need["action"] == "improve_again" and "did not land: the base branch already has the work" in need["what"]
+
+
+@pytest.mark.parametrize(
+    ("pr_url", "reason", "merged"),
+    [
+        (PR, "", True),
+        (PR, "Pull request #7 merged.", True),
+        (PR, f"{ALREADY_DONE_REASON}it says who may export.", False),
+        (PR, f"{NEEDS_PERSON_REASON} the change needs a new secret.", False),
+        ("", "", False),
+    ],
+)
+def test_a_closed_fix_task_merged_exactly_when_its_tracker_is_told_its_pull_request_merged(pr_url, reason, merged):
+    task = {"id": "t-1", "status": "closed", "pr_url": pr_url, "status_reason": reason}
+
+    assert document_improve._merged(task) is merged
+    told = tracker_progress.told_for(task)
+    assert (told is not None and told.key == tracker_progress.TOLD_DONE and bool(pr_url)) is merged
 
 
 def test_the_banner_says_what_the_fix_task_needs_as_the_list_does(world, host):  # noqa: F811

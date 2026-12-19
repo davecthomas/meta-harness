@@ -69,11 +69,11 @@ from meta_harness.planner import (
     specs,
     store,
     sweep,
+    tracker_progress,
 )
 from meta_harness.planner.tracker import task_text
 from meta_harness.planner.yolo import YOLO
 from meta_harness.run_service.provenance import COMMENT, Provenance
-from meta_harness.run_service.shared import ALREADY_DONE_REASON, NEEDS_PERSON_REASON
 from meta_harness.tasks import kinds
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
@@ -790,10 +790,11 @@ async def turn(
 def _merged(task: dict[str, Any]) -> bool:
     """Whether the fix's closed task closed with its pull request merged, as its end was recorded: by its run's merge,
     or by the goal's watch of the pull request (sweep.watch_goal), which closes a task whose pull request merged and
-    cancels one whose pull request closed (pulls.end_of). A run that closes its task because the base branch has the
-    work already, or because the work needs a person, opens none."""
-    why = str(task.get("status_reason") or "")
-    return bool(task.get("pr_url")) and not why.startswith((ALREADY_DONE_REASON, NEEDS_PERSON_REASON))
+    cancels one whose pull request closed (pulls.end_of). It is what the fix issue's tracker is told
+    (tracker_progress.told_for), so the two never part: a run that closes its task because the base branch has the
+    work already, or because the work needs a person, merged nothing."""
+    told = tracker_progress.told_for(task)
+    return bool(task.get("pr_url")) and told is not None and told.key == tracker_progress.TOLD_DONE
 
 
 async def _end(fix: document_fix.Fix, why: str, events: Any) -> None:
