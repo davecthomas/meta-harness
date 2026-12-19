@@ -674,3 +674,27 @@ def test_a_goal_that_stops_after_its_plan_is_never_stopped_in_its_review(world):
 
     with pytest.raises(goal_types.StageError):
         goal_types.advance(_row(goal), goal_types.STOP, "dave", events, goal_types.REVIEWED)
+
+
+def test_the_findings_an_epic_or_issue_gets_mark_advice_as_a_suggestion_as_the_goal_page_does():
+    collected = {
+        "summary": "Two gaps.",
+        "findings": [
+            {"id": "d1-1", "severity": review_run.BLOCKING, "tasks": [], "says": "No owner.", "change": "Name one."},
+            {
+                "id": "d1-2",
+                "severity": review_run.ADVICE,
+                "tasks": ["Roles"],
+                "line": 4,
+                "says": "Vague.",
+                "asks": True,
+                "change": "Which roles?",
+            },
+        ],
+    }
+
+    assert document_review.findings_text(collected).splitlines() == [
+        "Two gaps.",
+        "- d1-1, Blocks: No owner. Fix: Name one.",
+        "- d1-2, Suggestion (Roles, line 4): Vague. Question: Which roles?",
+    ]
