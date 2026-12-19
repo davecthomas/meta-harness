@@ -4,7 +4,9 @@ The improve stage (document_improve.py) files one fix issue for each review of t
 never a second, so the row is keyed by the goal and that review's round. This module is the row's one reader and
 writer in the planner: the row as a record (`Fix`), the states it moves through, the table of the moves allowed
 between them (FIX_MOVES), and one guarded move (`move`), shaped as goal_types.advance is. A turn reads the row once
-and passes the record on. The run service reads the row by its task (run_service/document_fix.py).
+and passes the record on. Every other service knows the fix's task by its kind (kinds.DOCUMENT_FIX), and its file by
+its one path; only for a task made before kinds does the run service read the row by its task
+(run_service/document_fix.py).
 
 A fix is FILING while its issue is filed, RUNNING while its task is under way, LANDED once its pull request merged,
 ENDED when its pull request closed, its task failed or was canceled, or it could not be filed (`why` says which), and
@@ -14,7 +16,6 @@ LEFT once its goal moved past it without it, as its owner asked.
 import dataclasses
 from typing import Any
 
-import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -106,6 +107,16 @@ def newest(goal_id: str) -> Fix | None:
     return found[-1] if found else None
 
 
+def filed_as(goal_id: str, ref: str) -> bool:
+    """Whether the issue was filed as a fix of the goal's document, however that fix ended: its task runs only while the
+    goal improves its document, from the prompt the improve stage writes, never from the issue (sweep.new_task)."""
+    with db.session(autocommit=True) as conn:
+        found = conn.execute(
+            "SELECT 1 FROM planner.document_fix WHERE goal_id = %s AND ref = %s", (goal_id, ref)
+        ).fetchone()
+    return found is not None
+
+
 def landed(goal_id: str) -> bool:
     """Whether a fix of the goal's document has merged: the document was improved."""
     return any(fix.state == LANDED for fix in rows(goal_id))
@@ -135,47 +146,6 @@ def unread(goal_id: str, found: list[dict[str, Any]]) -> str:
     if fix is None or fix.state != LANDED or not found or int(found[-1]["round"]) != fix.round:
         return ""
     return read_error(fix)
-
-
-def running_task(conn: psycopg.Connection, goal_id: str) -> str | None:
-    """The task of the goal's fix that is under way, or None: the one task besides its review runs that the scheduler
-    starts while the goal is reviewing, and that the Task Manager treats as an active goal's."""
-    row = conn.execute(
-        "SELECT task_id FROM planner.document_fix WHERE goal_id = %s AND state = %s AND task_id IS NOT NULL "
-        "ORDER BY round DESC LIMIT 1",
-        (goal_id, RUNNING),
-    ).fetchone()
-    return str(row[0]) if row else None
-
-
-def covers(goal_id: str, ref: str) -> bool:
-    """Whether the issue is the fix issue Muxxy is filing for a review of the goal's document, whose task is not made
-    yet: the review that asked for it stands in for an approved plan (sweep.new_task), once. A fix under way, ended,
-    left or landed has its task, or never gets another."""
-    with db.session(autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT 1 FROM planner.document_fix WHERE goal_id = %s AND ref = %s AND state = %s", (goal_id, ref, FILING)
-        ).fetchone()
-    return row is not None
-
-
-def refs(conn: psycopg.Connection, goal_id: str) -> set[str]:
-    """The goal's fix issues, however each ended: no plan plans over one, since the improve stage runs it from its
-    own prompt (service.issues_found)."""
-    found = conn.execute(
-        "SELECT ref FROM planner.document_fix WHERE goal_id = %s AND ref IS NOT NULL", (goal_id,)
-    ).fetchall()
-    return {str(row[0]) for row in found}
-
-
-def is_fix(goal_id: str, ref: str) -> bool:
-    """Whether the issue is a fix issue of the goal's document, however it ended: its task runs only while the goal
-    improves its document, from the prompt the improve stage writes, never from the issue."""
-    with db.session(autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT 1 FROM planner.document_fix WHERE goal_id = %s AND ref = %s", (goal_id, ref)
-        ).fetchone()
-    return row is not None
 
 
 def add(

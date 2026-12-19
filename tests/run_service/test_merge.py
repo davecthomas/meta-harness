@@ -428,7 +428,7 @@ async def test_merge_pr_holds_a_change_to_ci_or_deploy_files_for_an_operator(mon
 
     held = await ActivityEnvironment().run(activities.merge_pr, request)
 
-    assert held.state == "blocked" and merges == []
+    assert held.state == "blocked" and merges == [] and held.held == "operator"
     assert held.detail.startswith("held for an operator: it changes .github/workflows/deploy.yml, deploy/vm/boot.sh")
     assert "use Merge on the task's page" in held.detail
 

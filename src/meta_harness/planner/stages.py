@@ -131,7 +131,8 @@ class Improve:
 
     def shown(self, goal: dict) -> dict[str, Any]:
         # The newest fix of its document: its issue, task, pull request and how it ended. The scheduler admits a
-        # reviewing goal's running fix task by it.
+        # reviewing goal's fix task by its kind, and by this only when the task was made before kinds
+        # (admission._before_kinds).
         return {"document_fix": document_improve.shown(goal["id"])}
 
 

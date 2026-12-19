@@ -86,6 +86,8 @@ class Subject(Protocol):
     order: tuple[str, ...]
     # How its review tasks' external refs start: <ref>[-asked]:<goal id>:<version>.
     ref: str
+    # The kind its review tasks are made with (tasks/kinds.py), which the scheduler and the run service read.
+    kind: str
     # What the operator is told when it has no reviewer, with what to do.
     no_reviewer: str
     # What a person presses to start the count of planning spent unasked again, said when that count stops a review
@@ -439,7 +441,7 @@ def ref_of(
     """A review task's external ref: <ref>[-asked]:<goal id>:<version>[:round-<n>][:after-<task id>]. One a person
     asked for is theirs, and is not counted as planning done unasked. One that reviews a version again names its round
     (again_round), and one that follows an earlier review of the version is a task of its own, named for that one.
-    The scheduler knows a document's review by how it starts (scheduler/admission.py DOCUMENT_REVIEW)."""
+    What the task is for is its kind (Subject.kind), never its ref."""
     return (
         f"{subject.ref}{'-asked' if person else ''}:{goal_id}:{version}"
         + (f":round-{again_round}" if again_round is not None else "")
@@ -502,6 +504,7 @@ async def start(
             repo=repo,
             reads=reads,
             task_type="plan",
+            kind=subject.kind,
             priority=goal["priority"],
             title=title(subject, goal),
             description=description,

@@ -65,14 +65,14 @@ FLIPS: dict[str, tuple] = {
     # branch's workflow commits its pull request does not stand on.
     "limit_issue": ("", "o/r#9"),
     "workflows_behind": ("", "0123abc"),
+    # Who a merge Muxxy held waits on: nobody, an operator, or the owner of the document a fix changes.
+    "held": ("", *failures.HELD_KINDS),
     **{
         name: FLAGS
         for name in (
             "cancel_requested",
             "admitted",
             "auto_merge",
-            "held_for_operator",
-            "improve_held",
             "unreviewed",
             "merge_asked",
             "stopped_by_switch",
@@ -207,17 +207,19 @@ def test_every_kind_recorded_has_its_sentence_and_every_sentence_is_recorded():
     from meta_harness.run_service import workflows
 
     # Named by a constant rather than written out: the set-aside, the outside wait, what only a person gives, the
-    # stop each wait becomes once it goes stale, and the cause a review loop that ended on a check that stopped
-    # records, which the Task Manager decides by.
+    # stop each wait becomes once it goes stale, the cause a review loop that ended on a check that stopped
+    # records, which the Task Manager decides by, and the decision for each who a held merge waits on.
     named = {
         rules.SET_ASIDE,
         rules.WAITS_ON_OUTSIDE,
         *rules.PERMISSIONS.values(),
         *rules.GOES_STALE.values(),
         *failures.CHECKS_WAIT_CAUSES,
+        *(kind for kind, _, _ in rules._HELD.values()),
     }
     run = _kinds_in(WORKFLOWS, "_task_status") | set(workflows.ERROR_KINDS.values()) | {workflows.UNKNOWN_ERROR}
-    run |= set(failures.CHECKS_WAIT_CAUSES)
+    # The kind a held merge records, by who it waits on.
+    run |= set(failures.CHECKS_WAIT_CAUSES) | set(failures.HELD_KINDS.values())
     decided = _kinds_in(RULES, "Decision") | named
     assert run - set(said.KINDS) == set(), "kinds a workflow records with no sentence"
     assert decided - set(said.KINDS) == set(), "kinds the Task Manager records with no sentence"
@@ -311,9 +313,7 @@ def _obvious(facts: Facts) -> str:
     # stop the same way.
     by_cause = facts.cause in (*failures.CHECK_CAUSES, *failures.PERSON_LIFTS)
     parked = parked and not (facts.status == "review_unresolved" and by_cause)
-    clear = not (
-        facts.permission or facts.held_for_operator or facts.improve_held or facts.unreviewed or facts.security_refused
-    )
+    clear = not (facts.permission or facts.held or facts.unreviewed or facts.security_refused)
     if parked and clear and facts.goal in rules.SWEPT and facts.drives_left:
         merges = facts.auto_merge or facts.status == "review_unresolved"
         if facts.mergeable == "conflict" and merges:

@@ -51,6 +51,10 @@ is recorded the same way, once for each pull request, and the task stays
 canceled, so costs by outcome see it (cost_facts.py). A task reopened or
 started over has a second pull request, whose end is its own.
 
+A goal no sweep covers whose tasks still run, one that reviews its
+document, gets the same watch of its pull requests and the same progress
+notes to its trackers at each of its turns (watch_goal).
+
 Last, a sweep checks whether the goal is met: it has held at least one issue,
 every issue it holds is closed, its label has no open issue it could take in,
 and none of its tasks is queued, blocked, running or waiting on an operator.
@@ -101,7 +105,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from meta_harness import db, errors, goal_repos, outside
+from meta_harness import db, errors, goal_repos, outbound, outside, remote
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers import jira
@@ -114,6 +118,7 @@ from meta_harness.planner import (
     copies,
     cost_facts,
     covered,
+    document_fix,
     epics,
     filings,
     goal_moves,
@@ -139,6 +144,7 @@ from meta_harness.run_service import base_failures
 from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.supervisor import pulls
+from meta_harness.tasks import kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import shown, work
 from meta_harness.events.client import Events
@@ -261,6 +267,30 @@ async def sweep_goal(
         await budget_api.check(goal, tasks, events)
     except Exception as err:  # noqa: BLE001 - an unreadable spend is this sweep's error; the next one looks again
         result.errors.append(f"{goal['id']}: could not check the budget: {err}")
+    return result
+
+
+# What telling a goal's trackers may fail with besides a tracker's refusal, which tracker_progress.write keeps: the Task
+# API's failure, a system that did not answer and a comment the outbound pipeline stops. The next watch tries again.
+_NOT_TOLD = (TaskApiError, remote.Unreachable, outbound.Blocked)
+
+
+async def watch_goal(
+    goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, host: code_hosts.CodeHost | None = None
+) -> SweepResult:
+    """What a sweep does to keep a goal's tasks current, for a goal no sweep covers whose tasks still run: the planner
+    calls it at each turn of a goal that reviews its document (service.review_turn), whose fix runs as an active goal's
+    task. Each open pull request no workflow watches is read: its head commit's checks are recorded once they settle,
+    and its end is recorded and closes or cancels its task (`_watch_pull_requests`). Then the goal's trackers are told
+    what changed for each of its issues (tracker_progress.write), each change once. The caller holds the goal's lock,
+    as a sweep does, so a tracker never gets one comment twice. Returns what it could not do, in `errors`: the next
+    watch tries again."""
+    result = SweepResult(goal["id"])
+    await _watch_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
+    try:
+        result.told = await tracker_progress.write(goal, goal_tracker(tracker, goal), tasks, result.errors, events)
+    except _NOT_TOLD as err:
+        result.errors.append(f"{goal['id']}: could not tell its tracker how its tasks stand: {err}")
     return result
 
 
@@ -901,37 +931,43 @@ class Unplanned(errors.Fault):
     active. No such task is made (docs/technical-design.md, "Creating a goal")."""
 
 
-async def new_task(tasks: TaskClient, goal: dict, ref: str, ran_before: bool = False, **fields: Any) -> dict:
+async def new_task(
+    tasks: TaskClient, goal: dict, ref: str, ran_before: bool = False, kind: str = "", **fields: Any
+) -> dict:
     """Makes the task for one of the goal's issues: the one way a goal's issue becomes a task. It refuses unless
     the goal is under way (active, or held for its budget) with an approved plan (store.started), and that plan
     decided on the issue or on the issue it is a part of (store.plan_covers). ran_before: the issue had a task,
-    canceled since, so it was decided on already; a plan never decides on an issue with a task.
-    `tests/planner/test_starting_work.py` fails code that makes a goal's task another way.
+    canceled since, so it was decided on already; a plan never decides on an issue with a task. kind: what the task
+    is for (tasks/kinds.py), "" for an ordinary task. `tests/planner/test_starting_work.py` fails code that makes a
+    goal's task another way.
 
-    One case has no plan: the fix issue Muxxy is filing for a review of a reviewing goal's document
-    (document_fix.covers), which that review stands in for. A fix issue becomes a task only then, once, from the
-    prompt the improve stage writes, so no sweep renews its canceled task from the issue, and no plan covers it.
+    A reviewing goal runs only the tasks of its review and its fix (kinds.WHILE_REVIEWING), and has no plan: the review
+    that asked for the fix of its document (kinds.DOCUMENT_FIX) stands in for one. A fix issue becomes a task only
+    then, from the prompt the improve stage writes (document_improve.file_fix), so no plan covers it, and no task of
+    any other kind is ever made from it (document_fix.filed_as).
 
     Raises:
-        Unplanned: The goal is not under way, or its plan does not cover the issue.
+        Unplanned: The goal is not under way, or its plan does not cover the issue, or a fix is asked of a goal that
+            does not review its document, or another task of a reviewing goal's, or the issue is a fix issue.
         TaskApiError: The Task API refused the task or did not answer.
     """
-    from meta_harness.planner import document_fix
-
-    if goal.get("status") == goal_types.REVIEWING:
-        if not await asyncio.to_thread(document_fix.covers, goal["id"], ref):
-            raise Unplanned(f"{ref}: goal {goal['id']} is reviewing its document, so no task starts. Plan it first")
+    reviewing = goal.get("status") == goal_types.REVIEWING
+    if reviewing != (kind in kinds.WHILE_REVIEWING):
+        if not reviewing:
+            raise Unplanned(f"{ref}: it fixes goal {goal['id']}'s document, which runs only while the goal reviews it")
+        raise Unplanned(f"{ref}: goal {goal['id']} is reviewing its document, so no task starts. Plan it first")
+    if reviewing:
         return await asyncio.to_thread(
-            tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], **fields
+            tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], kind=kind, **fields
         )
-    if await asyncio.to_thread(document_fix.is_fix, goal["id"], ref):
+    if await asyncio.to_thread(document_fix.filed_as, goal["id"], ref):
         raise Unplanned(f"{ref}: it fixes goal {goal['id']}'s document, which runs only while the goal reviews it")
     if goal.get("status") not in ("active", "budget_exhausted") or store.started(goal) != "active":
         raise Unplanned(f"{ref}: goal {goal['id']} has no approved plan, so no task starts. Plan it first")
     if not ran_before and not await asyncio.to_thread(_plan_covers, goal["id"], ref):
         raise Unplanned(f"{ref}: goal {goal['id']}'s approved plan does not cover it. Plan the goal again")
     made = await asyncio.to_thread(
-        tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], **fields
+        tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], kind=kind, **fields
     )
     if goal_types.takes_in(goal) and made.get("status") == "closed":
         # An issue the goal fixed that was opened again (label_watch.py): the task service answers with the
@@ -995,6 +1031,12 @@ def _ran_for_person(goal_id: str, ref: str, task_id: str, step: str, fix_at: str
         return held
 
 
+def _fix_before_kinds(goal: dict, issue: Issue) -> bool:
+    """For a task made before kinds were kept (tests/test_compat.py LEGACY): whether its issue was filed as a fix of the
+    goal's document (document_fix.filed_as)."""
+    return document_fix.filed_as(goal["id"], issue.ref)
+
+
 async def _retake(
     task_id: str, goal: dict, issue: Issue, tasks: TaskClient, result: SweepResult, done: list[dict] | None = None
 ) -> None:
@@ -1018,9 +1060,8 @@ async def _retake(
             # A person closed its pull request without merging: that is a no to this work, not a task to run
             # again with a fresh spend limit. Retry on its page takes it up when they mean it to.
             return
-        from meta_harness.planner import document_fix
-
-        if await asyncio.to_thread(document_fix.is_fix, goal["id"], issue.ref):
+        kind = kinds.of(task)
+        if kind == kinds.DOCUMENT_FIX or (kind is None and await asyncio.to_thread(_fix_before_kinds, goal, issue)):
             # The fix of the goal's document runs again only on its owner's Improve again, from the findings, never
             # from the issue (document_improve.again).
             return
@@ -1234,7 +1275,7 @@ async def _watch_pull_requests(
             if pull.state in ("open", "draft"):
                 await _record_checks(goal, task, pull, host, events)
             else:
-                await _record_end(goal, task, pull, tasks, events, result)
+                await end_by_pull_request(goal, task, pull, tasks, events, result)
         except (CodeHostError, TaskApiError) as err:
             result.errors.append(f"{task['id']}: {err}")
 
@@ -1290,7 +1331,7 @@ async def _watch_canceled_pull_requests(
             continue
         if task["status"] in AT_PULL_REQUEST:
             try:
-                await _record_end(goal, task, pull, tasks, events, result)
+                await end_by_pull_request(goal, task, pull, tasks, events, result)
             except TaskApiError as err:
                 result.errors.append(f"{task['id']}: {err}")
             continue
@@ -1331,11 +1372,13 @@ async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_h
     )
 
 
-async def _record_end(
-    goal: dict, task: dict, pull: PullRequest, tasks: TaskClient, events: Events, result: SweepResult
+async def end_by_pull_request(
+    goal: dict | None, task: dict, pull: PullRequest, tasks: TaskClient, events: Events, result: SweepResult
 ) -> None:
     """A merged pull request closes its task; one closed without merging cancels it (pulls.end_of). One the wait for its
-    checks closed and GitHub would not reopen ends nothing: a person reopens it (pulls.left_closed)."""
+    checks closed and GitHub would not reopen ends nothing: a person reopens it (pulls.left_closed). The sweep's watch
+    and the Task Manager's remedy for a task whose pull request ended (supervisor/remedies/end_at_pull_request.py) end a
+    task this way."""
     if pulls.left_closed(task, pull):
         return
     status, reason = pulls.end_of(pull.state)

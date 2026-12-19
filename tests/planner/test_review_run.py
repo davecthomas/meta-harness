@@ -39,6 +39,7 @@ class Notes:
     table = "plan_review"
     order: tuple[str, ...] = ("version",)
     ref = "note-review"
+    kind = "plan_review"
     no_reviewer = "no reviewer is set for notes. Add one to the notes' reviewers"
     restarts = "Review again on the notes' page"
 

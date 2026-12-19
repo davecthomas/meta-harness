@@ -54,8 +54,8 @@ def run_id_for(workflow_id: str, attempt: int) -> str:
     return f"{workflow_id}:run-{attempt}"
 
 
-# How a document review task's title starts (planner/document_review.py Document.title): prepare wraps such a review
-# in the document review's prompt, not the plan review's.
+# How a document review task's title starts (planner/document_review.py Document.title). Prepare reads it only for a
+# task made before kinds were kept (activities._kind_before_kinds); every other task's kind says.
 DOCUMENT_REVIEW_TITLE = "Review the document: "
 
 
@@ -98,6 +98,11 @@ class RunTaskInput:
     retries: int = 0
     # The Task API task's type. plan: a goal's planning task, whose run drafts issues and changes no file.
     task_type: str = ""
+    # What the task is for beside its type (tasks/kinds.py), which picks its prompt: "" for an ordinary task. None
+    # from a workflow from before kinds, or for a task made before them, known as it was then (activities.py).
+    task_kind: str | None = None
+    # For a document's fix (kinds.DOCUMENT_FIX): the one file it edits, its task's one path.
+    only_path: str = ""
 
 
 @dataclass
@@ -194,6 +199,10 @@ class HarnessRequest:
     # The task's type. A docs task's first run may be a document's fix, whose clone gets the document's first commit
     # (run_service/document_fix.py). Empty from a workflow from before it was sent.
     task_type: str = ""
+    # The task's kind (tasks/kinds.py) and, for a document's fix, its one path, where the first commit adds the
+    # document. None from a workflow from before kinds: the type above and the fix's row say (document_fix.path_of).
+    task_kind: str | None = None
+    only_path: str = ""
 
 
 @dataclass
@@ -356,6 +365,11 @@ class TaskSpec:
     # How many times the task was sent back: its workflows after the first say so in what they record.
     retries: int = 0
     task_type: str = ""
+    # What the task is for beside its type (tasks/kinds.py). None for a task made before kinds, or from a Task API
+    # from before them.
+    task_kind: str | None = None
+    # For a document's fix (kinds.DOCUMENT_FIX): its one path, the file its pull request may change and still merge.
+    only_path: str = ""
     # Where the task came from, for each run's provenance: its tracker issue and the task that made it.
     external_ref: str = ""
     parent_task_id: str = ""
@@ -721,6 +735,10 @@ class MergeRequest:
     # The task's type. A docs task may be a document's fix, which Muxxy merges only when it changes the document
     # alone (run_service/document_fix.py). Empty from a workflow from before it was sent.
     task_type: str = ""
+    # The task's kind (tasks/kinds.py) and, for a document's fix, the one file its pull request may change and still
+    # be merged by Muxxy. None from a workflow from before kinds: the type above and the fix's row say.
+    task_kind: str | None = None
+    only_path: str = ""
 
 
 @dataclass
@@ -762,6 +780,10 @@ class MergeResult:
     missing: list[str] = field(default_factory=list)
     # With checks stopped: the checks that stopped. Old code ignores it, and new code reads none from old code.
     stopped: list[str] = field(default_factory=list)
+    # With blocked: who the merge waits on, when Muxxy itself held it: "operator" (it changes a path only an operator
+    # merges, activities.HELD_PATHS) or "improve" (a document's fix that changes another file, document_fix.HELD).
+    # Empty when GitHub refused it, and in an answer from before it was sent (workflows.held_of reads its detail).
+    held: str = ""
 
 
 @dataclass

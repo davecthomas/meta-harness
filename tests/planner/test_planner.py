@@ -170,7 +170,9 @@ class FakeTasks:
         self.messages.append((task_id, when))
         return {"id": len(self.messages)}
 
-    def create(self, **task):
+    def create(self, *, kind: str = "", **task):
+        # As TaskClient.create does: every task it submits names its kind, "" for an ordinary task.
+        task = {**task, "kind": kind}
         for existing in self.tasks.values():
             if existing["external_ref"] == task["external_ref"]:
                 # As the Task API does: a canceled task is made over from what is submitted, and queued.
@@ -192,6 +194,9 @@ class FakeTasks:
 
     def set_status(self, task_id, status, reason=None, **fields):
         self.tasks[task_id]["status"] = status
+        if reason is not None:
+            # As the Task API does: the reason the status changed is kept as its status_reason.
+            self.tasks[task_id]["status_reason"] = reason
         return self.tasks[task_id]
 
     def set_waits_on(self, task_id, refs):

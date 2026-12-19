@@ -57,9 +57,38 @@ LEGACY: dict[str, str] = {
         "every goal from before types had its type stored at a planner start, so only store.create from a test makes "
         "such a row. Ends once store.NewGoal requires goal_type."
     ),
-    "src/meta_harness/run_service/document_fix.py::may_be": (
-        'A request that names no task type ("") may be a document fix: a run workflow of a worker from before the '
-        "type was passed sends none. Ends once no run workflow from before then is running."
+    "src/meta_harness/scheduler/admission.py::_before_kinds": (
+        "A task with no kind, which a task client from before kinds made, is a document's review by its ref and its "
+        "fix by the goal's served document_fix. Ends once no tasks.task row with no kind is queued or blocked."
+    ),
+    "src/meta_harness/planner/sweep.py::_fix_before_kinds": (
+        "A canceled task with no kind is a fix's when its issue was filed as a fix of the goal's document, so the "
+        "sweep never makes it again from its issue. Ends once no tasks.task row with no kind is canceled in an open "
+        "goal."
+    ),
+    "src/meta_harness/supervisor/loop.py::_fix_before_kinds": (
+        "A task with no kind is a reviewing goal's fix when it is the task of the fix under way. Ends once no "
+        "tasks.task row with no kind is open."
+    ),
+    "src/meta_harness/planner/service.py::fixes_before_kinds": (
+        "A goal's issue whose task has no kind is a fix issue when a fix of its document was filed as it, so no plan "
+        "plans over it. Ends once no planner.document_fix row names a task with no kind."
+    ),
+    "src/meta_harness/run_service/document_fix.py::_before_kinds": (
+        "A request with no kind, from a run workflow from before kinds or for a task with none, is a document's fix "
+        'when its fix\'s row names its task, for a docs task or one whose type is "" (a worker from before the type '
+        "was passed): the row gives its one path and its seed. Ends once no run workflow from before kinds is running "
+        "and no tasks.task row with no kind is open."
+    ),
+    "src/meta_harness/run_service/activities.py::_kind_before_kinds": (
+        "A request with no kind is a review when it is a planning task pinned to a profile with no create_issue tool, "
+        "of the document when its title starts with shared.DOCUMENT_REVIEW_TITLE, and a fix by its row. Ends once no "
+        "run workflow from before kinds is running and no tasks.task row with no kind is open."
+    ),
+    "src/meta_harness/run_service/workflows.py::HELD_WORDS": (
+        "A merge's answer with no held says who it waits on in its detail's first words (held_of), from a worker from "
+        "before MergeResult.held was sent or a history recorded before it. Ends once no run workflow from before then "
+        "is running."
     ),
     "src/meta_harness/planner/document_fix.py::_OLD_UNREAD": (
         "The lead the code before kept on a fix's why when its document could not be read after it merged. Ends once "

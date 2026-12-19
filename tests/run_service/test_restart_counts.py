@@ -273,7 +273,7 @@ async def test_the_goals_sweep_does_not_end_the_task(monkeypatch):
     events = SimpleNamespace(emit=lambda *a, **k: pytest.fail("the sweep recorded the close as the end"))
     result = sweep.SweepResult("g-1")
 
-    await sweep._record_end({"id": "g-1"}, task, pull, tasks, events, result)
+    await sweep.end_by_pull_request({"id": "g-1"}, task, pull, tasks, events, result)
 
     assert result.canceled == [] and result.merged == []
 

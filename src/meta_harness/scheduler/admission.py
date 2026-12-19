@@ -51,6 +51,7 @@ from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
 from meta_harness import db, local_repos, outside, shown
+from meta_harness.tasks import kinds
 from meta_harness.tasks import spend as spend_sum
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
@@ -528,10 +529,9 @@ class Admission:
             goals[goal_id] = await asyncio.to_thread(self.goals.get, goal_id)
         goal = goals[goal_id]
         # A goal in planning runs one kind of task: the planning task that drafts its issues. A goal reviewing its
-        # document runs only that document's review runs (planner/document_review.py) and the task of its fix
-        # issue, with that task's own review and fix runs (planner/document_improve.py).
+        # document runs only that document's review runs and the task of its fix (`_while_reviewing`).
         planning = goal["status"] == "planning" and task.get("task_type") == "plan"
-        planning = planning or (goal["status"] == "reviewing" and (_document_review(task) or _document_fix(goal, task)))
+        planning = planning or (goal["status"] == "reviewing" and _while_reviewing(goal, task))
         # A goal stopped by its budget that the budget policy no longer stops: its next sweep makes it active.
         if goal["status"] == "budget_exhausted" and goal.get("budget_policy") == "track":
             return Hold("goal_status", f"goal {goal_id} is starting again", {"goal_id": goal_id, "status": "active"})
@@ -590,20 +590,26 @@ async def _read(limit: int | Callable[[], int]) -> int:
     return limit if isinstance(limit, int) else await asyncio.to_thread(limit)
 
 
-# How a document review's task's external ref starts: the one task a goal reviewing its document runs. The planner's
-# document review takes its ref from here (planner/document_review.py REF), so the two never part.
-DOCUMENT_REVIEW_REF = "document-review"
-DOCUMENT_REVIEW = re.compile(rf"^{DOCUMENT_REVIEW_REF}(-asked)?:")
+def _while_reviewing(goal: dict, task: dict) -> bool:
+    """Whether a goal reviewing its document runs the task while it holds every other: a review of its document
+    (planner/document_review.py) or its fix (planner/document_improve.py), with that task's own review and fix runs.
+    The task's kind says which (kinds.WHILE_REVIEWING)."""
+    kind = kinds.of(task)
+    if kind is None:
+        return _before_kinds(goal, task)
+    return kind in kinds.WHILE_REVIEWING
 
 
-def _document_review(task: dict) -> bool:
-    """Whether the task is a run that reviews its goal's document."""
-    return task.get("task_type") == "plan" and bool(DOCUMENT_REVIEW.search(str(task.get("external_ref") or "")))
+# How the external ref of a document review's task starts (planner/document_review.py REF), for a task made before
+# kinds were kept (`_before_kinds`).
+_REVIEW_REF = re.compile(r"^document-review(-asked)?:")
 
 
-def _document_fix(goal: dict, task: dict) -> bool:
-    """Whether the task is the fix of its goal's document that is under way, as the planner serves the goal
-    (`document_fix`)."""
+def _before_kinds(goal: dict, task: dict) -> bool:
+    """`_while_reviewing` for a task made before kinds were kept (tests/test_compat.py LEGACY): a review of the
+    document by its external ref, or the fix under way as the planner serves the goal (`document_fix`)."""
+    if task.get("task_type") == "plan" and _REVIEW_REF.search(str(task.get("external_ref") or "")):
+        return True
     fix = goal.get("document_fix") or {}
     return fix.get("state") == "running" and bool(fix.get("task_id")) and fix.get("task_id") == task.get("id")
 

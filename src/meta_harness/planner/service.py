@@ -166,6 +166,7 @@ from meta_harness.planner import (
     start_after,
     start_items,
     store,
+    sweep,
     take_back,
     themes,
     unstick_api,
@@ -222,6 +223,7 @@ from meta_harness.health import summary as health_summary
 from meta_harness import work
 from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
+from meta_harness.tasks import kinds as task_kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import spend
 
@@ -231,6 +233,9 @@ log = logging.getLogger("meta_harness.planner")
 SWEPT_STATUSES = ("active", "budget_exhausted")
 # The name a goal's sweep, follow-up and plan's turn keep what they could not do under (swept).
 SWEEP = "sweep"
+# The name the watch of a reviewing or planning goal keeps what it could not do under (watch_one), which the rest of
+# the goal's turn leaves in place.
+WATCH = "watch"
 # How long a read of the tracker for a goal no sweep covers stands, before its page reads it again.
 STATE_CHECK_SECONDS = 60.0
 
@@ -669,16 +674,15 @@ def create_app(
             for issue in await epics.without([*listed, *await source.list_assigned(repo)]):
                 found.setdefault(issue.ref, issue)
 
-        def held() -> tuple[list[dict], dict[str, str], set[str], set[str]]:
+        def held() -> tuple[list[dict], dict[str, str], set[str]]:
             with app.state.pool.connection() as conn:
                 return (
                     store.links(conn, goal["id"]),
                     store.holders(conn, list(found)),
                     store.dropped_refs(conn, goal["id"]),
-                    document_fix.refs(conn, goal["id"]),
                 )
 
-        links, holders, removed, fixes = await asyncio.to_thread(held)
+        links, holders, removed = await asyncio.to_thread(held)
         for link in links:
             if taken is not None and link["ref"] in taken:
                 # In the repo the label watch gave it, which the intake's run works in.
@@ -697,8 +701,9 @@ def create_app(
         tasked = {link["ref"] for link in links if link["task_id"]} if goal.get("plan_approved_at") else set()
         under_way = removed | tasked | {link["ref"] for link in links if link.get("split_into") is not None}
         # Nor a fix issue of the goal's document: the improve stage ran it, and a tracker that closes an issue only
-        # when told may still show it open (document_fix.refs).
-        under_way |= fixes
+        # when told may still show it open. Once a plan is approved, the rule above leaves out every issue with a task.
+        if not goal.get("plan_approved_at"):
+            under_way |= await asyncio.to_thread(fixes_of, goal["id"], links)
         # Nor one an earlier plan left for a person: its step stands until a person does it, removes the issue or
         # changes the goal's repos (issue_repo.lift_person_holds).
         under_way |= {link["ref"] for link in links if link.get("held_kind") == person_steps.HOLD}
@@ -734,6 +739,31 @@ def create_app(
             if i.ref not in left_out
         ]
         return planned, waiting
+
+    def fixes_of(goal_id: str, links: list[dict]) -> set[str]:
+        """The goal's issues whose task fixes its document (task_kinds.DOCUMENT_FIX), however it ended: no plan plans
+        over one, since the improve stage ran it from its own prompt. A task made before kinds were kept is known as
+        before (fixes_before_kinds).
+
+        Raises:
+            PlanError: The Task API would not list the goal's tasks.
+        """
+        tasked = {link["task_id"]: link["ref"] for link in links if link.get("task_id")}
+        if not tasked:
+            return set()
+        try:
+            found = {task["id"]: task for task in membership.current(tasks.list(None, goal_id, None))}
+        except TaskApiError as err:
+            raise planning.PlanError(f"the goal's tasks could not be read: {err}") from err
+        kind = {task_id: task_kinds.of(found.get(task_id) or {}) for task_id in tasked}
+        fixes = {ref for task_id, ref in tasked.items() if kind[task_id] == task_kinds.DOCUMENT_FIX}
+        before = {ref for task_id, ref in tasked.items() if kind[task_id] is None}
+        return fixes | (fixes_before_kinds(goal_id, before) if before else set())
+
+    def fixes_before_kinds(goal_id: str, refs: set[str]) -> set[str]:
+        """Of these issues of the goal, whose tasks were made before kinds were kept, the ones a fix of its document
+        was filed as (tests/test_compat.py LEGACY)."""
+        return {fix.ref for fix in document_fix.rows(goal_id) if fix.ref in refs}
 
     def with_latest(goal_id: str) -> tuple[dict, dict | None]:
         """The goal and its newest plan, which tells a stranded intake from one with a plan of its own."""
@@ -972,10 +1002,11 @@ def create_app(
         is read, a review that is due starts, and a yolo goal takes its plan's recommended step
         (planner/yolo.py). No step is skipped because an earlier one returned: a plan the page's read saved
         used to miss its review that way. An intake whose run is starting has nothing of its own to collect,
-        review or approve yet (plan_pass.STARTING). A goal in `planning` that fixed its document tells its fix
-        issue's tracker first, which no sweep does while it plans (tell_fix)."""
+        review or approve yet (plan_pass.STARTING). A goal in `planning` whose fix issue's tracker is owed what its task
+        says has its watch first, which no sweep does while it plans (watch_one): it hears what the goal's turns in
+        review could not tell it."""
         if goal["status"] == "planning":
-            await tell_fix(goal)
+            await watch_one(goal, owed_only=True)
         waits = await asyncio.to_thread(plan_pass.now, goal)
         if waits in plan_pass.STARTS_FIRST_RUN:
             # Its issues' statuses, or the goal's autonomy, may have changed since its owner was asked.
@@ -1037,47 +1068,63 @@ def create_app(
 
     # What each goal's document review last could not do, so the same failure is logged once.
     document_failures: dict[str, str] = {}
-    # What each goal's fix issue's tracker last could not be told, so the same failure is logged once.
-    fix_told_failures: dict[str, str] = {}
 
-    async def tell_fix(goal: dict) -> None:
-        """Tells the tracker of the goal's fix issue how its task stands (document_improve.progress), which no sweep
-        does while the goal reviews or plans. Under the goal's lock, as a sweep and a follow-up write the same
-        progress, so a tracker never gets one comment twice. Its failure never stops the rest of the goal's turn."""
-        told = goal_tracker(tracker, goal)
+    async def watch_one(goal: dict, owed_only: bool = False) -> None:
+        """The sweep's watch of a goal no sweep covers whose tasks still run (sweep.watch_goal): its open pull requests
+        are read and their ends recorded, and its trackers told what changed. Under the goal's lock, as a sweep and a
+        follow-up write the same progress, so a tracker never gets one comment twice. What it could not do is kept for
+        the goal's page under its own name (swept, WATCH), and logged once while it stays the same. Its failure never
+        stops the rest of the goal's turn. owed_only: only while the tracker of one of its fix issues is owed what its
+        task says (document_improve.tracker_owed), as the database has it; else what it could not do before is done."""
+        if not passes.leads():
+            # Only the copy that leads holds a goal's lock, and its next pass watches the goal: a request this copy
+            # serves during a deploy never waits for the lead.
+            return
 
-        async def tell() -> None:
-            if not passes.leads():
-                # Only the copy that leads holds a goal's lock, and its next pass tells the tracker: a request this copy
-                # serves during a deploy never waits for the lead.
-                return
+        async def watched() -> None:
             async with goal_lock(goal["id"]):
-                await document_improve.progress(goal, told, tasks, events, fix_told_failures)
+                told = goal_tracker(tracker, goal)
+                if owed_only and not await asyncio.to_thread(document_improve.tracker_owed, goal["id"], told, tasks):
+                    result = SweepResult(goal["id"])
+                else:
+                    result = await sweep.watch_goal(goal, tracker, tasks, events, host)
+            swept(goal["id"], result.errors, source=WATCH)
 
-        await passes.part("telling a document fix's tracker", tell)
+        await passes.part("watch of a goal's pull requests and trackers", watched)
 
     def reviewing_goals() -> list[dict]:
         """The goals whose document is in review."""
         with app.state.pool.connection() as conn:
             return store.list_goals(conn, [goal_types.REVIEWING])
 
+    def watched_goals() -> set[str]:
+        """The goals watch_one watches: each reviewing goal at its turn, and each planning goal while its fix issue's
+        tracker is owed."""
+        with app.state.pool.connection() as conn:
+            return {goal["id"] for goal in store.list_goals(conn, [goal_types.REVIEWING, "planning"])}
+
+    async def watched_only() -> None:
+        """Drop the watch's errors of each goal it no longer watches (watched_goals): one paused, canceled or gone on
+        to work. A watch that failed before then would stay on the goal's page, and GET /v1/supervisor would count the
+        goal as failing, with nothing left to do about it."""
+        goal_ids = await asyncio.to_thread(watched_goals)
+        for goal_id, record in list(app.state.sweeps.items()):
+            if goal_id not in goal_ids and (record.get("by_source") or {}).get(WATCH):
+                swept(goal_id, [], source=WATCH)
+
     async def review_turn(goal: dict) -> None:
-        """A reviewing goal's turn: the turn of the stage of its document it works (stages.Stage.turn), and of the
-        next one when the goal moved there in this turn, as a fix that merged moves it back to review. Then its fix
-        issue's tracker is told what changed (tell_fix), even when the rest of the turn failed, but not when it was
-        canceled."""
-        try:
+        """A reviewing goal's turn. First its watch (watch_one), as a sweep watches an active goal's tasks: the pull
+        request of its document's fix is read and its end recorded, so a merge is seen in this turn, and its fix
+        issue's tracker is told what changed, whatever the rest of the turn does. Then the turn of the stage of its
+        document it works (stages.Stage.turn), and of the next one when the goal moved there in this turn, as a fix
+        that merged moves it back to review."""
+        await watch_one(goal)
+        stage = stages.of(goal)
+        for _ in stages.STAGES:
+            if stage is None or not await stage.turn(goal, flow):
+                break
+            goal = await asyncio.to_thread(load, goal["id"])
             stage = stages.of(goal)
-            for _ in stages.STAGES:
-                if stage is None or not await stage.turn(goal, flow):
-                    break
-                goal = await asyncio.to_thread(load, goal["id"])
-                stage = stages.of(goal)
-        except Exception:
-            # Never on a cancel: a planner that stops, as a deploy stops it, writes nothing more.
-            await tell_fix(goal)
-            raise
-        await tell_fix(goal)
 
     async def review_now(goal: dict) -> None:
         """A goal that just moved to reviewing has its turn at once, so its review starts before the answer goes
@@ -1090,9 +1137,11 @@ def create_app(
         await each(await listed(reviewing_goals, "reviews"), review_turn, "turn of its document's review")
 
     async def plans_turn() -> None:
-        """Every planning goal's turn (plan_turn), one goal's failure never stopping the next goal's."""
+        """Every planning goal's turn (plan_turn), one goal's failure never stopping the next goal's. Then the watch's
+        errors of goals it no longer watches go (watched_only)."""
         await each(await listed(planning_goals, "plans"), plan_turn, "turn of its plan")
         await each(await listed(paused_drafting, "paused plans"), collect_paused, "collecting of its revised plan")
+        await passes.part("dropping the watch's errors of goals it no longer watches", watched_only)
 
     async def follow_up_one(goal: dict, late: bool = False) -> SweepResult:
         async with goal_lock(goal["id"]):

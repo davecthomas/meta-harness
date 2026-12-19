@@ -222,11 +222,11 @@ class Facts:
     admitted: bool = False
     # Whether the task's goal merges clean pull requests itself.
     auto_merge: bool = False
-    # Whether the task's merge is held for an operator: its pull request changes a path that runs with the
-    # control plane's own authority once merged, and no security review has passed it.
-    held_for_operator: bool = False
-    # The merge of a document's fix was held for its owner, since its pull request changes other files too.
-    improve_held: bool = False
+    # Who the task's merge waits on when Muxxy held it (failures.Read.held): an operator, for a pull request that
+    # changes a path that runs with the control plane's own authority once merged and no security review has passed
+    # (failures.HELD_OPERATOR); the goal's owner, for its document's fix that changes other files too
+    # (failures.HELD_IMPROVE). Empty when nothing held it.
+    held: str = ""
     # A security review refused the pull request after its one fix run (failures.Read.security_refused).
     security_refused: bool = False
     # Whether no model could review the task's pull request: a task is ready then too, and nothing merges
@@ -501,6 +501,29 @@ class Decision:
 
             if self.kind in said.KINDS:
                 object.__setattr__(self, "ask", said.next_of(self.kind, self.facts))
+
+
+# What a merge Muxxy held asks of a person, by who it waits on (Facts.held): the decision's kind (said.py), why, and
+# the words of its ask before the pull request.
+_HELD = {
+    failures.HELD_IMPROVE: (
+        "improve_merge_held",
+        "its pull request fixes its goal's document and changes other files too, so a person merges it",
+        "If the change in {pr} is right, press Merge on the task's page.",
+    ),
+    failures.HELD_OPERATOR: (
+        "merge_held",
+        "its review passed, and its pull request changes files that run with Muxxy's own access once merged, so a "
+        "person merges it",
+        "If the change in {pr} to those files is right, press Merge on the task's page.",
+    ),
+}
+
+
+def _merge_held(facts: Facts) -> Decision:
+    """A person merges a pull request Muxxy held, with the decision of who it waits on (_HELD)."""
+    kind, why, ask = _HELD[facts.held]
+    return Decision("operator", kind, why, ask=ask.format(pr=_pr(facts)), kind=kind, facts=_named(facts))
 
 
 def _pr(facts: Facts) -> str:
@@ -1479,16 +1502,6 @@ def _parked(facts: Facts) -> Decision:
             facts=_named(facts),
         )
     merges_itself = facts.auto_merge and facts.goal in SWEPT
-    if facts.improve_held:
-        # Muxxy merges a document's fix only when it changes the document alone, at every level of autonomy.
-        return Decision(
-            "operator",
-            "improve_merge_held",
-            "its pull request fixes its goal's document and changes other files too, so a person merges it",
-            ask=f"If the change in {_pr(facts)} is right, press Merge on the task's page.",
-            kind="improve_merge_held",
-            facts=_named(facts),
-        )
     if facts.security_refused:
         # Sent back, it would be refused again: one task was, through 13 runs. A person decides, at every level.
         return Decision(
@@ -1500,18 +1513,13 @@ def _parked(facts: Facts) -> Decision:
             kind="security_refused",
             facts=_named(facts),
         )
-    if facts.held_for_operator and (not merges_itself or facts.merge_refused_at_head):
-        # A goal that merges by itself has another model review it for security, when its merge is asked for:
-        # once per commit, and a person's when that merge is held all the same.
-        return Decision(
-            "operator",
-            "merge_held",
-            "its review passed, and its pull request changes files that run with Muxxy's own access once merged, "
-            "so a person merges it",
-            ask=f"If the change in {_pr(facts)} to those files is right, press Merge on the task's page.",
-            kind="merge_held",
-            facts=_named(facts),
-        )
+    # Muxxy merges a document's fix only when it changes the document alone, at every level of autonomy. A goal that
+    # merges by itself has another model review a pull request held for an operator for security, when its merge is
+    # asked for: once per commit, and a person's when that merge is held all the same.
+    if facts.held == failures.HELD_IMPROVE or (
+        facts.held == failures.HELD_OPERATOR and (not merges_itself or facts.merge_refused_at_head)
+    ):
+        return _merge_held(facts)
     if facts.unreviewed:
         return Decision(
             "operator",

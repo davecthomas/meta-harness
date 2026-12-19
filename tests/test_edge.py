@@ -105,6 +105,7 @@ def test_a_browser_cannot_submit_a_task_or_make_a_service_only_task_call(tmp_pat
 
     assert client.post("/v1/tasks", json={"repo": "/var/lib/x"}).status_code == 403
     assert client.post("/v1/tasks/t-1/status", json={}).status_code == 403
+    assert client.get("/v1/tasks/t-1/seed").status_code == 403, "a fix's seed is the run service's to read"
     assert seen == []
     assert client.get("/v1/tasks").status_code == 200, "listing tasks stays open"
     assert client.post("/v1/tasks/t-1/cancel", json={}).status_code == 200

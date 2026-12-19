@@ -2501,6 +2501,14 @@ def fix_not_rerun(err: object) -> str:
     return f"The fix could not run again: {err}. Try again in a minute."
 
 
+# A person's Retry or Start over of the task of a fix of the goal's document that Muxxy no longer runs: the fix
+# landed, its owner left it (Review again, Accept as it is) or a newer fix took its place (tasks/service.py
+# `_fix_left`). What the goal's page offers then depends on where the goal stands, so the step is to open it.
+FIX_TASK_LEFT = (
+    "Muxxy no longer works on this fix of the goal's document, so this task does not run again. Open the goal's page "
+    "to see what you can do next."
+)
+
 FIX_RUNNING = (
     "Muxxy is fixing the document in a pull request now. Review again and Accept as it is come back once that pull "
     "request merges or closes."

@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import owners, said, shown
 from meta_harness.supervisor import failures
+from meta_harness.tasks import kinds
 from meta_harness.money import usd
 from meta_harness import errors
 
@@ -56,7 +57,8 @@ COLUMNS = (
     "acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, status_reason, cancel_requested, owner, "
     "pr_url, head_sha, created_at, updated_at, attempts, waiting_on, retries, resume, review_claimed_by, "
     "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by, "
-    "stopped_by_switch, restart_retries, reason_kind, reason_facts, reads, reason_author, work_began_at, waits_on"
+    "stopped_by_switch, restart_retries, reason_kind, reason_facts, reads, reason_author, work_began_at, waits_on, "
+    "kind"
 )
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
@@ -113,6 +115,11 @@ class NewTask:
     pin: str | None = None
     # The repos its runs read besides their own, cloned read-only at /repos/<owner>/<name>.
     reads: list[str] | None = None
+    # What the task is for beside its type (tasks/kinds.py), set once here: "" for an ordinary task. None from a caller
+    # from before kinds, kept as none, so each reader knows the task by the test it used before.
+    kind: str | None = None
+    # For the fix of a document that becomes a new file: the text its pull request's first commit adds at its path.
+    seed: str | None = None
 
 
 def new_task_id() -> str:
@@ -126,6 +133,12 @@ def check(task: NewTask, *, internal: bool) -> None:
         raise Invalid(f"only Muxxy creates {task.task_type} tasks")
     if task.task_type in INTERNAL_TASK_TYPES and not task.parent_task_id:
         raise Invalid(f"a {task.task_type} task needs parent_task_id")
+    if task.kind and task.kind not in kinds.KINDS:
+        raise Invalid(f"kind {task.kind!r} is not one of {sorted(kinds.KINDS)}")
+    if (task.kind or task.seed is not None) and not internal:
+        raise Invalid("only Muxxy creates a task with a kind or a seed")
+    if task.seed is not None and (task.kind != kinds.DOCUMENT_FIX or len(task.paths or []) != 1):
+        raise Invalid(f"only a {kinds.DOCUMENT_FIX} task with one path has a seed")
     if len(task.reads or []) > MAX_READS:
         raise Invalid(
             f"a task reads at most {MAX_READS} repos besides its own, and this one names {len(task.reads or [])}: "
@@ -146,8 +159,8 @@ def create(conn: psycopg.Connection, caller: str, task: NewTask, *, internal: bo
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, parent_task_id, goal_id, depends_on, "
-            f"priority, title, description, acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, reads) "
-            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            f"priority, title, description, acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, reads, "
+            f"kind, seed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"ON CONFLICT (caller, external_ref) DO NOTHING RETURNING {COLUMNS}",
             (
                 new_task_id(),
@@ -169,6 +182,8 @@ def create(conn: psycopg.Connection, caller: str, task: NewTask, *, internal: bo
                 task.pin,
                 status,
                 task.reads or [],
+                task.kind,
+                task.seed,
             ),
         )
         row = cur.fetchone()
@@ -390,6 +405,17 @@ def get(conn: psycopg.Connection, task_id: str) -> dict:
     if row is None or not owners.sees_goal(conn, row["goal_id"]):
         raise NotFound(task_id)
     return _jsonable(row)
+
+
+def seed(conn: psycopg.Connection, task_id: str) -> str | None:
+    """The text a document fix's first commit adds, for a fix that adds the document as a new file (NewTask.seed), or
+    None. Read alone, never on the task's row: it may hold a whole document, which no list of tasks carries."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT goal_id, seed FROM tasks.task WHERE id = %s", (task_id,))
+        row = cur.fetchone()
+    if row is None or not owners.sees_goal(conn, row[0]):
+        raise NotFound(task_id)
+    return row[1]
 
 
 def find(conn: psycopg.Connection, caller: str | None, external_ref: str) -> dict:
