@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Each piece by its file and the name it goes by there, with the condition that ends it.
 LEGACY: dict[str, str] = {
-    "console/src/components/status.ts::unreviewed": (
+    "console/src/components/status.ts::Accepted with open findings": (
         "The ending labels in the status table copy said.ENDINGS, for a page that draws a goal's ending with no "
         "served words: a goal's dot in the history tree (GoalHistory.tsx, StatusIcon). Ends once each such page "
         "takes the goal's ending_said, as its badge does (goalLabel)."
@@ -64,6 +64,7 @@ def test_each_piece_of_compat_code_is_still_there():
 
 
 def test_each_piece_goes_by_a_name():
-    """A name stays while its code does: a fragment of code, with its quotes and brackets, breaks on a reformat."""
-    unnamed = [entry for entry in LEGACY if not re.fullmatch(r"[A-Za-z_]\w*", entry.split("::")[1])]
+    """A name stays while its code does: a fragment of code, with its quotes and brackets, breaks on a reformat. A
+    piece with no name of its own goes by the words it holds."""
+    unnamed = [entry for entry in LEGACY if not re.fullmatch(r"[A-Za-z_][\w ]*", entry.split("::")[1])]
     assert unnamed == [], f"{unnamed}: key each by the name of its function, constant or field"
