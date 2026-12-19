@@ -272,11 +272,58 @@ def test_settle_gives_each_named_finding_its_status(world):  # noqa: F811
     assert [f["status"] for f in notes.rows(goal["id"])[0]["findings"]] == ["open", "dismissed"]
 
 
+# The modules a subject's own code lives in: the review run imports none of them.
+SUBJECT_MODULES = {"plan_review", "plans", "specs"}
+
+
+def _reads_subject(node: ast.AST) -> bool:
+    return any(isinstance(n, ast.Name) and n.id == "subject" for n in ast.walk(node))
+
+
+def asks_which_subject(source: str) -> list[str]:
+    """Where code asks which subject it has: it imports a subject's module or a name from one, checks a type, or
+    compares something that reads `subject`. Each as `line: what`."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom):
+            names = {*(node.module or "").split("."), *(alias.name for alias in node.names)}
+            if names & SUBJECT_MODULES:
+                found.append(f"{node.lineno}: imports from a subject's module")
+        elif isinstance(node, ast.Import):
+            if {part for alias in node.names for part in alias.name.split(".")} & SUBJECT_MODULES:
+                found.append(f"{node.lineno}: imports a subject's module")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("isinstance", "type"):
+            found.append(f"{node.lineno}: checks a type")
+        elif isinstance(node, ast.Compare) and any(map(_reads_subject, [node.left, *node.comparators])):
+            found.append(f"{node.lineno}: compares the subject")
+        elif isinstance(node, ast.Match) and _reads_subject(node.subject):
+            found.append(f"{node.lineno}: matches on the subject")
+    return found
+
+
 def test_the_review_run_never_asks_which_subject_it_has():
-    tree = ast.parse(inspect.getsource(review_run))
-    imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names}
-    assert "plan_review" not in imported and "plans" not in imported and "specs" not in imported
-    assert isinstance(plan_review.PLAN, plan_review.Plan)
+    assert asks_which_subject(inspect.getsource(review_run)) == []
+
+
+@pytest.mark.parametrize(
+    "asking",
+    [
+        "from meta_harness.planner.plan_review import PLAN",
+        "from meta_harness.planner import plan_review",
+        "from .plan_review import Plan",
+        "import meta_harness.planner.plan_review",
+        "import meta_harness.planner.plans as plans",
+        "def f(subject):\n    return isinstance(subject, Plan)",
+        "def f(subject):\n    return type(subject).__name__",
+        "def f(subject):\n    return subject.noun == 'plan'",
+        "def f(subject):\n    return subject is PLAN",
+        "def f(subject):\n    return 'plan' in subject.ref",
+        "def f(subject, x):\n    return x != subject.table",
+        "def f(subject):\n    match subject.noun:\n        case 'plan':\n            return 1",
+    ],
+)
+def test_the_guard_finds_each_way_of_asking_which_subject(asking: str):
+    assert asks_which_subject(asking), asking
 
 
 def test_the_plans_log_lines_keep_their_file_and_words(caplog):
