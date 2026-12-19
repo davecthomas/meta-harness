@@ -1261,8 +1261,7 @@ Every type plans, then builds. A watching goal and the Self-healing system never
 
 A goal stores its type (`goal_type`) and the stage it stops after (`stops_after`). It also has a column for the stage
 it is in (`stage`), which no code writes yet. Only `goal_types` reads these columns, and the goal rows the routes
-serve leave them out (`store.TYPE_COLUMNS`). The planner's decisions still read `plan_only`, `specs.from_text`,
-`intake.takes_in` and `goal_moves.watching`. The create route stores the type the goal's fields make it
+serve leave them out (`store.TYPE_COLUMNS`). The create route stores the type the goal's fields make it
 (`goal_types.for_new`) and its stop: `plan` for a plan-only goal, else the type's last stage. The create route and
 Build this plan write `plan_only` beside the stop (`goal_types.stop_fields`), so code from before still stops a
 plan-only goal. A goal from before these columns, or one old code makes during a deploy, has none of them. As the
@@ -1278,6 +1277,34 @@ old code makes after that, and for the stop and the stage of every goal from bef
   Plan again, then `build`, unless the goal stops after `plan`. A goal made before plans needed approval can be
   under way, stalled, out of budget or met with no approved plan. Its status says it got past its plan, so it is in
   `build`. Since no code writes `stage`, this is how it reads every goal's stage.
+
+Code asks `goal_types` what kind of goal a goal is and where it stands. No code outside it reads `plan_only`, or
+works out from a planned modality and a specification whether a goal plans from text.
+`tests/planner/test_goal_types_asked.py` fails code that does. Most code holds a goal's row and no connection, so
+`takes_in`, `stops_after_plan`, `ending` and `give` read only what the row holds (`goal_types.ROW`). That is
+`plan_only`, which the stop writes beside itself, the status and the plan for the stage, and the fields the type is
+worked out from. `of`, `stops_after` and `stage` read the stored columns. The places that ask:
+
+- **The stop.** The approval pauses a goal that stops after `plan` and makes any other active (`service.activate`).
+  Build this plan moves such a goal's stop to `build` (`resume`), and Plan again's way back returns it to waiting
+  (`plan_again`). A goal that stops after `plan` plans every task at once (`later_work.applies`), and its planning
+  page says approving writes issues and builds nothing (`said.awaited`).
+- **How it ended.** `goal_types.ending` says `planned` for a goal paused at its stop after `plan` with its plan
+  approved. `goal_moves.planned_only` asks it, and so do the moves, Plan again (`goal_moves.replannable`), Needs
+  you, the board and the updates that read it.
+- **Whether its issues come in by a watch.** `goal_types.takes_in` is true for `watch` and `self_healing`, with the
+  watch on or stopped. The intake (`intake.due`), Plan again, the sweep, the hold for a person, the repos a save
+  needs, the running time and the needs ask it. Whether the watch is on now is the goal's state, which
+  `goal_moves.watching` says.
+- **Whether it plans from text.** A saved goal asks `specs.from_text`, which asks `goal_types.of` whether it is a
+  `spec` or `describe` goal. The create route asks `goal_types.plans_from_text` of what the request sends, for its
+  checks and for the source it records. `watch.refuse_new` refuses a watching goal that asks for a stop its type
+  does not offer.
+
+`goal_types.give` puts each goal's `stage` and `ending` on the rows the planner serves (`service.rows`). The
+console's `goalStatus` shows the served ending, so a goal that stopped after its plan reads Planned. A goal served
+with no `ending`, as from an older planner during a deploy, reads Planned when its status is `paused`, it plans
+only, and it has an approved plan.
 
 ### Autonomy and approval
 
@@ -1765,12 +1792,12 @@ Approval creates the plan's issues, then makes the goal `active`.
 A goal created with `plan_only` (New goal's "Plan and decompose the work only. Don't build yet.") stops after
 approval instead: `activate` moves it from `planning` to `paused`. Its issues exist in the tracker, and its epic stays
 open, since `epics.close` waits for `met`. No sweep takes a paused goal's issues in, so nothing is built. The console
-shows it as Planned, and its one move is **Build this plan** (`goal_moves.planned_only`). Needs you lists the same
-step (`build_plan`, which no autonomy level takes), and the Work tab shows it above the issues, each of which reads
-Not built yet. The planner writes one update after the approval, saying what Build this plan starts. The approved
-plan links the planner task that wrote it. Build this plan resumes the goal. It becomes `active`, with `plan_only`
-false and its stop `build` ([Goal types](#goal-types)). Its first sweep builds the issues as they are in the tracker,
-with no new plan.
+shows it as Planned (`goal_types.ending`), and its one move is **Build this plan** (`goal_moves.planned_only`). Needs
+you lists the same step (`build_plan`, which no autonomy level takes), and the Work tab shows it above the issues,
+each of which reads Not built yet. The planner writes one update after the approval, saying what Build this plan
+starts. The approved plan links the planner task that wrote it. Build this plan resumes the goal. It becomes
+`active`, with `plan_only` false and its stop `build` ([Goal types](#goal-types)). Its first sweep builds the issues
+as they are in the tracker, with no new plan.
 
 - Approval refuses an invalid plan. No plan can be approved or edited while a planning run is drafting the goal's
   plan. An operator can approve with review findings open.
