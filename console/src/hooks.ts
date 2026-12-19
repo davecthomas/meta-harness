@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MhEvent, Page } from "./api";
 import { api, tailUrl } from "./api";
+import { forbidden } from "./client";
 import { errorText } from "./components/ReadFailed";
 
 // A list that reads ahead: it loads the first page, then the next whenever the sentinel element
@@ -119,8 +120,12 @@ export function useEventStream(taskIds: string[], from: number | null, onEvent: 
             }
           };
         },
-        () => {
+        (err) => {
           if (!live) return;
+          if (forbidden(err)) {
+            setState("idle");
+            return;
+          }
           setState("reconnecting");
           retry = setTimeout(open, 5000);
         },
