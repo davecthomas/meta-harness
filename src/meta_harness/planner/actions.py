@@ -15,6 +15,7 @@ import re
 import threading
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from meta_harness import fallback, github_user, outside, shown
 from meta_harness import said as plain_words
@@ -846,7 +847,7 @@ def for_goal(
     # The person asked for a review or an improvement only: it is done, and nothing more happens until they press
     # the next stage's button.
     if goal_types.next_stage(goal) in (goal_types.IMPROVE, goal_types.PLAN):
-        ended = {"ending": goal_types.ending(goal) or ""}
+        ended: dict[str, Any] = {"ending": goal_types.ending(goal) or ""}
         if goal_types.next_stage(goal) == goal_types.IMPROVE:
             # Whether the press leaves Muxxy something to fix: its sentence says so when it does not.
             ended["fixes"] = bool(fixable)
