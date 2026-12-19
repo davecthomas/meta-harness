@@ -53,17 +53,48 @@ The findings are always on the goal page. Where the document lives decides the r
 - **An epic or issue:** one comment on it with the findings, through `outbound.prepare`.
 - **An upload:** the goal page only.
 
-## Reuse
+## Refactor: from today's spec goal to this design
 
-- This is the spec goal with a first stage. A new goal column holds the last stage: review, plan or build. A goal
-  from before reads `plan_only` (true means plan), and a later pull request removes `plan_only`.
-- The planner serves each goal's stage and how it ended, and every page reads that. The console's `goalStatus`
-  stops working out "planned" from `plan_only` itself.
-- The review run is the kind the adversarial plan review uses (`plan_review.py`): read-only, with a read-only
-  clone, the locked skill in its prompt, and findings recorded with `submit_review`. The goal page shows them with
-  the plan review's view of findings.
-- The fix is one `docs` task kept in Muxxy, through the usual task, review and pull request path.
-- The wait on a blocking finding is a new action in `planner/actions.py`, with its sentence and its three buttons.
+### How it works today
+
+A spec goal has no named stages. Each place that needs to know where it stands works it out from three values:
+`plan_only`, the goal's status and `plan_approved_at`. Those places are:
+
+- the approval, which pauses a plan-only goal and makes any other active (`activate` in `planner/service.py`);
+- Build this plan, which clears `plan_only` (`start`), and Plan again with its way back (`plan_again`);
+- `goal_moves.planned_only` and `goal_moves.replannable`;
+- `later_work.applies`, and Start a goal from these (`start_items.py`);
+- the plan-only wait's sentence in `said.py`;
+- the console's `goalStatus`, which works out "planned" itself.
+
+The plan review (`plan_review.py`) holds a whole review run: it picks reviewers, starts a read-only task with a
+locked skill in its prompt, reads `submit_review`, keeps one row for each plan version, cancels, and counts rounds.
+All of it assumes a plan.
+
+### Steps
+
+Each step is one pull request and leaves the product working. Steps 1 to 3 change nothing a person sees.
+
+1. **Name the stages, with no change in behavior.** A new planner module owns a document goal's stages (plan and
+   build, for now), the stage it stops after, and the move when a stage ends. Every place in the list above asks
+   it, in place of reading the three values itself. The planner serves the stage and how the goal ended, and the
+   console's `goalStatus` reads that. The existing tests pass unchanged.
+2. **Store the stop.** A new goal column holds the stage the goal stops after. A goal from before reads
+   `plan_only` through the module (true means plan). Step 4's plan-only switch writes the column.
+3. **One review run for two reviews.** Split `plan_review.py`. What any review run needs (the reviewers in order,
+   the read-only task, the skill in its prompt, reading `submit_review`, rows by version, cancel and rounds)
+   becomes a shared part. What only a plan needs (its prompt, when a plan is due one, revising the plan for the
+   findings) stays. The plan review works as now, and its tests pass unchanged.
+4. **Add the review stage.** The module puts review before plan. The document review is the shared review run's
+   second user, with the `document-review` skill. The wait on a blocking finding is a new action in
+   `planner/actions.py`, with its sentence and its three buttons. The goal page shows the findings with the plan
+   review's view of findings.
+5. **Give the feedback.** The fix is one `docs` task kept in Muxxy, through the usual task, review and pull request
+   path, with each question as a comment at its line. An epic or issue gets its comment. A merged fix starts the
+   review again.
+6. **The console.** Step 1's card, Stop after in step 4 in place of the plan-only switch, each ending, and the next
+   stage's button.
+7. **Remove `plan_only`,** in a later pull request, once no running code reads it (AGENTS.md).
 
 ## Checks
 
@@ -76,6 +107,7 @@ The findings are always on the goal page. Where the document lives decides the r
 - Stop after Build: review, plan, then build, as a spec goal does now.
 - The review run uses the task policy's reviewers.
 - The console: the card in step 1, Stop after in step 4, each ending, and the next stage's button.
+- After steps 1 and 3, the existing tests pass unchanged.
 - `docs/technical-design.md` says what changed.
 
 Paths: config/skills, src/meta_harness/planner, src/meta_harness/run_service, tests, console/src/features/goals,
