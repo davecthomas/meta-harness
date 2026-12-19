@@ -17,8 +17,8 @@ afterEach(() => vi.unstubAllGlobals());
 const STAGES = ["review", "improve", "plan", "build"];
 const TYPES = {
   types: [
-    { name: "issues", label: "Issues", says: "", stages: ["plan", "build"], may_stop_after: ["plan", "build"], by_label: true, sysadmin: false },
-    { name: "spec", label: "A document", says: "", stages: STAGES, may_stop_after: STAGES, by_label: false, sysadmin: false },
+    { name: "issues", label: "Issues", says: "", stages: ["plan", "build"], may_stop_after: ["plan", "build"], sysadmin: false },
+    { name: "spec", label: "A document", says: "", stages: STAGES, may_stop_after: STAGES, sysadmin: false },
   ],
 };
 

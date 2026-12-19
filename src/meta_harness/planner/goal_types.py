@@ -95,12 +95,6 @@ class GoalType:
     sysadmin: bool = False
 
     @property
-    def by_label(self) -> bool:
-        """Whether a goal of the type takes the open issues that carry its label: the types that work on issues that
-        exist or watch a label. A goal planned from text makes its own issues."""
-        return self not in FROM_TEXT
-
-    @property
     def last(self) -> str:
         """The stage a goal of the type stops after unless it is told to stop sooner."""
         return self.stages[-1]
@@ -523,7 +517,6 @@ def served(kind: GoalType) -> dict[str, Any]:
         "stages": list(kind.stages),
         "may_stop_after": list(kind.may_stop_after),
         "sysadmin": kind.sysadmin,
-        "by_label": kind.by_label,
     }
 
 

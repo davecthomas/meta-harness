@@ -4,17 +4,14 @@ import type { ReactNode } from "react";
 import { Badge } from "@mantine/core";
 import type { Goal } from "../../api";
 import { Said } from "../../components/Said";
-import { api } from "../../api";
-import { useData } from "../../data";
-import { valuesOf } from "./steps/useGoalForm";
 import { labelRead, planningOf, watching } from "./watch";
 
-// Whether the goal's type takes the open issues that carry its label, from the goal type list. While the list is not
-// read, a goal whose stages start with a review (a goal from a document) is taken to make its own issues.
+// Whether the goal can take issues by their label now. A goal from a document has no sweep before its plan, so its
+// label text would say something untrue until it reaches that stage.
 export function useTakesByLabel(goal: Goal): boolean {
-  const types = useData(api.goalTypes());
-  const kind = types.data?.types?.find((type) => type.name === valuesOf(goal).source);
-  return kind?.by_label ?? !goal.stages?.includes("review");
+  const stages = goal.stages ?? [];
+  const at = goal.stage ? stages.indexOf(goal.stage) : -1;
+  return !(at >= 0 && at < stages.indexOf("plan"));
 }
 
 // What to tell the operator about a goal that has no tasks, so its Work tab and its row in the left pane say the

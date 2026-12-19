@@ -263,9 +263,7 @@ def test_the_planner_serves_every_goal_type_in_the_order_new_goal_offers_them(wo
         "stages": ["review", "improve", "plan", "build"],
         "may_stop_after": ["review", "improve", "plan", "build"],
         "sysadmin": False,
-        "by_label": False,
     }
-    assert {t["name"] for t in types if t["by_label"]} == {"issues", "watch", "self_healing"}
     assert [t["name"] for t in types if t["sysadmin"]] == ["self_healing"]
     assert client.get("/v1/goals/types").status_code in (401, 403)
 
