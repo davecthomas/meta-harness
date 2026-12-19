@@ -286,6 +286,12 @@ def in_review(goal: Mapping[str, Any]) -> bool:
     return stage_from(goal, kept_in(goal)) == REVIEW
 
 
+def improves(goal: Mapping[str, Any]) -> bool:
+    """Whether the goal's type has an improve stage, so its document may be fixed in a pull request
+    (document_improve.py)."""
+    return IMPROVE in type_from(goal, kept_in(goal)).stages
+
+
 def improving(goal: Mapping[str, Any]) -> bool:
     """Whether the goal is in its improve stage, as its row says (stage_from): its document is fixed in a pull
     request (document_improve.py), or it paused, stopped or was canceled there."""

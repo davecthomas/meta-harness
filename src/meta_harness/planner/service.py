@@ -2822,8 +2822,10 @@ def create_app(
             review_only=goal_types.stops_after_review(goal),
             improving=goal_types.improving(goal),
         )
-        # The fix of its document, while a spec goal improves it: its issue, task, pull request and how it ended.
-        goal["document_fix"] = await asyncio.to_thread(document_improve.shown, goal_id)
+        # The newest fix of its document, for a type that improves one: its issue, task, pull request and how it ended.
+        # The scheduler admits a reviewing goal's running fix task by it.
+        improves = goal_types.improves(goal)
+        goal["document_fix"] = await asyncio.to_thread(document_improve.shown, goal_id) if improves else None
         # How long the goal has run, worked out from its records so every open page agrees (running_time.py).
         await asyncio.to_thread(running_time.give, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
         # The row every list shows for the goal: how it stands, what it has cost, what a person may do to it. It is
