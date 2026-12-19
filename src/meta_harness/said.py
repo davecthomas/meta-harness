@@ -2465,12 +2465,42 @@ def review_waits(
         )
     if blocking:
         problems = "1 problem that blocks" if blocking == 1 else f"{blocking} problems that block"
-        fix = f" Improve the document fixes {'it' if blocking == 1 else 'them'} in a pull request." if improve else ""
         return (
             f"The review of this goal's document found {problems}. Change the document where it lives and press "
-            f"Review again, or accept it as it is.{fix}"
+            "Review again, or accept it as it is."
         )
     return "The review of this goal's document did not finish. Review again, or accept it as it is."
+
+
+def review_buttons(findings: int, blocking: int, autonomy: str, source: str, improves: bool, stops_here: bool) -> dict:
+    """The line under each button of a document review that waits on its owner (actions.REVIEW_DOCUMENT), by button:
+    `improve` (only when it is offered), `review` and `accept`. findings: the open findings with a fix or a question,
+    which Improve the document applies, suggestions too. blocking: those that block. autonomy: the goal's, which
+    decides who merges and whether Muxxy answers the document's questions. source: where the document lives, "issue"
+    for an epic or an issue. stops_here: the goal stops after its review, so Accept ends it."""
+    what = "the description, as a new file," if source == "issue" else "the document"
+    count = "the finding" if findings == 1 else f"all {findings} findings"
+    then = "reviews the document again"
+    if autonomy == "yolo":
+        after = f"It answers the document's open questions itself, merges the pull request without asking, then {then}."
+    elif autonomy == "full":
+        after = f"It merges the pull request without asking, then {then}."
+    else:
+        after = f"It waits for you to merge the pull request, then {then}."
+    lines = {
+        "review": "Muxxy reviews the document as it is now. Use it after you change the document.",
+        "accept": (
+            ("The goal ends" if stops_here else "The goal moves on to its plan")
+            + (
+                f" with {blocking} {'problem' if blocking == 1 else 'problems'} open."
+                if blocking
+                else " with the document as it is."
+            )
+        ),
+    }
+    if improves:
+        lines["improve"] = f"Muxxy edits {what} in a pull request that applies {count}, suggestions too. {after}"
+    return lines
 
 
 def review_limit(limit: int) -> str:

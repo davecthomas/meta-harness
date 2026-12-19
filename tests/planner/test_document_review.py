@@ -182,7 +182,10 @@ def test_a_blocking_finding_waits_with_review_again_and_accept_as_it_is(world): 
     assert need["action"] == "review_document" and need["blocking"] == 1
     assert need["asks"] == "Decide on the document's review"
     assert "found 1 problem that blocks" in need["what"]
-    assert need["improve"] and "Improve the document fixes it in a pull request." in need["what"]
+    assert need["improve"] and "Improve the document" not in need["what"]
+    assert set(need["buttons"]) == {"improve", "review", "accept"}
+    assert "applies all 2 findings" in need["buttons"]["improve"]
+    assert need["buttons"]["accept"] == "The goal ends with 1 problem open."
     assert waiting["standing"]["state"] == "needs_you"
     found = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
     assert found["standing"] == "blocked" and found["counts"]["open"] == 1

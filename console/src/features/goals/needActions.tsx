@@ -258,7 +258,7 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // key: the need's name in GET /v1/needs (planner/needs.py key_of). A link to the need and its Board card name it
 // by this key, so two needs with one action each open at their own card. None for a need read another way.
 // improve: a document review's need offers Improve the document too (planner/actions.py REVIEW_DOCUMENT).
-export type Need = { key?: string; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string };
+export type Need = { key?: string; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).

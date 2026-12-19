@@ -15,6 +15,9 @@ const DOCUMENT_NEEDS = new Set(["review_document", "improve_document", "improve_
 // The needs that wait on a decision about the document, drawn in orange; the others are a next stage's button.
 const DECIDE = new Set(["review_document", "improve_again"]);
 
+// What each button of a review that blocks does, in the order the buttons stand (the server's words: said.review_buttons).
+const BUTTON_LINES: ["improve" | "review" | "accept", string][] = [["improve", "Improve the document"], ["review", "Review again"], ["accept", "Accept as it is"]];
+
 // The newest fix of the document: where it stands, in the planner's words (said.fix_line), with its pull request or
 // its issue. Nothing for a fix that ended: its need says why, beside its buttons.
 function DocumentFix({ fix }: { fix: DocumentFixShown }) {
@@ -40,6 +43,13 @@ export function DocumentReview({ goal }: { goal: Goal }) {
     <Alert key={need.key ?? need.action} color={DECIDE.has(need.action ?? "") ? "orange" : "cyan"} variant="light" data-need-key={need.key}>
       <Stack gap="xs" align="flex-start">
         <Text size="sm">{need.what}</Text>
+        {need.buttons && (
+          <Stack gap={2} data-testid="button-lines">
+            {BUTTON_LINES.filter(([key]) => need.buttons?.[key]).map(([key, label]) => (
+              <Text key={key} size="xs" c="dimmed"><Text span fw={600}>{label}</Text>: {need.buttons?.[key]}</Text>
+            ))}
+          </Stack>
+        )}
         <NeedButton need={need} planning={false} goalId={goal.id} label={goal.label ?? null} onDone={() => undefined} />
       </Stack>
     </Alert>

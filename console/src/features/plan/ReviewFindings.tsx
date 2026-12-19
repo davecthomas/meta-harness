@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Badge, Collapse, Group, List, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
+import { Badge, Code, Collapse, Group, List, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import type { Finding, ReviewShown } from "../../api";
 import { ActionButton } from "../../components/ActionButton";
 import type { Action, Run } from "../../action";
@@ -36,11 +36,26 @@ export function FindingCard({ finding, action, onDismiss }: { finding: Finding; 
         <Stack gap={4} style={{ flex: "1 1 320px" }}>
           <Group gap={6}>
             <Badge variant="light" color="red" tt="none" radius="sm">{finding.kind ? KIND_NAMES[finding.kind] ?? finding.kind : "Blocks"}</Badge>
-            {finding.line ? <Badge variant="outline" tt="none" radius="sm">Line {finding.line}</Badge> : null}
+            {finding.line && finding.url ? (
+              <Badge variant="outline" tt="none" radius="sm" component="a" href={finding.url} target="_blank" rel="noreferrer" style={{ cursor: "pointer" }}>Line {finding.line}</Badge>
+            ) : finding.line ? (
+              <Badge variant="outline" tt="none" radius="sm">Line {finding.line}</Badge>
+            ) : null}
             {finding.tasks.map((task) => <Badge key={task} variant="outline" tt="none" radius="sm">{task}</Badge>)}
           </Group>
           <Text size="sm">{finding.says}</Text>
-          {finding.change && <Text size="sm">{settles(finding)}</Text>}
+          {finding.passage ? (
+            // The passage as reviewed beside the new text, so the owner reads what changes before Improve.
+            <Group align="flex-start" wrap="wrap" gap="sm" data-testid="review-finding-change">
+              <Stack gap={2} style={{ flex: "1 1 200px" }}>
+                <Text size="xs" c="dimmed">The passage now</Text>
+                <Code block data-testid="review-finding-passage">{finding.passage}</Code>
+              </Stack>
+              {finding.change && <Text size="sm" style={{ flex: "1 1 200px" }}>{settles(finding)}</Text>}
+            </Group>
+          ) : (
+            finding.change && <Text size="sm">{settles(finding)}</Text>
+          )}
         </Stack>
         {onDismiss && <ActionButton size="xs" variant="default" action={action} doing="Dismissing…" run={onDismiss}>Not a problem</ActionButton>}
       </Group>
@@ -74,6 +89,8 @@ export function ReviewFindings({ review, says, hideOpen = false, action, onDismi
     ["dismissed", "dismissed", pick(groups.dismissed)],
   ];
   const shown = lists.find(([key]) => key === open)?.[2] ?? [];
+  // A suggestion opens as a card, as a finding that blocks is drawn: its passage, its new text and its line's link.
+  const cards = open === "advice" ? shown : [];
   return (
     <Stack gap="sm">
       <Text size="sm" data-testid="review-says">{says ?? review.says ?? ""}</Text>
@@ -100,7 +117,8 @@ export function ReviewFindings({ review, says, hideOpen = false, action, onDismi
           ))}
         </Group>
       )}
-      <Collapse expanded={shown.length > 0}>
+      {cards.map((f) => <FindingCard key={f.id} finding={f} />)}
+      <Collapse expanded={shown.length > 0 && cards.length === 0}>
         <List size="sm" spacing={4} data-testid="review-list">
           {shown.map((f) => (
             // One size and one color: what was wrong, then what settles it, read as one sentence after another.

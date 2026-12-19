@@ -32,6 +32,7 @@ import logging
 import re
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import quote
 
 from meta_harness import prompts, said
 from meta_harness.planner import document_fix, document_lives, goal_types, review_run, specs
@@ -234,6 +235,52 @@ def reviewed(found: list[dict]) -> bool:
     return any(r["state"] not in (*review_run.NOT_READ, "running") for r in found)
 
 
+PASSAGE_LINES = 8
+PASSAGE_CHARS = 800
+_COMMIT = re.compile(r" at commit ([0-9a-f]{7,40})$")
+
+
+def passage_of(text: str, line: int) -> str:
+    """The passage a finding at `line` is about: from that line to the end of its paragraph, at most PASSAGE_LINES
+    lines and PASSAGE_CHARS characters, as the reviewer read the numbered text (_numbered)."""
+    lines = task_text(text).splitlines()
+    if not 1 <= line <= len(lines):
+        return ""
+    kept: list[str] = []
+    for raw in lines[line - 1 : line - 1 + PASSAGE_LINES]:
+        if kept and not raw.strip():
+            break
+        kept.append(raw)
+    return "\n".join(kept)[:PASSAGE_CHARS].rstrip()
+
+
+def link_to(spec: dict | None, read_from: str, line: int | None) -> str:
+    """Where a file's reviewed commit shows the line a finding is about: the file at the commit Muxxy read, at that
+    line. Empty for a document that is not a file in a repo, or one read with no commit."""
+    commit = _COMMIT.search(read_from or "")
+    if not spec or spec.get("source") != specs.FILE or not commit or not spec.get("repo") or not spec.get("path"):
+        return ""
+    where = f"https://github.com/{spec['repo']}/blob/{commit.group(1)}/{quote(str(spec['path']))}"
+    return f"{where}#L{line}" if line else where
+
+
+def _with_passage(finding: dict, found: list[dict], spec: dict | None, text: str) -> dict:
+    """A finding with the passage it is about and, for a file, a link to it at the reviewed commit. The passage comes
+    from the saved text, so only a finding of the version that text is gets one: the text of an earlier version is
+    not kept."""
+    row = next((r for r in found if any(f["id"] == finding["id"] for f in r["findings"])), None)
+    if row is None:
+        return finding
+    line = finding.get("line")
+    line = line if isinstance(line, int) and line > 0 else None
+    same = bool(text) and row["version"] == document_lives.version(text)
+    return {
+        **finding,
+        "passage": passage_of(text, line) if same and line else "",
+        "url": link_to(spec, str(row["read_from"] or ""), line),
+    }
+
+
 def current(goal_id: str) -> dict | None:
     """The document's review as its page shows it (review_run.current), with where its newest review stands
     (review_run.standing), where Muxxy read the text, and how many characters of it the review read when that was
@@ -245,6 +292,7 @@ def current(goal_id: str) -> dict | None:
     spec, chars = specs.of(goal_id), shown_chars()
     text = str(spec["text"]) if spec else ""
     cut = bool(found) and document_lives.version(text) == found[-1]["version"] and is_cut(text, chars)
+    review["findings"] = [_with_passage(f, found, spec, text) for f in review["findings"]]
     return {
         **review,
         "standing": review_run.standing(found),
