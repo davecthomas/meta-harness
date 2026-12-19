@@ -229,8 +229,8 @@ STATE_CHECK_SECONDS = 60.0
 
 # A specification whose source does not match the rest of what was sent.
 SPEC_SOURCE = (
-    "The specification's source does not match the rest of it. Send file with the file's repo and text, issue with "
-    "its ref, or upload with its text, or leave the source out."
+    "The specification's source does not match the rest of it. Send file with the repo and the text, issue with the "
+    "ref, or upload with the text. Or leave the source out."
 )
 
 
