@@ -21,8 +21,10 @@ function read(file: File): Promise<string> {
 }
 
 // A goal's specification, one of two ways: a document's text with its name, or an issue of the goal's tracker
-// (a Jira epic), whose description is the specification.
-export type GoalSpec = { name: string; text: string } | { ref: string };
+// (a Jira epic), whose description is the specification. source: where it lives, which the planner keeps with it
+// (planner/specs.py): a file in one of the goal's repos, sent with its repo and its path as the name, an upload, or
+// the issue.
+export type GoalSpec = { name: string; text: string; source?: "file" | "upload"; repo?: string } | { ref: string; source?: "issue" };
 
 type From = "repo" | "issue" | "upload";
 
@@ -57,7 +59,7 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
   useEffect(() => {
     if (!file.data) return;
     setPicked(null);
-    onLoaded({ name: file.data.path, text: file.data.text });
+    onLoaded({ name: file.data.path, text: file.data.text, source: "file", repo });
     // The answer alone decides: the form's own changes load nothing again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file.data]);
@@ -164,12 +166,12 @@ export function SpecField({ value, onChange, repos = [], tracker, project, asksP
     if (text.length > SPEC_MAX_CHARS) {
       return setError(`${file.name} is ${text.length.toLocaleString()} characters, and the limit for a specification is ${SPEC_MAX_CHARS.toLocaleString()}. Split it into one file per goal.`);
     }
-    onChange({ name: file.name, text });
+    onChange({ name: file.name, text, source: "upload" });
   }
 
   function pick(ref: string) {
     if (parentAsked) onParent?.(ref);
-    onChange(ref ? { ref } : null);
+    onChange(ref ? { ref, source: "issue" } : null);
   }
 
   function choose(next: string) {
@@ -232,7 +234,7 @@ export function SpecField({ value, onChange, repos = [], tracker, project, asksP
                         label="Plan the goal from its description"
                         description="Off: the tasks still go under it, and the planner plans them from the goal's own description."
                         checked={fromIssue}
-                        onChange={(e) => onChange(e.currentTarget.checked ? { ref: parent } : null)}
+                        onChange={(e) => onChange(e.currentTarget.checked ? { ref: parent, source: "issue" } : null)}
                       />
                     )}
                   </>

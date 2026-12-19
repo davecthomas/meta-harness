@@ -107,6 +107,14 @@ def test_a_sysadmin_starts_the_card_and_gets_the_systems_goal_watching_where_sys
     assert goal["id"] not in [g["id"] for g in client.get("/v1/goals", headers=ANA).json()["goals"]]
 
 
+def test_the_cards_goal_stores_the_self_healing_type_and_never_stops_after_its_plan(jira_world):
+    client, _ = jira_world
+
+    goal = _started(client)
+
+    assert (goal["goal_type"], goal["stops_after"], goal["plan_only"]) == ("self_healing", "build", False)
+
+
 def test_anyone_but_a_sysadmin_is_refused_the_card(jira_world):
     client, _ = jira_world
 
