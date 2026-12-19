@@ -235,7 +235,13 @@ async def start(
     limit = subject.limit()
 
     if why := await asyncio.to_thread(planning_spend.runaway, goal["id"], tasks):
-        log.error("goal %s: no %s review was started: %s", goal["id"], subject.noun, why, extra={"problem": "defect"})
+        # The words System health knows this problem by (problems.signature), whatever the subject.
+        log.error(
+            "goal %s: no plan review was started: %s",
+            goal["id"],
+            why,
+            extra={"problem": "defect", "subject": subject.noun},
+        )
         raise ReviewError(f"the {subject.noun} was not reviewed: {why}")
     if not person:
         # Imported here: planning imports a subject (plan_pass imports plan_review), which imports this module.
@@ -352,13 +358,13 @@ async def collect(
     try:
         task = await asyncio.to_thread(tasks.get, running["task_id"])
     except Exception as err:  # noqa: BLE001 - read again at the next pass
+        # The words System health knows this problem by (problems.signature), whatever the subject.
         log.warning(
-            "goal %s: could not read its %s review's task %s: %s",
+            "goal %s: could not read its plan review's task %s: %s",
             goal["id"],
-            subject.noun,
             running["task_id"],
             err,
-            extra={"problem": "outside"},
+            extra={"problem": "outside", "subject": subject.noun},
         )
         return None
     if task["status"] not in shown.RUN_ENDED:
