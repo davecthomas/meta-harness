@@ -298,6 +298,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const pace = watching || last?.approving ? APPROVING : last?.planning_task_id || last?.decision?.state === "waiting" ? DRAFTING : undefined;
   const read = useData(api.goalPlan(goal.id, pace));
   const shown = read.data;
+  // Where each issue stands now: the read the goal's page shares.
+  const nowRead = useData(api.goalIssuesChecked(goal.id)).data?.issues;
   useEffect(() => onShown?.(shown), [shown, onShown]);
   // The drafts as edited here and not yet saved; null when they are the saved version's.
   const [edited, setEdited] = useState<PlanDraft[] | null>(null);
@@ -593,7 +595,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {issues.length > 0 && (
             <div>
               <SubTitle>The goal's issues</SubTitle>
-              <IssueDecisions issues={issues} items={items} drafts={base} onChange={drafting ? undefined : setEditedItems} onRemoveDrafts={drafting ? undefined : removeDrafts} />
+              <IssueDecisions issues={issues} items={items} drafts={base} progress={approvedHere(shown, plan.version) ? nowRead : undefined} onChange={drafting ? undefined : setEditedItems} onRemoveDrafts={drafting ? undefined : removeDrafts} />
             </div>
           )}
           {(drafts.length > 0 || issues.length > 0) && (

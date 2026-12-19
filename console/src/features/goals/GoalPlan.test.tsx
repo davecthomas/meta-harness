@@ -1062,3 +1062,12 @@ test("an issue with no task shows its reason as before", async () => {
   expect(screen.queryByTestId("plan-now-jira:VL-1")).toBeNull();
   expect(screen.queryByText("Details")).toBeNull();
 });
+
+test("the plan shown while the planner drafts the next version shows each issue's state now", async () => {
+  approvedServing({ approved_by: "Muxxy", approved_version: 1, planning_task_id: "t-plan-2" }, [MERGED]);
+  render(<MantineProvider theme={theme}><MemoryRouter><GoalPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} onApproved={() => undefined} embedded /></MemoryRouter></MantineProvider>);
+  const now = await screen.findByTestId("plan-now-jira:VL-1");
+  expect(within(now).getByRole("link", { name: "Open the task" }).getAttribute("href")).toBe("/tasks/t-9");
+  expect(within(now).getByRole("link", { name: "#1822" }).getAttribute("href")).toBe("https://github.com/o/a/pull/1822");
+  expect(within(screen.getByTestId("plan-issue-jira:VL-1")).getByTestId("plan-details-jira:VL-1")).toBeTruthy();
+});

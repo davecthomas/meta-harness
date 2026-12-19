@@ -162,8 +162,16 @@ def approved_by(events: Any, goal_id: str, approved: bool) -> dict:
     last = found[-1]
     actor = str(last.get("actor") or "")
     version = (last.get("payload") or {}).get("version")
+    # Under YOLO the planner presses approve_plan as the goal's owner, so the event names the owner. The
+    # step Muxxy claimed for that version says the approval was Muxxy's.
+    own = actor.lower() in MUXXY_ACTORS
+    if not own and version is not None:
+        try:
+            own = yolo.taken_at(goal_id, "approve_plan", int(version)) is not None
+        except Exception as err:  # noqa: BLE001 - the approver is shown as the event names it
+            log.warning("goal %s: could not read Muxxy's plan steps: %s", goal_id, err, extra={"problem": "defect"})
     return {
-        "approved_by": ("Muxxy" if actor.lower() in MUXXY_ACTORS else actor) or None,
+        "approved_by": ("Muxxy" if own else actor) or None,
         "approved_version": int(version) if version is not None else None,
     }
 

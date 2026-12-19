@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db
+from meta_harness.planner import yolo
 from meta_harness.planner.service import create_app
 
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -51,3 +52,14 @@ def test_the_plan_route_serves_who_approved_the_version(world, actor, said):
     shown = _plan(client, goal["id"])
     assert shown["approved_by"] == said
     assert shown["approved_version"] == 2
+
+
+def test_an_approval_pressed_for_the_owner_under_yolo_reads_as_muxxy(world):
+    client, events = world
+    goal = _feature(client)
+    with db.session(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET plan_approved_at = now() WHERE id = %s", (goal["id"],))
+    assert yolo.claim(goal["id"], "approve_plan", 3)
+    tags = {"goal_id": goal["id"]}
+    events.emit("plan_approved", {"goal_id": goal["id"], "version": 3, "issues": []}, actor="dave", tags=tags)
+    assert _plan(client, goal["id"])["approved_by"] == "Muxxy"
