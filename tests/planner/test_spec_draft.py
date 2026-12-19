@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import outbound
-from meta_harness.planner import drafting, enrich, spec_draft
+from meta_harness.planner import drafting, enrich, spec_draft, specs
 from meta_harness.planner.tracker import Issue, TrackerError
 
 from .test_enrich import COST_TABLES, PAT, cost_tables  # noqa: F401 - fixtures
@@ -149,6 +149,17 @@ def test_a_specification_is_its_text_or_a_ref_and_not_both(world):
         ask(client, spec={"name": "a.md", "text": SPEC, "ref": "github:davecthomas/meta-harness#7"}).status_code == 422
     )
     assert ask(client, spec={"name": "a.md"}).status_code == 422
+
+
+def test_the_draft_takes_where_the_specification_lives_and_checks_it_as_the_create_route_does(world):
+    client, asked, _, _ = world
+
+    from_a_file = ask(client, spec={"name": "docs/a.md", "text": SPEC, "source": "file", "repo": REPO})
+    mismatched = ask(client, spec={"name": "a.md", "text": SPEC, "repo": REPO})
+
+    assert from_a_file.status_code == 200, from_a_file.text
+    assert (mismatched.status_code, mismatched.json()["detail"]) == (422, specs.SOURCE_MISMATCH)
+    assert asked == [("docs/a.md", SPEC)]
 
 
 def test_a_model_that_fails_answers_502_with_what_to_do(world):

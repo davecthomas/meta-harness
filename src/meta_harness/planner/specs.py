@@ -16,6 +16,9 @@ Beside its text it keeps where the document lives (`Lives`): a file in one of th
 its path; an issue of the goal's tracker, with its ref; or an upload. One saved before that was kept has no
 source, and counts as an upload.
 
+A specification is sent as `SpecIn`, to the create route and to the draft from a specification (spec_draft.py),
+and both check it with `check`.
+
 Registered by the planner service's create_app.
 """
 
@@ -26,6 +29,7 @@ from typing import Any, Callable, Literal
 
 import psycopg
 from fastapi import Depends, FastAPI
+from pydantic import BaseModel, Field
 
 from meta_harness import db
 from meta_harness.planner import store
@@ -51,6 +55,60 @@ class Lives:
     repo: str | None = None
     path: str | None = None
     ref: str | None = None
+
+
+# A specification that is neither its text nor an issue's ref, or both.
+ONE_OF_TWO = "a specification is its text, with a name, or an issue's ref such as jira:PROJ-12: send one of the two"
+# A specification whose source does not match the rest of what was sent.
+SOURCE_MISMATCH = (
+    "The specification's source does not match the rest of it. Send file with the repo and the text, issue with the "
+    "ref, or upload with the text. Or leave out the source and the repo."
+)
+
+
+class SpecIn(BaseModel):
+    """A goal's specification, one of two ways: a document's text, with its name, or an issue of the goal's
+    tracker by ref (a Jira epic), whose description is the specification."""
+
+    # What the document is called: its file name, or a title, and for a file in a repo its path. Left out for an
+    # issue: its key and title.
+    name: str | None = Field(default=None, max_length=200)
+    # Its text, as Markdown or plain text.
+    text: str | None = Field(default=None, min_length=1, max_length=MAX_CHARS)
+    # The issue that holds it, as jira:PROJ-12. The plan's tasks are created under that issue.
+    ref: str | None = Field(default=None, min_length=1, max_length=200)
+    # Where the document lives: a file in one of the goal's repos, sent with its repo; an issue, sent by ref; or an
+    # upload. Left out: an issue when a ref is sent, else not known, which counts as an upload (Lives).
+    source: Source | None = None
+    # The repo that holds the file, for a file.
+    repo: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+def check(spec: SpecIn) -> None:
+    """Refuses a specification that is not one of the two ways, or whose source does not match the rest of it:
+    a file comes with its repo and its text, an issue with its ref, and an upload with its text. One sent with no
+    source names no repo.
+
+    Raises:
+        YoursToFix: What is wrong with the specification, and what to send.
+    """
+    if (spec.text is None) == (spec.ref is None):
+        raise errors.YoursToFix(ONE_OF_TWO)
+    sent_as_issue = spec.source is not None and (spec.source == ISSUE) != (spec.ref is not None)
+    if sent_as_issue or (spec.source == FILE) != (spec.repo is not None):
+        raise errors.YoursToFix(SOURCE_MISMATCH)
+
+
+def file_lives(spec: SpecIn, names: list[str]) -> Lives:
+    """Where a specification sent as text lives: the file it was read from, in the repo as the goal names it, or an
+    upload. A file whose repo the goal does not name is kept as an upload, the copy it was sent, so Muxxy never
+    reads or changes a repo the goal does not name for it. One sent with no source keeps none."""
+    if spec.source != FILE:
+        return Lives(spec.source)
+    repo = next((name for name in names if name.lower() == str(spec.repo).strip().lower()), None)
+    if repo is None:
+        return Lives(UPLOAD)
+    return Lives(FILE, repo=repo, path=str(spec.name).strip())
 
 
 def save(conn: psycopg.Connection, goal_id: str, name: str, body: str, who: str, lives: Lives) -> None:

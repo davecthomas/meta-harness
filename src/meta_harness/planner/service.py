@@ -227,31 +227,6 @@ SWEEP = "sweep"
 STATE_CHECK_SECONDS = 60.0
 
 
-# A specification whose source does not match the rest of what was sent.
-SPEC_SOURCE = (
-    "The specification's source does not match the rest of it. Send file with the repo and the text, issue with the "
-    "ref, or upload with the text. Or leave out the source and the repo."
-)
-
-
-class SpecIn(BaseModel):
-    """A goal's specification, one of two ways: a document's text, with its name, or an issue of the goal's
-    tracker by ref (a Jira epic), whose description is the specification."""
-
-    # What the document is called: its file name, or a title, and for a file in a repo its path. Left out for an
-    # issue: its key and title.
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-    # Its text, as Markdown or plain text.
-    text: str | None = Field(default=None, min_length=1, max_length=specs.MAX_CHARS)
-    # The issue that holds it, as jira:PROJ-12. The plan's tasks are created under that issue.
-    ref: str | None = Field(default=None, min_length=1, max_length=200)
-    # Where the document lives: a file in one of the goal's repos, sent with its repo; an issue, sent by ref; or an
-    # upload. Left out: an issue when a ref is sent, else not known, which counts as an upload (specs.Lives).
-    source: specs.Source | None = None
-    # The repo that holds the file, for a file.
-    repo: str | None = Field(default=None, min_length=1, max_length=200)
-
-
 class GoalIn(BaseModel):
     # The goal's short name, for lists. Left out: the planner's model writes one from the statement.
     title: str | None = Field(default=None, min_length=1, max_length=80)
@@ -293,7 +268,7 @@ class GoalIn(BaseModel):
     start_after: list[str] = Field(default_factory=list, max_length=20)
     # A specification to plan the goal from, for work that has no issues yet (specs.py): its planning task
     # breaks it down into tasks, which are created under one epic unless create_epic is off.
-    spec: SpecIn | None = None
+    spec: specs.SpecIn | None = None
     # Whether approving its plan makes an epic, with the plan's tasks under it (epics.py). Left out: only for a
     # goal with a specification. A goal that names a parent makes none.
     create_epic: bool | None = None
@@ -2384,17 +2359,11 @@ def create_app(
         spec = body.spec
         if spec is None:
             return None
-        if (spec.text is None) == (spec.ref is None):
-            raise errors.YoursToFix(
-                "a specification is its text, with a name, or an issue's ref such as jira:PROJ-12: send one of the two"
-            )
-        sent_as_issue = spec.source is not None and (spec.source == specs.ISSUE) != (spec.ref is not None)
-        if sent_as_issue or (spec.source == specs.FILE) != (spec.repo is not None):
-            raise errors.YoursToFix(SPEC_SOURCE)
+        specs.check(spec)
         if spec.text is not None:
             if not spec.name:
                 raise errors.YoursToFix("a specification sent as text needs a name: its file name will do")
-            return spec.name.strip(), spec.text, file_lives(spec, names)
+            return spec.name.strip(), spec.text, specs.file_lives(spec, names)
         # The issue is one of the goal's own: of its Jira project, or of a repo it names. Any other was read
         # with the deployment's account and saved as the goal's specification, whoever could see it.
         checked_refs([str(spec.ref)], names, scheme, body.tracker_settings)
@@ -2417,17 +2386,6 @@ def create_app(
             body.tracker_settings = under
         name = f"{spec.name or splits.short(issue.ref) + ': ' + issue.title}"[:200]
         return name, issue.body[: specs.MAX_CHARS], specs.Lives(specs.ISSUE, ref=issue.ref)
-
-    def file_lives(spec: SpecIn, names: list[str]) -> specs.Lives:
-        """Where a specification sent as text lives: the file it was read from, in the repo as the goal names it,
-        or an upload. A file whose repo the goal does not name is kept as an upload, the copy it was sent, so
-        Muxxy never reads or changes a repo the goal does not name for it. One sent with no source keeps none."""
-        if spec.source != specs.FILE:
-            return specs.Lives(spec.source)
-        repo = next((name for name in names if name.lower() == str(spec.repo).strip().lower()), None)
-        if repo is None:
-            return specs.Lives(specs.UPLOAD)
-        return specs.Lives(specs.FILE, repo=repo, path=str(spec.name).strip())
 
     def goal_source(body: GoalIn, assigned: bool) -> list[str]:
         """What the goal is created from, as the page names it. A spec or a prompt stands in for the label, which

@@ -482,7 +482,7 @@ def test_a_file_whose_repo_the_goal_does_not_name_is_kept_as_an_upload(world):
 
 
 def test_a_source_that_does_not_match_the_rest_of_the_spec_is_refused_saying_what_to_send(world):
-    from meta_harness.planner.service import SPEC_SOURCE
+    from meta_harness.planner.specs import SOURCE_MISMATCH
 
     client, _, tracker, _ = world
     issue = tracker.add(REPO, 2_000_000 + uuid.uuid4().int % 10**9, body=SPEC, labels=[])
@@ -500,4 +500,4 @@ def test_a_source_that_does_not_match_the_rest_of_the_spec_is_refused_saying_wha
         {"name": "a.md", "text": "x", "source": "upload", "repo": REPO},
         {"name": "a.md", "text": "x", "repo": REPO},
     ):
-        assert refused(spec) == SPEC_SOURCE, spec
+        assert refused(spec) == SOURCE_MISMATCH, spec

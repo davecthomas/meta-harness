@@ -104,15 +104,8 @@ async def draft(name: str, text: str, transport: httpx.AsyncBaseTransport | None
     )
 
 
-class SpecIn(BaseModel):
-    # A document's name and text, or an issue of the goal's tracker by ref: one of the two.
-    name: str | None = Field(default=None, max_length=200)
-    text: str | None = Field(default=None, min_length=1, max_length=specs.MAX_CHARS)
-    ref: str | None = Field(default=None, min_length=1, max_length=200)
-
-
 class DraftFromSpecIn(BaseModel):
-    spec: SpecIn
+    spec: specs.SpecIn
     repos: list[str] = Field(default_factory=list, max_length=50)
     tracker: str | None = Field(default=None, min_length=1, max_length=40)
     tracker_settings: dict[str, str] = Field(default_factory=dict)
@@ -133,10 +126,7 @@ def register(
         """A title and a statement for the goal the specification asks for. Saves nothing. 422 for a
         specification that cannot be read, 502 when the model fails; both say what to do."""
         spec = body.spec
-        if (spec.text is None) == (spec.ref is None):
-            raise errors.YoursToFix(
-                "a specification is its text, with a name, or an issue's ref such as jira:PROJ-12: send one of the two"
-            )
+        specs.check(spec)
         if spec.text is not None:
             name, text = (spec.name or "the specification").strip(), spec.text
         else:
