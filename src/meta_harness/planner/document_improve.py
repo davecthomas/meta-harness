@@ -88,8 +88,10 @@ FILING, RUNNING, LANDED, ENDED, LEFT = "filing", "running", "landed", "ended", "
 # The size this stage gives the fix issue, so the issue builder files it whole and never splits it: one document's
 # fixes are one pull request.
 SIZE = "medium"
-# A finding's id as the review gives it (document_review.parse): d<round>-<n>.
-_FINDING_ID = re.compile(r"\bd\d+-\d+\b")
+# A line of the fix run's summary that names the answer it chose for a question: it starts with the finding's id as
+# the review gives it, d<round>-<n> (document_review.parse), after a list mark if any, as its prompt asks
+# (config/prompts/document-improve-v1.txt). An id the summary names anywhere else is no choice.
+_CHOSE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(d\d+-\d+)\b", re.MULTILINE)
 COLUMNS = (
     "goal_id, round, version, ref, task_id, repo, path, finding_ids, seed, state, why, pr_url, told_at, linked_at, "
     "asked_by, created_at, updated_at"
@@ -714,7 +716,7 @@ async def _ask_on_pull(goal: dict[str, Any], fix: dict[str, Any], task: dict[str
     try:
         asked = questions(await asyncio.to_thread(_given, goal["id"], fix))
         if asked and is_yolo(goal):
-            chose = set(_FINDING_ID.findall(await asyncio.to_thread(_summary, events, task["id"])))
+            chose = set(_CHOSE.findall(await asyncio.to_thread(_summary, events, task["id"])))
             asked = [f for f in asked if f["id"] not in chose]
         if not asked:
             return True

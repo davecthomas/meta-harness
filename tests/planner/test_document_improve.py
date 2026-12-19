@@ -260,6 +260,25 @@ def test_a_yolo_fix_answers_the_questions_and_leaves_only_the_ones_it_did_not(wo
     assert host["comments"] == [], "the one question was answered in the pull request, so none is left"
 
 
+def test_a_yolo_summary_that_names_a_question_it_left_open_leaves_it_for_the_author(world, host, yolo_offered):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, autonomy="yolo")
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, WITH_QUESTION)
+    fix = _fix_task(tasks, goal)
+    events.emit(
+        "pull_request_summary",
+        {"pr_url": PR, "fix_round": 0, "text": "Wrote who may export. I left d1-2 open: the format is about scope."},
+        task_id=fix["id"],
+    )
+    fix.update(pr_url=PR, status="running")
+
+    document_reviews.turn(client)
+
+    [(_, number, body)] = host["comments"]
+    assert number == 7 and "- d1-2, line 1: CSV or JSON?" in body, "only a line that starts with its id is a choice"
+
+
 def test_a_question_left_for_the_author_goes_on_the_pull_request_with_its_line(world, host):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)

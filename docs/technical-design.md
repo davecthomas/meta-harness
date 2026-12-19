@@ -1436,8 +1436,8 @@ and the review's round, and so one fix issue, never a second.
   Muxxy never edits its description.
 - **Questions and choices.** Questions left for the author go on the pull request in one comment, each with its line
   (`CodeHost.comment`, through `outbound.prepare`). On a YOLO goal the run answers each question that is not about
-  scope and lists its choices by finding id in its pull request summary, which the pull request's description holds;
-  a question it answered is not left. Each comment, this one and an epic's link, is marked once posted (`told_at`,
+  scope and lists its choices in its pull request summary, one line each that starts with the finding's id, which the
+  pull request's description holds; a question it answered there is not left. Each comment, this one and an epic's link, is marked once posted (`told_at`,
   `linked_at`) and kept while the pull request is the same, so one that fails is posted again alone.
 - **Who merges.** The goal's autonomy decides, as for any task: at Chill and Standard the person merges, and at
   Assertive and YOLO Muxxy merges once checks and review pass. At every level, a fix whose pull request changes any
