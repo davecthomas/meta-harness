@@ -191,7 +191,7 @@ def settings() -> dict[str, Any]:
 
 
 # The goals an update may be written for: the open ones, and one that closed in the last day, for its last word.
-OPEN_STATUSES = ("planning", "active", "stalled", "budget_exhausted")
+OPEN_STATUSES = ("reviewing", "planning", "active", "stalled", "budget_exhausted")
 CLOSED_STATUSES = ("met", "canceled")
 
 
@@ -207,7 +207,7 @@ def goals() -> list[dict]:
         goal
         for goal in found
         if goal["status"] in OPEN_STATUSES
-        or goal_moves.planned_only(goal)
+        or goal_moves.stopped_after_stage(goal)
         or (goal["id"] in told and goal.get("closed_at") and _when(goal["closed_at"]).timestamp() >= day_ago)
     ]
 

@@ -220,7 +220,7 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, sho
 
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
-  | "approve_plan" | "accept_fix" | "build_plan" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "send_to_self_healing"
+  | "approve_plan" | "accept_fix" | "build_plan" | "plan_document" | "review_document" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "send_to_self_healing"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github" | "no_repo_found" | "resume"
   // A check's time limit that is too low in a repo, listed once for the repo (planner/check_limits.py).
   | "raise_check_limit"
@@ -315,6 +315,17 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       return <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} onClick={send(REPLAN)}>Plan again</Button>;
     case "build_plan":
       return <BuildPlan goalId={goalId} onDone={onDone} />;
+    // A goal that stopped after its document's review: plan the document.
+    case "plan_document":
+      return <BuildPlan goalId={goalId} onDone={onDone} command={GOAL.plan_document} />;
+    // A document's review found something that blocks: review it again once the document is changed, or go on.
+    case "review_document":
+      return (
+        <Group gap="xs" wrap="wrap">
+          <CommandButton command={GOAL.review_document} given={{ goal: goalId }} size="xs" color="teal" doing="Starting…" leftSection={<IconRefresh size={14} />} onDone={onDone} />
+          <CommandButton command={GOAL.accept_document} given={{ goal: goalId }} size="xs" variant="default" doing="Accepting…" leftSection={<IconCheck size={14} />} onDone={onDone} />
+        </Group>
+      );
     // A goal that waits for a goal that stopped: its Start ends the wait.
     case "resume":
       return <BuildPlan goalId={goalId} onDone={onDone} command={GOAL.start} label="Start now" />;

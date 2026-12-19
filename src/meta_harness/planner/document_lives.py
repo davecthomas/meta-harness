@@ -1,0 +1,152 @@
+"""Where a goal's document lives: reading its current text there, and telling it a review's findings.
+
+A spec goal's document is reviewed, and then planned, from one text: before each review and before the plan, Muxxy
+reads the document where it lives and saves that text as the goal's specification (specs.save), with where it lives.
+Where it lives is one interface (`Place`) with one adapter for each source a specification has (specs.Lives):
+
+- **A file in one of the goal's repos:** its text on the default branch, through the code host as the goal's work
+  (code_hosts.of). The findings are on the goal page.
+- **An issue of the goal's tracker** (an epic, or an issue whose description is the document): its description,
+  through the goal's tracker. The findings are on the goal page, and the issue gets them in one comment, through
+  outbound.prepare.
+- **An upload:** the text as it was saved. The findings are on the goal page.
+
+Each records where it read the text (`Read.read_from`): the file's newest commit, the issue's update time, or the
+upload. That record never makes a new version: a document's version is its text's hash (document_review.version).
+"""
+
+import asyncio
+import base64
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from meta_harness import code_hosts, db, errors, outbound, work
+from meta_harness.run_service.provenance import COMMENT, Provenance
+from meta_harness.planner import specs
+from meta_harness.trackers.base import TrackerError
+
+
+class Unreadable(errors.OutsideError):
+    """The document could not be read where it lives: the code host or the tracker failed, or what it holds there is
+    not a text Muxxy can read. The message says why."""
+
+
+@dataclass(frozen=True)
+class Read:
+    """The document's text as Muxxy read it, and where it read it."""
+
+    text: str
+    read_from: str
+
+
+class Place(Protocol):
+    """Where a goal's document lives."""
+
+    async def read(self, goal: dict[str, Any], spec: dict[str, Any]) -> Read:
+        """The document's current text. Raises Unreadable."""
+        ...
+
+    async def tell(self, goal: dict[str, Any], spec: dict[str, Any], text: str, who: str) -> bool:
+        """Tells the place a review's findings, as `text`, a model's words through outbound.prepare, when the place
+        takes them. Returns whether it was told."""
+        ...
+
+
+class File:
+    """A file in one of the goal's repos, on its default branch."""
+
+    async def read(self, goal: dict[str, Any], spec: dict[str, Any]) -> Read:
+        repo, path = str(spec.get("repo") or ""), str(spec.get("path") or "")
+        host = code_hosts.of(work.current())
+        try:
+            head = await host.head_commit(repo)
+            found = await host.file(repo, path)
+        except code_hosts.CodeHostError as err:
+            raise Unreadable(f"{path} in {repo} could not be read: {err}") from err
+        if not isinstance(found, dict) or found.get("type") != "file" or found.get("encoding") != "base64":
+            raise Unreadable(f"{path} in {repo} is not a text file Muxxy can read")
+        try:
+            text = base64.b64decode(found.get("content") or "").decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as err:
+            raise Unreadable(f"{path} in {repo} is not a text file: {err}") from err
+        if not text.strip():
+            raise Unreadable(f"{path} in {repo} is empty")
+        commit = str((head or {}).get("sha") or "")[:12]
+        return Read(text[: specs.MAX_CHARS], f"{repo} {path} at commit {commit}" if commit else f"{repo} {path}")
+
+    async def tell(self, goal: dict[str, Any], spec: dict[str, Any], text: str, who: str) -> bool:
+        # A file's findings are on the goal page: a review changes nothing in the repo.
+        return False
+
+
+class Issue:
+    """An issue of the goal's tracker, whose description is the document."""
+
+    def __init__(self, tracker: Any) -> None:
+        self.tracker = tracker
+
+    async def read(self, goal: dict[str, Any], spec: dict[str, Any]) -> Read:
+        ref = str(spec.get("ref") or "")
+        try:
+            issue = await self.tracker.read(ref)
+        except (TrackerError, ValueError) as err:
+            raise Unreadable(f"{ref} could not be read: {err}") from err
+        if not (issue.body or "").strip():
+            raise Unreadable(f"{ref} has no description")
+        when = f" as updated {issue.updated_at}" if issue.updated_at else ""
+        return Read(issue.body[: specs.MAX_CHARS], f"{ref}{when}")
+
+    async def tell(self, goal: dict[str, Any], spec: dict[str, Any], text: str, who: str) -> bool:
+        ref = str(spec.get("ref") or "")
+        signed = Provenance(COMMENT, goal=goal["id"], by=who)
+        body = await outbound.for_tracker(text, ref, outbound.COMMENT, outbound.GENERATED, provenance=signed)
+        await self.tracker.comment(ref, body, progress=False)
+        return True
+
+
+class Upload:
+    """A document uploaded with the goal: the text it was saved with."""
+
+    async def read(self, goal: dict[str, Any], spec: dict[str, Any]) -> Read:
+        return Read(str(spec.get("text") or ""), "the uploaded copy")
+
+    async def tell(self, goal: dict[str, Any], spec: dict[str, Any], text: str, who: str) -> bool:
+        return False
+
+
+def of(spec: dict[str, Any], tracker: Any) -> Place:
+    """Where the specification lives, as its adapter. tracker: the goal's tracker (sweep.goal_tracker)."""
+    if spec.get("source") == specs.FILE and spec.get("repo") and spec.get("path"):
+        return File()
+    if spec.get("source") == specs.ISSUE and spec.get("ref"):
+        return Issue(tracker)
+    return Upload()
+
+
+def lives(spec: dict[str, Any]) -> specs.Lives:
+    """Where the specification lives, as specs.save keeps it."""
+    return specs.Lives(spec.get("source"), spec.get("repo"), spec.get("path"), spec.get("ref"))
+
+
+async def refresh(goal: dict[str, Any], tracker: Any, who: str) -> tuple[dict[str, Any], str] | None:
+    """Reads the goal's document where it lives and saves that text as its specification, with where it lives, so
+    the review and the plan read one text. Returns the specification saved and where its text was read, or None for
+    a goal with none.
+
+    Raises:
+        Unreadable: The document could not be read where it lives. The specification is left as it was.
+    """
+    saved = await asyncio.to_thread(specs.of, goal["id"])
+    if saved is None:
+        return None
+    spec: dict[str, Any] = saved
+    read = await of(spec, tracker).read(goal, spec)
+    if read.text != spec["text"]:
+
+        def save() -> None:
+            with db.session() as conn:
+                specs.save(conn, goal["id"], spec["name"], read.text, who, lives(spec))
+
+        await asyncio.to_thread(save)
+        return {**spec, "text": read.text}, read.read_from
+    return spec, read.read_from

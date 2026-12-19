@@ -112,8 +112,10 @@ export function SubTitle(props: { children: ReactNode; mt?: string | number; mb?
 
 // Where a task or goal stands, in the console's words for it, with what that means on hover and for a screen
 // reader (components/status.ts).
-export function StatusBadge({ status }: { status: string }) {
-  const words = statusWords(status);
+// label: the words a service served for this status, such as a goal's ending ("Accepted with 2 open findings"), in
+// place of the table's.
+export function StatusBadge({ status, label }: { status: string; label?: string | null }) {
+  const words = { ...statusWords(status), ...(label ? { label } : {}) };
   const badge = (
     <Badge color={words.color} variant="light" radius="sm" tt="none" data-status={status} aria-label={words.meaning ? `${words.label}: ${words.meaning}` : words.label}>
       {words.label}

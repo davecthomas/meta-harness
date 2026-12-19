@@ -17,17 +17,22 @@ from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 #   moving      at least one of its tasks is being worked, or will be, with no one's help
 #   needs_you   nothing in it moves, and its list of needs asks a person for something
 #   outside     nothing in it moves, and what is left waits on a system outside Muxxy that is down
-#   held        the goal itself is not running: paused, planning, stalled or stopped by its budget
+#   held        the goal itself is not running: paused, reviewing, planning, stalled or stopped by its budget
 #   idle        it is active with nothing moving and nothing asked: its next sweep decides
 #   done        it is met or canceled
 STATES = ("moving", "needs_you", "outside", "held", "idle", "done")
 
 HELD = {
     "paused": ("it is paused", "Resume the goal to let its tasks start."),
+    "reviewing": ("it is reviewing its document", "Its findings show on its page once the review ends."),
     "planning": ("it is planning", "Approve its plan, or ask for a new one, on its page."),
     "stalled": ("it is stalled", "Resume the goal."),
     "budget_exhausted": ("it is stopped by its budget", "Raise its budget on its page to let it go on."),
 }
+
+
+# What a goal whose document's review waits on its owner asks (actions.REVIEW_DOCUMENT).
+REVIEW_ASK = "Change the document and press Review again, or accept it as it is, on its page."
 
 
 def of(status: str, tasks: list[dict[str, Any]], needs: Callable[[], list[dict]]) -> dict[str, Any]:
@@ -43,6 +48,8 @@ def of(status: str, tasks: list[dict[str, Any]], needs: Callable[[], list[dict]]
         asked = needs()
         if needs_list.plan_waits(asked):
             return _standing("needs_you", "its plan waits for you", HELD["planning"][1], moving, system)
+    if status == "reviewing" and needs_list.review_waits(needs()):
+        return _standing("needs_you", "its document's review waits for you", REVIEW_ASK, moving, system)
     if status in HELD:
         return _standing("held", *HELD[status], moving, system)
     if moving:

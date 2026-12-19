@@ -1,6 +1,7 @@
 """Each goal type is one definition, and a goal stores its type, its stop and its stage (planner/goal_types.py;
 docs/specs/goal-from-a-document.md, steps 1 and 3)."""
 
+import dataclasses
 import uuid
 
 import goal_rows
@@ -75,12 +76,18 @@ def test_each_of_todays_goals_gets_the_type_it_works_as_from_its_fields(fields, 
     assert goal_types.worked_out(fields, has_spec).name == kind
 
 
-def test_the_five_types_plan_then_build_and_only_the_watching_ones_never_stop_after_the_plan():
+def test_the_spec_type_reviews_first_and_only_the_watching_ones_never_stop_after_the_plan():
     assert [kind.name for kind in goal_types.TYPES] == ["issues", "spec", "describe", "watch", "self_healing"]
-    assert {kind.stages for kind in goal_types.TYPES} == {("plan", "build")}
+    assert {kind.name: kind.stages for kind in goal_types.TYPES} == {
+        "issues": ("plan", "build"),
+        "spec": ("review", "plan", "build"),
+        "describe": ("plan", "build"),
+        "watch": ("plan", "build"),
+        "self_healing": ("plan", "build"),
+    }
     assert {kind.name: kind.may_stop_after for kind in goal_types.TYPES} == {
         "issues": ("plan", "build"),
-        "spec": ("plan", "build"),
+        "spec": ("review", "plan", "build"),
         "describe": ("plan", "build"),
         "watch": ("build",),
         "self_healing": ("build",),
@@ -145,10 +152,16 @@ def test_a_goals_stage_is_the_one_its_status_and_plan_say_when_it_stores_none(go
     assert goal_types.stage_from(goal, goal_types.Stored("spec")) == stage
 
 
-def test_a_stored_stage_is_the_goals_stage_when_its_type_has_it():
+def test_a_stored_stage_is_the_goals_stage_only_where_its_status_cannot_say_it():
+    # Review is the stage column's to say: a goal reviewing, or paused or canceled in its review, is in review.
+    for status in ("reviewing", "paused", "canceled"):
+        assert goal_types.stage_from({"status": status}, goal_types.Stored("spec", stage="review")) == "review"
+    # Plan and build are its status's and its plan's, so code from before that approves a plan during a deploy
+    # never leaves a stale stage behind.
     approved = {"status": "active", "plan_approved_at": "2026-12-01"}
-    assert goal_types.stage_from(approved, goal_types.Stored("spec", stage="plan")) == "plan"
-    assert goal_types.stage_from(approved, goal_types.Stored("spec", stage="review")) == "build"
+    assert goal_types.stage_from(approved, goal_types.Stored("spec", stage="plan")) == "build"
+    # A type without review never reads a stored review.
+    assert goal_types.stage_from(approved, goal_types.Stored("issues", stage="review")) == "build"
 
 
 @pytest.mark.db
@@ -238,8 +251,8 @@ def test_the_planner_serves_every_goal_type_in_the_order_new_goal_offers_them(wo
     assert [t["name"] for t in types] == ["issues", "spec", "describe", "watch", "self_healing"]
     assert types[1] == {
         "name": "spec",
-        "stages": ["plan", "build"],
-        "may_stop_after": ["plan", "build"],
+        "stages": ["review", "plan", "build"],
+        "may_stop_after": ["review", "plan", "build"],
         "comes_from": "document",
         "sysadmin": False,
     }
@@ -309,3 +322,65 @@ def test_build_this_plan_moves_the_stop_to_build_with_plan_only_cleared(world): 
     assert "stops_after" not in goal
     with db.connect() as conn:
         assert (goal_types.stops_after(conn, goal), goal_types.stage(conn, goal)) == ("build", "build")
+
+
+@pytest.mark.parametrize(
+    ("kind", "frm", "to", "allowed"),
+    [
+        # The one move the stage column records: a spec goal leaves its review for its plan.
+        (goal_types.SPEC, "review", "plan", True),
+        # Every other move is refused: back to review, past the plan, or back from build.
+        (goal_types.SPEC, "plan", "review", False),
+        (goal_types.SPEC, "review", "build", False),
+        (goal_types.SPEC, "plan", "build", False),
+        (goal_types.SPEC, "build", "plan", False),
+        (goal_types.SPEC, "build", "review", False),
+        # A type with no review has no move the stage column records: its status and plan say its stage.
+        (goal_types.ISSUES, "review", "plan", False),
+        (goal_types.DESCRIBE, "plan", "build", False),
+        (goal_types.WATCH, "plan", "build", False),
+    ],
+)
+def test_each_move_in_the_stage_table_is_allowed_or_refused(kind, frm, to, allowed):
+    assert goal_types.may_move(kind, frm, to) is allowed
+
+
+@pytest.mark.parametrize(
+    ("goal", "kept", "ending"),
+    [
+        # Stopped after its review, paused there: how the review ended.
+        ({"status": "paused"}, goal_types.Stored("spec", "review", "review", stage_ending="reviewed"), "reviewed"),
+        ({"status": "paused"}, goal_types.Stored("spec", "review", "review", stage_ending="accepted"), "accepted"),
+        # Paused in its review by its owner, or still reviewing: no ending.
+        ({"status": "paused"}, goal_types.Stored("spec", "review", "review"), None),
+        ({"status": "reviewing"}, goal_types.Stored("spec", "review", "review", stage_ending="reviewed"), None),
+        # A goal that stops after build, paused in its review, ended nothing.
+        ({"status": "paused"}, goal_types.Stored("spec", "build", "review", stage_ending="reviewed"), None),
+        # Stopped after its plan, approved and paused: planned, as plan_only said.
+        (
+            {"status": "paused", "plan_approved_at": "2026-12-01", "plan_only": True},
+            goal_types.Stored("spec"),
+            "planned",
+        ),
+    ],
+)
+def test_a_goal_stopped_after_a_stage_says_how_it_ended_and_which_stage_is_next(goal, kept, ending):
+    row = _row(goal, kept)
+    assert goal_types.ending(row) == ending
+    assert (
+        goal_types.next_stage(row) == {"reviewed": "plan", "accepted": "plan", "planned": "build", None: None}[ending]
+    )
+
+
+def test_start_resume_and_reopen_go_to_reviewing_while_the_goal_is_in_its_review():
+    in_review = goal_types.Stored("spec", "build", "review")
+    assert goal_types.started_status(_row({"status": "paused"}, in_review)) == "reviewing"
+    assert goal_types.started_status(_row({"status": "canceled"}, in_review)) == "reviewing"
+    planned = goal_types.Stored("spec", "build", "plan")
+    assert goal_types.started_status(_row({"status": "paused"}, planned)) == "planning"
+    assert goal_types.started_status(_row({"status": "paused", "plan_approved_at": "2026-12-01"}, planned)) == "active"
+
+
+def _row(goal: dict, kept: goal_types.Stored) -> dict:
+    """A goal row that holds what the goal stores, as the store reads it."""
+    return {**goal, store.KEPT: {k: v for k, v in dataclasses.asdict(kept).items() if k != "has_spec"}}

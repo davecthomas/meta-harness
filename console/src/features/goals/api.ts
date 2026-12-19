@@ -193,6 +193,35 @@ export interface PlanReviewShown {
   counts: { found: number; fixed: number; open: number; advice: number; dismissed: number };
 }
 
+// One thing the review of a goal's document found (planner/document_review.py): what is wrong and where, and its
+// status. change: the new text that settles it, or, when asks is true, the choice to put to the author.
+export interface DocumentFinding {
+  id: string;
+  kind: string;
+  severity: "blocking" | "advice";
+  says: string;
+  change: string;
+  asks?: boolean;
+  line?: number | null;
+  status: "open" | "fixed" | "revised" | "dismissed";
+}
+
+// The review of a goal's document: who reviewed, how many reviews, where it stands, where Muxxy read the text, and
+// every finding. standing: "running", "blocked" (a finding blocks), "unfinished", "passed" or "none".
+export interface DocumentReviewShown {
+  model: string;
+  rounds: number;
+  state: "running" | "done" | "partial" | "failed" | "canceled";
+  standing: "none" | "running" | "blocked" | "unfinished" | "passed";
+  read_from: string;
+  started: boolean;
+  summary: string;
+  findings: DocumentFinding[];
+  // Which findings are which, by id: open and blocking, open advice, and settled (fixed, revised or dismissed).
+  groups: { blocking: string[]; advice: string[]; settled: string[] };
+  counts: { found: number; fixed: number; open: number; advice: number };
+}
+
 export interface PlanVersion { version: number; source: string; created_by: string; created_at: string; note: string | null; stopped_at: string | null; tasks: number; problems: number }
 
 // A goal's plan as the planner shows it: its newest version, or none while the first is drafted.
@@ -732,6 +761,16 @@ export const goalsApi = {
       method: "POST",
       body: JSON.stringify(toUsd === undefined ? {} : { to_usd: toUsd.toFixed(2) }),
     }, { changes: [{ kinds: ["goal", "task", "spend", "needs"], goal: id }] }),
+  // The review of the goal's document; null before its first. Review again reads the document where it lives and
+  // reviews it; Accept as it is leaves the open findings open and moves the goal on, and answers the goal's row.
+  documentReview: (id: string) => read<{ review: DocumentReviewShown | null }>(`/v1/goals/${id}/document-review`, { on: ["goal"], goal: id }),
+  reviewDocument: (id: string) =>
+    send<{ review: DocumentReviewShown | null }>(`/v1/goals/${id}/document-review`, { method: "POST" }, {
+      shows: shows(goalsApi.documentReview(id), (answer: { review: DocumentReviewShown | null }) => answer),
+      changes: [{ kinds: ["goal", "needs"], goal: id }],
+    }),
+  acceptDocument: (id: string) =>
+    send<Goal>(`/v1/goals/${id}/document-review/accept`, { method: "POST" }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "task", "plan", "needs"], goal: id }] }),
   // Where the goal's money went: each task's spend, and the goal's by kind of run.
   goalSpend: (id: string) => read<GoalSpend>(`/v1/goals/${id}/spend`, { on: ["spend", "task", "goal"], goal: id }),
   // The planner's updates on the goal, newest first; and one written now.

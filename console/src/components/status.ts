@@ -35,6 +35,9 @@ export const STATUSES: Record<string, StatusWords> = {
   canceled: { label: "Canceled", color: "dark", meaning: "It was stopped, or its goal or issue ended." },
   refused: { label: "Not started", color: "orange", meaning: "The planner made no task for the issue. Its row says what the issue is missing." },
   // A goal.
+  reviewing: { label: "Reviewing", color: "indigo", meaning: "Muxxy is reviewing the goal's document before it plans it. The findings show on its page." },
+  reviewed: { label: "Reviewed: ready to build", color: "cyan", meaning: "Its document's review found nothing that blocks. Muxxy plans it when someone presses Plan this document." },
+  accepted: { label: "Accepted with open findings", color: "cyan", meaning: "Someone accepted its document with findings left open. Muxxy plans it when someone presses Plan this document." },
   planning: { label: "Planning", color: "indigo", meaning: "A planning task is drafting its issues, for you to review and approve." },
   active: { label: "Active", color: "teal", meaning: "It is running: it picks up its issues and runs a task for each." },
   paused: { label: "Paused", color: "yellow", meaning: "It picks up no issues and starts no tasks until someone resumes it." },

@@ -29,7 +29,7 @@ from meta_harness.run_service import base_repair
 
 log = logging.getLogger("meta_harness.planner")
 # The goals whose repos are listed: every one that is not over.
-OPEN = ("planning", "active", "stalled", "budget_exhausted")
+OPEN = ("reviewing", "planning", "active", "stalled", "budget_exhausted")
 # A task in one of these has ended: it is no longer work in its repo.
 ENDED = ("closed", "canceled")
 # How far back a re-run counts, and how many of the newest events of a kind are read for the whole page.

@@ -306,11 +306,43 @@ test("a goal planned from an uploaded spec sends the file, with the title and de
   await screen.findByTestId("spec-loaded");
   expect(await screen.findByRole("heading", { name: "Data export" })).toBeTruthy();
   await next(3);
-  fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
+  // A document is reviewed before it is planned.
+  fireEvent.click(await screen.findByRole("button", { name: "Save, review, and plan" }));
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0].spec).toEqual({ name: "exports-prd.md", text: "# Exports\n\n- An export button.\n", source: "upload" });
+  expect(created[0].stops_after).toBe("build");
   expect(created[0]).toMatchObject({ title: "Data export", statement: "Users can export their data as CSV.", modality: "feature" });
+});
+
+// Which spec? asks where a goal from a document stops, with Build picked, in place of the plan-only switch.
+test.each([
+  ["Build", "build", "Save, review, and plan"],
+  ["Plan", "plan", "Save, review, and plan"],
+  ["Review", "review", "Save and review"],
+])("a goal from a document stops after the stage picked: %s", async (stage, sent, label) => {
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], (url) =>
+    url === "/v1/goals/draft-from-spec" ? respond({ title: "Data export", statement: "Users can export their data as CSV.", spec: "exports-prd.md" }) : null,
+  );
+  show();
+  await pick("spec");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.click(screen.getByRole("radio", { name: "Upload a file" }));
+  const file = new File(["# Exports\n"], "exports-prd.md", { type: "text/markdown" });
+  fireEvent.change(screen.getByTestId("spec-field").querySelector("input[type=file]")!, { target: { files: [file] } });
+  await screen.findByTestId("spec-loaded");
+  expect(screen.queryByRole("checkbox", { name: PLAN_ONLY })).toBeNull();
+  const stops = within(screen.getByTestId("stop-after"));
+  expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(stops.getByRole("radio", { name: stage }));
+  await next(3);
+  fireEvent.click(await screen.findByRole("button", { name: label }));
+
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0].stops_after).toBe(sent);
+  expect(created[0]).not.toHaveProperty("plan_only");
 });
 
 // The form under a data router, so leaving it can be blocked and asked about.

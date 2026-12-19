@@ -2,10 +2,10 @@
 
 import { LabelTip } from "../../../components/ui";
 import { TIPS } from "../../help/tips";
-import { Anchor, Button, Checkbox, Group, Stack, Text, Textarea } from "@mantine/core";
+import { Anchor, Button, Checkbox, Group, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconListCheck } from "@tabler/icons-react";
 import type { ReactNode } from "react";
-import type { IssueSource, Tracker } from "../../../api";
+import { type IssueSource, type Stage, type Tracker, STAGE_LABEL, STAGES } from "../../../api";
 import { GoalTrackerFields } from "../../trackers/GoalTrackerFields";
 import { speaking } from "../../speech/SpeakButton";
 import { LabelField } from "../LabelField";
@@ -24,11 +24,16 @@ const MAX_TEXT = 4000;
 export function madeOfFields(form: GoalForm, asksEpic: boolean): string[] {
   const { source, watching } = form;
   const own = watching ? ["label"] : source === "issues" ? ["label", "issues"] : source === "spec" ? ["spec"] : ["description"];
-  return [...own, ...(asksEpic ? ["createEpic"] : []), ...(offers(source, "plan_only") ? ["planOnly"] : [])];
+  return [
+    ...own,
+    ...(asksEpic ? ["createEpic"] : []),
+    ...(offers(source, "plan_only") ? ["planOnly"] : []),
+    ...(offers(source, "stop_after") ? ["stopAfter"] : []),
+  ];
 }
 
 // Step 3, "Which label?", "Which issues?", "Which spec?" or "What should it do?": what the goal is made of. Its
-// fields are "label", "issues", "title", "description", "spec", "createEpic" and "planOnly". A locked field shows
+// fields are "label", "issues", "title", "description", "spec", "createEpic", "planOnly" and "stopAfter". A locked field shows
 // its saved value, and the step folds to a locked panel when every field it shows is locked.
 export function MadeOfStep(props: {
   form: GoalForm;
@@ -61,7 +66,7 @@ export function MadeOfStep(props: {
   existing?: { ref: string; title: string }[];
 }) {
   const { form, locked } = props;
-  const { source, watching, label, refs, spec, statement, title, chosen, tracker, trackerSettings, asked, untracked, labeled, createEpic, planOnly } = form;
+  const { source, watching, label, refs, spec, statement, title, chosen, tracker, trackerSettings, asked, untracked, labeled, createEpic, planOnly, stopAfter } = form;
   const { existing } = props;
   const taken = new Set(form.drop);
   // How many issues the goal has once it is saved: what it holds, less what is taken out, plus what is added.
@@ -180,6 +185,20 @@ export function MadeOfStep(props: {
           <LockedValue lead="Plan only.">{planOnly ? "Plans and decomposes the work only" : "Builds after planning"}</LockedValue>
         ) : (
           <Checkbox label={<LabelTip label="Plan and decompose the work only. Don't build yet." info={TIPS.planOnly} />} checked={planOnly} onChange={(e) => form.setPlanOnly(e.currentTarget.checked)} data-testid="plan-only" />
+        ))}
+      {offers(source, "stop_after") &&
+        (locked.has("stopAfter") ? (
+          <LockedValue lead="Stop after.">{STAGE_LABEL[stopAfter]}</LockedValue>
+        ) : (
+          <Stack gap={4}>
+            <LabelTip label="Stop after" info={TIPS.stopAfter} />
+            <SegmentedControl
+              data={STAGES.map((stage) => ({ value: stage, label: STAGE_LABEL[stage] }))}
+              value={stopAfter}
+              onChange={(value) => form.setStopAfter(value as Stage)}
+              data-testid="stop-after"
+            />
+          </Stack>
         ))}
       <Group justify="flex-end">
         <Button rightSection={<IconArrowRight size={16} />} disabled={!props.ready} onClick={props.onContinue}>Continue</Button>

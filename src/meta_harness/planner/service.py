@@ -103,6 +103,8 @@ from meta_harness.planner import (
     goal_save,
     goal_cleanup,
     goal_types,
+    document_lives,
+    document_review,
     base_fix,
     check_limits,
     follow_ups,
@@ -276,6 +278,9 @@ class GoalIn(BaseModel):
     # True: plan and decompose the work only. Approving the plan creates its issues, and the goal then stops,
     # paused, with nothing built, until Build this plan resumes it. Only for a goal that is planned.
     plan_only: bool | None = None
+    # The stage the goal stops after (goal_types): review, plan or build, one its type offers. Left out: plan when
+    # plan_only is on, else its type's last stage. plan_only is written beside it, so code from before stops it too.
+    stops_after: Literal["review", "plan", "build"] | None = None
     # The goal this one continues, by id (follow_on.py): its page links back, and its planning reads that goal's
     # record. Set by Add follow-on goal on a goal's Next steps.
     follows: str | None = Field(default=None, min_length=1, max_length=100)
@@ -740,6 +745,19 @@ def create_app(
     # Why each goal's first planning run last could not start, so the same failure is logged once.
     start_failures: dict[str, str] = {}
 
+    async def read_document(goal: dict, who: str) -> None:
+        """Reads a goal's document where it lives and saves that text as its specification, so its plan reads the
+        document as it is now. A document that cannot be read leaves the saved copy, which the plan reads."""
+        try:
+            await document_lives.refresh(goal, goal_tracker(tracker, goal), who)
+        except document_lives.Unreadable as err:
+            log.warning(
+                "goal %s: its document could not be read where it lives, so its plan reads the saved copy: %s",
+                goal["id"],
+                err,
+                extra={"problem": "outside"},
+            )
+
     async def plan_one(goal: dict, who: str) -> bool:
         """Start a planning goal's first planning run, over the issues the goal already has. It starts nothing
         for a goal that has a plan or a planning task (plan_pass.first_run_missing): a plan is made again only
@@ -795,6 +813,8 @@ def create_app(
                 await asyncio.to_thread(move_with, goal["id"], who, "paused", {"planning"})
                 log.info("goal %s: no open issue to plan over yet, so no planning task started", goal["id"])
                 return False
+            # The plan reads the document as it is now where it lives (document_lives.py).
+            await read_document(goal, who)
             # The goal's first run, which the person who made or started the goal asked for.
             await planning.start(goal, tasks, events, who, issues=issues, unasked=False)
             start_failures.pop(goal["id"], None)
@@ -998,6 +1018,29 @@ def create_app(
         log.info("goal %s: canceled, its plan would do nothing: %s", goal["id"], why)
         return True
 
+    # What each goal's document review last could not do, so the same failure is logged once.
+    document_failures: dict[str, str] = {}
+
+    def reviewing_goals() -> list[dict]:
+        """The goals whose document is in review."""
+        with app.state.pool.connection() as conn:
+            return store.list_goals(conn, [goal_types.REVIEWING])
+
+    async def review_turn(goal: dict) -> None:
+        """A reviewing goal's turn (document_review.turn): its review is read once it ends, a new version of its
+        document gets one, and a goal whose review passed goes on to its plan or stops after its review."""
+        await document_review.turn(goal, tasks, events, goal_tracker(tracker, goal), load, document_failures)
+
+    async def review_now(goal: dict) -> None:
+        """A goal that just moved to reviewing has its turn at once, so its review starts before the answer goes
+        back. Its failure is recorded under its name, and the planner's next pass tries again."""
+        await passes.part("review of a goal's document", lambda: review_turn(goal))
+
+    async def reviews_turn() -> None:
+        """Every reviewing goal's turn (review_turn), one goal's failure never stopping the next goal's. It runs
+        before the plans' turn, so a goal whose review passed is planned in the same pass."""
+        await each(await listed(reviewing_goals, "reviews"), review_turn, "turn of its document's review")
+
     async def plans_turn() -> None:
         """Every planning goal's turn (plan_turn), one goal's failure never stopping the next goal's."""
         await each(await listed(planning_goals, "plans"), plan_turn, "turn of its plan")
@@ -1170,6 +1213,7 @@ def create_app(
         # pick-up status chosen since moves it, and Needs you drops it once it moved or closed (filings.recheck).
         await passes.when_due("pick-up recheck", filings.RECHECK_SECONDS, lambda: filings.recheck(tracker, events))
 
+        await reviews_turn()
         await plans_turn()
         await update_goals()
         await refresh_overview()
@@ -1223,6 +1267,8 @@ def create_app(
         if moved["status"] == "planning":
             if not await plan_one(moved, start_after.ACTOR):
                 await keep_wait(goal, start_after.ACTOR, left)
+        elif moved["status"] == goal_types.REVIEWING:
+            await review_now(moved)
         else:
             await sweep_one(moved)
 
@@ -1419,6 +1465,8 @@ def create_app(
     app.state.planning_goals = planning_goals
     # Every plan's turn in the pass, the paused goals' plans included.
     app.state.plans_turn = plans_turn
+    # Every reviewing goal's turn in the pass, before the plans' (document_review.turn).
+    app.state.reviews_turn = reviews_turn
     app.state.supervisor = supervisor
     app.state.title_untitled = title_untitled
 
@@ -1495,6 +1543,8 @@ def create_app(
     costs_api.check_settings()
     planning.check_settings()
     review_run.check_settings()
+    document_review.check_settings()
+    goal_types.check_settings()
     spend.check_settings()
     health_summary.check_settings()
     talk.check_settings()
@@ -2496,7 +2546,10 @@ def create_app(
         if body.watch is not None:
             # The Self-healing system is a preset of a watch, and stops where a watch does.
             watch.refuse_new(
-                body.label, body.max_usd, from_text, goal_types.asked_stop(goal_types.WATCH, body.plan_only)
+                body.label,
+                body.max_usd,
+                from_text,
+                body.stops_after or goal_types.asked_stop(goal_types.WATCH, body.plan_only),
             )
         if body.watch is not None and not healing:
             # Its words come from its label: other words the person sent are refused, never dropped.
@@ -2539,7 +2592,9 @@ def create_app(
         if watched is not None and not healing:
             body.title, body.statement = watch.title(str(body.label)), watch.statement(str(body.label))
         fields = {
-            **body.model_dump(exclude={"refs", "autonomy", "spec", "adversarial_review", "follows", "watch"}),
+            **body.model_dump(
+                exclude={"refs", "autonomy", "spec", "adversarial_review", "follows", "watch", "stops_after"}
+            ),
             "watch": watched,
             # full is auto_merge on, whichever of the two the caller sent.
             "auto_merge": body.auto_merge if body.autonomy is None else body.autonomy in store.MERGES_ITSELF,
@@ -2553,8 +2608,8 @@ def create_app(
             # Owned by the system and seen only by a sysadmin, as System health's own goals are; its creator is
             # the sysadmin who started it.
             new = dataclasses.replace(new, owner=owners.SYSTEM, audience=owners.SYSADMIN)
-        # Its type, from the fields that make it, and the stop its plan-only switch asks for, with plan_only beside.
-        new = dataclasses.replace(new, **goal_types.for_new(new, has_spec=loaded is not None))
+        # Its type, from the fields that make it, the stop it asks for, with plan_only beside, and its first stage.
+        new = dataclasses.replace(new, **goal_types.for_new(new, has_spec=loaded is not None, stop=body.stops_after))
         store.check_new(new)
         # The paid pick runs last, once every check that costs nothing has passed: a refused request pays for no
         # model call. A goal whose repos Muxxy picks names no repo before it (repos_may_be_left_out).
@@ -2623,6 +2678,10 @@ def create_app(
         if goal["status"] == "planning":
             # Before the answer goes back, so the goal it shows already names its planning task.
             await plan_one(goal, who)
+            goal = await asyncio.to_thread(load, goal["id"])
+        elif goal["status"] == goal_types.REVIEWING:
+            # A goal from a document reviews it first (goal_types.SPEC), and its review starts now.
+            await review_now(goal)
             goal = await asyncio.to_thread(load, goal["id"])
         if not goal["title"]:
             passes.once("titling of a goal", title_one(goal))
@@ -2747,6 +2806,8 @@ def create_app(
             planning=plan_pass.planning(goal),
             plan_only=goal_types.stops_after_plan(goal),
             approves_itself=goal.get("autonomy") == yolo.YOLO,
+            reviewing=goal["status"] == goal_types.REVIEWING,
+            review_only=goal_types.stops_after_review(goal),
         )
         # How long the goal has run, worked out from its records so every open page agrees (running_time.py).
         await asyncio.to_thread(running_time.give, goal, events.read)  # pyright: ignore[reportAttributeAccessIssue]
@@ -3219,6 +3280,8 @@ def create_app(
         while a newer one waits: a goal that only planned with a newer plan goes to planning instead, for its
         owner to approve that plan (goal_changes_apply.newer_plan)."""
         current = await asyncio.to_thread(load, goal_id)
+        if goal_types.next_stage(current) == goal_types.PLAN:
+            return await plan_document(goal_id, who)
         if await asyncio.to_thread(has_newer_plan, current):
             goal = await plan_again(goal_id, who)
             return {**goal_types.as_served(goal), "said": [goal_changes_apply.NEWER_PLAN]}
@@ -3229,6 +3292,11 @@ def create_app(
         if current["status"] == "paused" and (current.get("start_after") or current.get("start_after_refs")):
             said, left = await claim_waited(current, who)
             clears = {"start_after": [], "start_after_refs": []}
+        if current["status"] == "paused" and store.started(current) == goal_types.REVIEWING:
+            # A goal paused in its review goes back to it, never to its plan.
+            goal, _ = await asyncio.to_thread(move_with, goal_id, who, goal_types.REVIEWING, {"paused"}, **clears)
+            await review_now(goal)
+            return {**goal_types.as_served(await asyncio.to_thread(load, goal_id)), **({"said": said} if said else {})}
         if current["status"] == "paused" and store.started(current) == "planning":
             goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"paused"}, **clears)
             if not await plan_one(goal, who):
@@ -3258,6 +3326,29 @@ def create_app(
             # What its label gained while the goal was stopped joins now.
             look_at_once(goal)
         return {**goal_types.as_served(goal), **({"said": said} if said else {})}
+
+    async def plan_document(goal_id: str, who: str) -> dict:
+        """Plan this document: a goal that stopped after its review moves its stop on to plan and its stage to plan,
+        in one move (goal_types.move), and its planning run starts. Approving its plan stops it again, "Planned",
+        until Build this plan."""
+
+        def to_plan() -> tuple[dict, dict] | None:
+            return goal_types.move(
+                goal_id,
+                goal_types.REVIEW,
+                goal_types.PLAN,
+                who,
+                events,
+                only_if="paused",
+                status="planning",
+                **goal_types.stop_fields(goal_types.PLAN),
+            )
+
+        moved = await asyncio.to_thread(to_plan)
+        if moved is None:
+            raise errors.NotNow(plain_words.MOVED_ON)
+        await plan_one(moved[0], who)
+        return goal_types.as_served(await asyncio.to_thread(load, goal_id))
 
     @app.post("/v1/goals/{goal_id}/cancel")
     async def cancel(goal_id: str, body: CancelIn | None = None, who: str = Depends(operator)) -> dict:
@@ -3294,8 +3385,12 @@ def create_app(
 
     @app.post("/v1/goals/{goal_id}/complete")
     def complete(goal_id: str, who: str = Depends(operator)) -> dict:
-        """Set a goal met by hand, for one whose remaining issues no longer matter."""
-        before = load(goal_id)["status"]
+        """Set a goal met by hand, for one whose remaining issues no longer matter. A goal that stopped after a stage
+        (goal_types.ending) built nothing to call met: its next stage's button or Cancel ends its wait."""
+        found = load(goal_id)
+        if goal_types.ending(found):
+            raise errors.NotNow(plain_words.STOPPED_NOT_MET)
+        before = found["status"]
         goal = move(goal_id, who, "met", {"active", "paused", "stalled", "met"})
         if before != "met":
             events.emit(
@@ -3313,6 +3408,10 @@ def create_app(
         if goal["status"] == "planning":
             # A goal from before every goal was planned is planned first (store.started).
             await plan_one(goal, who)
+            return goal_types.as_served(await asyncio.to_thread(load, goal_id))
+        if goal["status"] == goal_types.REVIEWING:
+            # A goal canceled in its review goes back to it (store.started).
+            await review_now(goal)
             return goal_types.as_served(await asyncio.to_thread(load, goal_id))
         passes.once("sweep of one goal", sweep_one(goal))
         return goal_types.as_served(goal)
@@ -3362,6 +3461,9 @@ def create_app(
         goal = await asyncio.to_thread(load, goal_id)
         if goal_types.takes_in(goal):
             return await asyncio.to_thread(intake.back if back else intake.again, goal_id)
+        if goal["status"] == goal_types.REVIEWING:
+            # It has no plan yet: its document changes where it lives, and Review again reads it.
+            raise errors.NotNow(plain_words.REVIEW_FIRST)
         if back:
             to = "paused" if goal_types.stops_after_plan(goal) else "active"
             goal, _ = await asyncio.to_thread(move_with, goal_id, who, to, {"planning"})
@@ -3402,7 +3504,8 @@ def create_app(
                 return issue_repo.place(conn, goal), issue_repo.lift_person_holds(conn, goal)
 
         placed, lifted = await asyncio.to_thread(place)
-        if not (placed or lifted) or goal_types.takes_in(goal):
+        # A reviewing goal has no plan to take them in yet: its plan, once its review passes, reads them.
+        if not (placed or lifted) or goal_types.takes_in(goal) or goal["status"] == goal_types.REVIEWING:
             return
         try:
             asked = await asyncio.to_thread(goal_changes.add, goal["id"], issue_repo.note(placed, lifted), who, events)
@@ -3463,6 +3566,9 @@ def create_app(
     aside_api.register(app, operator, load, move, tasks, events, sweep_one, tracker)
     specs.register(app, operator, load)
     goal_types.register(app, operator)
+    document_review.register(
+        app, operator, load, tasks, events, lambda goal: goal_tracker(tracker, goal), plan_one, served
+    )
     cancel_issues.register(app, operator, load, tracker, tasks)
     goal_edits.register(app, operator, goal_repos)
     goal_save.register(

@@ -26,10 +26,12 @@ export const sourcesFor = (sysadmin: boolean) => SOURCES.filter((s) => sysadmin 
 // more: what More holds (plan review, priority, parallel tasks, allowed overage). A watching goal asks only for a
 // budget per month, and the server decides the rest. The Self-healing system asks for the same, and the card sets
 // what Watch a label asks for in steps 2 and 3.
-export type Offered = "plan_only" | "start_after" | "more" | "epic";
+// stop_after: the stage the goal stops after, for a start whose goal has more stages than plan and build (a document
+// is reviewed first). plan_only: the switch that stops a goal after its plan, for every other start that plans.
+export type Offered = "plan_only" | "stop_after" | "start_after" | "more" | "epic";
 const OFFERS: Record<Source, readonly Offered[]> = {
   issues: ["plan_only", "start_after", "more"],
-  spec: ["plan_only", "start_after", "more", "epic"],
+  spec: ["stop_after", "start_after", "more", "epic"],
   describe: ["plan_only", "start_after", "more", "epic"],
   watch: [],
   self_healing: [],

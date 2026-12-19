@@ -370,6 +370,7 @@ def test_the_charter_or_the_rules_after_a_rendered_prompt_keep_its_name_and_dige
 # Everywhere else a smaller prompt goes into a larger one whole, so the larger one's digest covers its file.
 TEXT_TAKEN = {
     "planner/next_steps.py": "a digest of the prompt's words, for its cache",
+    "planner/document_review.py": "the document review run's prompt",
     "planner/plan_review.py": "the plan review run's prompt",
     "planner/planning.py": "the planning run's prompt",
     "planner/specs.py": "a part of the planning run's prompt",

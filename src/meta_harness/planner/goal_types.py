@@ -14,16 +14,33 @@ planner starts, it stores the worked-out type of each goal with none, once (`sto
 
 Code asks this module what kind of goal a goal is and where it stands, and reads none of the fields that said so
 before. Every goal row the store reads holds the type columns (`kept_in`), so most code asks of the row it holds:
-`takes_in` (its issues come in by a watch), `stops_after_plan`, and `ending` (how a goal that stopped after a stage
-ended). `of`, `stops_after` and `stage` read the columns again for code that holds a connection. `plans_from_text`
-answers for a goal not saved yet, from what was sent.
+`takes_in` (its issues come in by a watch), `stops_after_plan`, `started_status` (the status a start, resume, reopen
+or raised budget moves it to), and `ending` (how a goal that stopped after a stage ended). `of`, `stops_after` and
+`stage` read the columns again for code that holds a connection. `plans_from_text` answers for a goal not saved yet,
+from what was sent.
 
 The planner serves no type column. Every goal row a route answers with goes through `give` or `as_served`, which put
-on it the stage the goal is in and how it ended, and take the type and the stop off. A short list of goals that reads
-a few of their columns reads ASKED_COLUMNS too and serves `stage_and_ending` beside each goal's status.
+on it the type's stages, the stage the goal is in, the one it stops after and how it ended, and take the type columns
+off. A short list of goals that reads a few of their columns reads ASKED_COLUMNS too and serves `stage_and_ending`
+beside each goal's status.
+
+The stages are a state machine. A spec goal's document is reviewed before it is planned (document_review.py): its
+stages are review, plan and build. STAGE_MOVES lists, for each type, the moves between stages that the stage column
+records, and `move` makes one: one store.update with a condition on the stage column it read, so two passes moving
+a goal at once make one move and a repeated move changes nothing, and one goal_stage_moved event. The column records
+only the stages a goal's status cannot tell (KEPT_STAGES): a goal works its review under the status `reviewing`, and
+pauses or is canceled in it. Once it leaves its review, its status and its plan say plan or build, as for a goal of
+any type: so code from before, which approves a plan during a deploy and writes no stage, leaves no goal in the wrong
+stage.
+
+A goal that stopped after a stage pauses there. One that stopped after its review keeps how its review ended in its
+stage_ending column (REVIEWED or ACCEPTED), with the findings that block it left open (stage_open_findings). One that
+stopped after its plan reads PLANNED from its plan's approval. Its next stage's button (`next_stage`) moves its stop
+one stage on and runs that stage.
 """
 
 import dataclasses
+import json
 from collections.abc import Callable, Mapping
 from typing import Any, LiteralString, cast
 
@@ -31,14 +48,21 @@ import psycopg
 from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
-from meta_harness import db, owners, work
+from meta_harness import db, errors, fallback, owners, said, work
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import store
+from meta_harness.run_service.paths import REPO_ROOT
 
 # The stages, in the order a goal's work goes through them.
-PLAN, BUILD = "plan", "build"
-# How a goal that stopped after its plan ended: planned, until Build this plan moves its stop on.
-PLANNED = "planned"
+REVIEW, PLAN, BUILD = "review", "plan", "build"
+# How a goal that stopped after a stage ended, while it waits there. reviewed: its document's review found nothing
+# that blocks. accepted: its owner accepted the document as it is, with findings that block still open. planned: its
+# plan is approved, until Build this plan moves its stop on.
+REVIEWED, ACCEPTED, PLANNED = "reviewed", "accepted", "planned"
+# The status a goal works its review under. The scheduler starts only the goal's review runs in it.
+REVIEWING = "reviewing"
+# The stages the stage column says, since no status tells them: plan and build follow the status and the plan.
+KEPT_STAGES = (REVIEW,)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -60,8 +84,9 @@ class GoalType:
 
 # Issues that exist, by label, picked by hand or assigned to Muxxy.
 ISSUES = GoalType("issues", (PLAN, BUILD), (PLAN, BUILD), "issues")
-# A document: a file in one of the goal's repos, an issue whose description it is, or an upload (specs.py).
-SPEC = GoalType("spec", (PLAN, BUILD), (PLAN, BUILD), "document")
+# A document: a file in one of the goal's repos, an issue whose description it is, or an upload (specs.py). Its
+# document is reviewed before it is planned (document_review.py).
+SPEC = GoalType("spec", (REVIEW, PLAN, BUILD), (REVIEW, PLAN, BUILD), "document")
 # What the person describes.
 DESCRIBE = GoalType("describe", (PLAN, BUILD), (PLAN, BUILD), "description")
 # Each open issue with a label, now and later (watch.py). It never stops after its plan.
@@ -74,6 +99,46 @@ _BY_NAME = {kind.name: kind for kind in TYPES}
 WATCHING = (WATCH, SELF_HEALING)
 # The types that plan their issues from text, a document or what the person describes, so they need no open issue.
 FROM_TEXT = (SPEC, DESCRIBE)
+# The settings people tune for a type, under its name: how many reviews of a spec goal's document Muxxy starts unasked
+# (round_limit), counted again from each review a person asks for.
+SETTINGS_PATH = REPO_ROOT / "config" / "goal_types.json"
+DEFAULT_ROUND_LIMIT = 2
+# The round limit this process runs on, once check_settings has read it.
+_round_limit: int | None = None
+
+
+def check_settings() -> None:
+    """Reads the types' settings as the planner starts. A round limit that is not a whole number above 0 falls back
+    to DEFAULT_ROUND_LIMIT, logged and listed in what needs the operator (fallback.py): the default costs no more
+    than a person would expect."""
+    global _round_limit
+    try:
+        found = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        found = {}
+    raw = ((found.get(SPEC.name) or {}) if isinstance(found, dict) else {}).get("round_limit", DEFAULT_ROUND_LIMIT)
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
+        _round_limit = raw
+        return
+    _round_limit = fallback.defaulted(
+        f"goal_types.{SPEC.name}.round_limit",
+        json.dumps(raw),
+        DEFAULT_ROUND_LIMIT,
+        "a whole number, 1 or more",
+        place=f"config:goal_types.{SPEC.name}.round_limit",
+    )
+
+
+def round_limit() -> int:
+    """How many reviews of a spec goal's document Muxxy starts unasked, from config/goal_types.json (check_settings)."""
+    if _round_limit is None:
+        check_settings()
+    return int(_round_limit or DEFAULT_ROUND_LIMIT)
+
+
+# The moves between stages that the stage column records, by type: from a stage, the stages it may move to. A type
+# with none moves only as its status says.
+STAGE_MOVES: dict[str, dict[str, tuple[str, ...]]] = {SPEC.name: {REVIEW: (PLAN,)}}
 
 
 def is_health_label(label: Any) -> bool:
@@ -103,13 +168,15 @@ def worked_out(goal: Mapping[str, Any], has_spec: bool) -> GoalType:
 
 @dataclasses.dataclass(frozen=True)
 class Stored:
-    """What a goal stores of its type, its stop and its stage, each None when it has none, and whether it has a
-    specification saved, which a goal with no stored type gets its type from."""
+    """What a goal stores of its type, its stop, its stage and how the stage it stopped after ended, each None when
+    it has none, and whether it has a specification saved, which a goal with no stored type gets its type from."""
 
     goal_type: str | None = None
     stops_after: str | None = None
     stage: str | None = None
     has_spec: bool = False
+    stage_ending: str | None = None
+    stage_open_findings: int | None = None
 
 
 def kept_in(goal: Mapping[str, Any]) -> Stored:
@@ -118,17 +185,24 @@ def kept_in(goal: Mapping[str, Any]) -> Stored:
     with none. Code from before makes such a goal while a deploy runs, until the next start stores its type. For that
     goal the row's answers are still right: a watch decides whether its issues come in before a specification could,
     and every type stops after the same last stage."""
-    return Stored(goal.get("goal_type"), goal.get("stops_after"), goal.get("stage"))
+    return Stored(
+        goal.get("goal_type"),
+        goal.get("stops_after"),
+        goal.get("stage"),
+        stage_ending=goal.get("stage_ending"),
+        stage_open_findings=goal.get("stage_open_findings"),
+    )
 
 
 def stored(conn: psycopg.Connection, goal_id: str) -> Stored:
     """What the goal stores, in one read. The specification is looked for only when no type is stored."""
     row = conn.execute(
         "SELECT g.goal_type, g.stops_after, g.stage, g.goal_type IS NULL AND EXISTS "
-        "(SELECT 1 FROM planner.goal_spec s WHERE s.goal_id = g.id) FROM planner.goal g WHERE g.id = %s",
+        "(SELECT 1 FROM planner.goal_spec s WHERE s.goal_id = g.id), g.stage_ending, g.stage_open_findings "
+        "FROM planner.goal g WHERE g.id = %s",
         (goal_id,),
     ).fetchone()
-    return Stored(row[0], row[1], row[2], bool(row[3])) if row else Stored()
+    return Stored(row[0], row[1], row[2], bool(row[3]), row[4], row[5]) if row else Stored()
 
 
 def type_from(goal: Mapping[str, Any], kept: Stored) -> GoalType:
@@ -154,11 +228,12 @@ PAST_THE_PLAN = ("active", "stalled", "budget_exhausted", "met")
 
 
 def stage_from(goal: Mapping[str, Any], kept: Stored) -> str:
-    """The stage the goal is in: the one it stores, else the one its status and its plan say. A goal is in plan
-    while it plans, the first time or again, and while it has no approved plan, unless its status says it got past
-    its plan (PAST_THE_PLAN). A goal past its plan builds, unless it stops after plan, when it stays in plan."""
-    if kept.stage and kept.stage in type_from(goal, kept).stages:
-        return kept.stage
+    """The stage the goal is in: one the stage column says when its type has it (KEPT_STAGES), else the one its
+    status and its plan say. A goal is in plan while it plans, the first time or again, and while it has no approved
+    plan, unless its status says it got past its plan (PAST_THE_PLAN). A goal past its plan builds, unless it stops
+    after plan, when it stays in plan."""
+    if kept.stage in KEPT_STAGES and kept.stage in type_from(goal, kept).stages:
+        return str(kept.stage)
     status = goal.get("status")
     if status == "planning" or (status not in PAST_THE_PLAN and not goal.get("plan_approved_at")):
         return PLAN
@@ -186,12 +261,48 @@ def stops_after_plan(goal: Mapping[str, Any]) -> bool:
     return stop_from(goal, kept_in(goal)) == PLAN
 
 
+def stops_after_review(goal: Mapping[str, Any]) -> bool:
+    """Whether the goal stops after its review, as its row says (stop_from)."""
+    return stop_from(goal, kept_in(goal)) == REVIEW
+
+
+def in_review(goal: Mapping[str, Any]) -> bool:
+    """Whether the goal is in its review stage, as its row says (stage_from): reviewing, or paused, stopped or
+    canceled in it."""
+    return stage_from(goal, kept_in(goal)) == REVIEW
+
+
+def started_status(goal: Mapping[str, Any]) -> str:
+    """The status a start, a resume, a reopen or a raised budget moves the goal to (store.started): reviewing while
+    its stage is review, never planning, so no goal skips its review; else active once its plan is approved, and
+    planning until then, so no goal works without an approved plan."""
+    if in_review(goal):
+        return REVIEWING
+    return "active" if goal.get("plan_approved_at") else "planning"
+
+
 def ending(goal: Mapping[str, Any]) -> str | None:
-    """How the goal ended, when it stopped after a stage and waits there: planned, once a goal that stops after its
-    plan has that plan approved and pauses (service.activate), until Build this plan moves its stop on. None for any
-    other goal: met and canceled say how one that ended its work ended."""
-    stopped = goal.get("status") == "paused" and bool(goal.get("plan_approved_at"))
-    return PLANNED if stopped and stops_after_plan(goal) else None
+    """How the goal ended, when it stopped after a stage and waits there, paused. reviewed or accepted for a goal
+    that stopped after its review, as the review stage kept it (stage_ending). planned once a goal that stops after
+    its plan has that plan approved and pauses (service.activate), until Build this plan moves its stop on. None for
+    any other goal: met and canceled say how one that ended its work ended."""
+    if goal.get("status") != "paused":
+        return None
+    kept = kept_in(goal)
+    if stage_from(goal, kept) == REVIEW and stop_from(goal, kept) == REVIEW:
+        return kept.stage_ending if kept.stage_ending in (REVIEWED, ACCEPTED) else None
+    return PLANNED if goal.get("plan_approved_at") and stops_after_plan(goal) else None
+
+
+# The stage each ending's next stage's button runs: Plan this document after a review, Build this plan after a plan.
+NEXT_AFTER = {REVIEWED: PLAN, ACCEPTED: PLAN, PLANNED: BUILD}
+
+
+def next_stage(goal: Mapping[str, Any]) -> str | None:
+    """The stage the goal's next stage's button runs, for a goal that stopped after a stage (ending): plan for one
+    that stopped after its review (Plan this document), build for one that stopped after its plan (Build this plan).
+    None for any other goal."""
+    return NEXT_AFTER.get(ending(goal) or "")
 
 
 # The goal columns the questions of a row read besides its status: for a query that reads a few of a goal's columns
@@ -206,19 +317,26 @@ def columns(alias: LiteralString = "") -> LiteralString:
 
 
 def stage_and_ending(goal: Mapping[str, Any]) -> dict[str, str | None]:
-    """The stage the goal is in (worked out by stage_from, which stands in for the stored column) and how it ended,
-    as a page shows them beside its status. A row read with its status and ASKED_COLUMNS is enough."""
+    """The stage the goal is in (worked out by stage_from, which stands in for the stored column where its status
+    says it) and how it ended, as a page shows them beside its status. A row read with its status and ASKED_COLUMNS is
+    enough."""
     return {"stage": stage_from(goal, kept_in(goal)), "ending": ending(goal)}
 
 
 def give(goals: list[dict[str, Any]]) -> None:
-    """Make each goal row ready to serve: put on it the stage the goal is in and how it ended (stage_and_ending), and
-    take off the type and the stop, which no page reads. The console shows them in place of working them out. The rows
+    """Make each goal row ready to serve: put on it the type's stages in order (`stages`), the stage the goal is in and
+    how it ended (stage_and_ending), the stage it stops after (`stop`) and the words for its ending (`ending_said`),
+    and take off the type columns, which no page reads. The console shows them in place of working them out. The rows
     change in place, so the planner gives a row only as it answers with it, and asks no question of it after."""
     for goal in goals:
+        kept = kept_in(goal)
+        goal["stages"] = list(type_from(goal, kept).stages)
+        goal["stop"] = stop_from(goal, kept)
         goal.update(stage_and_ending(goal))
-        goal.pop("goal_type", None)
-        goal.pop("stops_after", None)
+        goal["ending_said"] = said.ending(goal["ending"], int(kept.stage_open_findings or 0))
+        for column in store.TYPE_COLUMNS:
+            if column != "stage":
+                goal.pop(column, None)
 
 
 def as_served(goal: Mapping[str, Any]) -> dict[str, Any]:
@@ -280,11 +398,96 @@ def asked_stop(kind: GoalType, plan_only: bool | None) -> str:
     return PLAN if plan_only else kind.last
 
 
-def for_new(new: store.NewGoal, has_spec: bool) -> dict[str, Any]:
-    """What a new goal stores of its type and its stop: the type its fields make it (worked_out), and the stop it
-    asks for (asked_stop). has_spec: whether it is saved with a specification."""
+def for_new(new: store.NewGoal, has_spec: bool, stop: str | None = None) -> dict[str, Any]:
+    """What a new goal stores of its type, its stop and its stage: the type its fields make it (worked_out), the stop
+    it asks for (stop, else asked_stop), and its type's first stage when the stage column says it (KEPT_STAGES).
+    has_spec: whether it is saved with a specification.
+
+    Raises:
+        store.Invalid: The stop is one its type does not offer.
+    """
     kind = worked_out(dataclasses.asdict(new), has_spec)
-    return {"goal_type": kind.name, **stop_fields(asked_stop(kind, new.plan_only))}
+    if stop is not None and stop not in kind.may_stop_after:
+        raise store.Invalid(
+            f"This kind of goal can't stop after its {stop} stage. Choose one of: {', '.join(kind.may_stop_after)}."
+        )
+    first = kind.stages[0]
+    chosen = stop or asked_stop(kind, new.plan_only)
+    return {"goal_type": kind.name, **stop_fields(chosen), "stage": first if first in KEPT_STAGES else None}
+
+
+class StageError(errors.Fault, ValueError):
+    """A move between stages the stage table does not list: Muxxy asked for a move it never makes."""
+
+
+def moves_of(kind: GoalType) -> dict[str, tuple[str, ...]]:
+    """The moves between the type's stages that the stage column records (STAGE_MOVES)."""
+    return STAGE_MOVES.get(kind.name, {})
+
+
+def may_move(kind: GoalType, frm: str, to: str) -> bool:
+    """Whether the stage table lists a move of the type from one stage to the other."""
+    return to in moves_of(kind).get(frm, ())
+
+
+def move(goal_id: str, frm: str, to: str, who: str, events: Any, **also: Any) -> tuple[dict, dict] | None:
+    """Moves the goal from one stage to the next, with `also` changed in the same update (such as its status), when
+    it is in `frm` now. One store.update with a condition on the stage column it read: two passes moving the goal at
+    once make one move, and a repeated move changes nothing. Records goal_stage_moved, and goal_changed for what else
+    changed. Returns the goal and what else changed, or None when the goal was not in `frm`, or another pass moved it
+    first.
+
+    Raises:
+        StageError: The stage table lists no such move for the goal's type.
+    """
+    from meta_harness.planner import goal_moves
+
+    kept_changed: dict[str, Any] = {}
+    with db.session() as conn, conn.transaction():
+        goal = store.get(conn, goal_id)
+        kept = stored(conn, goal_id)
+        kind = type_from(goal, kept)
+        if not may_move(kind, frm, to):
+            raise StageError(f"a {kind.name} goal never moves from its {frm} stage to {to}")
+        if stage_from(goal, kept) != frm:
+            return None
+        goal, changed = store.update(
+            conn, goal_id, stage_was=kept.stage, kept_changed=kept_changed, stage=to, stage_ending=None, **also
+        )
+    if "stage" not in kept_changed:
+        return None
+    events.emit(
+        "goal_stage_moved",
+        {"goal_id": goal_id, "from": frm, "to": to},
+        actor=who,
+        tags={"goal_id": goal_id},
+    )
+    goal_moves.record_change(events, goal, changed, who)
+    return goal, changed
+
+
+def stop_at_stage(goal_id: str, stage_ending: str, who: str, events: Any, open_findings: int = 0) -> dict | None:
+    """Pauses a goal that stops after the stage it is in, there, and keeps how the stage ended (REVIEWED or ACCEPTED):
+    its page then says so and offers its next stage's button. Only a goal still in its review, and still reviewing,
+    is paused. open_findings: for ACCEPTED, how many findings that block the review left open. Returns the goal, or
+    None when another pass moved it first."""
+    from meta_harness.planner import goal_moves
+
+    with db.session() as conn, conn.transaction():
+        kept = stored(conn, goal_id)
+        goal, changed = store.update(
+            conn,
+            goal_id,
+            only_if=REVIEWING,
+            stage_was=kept.stage,
+            status="paused",
+            stage_ending=stage_ending,
+            stage_open_findings=open_findings if stage_ending == ACCEPTED else None,
+        )
+    if not changed:
+        return None
+    goal_moves.record_change(events, goal, changed, who, ending=stage_ending)
+    return goal
 
 
 def served(kind: GoalType) -> dict[str, Any]:

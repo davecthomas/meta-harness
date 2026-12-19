@@ -106,6 +106,8 @@ PROMPTS = (
     "plan-goal-later-named",
     "plan-goal-later-built",
     "plan-goal-later-note",
+    "plan-goal-review-findings",
+    "plan-goal-review-finding",
 )
 
 
@@ -210,6 +212,17 @@ def check_prompts(config: dict[str, Any]) -> None:
         prompts.render("plan-goal-later-named", later="l", opening=later_work.OPENING)
         prompts.render("plan-goal-later-built", built="b")
         later_note()
+        # The findings a document's review left open (document_review.plan_block).
+        finding = prompts.render("plan-goal-review-finding", id="d1-1", severity="blocking", says="s", change="c")
+        filled(
+            config,
+            "track",
+            goal,
+            None,
+            None,
+            [],
+            reviewed=prompts.render("plan-goal-review-findings", findings=finding),
+        )
     except prompts.PromptError as err:
         raise RuntimeError(f"the planning prompt: {err}") from err
 
@@ -231,12 +244,13 @@ def prompt(
     earlier: prompts.Prompt | None = None,
     later: prompts.Prompt | None = None,
     own: Mapping[str, Sequence[str]] | None = None,
+    reviewed: prompts.Prompt | None = None,
 ) -> str:
     """What the planning task is asked (config/prompts/plan-goal-v2.txt): the goal, its repos and the checks each
     runs of its own, the specification it was created with if it has one, the issues it already has, and the rules
     for the plan. A replan adds the operator's note and the plan it replaces. later: what a goal built a few tasks
     at a time is told (later_work.told). own: each repo's own checks by name (own_checks.names); a repo it leaves
-    out runs none."""
+    out runs none. reviewed: the findings its document's review left open (document_review.plan_block)."""
     return filled(
         settings(),
         config_store.budget_policy(),
@@ -250,6 +264,7 @@ def prompt(
         earlier,
         later,
         own,
+        reviewed,
     )
 
 
@@ -266,12 +281,15 @@ def filled(
     earlier: prompts.Prompt | None = None,
     later: prompts.Prompt | None = None,
     own: Mapping[str, Sequence[str]] | None = None,
+    reviewed: prompts.Prompt | None = None,
 ) -> str:
     """The planning prompt for a planning configuration and a budget policy (prompt). changes: the goal's
     changes, oldest first, which every run keeps. later: the rule for later work and what the goal has built
     (later_work.told), None for a goal planned whole. own: each repo's own checks by name; a repo it leaves out
-    runs none."""
+    runs none. reviewed: the findings the goal's document review left open, None when it left none."""
     after = ""
+    if reviewed:
+        after += "\n\n" + reviewed.text
     if later:
         after += "\n\n" + later.text
     if changes:
@@ -441,6 +459,14 @@ def _plan_count(goal_id: str) -> int:
     return latest["version"] if latest else 0
 
 
+def _reviewed(goal_id: str) -> prompts.Prompt | None:
+    """What the plan of a goal whose document was reviewed is told of the findings left open."""
+    # document_review reads the planning configuration for its spend limit, so it is imported here.
+    from meta_harness.planner import document_review
+
+    return document_review.plan_block(goal_id)
+
+
 async def start(
     goal: dict,
     tasks: TaskClient,
@@ -515,6 +541,7 @@ async def start(
                 told,
                 # Each repo's own checks, from the planner's kept read of them, which Repo health shows too.
                 {repo: await own_checks.names(repo, branch_checks.names) for repo in goal["repos"]},
+                await asyncio.to_thread(_reviewed, goal["id"]),
             ),
             acceptance_checks=[],
             goal_id=goal["id"],

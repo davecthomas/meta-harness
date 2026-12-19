@@ -74,11 +74,16 @@ export interface Goal {
   create_epic?: boolean | null;
   // Whether the goal only plans: approving its plan creates the issues, and it waits, paused, for Build this plan.
   plan_only?: boolean | null;
-  // How a goal that stopped after a stage ended (planner/goal_types.py ending): "planned" once its plan is approved,
-  // until Build this plan. Null for any other goal; absent from an older planner.
-  ending?: "planned" | null;
-  // The stage the goal is in, plan or build, as the planner works it out (goal_types.stage_and_ending).
-  stage?: string;
+  // How a goal that stopped after a stage ended (planner/goal_types.py ending): "reviewed" or "accepted" once its
+  // document's review is done, until Plan this document; "planned" once its plan is approved, until Build this plan.
+  // Null for any other goal; absent from an older planner. ending_said: the words for it, as the planner says them.
+  ending?: Ending | null;
+  ending_said?: string;
+  // Its type's stages in order, the stage it is in, and the one it stops after (planner/goal_types.py give).
+  stages?: Stage[];
+  // stage: as the planner works it out (goal_types.stage_and_ending).
+  stage?: Stage;
+  stop?: Stage;
   // What the goal was created from: label names, a spec's name, an epic's key, "prompt", "picked issues" or
   // "assigned issues". Null when not known, as for a goal from before it was saved.
   source?: string[] | null;
@@ -161,7 +166,14 @@ export interface HealthProblem {
 }
 
 // A goal's moves (planner/goal_moves.MOVES).
-export type GoalMove = "build" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel";
+export type GoalMove = "build" | "plan_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel";
+
+// A goal's stages, in the order a goal from a document goes through them (planner/goal_types.py), and their names.
+export type Stage = "review" | "plan" | "build";
+export const STAGES: Stage[] = ["review", "plan", "build"];
+export const STAGE_LABEL: Record<Stage, string> = { review: "Review", plan: "Plan", build: "Build" };
+// How a goal that stopped after a stage ended (planner/goal_types.py ending).
+export type Ending = "reviewed" | "accepted" | "planned";
 
 // How a goal stands against its budget, as the planner says it: its state, the short words after a spend figure,
 // and the alert's heading and sentence. All empty but state for a goal within its budget.

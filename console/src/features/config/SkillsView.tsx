@@ -203,6 +203,7 @@ export const LOCKED = "Locked: this skill ships with Muxxy and changes only thro
 export const USED_BY_MUXXY: Record<string, string> = {
   "no-ai-slop2": "Muxxy checks model-written text with it before posting",
   "adversarial-plan-review": "The planner follows it when it reviews a plan",
+  "document-review": "The planner follows it when it reviews a goal's document",
   "speak-simply": "Muxxy follows it when it writes each Muxxy Health summary",
 };
 

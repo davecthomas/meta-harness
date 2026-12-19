@@ -1899,6 +1899,52 @@ REGISTRY: list[EventType] = [
             ["goal_id", "version", "round", "state", "findings", "blocking"],
         ),
     ),
+    # A goal's document review (planner/document_review.py): a reviewer was started on a version of the document,
+    # its text's hash, and its run ended with what it found. state: done, partial, failed, canceled.
+    EventType(
+        "document_review_started",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "version": {"type": "string"},
+                "round": {"type": "integer"},
+                "task_id": {"type": "string"},
+                "reviewer": {"type": "string"},
+            },
+            ["goal_id", "version", "round", "task_id", "reviewer"],
+        ),
+    ),
+    EventType(
+        "document_review_finished",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "version": {"type": "string"},
+                "round": {"type": "integer"},
+                "state": {"type": "string"},
+                "findings": {"type": "integer"},
+                "blocking": {"type": "integer"},
+            },
+            ["goal_id", "version", "round", "state", "findings", "blocking"],
+        ),
+    ),
+    # The goal's owner accepted its document as it is, with this many findings that block left open.
+    EventType(
+        "document_review_accepted",
+        1,
+        _object({"goal_id": {"type": "string"}, "open": {"type": "integer"}}, ["goal_id", "open"]),
+    ),
+    # A goal moved from one stage of its type to the next (planner/goal_types.py move).
+    EventType(
+        "goal_stage_moved",
+        1,
+        _object(
+            {"goal_id": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"}},
+            ["goal_id", "from", "to"],
+        ),
+    ),
     # An operator settled findings of a plan's review: dismissed them, or sent the planner back for them.
     EventType(
         "plan_findings_settled",
@@ -2131,6 +2177,11 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "plan_fix_dismissed": ("plan", "needs"),
     "plan_fixes_assessed": ("plan", "needs"),
     "goal_change_asked": ("goal",),
+    # A goal's document review: the goal's page shows its findings, and a finding that blocks is a need.
+    "document_review_started": ("goal", "needs"),
+    "document_review_finished": ("goal", "needs"),
+    "document_review_accepted": ("goal", "needs"),
+    "goal_stage_moved": ("goal", "needs"),
     "plan_gap_dismissed": ("plan", "needs"),
     "plan_requested": ("plan", "needs"),
     "plan_review_finished": ("plan", "needs"),

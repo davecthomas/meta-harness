@@ -30,7 +30,7 @@ import type { IssueSource } from "../../api";
 import type { GoalChange, GoalSave } from "./api";
 
 // What a goal keeps once it is made: its source, its tracker and its settings, and these three values.
-const LOCKED: ReadonlySet<string> = new Set(["source", "tracker", "spec", "createEpic", "planOnly", "startAfter"]);
+const LOCKED: ReadonlySet<string> = new Set(["source", "tracker", "spec", "createEpic", "planOnly", "stopAfter", "startAfter"]);
 const NO_TRACKERS: Tracker[] = [];
 const noop = () => undefined;
 const sameSet = (a: string[], b: string[]): boolean => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());

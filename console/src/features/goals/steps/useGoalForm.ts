@@ -1,7 +1,7 @@
 // Created by the meta-harness in run t-0390fb18f7ff:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { useMemo, useState } from "react";
-import { type Goal, type LabelIssue, type Tracker } from "../../../api";
+import { type Goal, type LabelIssue, type Stage, type Tracker, STAGE_LABEL, STAGES } from "../../../api";
 import { type Autonomy, AUTONOMY } from "../autonomy";
 import { type GoalSpec } from "../SpecField";
 import { specName } from "../SpecDraft";
@@ -30,6 +30,8 @@ export interface Values {
   spec: GoalSpec | null;
   createEpic: boolean;
   planOnly: boolean;
+  // The stage a goal from a document stops after (Stop after): review, plan or build.
+  stopAfter: Stage;
   autonomy: Autonomy;
   budget: Amount;
   overage: Amount;
@@ -56,6 +58,7 @@ const EMPTY: Values = {
   spec: null,
   createEpic: true,
   planOnly: false,
+  stopAfter: "build",
   autonomy: "standard",
   budget: "",
   overage: 10,
@@ -95,6 +98,7 @@ export function valuesOf(goal: Goal): Values {
     spec: goal.spec ? { name: goal.spec.name, text: "" } : null,
     createEpic: goal.create_epic ?? true,
     planOnly: Boolean(goal.plan_only),
+    stopAfter: STAGES.includes(goal.stop as Stage) ? (goal.stop as Stage) : goal.plan_only ? "plan" : "build",
     autonomy: goal.autonomy ?? "standard",
     budget: goal.max_usd ? Number(goal.max_usd) : "",
     overage: goal.budget_overage_percent ?? 10,
@@ -129,6 +133,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const [spec, setSpec] = useState<GoalSpec | null>(start.spec);
   const [createEpic, setCreateEpic] = useState(start.createEpic);
   const [planOnly, setPlanOnly] = useState(start.planOnly);
+  const [stopAfter, setStopAfter] = useState<Stage>(start.stopAfter);
   const [autonomy, setAutonomy] = useState<Autonomy>(start.autonomy);
   const [budget, setBudget] = useState<Amount>(start.budget);
   const [overage, setOverage] = useState<Amount>(start.overage);
@@ -150,7 +155,8 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const untracked = !!current?.built_in;
   const trackerTitle = current?.title ?? "the tracker";
   // What the goal is sent and the page says: only what this start shows.
-  const plansOnly = offers(source, "plan_only") && planOnly;
+  const stopsAfter: Stage | null = offers(source, "stop_after") ? stopAfter : null;
+  const plansOnly = (offers(source, "plan_only") && planOnly) || stopsAfter === "plan";
   const reviewing = offers(source, "more") && reviews;
   const viaLabel = useMemo(() => (labeled ?? []).filter((i) => !i.held_by).map((i) => i.ref), [labeled]);
   const takesAssigned = asked.some((s) => s.name === "assigned" && s.kind === "switch") && trackerSettings.assigned === "yes";
@@ -164,7 +170,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
       : source === "spec"
         ? spec ? specName(spec) : ""
         : statement.trim().slice(0, 90);
-  const runsAnswer = `${plansOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${usdShort(budget)}${watching ? " per month" : ""}`}`;
+  const runsAnswer = `${stopsAfter && stopsAfter !== "build" ? `Stop after ${STAGE_LABEL[stopsAfter]} · ` : plansOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${usdShort(budget)}${watching ? " per month" : ""}`}`;
 
   // Fills every value from a goal row.
   function fromGoal(goal: Goal): void {
@@ -184,6 +190,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     setSpec(v.spec);
     setCreateEpic(v.createEpic);
     setPlanOnly(v.planOnly);
+    setStopAfter(v.stopAfter);
     setAutonomy(v.autonomy);
     setBudget(v.budget);
     setOverage(v.overage);
@@ -214,10 +221,10 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   return {
     source, setSource, chosen, setChosen, tracker, setTracker, trackerSettings, setTrackerSettings, label, setLabel,
     refs, setRefs, drop, setDrop, text, setText, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn,
-    spec, setSpec, createEpic, setCreateEpic, planOnly, setPlanOnly, autonomy, setAutonomy, budget, setBudget,
+    spec, setSpec, createEpic, setCreateEpic, planOnly, setPlanOnly, stopAfter, setStopAfter, autonomy, setAutonomy, budget, setBudget,
     overage, setOverage, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
     startNames, setStartNames, labeled, setLabeled,
-    watching, asked, untracked, trackerTitle, plansOnly, reviewing, viaLabel, takesAssigned,
+    watching, asked, untracked, trackerTitle, plansOnly, stopsAfter, reviewing, viaLabel, takesAssigned,
     sourceAnswer, whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,
   };
 }

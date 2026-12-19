@@ -71,7 +71,7 @@ EVENT = "overview_report_written"
 # What the planning configuration's `overview` is when it leaves a setting out.
 DEFAULTS = {"max_response_tokens": 900, "min_seconds": 300, "max_usd": "1.00"}
 # The goals a report covers: every running one. A paused goal is not running.
-RUNNING = ("planning", "active", "stalled", "budget_exhausted")
+RUNNING = ("reviewing", "planning", "active", "stalled", "budget_exhausted")
 # How much of each goal a report is told of, so its prompt stays small however many goals run.
 MAX_GOALS = 30
 MAX_EVENTS = 15

@@ -11,6 +11,8 @@ import {
   IconCloudOff,
   IconCoin,
   IconEye,
+  IconFileCheck,
+  IconFileSearch,
   IconGitMerge,
   IconHandStop,
   IconHourglass,
@@ -54,6 +56,9 @@ const ICONS: Record<string, Icon> = {
   canceled: IconCircleOff,
   refused: IconAlertCircle,
   // A goal.
+  reviewing: IconFileSearch,
+  reviewed: IconFileCheck,
+  accepted: IconFileCheck,
   planning: IconPencil,
   active: IconPlayerPlay,
   paused: IconPlayerPause,

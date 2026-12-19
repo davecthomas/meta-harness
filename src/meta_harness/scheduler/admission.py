@@ -43,6 +43,7 @@ dependencies close.
 """
 
 import asyncio
+import re
 import logging
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -526,8 +527,10 @@ class Admission:
         if goal_id not in goals:
             goals[goal_id] = await asyncio.to_thread(self.goals.get, goal_id)
         goal = goals[goal_id]
-        # A goal in planning runs one kind of task: the planning task that drafts its issues.
+        # A goal in planning runs one kind of task: the planning task that drafts its issues. A goal reviewing its
+        # document runs only that document's review runs (planner/document_review.py).
         planning = goal["status"] == "planning" and task.get("task_type") == "plan"
+        planning = planning or (goal["status"] == "reviewing" and _document_review(task))
         # A goal stopped by its budget that the budget policy no longer stops: its next sweep makes it active.
         if goal["status"] == "budget_exhausted" and goal.get("budget_policy") == "track":
             return Hold("goal_status", f"goal {goal_id} is starting again", {"goal_id": goal_id, "status": "active"})
@@ -584,6 +587,16 @@ class Admission:
 async def _read(limit: int | Callable[[], int]) -> int:
     """A limit given as a number, or read each pass from the function that reads the task policy."""
     return limit if isinstance(limit, int) else await asyncio.to_thread(limit)
+
+
+# How a document review's task's external ref starts (planner/document_review.py REF): the one task a goal reviewing
+# its document runs.
+DOCUMENT_REVIEW = re.compile(r"^document-review(-asked)?:")
+
+
+def _document_review(task: dict) -> bool:
+    """Whether the task is a run that reviews its goal's document."""
+    return task.get("task_type") == "plan" and bool(DOCUMENT_REVIEW.search(str(task.get("external_ref") or "")))
 
 
 def _tasks(count: int) -> str:

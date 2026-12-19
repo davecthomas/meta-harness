@@ -26,7 +26,8 @@ from typing import Any, Awaitable, Callable
 import psycopg
 
 from meta_harness import errors
-from meta_harness.planner import goal_moves, plan_review, planning, plans
+from meta_harness import said as plain_words
+from meta_harness.planner import goal_moves, goal_types, plan_review, planning, plans
 from meta_harness.tasks.client import TaskClient
 
 # The refusals of a start that a person reads as why no run started: the change they asked for stays saved. A
@@ -116,6 +117,9 @@ def applier(
 
     async def apply(goal_id: str, who: str, text: str) -> list[str]:
         goal = await asyncio.to_thread(load, goal_id)
+        if goal["status"] == goal_types.REVIEWING:
+            # It has no plan yet: its plan, once its review passes, takes the change in.
+            return [unstarted(plain_words.REVIEW_FIRST)]
         if not (goal["status"] == "planning" or goal_moves.replannable(goal)):
             return []
         if goal.get("plan_task_id"):

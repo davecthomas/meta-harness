@@ -183,7 +183,7 @@ def set_role(conn: psycopg.Connection, email: str, role: str) -> tuple[dict, str
 
 
 def end_work(email: str, events: Any, who: str) -> dict:
-    """Stops what a deprovisioned user's account was still doing: pauses their goals that plan or run, and
+    """Stops what a deprovisioned user's account was still doing: pauses their goals that review, plan or run, and
     removes their model keys and their GitHub connection. Tasks already running finish their run; no new one
     starts for a paused goal. Each pause is recorded as it is made, with who asked (who, the sysadmin) and why,
     so the goal's history and its running time miss none even when a later step fails. Returns what was ended:
@@ -196,7 +196,8 @@ def end_work(email: str, events: Any, who: str) -> dict:
     # The sysadmin asked for this, and the goals are another user's: it is the deployment's own work.
     with work.current().seen_by(None).run(), db.session(autocommit=True) as conn:
         rows = conn.execute(
-            "SELECT id FROM planner.goal WHERE lower(COALESCE(owner, created_by)) = %s AND status IN ('planning', 'active')",
+            "SELECT id FROM planner.goal WHERE lower(COALESCE(owner, created_by)) = %s "
+            "AND status IN ('reviewing', 'planning', 'active')",
             (email,),
         ).fetchall()
         for (goal_id,) in rows:

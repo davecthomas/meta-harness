@@ -1,0 +1,4 @@
+The specification was reviewed before this plan, and the findings below are still open. Plan from the
+specification as it is written. Where the plan needs a finding settled, add a gap that names the
+finding's id and says what the plan assumed.
+$findings

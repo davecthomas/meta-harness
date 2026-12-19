@@ -1,0 +1,469 @@
+"""A goal from a document reviews it before it plans it, and stops after the stage its owner picked
+(planner/document_review.py, planner/goal_types.py). These tests need Postgres."""
+
+import asyncio
+
+import pytest
+
+from meta_harness import db
+from meta_harness.config import store as config_store
+from meta_harness.planner import document_review, goal_types, planning_spend, review_run, specs
+
+from . import document_reviews
+from .test_planner import OPERATOR, REPO, migrated, registry  # noqa: F401
+from .test_planning import _planned, draft
+from .test_planning import world  # noqa: F401
+
+pytestmark = pytest.mark.db
+
+SPEC = "# Exports\n\nUsers export their data as CSV, one row per record.\n"
+BLOCKS = {
+    "verdict": "changes",
+    "summary": "One problem blocks.",
+    "findings": [
+        {
+            "path": "exports.md",
+            "line": 3,
+            "blocking": True,
+            "body": "[completeness] It never says who may export. Fix: Only the data's owner may export it.",
+        },
+        {"path": "exports.md", "line": 1, "blocking": False, "body": "[quality] Name the format. Question: CSV?"},
+    ],
+}
+
+
+def _goal(client, stop: str | None = None, **fields) -> dict:
+    body = {
+        "statement": "Let users export their data",
+        "repos": [REPO],
+        "title": "Data export",
+        "spec": {"name": "exports.md", "text": SPEC},
+        **({"stops_after": stop} if stop else {}),
+        **fields,
+    }
+    made = client.post("/v1/goals", json=body, headers=OPERATOR)
+    assert made.status_code == 201, made.text
+    return made.json()
+
+
+def _read(client, goal: dict) -> dict:
+    return client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+
+
+def _needs(client, goal: dict) -> list[dict]:
+    return [n for n in client.get("/v1/needs", headers=OPERATOR).json()["needs"] if n["goal_id"] == goal["id"]]
+
+
+def _reviews(tasks, goal: dict) -> list[dict]:
+    return [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and document_review.is_review(t)]
+
+
+def _save(goal: dict, text: str) -> None:
+    """The document changes where it lives: for an upload, its saved copy."""
+    with db.session(autocommit=True) as conn:
+        specs.save(conn, goal["id"], "exports.md", text, "dave", specs.Lives(specs.UPLOAD))
+
+
+def test_a_goal_from_a_document_starts_in_review_with_one_review_run_of_its_text(world):  # noqa: F811
+    client, events, _, tasks = world
+
+    goal = _goal(client)
+
+    assert goal["status"] == "reviewing"
+    [task] = _reviews(tasks, goal)
+    version = document_review.version(SPEC)
+    assert task["external_ref"] == f"document-review:{goal['id']}:{version}" and task["task_type"] == "plan"
+    assert task["description"].startswith(review_run.skill_text(document_review.DOCUMENT))
+    assert "   3  Users export their data as CSV, one row per record." in task["description"], "numbered lines"
+    assert "It is an upload" in task["description"]
+    assert not [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t not in _reviews(tasks, goal)]
+    read = _read(client, goal)
+    assert (read["stages"], read["stage"], read["stop"], read["ending"]) == (
+        ["review", "plan", "build"],
+        "review",
+        "build",
+        None,
+    )
+    assert read["moves"] == ["cancel"], "a reviewing goal offers only Cancel"
+    assert read["awaited"]["tasks"]["kind"] == "goal_review_awaited"
+    [row] = document_review.rows(goal["id"])
+    assert (row["version"], row["state"], row["read_from"], row["asked_by"]) == (
+        version,
+        "running",
+        "the uploaded copy",
+        "",
+    )
+
+
+def test_the_review_uses_the_task_policys_reviewers_in_order(world):  # noqa: F811
+    client, _, _, tasks = world
+
+    goal = _goal(client)
+
+    policy = [str(r) for r in config_store.current_document("task_policy")["review"]["reviewers"]]
+    assert policy, "the shipped task policy names its pull request reviewers"
+    [task] = _reviews(tasks, goal)
+    assert task["pin"] == ",".join(policy)
+    assert document_review.rows(goal["id"])[0]["reviewer"] == policy[0]
+
+
+def test_a_version_is_reviewed_once_and_a_new_version_gets_its_own_review(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    document_reviews.turn(client)
+    document_reviews.turn(client)
+    assert len(_reviews(tasks, goal)) == 1, "one review for one version, however many passes"
+
+    _save(goal, SPEC + "\nOnly the data's owner may export it.\n")
+    document_reviews.turn(client)
+    document_reviews.turn(client)
+    reviews = _reviews(tasks, goal)
+    assert len(reviews) == 2 and reviews[1]["external_ref"].endswith(document_review.version(_saved(goal)))
+    assert "d1-1: It never says who may export." in reviews[1]["description"], "told its earlier findings"
+
+
+def _saved(goal: dict) -> str:
+    return str(specs.of(goal["id"])["text"])
+
+
+def test_stop_after_review_ends_reviewed_ready_to_build_with_no_blocking_finding(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+    assert _read(client, goal)["awaited"]["tasks"]["kind"] == "goal_review_only_awaited"
+
+    ended = document_reviews.ends(client, events, tasks, goal, {**BLOCKS, "findings": BLOCKS["findings"][1:]})
+
+    assert (ended["status"], ended["stage"], ended["stop"]) == ("paused", "review", "review")
+    assert (ended["ending"], ended["ending_said"]) == ("reviewed", "Reviewed: ready to build")
+    assert ended["moves"] == ["plan_document", "cancel"], "its next stage's button and Cancel: no Start or Resume"
+    assert [n["action"] for n in _needs(client, goal)] == ["plan_document"]
+    assert _reviews(tasks, goal)[0]["status"] == "closed" and len(_reviews(tasks, goal)) == 1
+    assert _saved(goal) == SPEC, "a review changes nothing in the document"
+    assert not [
+        t
+        for t in tasks.tasks.values()
+        if t.get("goal_id") == goal["id"] and t["task_type"] == "plan" and not document_review.is_review(t)
+    ]
+    found = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
+    assert found["standing"] == "passed" and found["counts"]["advice"] == 1 and found["counts"]["open"] == 0
+    assert [(f["id"], f["kind"], f["asks"], f["line"]) for f in found["findings"]] == [("d1-1", "quality", True, 1)]
+    assert found["groups"] == {"blocking": [], "advice": ["d1-1"], "settled": []}, "the page picks findings by id"
+
+
+def test_a_blocking_finding_waits_with_review_again_and_accept_as_it_is(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+
+    waiting = document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    assert (waiting["status"], waiting["ending"]) == ("reviewing", None)
+    [need] = _needs(client, goal)
+    assert need["action"] == "review_document" and need["blocking"] == 1
+    assert need["asks"] == "Decide on the document's review"
+    assert "found 1 problem that blocks" in need["what"]
+    assert waiting["standing"]["state"] == "needs_you"
+    found = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
+    assert found["standing"] == "blocked" and found["counts"]["open"] == 1
+    blocking = found["findings"][0]
+    assert (blocking["kind"], blocking["severity"], blocking["says"]) == (
+        "completeness",
+        "blocking",
+        "It never says who may export.",
+    )
+    assert blocking["change"] == "Only the data's owner may export it." and blocking["tasks"] == ["exports.md"]
+
+    accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
+
+    assert accepted.status_code == 200, accepted.text
+    ended = accepted.json()
+    assert (ended["status"], ended["ending"], ended["ending_said"]) == (
+        "paused",
+        "accepted",
+        "Accepted with 1 open finding",
+    )
+    assert ended["moves"] == ["plan_document", "cancel"]
+    assert ("document_review_accepted", {"goal_id": goal["id"], "open": 1}) in events.events
+    assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code == 409
+
+
+def test_review_again_reads_the_document_again_and_restarts_the_round_count(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    unchanged = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+    assert unchanged.status_code == 409 and "has not changed since its last review" in unchanged.json()["detail"]
+
+    _save(goal, SPEC + "\nOnly the data's owner may export it.\n")
+    again = client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+
+    assert again.status_code == 200, again.text
+    asked = _reviews(tasks, goal)[-1]
+    assert asked["external_ref"].startswith(f"document-review-asked:{goal['id']}:")
+    assert document_review.rows(goal["id"])[-1]["asked_by"] == "dave"
+    assert not planning_spend.is_unasked(asked), "a person's asking is theirs to pay for"
+
+
+def test_muxxy_starts_at_most_the_round_limit_of_reviews_unasked(world, monkeypatch):  # noqa: F811
+    client, events, _, tasks = world
+    assert goal_types.round_limit() == 2, "the spec type's round limit, from config/goal_types.json"
+    goal = _goal(client, stop="review")
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _save(goal, SPEC + "\nSecond.\n")
+    document_reviews.turn(client)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    assert len(_reviews(tasks, goal)) == 2
+
+    _save(goal, SPEC + "\nThird.\n")
+    document_reviews.turn(client)
+    assert len(_reviews(tasks, goal)) == 2, "two reviews started unasked: no third until a person asks"
+    assert [n["action"] for n in _needs(client, goal)] == ["review_document"]
+
+    assert client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).status_code == 200
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _save(goal, SPEC + "\nFourth.\n")
+    document_reviews.turn(client)
+    assert len(_reviews(tasks, goal)) == 4, "a person's Review again starts the count again"
+
+
+def test_a_bad_round_limit_falls_back_to_two_and_says_so(monkeypatch, tmp_path):
+    bad = tmp_path / "goal_types.json"
+    bad.write_text('{"spec": {"round_limit": 0}}')
+    monkeypatch.setattr(goal_types, "SETTINGS_PATH", bad)
+    goal_types.check_settings()
+    assert goal_types.round_limit() == 2
+
+
+def test_plan_this_document_plans_it_and_stops_after_its_plan(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+    document_reviews.ends(client, events, tasks, goal)
+
+    planned = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
+
+    assert planned.status_code == 200, planned.text
+    moved = _read(client, goal)
+    assert (moved["status"], moved["stage"], moved["stop"], moved["plan_only"]) == ("planning", "plan", "plan", True)
+    moves = [payload for kind, payload in events.events if kind == "goal_stage_moved"]
+    assert moves == [{"goal_id": goal["id"], "from": "review", "to": "plan"}]
+    _planned(client, events, tasks, goal, [draft("csv")])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    stopped = _read(client, goal)
+    assert (stopped["status"], stopped["ending"], stopped["ending_said"]) == ("paused", "planned", "Planned")
+    assert stopped["moves"][0] == "build"
+
+
+def test_an_accepted_document_is_planned_with_its_open_findings_in_the_plan_prompt(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+
+    assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code == 200
+
+    moved = _read(client, goal)
+    assert (moved["status"], moved["stage"], moved["stop"]) == ("planning", "plan", "build")
+    [plan] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["status"] == "queued"]
+    assert "the findings below are still open" in plan["description"]
+    assert (
+        "- d1-1 (blocking): It never says who may export. Only the data's owner may export it." in plan["description"]
+    )
+
+
+def test_stop_after_build_reviews_plans_then_builds(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+
+    moved = document_reviews.passed(client, events, tasks, goal)
+
+    assert (moved["stage"], moved["stop"]) == ("plan", "build")
+    _planned(client, events, tasks, goal, [draft("csv")])
+    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+    built = _read(client, goal)
+    assert (built["status"], built["stage"], built["ending"]) == ("active", "build", None)
+
+
+def test_stop_after_plan_reviews_then_stops_after_its_plan_as_plan_only_did(world):  # noqa: F811
+    client, events, _, tasks = world
+    for sent in ({"stop": "plan"}, {"plan_only": True}):
+        goal = _goal(client, **sent)
+        assert goal["plan_only"] is True and goal["status"] == "reviewing"
+        document_reviews.passed(client, events, tasks, goal)
+        _planned(client, events, tasks, goal, [draft("csv")])
+        assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
+        stopped = _read(client, goal)
+        assert (stopped["status"], stopped["ending"], stopped["moves"]) == ("paused", "planned", ["build", "cancel"])
+
+
+def test_a_stop_the_type_does_not_offer_is_refused(world):  # noqa: F811
+    client, *_ = world
+    body = {"statement": "Fix the export", "repos": [REPO], "label": "bug", "stops_after": "review"}
+
+    refused = client.post("/v1/goals", json=body, headers=OPERATOR)
+
+    assert refused.status_code == 422 and "can't stop after its review stage" in refused.text
+
+
+def test_a_goal_paused_in_review_resumes_to_reviewing(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+
+    paused = client.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR)
+    assert paused.status_code == 200 and _read(client, goal)["stage"] == "review"
+    document_reviews.turn(client)
+    assert len(_reviews(tasks, goal)) == 1, "a paused goal's review is not started again"
+
+    resumed = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
+
+    assert resumed.status_code == 200, resumed.text
+    assert _read(client, goal)["status"] == "reviewing", "never planning: no goal skips its review"
+
+
+def test_a_goal_stopped_after_a_stage_cannot_be_completed(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+    document_reviews.ends(client, events, tasks, goal)
+
+    refused = client.post(f"/v1/goals/{goal['id']}/complete", headers=OPERATOR)
+
+    assert refused.status_code == 409 and "stopped after a stage" in refused.json()["detail"]
+    assert _read(client, goal)["status"] == "paused"
+
+
+def test_cancel_works_in_reviewing_and_reopen_goes_back_to_the_review(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+    [review] = _reviews(tasks, goal)
+
+    canceled = client.post(f"/v1/goals/{goal['id']}/cancel", headers=OPERATOR)
+
+    assert canceled.status_code == 200, canceled.text
+    assert canceled.json()["status"] == "canceled" and tasks.tasks[review["id"]]["status"] in ("canceled", "canceling")
+    reopened = client.post(f"/v1/goals/{goal['id']}/reopen", headers=OPERATOR)
+    assert reopened.status_code == 200 and _read(client, goal)["status"] == "reviewing"
+
+
+def test_plan_again_and_a_saved_change_in_review_say_to_change_the_document(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+
+    replan = client.post(f"/v1/goals/{goal['id']}/replan", json={"note": "Add PDF."}, headers=OPERATOR)
+    assert replan.status_code == 409 and "Change the document where it lives" in replan.json()["detail"]
+
+    changed = client.post(f"/v1/goals/{goal['id']}/changes", json={"text": "Add PDF too."}, headers=OPERATOR)
+    assert changed.status_code in (200, 201), changed.text
+    assert any("press Review again" in said for said in changed.json().get("said") or [])
+    assert _read(client, goal)["status"] == "reviewing"
+
+
+def test_a_review_that_could_not_start_waits_with_review_again(world, monkeypatch):  # noqa: F811
+    client, events, _, tasks = world
+    monkeypatch.setattr(review_run, "policy_reviewers", lambda: [])
+
+    goal = _goal(client)
+
+    assert not _reviews(tasks, goal)
+    [need] = _needs(client, goal)
+    assert need["action"] == "review_document" and "no pull request reviewer is set" in need["what"]
+    found = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
+    assert (found["started"], found["standing"]) == (False, "unfinished")
+
+
+def test_the_document_is_read_where_it_lives_before_each_review_and_the_plan(world, monkeypatch):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    with db.session(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.goal_spec SET source = 'file', repo = %s, path = 'docs/exports.md' WHERE goal_id = %s",
+            (REPO, goal["id"]),
+        )
+    where = f"{REPO} docs/exports.md at commit abc"
+    texts = iter([SPEC + "\nOnly the owner exports.\n", SPEC + "\nOnly the owner exports, as CSV.\n"])
+    read: list[str] = []
+
+    async def from_the_repo(self, goal, spec):
+        read.append(spec["path"])
+        return document_review.document_lives.Read(next(texts), where)
+
+    monkeypatch.setattr(document_review.document_lives.File, "read", from_the_repo)
+
+    assert client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).status_code == 200
+
+    saved = specs.of(goal["id"])
+    assert saved["text"].endswith("Only the owner exports.\n") and (saved["source"], saved["path"]) == (
+        "file",
+        "docs/exports.md",
+    )
+    assert document_review.rows(goal["id"])[-1]["read_from"] == where
+    assert (
+        f"It is a file in a repo: docs/exports.md in {REPO}, read from {where}."
+        in _reviews(tasks, goal)[-1]["description"]
+    )
+    # The second review finds the earlier findings settled, so the goal goes on to its plan.
+    settled = [{"id": "d1-1", "fixed": True}, {"id": "d1-2", "fixed": True}]
+    document_reviews.ends(client, events, tasks, goal, {**document_reviews.CLEAN, "previous": settled})
+
+    assert read == ["docs/exports.md", "docs/exports.md"], "once before the review, once before the plan"
+    assert specs.of(goal["id"])["text"].endswith("as CSV.\n")
+    [plan] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["status"] == "queued"]
+    assert "Only the owner exports, as CSV." in plan["description"], "the plan reads the document as it is now"
+
+
+def test_the_document_runs_through_the_shared_review_run_as_its_second_subject(world):  # noqa: F811
+    """The review run's own steps, with the document as its subject: one read-only task for a version, its findings
+    recorded and given to the document's step, a cancel that keeps what was recorded, and a settle."""
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+    [first] = _reviews(tasks, goal)
+    item = document_review.item_of(specs.of(goal["id"]))
+    assert asyncio.run(review_run.start(document_review.DOCUMENT, _read(client, goal), item, tasks, events)) is None
+
+    events.emit("review_submitted", BLOCKS, task_id=first["id"])
+    first["status"] = "closed"
+    stepped: list[dict] = []
+
+    async def step(collected: dict) -> None:
+        stepped.append(collected)
+
+    collected = asyncio.run(review_run.collect(document_review.DOCUMENT, _read(client, goal), tasks, events, step))
+    assert collected["state"] == "done" and [f["id"] for f in collected["findings"]] == ["d1-1", "d1-2"]
+    assert stepped == [collected]
+    assert (
+        "document_review_finished",
+        {
+            "goal_id": goal["id"],
+            "version": item["version"],
+            "round": 1,
+            "state": "done",
+            "findings": 2,
+            "blocking": 1,
+        },
+    ) in events.events
+
+    _save(goal, SPEC + "\nSecond.\n")
+    second = asyncio.run(
+        review_run.start(
+            document_review.DOCUMENT, _read(client, goal), document_review.item_of(specs.of(goal["id"])), tasks, events
+        )
+    )
+    canceled = review_run.cancel(document_review.DOCUMENT, goal["id"], tasks, events, "dave", "the goal was canceled")
+    assert tasks.tasks[second["id"]]["status"] == "canceled" and canceled["state"] == "canceled"
+    assert review_run.settle(document_review.DOCUMENT, goal["id"], ["d1-1"], review_run.DISMISSED) == 1
+    assert [f["status"] for f in document_review.rows(goal["id"])[0]["findings"]] == ["dismissed", "open"]
+
+
+def test_a_stage_move_is_one_update_on_the_stage_it_read_and_a_repeat_changes_nothing(world):  # noqa: F811
+    client, events, *_ = world
+    goal = _goal(client)
+
+    first = goal_types.move(goal["id"], "review", "plan", "dave", events, only_if="reviewing", status="planning")
+    again = goal_types.move(goal["id"], "review", "plan", "dave", events, only_if="reviewing", status="planning")
+
+    assert first is not None and first[0]["status"] == "planning" and again is None
+    assert [p for kind, p in events.events if kind == "goal_stage_moved"] == [
+        {"goal_id": goal["id"], "from": "review", "to": "plan"}
+    ]
+    with pytest.raises(goal_types.StageError):
+        goal_types.move(goal["id"], "plan", "review", "dave", events)
