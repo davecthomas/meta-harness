@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors, owners
 from meta_harness.health import settings as health_settings
-from meta_harness.planner import goal_moves, goal_types, intake, later_work, specs, store, watch
+from meta_harness.planner import goal_moves, goal_types, intake, later_work, self_healing, specs, store, watch
 
 from .test_planner import OPERATOR, REPO, migrated, registry  # noqa: F401
 from .test_planning import _feature, _planned, draft, world  # noqa: F401
@@ -307,3 +307,14 @@ def test_a_goals_row_answers_as_its_stored_columns_say_for_each_type_and_each_st
             stopped = row["status"] == "paused" and row["plan_approved_at"] and stop == goal_types.PLAN
             assert served["ending"] == (goal_types.PLANNED if stopped else None), goal_id
             assert not {"goal_type", "stops_after"} & set(served), goal_id
+
+
+def test_the_self_healing_system_is_told_by_one_rule_of_goal_types(monkeypatch):
+    sysadmin_goal = {"id": "g", "watch": WATCH, "label": health_settings.LABEL.upper(), "audience": owners.SYSADMIN}
+    assert goal_types.is_self_healing(sysadmin_goal) and self_healing.is_goal(sysadmin_goal)
+    assert not goal_types.is_self_healing({**sysadmin_goal, "audience": None})
+
+    monkeypatch.setattr(goal_types, "is_self_healing", lambda goal: True)
+
+    assert self_healing.is_goal({"id": "g"})
+    assert goal_types.worked_out({"id": "g", "watch": WATCH}, has_spec=False) is goal_types.SELF_HEALING

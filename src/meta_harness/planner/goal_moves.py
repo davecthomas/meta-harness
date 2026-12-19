@@ -7,9 +7,9 @@ with the goal: `moves` (best first), `budget_alert`, and the cancel dialog's cou
 canceling does to each task is one rule, `on_cancel`, which the cancel itself applies (sweep.cancel_goal_tasks),
 so the dialog counts what the cancel does.
 
-This module imports one other planner module, goal_types, which says where a goal stands and imports no module that
-imports this one. Most of the planner records goal changes through it, so any other planner module it imported
-would import it back.
+This module imports one other planner module, goal_types, which says where a goal stands. goal_types imports only
+the store of the planner's modules, and through it budget and voice, and none of them imports this one. Most of the
+planner records goal changes through this module, so any other planner module it imported would import it back.
 
 No step here is one Muxxy takes by itself at any level of autonomy: pausing, starting, resuming, reopening and
 canceling a goal are its owner's, and so is its budget, which is a hard cap that only the owner raises (yolo.py

@@ -30,7 +30,8 @@ import psycopg
 from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
-from meta_harness import db, work
+from meta_harness import db, owners, work
+from meta_harness.health import settings as health_settings
 from meta_harness.planner import store
 
 # The stages, in the order a goal's work goes through them.
@@ -74,16 +75,24 @@ WATCHING = (WATCH, SELF_HEALING)
 FROM_TEXT = (SPEC, DESCRIBE)
 
 
+def is_health_label(label: Any) -> bool:
+    """Whether the label is System health's, the one the Self-healing system watches, in any case."""
+    return str(label or "").strip().lower() == health_settings.LABEL.lower()
+
+
+def is_self_healing(goal: Mapping[str, Any]) -> bool:
+    """Whether the goal is the Self-healing system: a sysadmin goal that watches System health's label
+    (self_healing.py)."""
+    return owners.for_sysadmin(dict(goal)) and bool(goal.get("watch")) and is_health_label(goal.get("label"))
+
+
 def worked_out(goal: Mapping[str, Any], has_spec: bool) -> GoalType:
     """The type a goal works as, from the fields that said it before a goal stored its type: a watch of System
     health's label on a sysadmin goal is the Self-healing system, and any other watch watches a label. A goal with a
     specification is planned from it, one with a planned modality from its description, and the rest work on issues
     that exist. has_spec: whether the goal has a specification saved, or is being saved with one."""
-    # self_healing imports watch and goal_moves, which ask this module: it is imported where it is used.
-    from meta_harness.planner import self_healing
-
     if goal.get("watch"):
-        return SELF_HEALING if self_healing.is_goal(dict(goal)) else WATCH
+        return SELF_HEALING if is_self_healing(goal) else WATCH
     if has_spec:
         return SPEC
     if goal.get("modality") in store.PLANNED_MODALITIES:

@@ -31,7 +31,7 @@ from pydantic import BaseModel
 from meta_harness import auth, errors, owners, shown
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import membership
-from meta_harness.planner import cost_facts, planning_spend, store, watch
+from meta_harness.planner import cost_facts, goal_types, planning_spend, store, watch
 from meta_harness.trackers import registry as tracker_registry
 
 log = logging.getLogger("meta_harness.planner")
@@ -70,10 +70,6 @@ KEPT = (
 )
 
 
-def _is_label(label: Any) -> bool:
-    return str(label or "").strip().lower() == health_settings.LABEL.lower()
-
-
 def preset(body: Any) -> bool:
     """Whether a new goal's request is the Self-healing system card's."""
     return body.watch is not None and body.watch.preset == PRESET
@@ -91,8 +87,9 @@ def with_statement(data: Any) -> Any:
 
 
 def is_goal(goal: dict[str, Any]) -> bool:
-    """Whether the goal is a Self-healing system goal: a sysadmin goal that watches System health's label."""
-    return owners.for_sysadmin(goal) and bool(goal.get("watch")) and _is_label(goal.get("label"))
+    """Whether the goal is a Self-healing system goal: a sysadmin goal that watches System health's label. The rule
+    is the goal type's (goal_types.is_self_healing)."""
+    return goal_types.is_self_healing(goal)
 
 
 def watching() -> dict[str, Any] | None:
@@ -102,12 +99,12 @@ def watching() -> dict[str, Any] | None:
 
 def offered(labels: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The labels a goal's label field offers: every one but System health's, which only the card takes."""
-    return [entry for entry in labels if not _is_label(entry.get("label"))]
+    return [entry for entry in labels if not goal_types.is_health_label(entry.get("label"))]
 
 
 def refuse_label(label: str | None) -> None:
     """Refuses a goal that would take System health's label any way but the card's."""
-    if _is_label(label):
+    if goal_types.is_health_label(label):
         raise errors.YoursToFix(ONLY_THE_CARD.format(label=health_settings.LABEL))
 
 
