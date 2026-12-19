@@ -214,6 +214,9 @@ export interface DocumentReviewShown {
   state: "running" | "done" | "partial" | "failed" | "canceled";
   standing: "none" | "running" | "blocked" | "unfinished" | "passed";
   read_from: string;
+  // How many characters of the document the review read, when that was not all of it: the planning prompt's limit.
+  // Absent from an older planner, and null when it read all of it.
+  shown_chars?: number | null;
   started: boolean;
   summary: string;
   findings: DocumentFinding[];

@@ -71,6 +71,7 @@ def check_settings() -> None:
             {"text": "t", "name": "n", "source": specs.UPLOAD},
         ):
             prompt(goal, item, earlier, "skill")
+        prompt(goal, {"text": "a longer text", "name": "n", "source": specs.UPLOAD}, [], "skill", chars=1)
     except prompts.PromptError as err:
         raise RuntimeError(f"the document review's prompt: {err}") from err
 
@@ -120,11 +121,23 @@ def owed(goal: dict, item: dict, found: list[dict]) -> bool:
     )
 
 
+def shown_chars() -> int:
+    """How many characters of the document a review's prompt carries: the limit planning puts on a goal's
+    specification (the planning setting spec_chars), so the review reads what the plan will."""
+    # Imported here: planning imports this module (plan_block).
+    from meta_harness.planner import planning
+
+    return int(planning.settings().get("spec_chars", specs.PROMPT_CHARS))
+
+
 def _numbered(text: str) -> str:
-    """The document with each line's number in front, as the skill reads it, cut to what a prompt carries."""
-    body = task_text(text)
-    lines = "\n".join(f"{n:>4}  {line}" for n, line in enumerate(body.splitlines(), start=1))
-    return lines if len(lines) <= specs.PROMPT_CHARS else lines[: specs.PROMPT_CHARS] + " [cut]"
+    """The document with each line's number in front, as the skill reads it."""
+    return "\n".join(f"{n:>4}  {line}" for n, line in enumerate(task_text(text).splitlines(), start=1))
+
+
+def is_cut(text: str, chars: int) -> bool:
+    """Whether a review's prompt holds only the start of the document: its numbered lines are longer than chars."""
+    return len(_numbered(text)) > chars
 
 
 def _where(item: dict) -> prompts.Prompt:
@@ -138,10 +151,15 @@ def _where(item: dict) -> prompts.Prompt:
     return prompts.render("review-document-upload")
 
 
-def prompt(goal: dict, item: dict, earlier: list[dict[str, Any]], skill: str | None = None) -> str:
+def prompt(
+    goal: dict, item: dict, earlier: list[dict[str, Any]], skill: str | None = None, chars: int = specs.PROMPT_CHARS
+) -> str:
     """What the reviewer is asked (config/prompts/review-document.txt): its instructions, the goal, where the
     document lives, the document with numbered lines, and on a later review its earlier findings. skill: the
-    instructions' text, when the caller has read it."""
+    instructions' text, when the caller has read it. chars: how much of the numbered document the prompt holds
+    (shown_chars); when it holds less than all of it, the prompt says so (review-document-cut)."""
+    numbered = _numbered(str(item["text"]))
+    cut = len(numbered) > chars
     findings = prompts.joined(
         "\n",
         [
@@ -159,7 +177,8 @@ def prompt(goal: dict, item: dict, earlier: list[dict[str, Any]], skill: str | N
         others=goal_repos.where_others(goal["repos"]),
         name=str(item.get("name") or ""),
         where=_where(item),
-        document=_numbered(str(item["text"])),
+        cut=" " + prompts.render("review-document-cut", chars=f"{chars:,}").text if cut else "",
+        document=numbered[:chars] + (" [cut]" if cut else ""),
         earlier=prompts.render("review-document-earlier", findings=findings) if earlier else "",
     ).text
 
@@ -252,10 +271,11 @@ class Document:
         return f"{DOCUMENT_REVIEW_TITLE}{goal.get('title') or goal['statement']}"[:300]
 
     def reads(self, goal: dict) -> Any:
-        return None
+        """How much of the document the prompt holds (shown_chars)."""
+        return shown_chars()
 
     def prompt(self, goal: dict, item: dict, read: Any, earlier: list[dict[str, Any]], skill: str) -> str:
-        return prompt(goal, item, earlier, skill)
+        return prompt(goal, item, earlier, skill, chars=int(read))
 
     def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
         return parse(review, round_no)
@@ -305,17 +325,22 @@ def standing(goal_id: str, found: list[dict], newest: str | None = None) -> str:
 
 def current(goal_id: str) -> dict | None:
     """The document's review as its page shows it (review_run.current), with where it stands, where Muxxy read the
-    text, and which findings are which by id, so no page decides from a finding's fields. None when there is none."""
+    text, how many characters of it the review read when that was not all of it (shown_chars, else None), and which
+    findings are which by id, so no page decides from a finding's fields. None when there is none."""
     review = review_run.current(DOCUMENT, goal_id)
     if review is None:
         return None
     found = rows(goal_id)
+    spec, chars = specs.of(goal_id), shown_chars()
+    text = str(spec["text"]) if spec else ""
+    cut = bool(found) and version(text) == found[-1]["version"] and is_cut(text, chars)
     findings = review["findings"]
     is_open = lambda f: f["status"] == review_run.OPEN  # noqa: E731
     return {
         **review,
         "standing": standing(goal_id, found),
         "read_from": found[-1]["read_from"] if found else "",
+        "shown_chars": chars if cut else None,
         "groups": {
             "blocking": [f["id"] for f in findings if is_open(f) and f["severity"] == review_run.BLOCKING],
             "advice": [f["id"] for f in findings if is_open(f) and f["severity"] == review_run.ADVICE],

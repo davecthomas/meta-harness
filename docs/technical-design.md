@@ -1363,8 +1363,10 @@ The document is the shared review run's second subject (`document_review.Documen
 - **Instructions.** The reviewer follows the locked skill `document-review` (`config/skills/document-review/`),
   which the run puts into the prompt (`review-document`). The run service wraps that task in `document-review-v1`, as
   it wraps a plan's review in `plan-review-v1`, telling the two apart by the task's title
-  (`run_service/shared.py` `DOCUMENT_REVIEW_TITLE`). A later review gets the earlier findings, and marks each one
-  fixed, revised or still open.
+  (`run_service/shared.py` `DOCUMENT_REVIEW_TITLE`). The prompt holds as much of the document as a planning prompt
+  holds (the planning setting `spec_chars`). A longer document is cut there, and the prompt and the goal page say so
+  (`review-document-cut`, `shown_chars`). A later review gets the earlier findings, and marks each one fixed, revised
+  or still open.
 - **The findings.** They are on the goal page (`GET /v1/goals/{id}/document-review`, drawn by
   `DocumentReview.tsx`): the review run's `current`, with where the review stands, where Muxxy read the text, and the
   findings grouped by the planner into blocking, advice and settled. An epic or issue also gets one

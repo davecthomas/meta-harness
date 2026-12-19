@@ -95,6 +95,31 @@ def test_a_goal_from_a_document_starts_in_review_with_one_review_run_of_its_text
     )
 
 
+def test_a_document_longer_than_planning_reads_is_cut_and_the_prompt_and_page_say_so(world, monkeypatch):  # noqa: F811
+    from meta_harness.planner import planning
+
+    client, _, _, tasks = world
+    assert document_review.shown_chars() == int(planning.settings().get("spec_chars", specs.PROMPT_CHARS))
+    monkeypatch.setattr(document_review, "shown_chars", lambda: 40)
+
+    goal = _goal(client)
+
+    [task] = _reviews(tasks, goal)
+    assert "Only its first 40 characters are shown here: the rest is cut." in task["description"]
+    assert "one row per record" not in task["description"], "the end of the document is not in the prompt"
+    review = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
+    assert review["shown_chars"] == 40
+    monkeypatch.setattr(document_review, "shown_chars", lambda: 10_000)
+    assert (
+        client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]["shown_chars"] is None
+    )
+    assert "characters are shown here" not in document_review.prompt(goal, {**_saved_item(goal)}, [], "skill", 10_000)
+
+
+def _saved_item(goal: dict) -> dict:
+    return document_review.item_of(specs.of(goal["id"]) or {})
+
+
 def test_the_review_uses_the_task_policys_reviewers_in_order(world):  # noqa: F811
     client, _, _, tasks = world
 

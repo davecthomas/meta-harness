@@ -57,7 +57,12 @@ export function DocumentReview({ goal }: { goal: Goal }) {
       <SectionTitle>Document review</SectionTitle>
       <Stack gap="xs" mb="md">
         {review && <Text size="sm">{summaryOf(review)}</Text>}
-        {review?.read_from && <Text size="xs" c="dimmed">Read from {review.read_from}</Text>}
+        {review?.read_from && (
+          <Text size="xs" c="dimmed">
+            Read from {review.read_from}
+            {review.shown_chars ? `. The document is longer than a review can read, so the review read only its first ${review.shown_chars.toLocaleString("en-US")} characters.` : ""}
+          </Text>
+        )}
         {review?.summary && review.started && <Details label="The reviewer's summary"><AsWritten>{review.summary}</AsWritten></Details>}
         {needs.map((need) => (
           <Alert key={need.key ?? need.action} color={need.action === "review_document" ? "orange" : "cyan"} variant="light" data-need-key={need.key}>

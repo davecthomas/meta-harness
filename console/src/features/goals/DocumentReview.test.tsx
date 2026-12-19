@@ -60,3 +60,17 @@ test("a goal with no review yet and nothing asked shows nothing", async () => {
   });
   await waitFor(() => expect(screen.queryByTestId("document-review")).toBeNull());
 });
+
+test("a review that read only the start of a long document says so beside where Muxxy read it", async () => {
+  show((url) => {
+    if (url === "/v1/goals/g-1/document-review") return respond({ review: { ...REVIEW, shown_chars: 60000 } });
+    if (url.startsWith("/v1/needs")) return respond({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 });
+    return null;
+  });
+  const part = await screen.findByTestId("document-review");
+  expect(
+    await within(part).findByText(
+      "Read from o/r docs/exports.md at commit abc123. The document is longer than a review can read, so the review read only its first 60,000 characters.",
+    ),
+  ).toBeTruthy();
+});
