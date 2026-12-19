@@ -433,6 +433,20 @@ class Plan:
     async def written(self, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return await _written(findings)
 
+    # The plan's own log lines, in this file and with these words: System health knows each problem by them
+    # (problems.signature).
+    def log_runaway(self, goal_id: str, why: str) -> None:
+        log.error("goal %s: no plan review was started: %s", goal_id, why, extra={"problem": "defect"})
+
+    def log_unread_task(self, goal_id: str, task_id: str, err: Exception) -> None:
+        log.warning(
+            "goal %s: could not read its plan review's task %s: %s",
+            goal_id,
+            task_id,
+            err,
+            extra={"problem": "outside"},
+        )
+
 
 PLAN = Plan()
 

@@ -114,6 +114,14 @@ class Subject(Protocol):
         """The findings with what people are shown of them, through the writing pass."""
         ...
 
+    def log_runaway(self, goal_id: str, why: str) -> None:
+        """Logs, as a defect, that no review started because the goal started too many planning runs."""
+        ...
+
+    def log_unread_task(self, goal_id: str, task_id: str, err: Exception) -> None:
+        """Logs, as another system's failure, that the running review's task could not be read."""
+        ...
+
 
 def policy_reviewers() -> list[str]:
     """The task policy's pull request reviewers, in order: read-only runs with the review tool. Empty when there is
@@ -235,13 +243,7 @@ async def start(
     limit = subject.limit()
 
     if why := await asyncio.to_thread(planning_spend.runaway, goal["id"], tasks):
-        # The words System health knows this problem by (problems.signature), whatever the subject.
-        log.error(
-            "goal %s: no plan review was started: %s",
-            goal["id"],
-            why,
-            extra={"problem": "defect", "subject": subject.noun},
-        )
+        subject.log_runaway(goal["id"], why)
         raise ReviewError(f"the {subject.noun} was not reviewed: {why}")
     if not person:
         # Imported here: planning imports a subject (plan_pass imports plan_review), which imports this module.
@@ -358,14 +360,7 @@ async def collect(
     try:
         task = await asyncio.to_thread(tasks.get, running["task_id"])
     except Exception as err:  # noqa: BLE001 - read again at the next pass
-        # The words System health knows this problem by (problems.signature), whatever the subject.
-        log.warning(
-            "goal %s: could not read its plan review's task %s: %s",
-            goal["id"],
-            running["task_id"],
-            err,
-            extra={"problem": "outside", "subject": subject.noun},
-        )
+        subject.log_unread_task(goal["id"], running["task_id"], err)
         return None
     if task["status"] not in shown.RUN_ENDED:
         return None

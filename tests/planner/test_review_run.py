@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import inspect
+import logging
 from typing import Any
 
 import pytest
@@ -81,6 +82,14 @@ class Notes:
 
     async def written(self, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [{**f, "shown": f["says"].upper()} for f in findings]
+
+    def log_runaway(self, goal_id: str, why: str) -> None:
+        logging.getLogger("tests.notes").error("goal %s: no notes review was started: %s", goal_id, why)
+
+    def log_unread_task(self, goal_id: str, task_id: str, err: Exception) -> None:
+        logging.getLogger("tests.notes").warning(
+            "goal %s: could not read notes review task %s: %s", goal_id, task_id, err
+        )
 
 
 def _start(notes: Notes, goal: dict, item: dict, tasks, events, asked_by: str | None = None) -> dict | None:
@@ -247,3 +256,15 @@ def test_the_review_run_never_asks_which_subject_it_has():
     imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names}
     assert "plan_review" not in imported and "plans" not in imported and "specs" not in imported
     assert isinstance(plan_review.PLAN, plan_review.Plan)
+
+
+def test_the_plans_log_lines_keep_their_file_and_words(caplog):
+    """System health knows a problem by its logger, file and words (problems.signature)."""
+    with caplog.at_level(logging.WARNING, logger="meta_harness.planner"):
+        plan_review.PLAN.log_runaway("g-1", "too many runs")
+        plan_review.PLAN.log_unread_task("g-1", "t-1", RuntimeError("down"))
+
+    assert [(r.name, r.levelname, r.msg, r.pathname.rsplit("/", 1)[-1]) for r in caplog.records] == [
+        ("meta_harness.planner", "ERROR", "goal %s: no plan review was started: %s", "plan_review.py"),
+        ("meta_harness.planner", "WARNING", "goal %s: could not read its plan review's task %s: %s", "plan_review.py"),
+    ]
