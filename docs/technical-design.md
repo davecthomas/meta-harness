@@ -1265,16 +1265,18 @@ serve leave them out (`store.TYPE_COLUMNS`). The planner's decisions still read 
 `intake.takes_in` and `goal_moves.watching`. The create route stores the type the goal's fields make it
 (`goal_types.for_new`) and its stop: `plan` for a plan-only goal, else the type's last stage. The create route and
 Build this plan write `plan_only` beside the stop (`goal_types.stop_fields`), so code from before still stops a
-plan-only goal. A goal from before these columns, or one old code makes during a deploy, has none of them:
+plan-only goal. A goal from before these columns, or one old code makes during a deploy, has none of them. As the
+planner starts, a pass stores the type of each goal that has none, once (`goal_types.store_worked_out`). For a goal
+old code makes after that, and for the stop and the stage of every goal from before, the module works them out:
 
-- `goal_types.of` works the type out from its fields. A watch of System health's label on a sysadmin goal is
+- `goal_types.worked_out` works the type out from its fields. A watch of System health's label on a sysadmin goal is
   `self_healing` (`self_healing.is_goal`), and any other watch is `watch`. A saved specification makes `spec`, a
   planned modality makes `describe`, and the rest are `issues`.
 - `goal_types.stops_after` reads `plan_only`, which says `plan`. A stored `plan` with `plan_only` false means old
   code's Build this plan cleared `plan_only`, so the goal builds.
 - `goal_types.stage` works the stage out from the status and the plan: `plan` before the plan's approval and during
-  Plan again, then `build`, unless the goal stops after `plan`. A goal from before plans were approved can be under
-  way, stalled, out of budget or met with no approved plan. Its status says it got past its plan, so it is in
+  Plan again, then `build`, unless the goal stops after `plan`. A goal made before plans needed approval can be
+  under way, stalled, out of budget or met with no approved plan. Its status says it got past its plan, so it is in
   `build`. Since no code writes `stage`, this is how it reads every goal's stage.
 
 ### Autonomy and approval

@@ -1296,6 +1296,8 @@ def create_app(
                 return
             started.append(passes.every("sweep", interval, sweep_turn))
             started.append(passes.once("titling of goals", title_untitled()))
+            # Each goal from before goal types stores the type it works as, once (goal_types.store_worked_out).
+            started.append(passes.once(goal_types.STORE_PASS, asyncio.to_thread(goal_types.store_worked_out)))
             if label_watch.every_seconds() > 0:
                 started.append(
                     passes.every(

@@ -125,7 +125,7 @@ def test_plan_only_decides_whether_a_goal_stops_after_its_plan_and_the_stored_st
         ({"status": "met", "plan_approved_at": "2026-12-01"}, "build"),
         # A goal that only plans stays in plan once its plan is approved, until Build this plan.
         ({"status": "paused", "plan_approved_at": "2026-12-01", "plan_only": True}, "plan"),
-        # Under way, stalled, out of budget or met with no approved plan: a goal from before plans were approved,
+        # Under way, stalled, out of budget or met with no approved plan: a goal made before plans needed approval,
         # past its plan. Met means Muxxy did the work.
         ({"status": "active", "plan_approved_at": None}, "build"),
         ({"status": "stalled", "plan_approved_at": None}, "build"),
@@ -184,6 +184,44 @@ def test_a_goal_with_no_stored_type_gets_it_worked_out_from_its_fields_and_its_s
         "self_healing": "self_healing",
         "describe-stored": "describe",
     }
+
+
+@pytest.mark.db
+def test_the_startup_pass_stores_the_type_of_each_goal_from_before_once_and_keeps_a_stored_one():
+    by = f"ana-{uuid.uuid4().hex[:6]}@example.com"
+    with db.connect(autocommit=True) as conn:
+        made = {
+            "issues": goal_rows.insert(conn, by),
+            "spec": goal_rows.insert(conn, by, modality="feature"),
+            "describe": goal_rows.insert(conn, by, label=None, modality="feature"),
+            "watch": goal_rows.insert(conn, by, watch=Jsonb(WATCH)),
+            "self_healing": goal_rows.insert(
+                conn,
+                by,
+                status="canceled",
+                label=HEALTH,
+                watch=Jsonb(WATCH),
+                audience=owners.SYSADMIN,
+                owner=owners.SYSTEM,
+            ),
+            # Its fields make it an issues goal, and the type it stores stays.
+            "describe-stored": goal_rows.insert(conn, by, goal_type="describe"),
+        }
+        specs.save(conn, made["spec"], "exports-prd.md", "Export the data.", by, specs.Lives(specs.UPLOAD))
+
+    assert goal_types.store_worked_out() >= 5
+
+    with db.connect() as conn:
+        found = {name: goal_types.stored(conn, goal_id).goal_type for name, goal_id in made.items()}
+    assert found == {
+        "issues": "issues",
+        "spec": "spec",
+        "describe": "describe",
+        "watch": "watch",
+        "self_healing": "self_healing",
+        "describe-stored": "describe",
+    }
+    assert goal_types.store_worked_out() == 0, "every goal stores its type now"
 
 
 @pytest.mark.db
