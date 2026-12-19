@@ -1466,8 +1466,7 @@ The document is the shared review run's second subject (`document_review.Documen
   Retry or Start over of the task of a fix Muxxy no longer runs (one left, landed or followed by a newer fix) runs
   nothing and points to the goal's page, whose steps depend on where the goal stands (`said.FIX_TASK_LEFT`,
   `tasks/service.py` `_fix_left`). Deprovisioning a user pauses their `reviewing` goals as it pauses the rest. Plan
-  again, and a saved
-  change to the goal, say to change the document and press Review again (`said.REVIEW_FIRST`).
+  again, and a saved change to the goal, say to change the document and press Review again (`said.REVIEW_FIRST`).
 
 The events are `document_review_started`, `document_review_finished`, `document_review_accepted` and
 `goal_stage_moved`.
@@ -1492,8 +1491,8 @@ and the review's round, and so one fix issue, never a second.
   makes a task of that kind only for a `reviewing` goal, and no other task for one: the review that asked for it
   stands in for the plan. That is the one task `sweep.new_task` makes for a goal with no approved plan. No task of
   another kind is ever made from a fix issue (`document_fix.filed_as`), and no sweep makes its canceled task again
-  from the issue, known by its kind. Its one path is the document's file. Its seed is the document as Muxxy read it, when the
-  pull request adds a new file: the Task API keeps it with the task, and serves it only from a read of its own
+  from the issue, known by its kind. Its one path is the document's file. Its seed is the document as Muxxy read
+  it, when the pull request adds a new file: the Task API keeps it with the task, and serves it only from a read of its own
   (`GET /v1/tasks/{id}/seed`, which the edge takes only from a service), since it may hold a whole document and
   every list of tasks holds the task's row.
   The task's prompt holds the locked skill `document-improve` (`config/skills/document-improve/`),

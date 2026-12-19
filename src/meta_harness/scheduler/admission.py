@@ -530,7 +530,7 @@ class Admission:
         # A goal in planning runs one kind of task: the planning task that drafts its issues. A goal reviewing its
         # document runs only that document's review runs and the task of its fix (`_while_reviewing`).
         planning = goal["status"] == "planning" and task.get("task_type") == "plan"
-        planning = planning or (goal["status"] == "reviewing" and _while_reviewing(goal, task))
+        planning = planning or (goal["status"] == "reviewing" and _while_reviewing(task))
         # A goal stopped by its budget that the budget policy no longer stops: its next sweep makes it active.
         if goal["status"] == "budget_exhausted" and goal.get("budget_policy") == "track":
             return Hold("goal_status", f"goal {goal_id} is starting again", {"goal_id": goal_id, "status": "active"})
@@ -589,7 +589,7 @@ async def _read(limit: int | Callable[[], int]) -> int:
     return limit if isinstance(limit, int) else await asyncio.to_thread(limit)
 
 
-def _while_reviewing(goal: dict, task: dict) -> bool:
+def _while_reviewing(task: dict) -> bool:
     """Whether a goal reviewing its document runs the task while it holds every other: a review of its document
     (planner/document_review.py) or its fix (planner/document_improve.py), with that task's own review and fix runs.
     The task's kind says which (kinds.WHILE_REVIEWING)."""
