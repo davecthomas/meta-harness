@@ -1353,8 +1353,9 @@ The document is the shared review run's second subject (`document_review.Documen
   reason, and the goal waits with Review again. One that fails before the plan plans the saved copy and logs a
   warning.
 - **Versions.** A version is the text's SHA-256 hash, and the row keeps where Muxxy read it beside it (`read_from`).
-  Muxxy reviews a version once (`planner.document_review`, one row per version). Review again on a version whose review
-  finished says to change the document first (`said.DOCUMENT_UNCHANGED`).
+  Muxxy reviews a version once by itself (`planner.document_review`, one row per version). A person's Review again on
+  a version whose review finished reviews it again as the next round in the same row, told the earlier findings
+  (`Document.reviews_again`). Review again while a review runs says so (`said.DOCUMENT_REVIEW_RUNNING`).
 - **Reviewers and limits.** The reviewers are the task policy's pull request reviewers, in order
   (`review_run.policy_reviewers`), as a plan review falls back to. Each review may spend what a plan review may.
   Reviews Muxxy starts by itself stop at the spec type's round limit (`config/goal_types.json`, `spec.round_limit`,
@@ -1363,7 +1364,8 @@ The document is the shared review run's second subject (`document_review.Documen
   which the run puts into the prompt (`review-document`). A later review gets the earlier findings, and marks each
   one fixed, revised or still open.
 - **The findings.** They are on the goal page (`GET /v1/goals/{id}/document-review`, drawn by
-  `DocumentReview.tsx`), grouped by the planner into blocking, advice and settled. An epic or issue also gets one
+  `DocumentReview.tsx`): the review run's `current`, with where the review stands, where Muxxy read the text, and the
+  findings grouped by the planner into blocking, advice and settled. An epic or issue also gets one
   comment with them through `outbound.prepare`, written as the model's.
 - **A finding that blocks.** The goal stays `reviewing` and waits. The need `review_document` (`actions.py`, served in
   `GET /v1/needs`) offers **Review again** (`POST /v1/goals/{id}/document-review`), which reads the document again
@@ -1837,7 +1839,8 @@ the creator's saved choice, whatever the autonomy.
 
 The review runs as the planner's one review run (`planner/review_run.py`), which reviews a subject and never asks
 which one it has. A subject has versions, a prompt, a skill, and a step to take with the findings. The plan is its
-subject (`plan_review.Plan`). The review run holds what any review needs. It pins the subject's reviewers in order
+first subject (`plan_review.Plan`), and a goal's document its second (`document_review.Document`,
+[Reviewing a document](#reviewing-a-document)). The review run holds what any review needs. It pins the subject's reviewers in order
 and starts a read-only planning task with the locked skill in its prompt. It reads what the reviewer recorded with
 `submit_review`, keeps one row for each version with its round, and cancels. It also says where a version's
 review stands (`standing`), serves the review as a page shows it (`current`), and runs the findings through the

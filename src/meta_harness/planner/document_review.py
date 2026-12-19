@@ -212,7 +212,7 @@ class Document:
         "policy's review.reviewers, then press Review again"
     )
     # What the reviewer wrote that people read: through the writing pass (review_run.written).
-    written_fields = ("says", "change")
+    written_fields: tuple[str, ...] = ("says", "change")
     # A person's Review again reviews a version whose review finished, as the next round.
     reviews_again = True
 
