@@ -96,7 +96,7 @@ async def check(goal: dict, tasks: Any, events: Any) -> None:
         mode = budget.mode_in_effect(goal)
         line = budget.block_at(max_usd, mode, goal["budget_overage_percent"])
         # A watching goal's budget is per month, so reaching it is recorded once a month. Any other goal's, once.
-        month = spend.month_start(now).date() if spend.watching(goal) else None
+        month = spend.month_start(now).date() if goal_types.takes_in(goal) else None
         reached = None
         if spent >= max_usd and not _recorded(goal, max_usd, month):
             # Recorded before it is saved as recorded: a failed emit is tried again at the next sweep.

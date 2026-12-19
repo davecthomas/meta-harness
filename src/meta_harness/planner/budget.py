@@ -24,7 +24,6 @@ budget_api.py does that.
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any
 
-from meta_harness.tasks import spend
 
 MODES = ("block", "warn")
 DEFAULT_MODE = "block"
@@ -88,9 +87,12 @@ def view(goal: dict, policy: str = "block", ceiling: Decimal | None = None) -> d
     blocked."""
     if ceiling is not None:
         capped(goal, ceiling)
+    # goal_types imports the store, which imports this module: it is imported where it is used.
+    from meta_harness.planner import goal_types
+
     goal["budget_policy"] = policy
-    # A goal that watches a label has its budget per calendar month (tasks.spend): the console says so.
-    goal["budget_period"] = "month" if spend.watching(goal) else None
+    # A goal whose issues come in by a watch has its budget per calendar month (tasks.spend): the console says so.
+    goal["budget_period"] = "month" if goal_types.takes_in(goal) else None
     mode = mode_in_effect(goal)
     line = block_at(goal["max_usd"], mode, goal["budget_overage_percent"])
     goal["budget_block_at"] = str(line) if line is not None else None

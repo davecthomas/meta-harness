@@ -39,7 +39,6 @@ from meta_harness.planner import (
 )
 from meta_harness import code_hosts
 from meta_harness.supervisor import failures, moves, rules
-from meta_harness.tasks import spend
 from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 
 log = logging.getLogger("meta_harness.planner")
@@ -1826,11 +1825,11 @@ def _held_said(link: dict | None) -> str:
 
 
 def _budget_said(goal: dict, watching: bool) -> str:
-    """The sentence of a goal's budget need. A goal that has or had a watch keeps a monthly budget (spend.watching),
-    so its work starts again next month. Stop watching takes no more issues and leaves that hold in place, so it
+    """The sentence of a goal's budget need. A goal whose issues come in by a watch, on or stopped, keeps a monthly
+    budget (goal_types.takes_in), so its work starts again next month. Stop watching takes no more issues and leaves that hold in place, so it
     is named only while the goal watches (watching: the need is WATCH_BUDGET)."""
     budget = f"${goal.get('max_usd')}"
-    monthly = spend.watching(goal)
+    monthly = goal_types.takes_in(goal)
     month = " for this month" if monthly else ""
     if goal.get("status") != "budget_exhausted" and goal.get("budget_state") == "over":
         return f"The goal is past its budget of {budget}{month} and keeps running."

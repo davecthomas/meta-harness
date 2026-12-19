@@ -21,8 +21,11 @@ from .test_planner import migrated, registry  # noqa: F401 - fixtures
 
 
 def _watch(goal: dict) -> None:
+    """Makes the goal one that watches its label: its watch, and the type that goes with it (goal_types.WATCH), as a
+    goal made to watch has. No route adds a watch to a goal made without one."""
     with db.session(autocommit=True) as conn:
         store.set_watch(conn, goal["id"], {"repos": [], "since": "2025-01-01T00:00:00+00:00", "stopped_at": None})
+        conn.execute("UPDATE planner.goal SET goal_type = 'watch' WHERE id = %s", (goal["id"],))
 
 
 def _run(events, tasks, goal: dict, usd: str, at: datetime) -> None:
