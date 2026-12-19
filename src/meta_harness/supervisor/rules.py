@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from meta_harness import errors, outside, shown
+from meta_harness import errors, outside, said, shown
 from meta_harness.supervisor import failures, moves, pulls
 
 OWNERS = ("workflow", "scheduler", "planner", "supervisor", "operator", "outside")
@@ -159,8 +159,8 @@ ENDED = {"canceled": "was canceled", "met": "was completed", "left": "no longer 
 STOPPED = ("canceled", "left")
 # The goals whose sweep moves their tasks.
 SWEPT = ("active", "budget_exhausted")
-# What the owner of a goal in its document's review does to let its tasks start.
-REVIEWING_ASK = "Settle the goal's document review on its page, then approve its plan."
+# What the owner of a goal in its document's review does to let its tasks start: the goal_reviewing kind's step.
+REVIEWING_ASK = said.KINDS["goal_reviewing"].next
 WAITING_ON = ("", "budget", "review", "operator_review", "workflow_change")
 # What the supervisor does itself. None: nothing, someone else has the task.
 ACTIONS = (

@@ -7,6 +7,7 @@ planner/needs.py). So the goal's banner and its list of needs never disagree: th
 you exactly when nothing moves and the list asks for something (docs/specs/needs-one-place.md, "One decider").
 """
 
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from meta_harness import outside, said
@@ -24,38 +25,36 @@ STATES = ("moving", "needs_you", "outside", "held", "idle", "done")
 
 HELD = {
     "paused": ("it is paused", "Resume the goal to let its tasks start."),
-    "reviewing": ("it is reviewing its document", "Its findings show on its page once the review ends."),
+    "reviewing": said.stage("review", "works"),
     "planning": ("it is planning", "Approve its plan, or ask for a new one, on its page."),
     "stalled": ("it is stalled", "Resume the goal."),
     "budget_exhausted": ("it is stopped by its budget", "Raise its budget on its page to let it go on."),
 }
-
-
-# A reviewing goal in its improve stage: Muxxy is fixing its document in a pull request (planner/document_improve.py).
-IMPROVING = ("it is fixing its document", "Muxxy reviews it again once the pull request that fixes it merges.")
-# A reviewing goal in its improve stage whose fix merged: Muxxy reads the document where it lives, then reviews it.
-FIX_MERGED = ("its document's fix merged", "Muxxy reads the document and reviews it again.")
-
-# What a goal whose document's review waits on its owner asks (actions.REVIEW_DOCUMENT).
-REVIEW_ASK = "Change the document and press Review again, or accept it as it is, on its page."
 # What a goal that needs its owner for more than one thing asks.
 ASKS = "Each one says what to do. The goal goes on as soon as one of them is done."
-# What a goal whose fix of its document ended without landing asks (actions.IMPROVE_AGAIN).
-IMPROVE_ASK = "Press Improve again, Review again or Accept as it is on its page."
+
+
+@dataclass(frozen=True)
+class OfStage:
+    """What a goal working a stage of its document says of where it stands (stages.Stage.standing): the action of the
+    stage's need, the reason and step while that need waits on its owner, and the reason and step while Muxxy works
+    (said.stage)."""
+
+    action: str
+    waits: tuple[str, str]
+    works: tuple[str, str]
 
 
 def of(
     status: str,
     tasks: list[dict[str, Any]],
     needs: Callable[[], list[dict]],
-    improving: bool = False,
-    merged: bool = False,
+    stage: OfStage | None = None,
 ) -> dict[str, Any]:
     """The goal's standing: {state, reason, ask, moving, outside, said}, from its status, its current tasks
     (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
-    than the tasks. outside is the id of the system outside Muxxy most of its tasks wait on, or None. improving: the
-    goal is reviewing in its improve stage (goal_types.improving), so its held sentence says Muxxy is fixing its
-    document; merged: and that fix merged (document_improve.merged), so it says Muxxy reads the document again."""
+    than the tasks. outside is the id of the system outside Muxxy most of its tasks wait on, or None. stage: what the
+    stage of its document a reviewing goal works says of it (stages.standing)."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")
     system = waits_on(tasks)
@@ -67,10 +66,8 @@ def of(
             return _standing("needs_you", "its plan waits for you", HELD["planning"][1], moving, system)
     if status == "reviewing":
         asked = needs()
-        if needs_list.review_waits(asked):
-            return _standing("needs_you", "its document's review waits for you", REVIEW_ASK, moving, system)
-        if needs_list.improve_waits(asked):
-            return _standing("needs_you", "its document's fix did not land", IMPROVE_ASK, moving, system)
+        if stage is not None and any(need["action"] == stage.action for need in asked):
+            return _standing("needs_you", *stage.waits, moving, system)
         # A need of one of its tasks: most often the merge of the pull request that fixes its document, which waits
         # on its owner at Chill and Standard, and at every level when it changes another file.
         current = {task["id"] for task in tasks}
@@ -81,8 +78,8 @@ def of(
             return _standing(
                 "needs_you", f"it needs you for {_count(len(of_tasks), 'thing', 'things')}", ASKS, moving, system
             )
-        if improving:
-            return _standing("held", *(FIX_MERGED if merged else IMPROVING), moving, system)
+        if stage is not None:
+            return _standing("held", *stage.works, moving, system)
     if status in HELD:
         return _standing("held", *HELD[status], moving, system)
     if moving:

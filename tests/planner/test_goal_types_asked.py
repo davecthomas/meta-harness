@@ -448,7 +448,7 @@ def test_a_goals_row_answers_as_its_stored_columns_say_for_each_type_and_each_st
             assert goal_types.kept_in(row) == goal_types.stored(conn, goal_id), goal_id
             assert goal_types.takes_in(row) == (kind in goal_types.WATCHING), goal_id
             assert goal_types.stops_after_plan(row) == (stop == goal_types.PLAN), goal_id
-            assert served["stage"] == goal_types.stage(conn, row), goal_id
+            assert served["stage"] == goal_types.stage_from(row, goal_types.stored(conn, row["id"])), goal_id
             stopped = row["status"] == "paused" and row["plan_approved_at"] and stop == goal_types.PLAN
             assert served["ending"] == (goal_types.PLANNED if stopped else None), goal_id
             assert not {"goal_type", "stops_after"} & set(served), goal_id

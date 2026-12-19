@@ -233,7 +233,6 @@ export interface GoalTypeShown {
   says?: string;
   stages: Stage[];
   may_stop_after: Stage[];
-  comes_from: string;
   sysadmin: boolean;
 }
 

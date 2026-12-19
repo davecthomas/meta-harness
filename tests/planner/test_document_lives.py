@@ -115,9 +115,26 @@ async def test_a_changed_text_is_saved_with_the_specifications_first_author(monk
         document_lives.specs, "save", lambda conn, goal_id, name, body, who, lives: saved.append((name, body, who))
     )
 
-    refreshed = await document_lives.refresh(GOAL, Tracker(issue=_issue("new")), "muxxy")
+    told: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        document_lives, "_READ_HOOKS", [lambda goal, version, events: told.append((goal["id"], version))]
+    )
 
-    assert refreshed is not None
-    spec, read_from = refreshed
+    current = await document_lives.read(GOAL, Tracker(issue=_issue("new")), "muxxy", events=None)
+
+    assert current is not None
     assert saved == [("exports.md", "new", "ann")], "who saved the document, not the reader who found it changed"
-    assert (spec["text"], read_from) == ("new", f"{REF} as updated 2026-12-18T10:00:00Z")
+    assert (current.spec["text"], current.read_from) == ("new", f"{REF} as updated 2026-12-18T10:00:00Z")
+    assert current.version == document_lives.version("new"), "its version is its text's hash"
+    assert told == [(GOAL["id"], current.version)], "each read is told to what follows a read"
+
+
+async def test_an_unreadable_document_is_told_to_nothing(monkeypatch):
+    monkeypatch.setattr(document_lives.specs, "of", lambda goal_id: dict(SPEC))
+    told: list[str] = []
+    monkeypatch.setattr(document_lives, "_READ_HOOKS", [lambda goal, version, events: told.append(version)])
+
+    with pytest.raises(document_lives.Unreadable):
+        await document_lives.read(GOAL, Tracker(issue=_issue("")), "muxxy", events=None)
+
+    assert told == [], "the saved text is left as it was, and no read happened"

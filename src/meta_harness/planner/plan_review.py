@@ -35,7 +35,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from meta_harness import db, goal_repos, prompts
+from meta_harness import db, goal_repos, prompts, said
 from meta_harness.planner import plan_pass, planning, planning_spend, plans, review_run, specs
 from meta_harness.planner.tracker import task_text
 
@@ -344,11 +344,7 @@ class Plan:
     ref = REF
     started, finished = "plan_review_started", "plan_review_finished"
     written_fields: tuple[str, ...] = ("says", "change")
-    no_reviewer = (
-        "no reviewer of another model family than the planner's is configured, so the plan was not reviewed. "
-        "Add one to the task policy's review.reviewers, or to the planning configuration's "
-        "adversarial_review.reviewers"
-    )
+    no_reviewer = said.NO_PLAN_REVIEWER
     # A version's finished review is its last: an operator's edit makes the version that is reviewed next.
     reviews_again = False
     restarts = planning_spend.PLAN_AGAIN

@@ -1,8 +1,8 @@
 """One review run for every review the planner starts before work is built from what it reviews.
 
 A review run reviews a subject: something with versions, a prompt, a skill, and a step to take with the findings.
-The plan is its subject (plan_review.py). This module holds what every review run needs, and never asks which
-subject it has:
+A goal's plan is one subject (plan_review.py) and a goal's document the other (document_review.py). This module holds
+what every review run needs, and never asks which subject it has:
 
 - the reviewers in order: the subject names them, and the task pins every one in that order, so the run moves to
   the next when one cannot go on. The review records the first;
@@ -168,7 +168,9 @@ def register(subject: _S) -> _S:
 def check_settings() -> None:
     """Raises RuntimeError when a subject's skill is missing or not locked, or when no subject is registered."""
     if not SUBJECTS:
-        raise RuntimeError("no review subject is registered: the planner imports plan_review before it starts")
+        raise RuntimeError(
+            "no review subject is registered: the planner imports plan_review and document_review before it starts"
+        )
     shipped_skills.check_locked([subject.skill for subject in SUBJECTS.values()])
 
 

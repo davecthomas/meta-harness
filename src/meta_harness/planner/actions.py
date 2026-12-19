@@ -15,7 +15,6 @@ import re
 import threading
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 from meta_harness import fallback, github_user, outside, shown
 from meta_harness import said as plain_words
@@ -765,9 +764,7 @@ def for_goal(
     *,
     now: datetime | None = None,
     limits: list[dict] | None = None,
-    review: dict | None = None,
-    improve: dict | None = None,
-    fixable: bool = False,
+    stage: list[dict] | None = None,
 ) -> list[dict]:
     """What the goal needs from the operator now, from its records alone, each as the action a page offers:
     most urgent first, `MAX_FOR_GOAL` at most. No model has a say, so a page that lists goals (the Overview)
@@ -786,10 +783,9 @@ def for_goal(
     limits: the repos whose time limit this goal's operator is asked to have raised (check_limits.for_goal), each as
     its need.
 
-    review: what the goal's document review asks its owner (document_review.asks): how many findings block, or why
-    it did not finish. None while it asks nothing. improve: why its fix of its document ended without landing
-    (document_improve.asks). fixable: Improve this document would leave Muxxy something to fix
-    (document_improve.fixable).
+    stage: what the stages of the goal's document ask its owner (stages.asks), each as its need: the stage's own
+    (REVIEW_DOCUMENT, IMPROVE_AGAIN), or the next stage's button of a goal that stopped after one (IMPROVE_DOCUMENT,
+    PLAN_DOCUMENT). They wait on its owner whatever the goal's autonomy.
 
     Each is what `actionable` answers, with the goal it is about (`goal_id`) and that goal's label, which
     splitting a held issue needs."""
@@ -844,34 +840,10 @@ def for_goal(
     # plan. A YOLO goal waits for it too, since building is what its owner chose not to do yet.
     if goal_moves.planned_only(goal):
         found.insert(0, {"what": "", "ref": "", "action": "build_plan", "task_id": "", "pr_url": ""})
-    # The person asked for a review or an improvement only: it is done, and nothing more happens until they press
-    # the next stage's button.
-    if goal_types.next_stage(goal) in (goal_types.IMPROVE, goal_types.PLAN):
-        ended: dict[str, Any] = {"ending": goal_types.ending(goal) or ""}
-        if goal_types.next_stage(goal) == goal_types.IMPROVE:
-            # Whether the press leaves Muxxy something to fix: its sentence says so when it does not.
-            ended["fixes"] = bool(fixable)
-        action = IMPROVE_DOCUMENT if goal_types.next_stage(goal) == goal_types.IMPROVE else PLAN_DOCUMENT
-        found.insert(0, {"what": "", "ref": "", "action": action, "task_id": "", "pr_url": "", **ended})
-    # A document review that blocks waits on its owner, as a plan's approval does, whatever the goal's autonomy.
-    if review:
-        wait = {"what": "", "ref": "", "action": REVIEW_DOCUMENT, "task_id": "", "pr_url": ""}
-        found.insert(
-            0,
-            {
-                **wait,
-                "blocking": int(review.get("blocking") or 0),
-                "why": str(review.get("why") or ""),
-                "questions": bool(review.get("questions")),
-                "improve": bool(review.get("improve")),
-                "limit": int(review.get("limit") or 0),
-                "merged": bool(review.get("merged")),
-            },
-        )
-    # A fix of the document that ended without landing waits on its owner, whatever the goal's autonomy.
-    if improve:
-        wait = {"what": "", "ref": "", "action": IMPROVE_AGAIN, "task_id": "", "pr_url": ""}
-        found.insert(0, {**wait, "why": str(improve.get("why") or "")})
+    # A stage of the goal's document waits on its owner, as a plan's approval does, or the person asked for a review
+    # or an improvement only: it is done, and nothing more happens until they press the next stage's button.
+    for need in reversed(stage or []):
+        found.insert(0, {"what": "", "ref": "", "task_id": "", "pr_url": "", **need})
     # A waiting goal whose awaited goal stopped: it would wait on a goal that is not moving. It may start now when
     # its start finds something to plan. Otherwise the step is the stopped goal's, and the need opens that goal.
     if stuck := stuck_awaited(goal, awaited or []):

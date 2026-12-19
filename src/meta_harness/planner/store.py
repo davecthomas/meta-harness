@@ -413,7 +413,7 @@ def update(
 
     only_if: change nothing unless the goal's status is this one when its row is locked. stage_was: change nothing
     unless the goal's stage column holds this (None for none) when its row is locked, so two passes moving a goal's
-    stage at once make one move (goal_types.move).
+    stage at once make one move (goal_types.advance).
 
     A goal with no label needs picked issues, ones an operator added by ref, so it still has issues to take
     in: a label goes to None, or a labelless goal's repos change, only when it holds one in its repos.

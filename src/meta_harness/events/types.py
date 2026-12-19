@@ -1967,12 +1967,27 @@ REGISTRY: list[EventType] = [
             ["goal_id", "round", "version", "state", "why"],
         ),
     ),
-    # A goal moved from one stage of its type to the next (planner/goal_types.py move).
+    # A goal moved from one stage of its type to the next (planner/goal_types.py advance).
     EventType(
         "goal_stage_moved",
         1,
         _object(
             {"goal_id": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"}},
+            ["goal_id", "from", "to"],
+        ),
+    ),
+    # The version that also records a goal that ended at the stage it stops after: `to` is that stage, which it may
+    # have moved to from the one before, and `ending` how the stage ended (goal_types.REVIEW_ENDINGS). A move has none.
+    EventType(
+        "goal_stage_moved",
+        2,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+                "ending": {"type": ["string", "null"]},
+            },
             ["goal_id", "from", "to"],
         ),
     ),

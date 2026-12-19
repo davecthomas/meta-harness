@@ -604,7 +604,7 @@ def test_the_scheduler_admits_a_document_review_by_the_ref_the_review_run_makes(
 
     assert document_review.REF == admission.DOCUMENT_REVIEW_REF, "one constant"
     assert admission._document_review({"task_type": "plan", "external_ref": ref})
-    assert document_review.is_review({"external_ref": ref})
+    assert admission.DOCUMENT_REVIEW.search(ref)
 
 
 async def test_a_goal_improving_its_document_runs_its_fix_task_and_no_other(repo):

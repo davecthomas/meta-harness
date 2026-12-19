@@ -14,13 +14,12 @@ with what to do. Folders of other people's code are left out of the list, since 
 """
 
 from meta_harness import errors
-import base64
 from collections.abc import Awaitable, Callable
 
 from fastapi import Depends, FastAPI, Query
 
 from meta_harness import code_hosts, local_repos
-from meta_harness.planner import specs
+from meta_harness.planner import document_lives, specs
 
 EXTENSIONS = specs.EXTENSIONS
 # Folders whose documents are someone else's, or built: never a goal's specification.
@@ -104,21 +103,17 @@ def register(
             found = await code_hosts.of().file(repo, path)
         except code_hosts.CodeHostError as err:
             raise failed(repo, path, err) from err
-        if not isinstance(found, dict) or found.get("type") != "file":
-            raise errors.YoursToFix(f"{path} in {repo} is a folder, not a file: pick a file in it")
-        if found.get("encoding") != "base64" or not found.get("content"):
-            # GitHub leaves the content out of a file over a megabyte.
-            raise errors.YoursToFix(
-                f"{path} is too large to be a specification ({specs.MAX_CHARS:,} characters at most): split it into one file per goal"
-            )
         try:
-            text = base64.b64decode(found["content"]).decode("utf-8")
-        except (ValueError, UnicodeDecodeError) as err:
-            raise errors.YoursToFix(
-                f"{path} is not a text file: pick the Markdown or text file that holds the specification"
-            ) from err
-        if not text.strip():
-            raise errors.YoursToFix(f"{path} is empty: pick the file that holds the specification")
+            text = document_lives.text_of(found)
+        except document_lives.NotText as err:
+            said_of = {
+                document_lives.FOLDER: f"{path} in {repo} is a folder, not a file: pick a file in it",
+                # GitHub leaves the content out of a file over a megabyte.
+                document_lives.TOO_LARGE: f"{path} is too large to be a specification ({specs.MAX_CHARS:,} characters at most): split it into one file per goal",
+                document_lives.BINARY: f"{path} is not a text file: pick the Markdown or text file that holds the specification",
+                document_lives.EMPTY: f"{path} is empty: pick the file that holds the specification",
+            }
+            raise errors.YoursToFix(said_of[err.reason]) from err
         if len(text) > specs.MAX_CHARS:
             raise errors.YoursToFix(
                 f"{path} is {len(text):,} characters, and a specification holds {specs.MAX_CHARS:,} at most: split it into one file per goal"

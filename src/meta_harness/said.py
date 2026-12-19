@@ -2200,22 +2200,17 @@ def awaited(
     planning: bool = False,
     stop: str | None = None,
     approves_itself: bool = False,
-    reviewing: bool = False,
-    improving: bool = False,
+    stage: str = "",
 ) -> dict[str, Any]:
     """What a goal's page says of the work it waits for: the sentences for a goal with no tasks and for one with
     no issues, each served with `until`, the time of the goal's next sweep. That is the last sweep's time plus the
     planner's interval; with no sweep yet, or no timed sweep, no time is promised. planning: the goal's plan
-    waits for approval, which only then its tasks wait on. stop: the stage the goal stops after (goal_types.stop_of),
-    which words its plan's and its review's wait: one that stops after its plan writes issues and builds nothing, and
-    one that stops after its review is not planned. approves_itself: Muxxy approves the plan (YOLO), not the goal's
-    owner. reviewing: the goal's document is reviewed before it is planned. improving: the goal's document is fixed
-    in a pull request (goal_types.IMPROVE)."""
-    if reviewing and improving:
-        return {"tasks": served("", "goal_improve_awaited"), "issues": served("", "goal_improve_awaited")}
-    if reviewing:
-        kind = "goal_review_only_awaited" if stop == "review" else "goal_review_awaited"
-        return {"tasks": served("", kind), "issues": served("", kind)}
+    waits for approval, which only then its tasks wait on. stop: the stage the goal stops after (goal_types.stop_of):
+    one that stops after its plan writes issues and builds nothing. approves_itself: Muxxy approves the plan (YOLO),
+    not the goal's owner. stage: for a goal working a stage of its document, the kind that says what it waits for
+    (planner/stages.py Stage.awaited, which reads the stop too), which both sentences are."""
+    if stage:
+        return {"tasks": served("", stage), "issues": served("", stage)}
     facts: dict[str, Any] = {}
     try:
         when = datetime.fromisoformat(swept_at).astimezone(UTC) + timedelta(seconds=interval) if swept_at else None
@@ -2283,6 +2278,48 @@ def ending(kind: str | None, open_findings: int = 0) -> str:
     return ENDINGS.get(kind, "")
 
 
+# Where a goal working a stage of its document stands (planner/stages.py), by stage and state: the reason its banner
+# gives and the step it asks (goal_standing.py). waits: the stage's need waits on its owner. works: Muxxy works the
+# stage. merged: the fix of the improve stage merged, and Muxxy reads the document again.
+STAGE_STANDING = {
+    ("review", "waits"): (
+        "its document's review waits for you",
+        "Change the document and press Review again, or accept it as it is, on its page.",
+    ),
+    ("review", "works"): ("it is reviewing its document", "Its findings show on its page once the review ends."),
+    ("improve", "waits"): (
+        "its document's fix did not land",
+        "Press Improve again, Review again or Accept as it is on its page.",
+    ),
+    ("improve", "works"): (
+        "it is fixing its document",
+        "Muxxy reviews it again once the pull request that fixes it merges.",
+    ),
+    ("improve", "merged"): ("its document's fix merged", "Muxxy reads the document and reviews it again."),
+}
+
+
+def stage(name: str, state: str) -> tuple[str, str]:
+    """Where a goal working its document's stage `name` stands in `state` (STAGE_STANDING): the reason and the step."""
+    return STAGE_STANDING[(name, state)]
+
+
+def document_unread(err: object) -> str:
+    """Why a review of the goal's document did not start: the document could not be read where it lives
+    (document_review.start)."""
+    return f"the document was not reviewed: {err}. Fix the document where it lives, then press Review again"
+
+
+# Why a review did not start: the task policy names no reviewer for it (review_run.Subject.no_reviewer).
+NO_PLAN_REVIEWER = (
+    "no reviewer of another model family than the planner's is configured, so the plan was not reviewed. "
+    "Add one to the task policy's review.reviewers, or to the planning configuration's "
+    "adversarial_review.reviewers"
+)
+NO_DOCUMENT_REVIEWER = (
+    "no pull request reviewer is set in the task policy, so the document was not reviewed. Add one to the task "
+    "policy's review.reviewers, then press Review again"
+)
 # A document review's answers to its owner (planner/document_review.py).
 NOT_REVIEWING = "This goal is not reviewing its document now. Reload the page to see what it can do."
 DOCUMENT_REVIEW_RUNNING = "A review of the document is running now. Its findings show on the goal's page when it ends."
@@ -2398,6 +2435,13 @@ def improve_waits(why: str) -> str:
 
 
 # The improve stage's answers to its owner (planner/document_improve.py).
+
+
+def fix_not_rerun(err: object) -> str:
+    """Why Improve again did not run the fix again: the Task API would not retry its task (document_improve.again)."""
+    return f"The fix could not run again: {err}. Try again in a minute."
+
+
 FIX_RUNNING = (
     "Muxxy is fixing the document in a pull request now. Review again and Accept as it is come back once that pull "
     "request merges or closes."
@@ -2426,7 +2470,7 @@ def fix_left(who: str, accepted: bool) -> str:
 
 def fix_unread(why: str, blocking: int) -> str:
     """What a goal says when Muxxy's fix of its document merged and the document could not be read where it lives
-    after, past the time Muxxy reads it again, so the next review did not start (document_improve.unread): why, how
+    after, past the time Muxxy reads it again, so the next review did not start (document_fix.unread): why, how
     many findings still block, and its two buttons."""
     reason = _as_clause(why) if why.strip() else "it gave no reason"
     still = ""
@@ -2460,6 +2504,15 @@ FIX_LANDED = "Muxxy's fix of the document merged, and the document's next review
 FIX_ISSUE_TITLE = "Improve {path} as its review asks"
 
 
+def fix_checks(path: str) -> list[str]:
+    """The acceptance checks of a fix of the document at `path`: the fix issue's (fix_issue_body) and its task's
+    (document_improve.file_fix)."""
+    return [
+        f"The pull request changes only {path}.",
+        "Each finding with a fix is in the document at the lines it names, or the pull request says why it is not.",
+    ]
+
+
 def fix_issue_body(path: str, repo: str, review: int, ids: list[str], new: bool) -> str:
     """The body of the fix issue for one review of a goal's document: the document's path, the review it settles, its
     acceptance checks and a Paths: line that names only the document. new: the pull request adds the document as a new
@@ -2476,9 +2529,8 @@ def fix_issue_body(path: str, repo: str, review: int, ids: list[str], new: bool)
         f"{path} and changes no other file.{added}\n\n"
         f"It settles review {review} of the document, findings {settles}.\n\n"
         "## Acceptance checks\n\n"
-        f"- The pull request changes only {path}.\n"
-        "- Each finding with a fix is in the document at the lines it names, or the pull request says why it is not.\n"
-        "- Muxxy posts each question left for the author on the pull request.\n\n"
+        + "".join(f"- {check}\n" for check in fix_checks(path))
+        + "- Muxxy posts each question left for the author on the pull request.\n\n"
         f"Paths: {path}\n"
     )
 
