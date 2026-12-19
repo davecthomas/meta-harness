@@ -448,6 +448,19 @@ def test_an_upload_and_an_issue_keep_where_they_live(world):
     assert _kept(client, by_ref_alone) == ("issue", None, None, bare)
 
 
+def test_a_file_whose_path_the_read_of_a_file_refuses_is_kept_as_an_upload(world):
+    client, *_ = world
+
+    def kept(name: str) -> tuple:
+        return _kept(client, _goal(client, spec={"name": name, "text": SPEC, "source": "file", "repo": REPO}))
+
+    assert kept("../secrets.md") == ("upload", None, None, None)
+    assert kept("docs/../../secrets.md") == ("upload", None, None, None)
+    assert kept("docs/exports.json") == ("upload", None, None, None)
+    # The path as the read of a file takes it.
+    assert kept(" /docs/exports-prd.MD ") == ("file", REPO, "docs/exports-prd.MD", None)
+
+
 def test_a_spec_saved_with_no_source_counts_as_an_upload(world):
     from meta_harness import db
 

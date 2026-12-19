@@ -1210,7 +1210,8 @@ A goal from before this field has a source only if it has a saved specification.
 A goal's specification (`planner.goal_spec`, `planner/specs.py`) keeps its name, its text and where the document
 lives (`specs.Lives`): `file`, with the repo as the goal names it and the file's path; `issue`, with its ref; or
 `upload`. Which spec? (`SpecField.tsx`) sends the source, and a file's repo (`specs.SpecIn`). The planner keeps a
-file whose repo the goal does not name as an upload, so Muxxy never reads a repo the goal does not name. A
+file as an upload when the goal does not name its repo, or when the read of a file would refuse its path
+(`specs.file_path`: a `..`, or no Markdown or text extension). So Muxxy never reads a file the goal does not name. A
 specification from before the source column, or sent with none, counts as an upload. The create route and the draft
 from a specification (`spec_draft.py`) both check it with `specs.check`: each refuses a source that does not match
 the rest of the specification, and says what to send.

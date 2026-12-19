@@ -39,6 +39,8 @@ from meta_harness.planner.tracker import task_text
 MAX_CHARS = 200_000
 # The most of it a planning prompt carries, unless the planning configuration's spec_chars says otherwise.
 PROMPT_CHARS = 60_000
+# The files a specification may be: Markdown or text (spec_files.py lists and reads them).
+EXTENSIONS = (".md", ".markdown", ".mdx", ".txt")
 # Where a specification lives: a file in one of the goal's repos, an issue of its tracker, or an upload.
 Source = Literal["file", "issue", "upload"]
 FILE: Source = "file"
@@ -99,16 +101,27 @@ def check(spec: SpecIn) -> None:
         raise errors.YoursToFix(SOURCE_MISMATCH)
 
 
+def file_path(path: str) -> str | None:
+    """The path of a file in a repo that a specification may be, as the read of one takes it: no leading slash, no
+    `..` and a Markdown or text extension. None for any other."""
+    path = path.strip().lstrip("/")
+    if ".." in path.split("/") or not path.lower().endswith(EXTENSIONS):
+        return None
+    return path
+
+
 def file_lives(spec: SpecIn, names: list[str]) -> Lives:
     """Where a specification sent as text lives: the file it was read from, in the repo as the goal names it, or an
-    upload. A file whose repo the goal does not name is kept as an upload, the copy it was sent, so Muxxy never
-    reads or changes a repo the goal does not name for it. One sent with no source keeps none."""
+    upload. A file whose repo the goal does not name, or whose path the read of a file would refuse (file_path), is
+    kept as an upload, the copy it was sent, so Muxxy never reads or changes a file the goal does not name for it.
+    One sent with no source keeps none."""
     if spec.source != FILE:
         return Lives(spec.source)
     repo = next((name for name in names if name.lower() == str(spec.repo).strip().lower()), None)
-    if repo is None:
+    path = file_path(spec.name or "")
+    if repo is None or path is None:
         return Lives(UPLOAD)
-    return Lives(FILE, repo=repo, path=str(spec.name).strip())
+    return Lives(FILE, repo=repo, path=path)
 
 
 def save(conn: psycopg.Connection, goal_id: str, name: str, body: str, who: str, lives: Lives) -> None:
