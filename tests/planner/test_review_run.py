@@ -39,7 +39,7 @@ class Notes:
     ref = "note-review"
     started, finished = "note_review_started", "note_review_finished"
     no_reviewer = "no reviewer is set for notes. Add one to the notes' reviewers"
-    written_fields = ("says",)
+    written_fields: tuple[str, ...] = ("says",)
     reviews_again = True
 
     def __init__(self, since: int = 0) -> None:
@@ -381,6 +381,7 @@ def test_cancel_ends_the_running_review_and_keeps_what_it_recorded(run):
 
     row = review_run.cancel(run.subject, run.goal["id"], run.tasks, run.log, "dave", "edited")
 
+    assert row is not None
     assert run.tasks.tasks[task["id"]]["status"] == "canceled"
     assert row["state"] == "canceled" and row["summary"] == "One problem." and row["findings"][0]["id"] == run.id(1, 1)
     assert run.rows()[0]["state"] == "canceled"
@@ -411,6 +412,7 @@ def test_standing_and_current_say_where_the_review_stands_and_what_it_found(run,
 
     assert review_run.standing(run.subject, run.goal, item) == review_run.DONE
     review = review_run.current(run.subject, run.goal["id"])
+    assert review is not None
     assert (review["reviewer"], review["model"], review["rounds"], review["state"]) == (FIRST, "m", 1, "done")
     assert review["counts"] == {"found": 2, "fixed": 0, "open": 1, "advice": 1, "dismissed": 0}
     assert review["findings"][0]["says"] == "WRONG." and "shown_says" not in review["findings"][0], "as served"
@@ -535,12 +537,14 @@ def test_rounds_and_earlier_findings_are_this_run_of_reviews_own(world, register
     client, events, _, tasks = world
     goal, log = _goal(client, _feature(client, autonomy="ask")), CheckedEvents(events)
     first = asyncio.run(review_run.start(registered, goal, {"version": 1, "text": "Notes."}, tasks, log))
+    assert first is not None
     events.emit("review_submitted", {"summary": "", "findings": [{"body": "Old."}]}, task_id=first["id"])
     first["status"] = "closed"
     asyncio.run(review_run.collect(registered, goal, tasks, log))
     registered.since = 2
 
     second = asyncio.run(review_run.start(registered, goal, {"version": 2, "text": "Notes."}, tasks, log))
+    assert second is not None
     assert registered.rows(goal["id"])[-1]["round"] == 1, "counted over this run's reviews, not every review"
     assert second["description"].endswith("Earlier: "), "the review before this run is not shown"
     previous = [{"id": "n1-1", "fixed": True}]

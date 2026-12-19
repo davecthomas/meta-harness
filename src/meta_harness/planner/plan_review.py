@@ -343,7 +343,7 @@ class Plan:
     table = "plan_review"
     ref = REF
     started, finished = "plan_review_started", "plan_review_finished"
-    written_fields = ("says", "change")
+    written_fields: tuple[str, ...] = ("says", "change")
     no_reviewer = (
         "no reviewer of another model family than the planner's is configured, so the plan was not reviewed. "
         "Add one to the task policy's review.reviewers, or to the planning configuration's "
