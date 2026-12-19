@@ -55,10 +55,6 @@ from meta_harness.supervisor import failures
 
 log = logging.getLogger("meta_harness.planner")
 
-# The goals that can need the operator: every one that is not over. A paused goal's work waits on its resume,
-# except a goal that only planned, which waits for Build this plan (goal_moves.planned_only), and a goal that
-# waits for others, whose need may be Start now (start_after.py).
-OPEN = ("reviewing", "planning", "active", "stalled", "budget_exhausted")
 # Every need of a goal, not the few a row on a page shows.
 ALL = 50
 # How many goals' needs are read at once (gather_both). Each goal waits on the Task API and the database, and one
@@ -166,7 +162,11 @@ def asks_of(goal: dict) -> bool:
     stage's button (Plan this document, Build this plan), or it waits to start after other goals. A paused goal holds
     its work on purpose and asks only for its Resume, which its page says. The list of needs and the goal's Board read
     this one rule, so the header's count and the Board's Needs attention never disagree."""
-    return goal["status"] in OPEN or goal_moves.stopped_after_stage(goal) or bool(goal.get("start_after"))
+    return (
+        goal["status"] in store.RUNNING_GOAL_STATUSES
+        or goal_moves.stopped_after_stage(goal)
+        or bool(goal.get("start_after"))
+    )
 
 
 def plan_waits(found: list[dict]) -> bool:
@@ -319,7 +319,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     found: list[dict] = []
     held: list[dict] = []
     with db.session(autocommit=True) as conn:
-        goals = [goal for goal in store.list_goals(conn, [*OPEN, "paused"]) if asks_of(goal)]
+        goals = [goal for goal in store.list_goals(conn, list(store.OPEN_GOAL_STATUSES)) if asks_of(goal)]
     if goals:
         # Each goal in a copy of the caller's context, so it is read as the same work, by the same reader.
         with ThreadPoolExecutor(max_workers=GOALS_AT_ONCE, thread_name_prefix="needs") as pool:

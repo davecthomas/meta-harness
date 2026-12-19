@@ -70,8 +70,6 @@ log = logging.getLogger("meta_harness.planner")
 EVENT = "overview_report_written"
 # What the planning configuration's `overview` is when it leaves a setting out.
 DEFAULTS = {"max_response_tokens": 900, "min_seconds": 300, "max_usd": "1.00"}
-# The goals a report covers: every running one. A paused goal is not running.
-RUNNING = ("reviewing", "planning", "active", "stalled", "budget_exhausted")
 # How much of each goal a report is told of, so its prompt stays small however many goals run.
 MAX_GOALS = 30
 MAX_EVENTS = 15
@@ -474,9 +472,9 @@ def _shown(found: dict[str, Any]) -> dict[str, Any]:
 
 
 def running_goals() -> list[dict]:
-    """The goals a report covers."""
+    """The goals a report covers: every running one. A paused goal is not running."""
     with db.session(autocommit=True) as conn:
-        return store.list_goals(conn, list(RUNNING))
+        return store.list_goals(conn, list(store.RUNNING_GOAL_STATUSES))
 
 
 def finished_goals(since: datetime | None) -> list[dict]:

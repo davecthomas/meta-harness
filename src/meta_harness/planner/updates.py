@@ -190,8 +190,7 @@ def settings() -> dict[str, Any]:
     return config
 
 
-# The goals an update may be written for: the open ones, and one that closed in the last day, for its last word.
-OPEN_STATUSES = ("reviewing", "planning", "active", "stalled", "budget_exhausted")
+# The statuses of a goal that ended: one that closed in the last day may be written an update, for its last word.
 CLOSED_STATUSES = ("met", "canceled")
 
 
@@ -200,13 +199,13 @@ def goals() -> list[dict]:
     this plan, and each closed in the last day that has had an update, so the goal's page ends on what became of
     it."""
     with db.session(autocommit=True) as conn:
-        found = store.list_goals(conn, [*OPEN_STATUSES, *CLOSED_STATUSES, "paused"])
+        found = store.list_goals(conn, [*store.OPEN_GOAL_STATUSES, *CLOSED_STATUSES])
         told = {goal_id for (goal_id,) in conn.execute("SELECT DISTINCT goal_id FROM planner.goal_update").fetchall()}
     day_ago = datetime.now(UTC).timestamp() - 86400
     return [
         goal
         for goal in found
-        if goal["status"] in OPEN_STATUSES
+        if goal["status"] in store.RUNNING_GOAL_STATUSES
         or goal_moves.stopped_after_stage(goal)
         or (goal["id"] in told and goal.get("closed_at") and _when(goal["closed_at"]).timestamp() >= day_ago)
     ]
