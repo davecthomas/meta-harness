@@ -116,7 +116,7 @@ def test_the_cards_goal_stores_the_self_healing_type_and_never_stops_after_its_p
     with db.connect() as conn:
         kept = goal_types.stored(conn, goal["id"])
         agrees(conn, goal, str(kept.goal_type))
-    assert (kept.goal_type, kept.stops_after, goal["plan_only"]) == ("self_healing", "build", False)
+    assert (kept.goal_type, kept.stops_after, "plan_only" in goal) == ("self_healing", "build", False)
 
 
 def test_anyone_but_a_sysadmin_is_refused_the_card(jira_world):

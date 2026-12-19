@@ -230,10 +230,10 @@ def test_approving_creates_the_issues_in_order_with_the_goals_label_and_starts_t
     assert client.put(f"/v1/goals/{goal['id']}/plan", json={"drafts": []}, headers=OPERATOR).status_code == 409
 
 
-def test_a_plan_only_goal_creates_its_issues_on_approval_then_stops_with_nothing_built(world):
+def test_a_goal_that_stops_after_its_plan_creates_its_issues_on_approval_then_stops_with_nothing_built(world):
     client, events, tracker, tasks = world
-    goal = _feature(client, plan_only=True)
-    assert goal["plan_only"] is True
+    goal = _feature(client, stops_after="plan")
+    assert goal["stop"] == "plan"
     _planned(client, events, tasks, goal, [draft("api", ("store",)), draft("store")])
 
     approved = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
@@ -254,7 +254,7 @@ def test_a_goal_that_only_planned_says_everywhere_that_it_waits_for_build_this_p
     """2026-12-08: a plan-only goal approved at YOLO read as stopped. Its tasks each said Paused, its update still
     asked for approval and said Resume, and Needs you was empty."""
     client, events, tracker, tasks = world
-    goal = _feature(client, plan_only=True)
+    goal = _feature(client, stops_after="plan")
     _planned(client, events, tasks, goal, [draft("api", ("store",)), draft("store")])
     planner_task = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()["plan"]["task_id"]
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
@@ -286,7 +286,7 @@ def test_a_goal_that_only_planned_and_has_had_its_updates_says_its_last_is_from_
     from meta_harness.planner import updates
 
     client, events, tracker, tasks = world
-    goal = _feature(client, plan_only=True)
+    goal = _feature(client, stops_after="plan")
     _planned(client, events, tasks, goal, [draft("store")])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     monkeypatch.setattr(updates, "at_cap", lambda goal_id: True)
@@ -304,7 +304,7 @@ def test_a_goal_that_only_planned_and_has_had_its_updates_says_its_last_is_from_
 
 def test_build_this_plan_starts_the_planned_goal_without_planning_it_again(world):
     client, events, tracker, tasks = world
-    goal = _feature(client, plan_only=True)
+    goal = _feature(client, stops_after="plan")
     _planned(client, events, tasks, goal, [draft("store")])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     plans_before = [t["id"] for t in tasks.tasks.values() if t["task_type"] == "plan"]
@@ -312,7 +312,7 @@ def test_build_this_plan_starts_the_planned_goal_without_planning_it_again(world
     built = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
 
     assert built.status_code == 200, built.text
-    assert built.json()["status"] == "active" and built.json()["plan_only"] is False
+    assert built.json()["status"] == "active" and built.json()["stop"] == "build"
     assert built.json()["started_at"]
     client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
     [issue] = tracker.created
@@ -320,16 +320,16 @@ def test_build_this_plan_starts_the_planned_goal_without_planning_it_again(world
     assert [t["id"] for t in tasks.tasks.values() if t["task_type"] == "plan"] == plans_before
 
 
-def test_plan_only_holds_on_a_goal_that_takes_existing_issues(world):
+def test_a_stop_after_plan_holds_on_a_goal_that_takes_existing_issues(world):
     # Every goal is planned (docs/technical-design.md, "Creating a goal"), so any goal can stop at its plan.
     client, _, _, _ = world
     created = client.post(
         "/v1/goals",
-        json={"statement": "Fix bugs", "repos": [REPO], "label": "bugs", "modality": "fix", "plan_only": True},
+        json={"statement": "Fix bugs", "repos": [REPO], "label": "bugs", "modality": "fix", "stops_after": "plan"},
         headers=OPERATOR,
     )
     assert created.status_code == 201, created.text
-    assert created.json()["plan_only"] is True
+    assert created.json()["stop"] == "plan"
 
 
 # The goal's parent: the issue its plan's issues are created under, such as a Jira epic.

@@ -87,7 +87,7 @@ def test_a_change_to_an_active_goal_moves_it_to_planning_and_running_tasks_go_on
 def _only_planned(client, events, tasks) -> dict:
     """A goal that only planned: its first plan approved, its issues written, and the goal paused for Build this
     plan."""
-    goal = _feature(client, plan_only=True)
+    goal = _feature(client, stops_after="plan")
     _planned(client, events, tasks, goal, [draft("api")])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     assert _status(client, goal["id"]) == "paused"

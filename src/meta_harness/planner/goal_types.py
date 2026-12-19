@@ -3,19 +3,14 @@
     GET /v1/goals/types   every goal type: its card in New goal's step 1, its stages in order, the ones it may stop
                           after, and whether only a sysadmin may start it
 
-A type is one record in TYPES, in the order New goal offers them. A goal stores its type (`goal_type`) and the stage
-it stops after (`stops_after`), beside a column for the stage it is in (`stage`) that no code writes yet. This
-module is the one reader of those columns (store.TYPE_COLUMNS). A goal saved before them, or by code from before them
-while a deploy runs old and new code side by side, has none. Its type is worked out from the fields that said it
-before (`worked_out`), its stop from `plan_only`, and its stage from its status and its plan's approval. As the
-planner starts, it stores the worked-out type of each goal with none, once (`store_worked_out`).
+A type is one record in TYPES, in the order New goal offers them. A goal stores its type (`goal_type`), the stage it
+stops after (`stops_after`) and the stage it is in (`stage`). This module is the one reader of those columns
+(store.TYPE_COLUMNS). The create route stores a new goal's type, the one its fields make it (`worked_out`, `for_new`),
+and its stop, the one its request names as `stops_after` (Stop), else its type's last stage. A goal's stage is
+worked out from its status and its plan's approval where the stage column does not keep it (KEPT_STAGES).
 
 Each type's card in New goal's step 1, its label and the words under it, is in said.py (said.GOAL_TYPE_CARDS). The
 list serves it (`served`), and step 1 draws its cards from the list.
-
-`plan_only` is written beside the stop (`stop_fields`), so code from before stops a goal that stops after plan. A
-request names the stop it asks for as `stops_after` (Stop). An older page, still open after a deploy, may send
-`plan_only` instead: `asked_stop` is its one reader.
 
 Code asks this module what kind of goal a goal is and where it stands, and reads none of the fields that said so
 before. Every goal row the store reads holds the type columns (`kept_in`), so most code asks of the row it holds:
@@ -55,9 +50,8 @@ from typing import Any, Literal, LiteralString, cast
 
 import psycopg
 from fastapi import Depends, FastAPI
-from psycopg.rows import dict_row
 
-from meta_harness import db, errors, fallback, owners, said, work
+from meta_harness import db, errors, fallback, owners, said
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import store
 from meta_harness.run_service.paths import REPO_ROOT
@@ -180,10 +174,10 @@ def is_self_healing(goal: Mapping[str, Any]) -> bool:
 
 
 def worked_out(goal: Mapping[str, Any], has_spec: bool) -> GoalType:
-    """The type a goal works as, from the fields that said it before a goal stored its type: a watch of System
-    health's label on a sysadmin goal is the Self-healing system, and any other watch watches a label. A goal with a
-    specification is planned from it, one with a planned modality from its description, and the rest work on issues
-    that exist. has_spec: whether the goal has a specification saved, or is being saved with one."""
+    """The type a new goal's fields make it (for_new): a watch of System health's label on a sysadmin goal is the
+    Self-healing system, and any other watch watches a label. A goal with a specification is planned from it, one
+    with a planned modality from its description, and the rest work on issues that exist. has_spec: whether the goal
+    is being saved with a specification."""
     if goal.get("watch"):
         return SELF_HEALING if is_self_healing(goal) else WATCH
     if has_spec:
@@ -196,22 +190,18 @@ def worked_out(goal: Mapping[str, Any], has_spec: bool) -> GoalType:
 @dataclasses.dataclass(frozen=True)
 class Stored:
     """What a goal stores of its type, its stop, its stage and how the stage it stopped after ended, each None when
-    it has none, and whether it has a specification saved, which a goal with no stored type gets its type from."""
+    it has none."""
 
     goal_type: str | None = None
     stops_after: str | None = None
     stage: str | None = None
-    has_spec: bool = False
     stage_ending: str | None = None
     stage_open_findings: int | None = None
 
 
 def kept_in(goal: Mapping[str, Any]) -> Stored:
     """What the goal stores, as its row holds it: every goal row the store reads holds the type columns
-    (store.TYPE_COLUMNS). The row says nothing of a specification, so a goal with no stored type is worked out as one
-    with none. Code from before makes such a goal while a deploy runs, until the next start stores its type. For that
-    goal the row's answers are still right: a watch decides whether its issues come in before a specification could,
-    and every type stops after the same last stage."""
+    (store.TYPE_COLUMNS)."""
     return Stored(
         goal.get("goal_type"),
         goal.get("stops_after"),
@@ -222,31 +212,25 @@ def kept_in(goal: Mapping[str, Any]) -> Stored:
 
 
 def stored(conn: psycopg.Connection, goal_id: str) -> Stored:
-    """What the goal stores, in one read. The specification is looked for only when no type is stored."""
+    """What the goal stores, in one read."""
     row = conn.execute(
-        "SELECT g.goal_type, g.stops_after, g.stage, g.goal_type IS NULL AND EXISTS "
-        "(SELECT 1 FROM planner.goal_spec s WHERE s.goal_id = g.id), g.stage_ending, g.stage_open_findings "
-        "FROM planner.goal g WHERE g.id = %s",
+        "SELECT goal_type, stops_after, stage, stage_ending, stage_open_findings FROM planner.goal WHERE id = %s",
         (goal_id,),
     ).fetchone()
-    return Stored(row[0], row[1], row[2], bool(row[3]), row[4], row[5]) if row else Stored()
+    return Stored(*row) if row else Stored()
 
 
 def type_from(goal: Mapping[str, Any], kept: Stored) -> GoalType:
-    """The goal's type: the one it stores, else the one its fields make it (worked_out)."""
-    return _BY_NAME.get(kept.goal_type or "") or worked_out(goal, kept.has_spec)
+    """The goal's type: the one it stores. The create route stores one on every goal (for_new), and each goal from
+    before types had its type stored as the planner started, from the release that added the column. A row with none,
+    which store.create saves only when it is given no type, works as its fields make it (worked_out)."""
+    return _BY_NAME.get(kept.goal_type or "") or worked_out(goal, has_spec=False)
 
 
 def stop_from(goal: Mapping[str, Any], kept: Stored) -> str:
-    """The stage the goal stops after. plan_only, which code from before writes and reads, says plan. A stored stop
-    of plan with plan_only cleared was cleared by code from before, whose Build this plan knew only plan_only, so the
-    goal builds. Otherwise the stop the goal stores, else its type's last stage."""
-    if goal.get("plan_only"):
-        return PLAN
+    """The stage the goal stops after: the one it stores, when its type offers it, else its type's last stage."""
     kind = type_from(goal, kept)
-    if kept.stops_after in kind.may_stop_after and kept.stops_after != PLAN:
-        return str(kept.stops_after)
-    return kind.last
+    return str(kept.stops_after) if kept.stops_after in kind.may_stop_after else kind.last
 
 
 # The statuses only a goal past its plan reaches: under way, stalled, out of budget, or met, when Muxxy has done its
@@ -345,7 +329,7 @@ def next_stage(goal: Mapping[str, Any]) -> str | None:
 
 # The goal columns the questions of a row read besides its status: for a query that reads a few of a goal's columns
 # to show its status (stage_and_ending).
-ASKED_COLUMNS = ("plan_approved_at", "plan_only", "watch", "modality", "label", "audience", *store.TYPE_COLUMNS)
+ASKED_COLUMNS = ("plan_approved_at", "watch", "modality", "label", "audience", *store.TYPE_COLUMNS)
 
 
 def columns(alias: LiteralString = "") -> LiteralString:
@@ -411,49 +395,15 @@ def stops_after(conn: psycopg.Connection, goal: Mapping[str, Any]) -> str:
     return stop_from(goal, stored(conn, goal["id"]))
 
 
-# The name of the pass that stores the type of each goal from before, as the planner starts.
-STORE_PASS = "the types of goals from before"
-
-
-def store_worked_out() -> int:
-    """Stores the type each goal with none works as (worked_out), so `of` reads it and looks for no specification.
-    The planner runs this once as it starts, as the deployment's own work. A goal that code from before makes while a
-    deploy runs old and new code side by side has none until the next start, and `of` works its type out meanwhile.
-    Returns how many goals it stored a type for."""
-    with work.Work.for_deployment(STORE_PASS).run(), db.session() as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT g.id, g.modality, g.watch, g.label, g.audience, EXISTS "
-                "(SELECT 1 FROM planner.goal_spec s WHERE s.goal_id = g.id) AS has_spec "
-                "FROM planner.goal g WHERE g.goal_type IS NULL"
-            )
-            typeless = cur.fetchall()
-        for goal in typeless:
-            conn.execute(
-                "UPDATE planner.goal SET goal_type = %s WHERE id = %s AND goal_type IS NULL",
-                (worked_out(goal, goal["has_spec"]).name, goal["id"]),
-            )
-    return len(typeless)
-
-
 def stop_fields(stop: str) -> dict[str, Any]:
-    """The goal's fields that say it stops after this stage: the stop, and plan_only beside it, so code from before
-    stops a goal that stops after plan."""
-    return {"stops_after": stop, "plan_only": stop == PLAN}
-
-
-def asked_stop(stops_after: str | None, plan_only: bool | None) -> str | None:
-    """The stage a new goal stops after, as its request asked: stops_after when it names one. An older page, still
-    open after a deploy, may send plan_only instead, and True there is plan. None when the request asks for no stop,
-    so the goal stops after its type's last stage (for_new). The one reader of a request's plan_only."""
-    if stops_after:
-        return stops_after
-    return PLAN if plan_only else None
+    """The goal's fields that say it stops after this stage. The database keeps the column code from before reads in
+    step with the stop until that column goes (migration 0123)."""
+    return {"stops_after": stop}
 
 
 def for_new(new: store.NewGoal, has_spec: bool, stop: str | None = None) -> dict[str, Any]:
     """What a new goal stores of its type, its stop and its stage: the type its fields make it (worked_out), the stop
-    it asks for (asked_stop), else its type's last stage, and its type's first stage when the stage column says it
+    its request names, else its type's last stage, and its type's first stage when the stage column says it
     (KEPT_STAGES). has_spec: whether it is saved with a specification.
 
     Raises:

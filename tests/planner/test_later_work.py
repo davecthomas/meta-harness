@@ -107,9 +107,9 @@ def test_the_most_tasks_a_plan_holds_is_a_setting_checked_at_startup():
 
 def test_a_goal_that_only_plans_and_a_watching_goal_are_planned_whole():
     assert later_work.applies({"id": "g"})
-    assert not later_work.applies({"id": "g", "plan_only": True})
+    assert not later_work.applies({"id": "g", "stops_after": "plan"})
     assert not later_work.applies({"id": "g", "watch": {"label": "bug"}})
-    assert later_work.told({"id": "g", "plan_only": True}, {}, None) is None
+    assert later_work.told({"id": "g", "stops_after": "plan"}, {}, None) is None
 
 
 def test_a_later_runs_task_waits_on_no_task_of_the_plan_before_it():
@@ -129,7 +129,7 @@ def test_the_planning_run_is_told_the_limit_and_how_to_name_the_rest(untracked):
     assert "The plan holds at most 5 new tasks" in first["description"]
     assert "which starts 'Later:'" in first["description"]
     assert "The plan so far leaves this work for later" not in first["description"]
-    whole = _feature(client, tracker="mh", plan_only=True)
+    whole = _feature(client, tracker="mh", stops_after="plan")
     only = next(t for t in tasks.tasks.values() if t.get("goal_id") == whole["id"])
     # The limit's own sentence, not any "new tasks": another block of the prompt may say those words, such as the one
     # that lists the repo's stuck tasks, which reads what an earlier test in this database left held.

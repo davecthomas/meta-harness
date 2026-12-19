@@ -264,7 +264,7 @@ def test_a_plans_issue_the_tracker_will_not_move_is_retried_and_asked_about_on_i
     client, events, tracker, tasks = muxxy
     tracker.refusal = REFUSAL
 
-    goal = _approved(client, events, tasks, plan_only=True)
+    goal = _approved(client, events, tasks, stops_after="plan")
 
     refs = [issue.ref for issue in tracker.created]
     assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "paused"

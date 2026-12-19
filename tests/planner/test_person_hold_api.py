@@ -101,9 +101,9 @@ def test_an_approval_answers_once_its_tasks_are_made_so_plan_again_plans_only_th
     assert f"## {grant} " in run["description"] and f"## {other} " not in run["description"]
 
 
-def test_a_plan_only_goal_planned_again_is_given_the_issues_its_plan_kept_to_revise(planned):
+def test_a_goal_that_stops_after_its_plan_planned_again_is_given_the_issues_its_plan_kept_to_revise(planned):
     client, events, github, tasks, _ = planned
-    goal, (header, footer) = _labeled(client, github, ["Fix the header", "Fix the footer"], plan_only=True)
+    goal, (header, footer) = _labeled(client, github, ["Fix the header", "Fix the footer"], stops_after="plan")
     _plan(
         client,
         events,
