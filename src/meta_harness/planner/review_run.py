@@ -247,14 +247,14 @@ async def start(
     read = await asyncio.to_thread(subject.reads, goal)
 
     def made() -> dict:
-        repos = goal_repos.run_repos(goal["repos"])
+        repo, reads = goal_repos.run_repos(goal["repos"])
         return tasks.create(
             # One a person asked for is theirs, and is not counted as planning done unasked. One that follows a
             # review of this version that did not finish is a task of its own, named for that one.
             external_ref=f"{subject.ref}{'-asked' if person else ''}:{goal['id']}:{version}"
             + (f":after-{row['task_id']}" if row and row.get("task_id") else ""),
-            repo=repos[0],
-            reads=repos[1],
+            repo=repo,
+            reads=reads,
             task_type="plan",
             priority=goal["priority"],
             title=subject.title(goal),
