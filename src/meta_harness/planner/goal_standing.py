@@ -33,6 +33,8 @@ HELD = {
 
 # What a goal whose document's review waits on its owner asks (actions.REVIEW_DOCUMENT).
 REVIEW_ASK = "Change the document and press Review again, or accept it as it is, on its page."
+# What a goal whose fix of its document ended without landing asks (actions.IMPROVE_AGAIN).
+IMPROVE_ASK = "Press Improve again, Review again or Accept as it is on its page."
 
 
 def of(status: str, tasks: list[dict[str, Any]], needs: Callable[[], list[dict]]) -> dict[str, Any]:
@@ -48,8 +50,12 @@ def of(status: str, tasks: list[dict[str, Any]], needs: Callable[[], list[dict]]
         asked = needs()
         if needs_list.plan_waits(asked):
             return _standing("needs_you", "its plan waits for you", HELD["planning"][1], moving, system)
-    if status == "reviewing" and needs_list.review_waits(needs()):
-        return _standing("needs_you", "its document's review waits for you", REVIEW_ASK, moving, system)
+    if status == "reviewing":
+        asked = needs()
+        if needs_list.review_waits(asked):
+            return _standing("needs_you", "its document's review waits for you", REVIEW_ASK, moving, system)
+        if needs_list.improve_waits(asked):
+            return _standing("needs_you", "its document's fix did not land", IMPROVE_ASK, moving, system)
     if status in HELD:
         return _standing("held", *HELD[status], moving, system)
     if moving:

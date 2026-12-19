@@ -1,0 +1,17 @@
+$skill
+
+The document is $path in $repo: the file /workspace/$path in your workspace.$new Edit that file and no other.
+
+$yolo
+
+--- goal ---
+$title
+
+$statement
+--- end of goal ---
+
+The review's findings follow, each with its id, the line it starts at, and its fix or its question.
+
+--- findings ---
+$findings
+--- end of findings ---

@@ -4590,6 +4590,9 @@
       "ref": {
         "type": "string"
       },
+      "round": {
+        "type": "integer"
+      },
       "task_id": {
         "type": "string"
       },
@@ -4599,6 +4602,7 @@
     },
     "required": [
       "goal_id",
+      "round",
       "version",
       "ref",
       "task_id"
@@ -4610,6 +4614,9 @@
     "properties": {
       "goal_id": {
         "type": "string"
+      },
+      "round": {
+        "type": "integer"
       },
       "state": {
         "type": "string"
@@ -4623,6 +4630,7 @@
     },
     "required": [
       "goal_id",
+      "round",
       "version",
       "state",
       "why"

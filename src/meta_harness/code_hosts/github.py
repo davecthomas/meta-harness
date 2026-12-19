@@ -1268,6 +1268,45 @@ class GitHub:
         (git_dir / CLONE_DONE).write_text("")
         return current
 
+    async def add_first(self, workspace: Path, git_dir: Path, path: str, text: str, commit_message: str) -> None:
+        """Commits one file with the text given, in the run's clone before the run starts: the first commit of a pull
+        request that adds a document Muxxy read elsewhere as a file, so its diff shows the fixes apart. A clone whose
+        head holds that text already, from an earlier attempt, is left as it is. Every git command names git_dir and
+        the workspace outright, as publish's do.
+
+        Raises:
+            CodeHostError: The path is not a plain file in the repo, or the file is there with other text. Not to be
+                retried: Muxxy never rewrites a file it did not add.
+        """
+        target = (workspace / path).resolve()
+        if not str(target).startswith(str(workspace.resolve()) + "/") or path.startswith("/"):
+            raise CodeHostError(f"{path} is not a file in the repo, so Muxxy did not add it", retryable=False)
+        if target.is_file():
+            if target.read_text(encoding="utf-8") == text and not await run_git(
+                git_dir, workspace, "status", "--porcelain", "--", path
+            ):
+                return
+            raise CodeHostError(
+                f"{path} is in the repo already, so Muxxy did not add the document there. Move or rename that file, "
+                "then press Improve again",
+                retryable=False,
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        await run_git(git_dir, workspace, "add", "--", path)
+        await run_git(
+            git_dir,
+            workspace,
+            "-c",
+            f"user.name={COMMIT_NAME}",
+            "-c",
+            f"user.email={COMMIT_EMAIL}",
+            "commit",
+            "--quiet",
+            "--message",
+            commit_message,
+        )
+
     async def publish(
         self,
         *,

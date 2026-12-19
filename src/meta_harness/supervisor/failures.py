@@ -481,6 +481,8 @@ NOT_STOPS = (
     "ready_no_goal",
     "security_refused",
     "held_for_operator",
+    # A document's fix whose pull request changes other files too waits on its owner (planner/document_improve.py).
+    "improve_held",
     "merge_refused_by_github",
     # Closed: the work merged or was done already, the run had nothing more to do, or the issue waits for a person.
     "smoke_finished",
@@ -523,6 +525,7 @@ _HELD_WITHIN = (("Muxxy may not change a workflow file", "access"), ("changed it
 _SAID = {
     "unreviewed": ("unreviewed", "the pull request has no reviewer", "start"),
     "held_for_operator": ("held_for_operator", "held for an operator", "within"),
+    "improve_held": ("improve_held", "held for its owner", "within"),
     "already_done": ("already_done", "the work is already on the base branch: ", "start"),
     "waits_for_base": ("base_failing", "its merge waits for the default branch", "within"),
 }
@@ -600,6 +603,8 @@ class Read:
     unreviewed: bool = False
     # The merge was held for an operator, for files that run with Muxxy's own access (`held_for_operator`).
     held_for_operator: bool = False
+    # The merge of a document's fix was held for its owner: its pull request changes other files too (`improve_held`).
+    improve_held: bool = False
     # A security review refused the pull request after the one fix run a refusal gets (`security_refused`): a
     # person decides, and nothing sends the task back.
     security_refused: bool = False
@@ -683,6 +688,7 @@ def read(
             found,
             unreviewed=reason_kind == _SAID["unreviewed"][0],
             held_for_operator=reason_kind == _SAID["held_for_operator"][0],
+            improve_held=reason_kind == _SAID["improve_held"][0],
             security_refused=reason_kind == "security_refused",
             already_done=reason_kind == _SAID["already_done"][0],
         )
@@ -803,6 +809,7 @@ def from_words(reason: str | None) -> Read:
         no_checks=bool(_NO_CHECKS.search(text)),
         unreviewed=said["unreviewed"],
         held_for_operator=said["held_for_operator"],
+        improve_held=said["improve_held"],
         already_done=said["already_done"],
         waits_for_base=said["waits_for_base"],
     )

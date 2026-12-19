@@ -354,14 +354,30 @@ def current(goal_id: str) -> dict | None:
 
 def asks(goal: dict) -> dict | None:
     """What the goal's document review asks its owner, for the list of needs (actions.REVIEW_DOCUMENT): the open
-    findings that block, or why the review did not finish. None while it asks nothing: the goal is not reviewing,
-    or its review runs, has not started, or passed."""
-    if goal.get("status") != goal_types.REVIEWING:
+    findings that block, whether they are all questions for the author and whether Improve the document is offered,
+    why the review did not finish, or that Muxxy reviewed the document as many times as it does unasked and it
+    changed since (`limit`). None while it asks nothing: the goal is not in its review stage, or its review runs, has
+    not started, or passed. The improve stage asks for itself (document_improve.asks)."""
+    from meta_harness.planner import document_improve
+
+    if goal.get("status") != goal_types.REVIEWING or not goal_types.in_review(goal):
         return None
     found = rows(goal["id"])
+    newest = _newest(goal["id"])
+    if found and newest is not None and not owed(goal, {"version": newest}, found):
+        if review_run.row_of(found, newest) is None:
+            return {"blocking": 0, "why": "", "limit": goal_types.round_limit()}
     stands = standing(goal["id"], found)
     if stands == BLOCKED:
-        return {"blocking": len(review_run.open_blocking(DOCUMENT, goal["id"])), "why": ""}
+        blocking = review_run.open_blocking(DOCUMENT, goal["id"])
+        fixable = document_improve.leaves_a_fix(goal, open_findings(found), document_improve.tried(goal["id"]))
+        return {
+            "blocking": len(blocking),
+            "why": "",
+            "questions": bool(blocking) and all(f.get("asks") for f in blocking),
+            # Improve the document is offered where the goal stops after its review: past it, a fix runs by itself.
+            "improve": fixable and goal_types.stops_after_review(goal),
+        }
     if stands == UNFINISHED:
         return {"blocking": 0, "why": str(found[-1]["summary"] or "").strip()}
     return None
@@ -462,18 +478,30 @@ def _newest(goal_id: str) -> str | None:
 
 
 async def go_on(goal_id: str, who: str, events: Any, how: str) -> dict | None:
-    """The review stage is over for the goal (how: REVIEWED when it passed, ACCEPTED when its owner accepted it,
-    UNREVIEWED when they accepted it with no review that ran): one that stops after its review pauses there, keeping
-    how it ended, and any other moves on to its plan. Returns the goal, or None when another pass moved it first."""
+    """The review and improve stages are over for the goal (how: REVIEWED when its review passed, ACCEPTED when its
+    owner accepted it, UNREVIEWED when they accepted it with no review that ran): one that stops after its review or
+    its improvement pauses there, keeping how it ended, and any other moves on to its plan. A goal that stops after
+    Improve, whose review passed after a fix of it merged, ends "Improved". Returns the goal, or None when another
+    pass moved it first."""
+    from meta_harness.planner import document_improve
 
     def stop_or_move() -> dict | None:
         with db.session(autocommit=True) as conn:
             row, kept = store.get(conn, goal_id), goal_types.stored(conn, goal_id)
-        if goal_types.stop_from(row, kept) == goal_types.REVIEW:
+        stop, stage = goal_types.stop_from(row, kept), goal_types.stage_from(row, kept)
+        if stop in goal_types.KEPT_STAGES:
+            if (
+                stage != stop
+                and document_improve.enter(goal_id, who, events, stage, only_if=goal_types.REVIEWING) is None
+            ):
+                return None
+            ending = how
+            if how == goal_types.REVIEWED and stop == goal_types.IMPROVE and document_improve.landed(goal_id):
+                ending = goal_types.IMPROVED
             left_open = len(review_run.open_blocking(DOCUMENT, goal_id)) if how == goal_types.ACCEPTED else 0
-            return goal_types.stop_at_stage(goal_id, how, who, events, left_open)
+            return goal_types.stop_at_stage(goal_id, ending, who, events, left_open)
         moved = goal_types.move(
-            goal_id, goal_types.REVIEW, goal_types.PLAN, who, events, only_if=goal_types.REVIEWING, status="planning"
+            goal_id, stage, goal_types.PLAN, who, events, only_if=goal_types.REVIEWING, status="planning"
         )
         return moved[0] if moved else None
 
@@ -521,6 +549,13 @@ async def turn(
             if spec is not None:
                 await asyncio.to_thread(review_run.not_started, DOCUMENT, fresh, item_of(spec), str(err), events)
         return None
+    if stands not in (BLOCKED, PASSED):
+        return None
+    # A review that leaves a fix moves the goal to improve, when a finding blocks or it stops after Improve.
+    from meta_harness.planner import document_improve
+
+    if await document_improve.after_review(fresh, stands == BLOCKED, tracker, tasks, events):
+        return None
     if stands != PASSED:
         return None
     return await go_on(goal["id"], review_run.PLANNER, events, goal_types.REVIEWED)
@@ -552,11 +587,30 @@ def register(
         load(goal_id)
         return {"review": current(goal_id)}
 
+    def back_to_review(goal: dict, who: str) -> dict:
+        """A goal in its improve stage goes back to review on its owner's Review again or Accept as it is, leaving
+        the fix that ended. A fix still under way is not left: its pull request decides first."""
+        from meta_harness.planner import document_improve
+
+        if not goal_types.improving(goal):
+            return goal
+        if document_improve.asks(goal) is None:
+            raise errors.NotNow(said.FIX_RUNNING)
+        document_improve.leave(goal["id"])
+        moved = goal_types.move(
+            goal["id"], goal_types.IMPROVE, goal_types.REVIEW, who, events, only_if=goal_types.REVIEWING
+        )
+        if moved is None:
+            raise errors.NotNow(said.MOVED_ON)
+        return moved[0]
+
     @app.post("/v1/goals/{goal_id}/document-review")
     async def review_again(goal_id: str, who: str = Depends(operator)) -> dict:
         """Review again: Muxxy reads the document where it lives and reviews it, however many reviews it has had. A
-        version whose review finished is reviewed again as its next round (Document.reviews_again)."""
+        version whose review finished is reviewed again as its next round (Document.reviews_again). A goal whose fix
+        of its document ended without landing goes back to review."""
         goal = await asyncio.to_thread(reviewing, goal_id)
+        goal = await asyncio.to_thread(back_to_review, goal, who)
         try:
             started = await start(goal, tasks, events, tracker(goal), asked_by=who)
         except review_run.ReviewError as err:
@@ -567,15 +621,21 @@ def register(
 
     @app.post("/v1/goals/{goal_id}/document-review/accept")
     async def accept(goal_id: str, who: str = Depends(operator)) -> dict:
-        """Accept as it is: the review's open findings stay open, and the goal goes on. One that stops after its
-        review ends "Accepted with N open findings", or "Accepted without a review" when no review ran; any other is
-        planned, with the findings in its plan prompt."""
-        await asyncio.to_thread(reviewing, goal_id)
+        """Accept as it is: the review's open findings stay open, and the goal goes on, leaving a fix of its document
+        that ended without landing. One that stops after its review or its improvement ends "Accepted with N open
+        findings", or "Accepted without a review" when no review ran; any other is planned, with the findings in its
+        plan prompt."""
+        from meta_harness.planner import document_improve
+
+        goal = await asyncio.to_thread(reviewing, goal_id)
         found = await asyncio.to_thread(rows, goal_id)
-        stands = await asyncio.to_thread(standing, goal_id, found)
-        if stands == RUNNING:
+        if goal_types.improving(goal):
+            if await asyncio.to_thread(document_improve.asks, goal) is None:
+                raise errors.NotNow(said.FIX_RUNNING)
+            await asyncio.to_thread(document_improve.leave, goal_id)
+        elif await asyncio.to_thread(standing, goal_id, found) == RUNNING:
             raise errors.NotNow(said.DOCUMENT_REVIEW_RUNNING)
-        if stands not in (BLOCKED, UNFINISHED):
+        elif await asyncio.to_thread(asks, goal) is None:
             raise errors.NotNow(said.NOTHING_TO_ACCEPT)
         left_open = len(await asyncio.to_thread(review_run.open_blocking, DOCUMENT, goal_id))
         how = goal_types.ACCEPTED if reviewed(found) else goal_types.UNREVIEWED

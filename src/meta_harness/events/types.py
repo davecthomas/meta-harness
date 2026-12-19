@@ -1945,11 +1945,12 @@ REGISTRY: list[EventType] = [
         _object(
             {
                 "goal_id": {"type": "string"},
+                "round": {"type": "integer"},
                 "version": {"type": "string"},
                 "ref": {"type": "string"},
                 "task_id": {"type": "string"},
             },
-            ["goal_id", "version", "ref", "task_id"],
+            ["goal_id", "round", "version", "ref", "task_id"],
         ),
     ),
     EventType(
@@ -1958,11 +1959,12 @@ REGISTRY: list[EventType] = [
         _object(
             {
                 "goal_id": {"type": "string"},
+                "round": {"type": "integer"},
                 "version": {"type": "string"},
                 "state": {"type": "string"},
                 "why": {"type": "string"},
             },
-            ["goal_id", "version", "state", "why"],
+            ["goal_id", "round", "version", "state", "why"],
         ),
     ),
     # A goal moved from one stage of its type to the next (planner/goal_types.py move).
