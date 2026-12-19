@@ -357,8 +357,9 @@ def asks(goal: dict) -> dict | None:
     findings that block, whether they are all questions for the author and whether Improve the document is offered,
     why the review did not finish, or that Muxxy reviewed the document as many times as it does unasked and it
     changed since (`limit`). A review whose fix merged and whose document could not be read after says so, with why
-    and what still blocks (`merged`, document_improve.unread). None while it asks nothing: the goal is not in its review stage, or its
-    review runs, has not started, or passed. The improve stage asks for itself (document_improve.asks)."""
+    and what still blocks (`merged`, document_improve.unread). None while it asks nothing: the goal is not in its
+    review stage, or its review runs, has not started, or passed. The improve stage asks for itself
+    (document_improve.asks)."""
     from meta_harness.planner import document_improve
 
     if goal.get("status") != goal_types.REVIEWING or not goal_types.in_review(goal):
