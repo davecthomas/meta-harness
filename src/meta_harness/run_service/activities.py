@@ -90,6 +90,7 @@ from meta_harness import work
 from meta_harness import clients
 from meta_harness import issue_text
 from meta_harness.run_service.shared import (
+    DOCUMENT_REVIEW_TITLE,
     DeliverRequest,
     INLINE_TEMPLATE,
     ChecksRequest,
@@ -131,6 +132,8 @@ REPO_TEMPLATES = ("repo-task-v6", REPO_TEMPLATE)
 PLAN_TEMPLATE = "plan-v1"
 # A plan's adversarial review (planner/plan_review.py): a planning task whose pinned profile cannot draft issues.
 PLAN_REVIEW_TEMPLATE = "plan-review-v1"
+# A goal's document review (planner/document_review.py): such a task whose title says it reviews a document.
+DOCUMENT_REVIEW_TEMPLATE = "document-review-v1"
 
 # The grant outlives the run's own time limit by this much, so it never expires under a run still ending.
 GRANT_GRACE_SECONDS = 300
@@ -222,9 +225,11 @@ async def _prepare_repo_task(request: RunTaskInput, pinned: Any) -> PreparedRun:
         # A planning task pinned to a profile with no create_issue tool is a plan's review: it reads a plan and
         # records findings, so it is not told to draft issues, and its instructions are not shut out as data.
         reviews = pinned is not None and "create_issue" not in (pinned.profile.get("tools") or [])
-        name = PLAN_REVIEW_TEMPLATE if reviews else PLAN_TEMPLATE
+        document = reviews and title.startswith(DOCUMENT_REVIEW_TITLE)
+        name = DOCUMENT_REVIEW_TEMPLATE if document else PLAN_REVIEW_TEMPLATE if reviews else PLAN_TEMPLATE
         prompt = prompts.render(name, repo=repo, title=title, description=description, writing_rules=_closing()).text
-        activity.logger.info("prepare: a %s task in %s", "plan review" if reviews else "planning", repo)
+        kind = "document review" if document else "plan review" if reviews else "planning"
+        activity.logger.info("prepare: a %s task in %s", kind, repo)
         return PreparedRun(
             template=name,
             prompt=prompt,

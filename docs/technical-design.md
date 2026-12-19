@@ -1361,8 +1361,10 @@ The document is the shared review run's second subject (`document_review.Documen
   Reviews Muxxy starts by itself stop at the spec type's round limit (`config/goal_types.json`, `spec.round_limit`,
   2 by default, checked at startup with `fallback.py`). A person's Review again starts the count again.
 - **Instructions.** The reviewer follows the locked skill `document-review` (`config/skills/document-review/`),
-  which the run puts into the prompt (`review-document`). A later review gets the earlier findings, and marks each
-  one fixed, revised or still open.
+  which the run puts into the prompt (`review-document`). The run service wraps that task in `document-review-v1`, as
+  it wraps a plan's review in `plan-review-v1`, telling the two apart by the task's title
+  (`run_service/shared.py` `DOCUMENT_REVIEW_TITLE`). A later review gets the earlier findings, and marks each one
+  fixed, revised or still open.
 - **The findings.** They are on the goal page (`GET /v1/goals/{id}/document-review`, drawn by
   `DocumentReview.tsx`): the review run's `current`, with where the review stands, where Muxxy read the text, and the
   findings grouped by the planner into blocking, advice and settled. An epic or issue also gets one

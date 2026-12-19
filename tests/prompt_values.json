@@ -15,6 +15,7 @@
  "clean-up": ["how", "short", "skill", "skill_text"],
  "diagnose-failure-input": ["reason"],
  "diagnose-failure": ["permanent", "transient"],
+ "document-review-v1": ["description", "repo", "title", "writing_rules"],
  "draft-goal-from-spec-input": ["name", "specification"],
  "draft-goal-from-spec": [],
  "draft-goal-issue": ["body", "ref", "title"],

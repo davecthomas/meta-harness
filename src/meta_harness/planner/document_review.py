@@ -42,6 +42,7 @@ from psycopg.rows import dict_row
 from meta_harness import db, errors, goal_repos, prompts, said
 from meta_harness.planner import document_lives, goal_types, plan_review, review_run, specs, store
 from meta_harness.planner.tracker import task_text
+from meta_harness.run_service.shared import DOCUMENT_REVIEW_TITLE
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -248,7 +249,7 @@ class Document:
         return plan_review.review_limit(config)
 
     def title(self, goal: dict) -> str:
-        return f"Review the document: {goal.get('title') or goal['statement']}"[:300]
+        return f"{DOCUMENT_REVIEW_TITLE}{goal.get('title') or goal['statement']}"[:300]
 
     def reads(self, goal: dict) -> Any:
         return None
