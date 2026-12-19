@@ -165,6 +165,16 @@ def test_a_queued_task_the_scheduler_started_and_lost_is_recovered_and_one_not_s
     assert paused.owner == "operator" and "Resume the goal" in paused.ask
 
 
+@pytest.mark.parametrize("status", ["queued", "blocked"])
+def test_a_task_of_a_goal_reviewing_its_document_waits_for_the_review_with_its_own_kind(status):
+    decision = decide(Facts(status, goal="reviewing"))
+
+    assert (decision.owner, decision.situation, decision.kind) == ("operator", "goal_not_active", "goal_reviewing")
+    assert decision.ask == rules.REVIEWING_ASK == said.KINDS["goal_reviewing"].next
+    assert said.KINDS["goal_reviewing"].what == "The task's goal is still reviewing its document."
+    assert decision.facts == {"goal": "reviewing"}
+
+
 def test_a_task_of_an_ended_goal_that_has_not_started_is_canceled():
     for status in ("queued", "blocked"):
         for goal in ("canceled", "met"):
