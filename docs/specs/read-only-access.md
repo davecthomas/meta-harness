@@ -2,13 +2,15 @@
 
 ## Why
 
-Muxxy has three roles: admin (the sysadmin), Muxxy dev and user (`planner/users.py`). Access has two levels: a
-person sees and changes a thing, or never sees it. One check, `owners.may_see`, means "may read or act". The
-edge's `admin_only` closes every `/v1/admin` and `/v1/sysadmin` path whatever the method, and the service
-routes behind it hold the same rule. So a user cannot see the configuration that runs their own work.
-A Muxxy dev cannot see the goals Muxxy runs on itself (the Self-healing system goal and System health's goals,
-`audience` sysadmin). Those goals change Muxxy's code, and a Muxxy dev steers agents that change it. Both need
-a third level: read.
+Muxxy has three roles: sysadmin, Muxxy dev and user (`planner/users.py`). Muxxy stores and sends the
+sysadmin's role as the value `admin` (`planner.console_user`, `X-MH-Role`, `muxxy.admin`); this spec says
+sysadmin.
+Access has two levels: a person sees and changes a thing, or never sees it. One check, `owners.may_see`, means
+"may read or act". The edge's `admin_only` (`edge/app.py`) closes every `/v1/admin` and `/v1/sysadmin` path
+whatever the method, and each service route behind it repeats the rule with `auth.admin_only`. So a user cannot
+see the configuration that runs their own work. A Muxxy dev cannot see the goals Muxxy runs on itself (the
+Self-healing system goal and System health's goals, `audience` sysadmin). Those goals change Muxxy's code, and a
+Muxxy dev steers agents that change it. Both need a third level: read.
 
 A few things are read-only already, each by code of its own. The kill switch banner tells everyone it is on and
 who can lift it. `GET /v1/me/defaults` gives every user part of the planning, task policy, tiers and repos
@@ -27,13 +29,13 @@ This spec makes read a level every area has.
 5. A change they try another way (the API, Talk with Muxxy, a tab left open) gets a 403 that says who can make
    it.
 
-Nothing changes for a sysadmin.
+Nothing changes for a sysadmin. A sysadmin viewing the console as a regular user counts as a user, as now.
 
 ## Who sees what
 
-A sysadmin reads every area and changes every area that has a change. The table gives the other two roles'
-level for each area. Every change in it stays the sysadmin's. What a Muxxy dev or user changes now (their own
-goals, keys and settings) is theirs and outside the table.
+A sysadmin reads every area but the credentials, which no role reads, and changes every area that has a
+change. The table gives the other two roles' level for each area. Every change in it stays the sysadmin's.
+What a Muxxy dev or user changes now (their own goals, keys and settings) is theirs and outside the table.
 
 An area is invisible to a role for one of four reasons. Any other area gets the read level.
 
@@ -44,7 +46,7 @@ An area is invisible to a role for one of four reasons. Any other area gets the 
 - **Follows**: it serves only an area that is invisible to the role.
 
 Read is the default because a setting that shapes someone's work explains what they see: why a task ran on that
-model, stopped at that time limit or waited for that review. A setting holds no credential (rule 3), so reading
+model, stopped at that time limit or waited for that review. A setting holds no credential (rule 4), so reading
 it exposes nothing.
 
 ### Configuration (`/v1/config`, the Configuration page and the Repos page's Settings tab)
@@ -64,9 +66,10 @@ it exposes nothing.
 | Machine prices (`machine_prices`) | None | None | Follows: it feeds only Scale and cost. |
 | A kind's version history and notes | As its kind | As its kind | A note says why a setting changed. |
 
-Saving, rolling back and reading a skill to import (`/v1/config/skills/read`, `/v1/config/skills/source`) are
-changes. The lists a configuration form picks from (`/v1/config/models`, `classifiers`, `images`, `tools`) are
-open to every user now and stay open.
+Saving, rolling back and reading a skill to import are changes. That includes `GET /v1/config/skills/source`,
+though it is a GET: it makes the server read any git URL the asker names (rule 3). The lists a configuration
+form picks from (`/v1/config/models`, `classifiers`, `images`, `tools`) are open to every user now and stay
+open.
 
 ### Muxxy's own work
 
@@ -79,7 +82,7 @@ open to every user now and stay open.
 | Kill switch (`/v1/kill-switch`) | Read | Read | Read now: the banner says it is on and who can lift it. |
 | Deploys (`/v1/admin/deploys`): version and commit | Read | Read | The version a person runs, which main's public history explains. |
 | Deploys: Google Cloud project, region and zone, and the Google Cloud page | None | None | Probe: links into the VM, Logs Explorer and Secret Manager, which only the project's own access opens. |
-| Getting started: the deployment's steps | None | None | Each step is something only a sysadmin can do, and a reader is never asked to do what they cannot (rule 9). |
+| Getting started: the deployment's steps | None | None | Each step is something only a sysadmin can do, and a reader is never asked to do what they cannot (rule 10). |
 
 ### People and money
 
@@ -109,55 +112,82 @@ open to every user now and stay open.
    areas and levels are the table above, plus a person's own goals, which their owner changes. A new role, or a
    new level for a role, is one line.
 2. **Read and change are two questions.** `may_see` becomes `may_read` and `may_change`, both answered from the
-   table. Reads keep their one SQL rule (`owners.goal_clause`, `event_clause`, `row_rules.py`), so a Muxxy dev
-   reads a system goal's tasks, events and costs through every existing reader. The edge's `ADMIN_WRITES` and its
-   `/v1/admin` and `/v1/sysadmin` rule become the table's areas, with the method deciding read or change. Each
-   service route's `auth.admin_only` becomes a check of its area and level, so the route still holds the rule
-   the edge holds.
-3. **A read area holds no credential.** A credential lives in Secret Manager or the environment and is never in
+   table. Reads keep their one SQL rule (`owners.goal_clause`, `event_clause`, `row_rules.py`). Once the role
+   reaches them (rule 6), a Muxxy dev reads a system goal's tasks, events and costs through every existing
+   reader.
+3. **The method says which question, with one exception.** A GET asks `may_read`, and every other method asks
+   `may_change`. The exception is a GET that makes the server reach an address the asker names: it asks
+   `may_change`. Today that is `GET /v1/config/skills/source`, which runs `git ls-remote` on that URL.
+   The new module lists such routes. The edge's check and each route's check both read the module, so they
+   cannot disagree. The edge's `ADMIN_WRITES` and its `/v1/admin` and `/v1/sysadmin` rule become checks of
+   the table's areas, and so does each route's `auth.admin_only` or `is_admin` test.
+4. **A read area holds no credential.** A credential lives in Secret Manager or the environment and is never in
    a configuration document or an answer. An area that would need one in its answer is invisible.
-4. **An area that mixes rows gives each reader theirs.** Audit and Reviewer findings return only the rows the
+5. **An area that mixes rows gives each reader theirs.** Audit and Reviewer findings return only the rows the
    reader may read: a decision or a review of a goal they read, and no event about a person.
-5. **Each request names the role.** The edge sends the signed-in person's role (`X-MH-Role`: admin,
-   muxxy_dev or user), and `Work` holds it, where it now holds only whether the person is an admin.
-6. **Every change asks `may_change`, in one place.** The stores' load of a goal or task for a change raises
+6. **The role goes wherever the admin flag goes.** The role is admin, muxxy_dev or user. Today the admin flag
+   travels to six places, and each must carry the role instead:
+   - **Edge to service**: `X-MH-Role`, which the edge sets to admin or user from `admin_now`. The edge's user
+     list already holds muxxy_dev: `/v1/admin/users` returns it as the role (`users.py` `COLUMNS`), and
+     `Directory.is_admin` checks only for admin.
+   - **Inside a service**: `Work.is_admin`, and the `owners` context it sets, which `may_see`, `goal_clause` and
+     `event_clause` read.
+   - **Service to service**: `owners.for_headers`, which sends `X-MH-For` and `X-MH-For-Admin`, and `inbound`,
+     which reads them. Without the role here, the planner's read of the tasks service leaves out a system
+     goal's tasks for a Muxxy dev.
+   - **The database**: `db.session` sets `muxxy.admin` (`db.ASKING`), and the row rules read it through
+     `planner.muxxy_admin()` (`row_rules.py`). Without the role here, every SQL reader leaves out system goals
+     for a Muxxy dev.
+   - **The live event stream**: `events/service.py` passes `owners.asking_admin()` to the stream's filter.
+     Without the role here, a Muxxy dev on a system goal's page sees no new events.
+   - **Cached answers**: `kept.audience(is_admin, who)` keys the planner's and the cost service's caches.
+     Without the role here, a user made a Muxxy dev gets cached answers without system goals until they expire.
+
+   A deploy runs old and new code side by side, so each new header and setting goes beside the old one. A later
+   pull request removes the old one, once no running code reads it.
+7. **Every change asks `may_change`, in one place.** The stores' load of a goal or task for a change raises
    `inbound.NotAllowed` for a reader, with the remedy: who can make the change. A test sends every write route
    under a goal or task as a reader of a system goal and expects 403, so a new route that skips the check fails.
-7. **The answer says what the asker may do.** Each goal and task row has its access for the asker, and
+8. **The answer says what the asker may do.** Each goal and task row has its access for the asker, and
    `/v1/me` has the role and each area's level. The console reads these and never works access out from a
    role. A console route or menu entry names its area where it now says `admin: true`, and the menu lists an
    entry for anyone who reads its area.
-8. **The shared controls apply it, element by element.** Every change in the console already runs through
+9. **The shared controls apply it, element by element.** Every change in the console already runs through
    `useAction`, from `ActionButton`, `ConfirmButton`, `ActionMenu`, `InlineField` or `CommandButton`, and the
    goal page's pencils and `NeedButton` sit on them. Each control knows the goal or task its send changes, from
    the send's `about`, or its area. On a thing the viewer can only read, the control is not drawn and a field
    shows its value. No page checks a role. The goal page's `open`, which hides pencils on an ended goal, reads
-   the goal's access too. Each Configuration view edits a staged copy (the `staging` the page gives it) with inputs of
-   its own: for a reader the page gives each view a staging that changes nothing, and draws no Save, Rollback
-   or Edit JSON.
-9. **What a reader cannot do is never asked of them.** Needs you (`planner/needs.py`) lists only what the viewer
-   may change, so a system goal's needs reach a sysadmin and never a Muxxy dev.
+   the goal's access too. The Configuration page keeps the read-only mode it has: its staging's `readOnly`,
+   which every view honors, and the badge that says only a sysadmin can change the kind. The page sets
+   `readOnly` from the kind's access, where it now uses `!admin`. For a reader it draws no Save, Rollback or
+   Edit JSON, which today never check `readOnly`.
+10. **What a reader cannot do is never asked of them.** Needs you (`planner/needs.py`) lists only what the
+    viewer may change, so a system goal's needs reach a sysadmin and never a Muxxy dev.
 
 ## Checks
 
 - Access: the table answers each role, area and level as above. A Muxxy dev reads a system goal, its tasks,
   events and costs, and Muxxy Health; a user still gets 404 for a system goal.
+- Role: a Muxxy dev reading a system goal gets its tasks from the planner, which reads them from the tasks
+  service. They get its costs and its SQL rows under `db.session`, and its new events on the live stream. A
+  user made a Muxxy dev reads system goals on their next request.
 - Credentials: a test sets each credential setting to a known value, reads every read area as a user and as a
   Muxxy dev, and finds none of the values in any answer.
 - Rows: a user's Audit holds no user invited, role changed or access ended event, and their Reviewer findings
   count only their own tasks.
 - Writes: the route test above, and a Muxxy dev's change to a system goal answers 403 with its remedy.
 - Edge: a user still gets 403 on every configuration, kill switch, `/v1/admin` and `/v1/sysadmin` change. A
-  user and a Muxxy dev read each area the table gives them, and get 403 on each it does not. An admin still
-  passes.
+  user and a Muxxy dev read each area the table gives them, and get 403 on each it does not.
+  `GET /v1/config/skills/source` answers 403 to both. A sysadmin still passes.
 - Console: on a goal or configuration kind the viewer can only read, no send control renders and the line
-  shows. On their own goal, every control shows as now. A user's Admin menu lists the areas they read. A Muxxy
-  dev's Needs you holds none of a system goal's needs.
+  or badge shows. On their own goal, every control shows as now. A user's Admin menu lists the areas they
+  read. A Muxxy dev's Needs you holds none of a system goal's needs.
 - `docs/technical-design.md`, "Users", says the three levels and the table.
 
 Paths: src/meta_harness/owners.py, src/meta_harness/row_rules.py, src/meta_harness/work.py,
-src/meta_harness/auth.py, src/meta_harness/inbound.py, src/meta_harness/edge, src/meta_harness/config,
-src/meta_harness/planner, src/meta_harness/tasks, src/meta_harness/scheduler, tests, console/src/App.tsx,
+src/meta_harness/db.py, src/meta_harness/kept.py, src/meta_harness/auth.py, src/meta_harness/inbound.py,
+src/meta_harness/edge, src/meta_harness/config, src/meta_harness/planner, src/meta_harness/tasks,
+src/meta_harness/events, src/meta_harness/costs, src/meta_harness/scheduler, tests, console/src/App.tsx,
 console/src/action.ts, console/src/components, console/src/api.ts, console/src/features/types.ts,
 console/src/features/goals, console/src/features/overview, console/src/features/config,
 console/src/features/admin, console/src/features/repos, docs/technical-design.md
