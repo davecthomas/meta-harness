@@ -1254,6 +1254,8 @@ REGISTRY: list[EventType] = [
         _object({"email": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"}}, ["email", "to"]),
     ),
     EventType("user_deprovisioned", 1, _object({"email": {"type": "string"}}, ["email"])),
+    # Admin pages read the status and last sign-in again. The event needs no personal details.
+    EventType("user_signed_in", 1, _object({})),
     # A user set or removed their own model provider key. The key itself is never in an event
     EventType("user_key_set", 1, _object({"provider": {"type": "string"}}, ["provider"])),
     EventType("user_key_removed", 1, _object({"provider": {"type": "string"}}, ["provider"])),
@@ -2297,6 +2299,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "user_key_set": ("account", "needs"),
     "user_role_changed": ("users",),
     "user_settings_changed": ("account", "needs"),
+    "user_signed_in": ("users",),
     "user_tracker_removed": ("account",),
     "user_tracker_set": ("account",),
     "workflow_change_approved": ("task", "needs"),

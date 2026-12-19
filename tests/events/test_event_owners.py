@@ -202,6 +202,13 @@ def test_a_change_every_console_shows_reaches_every_user_and_tells_them_nothing_
     assert [e["payload"]["note"] for e in _read(run, _user("root"), admin=True)] == ["the admin's own words"]
 
 
+def test_a_sign_in_refreshes_the_users_list_only_for_admins() -> None:
+    run = f"run-{uuid.uuid4().hex[:8]}"
+    _record(new_event("user_signed_in", "planner", run_id=run, actor="edge"))
+    assert [line["changes"] for line in _changed(run, _user("root"), admin=True)] == [["users"]]
+    assert _changed(run, _user("ana")) == []
+
+
 def test_what_only_a_sysadmin_sees_is_told_to_a_sysadmin_alone():
     run = f"run-{uuid.uuid4().hex[:8]}"
     moved = {"signature": "meta_harness.planner:abc", "state": "filed", "from": "fixing", "reason": "x"}

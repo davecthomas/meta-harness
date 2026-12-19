@@ -63,12 +63,14 @@ def test_an_invited_user_is_active_from_their_first_sign_in(world):
 
     user = _users(client)[name]
     assert user["status"] == "active" and user["last_sign_in_at"]
+    assert events.events[-1] == ("user_signed_in", {})
     # The first name Google gives at a sign-in is kept, and a later sign-in that brings none keeps it.
     assert user["first_name"] is None
     client.post(f"/v1/admin/users/{name}/signed-in", json={"first_name": " Pat "}, headers=OPERATOR)
     assert _users(client)[name]["first_name"] == "Pat"
     client.post(f"/v1/admin/users/{name}/signed-in", json={"first_name": None}, headers=OPERATOR)
     assert _users(client)[name]["first_name"] == "Pat"
+    assert events.events.count(("user_signed_in", {})) == 3, "later sign-ins also change the last sign-in time"
     assert ("user_invited", {"email": name, "role": "user"}) in events.events
 
 

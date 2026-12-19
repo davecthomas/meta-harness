@@ -530,6 +530,11 @@ def create_app(
             return who, private(JSONResponse({"detail": NOT_LISTED.format(who=who)}, 403))
         return who, None
 
+    def access(request: Request) -> tuple[str, bool, JSONResponse | None]:
+        """Check access and role together off the event loop. Either can wait for the planner."""
+        who, denied = signed_in(request)
+        return who, denied is None and admin_now(request, who), denied
+
     def not_ready() -> Response:
         """The edge has not read the console's users yet, as on a fresh instance while the planner restarts.
         It lets nobody in on a guess: the answer says to try again, and the console does."""
@@ -737,10 +742,10 @@ def create_app(
         page: the newest, or with `page` the next older ones. The answer's `start` is the start it read from: an
         older page is read with it and the same filters, and `next` is the token for that page (null when none
         is left). user (an email) and repo: only the model calls made for that user and in that repo."""
-        who, denied = await asyncio.to_thread(signed_in, request)
+        who, admin, denied = await asyncio.to_thread(access, request)
         if denied:
             return denied
-        if not admin_now(request, who):
+        if not admin:
             return private(
                 JSONResponse(
                     {"detail": f"{who} is not an admin, and only an admin may do this. Ask an admin to do it"},
@@ -749,7 +754,7 @@ def create_app(
             )
         try:
             since, until = time_range(minutes, start, end)
-            people = user_keys.emails_by_id(users.emails())
+            people = user_keys.emails_by_id(await asyncio.to_thread(users.emails))
             read = await read_logs(
                 unit,
                 severity,
@@ -804,8 +809,7 @@ def create_app(
 
     @app.api_route("/v1/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     async def forward(request: Request, rest: str) -> Response:
-        # Off the event loop: the check may read the users from the planner.
-        who, denied = await asyncio.to_thread(signed_in, request)
+        who, admin, denied = await asyncio.to_thread(access, request)
         if denied:
             return denied
         refused = foreign(request)
@@ -827,19 +831,17 @@ def create_app(
                     status_code=403,
                 )
             )
-        if admin_only(request.method, request.url.path) and not admin_now(request, who):
+        if admin_only(request.method, request.url.path) and not admin:
             return private(
                 JSONResponse(
                     {"detail": f"{who} is not an admin, and only an admin may do this. Ask an admin to do it"},
                     status_code=403,
                 )
             )
-        if request.url.path.startswith(USERS_PATH):
-            # The seed and the sign-in report are the edge's own calls, never a browser's.
-            if request.url.path.endswith(("/seed", "/signed-in")):
-                return private(JSONResponse({"detail": "not a console path"}, status_code=404))
-            if request.method in WRITE_METHODS:
-                users.changed()
+        user_path = request.url.path == USERS_PATH or request.url.path.startswith(USERS_PATH + "/")
+        # The seed and the sign-in report are the edge's own calls, never a browser's.
+        if user_path and request.url.path.endswith(("/seed", "/signed-in")):
+            return private(JSONResponse({"detail": "not a console path"}, status_code=404))
         base = target_for(request.url.path)
         if base is None:
             return JSONResponse({"detail": f"no service owns {request.url.path}"}, status_code=404)
@@ -849,7 +851,7 @@ def create_app(
         headers["Authorization"] = f"Bearer {key}"
         headers["X-MH-Actor"] = who
         # The role too, for a service that answers an admin and a regular user differently (costs).
-        headers["X-MH-Role"] = "admin" if admin_now(request, who) else "user"
+        headers["X-MH-Role"] = "admin" if admin else "user"
         content = await request.body()
         waited, pause = 0.0, 0.25
         while True:
@@ -857,7 +859,12 @@ def create_app(
                 request.method, f"{base}{forwarded_path(request)}", params=params, headers=headers, content=content
             )
             try:
-                response = await client.send(upstream, stream=True)
+                try:
+                    response = await client.send(upstream, stream=True)
+                finally:
+                    # The planner may have saved the change even if its reply was lost.
+                    if user_path and request.method in WRITE_METHODS:
+                        users.changed()
                 # A request the service's stop cut short (inbound.answered_at_stop): one safe to repeat goes again
                 # once the service is back. Any other is passed on, and the console says it may have been saved.
                 harmless = request.method in retrying.SAFE_METHODS or request.headers.get(REPEATABLE) == "1"

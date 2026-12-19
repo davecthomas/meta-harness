@@ -2405,6 +2405,12 @@
     ],
     "type": "object"
   },
+  "user_signed_in v1": {
+    "additionalProperties": true,
+    "properties": {},
+    "required": [],
+    "type": "object"
+  },
   "writing_checked v1": {
     "additionalProperties": true,
     "properties": {
