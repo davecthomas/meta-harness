@@ -1429,7 +1429,8 @@ and the review's round, and so one fix issue, never a second.
   an upload it is a new `docs/<name>.md` in the goal's first repo (`document_lives.new_path`, with the goal's id added
   when that path holds a file). Its first commit holds the document as Muxxy read it: the run service makes it in the
   clone before the task's first run (`run_service/document_fix.py` `add_first`, through `CodeHost.add_first`), and the
-  run's own change is its second. Once the pull request merges, the goal's spec names the new file
+  run's own change is its second. An attempt that finds that commit in the clone's history already, from an attempt
+  before it, leaves the clone as it is, with the run's edits. Once the pull request merges, the goal's spec names the new file
   (`document_lives.moved_to`), and an epic or issue gets a comment that links the pull request, posted as a decision.
   Muxxy never edits its description.
 - **Questions and choices.** Questions left for the author go on the pull request in one comment, each with its line

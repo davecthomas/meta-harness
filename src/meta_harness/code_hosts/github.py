@@ -1271,21 +1271,22 @@ class GitHub:
     async def add_first(self, workspace: Path, git_dir: Path, path: str, text: str, commit_message: str) -> None:
         """Commits one file with the text given, in the run's clone before the run starts: the first commit of a pull
         request that adds a document Muxxy read elsewhere as a file, so its diff shows the fixes apart. A clone whose
-        head holds that text already, from an earlier attempt, is left as it is. Every git command names git_dir and
-        the workspace outright, as publish's do.
+        history holds that commit already, from an earlier attempt of the run, is left as it is, whatever the run
+        changed in its work tree since: the clone keeps the agent's edits across a retry. Every git command names
+        git_dir and the workspace outright, as publish's do.
 
         Raises:
-            CodeHostError: The path is not a plain file in the repo, or the file is there with other text. Not to be
-                retried: Muxxy never rewrites a file it did not add.
+            CodeHostError: The path is not a plain file in the repo, or the file is there and no commit of this clone
+                added it. Not to be retried: Muxxy never rewrites a file it did not add.
         """
         target = (workspace / path).resolve()
         if not str(target).startswith(str(workspace.resolve()) + "/") or path.startswith("/"):
             raise CodeHostError(f"{path} is not a file in the repo, so Muxxy did not add it", retryable=False)
-        if target.is_file():
-            if target.read_text(encoding="utf-8") == text and not await run_git(
-                git_dir, workspace, "status", "--porcelain", "--", path
-            ):
-                return
+        # A commit on the clone's head that no branch of origin holds, and that touches the path, is the one an
+        # earlier attempt made: nothing else commits in the clone before the run is published.
+        if await run_git(git_dir, workspace, "rev-list", "HEAD", "--not", "--remotes=origin", "--", path):
+            return
+        if target.exists():
             raise CodeHostError(
                 f"{path} is in the repo already, so Muxxy did not add the document there. Move or rename that file, "
                 "then press Improve again",

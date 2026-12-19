@@ -105,6 +105,22 @@ async def test_a_retried_first_commit_is_made_once_and_never_rewrites_a_file(ori
     assert not (workspace.parent / "outside.md").exists()
 
 
+async def test_an_attempt_after_the_run_edited_the_document_keeps_its_edits(origin: Path, tmp_path: Path):
+    # The harness activity is retried, and a deploy restarts it, on the clone an earlier attempt made: the agent's
+    # edits are in its work tree, and the first commit is in its history.
+    workspace, git_dir = await _clone(origin, tmp_path)
+    host = code_hosts.of()
+    await host.add_first(workspace, git_dir, DOC, SEED, "Add it")
+    edited = SEED + "\nOnly the data's owner may export it.\n"
+    (workspace / DOC).write_text(edited)
+
+    await code_hosts.of().clone(str(origin), workspace, git_dir)
+    await host.add_first(workspace, git_dir, DOC, SEED, "Add it")
+
+    assert _git("--git-dir", str(git_dir), "rev-list", "--count", "HEAD", cwd=workspace) == "2", "made once"
+    assert (workspace / DOC).read_text() == edited, "the run's edits stay"
+
+
 @pytest.mark.db
 async def test_only_a_fix_tasks_first_run_gets_the_first_commit(fix: str, origin: Path, tmp_path: Path):
     workspace, git_dir = await _clone(origin, tmp_path)
