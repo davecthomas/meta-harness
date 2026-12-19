@@ -7,7 +7,7 @@ import { expect, test, vi } from "vitest";
 import { MadeOfStep } from "./MadeOfStep";
 import { RunsStep } from "./RunsStep";
 import { LOCKED_SENTENCE } from "./locked";
-import { useGoalForm } from "./useGoalForm";
+import { type GoalForm, useGoalForm } from "./useGoalForm";
 import type { Source } from "./sources";
 
 vi.mock("../../trackers/GoalTrackerFields", () => ({ GoalTrackerFields: () => <input aria-label="tracker input" /> }));
@@ -21,8 +21,9 @@ function form(source: Source) {
   const { result } = renderHook(() => useGoalForm(undefined, { source, trackers: [] }));
   return result.current;
 }
-const made = (source: Source, locked: string[]) => (
-  <MadeOfStep form={form(source)} locked={new Set(locked)} open done onEdit={() => {}} onContinue={() => {}} ready readable issueSource={undefined} onPickIssues={() => {}} trackers={[]} onTracker={() => {}} onSettings={() => {}} parentAsked={false} parent="" asksEpic={false} specStarts="repo" describing={<input aria-label="description input" />} />
+// over: what the form says besides its source, such as the stops its type offers once the list of types is read.
+const made = (source: Source, locked: string[], over: Partial<GoalForm> = {}) => (
+  <MadeOfStep form={{ ...form(source), ...over }} locked={new Set(locked)} open done onEdit={() => {}} onContinue={() => {}} ready readable issueSource={undefined} onPickIssues={() => {}} trackers={[]} onTracker={() => {}} onSettings={() => {}} parentAsked={false} parent="" asksEpic={false} specStarts="repo" describing={<input aria-label="description input" />} />
 );
 const runs = (source: Source, locked: string[]) => (
   <RunsStep form={form(source)} locked={new Set(locked)} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} systemParallel={null} readable issueSource={undefined} />
@@ -42,13 +43,14 @@ test("a locked label shows its value, the lock and the sentence, with no input",
 });
 
 test("a locked document shows its value as the document, never the spec, with no input", () => {
-  wrap(made("spec", ["spec"]));
+  // Its type may stop after several stages, so Stop after shows beside it and the step stays open.
+  wrap(made("spec", ["spec"], { stopChoices: ["review", "improve", "plan", "build"], stopsAfter: "build" }));
   expect(screen.getByText(`Document. ${LOCKED_SENTENCE}`)).toBeTruthy();
   expect(screen.queryByLabelText("spec input")).toBeNull();
 });
 
 test("a made-of step with every field locked folds to a locked panel with no pencil", () => {
-  wrap(made("describe", ["description", "planOnly"]));
+  wrap(made("describe", ["description", "stopAfter"]));
   expect(screen.getByTestId("lock-3")).toBeTruthy();
   expect(screen.queryByLabelText("description input")).toBeNull();
   expect(screen.queryByLabelText(/^Change:/)).toBeNull();

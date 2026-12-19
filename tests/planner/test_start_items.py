@@ -188,13 +188,35 @@ def test_an_issue_whose_title_is_not_known_is_named_by_its_ref_once_and_the_plan
     assert new["statement"].count(left) == 1 and new["statement"].endswith(f"- {left}") and not new["title"]
 
 
-def test_plan_and_build_starts_a_goal_with_plan_only_off(world):
+def test_a_start_stops_after_the_stage_it_sends_and_an_older_pages_plan_only_still_decides(world):
     client, events, tracker, _, _ = world
     goal = _feature(client)
+    bodies = [
+        # Plan it first and Plan and build, as the console sends them: plan_only goes beside a stop after plan.
+        ({"stops_after": "plan", "plan_only": True}, "plan"),
+        ({"stops_after": "build", "plan_only": False}, "build"),
+        # The stop alone decides, whatever plan_only's default says.
+        ({"stops_after": "plan"}, "plan"),
+        ({"stops_after": "build"}, "build"),
+        # An older page, still open after a deploy, sends only plan_only.
+        ({"plan_only": True}, "plan"),
+        ({"plan_only": False}, "build"),
+        # A start that names no stop is Plan it first, as it always was.
+        ({}, "plan"),
+    ]
 
-    new = _started(client, goal, _follow_up(events, tracker, goal), plan_only=False)
+    started = [
+        _started(client, goal, _follow_up(events, tracker, goal, title=f"Fix {n}"), **body)
+        for n, (body, _) in enumerate(bodies)
+    ]
 
-    assert new["plan_only"] is False
+    assert [(new["stop"], new["plan_only"]) for new in started] == [(stop, stop == "plan") for _, stop in bodies]
+    # The new goal's type checks the stop: an issues goal never stops after a review.
+    refused = _start(client, goal, _follow_up(events, tracker, goal, title="Fix again"), stops_after="review")
+    assert refused.status_code == 422 and "can't stop after its review stage" in refused.text
+    # A plan_only of null says neither, so it is refused, never taken as Plan and build.
+    unsaid = _start(client, goal, _follow_up(events, tracker, goal, title="Fix once more"), plan_only=None)
+    assert unsaid.status_code == 422
 
 
 def test_the_same_items_again_answer_with_the_goal_they_started_and_a_different_set_is_refused_by_its_name(world):

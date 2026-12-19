@@ -1243,8 +1243,9 @@ pressed, and leaving with answers given asks first.
    with its `goal_defaults`. Issues need a real tracker. A spec or a description may use the built-in one, which keeps
    the planned tasks in Muxxy.
 3. What the goal is made of: a label with its open issues listed, issues picked by hand, or the tracker's assigned
-   issues; a spec from a repo file, a tracker issue or an upload (`SpecField.tsx`); or the description. A goal can be
-   set to plan only. A tracker with parents offers to create an epic for the planned issues.
+   issues; a spec from a repo file, a tracker issue or an upload (`SpecField.tsx`); or the description. **Stop after**
+   asks where the goal stops ([Goal types](#goal-types)). A tracker with parents offers to create an epic for the
+   planned issues.
 4. How it runs: the autonomy level (the user's last choice), adversarial plan review (the user's last choice) and the budget
    (the user's planner default). More holds priority, parallel tasks, allowed overage (10%, once there is a
    budget) and, for a spec or a description, the label for the issues it creates.
@@ -1277,16 +1278,17 @@ stages are `review`, `improve`, `plan` and `build`, and it may stop after any of
 `GET /v1/goals/types` serves the list, with each type's card in New goal's step 1: its label and the words under
 it, from `said.GOAL_TYPE_CARDS`. The `spec` type's card reads "A document". Step 1 draws its cards from the list.
 `tests/planner/test_goal_types_console.py` fails when the console's starts (`steps/sources.ts`) name other kinds,
-other stops, other labels or another sysadmin card than the planner's, when a console file holds an exact copy of a
+a stop of their own, other labels or another sysadmin card than the planner's, when a console file holds an exact copy of a
 card's words, or when Help names the cards otherwise.
 
 A goal stores its type (`goal_type`), the stage it stops after (`stops_after`), the stage it is in (`stage`) and,
 for a goal that stopped after its review or its improvement, how that stage ended (`stage_ending`: `reviewed`,
 `accepted`, `unreviewed` or `improved`) with the findings that block it left open (`stage_open_findings`). Every goal row the store reads holds these columns
 (`store.TYPE_COLUMNS`), and only `goal_types` reads them. The create route stores the type the goal's fields make it
-(`goal_types.for_new`) and its stop: `plan` for a plan-only goal, else the type's last stage. The create route and
-Build this plan write `plan_only` beside the stop (`goal_types.stop_fields`), so code from before still stops a
-plan-only goal. A goal from before these columns, or one old code makes during a deploy, has none of them. As the
+(`goal_types.for_new`) and its stop: the one the request names (`stops_after`), else the type's last stage. An older
+page, still open after a deploy, may send `plan_only` in its place, and `goal_types.asked_stop` is its one reader:
+true there is `plan`. The create route and Build this plan write `plan_only` beside the stop
+(`goal_types.stop_fields`), so code from before still stops a goal that stops after `plan`. A goal from before these columns, or one old code makes during a deploy, has none of them. As the
 planner starts, a pass stores the type of each goal that has none, once (`goal_types.store_worked_out`). For a goal
 old code makes after that, and for the stop and the stage of every goal from before, the module works them out:
 
@@ -1311,7 +1313,7 @@ Code asks `goal_types` what kind of goal a goal is and where it stands. No code 
 out from a goal's modality whether it plans from text, or tests a goal's watch, except the readers of the watch's
 state (`goal_moves.watching`, `watch.py`, `label_watch.py`, `service.watch_of` and the task service's
 `spend.watching`). `tests/planner/test_goal_types_asked.py` fails code that does. Most code holds a goal's row and no
-connection, so `takes_in`, `stops_after_plan` and `ending` read the type columns the row holds
+connection, so `takes_in`, `stop_of`, `stops_after_plan` and `ending` read the type columns the row holds
 (`goal_types.kept_in`). `of`, `stops_after` and `stage` read them again for code that holds a connection. The stored
 type wins over the fields `goal_types` worked it out from: no route changes a goal's modality, its specification or
 its watch after the create route saves it. The places that ask:
@@ -1319,7 +1321,9 @@ its watch after the create route saves it. The places that ask:
 - **The stop.** The approval pauses a goal that stops after `plan` and makes any other active (`service.activate`).
   Build this plan moves such a goal's stop to `build` (`resume`), and Plan again's way back returns it to waiting
   (`plan_again`). A goal that stops after `plan` plans every task at once (`later_work.applies`), and its planning
-  page says approving writes issues and builds nothing (`said.awaited`).
+  page says approving writes issues and builds nothing. `said.awaited` words a goal's wait from its stop
+  (`goal_types.stop_of`): one that stops after `plan` writes issues and builds nothing, and one that stops after
+  `review` is not planned.
 - **How it ended.** `goal_types.ending` says `reviewed`, `accepted` or `unreviewed` for a goal stopped after its review
   or its improvement, `improved` for one whose fix landed and whose next review found nothing that blocks, and
   `planned` for a goal paused at its stop after `plan` with its plan approved. `goal_types.next_stage` names the stage
@@ -1355,11 +1359,14 @@ need `improve_document`, through the resume route) moves a goal that stopped aft
 stop to `improve` and runs the improve stage (`service.improve_document`). **Plan this document** (the move and need
 `plan_document`) moves a goal that stopped after its review or its improvement to `plan`, sets its stop to `plan`,
 reads the document where it lives and starts its planning run (`service.plan_document`). **Build this plan** moves
-the stop to `build` as before. New goal's Which document? asks **Stop after** (Review, Improve, Plan or Build, with Build picked)
-in place of the plan-only switch. It offers the stages the type may stop after, as `GET /v1/goals/types` serves them
-(`may_stop_after`), and sends `stops_after`, with `plan_only` beside a stop of `plan` for a planner from before
-`stops_after`. The create route refuses a stop the type does not offer, and writes `plan_only` beside a stop of
-`plan`. Every other start keeps the switch.
+the stop to `build` as before. New goal's step 3 asks **Stop after** for every type: the stages the type may stop
+after, as `GET /v1/goals/types` serves them (`may_stop_after`), with its last stage picked (`steps/useGoalForm.ts`).
+Issues and a description offer Plan or Build, and a document Review, Improve, Plan or Build. A type that may stop
+after one stage only, a watch and the Self-healing system, shows no control and sends no stop. While the list cannot
+be read, the control says why and offers every stage, and the create route refuses one the type lacks. New goal sends
+`stops_after`, with `plan_only` beside a stop of `plan` for a planner from before `stops_after`. Change goal shows the
+saved stop the same way, locked, and sends none. The create route refuses a stop the type does not offer, and writes
+`plan_only` beside a stop of `plan`.
 
 ### Reviewing a document
 
@@ -1793,7 +1800,8 @@ oldest `since` first. `planner.goal.watch` is set by the route below. `repo_reas
 `watch` as `{"repos", "since": <now>, "stopped_at": null}`, with the title "Issues labeled <label>" and the
 statement "Fix each open issue labeled <label> as it appears." It refuses a title or statement other than those.
 It refuses a watching goal with no `max_usd`, one
-saved while the budget policy is `track`, and one planned from its description, a specification or Plan only. It
+saved while the budget policy is `track`, one planned from its description or a specification, and one that stops
+before Build. It
 also refuses one whose label another open goal watches in the same place: the same Jira project, or a GitHub repo
 the two share. A watch with no repo limit covers every GitHub repo. The look reads every goal as
 `Work.for_deployment`, and the refusal names the other goal only to its owner. Starting the goal saves an empty plan
@@ -2001,7 +2009,7 @@ ref and started event (`planning_spend.REVIEWS`).
 
 Approval creates the plan's issues, then makes the goal `active`.
 
-A goal created with `plan_only` (New goal's "Plan and decompose the work only. Don't build yet.") stops after
+A goal that stops after its plan (New goal's Stop after on Plan, or What's left's Plan it first) stops after
 approval instead: `activate` moves it from `planning` to `paused`. Its issues exist in the tracker, and its epic stays
 open, since `epics.close` waits for `met`. No sweep takes a paused goal's issues in, so nothing is built. The console
 shows it as Planned (`goal_types.ending`), and its one move is **Build this plan** (`goal_moves.planned_only`). Needs
@@ -2384,7 +2392,7 @@ start either, and `why_not` names that issue. Those issues are read through the 
 one that cannot be read gives the unread answer. A start from a left-out issue is recorded as a left issue
 (`started_items.LEFT`), since no open goal holds it. A suggestion can start a goal until someone starts one from it.
 
-**Starting a goal.** `POST /v1/goals/{id}/whats-left/goal` takes `{"items", "plan_only"}` and makes one goal from one
+**Starting a goal.** `POST /v1/goals/{id}/whats-left/goal` takes `{"items", "stops_after"}` and makes one goal from one
 or more items, in any mix (`planner/start_items.py`). An item's key is a suggestion's `id` or an issue's `ref`. The
 route looks the items up again and reads each issue from its tracker again, so one that closed since the page read it
 starts no goal.
@@ -2394,8 +2402,11 @@ starts no goal.
   goal they came from.
 - Issues alone make a `fix` goal, planned from those issues. Any suggestion makes a `feature` goal, planned from its
   statement too. A goal on Muxxy's own tracker is always `feature`.
-- **Plan it first** is the default and sets `plan_only` ([Approving the plan](#approving-the-plan)). **Plan and build**
-  leaves it off. The console offers the choice once for the panel, with what each does and costs.
+- **Plan it first** is the default and sends `stops_after` `plan` ([Approving the plan](#approving-the-plan)). **Plan
+  and build** sends `build`. The goal's type checks the stop as the create route's does (`goal_types.for_new`). The
+  console sends `plan_only` beside the stop for a planner from before `stops_after`. A request from an older page
+  sends only `plan_only`, which `goal_types.asked_stop` reads, and one that names no stop is Plan it first. The
+  console offers the choice once for the panel, with what each does and costs.
 - `planner.started_item` keeps each started item as it was shown, with the goal it started. It is written in the
   transaction that saves the goal, with that goal's `from_goal`. Its key, the goal and the item, lets one item start
   one goal, whichever process saves it. The same items again answer with the goal they started and `already: true`.

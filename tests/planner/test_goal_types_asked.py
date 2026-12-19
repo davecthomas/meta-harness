@@ -388,7 +388,7 @@ def test_a_planning_goals_wait_says_what_goal_types_says_of_its_stop(world, monk
     assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["awaited"]["tasks"]["kind"] == (
         "goal_plan_awaited"
     )
-    monkeypatch.setattr(goal_types, "stops_after_plan", lambda row: True)
+    monkeypatch.setattr(goal_types, "stop_of", lambda row: goal_types.PLAN)
 
     shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
 

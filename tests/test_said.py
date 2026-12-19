@@ -367,13 +367,24 @@ def test_a_goal_is_served_the_sentences_for_its_wait_with_the_next_sweep_as_unti
     # A YOLO goal's plan is approved by Muxxy, and a goal that only plans gets issues and builds nothing.
     yolo = s.awaited(swept, 3600, planning=True, approves_itself=True)["tasks"]
     assert yolo["kind"] == "goal_plan_awaited_yolo" and "you approve" not in yolo["text"]
-    only = s.awaited(swept, 3600, planning=True, plan_only=True, approves_itself=True)["tasks"]
+    only = s.awaited(swept, 3600, planning=True, stop="plan", approves_itself=True)["tasks"]
     assert only["kind"] == "goal_plan_only_awaited" and "Build this plan" in only["text"]
+    assert s.awaited(swept, 3600, planning=True, stop="build")["tasks"]["kind"] == "goal_plan_awaited"
     for told in (yolo, only):
         assert s.refused(told["text"]) == [] and s.leaks(told["text"]) == [] and told.get("until") is None
     # Approving the plan sweeps the goal at once: no sweep's time is promised for its tasks (VL-15420).
     assert "UTC" not in planning["text"] and planning.get("until") is None
     assert all("UTC" not in text for text in (planning.get("wordings") or {}).values())
+
+
+def test_a_reviewing_goals_wait_is_worded_from_the_stage_it_stops_after() -> None:
+    from meta_harness import said as s
+
+    stops = {stop: s.awaited(None, 60, reviewing=True, stop=stop)["tasks"]["kind"] for stop in ("review", "build")}
+
+    assert stops == {"review": "goal_review_only_awaited", "build": "goal_review_awaited"}
+    improving = s.awaited(None, 60, reviewing=True, improving=True, stop="review")["tasks"]["kind"]
+    assert improving == "goal_improve_awaited"
 
 
 def test_a_goal_with_no_sweep_time_promises_no_time() -> None:

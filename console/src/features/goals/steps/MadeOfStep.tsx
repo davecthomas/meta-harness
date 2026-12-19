@@ -1,12 +1,11 @@
 // Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { LabelTip } from "../../../components/ui";
-import { TIPS } from "../../help/tips";
+import { stopAfterTip } from "../../help/tips";
 import { Anchor, Button, Checkbox, Group, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconListCheck } from "@tabler/icons-react";
 import type { ReactNode } from "react";
-import { api, type IssueSource, type Stage, type Tracker, STAGE_LABEL, STAGES } from "../../../api";
-import { useData } from "../../../data";
+import { type IssueSource, type Stage, type Tracker, STAGE_LABEL } from "../../../api";
 import { GoalTrackerFields } from "../../trackers/GoalTrackerFields";
 import { speaking } from "../../speech/SpeakButton";
 import { LabelField } from "../LabelField";
@@ -15,7 +14,7 @@ import { specName } from "../SpecDraft";
 import { LabelIssues } from "./LabelIssues";
 import { StepPanel } from "./StepPanel";
 import { LockedValue } from "./locked";
-import { offers } from "./sources";
+import { ReadFailed } from "../../../components/ReadFailed";
 import type { GoalForm } from "./useGoalForm";
 
 // The most a described change may hold, as the planner takes it (planner/goal_changes.py MAX_TEXT).
@@ -28,13 +27,12 @@ export function madeOfFields(form: GoalForm, asksEpic: boolean): string[] {
   return [
     ...own,
     ...(asksEpic ? ["createEpic"] : []),
-    ...(offers(source, "plan_only") ? ["planOnly"] : []),
-    ...(offers(source, "stop_after") ? ["stopAfter"] : []),
+    ...(form.stopsAfter ? ["stopAfter"] : []),
   ];
 }
 
 // Step 3, "Which label?", "Which issues?", "Which document?" or "What should it do?": what the goal is made of. Its
-// fields are "label", "issues", "title", "description", "spec", "createEpic", "planOnly" and "stopAfter". A locked field shows
+// fields are "label", "issues", "title", "description", "spec", "createEpic" and "stopAfter". A locked field shows
 // its saved value, and the step folds to a locked panel when every field it shows is locked.
 export function MadeOfStep(props: {
   form: GoalForm;
@@ -67,7 +65,7 @@ export function MadeOfStep(props: {
   existing?: { ref: string; title: string }[];
 }) {
   const { form, locked } = props;
-  const { source, watching, label, refs, spec, statement, title, chosen, tracker, trackerSettings, asked, untracked, labeled, createEpic, planOnly, stopAfter } = form;
+  const { source, watching, label, refs, spec, statement, title, chosen, tracker, trackerSettings, asked, untracked, labeled, createEpic, stopsAfter } = form;
   const { existing } = props;
   const taken = new Set(form.drop);
   // How many issues the goal has once it is saved: what it holds, less what is taken out, plus what is added.
@@ -77,11 +75,6 @@ export function MadeOfStep(props: {
   // The tracker's switches, which a locked tracker shows as they were saved.
   const switches = asked.filter((s) => !s.required && s.name !== "parent");
   const question = watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which document?" : "What should it do?";
-  // Stop after offers the stages the goal's type may stop after, as the planner serves them (GET /v1/goals/types);
-  // every stage until they are read.
-  const types = useData(offers(source, "stop_after") ? api.goalTypes() : null).data;
-  const mayStopAfter = types?.types?.find((kind) => kind.name === source)?.may_stop_after;
-  const stopChoices = STAGES.filter((stage) => !mayStopAfter || mayStopAfter.includes(stage));
   return (
     <StepPanel n={3} question={question} answer={form.madeAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} hint={asksChange ? "Open it to add issues or describe a change." : undefined} onEdit={props.onEdit}>
       {locked.has("title") && <LockedValue lead="Title.">{title}</LockedValue>}
@@ -186,21 +179,18 @@ export function MadeOfStep(props: {
         ) : (
           <Checkbox label="Create an epic for this goal, and add child work items" checked={createEpic} onChange={(e) => form.setCreateEpic(e.currentTarget.checked)} data-testid="create-epic" />
         ))}
-      {offers(source, "plan_only") && (planOnly || !locked.has("planOnly")) &&
-        (locked.has("planOnly") ? (
-          <LockedValue lead="Plan only.">{planOnly ? "Plans and decomposes the work only" : "Builds after planning"}</LockedValue>
-        ) : (
-          <Checkbox label={<LabelTip label="Plan and decompose the work only. Don't build yet." info={TIPS.planOnly} />} checked={planOnly} onChange={(e) => form.setPlanOnly(e.currentTarget.checked)} data-testid="plan-only" />
-        ))}
-      {offers(source, "stop_after") &&
+      {/* The stages the goal's type may stop after (useGoalForm), with its last stage picked. A type with one shows none.
+          While the list of goal types cannot be read, it says why and offers every stage. */}
+      {stopsAfter &&
         (locked.has("stopAfter") ? (
-          <LockedValue lead="Stop after.">{STAGE_LABEL[stopAfter]}</LockedValue>
+          <LockedValue lead="Stop after.">{STAGE_LABEL[stopsAfter]}</LockedValue>
         ) : (
           <Stack gap={4}>
-            <LabelTip label="Stop after" info={TIPS.stopAfter} />
+            <LabelTip label="Stop after" info={stopAfterTip(form.stopChoices)} />
+            {form.typesFailed && <ReadFailed what="where the goal may stop" error={form.typesFailed.error} more={form.typesFailed.more} />}
             <SegmentedControl
-              data={stopChoices.map((stage) => ({ value: stage, label: STAGE_LABEL[stage] }))}
-              value={stopAfter}
+              data={form.stopChoices.map((stage) => ({ value: stage, label: STAGE_LABEL[stage] }))}
+              value={stopsAfter}
               onChange={(value) => form.setStopAfter(value as Stage)}
               data-testid="stop-after"
             />

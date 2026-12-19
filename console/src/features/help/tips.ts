@@ -4,6 +4,8 @@
 // tip is written once here, so a label that shows on more than one page says the same thing on each. Tips are one
 // or two short sentences in plain words.
 
+import type { Stage } from "../../api";
+
 export const TIPS = {
   // A goal and its pages.
   repos: "The repositories this goal changes. Each task works in one of them.",
@@ -13,8 +15,7 @@ export const TIPS = {
   overage: "How far over the budget the goal may go before it stops, as a percent of the budget. 0 stops at the budget.",
   label: "Issues with this label in the tracker join the goal. Issues that get the label later join too, until the goal is met. A goal that watches its label keeps taking them.",
   cost: "What the goal has spent so far on its tasks, reviews and fixes.",
-  planOnly: "Muxxy plans the work and makes the issues, then the goal stops. Muxxy builds nothing until you press Build this plan.",
-  stopAfter: "Review: Muxxy reviews the document and shows what it found. Plan: it also plans the work and makes the issues. Build: it also builds them. The goal stops after the stage you pick, and its page offers the next one.",
+  stopAfter: "The goal stops after the stage you pick, and its page offers the next one.",
 
   // The board and its cards.
   needsAttention: "Issues that wait for you or have a problem. Each card has the button that fixes it.",
@@ -43,3 +44,14 @@ export const TIPS = {
   runningTime: "How long the task has been running.",
   waitsOn: "Issues that must close before this one starts.",
 } as const;
+
+// What each stage does, for Stop after's tip: one sentence for each stage the goal's type offers (stopAfterTip).
+const STOP_TIPS: Record<Stage, string> = {
+  review: "Review shows what Muxxy found in the document.",
+  improve: "Improve fixes the document in a pull request.",
+  plan: "Plan makes the issues and builds nothing.",
+  build: "Build makes the issues and builds them.",
+};
+
+// Stop after's tip: what picking a stage does, and what each stage offered does.
+export const stopAfterTip = (stages: readonly Stage[]): string => [TIPS.stopAfter, ...stages.map((stage) => STOP_TIPS[stage])].join(" ");

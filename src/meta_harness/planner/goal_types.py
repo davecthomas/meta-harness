@@ -13,13 +13,16 @@ planner starts, it stores the worked-out type of each goal with none, once (`sto
 Each type's card in New goal's step 1, its label and the words under it, is in said.py (said.GOAL_TYPE_CARDS). The
 list serves it (`served`), and step 1 draws its cards from the list.
 
-`plan_only` is written beside the stop (`stop_fields`), so code from before stops a goal that stops after plan.
+`plan_only` is written beside the stop (`stop_fields`), so code from before stops a goal that stops after plan. A
+request names the stop it asks for as `stops_after` (Stop). An older page, still open after a deploy, may send
+`plan_only` instead: `asked_stop` is its one reader.
 
 Code asks this module what kind of goal a goal is and where it stands, and reads none of the fields that said so
 before. Every goal row the store reads holds the type columns (`kept_in`), so most code asks of the row it holds:
 `takes_in` (its issues come in by a watch), `stops_after_plan`, `started_status` (the status a start, resume, reopen
-or raised budget moves it to), and `ending` (how a goal that stopped after a stage ended). `of`, `stops_after` and
-`stage` read the columns again for code that holds a connection. `plans_from_text` answers for a goal not saved yet,
+or raised budget moves it to), `ending` (how a goal that stopped after a stage ended) and `stop_of` (the stage it
+stops after, which its page's words say). `of`, `stops_after` and `stage` read the columns again for code that holds a
+connection. `plans_from_text` answers for a goal not saved yet,
 from what was sent.
 
 The planner serves no type column. Every goal row a route answers with goes through `give` or `as_served`, which put
@@ -47,7 +50,7 @@ stage.
 import dataclasses
 import json
 from collections.abc import Callable, Mapping
-from typing import Any, LiteralString, cast
+from typing import Any, Literal, LiteralString, cast
 
 import psycopg
 from fastapi import Depends, FastAPI
@@ -72,6 +75,8 @@ REVIEW_ENDINGS = (REVIEWED, IMPROVED, ACCEPTED, UNREVIEWED)
 REVIEWING = "reviewing"
 # The stages the stage column says, since no status tells them: plan and build follow the status and the plan.
 KEPT_STAGES = (REVIEW, IMPROVE)
+# A stop as a request names it (stops_after): one of the stages, which the goal's type must offer (for_new).
+Stop = Literal["review", "improve", "plan", "build"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -268,19 +273,24 @@ def plans_from_text(modality: str | None, has_spec: bool) -> bool:
     return worked_out({"modality": modality}, has_spec) in FROM_TEXT
 
 
+def stop_of(goal: Mapping[str, Any]) -> str:
+    """The stage the goal stops after, as its row says (stop_from, kept_in)."""
+    return stop_from(goal, kept_in(goal))
+
+
 def stops_after_plan(goal: Mapping[str, Any]) -> bool:
-    """Whether the goal stops after its plan, as its row says (stop_from, kept_in)."""
-    return stop_from(goal, kept_in(goal)) == PLAN
+    """Whether the goal stops after its plan, as its row says (stop_of)."""
+    return stop_of(goal) == PLAN
 
 
 def stops_after_review(goal: Mapping[str, Any]) -> bool:
-    """Whether the goal stops after its review, as its row says (stop_from)."""
-    return stop_from(goal, kept_in(goal)) == REVIEW
+    """Whether the goal stops after its review, as its row says (stop_of)."""
+    return stop_of(goal) == REVIEW
 
 
 def stops_after_improve(goal: Mapping[str, Any]) -> bool:
-    """Whether the goal stops after its improvement, as its row says (stop_from)."""
-    return stop_from(goal, kept_in(goal)) == IMPROVE
+    """Whether the goal stops after its improvement, as its row says (stop_of)."""
+    return stop_of(goal) == IMPROVE
 
 
 def in_review(goal: Mapping[str, Any]) -> bool:
@@ -445,16 +455,19 @@ def stop_fields(stop: str) -> dict[str, Any]:
     return {"stops_after": stop, "plan_only": stop == PLAN}
 
 
-def asked_stop(kind: GoalType, plan_only: bool | None) -> str:
-    """The stage a new goal of the type stops after, as it was asked: plan when its plan-only switch is on, else the
-    type's last stage."""
-    return PLAN if plan_only else kind.last
+def asked_stop(stops_after: str | None, plan_only: bool | None) -> str | None:
+    """The stage a new goal stops after, as its request asked: stops_after when it names one. An older page, still
+    open after a deploy, may send plan_only instead, and True there is plan. None when the request asks for no stop,
+    so the goal stops after its type's last stage (for_new). The one reader of a request's plan_only."""
+    if stops_after:
+        return stops_after
+    return PLAN if plan_only else None
 
 
 def for_new(new: store.NewGoal, has_spec: bool, stop: str | None = None) -> dict[str, Any]:
     """What a new goal stores of its type, its stop and its stage: the type its fields make it (worked_out), the stop
-    it asks for (stop, else asked_stop), and its type's first stage when the stage column says it (KEPT_STAGES).
-    has_spec: whether it is saved with a specification.
+    it asks for (asked_stop), else its type's last stage, and its type's first stage when the stage column says it
+    (KEPT_STAGES). has_spec: whether it is saved with a specification.
 
     Raises:
         store.Invalid: The stop is one its type does not offer.
@@ -465,8 +478,7 @@ def for_new(new: store.NewGoal, has_spec: bool, stop: str | None = None) -> dict
             f"This kind of goal can't stop after its {stop} stage. Choose one of: {', '.join(kind.may_stop_after)}."
         )
     first = kind.stages[0]
-    chosen = stop or asked_stop(kind, new.plan_only)
-    return {"goal_type": kind.name, **stop_fields(chosen), "stage": first if first in KEPT_STAGES else None}
+    return {"goal_type": kind.name, **stop_fields(stop or kind.last), "stage": first if first in KEPT_STAGES else None}
 
 
 class StageError(errors.Fault, ValueError):

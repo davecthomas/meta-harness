@@ -112,8 +112,8 @@ export function NewGoal() {
   useEffect(() => {
     if (selfHealing) setReached((now) => Math.max(now, 4));
   }, [selfHealing]);
-  const { chosen, setChosen, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn, refs, setRefs, label, setLabel, tracker, setTracker, trackerSettings, setTrackerSettings, spec, setSpec, createEpic, planOnly, autonomy, setAutonomy, budget, setBudget, overage, priority, parallel, reviews, setReviews, startAfter, startNames, labeled, setLabeled } = form;
-  const { asked, untracked, trackerTitle, plansOnly, stopsAfter, viaLabel, takesAssigned, madeAnswer } = form;
+  const { chosen, setChosen, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn, refs, setRefs, label, setLabel, tracker, setTracker, trackerSettings, setTrackerSettings, spec, setSpec, createEpic, autonomy, setAutonomy, budget, setBudget, overage, priority, parallel, reviews, setReviews, startAfter, startNames, labeled, setLabeled } = form;
+  const { asked, untracked, trackerTitle, plansOnly, stopsAfter, stopsBeforePlan, reviewsFirst, viaLabel, takesAssigned, madeAnswer } = form;
   const [editingTitle, setEditingTitle] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   // Counts up to write the description again for the same issues.
@@ -286,18 +286,18 @@ export function NewGoal() {
         : Boolean(statement.trim());
   // Every goal is planned before its work starts. The main button names what pressing it sets going: at a level
   // that approves its own plan, the build too.
-  // A goal from a document is reviewed first, and one that stops after its review is not planned.
-  const reviewsOnly = stopsAfter === "review";
-  const builds = approvesItself(autonomy) && !plansOnly && !reviewsOnly;
+  // A goal from a document is reviewed first, and one that stops before its plan (stopsBeforePlan) is not planned.
+  const builds = approvesItself(autonomy) && !plansOnly && !stopsBeforePlan;
+  const improves = stopsAfter === "improve";
   const startLabel = watching
     ? "Start watching"
-    : reviewsOnly
-      ? "Save and review"
-      : stopsAfter
+    : stopsBeforePlan
+      ? improves ? "Save, review, and improve" : "Save and review"
+      : reviewsFirst
         ? builds ? "Save, review, plan, and build" : "Save, review, and plan"
         : builds ? "Save, plan, and build" : "Save and plan";
   // What the main button starts first: a document's review, or the planner.
-  const startsFirst = stopsAfter ? "Muxxy's review of the document. Once nothing in it blocks, Muxxy starts the planner" : "the planner";
+  const startsFirst = reviewsFirst ? "Muxxy's review of the document. Once nothing in it blocks, Muxxy starts the planner" : "the planner";
 
   // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
   // again when the choice changes. What the operator wrote is kept, even when they write it while a draft runs.
@@ -499,7 +499,7 @@ export function NewGoal() {
   }, [askedFor]);
 
   // What a save sends, so an error from saving shows only while the form still holds what failed.
-  const sent = JSON.stringify([title, statement, chosen, label, tracker, trackerSettings, refs, budget, overage, parallel, priority, autonomy, reviews, createEpic, planOnly, source, spec, startAfter]);
+  const sent = JSON.stringify([title, statement, chosen, label, tracker, trackerSettings, refs, budget, overage, parallel, priority, autonomy, reviews, createEpic, stopsAfter, source, spec, startAfter]);
   const shownError = error && (failedFor === null || failedFor === sent) ? error : null;
   // Why the last press of Save failed, until the form changes: the failure is about what the form held then.
   const { clear: clearSaveFailure } = saver;
@@ -544,8 +544,9 @@ export function NewGoal() {
       ...(follow ? { follows: follow } : {}),
       ...(started && waits ? { start_after: startAfter } : {}),
       ...(asksEpic ? { create_epic: createEpic } : {}),
-      // plan_only beside a stop after the plan, so a planner from before stops_after stops it there too.
-      ...(stopsAfter ? { stops_after: stopsAfter, ...(stopsAfter === "plan" ? { plan_only: true } : {}) } : plansOnly ? { plan_only: true } : {}),
+      // The stop Stop after shows. plan_only goes beside a stop after the plan, so a planner that reads only
+      // plan_only stops it there too, until a later change takes it out.
+      ...(stopsAfter ? { stops_after: stopsAfter, ...(stopsAfter === "plan" ? { plan_only: true } : {}) } : {}),
       ...(source === "spec" && spec ? { spec } : {}),
       // Where its issues come from: issues that exist, which its plan decides on, or its plan's own.
       modality: (source === "issues" && !untracked) || watching ? "fix" : "feature",
@@ -800,8 +801,8 @@ export function NewGoal() {
               <Text size="sm" c="dimmed" ta="right" data-testid="plan-note">
                 {watching
                   ? "Start watching makes the goal active at once. Muxxy plans each issue as it comes in. Stop watching on the goal's page lets the goal finish what it holds and end."
-                  : reviewsOnly
-                  ? "Save and review starts Muxxy's review of the document. Its findings show on the goal's page. Muxxy plans nothing until you press Plan this document."
+                  : stopsBeforePlan
+                  ? `${startLabel} starts Muxxy's review of the document. ${improves ? "When a finding blocks, Muxxy fixes the document in a pull request and reviews it again. " : ""}The findings show on the goal's page. Muxxy plans nothing until you press Plan this document.`
                   : approvesItself(autonomy)
                   ? `${startLabel} starts ${startsFirst}. At ${AUTONOMY[autonomy].label} Muxxy approves the plan itself${untracked ? "" : `, creates its issues in ${trackerTitle}`}${plansOnly ? " and stops there" : " and starts the tasks"}. Choose another level to approve the plan yourself.`
                   : `${startLabel} starts ${startsFirst}. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`}

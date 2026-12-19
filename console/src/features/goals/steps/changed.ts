@@ -26,7 +26,7 @@ export function changesOf(form: GoalForm, goal: Goal): Changes {
   const labelHere = source === "issues" || source === "watch" ? "made" : "runs";
   const where = !sameSet(form.chosen, was.chosen) || form.tracker !== was.tracker || !same(form.trackerSettings, was.trackerSettings);
   const flags = {
-    made: form.refs.length > 0 || form.drop.length > 0 || form.text !== was.text || !same(form.spec, was.spec) || form.createEpic !== was.createEpic || form.planOnly !== was.planOnly || form.stopAfter !== was.stopAfter,
+    made: form.refs.length > 0 || form.drop.length > 0 || form.text !== was.text || !same(form.spec, was.spec) || form.createEpic !== was.createEpic || form.stopAfter !== was.stopAfter,
     runs:
       form.autonomy !== was.autonomy ||
       form.reviews !== was.reviews ||

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Anchor, Badge, Box, Button, Checkbox, Group, List, Loader, Paper, SegmentedControl, Stack, Text, Title } from "@mantine/core";
 import { IconArrowRight, IconBulb, IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, goalLabel, goalStatus, refLabel } from "../../api";
+import { api, goalLabel, goalStatus, refLabel, type Stage } from "../../api";
 import { useAction, type Action } from "../../action";
 import { described } from "../../commands";
 import { CommandButton } from "../../components/CommandButton";
@@ -25,14 +25,15 @@ export function followOnAddress(goalId: string): string {
   return `/goals/new?step=3&from=describe&follow=${encodeURIComponent(goalId)}`;
 }
 
-// How a goal started here begins. "Plan it first" is the goal's plan_only: once its plan is approved the goal
-// pauses, and nothing is built until Build this plan. "Plan and build" builds once the plan is approved. The
-// panel opens on "Plan it first".
+// How a goal started here begins. "Plan it first" stops the goal after its plan: once its plan is approved the
+// goal pauses, and nothing is built until Build this plan. "Plan and build" builds once the plan is approved. The
+// panel opens on "Plan it first". STOP: the stage each way's goal stops after, as the start sends it.
 export type How = "first" | "build";
 const HOW: { value: How; label: string }[] = [
   { value: "first", label: "Plan it first" },
   { value: "build", label: "Plan and build" },
 ];
+const STOP: Record<How, Stage> = { first: "plan", build: "build" };
 
 // What a goal started here does and costs, for the way chosen and this goal's level of autonomy, which the new
 // goal takes: who approves its plan, whether it then builds, its budget, and what its planning run may spend.
@@ -68,7 +69,7 @@ const SLOT = { base: "100%", xs: 260 } as const;
 // start goes next. any: some item can start a goal, so every item keeps the checkbox's room and titles line up.
 interface Starts {
   goalId: string;
-  planOnly: boolean;
+  stopsAfter: Stage;
   action: Action;
   any: boolean;
   checked: readonly string[];
@@ -172,7 +173,7 @@ function Item({ testId, itemKey, name, can, starts, children }: { testId: string
             <Box w={SLOT} style={{ flexShrink: 0 }}>
               <CommandButton
                 command={GOAL.start_from_whats_left}
-                given={{ goal: starts.goalId, items: [itemKey], plan_only: starts.planOnly }}
+                given={{ goal: starts.goalId, items: [itemKey], stops_after: starts.stopsAfter }}
                 action={starts.action}
                 size="sm"
                 variant="default"
@@ -341,7 +342,7 @@ function StartBar({ read, autonomy, how, onHow, starts, chosen }: { read: NextSt
         <Box w={SLOT} style={{ flexShrink: 0 }} data-testid="whats-left-start-checked">
           <CommandButton
             command={GOAL.start_from_whats_left}
-            given={{ goal: starts.goalId, items: chosen, plan_only: starts.planOnly }}
+            given={{ goal: starts.goalId, items: chosen, stops_after: starts.stopsAfter }}
             label={count === 1 ? "Start a goal from the one checked" : count ? `Start a goal from these ${count}` : "Start a goal from these"}
             action={starts.action}
             disabled={!count}
@@ -389,7 +390,7 @@ export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standar
   }, [chosen, checked]);
   const starts: Starts = {
     goalId,
-    planOnly: how === "first",
+    stopsAfter: STOP[how],
     action,
     any: open.size > 0,
     checked: chosen,

@@ -1,7 +1,8 @@
 // Created by the meta-harness in run t-0390fb18f7ff:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { useMemo, useState } from "react";
-import { type Goal, type LabelIssue, type Stage, type Tracker, STAGE_LABEL, STAGES } from "../../../api";
+import { api, type Goal, type LabelIssue, type Stage, type Tracker, STAGE_LABEL, STAGES } from "../../../api";
+import { useData } from "../../../data";
 import { type Autonomy, AUTONOMY } from "../autonomy";
 import { type GoalSpec } from "../SpecField";
 import { specName } from "../SpecDraft";
@@ -29,9 +30,8 @@ export interface Values {
   statementOwn: boolean;
   spec: GoalSpec | null;
   createEpic: boolean;
-  planOnly: boolean;
-  // The stage a goal from a document stops after (Stop after): review, plan or build.
-  stopAfter: Stage;
+  // The stage the person picked under Stop after. Null: none picked, so the goal stops after its type's last stage.
+  stopAfter: Stage | null;
   autonomy: Autonomy;
   budget: Amount;
   overage: Amount;
@@ -57,8 +57,7 @@ const EMPTY: Values = {
   statementOwn: false,
   spec: null,
   createEpic: true,
-  planOnly: false,
-  stopAfter: "build",
+  stopAfter: null,
   autonomy: "standard",
   budget: "",
   overage: 10,
@@ -97,8 +96,7 @@ export function valuesOf(goal: Goal): Values {
     statementOwn: Boolean(goal.statement.trim()),
     spec: goal.spec ? { name: goal.spec.name, text: "" } : null,
     createEpic: goal.create_epic ?? true,
-    planOnly: Boolean(goal.plan_only),
-    stopAfter: STAGES.includes(goal.stop as Stage) ? (goal.stop as Stage) : goal.plan_only ? "plan" : "build",
+    stopAfter: STAGES.includes(goal.stop as Stage) ? (goal.stop as Stage) : null,
     autonomy: goal.autonomy ?? "standard",
     budget: goal.max_usd ? Number(goal.max_usd) : "",
     overage: goal.budget_overage_percent ?? 10,
@@ -133,8 +131,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const [statementOwn, setStatementOwn] = useState(start.statementOwn);
   const [spec, setSpec] = useState<GoalSpec | null>(start.spec);
   const [createEpic, setCreateEpic] = useState(start.createEpic);
-  const [planOnly, setPlanOnly] = useState(start.planOnly);
-  const [stopAfter, setStopAfter] = useState<Stage>(start.stopAfter);
+  const [stopAfter, setStopAfter] = useState<Stage | null>(start.stopAfter);
   const [autonomy, setAutonomy] = useState<Autonomy>(start.autonomy);
   const [budget, setBudget] = useState<Amount>(start.budget);
   const [overage, setOverage] = useState<Amount>(start.overage);
@@ -155,9 +152,27 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   // No tracker: the goal has no issues to take in, so its tasks are planned and kept in Muxxy.
   const untracked = !!current?.built_in;
   const trackerTitle = current?.title ?? "the tracker";
-  // What the goal is sent and the page says: only what this start shows.
-  const stopsAfter: Stage | null = offers(source, "stop_after") ? stopAfter : null;
-  const plansOnly = (offers(source, "plan_only") && planOnly) || stopsAfter === "plan";
+  // The goal's type as the planner serves it (GET /v1/goals/types): its stages, and the ones it may stop after.
+  const types = useData(api.goalTypes());
+  const kind = types.data?.types?.find((type) => type.name === source);
+  // Why the list of goal types could not be read, while it never was: Stop after says so above its choices.
+  const typesFailed = !types.data && types.error ? { error: types.error, more: types.more } : null;
+  // The type's stages in order, or every stage while the list is not read.
+  const stages: readonly Stage[] = kind?.stages ?? STAGES;
+  // Stop after offers the stages the type may stop after, and shows only when it offers more than one. While the
+  // list cannot be read it offers every stage, and the planner refuses one the type lacks. A watching goal plans
+  // each issue as it comes, so it is offered none then. Until the first read ends it offers none.
+  const stopChoices = kind ? STAGES.filter((stage) => kind.may_stop_after.includes(stage)) : typesFailed && source && !watching ? STAGES : [];
+  // Whether the goal's document is reviewed before it is planned: its type's first stage is review. While the list
+  // is not read, a goal from a document is.
+  const reviewsFirst = kind ? kind.stages[0] === "review" : source === "spec";
+  // What the goal is sent and the page says: only what this start shows. The stop picked while the type offers it,
+  // else the type's last stage. Null while Stop after does not show, so the goal stops after its type's last stage.
+  const lastStage = stages[stages.length - 1];
+  const stopsAfter: Stage | null = stopChoices.length < 2 ? null : stopAfter && stopChoices.includes(stopAfter) ? stopAfter : lastStage;
+  const plansOnly = stopsAfter === "plan";
+  // Whether the goal stops before it is planned: after its document's review, or once its fix lands.
+  const stopsBeforePlan = stopsAfter !== null && stages.includes("plan") && stages.indexOf(stopsAfter) < stages.indexOf("plan");
   const reviewing = offers(source, "more") && reviews;
   const viaLabel = useMemo(() => (labeled ?? []).filter((i) => !i.held_by).map((i) => i.ref), [labeled]);
   const takesAssigned = asked.some((s) => s.name === "assigned" && s.kind === "switch") && trackerSettings.assigned === "yes";
@@ -170,7 +185,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
       : source === "spec"
         ? spec ? specName(spec) : ""
         : statement.trim().slice(0, 90);
-  const runsAnswer = `${stopsAfter && stopsAfter !== "build" ? `Stop after ${STAGE_LABEL[stopsAfter]} · ` : plansOnly ? "Plan only · " : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${usdShort(budget)}${watching ? " per month" : ""}`}`;
+  const runsAnswer = `${stopsAfter && stopsAfter !== lastStage ? `Stop after ${STAGE_LABEL[stopsAfter]} · ` : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${usdShort(budget)}${watching ? " per month" : ""}`}`;
 
   // Fills every value from a goal row.
   function fromGoal(goal: Goal): void {
@@ -189,7 +204,6 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     setStatementOwn(v.statementOwn);
     setSpec(v.spec);
     setCreateEpic(v.createEpic);
-    setPlanOnly(v.planOnly);
     setStopAfter(v.stopAfter);
     setAutonomy(v.autonomy);
     setBudget(v.budget);
@@ -221,10 +235,10 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   return {
     source, setSource, chosen, setChosen, tracker, setTracker, trackerSettings, setTrackerSettings, label, setLabel,
     refs, setRefs, drop, setDrop, text, setText, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn,
-    spec, setSpec, createEpic, setCreateEpic, planOnly, setPlanOnly, stopAfter, setStopAfter, autonomy, setAutonomy, budget, setBudget,
+    spec, setSpec, createEpic, setCreateEpic, stopAfter, setStopAfter, autonomy, setAutonomy, budget, setBudget,
     overage, setOverage, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
     startNames, setStartNames, labeled, setLabeled,
-    watching, asked, untracked, trackerTitle, plansOnly, stopsAfter, reviewing, viaLabel, takesAssigned,
+    watching, asked, untracked, trackerTitle, typesFailed, stopChoices, stopsAfter, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
     whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,
   };
 }

@@ -29,8 +29,9 @@ import { Refused, WhatHappens, useWhatHappens } from "./WhatHappens";
 import type { IssueSource } from "../../api";
 import type { GoalChange, GoalSave } from "./api";
 
-// What a goal keeps once it is made: its source, its tracker and its settings, and these three values.
-const LOCKED: ReadonlySet<string> = new Set(["source", "tracker", "spec", "createEpic", "planOnly", "stopAfter", "startAfter"]);
+// What a goal keeps once it is made: its source, its tracker and its settings, and these values. Its stop shows as
+// Stop after, as New goal shows it, and no save sends it.
+const LOCKED: ReadonlySet<string> = new Set(["source", "tracker", "spec", "createEpic", "stopAfter", "startAfter"]);
 const NO_TRACKERS: Tracker[] = [];
 const noop = () => undefined;
 const sameSet = (a: string[], b: string[]): boolean => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());

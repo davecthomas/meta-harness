@@ -903,10 +903,12 @@ export const goalsApi = {
   nextSteps: (id: string, write: boolean, paced = false) =>
     read<NextStepsRead>(`/v1/goals/${id}/next-steps${write ? "" : "?write=false"}`, { on: ["goal"], goal: id, every: paced ? WRITING : undefined }),
   // Starts one goal from items of a goal's What's left (planner/start_items.py), each by its key: a suggestion's
-  // id, or an issue's ref. planOnly: "Plan it first", so the goal stops once its plan is approved, until Build
-  // this plan. Its plan then waits for the operator, or approves itself. already: the same items had started it.
-  startFromItems: (id: string, items: string[], planOnly: boolean) =>
-    send<{ goal_id: string; already: boolean }>(`/v1/goals/${id}/whats-left/goal`, { method: "POST", body: JSON.stringify({ items, plan_only: planOnly }) }, { changes: [{ kinds: ["goal", "needs"] }] }),
+  // id, or an issue's ref. stop: the stage the goal stops after. "plan" is "Plan it first", so the goal stops once
+  // its plan is approved, until Build this plan; its plan then waits for the operator, or approves itself. "build"
+  // is "Plan and build". plan_only goes beside it, until a later change takes it out: a planner from before reads
+  // only plan_only, and takes a start that leaves it out as Plan it first. already: the same items had started it.
+  startFromItems: (id: string, items: string[], stop: Stage) =>
+    send<{ goal_id: string; already: boolean }>(`/v1/goals/${id}/whats-left/goal`, { method: "POST", body: JSON.stringify({ items, stops_after: stop, plan_only: stop === "plan" }) }, { changes: [{ kinds: ["goal", "needs"] }] }),
   goalIssuesChecked: (id: string) => read<GoalIssues>(`/v1/goals/${id}/issues`, { on: ["issue", "task", "goal"], goal: id }),
 };
 

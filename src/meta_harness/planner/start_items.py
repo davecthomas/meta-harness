@@ -10,8 +10,10 @@ the item is comes from a fresh look (`Starts._chosen`), and an item is refused b
 
 The new goal takes the first goal's repos, tracker and settings (next_steps.fields_for) and holds each issue as a
 picked issue. `fields` says how it is planned: a goal of issues alone is planned from them, and one with a
-suggestion in it is planned from its statement too, with the issues as the ones it already holds. "Plan it first"
-is the goal's plan_only: its approved plan's issues are created and it stops until Build this plan.
+suggestion in it is planned from its statement too, with the issues as the ones it already holds. The body names
+the stage the goal stops after (`stops_after`), and the goal is made with it as POST /v1/goals makes one
+(goal_types.for_new): "Plan it first" is a stop after plan, so its approved plan's issues are created and it stops
+until Build this plan.
 
 The items are recorded in the transaction that saves the goal (started_items.py), whose key lets one item start
 one goal. So pressing Start twice, in two tabs or on two services at once, makes one goal, and a save that fails
@@ -27,7 +29,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import errors
-from meta_harness.planner import next_steps, started_items, store, whats_left
+from meta_harness.planner import goal_types, next_steps, started_items, store, whats_left
 from meta_harness.planner.started_items import Item
 from meta_harness.trackers import registry as tracker_registry
 
@@ -46,7 +48,11 @@ class StartIn(BaseModel):
 
     # Each item's key in the next-steps read: a suggestion's id, or an issue's ref.
     items: list[str] = Field(min_length=1, max_length=50)
-    # True is "Plan it first": the plan's issues are created, and nothing is built until Build this plan.
+    # The stage the goal stops after, one its type offers: plan is "Plan it first", so the plan's issues are created
+    # and nothing is built until Build this plan, and build is "Plan and build".
+    stops_after: goal_types.Stop | None = None
+    # Sent by an older page, still open after a deploy, in place of stops_after (goal_types.asked_stop). Its default
+    # is "Plan it first", as it always was, for a request that names no stop.
     plan_only: bool = True
 
 
@@ -75,9 +81,10 @@ def _from(goal: dict) -> str:
     return f'the goal "{store.goal_title(goal.get("title"), goal["statement"])}" ({goal["id"]})'
 
 
-def fields(goal: dict, items: list[Item], plan_only: bool) -> dict[str, Any]:
+def fields(goal: dict, items: list[Item], stop: str | None) -> dict[str, Any]:
     """The fields of the goal these items start. One suggestion by itself is the goal it always started. A goal of
-    several items has no title here, so the planner writes one.
+    several items has no title here, so the planner writes one. stop: the stage it stops after, which the goal's
+    type checks as it is made (goal_types.for_new); None for its type's last stage.
 
     How it is planned: `fix` plans the picked issues and nothing else, and spends nothing when none is open.
     `feature` plans the statement, with the picked issues listed as the goal's own, so a suggestion is planned
@@ -104,7 +111,7 @@ def fields(goal: dict, items: list[Item], plan_only: bool) -> dict[str, Any]:
         **made,
         "refs": [item.key for item in issues],
         "modality": "feature" if steps or no_tracker else "fix",
-        "plan_only": plan_only,
+        "stops_after": stop,
     }
 
 
@@ -183,16 +190,16 @@ class Starts:
             found.update(left)
         return [found[key] for key in keys]
 
-    async def start(self, goal: dict, given: list[str], plan_only: bool, who: str) -> dict[str, Any]:
+    async def start(self, goal: dict, given: list[str], stop: str | None, who: str) -> dict[str, Any]:
         """Starts one goal from the items with these keys. Returns its id, and whether the same items had started
-        it before. who: the person who asked."""
+        it before. stop: the stage it stops after (fields). who: the person who asked."""
         # In one order, so two starts at once wait for each other's items and never both.
         keys = sorted(set(given))
         if before := await asyncio.to_thread(_already, goal["id"], keys):
             return {"goal_id": before, "already": True}
         try:
             items = await self._chosen(goal, keys)
-            made = await self.make(fields(goal, items, plan_only), who, self._recording(goal, items))
+            made = await self.make(fields(goal, items, stop), who, self._recording(goal, items))
         except errors.YoursToFix:
             # A start of the same items at the same moment may have made the goal first: this one answers with it.
             if before := await asyncio.to_thread(_already, goal["id"], keys):
@@ -224,11 +231,11 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         """Starts one goal from one or more items of the goal's What's left. The same items again answer with the
         goal they started."""
         goal = await asyncio.to_thread(load, goal_id)
-        return await starts.start(goal, body.items, body.plan_only, who)
+        return await starts.start(goal, body.items, goal_types.asked_stop(body.stops_after, body.plan_only), who)
 
     @app.post("/v1/goals/{goal_id}/next-steps/{step}/goal", status_code=201)
     async def start_from_step(goal_id: str, step: str, who: str = Depends(operator)) -> dict:
         """Starts a goal from one next step, planned and built. A step starts one goal: asking again answers with
         it."""
         goal = await asyncio.to_thread(load, goal_id)
-        return await starts.start(goal, [step], False, who)
+        return await starts.start(goal, [step], goal_types.BUILD, who)

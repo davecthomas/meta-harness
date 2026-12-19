@@ -387,10 +387,11 @@ test("a goal planned from an uploaded spec sends the file, with the title and de
   expect(created[0]).toMatchObject({ title: "Data export", statement: "Users can export their data as CSV.", modality: "feature" });
 });
 
-// Which document? asks where a goal from a document stops, with Build picked, in place of the plan-only switch.
+// Which document? asks where a goal from a document stops, with Build picked.
 test.each([
   ["Build", "build", "Save, review, and plan"],
   ["Plan", "plan", "Save, review, and plan"],
+  ["Improve", "improve", "Save, review, and improve"],
   ["Review", "review", "Save and review"],
 ])("a goal from a document stops after the stage picked: %s", async (stage, sent, label) => {
   const created: Record<string, unknown>[] = [];
@@ -405,12 +406,14 @@ test.each([
   const file = new File(["# Exports\n"], "exports-prd.md", { type: "text/markdown" });
   fireEvent.change(screen.getByTestId("spec-field").querySelector("input[type=file]")!, { target: { files: [file] } });
   await screen.findByTestId("spec-loaded");
-  expect(screen.queryByRole("checkbox", { name: PLAN_ONLY })).toBeNull();
   const stops = within(screen.getByTestId("stop-after"));
   expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(stops.getByRole("radio", { name: stage }));
   await next(3);
-  fireEvent.click(await screen.findByRole("button", { name: label }));
+  const button = await screen.findByRole("button", { name: label });
+  // A stop after Improve says the document is fixed in a pull request.
+  expect(screen.getByTestId("plan-note").textContent?.includes("Muxxy fixes the document in a pull request")).toBe(sent === "improve");
+  fireEvent.click(button);
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0].stops_after).toBe(sent);
@@ -630,7 +633,7 @@ test("adversarial plan review starts off and then keeps the last choice", async 
 test.each([
   [false, "Save, plan, and build"],
   [true, "Save and plan"],
-])("at YOLO the main button says it builds too, unless the goal only plans: plan only %s", async (planOnly, label) => {
+])("at YOLO the main button says it builds too, unless the goal stops after its plan: %s", async (planOnly, label) => {
   const created: Record<string, unknown>[] = [];
   const mine = { planner: { repos: [], modality: "fix", latitude: null, max_usd: null, auto_merge: true, autonomy: "yolo" }, appearance: "system", notifications: false };
   stub(created, [], (url, init) => (url === "/v1/me/settings" ? respond(init?.method === "PUT" ? JSON.parse(String(init.body)) : mine) : null));
@@ -639,7 +642,7 @@ test.each([
   await screen.findByRole("checkbox", { name: "o/a", checked: true });
   await next(2);
   fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
-  if (planOnly) fireEvent.click(screen.getByRole("checkbox", { name: PLAN_ONLY }));
+  if (planOnly) fireEvent.click(within(await screen.findByTestId("stop-after")).getByRole("radio", { name: "Plan" }));
   await next(3);
 
   expect(await screen.findByRole("button", { name: label })).toBeTruthy();
@@ -688,23 +691,98 @@ test.each([[true], [false]])("a described goal on a tracker with parents asks fo
   expect(created[0].create_epic).toBe(wanted);
 });
 
-const PLAN_ONLY = "Plan and decompose the work only. Don't build yet.";
+// Stop after, as every type that may stop after more than one stage offers it: the planner's stops, Build picked.
+const stopAfter = async () => within(await screen.findByTestId("stop-after"));
 
-test.each([[true], [false]])("a planned goal offers to plan only, off by default, and says nothing will be built: %s", async (wanted) => {
+test.each([["Plan"], ["Build"]])("a described goal offers Stop after, on Build at first, and Plan says nothing will be built: %s", async (stage) => {
   const created: Record<string, unknown>[] = [];
   await describeOn(PARENTS, created);
-  const box = screen.getByRole("checkbox", { name: PLAN_ONLY }) as HTMLInputElement;
-  expect(box.checked).toBe(false);
-  if (wanted) fireEvent.click(box);
+  const stops = await stopAfter();
+  expect(stops.getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["plan", "build"]);
+  expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(stops.getByRole("radio", { name: stage }));
   await next(3);
 
   await screen.findByRole("heading", { name: "Add a CSV export" });
-  if (wanted) expect(screen.getByTestId("plans-only").textContent).toContain("Nothing is built until you press Build this plan");
+  if (stage === "Plan") expect(screen.getByTestId("plans-only").textContent).toContain("Nothing is built until you press Build this plan");
   else expect(screen.queryByTestId("plans-only")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
   await waitFor(() => expect(created.length).toBe(1));
-  if (wanted) expect(created[0].plan_only).toBe(true);
-  else expect(created[0]).not.toHaveProperty("plan_only");
+  // plan_only goes beside a stop after the plan, for a planner from before stops_after.
+  if (stage === "Plan") expect(created[0]).toMatchObject({ stops_after: "plan", plan_only: true });
+  else {
+    expect(created[0].stops_after).toBe("build");
+    expect(created[0]).not.toHaveProperty("plan_only");
+  }
+});
+
+// The list of goal types that cannot be read: step 1 says why, and offers each card by the label the console keeps.
+const NO_TYPES = (url: string) => (url === "/v1/goals/types" ? respond({ detail: "No such list." }, 404) : null);
+
+test("when the list of goal types cannot be read, Stop after says why, offers every stage and sends the one picked", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], NO_TYPES);
+  show();
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+
+  expect(within(screen.getByTestId("step-3")).getByTestId("read-failed").textContent).toContain("Could not read where the goal may stop");
+  const stops = await stopAfter();
+  expect(stops.getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["review", "improve", "plan", "build"]);
+  expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(stops.getByRole("radio", { name: "Plan" }));
+  await next(3);
+  fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
+  await waitFor(() => expect(created.length).toBe(1));
+  expect(created[0]).toMatchObject({ stops_after: "plan", plan_only: true });
+});
+
+test("when the list of goal types cannot be read, a document still says Muxxy reviews it before it plans", async () => {
+  stub([], [], (url) =>
+    NO_TYPES(url) ?? (url === "/v1/goals/draft-from-spec" ? respond({ title: "Data export", statement: "Users can export their data as CSV.", spec: "exports-prd.md" }) : null),
+  );
+  show();
+  await pick("spec");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.click(screen.getByRole("radio", { name: "Upload a file" }));
+  const file = new File(["# Exports\n"], "exports-prd.md", { type: "text/markdown" });
+  fireEvent.change(screen.getByTestId("spec-field").querySelector("input[type=file]")!, { target: { files: [file] } });
+  await screen.findByTestId("spec-loaded");
+  await next(3);
+
+  expect(await screen.findByRole("button", { name: "Save, review, and plan" })).toBeTruthy();
+  expect(screen.getByTestId("plan-note").textContent).toContain("starts Muxxy's review of the document");
+});
+
+test("a goal on issues that exist offers Stop after and sends the stage picked", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created);
+  show();
+  await pick("issues");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByRole("combobox", { name: /^Label/ }), { target: { value: "bug" } });
+  const stops = await stopAfter();
+  expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
+  expect(stops.queryByRole("radio", { name: "Review" })).toBeNull();
+  fireEvent.click(stops.getByRole("radio", { name: "Plan" }));
+  await next(3);
+  fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
+
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ label: "bug", stops_after: "plan", plan_only: true });
+});
+
+test("a type that may stop after one stage only shows no Stop after", async () => {
+  stub([]);
+  show();
+  await pick("watch");
+  await next(2);
+  await within(await screen.findByTestId("watch-label")).findByPlaceholderText("muxxy:bootstrap");
+  expect(screen.queryByTestId("stop-after")).toBeNull();
 });
 
 test("a tracker with no parents asks for no epic and sends no choice", async () => {
@@ -1269,14 +1347,14 @@ test("a watching goal refuses to start without a budget", async () => {
   expect(created).toHaveLength(0);
 });
 
-// Up to the last panel of a described goal set to plan only, wait for a goal and run first, then back to the
-// first question to watch a label instead.
+// Up to the last panel of a described goal set to stop after its plan, wait for a goal and run first, then back to
+// the first question to watch a label instead.
 async function choicesThenWatch() {
   await pick("describe");
   await screen.findByRole("checkbox", { name: "o/a", checked: true });
   await next(2);
   fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
-  fireEvent.click(screen.getByRole("checkbox", { name: PLAN_ONLY }));
+  fireEvent.click((await stopAfter()).getByRole("radio", { name: "Plan" }));
   await next(3);
   await choose("Late goal");
   fireEvent.click(screen.getByTestId("more-settings"));
@@ -1291,10 +1369,10 @@ test("a watching goal sends none of the choices Watch a label hides, and its ans
   show();
   await choicesThenWatch();
 
-  expect(screen.getByTestId("answer-4").textContent).not.toContain("Plan only");
+  expect(screen.getByTestId("answer-4").textContent).not.toContain("Stop after");
   await next(2);
   fireEvent.change(await within(await screen.findByTestId("watch-label")).findByPlaceholderText("muxxy:bootstrap"), { target: { value: "bug" } });
-  expect(screen.queryByRole("checkbox", { name: PLAN_ONLY })).toBeNull();
+  expect(screen.queryByTestId("stop-after")).toBeNull();
   await next(3);
   fireEvent.change(await screen.findByLabelText(/Budget per month/), { target: { value: "50" } });
   expect(screen.queryByTestId("starts-when")).toBeNull();
@@ -1303,7 +1381,7 @@ test("a watching goal sends none of the choices Watch a label hides, and its ans
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0]).toMatchObject({ label: "bug", watch: { repos: [] }, start: true });
-  for (const hidden of ["plan_only", "start_after", "priority", "max_parallel", "adversarial_review", "budget_overage_percent"]) {
+  for (const hidden of ["plan_only", "stops_after", "start_after", "priority", "max_parallel", "adversarial_review", "budget_overage_percent"]) {
     expect(created[0]).not.toHaveProperty(hidden);
   }
 });
@@ -1315,9 +1393,9 @@ test("going back to a start that shows a choice shows it as the person left it",
 
   fireEvent.click(screen.getByRole("button", { name: "Change: What does the goal start from?" }));
   await pick("describe");
-  expect(screen.getByTestId("answer-4").textContent).toContain("Plan only");
+  expect(screen.getByTestId("answer-4").textContent).toContain("Stop after Plan");
   await next(2);
-  expect((screen.getByRole("checkbox", { name: PLAN_ONLY }) as HTMLInputElement).checked).toBe(true);
+  expect(((await stopAfter()).getByRole("radio", { name: "Plan" }) as HTMLInputElement).checked).toBe(true);
 });
 
 // The Self-healing system card (planner/self_healing.py). The label is the planner's to name: no file here spells
