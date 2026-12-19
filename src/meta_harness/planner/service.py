@@ -2597,14 +2597,11 @@ def create_app(
         # A goal with a specification is planned from it, whatever else it takes in. Every goal is planned before
         # its work starts (goals.make); this one plans its issues from its own words.
         from_text = goal_types.plans_from_text(body.modality, body.spec is not None)
+        # The stage the request asks the goal to stop after, or None for its type's last.
+        stop = goal_types.asked_stop(body.stops_after, body.plan_only)
         if body.watch is not None:
             # The Self-healing system is a preset of a watch, and stops where a watch does.
-            watch.refuse_new(
-                body.label,
-                body.max_usd,
-                from_text,
-                goal_types.asked_stop(body.stops_after, body.plan_only) or goal_types.WATCH.last,
-            )
+            watch.refuse_new(body.label, body.max_usd, from_text, stop or goal_types.WATCH.last)
         if body.watch is not None and not healing:
             # Its words come from its label: other words the person sent are refused, never dropped.
             watch.refuse_text(str(body.label), body.title, body.statement)
@@ -2672,7 +2669,6 @@ def create_app(
             new = dataclasses.replace(new, owner=owners.SYSTEM, audience=owners.SYSADMIN)
         # Its type, from the fields that make it, the stop it asks for, with plan_only written beside, and its first
         # stage.
-        stop = goal_types.asked_stop(body.stops_after, body.plan_only)
         new = dataclasses.replace(new, **goal_types.for_new(new, has_spec=loaded is not None, stop=stop))
         store.check_new(new)
         # The paid pick runs last, once every check that costs nothing has passed: a refused request pays for no

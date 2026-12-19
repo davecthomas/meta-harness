@@ -53,7 +53,7 @@ class StartIn(BaseModel):
     stops_after: goal_types.Stop | None = None
     # Sent by an older page, still open after a deploy, in place of stops_after (goal_types.asked_stop). Its default
     # is "Plan it first", as it always was, for a request that names no stop.
-    plan_only: bool | None = True
+    plan_only: bool = True
 
 
 def _title(item: Item) -> str:

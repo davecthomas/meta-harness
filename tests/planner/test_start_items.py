@@ -214,6 +214,9 @@ def test_a_start_stops_after_the_stage_it_sends_and_an_older_pages_plan_only_sti
     # The new goal's type checks the stop: an issues goal never stops after a review.
     refused = _start(client, goal, _follow_up(events, tracker, goal, title="Fix again"), stops_after="review")
     assert refused.status_code == 422 and "can't stop after its review stage" in refused.text
+    # A plan_only of null says neither, so it is refused, never taken as Plan and build.
+    unsaid = _start(client, goal, _follow_up(events, tracker, goal, title="Fix once more"), plan_only=None)
+    assert unsaid.status_code == 422
 
 
 def test_the_same_items_again_answer_with_the_goal_they_started_and_a_different_set_is_refused_by_its_name(world):

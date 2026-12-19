@@ -2,8 +2,9 @@
 card's label and words are said once, in said.py (said.GOAL_TYPE_CARDS). The console keeps each start's icon, and a
 label and a sysadmin flag for each until the list is read or when it cannot be
 (console/src/features/goals/steps/sources.ts). These tests hold the console to the planner: the same five starts in
-the same order, no stops of its own (Stop after offers what the planner serves), the same labels and the same one card
-for a sysadmin, no exact copy of a card's words in a console file, and Help naming each card by its label."""
+the same order, no stops of its own, the same labels and the same one card for a sysadmin, no exact copy of a card's
+words in a console file, and Help naming each card by its label. That Stop after offers the stages each type may stop
+after, as the planner serves them, is held by the console's own tests (useGoalForm.test.ts, NewGoal.test.tsx)."""
 
 import re
 from pathlib import Path
@@ -17,7 +18,6 @@ pytestmark = pytest.mark.console_source
 
 CONSOLE = Path(__file__).resolve().parents[2] / "console" / "src"
 SOURCES = CONSOLE / "features" / "goals" / "steps" / "sources.ts"
-FORM = CONSOLE / "features" / "goals" / "steps" / "useGoalForm.ts"
 HELP = CONSOLE / "features" / "help" / "topics.ts"
 
 
@@ -39,10 +39,9 @@ def test_the_console_knows_the_same_starts_as_the_goal_types_and_keeps_no_stops_
 
     assert cards == [kind.name for kind in goal_types.TYPES]
     assert [name for name, _, _ in _kept()] == cards
-    # Stop after offers the stages each type may stop after as the planner serves them, so no start keeps a stop.
+    # No start keeps a stop: Stop after offers what the planner serves.
     assert set(offers) == set(cards)
     assert [card for card in cards if "plan_only" in offers[card] or "stop_after" in offers[card]] == []
-    assert "may_stop_after" in FORM.read_text()
 
 
 def test_the_labels_the_console_shows_until_the_list_is_read_are_the_planners():
