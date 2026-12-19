@@ -34,7 +34,8 @@ any type: so code from before, which approves a plan during a deploy and writes 
 stage.
 
 A goal that stopped after a stage pauses there. One that stopped after its review keeps how its review ended in its
-stage_ending column (REVIEWED or ACCEPTED), with the findings that block it left open (stage_open_findings). One that
+stage_ending column (REVIEWED, ACCEPTED, or UNREVIEWED for one accepted with no review that ran), with the findings
+that block it left open (stage_open_findings). One that
 stopped after its plan reads PLANNED from its plan's approval. Its next stage's button (`next_stage`) moves its stop
 one stage on and runs that stage.
 """
@@ -58,7 +59,9 @@ REVIEW, PLAN, BUILD = "review", "plan", "build"
 # How a goal that stopped after a stage ended, while it waits there. reviewed: its document's review found nothing
 # that blocks. accepted: its owner accepted the document as it is, with findings that block still open. planned: its
 # plan is approved, until Build this plan moves its stop on.
-REVIEWED, ACCEPTED, PLANNED = "reviewed", "accepted", "planned"
+REVIEWED, ACCEPTED, UNREVIEWED, PLANNED = "reviewed", "accepted", "unreviewed", "planned"
+# How a goal's review stage may end (stage_ending).
+REVIEW_ENDINGS = (REVIEWED, ACCEPTED, UNREVIEWED)
 # The status a goal works its review under. The scheduler starts only the goal's review runs in it.
 REVIEWING = "reviewing"
 # The stages the stage column says, since no status tells them: plan and build follow the status and the plan.
@@ -282,20 +285,20 @@ def started_status(goal: Mapping[str, Any]) -> str:
 
 
 def ending(goal: Mapping[str, Any]) -> str | None:
-    """How the goal ended, when it stopped after a stage and waits there, paused. reviewed or accepted for a goal
-    that stopped after its review, as the review stage kept it (stage_ending). planned once a goal that stops after
+    """How the goal ended, when it stopped after a stage and waits there, paused. reviewed, accepted or unreviewed for
+    a goal that stopped after its review, as the review stage kept it (stage_ending). planned once a goal that stops after
     its plan has that plan approved and pauses (service.activate), until Build this plan moves its stop on. None for
     any other goal: met and canceled say how one that ended its work ended."""
     if goal.get("status") != "paused":
         return None
     kept = kept_in(goal)
     if stage_from(goal, kept) == REVIEW and stop_from(goal, kept) == REVIEW:
-        return kept.stage_ending if kept.stage_ending in (REVIEWED, ACCEPTED) else None
+        return kept.stage_ending if kept.stage_ending in REVIEW_ENDINGS else None
     return PLANNED if goal.get("plan_approved_at") and stops_after_plan(goal) else None
 
 
 # The stage each ending's next stage's button runs: Plan this document after a review, Build this plan after a plan.
-NEXT_AFTER = {REVIEWED: PLAN, ACCEPTED: PLAN, PLANNED: BUILD}
+NEXT_AFTER = {REVIEWED: PLAN, ACCEPTED: PLAN, UNREVIEWED: PLAN, PLANNED: BUILD}
 
 
 def next_stage(goal: Mapping[str, Any]) -> str | None:
@@ -467,7 +470,7 @@ def move(goal_id: str, frm: str, to: str, who: str, events: Any, **also: Any) ->
 
 
 def stop_at_stage(goal_id: str, stage_ending: str, who: str, events: Any, open_findings: int = 0) -> dict | None:
-    """Pauses a goal that stops after the stage it is in, there, and keeps how the stage ended (REVIEWED or ACCEPTED):
+    """Pauses a goal that stops after the stage it is in, there, and keeps how the stage ended (REVIEW_ENDINGS):
     its page then says so and offers its next stage's button. Only a goal still in its review, and still reviewing,
     is paused. open_findings: for ACCEPTED, how many findings that block the review left open. Returns the goal, or
     None when another pass moved it first."""

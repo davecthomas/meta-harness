@@ -2220,6 +2220,7 @@ ENDINGS = {
     "reviewed": "Reviewed: ready to build",
     "accepted": "Accepted with {open} open findings",
     "accepted_one": "Accepted with 1 open finding",
+    "unreviewed": "Accepted without a review",
     "planned": "Planned",
 }
 
@@ -2240,6 +2241,11 @@ DOCUMENT_REVIEW_RUNNING = "A review of the document is running now. Its findings
 NOTHING_TO_ACCEPT = "Nothing in the document's review blocks the goal. Reload the page to see where it stands."
 # A move whose goal another person or pass moved first.
 MOVED_ON = "This goal moved on since the page was read. Reload the page to see what it can do now."
+# /complete on a goal still in its document's review, paused there by its owner.
+IN_REVIEW_NOT_MET = (
+    "This goal is still in its document's review, so nothing it was asked to build is built yet. Resume it to finish "
+    "the review, or cancel it."
+)
 # /complete on a goal that stopped after a stage (goal_types.ending).
 STOPPED_NOT_MET = (
     "This goal stopped after a stage, so nothing it was asked to build is built yet. Press its next stage's button "
@@ -2254,9 +2260,12 @@ REVIEW_FIRST = (
 
 def review_done(how: str) -> str:
     """What a goal that stopped after its document's review says beside Plan this document (actions.PLAN_DOCUMENT).
-    how: accepted when its owner accepted the document with findings left open, else reviewed."""
+    how: accepted when its owner accepted the document with findings left open, unreviewed when they accepted it
+    with no review that ran, else reviewed."""
     if how == "accepted":
         return "You accepted the document as it is. Plan this document plans it, and nothing is built yet."
+    if how == "unreviewed":
+        return "You accepted the document without a review. Plan this document plans it, and nothing is built yet."
     return "The document's review found nothing that blocks. Plan this document plans it, and nothing is built yet."
 
 

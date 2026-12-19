@@ -3390,6 +3390,9 @@ def create_app(
         found = load(goal_id)
         if goal_types.ending(found):
             raise errors.NotNow(plain_words.STOPPED_NOT_MET)
+        if goal_types.stage_and_ending(found)["stage"] == goal_types.REVIEW:
+            # Met would end a goal that built nothing, and a met goal reopens to active, past its review.
+            raise errors.NotNow(plain_words.IN_REVIEW_NOT_MET)
         before = found["status"]
         goal = move(goal_id, who, "met", {"active", "paused", "stalled", "met"})
         if before != "met":

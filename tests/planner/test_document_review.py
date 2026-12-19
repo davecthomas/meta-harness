@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from meta_harness import db
+from meta_harness import db, said
 from meta_harness.config import store as config_store
 from meta_harness.planner import document_review, goal_types, planning_spend, review_run, specs
 
@@ -418,6 +418,47 @@ def test_a_review_that_could_not_start_waits_with_review_again(world, monkeypatc
     assert need["action"] == "review_document" and "no pull request reviewer is set" in need["what"]
     found = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
     assert (found["started"], found["standing"]) == (False, "unfinished")
+
+
+def test_accepting_a_document_whose_review_never_ran_ends_accepted_without_a_review(world, monkeypatch):  # noqa: F811
+    client, events, _, tasks = world
+    monkeypatch.setattr(review_run, "policy_reviewers", lambda: [])
+    goal = _goal(client, stop="review")
+
+    accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
+
+    assert accepted.status_code == 200, accepted.text
+    ended = _read(client, goal)
+    assert (ended["status"], ended["ending"], ended["ending_said"]) == (
+        "paused",
+        "unreviewed",
+        "Accepted without a review",
+    ), "never 'Accepted with 0 open findings': no review looked at the document"
+    assert ended["moves"] == ["plan_document", "cancel"]
+
+
+def test_accept_while_a_review_runs_says_the_review_is_running(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client, stop="review")
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR)
+
+    refused = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
+
+    assert refused.status_code == 409 and refused.json()["detail"] == said.DOCUMENT_REVIEW_RUNNING
+    assert _read(client, goal)["status"] == "reviewing"
+
+
+def test_a_goal_paused_in_its_review_cannot_be_completed(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+    client.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR)
+
+    refused = client.post(f"/v1/goals/{goal['id']}/complete", headers=OPERATOR)
+
+    assert refused.status_code == 409 and refused.json()["detail"] == said.IN_REVIEW_NOT_MET
+    assert "Resume it" in said.IN_REVIEW_NOT_MET, "the error says what to do next"
+    assert (_read(client, goal)["status"], _read(client, goal)["stage"]) == ("paused", "review")
 
 
 def test_the_document_is_read_where_it_lives_before_each_review_and_the_plan(world, monkeypatch):  # noqa: F811

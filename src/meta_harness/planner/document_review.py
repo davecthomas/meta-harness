@@ -282,6 +282,11 @@ def open_findings(found: list[dict]) -> list[dict]:
     return [f for r in found for f in r["findings"] if f["status"] == review_run.OPEN]
 
 
+def reviewed(found: list[dict]) -> bool:
+    """Whether a review of the goal's document ran: one read a version through, whatever it found."""
+    return any(r["state"] not in (*review_run.NOT_READ, "running") for r in found)
+
+
 def standing(goal_id: str, found: list[dict], newest: str | None = None) -> str:
     """Where the goal's document review stands (NONE, RUNNING, BLOCKED, UNFINISHED or PASSED): the review of the
     newest version, else of the last one reviewed. found: the goal's rows. newest: the version of the document as saved
@@ -428,9 +433,9 @@ def _newest(goal_id: str) -> str | None:
 
 
 async def go_on(goal_id: str, who: str, events: Any, how: str) -> dict | None:
-    """The review stage is over for the goal (how: REVIEWED when it passed, ACCEPTED when its owner accepted it): one
-    that stops after its review pauses there, keeping how it ended, and any other moves on to its plan. Returns the
-    goal, or None when another pass moved it first."""
+    """The review stage is over for the goal (how: REVIEWED when it passed, ACCEPTED when its owner accepted it,
+    UNREVIEWED when they accepted it with no review that ran): one that stops after its review pauses there, keeping
+    how it ended, and any other moves on to its plan. Returns the goal, or None when another pass moved it first."""
 
     def stop_or_move() -> dict | None:
         with db.session(autocommit=True) as conn:
@@ -534,13 +539,18 @@ def register(
     @app.post("/v1/goals/{goal_id}/document-review/accept")
     async def accept(goal_id: str, who: str = Depends(operator)) -> dict:
         """Accept as it is: the review's open findings stay open, and the goal goes on. One that stops after its
-        review ends "Accepted with N open findings"; any other is planned, with the findings in its plan prompt."""
+        review ends "Accepted with N open findings", or "Accepted without a review" when no review ran; any other is
+        planned, with the findings in its plan prompt."""
         await asyncio.to_thread(reviewing, goal_id)
         found = await asyncio.to_thread(rows, goal_id)
-        if await asyncio.to_thread(standing, goal_id, found) not in (BLOCKED, UNFINISHED):
+        stands = await asyncio.to_thread(standing, goal_id, found)
+        if stands == RUNNING:
+            raise errors.NotNow(said.DOCUMENT_REVIEW_RUNNING)
+        if stands not in (BLOCKED, UNFINISHED):
             raise errors.NotNow(said.NOTHING_TO_ACCEPT)
         left_open = len(await asyncio.to_thread(review_run.open_blocking, DOCUMENT, goal_id))
-        goal = await go_on(goal_id, who, events, goal_types.ACCEPTED)
+        how = goal_types.ACCEPTED if reviewed(found) else goal_types.UNREVIEWED
+        goal = await go_on(goal_id, who, events, how)
         if goal is None:
             raise errors.NotNow(said.NOT_REVIEWING)
         events.emit(
