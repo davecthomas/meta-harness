@@ -116,7 +116,7 @@ def _harvest(
             return counted
         ids = {id(e): str(e.get("event_id") or f"position:{e['position']}") for e in seen}
         fresh = store.claim(conn, name, [(ids[id(e)], int(e["position"])) for e in seen])
-        found = [e for e in seen if ids[id(e)] in fresh]
+        found = [e for e in seen if ids[id(e)] in fresh and e["event_type"] in types.split(",")]
         costs = []
         for event in found:
             payload = event.get("payload") or {}
