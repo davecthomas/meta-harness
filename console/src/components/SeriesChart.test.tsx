@@ -3,7 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { useState } from "react";
 import { expect, test } from "vitest";
 import { theme } from "../theme";
-import { SeriesChart, averageOf, medianOf, trendOf, type ChartSeries } from "./SeriesChart";
+import { SeriesChart, averageOf, countText, longDay, medianOf, perBucket, summed, trendOf, type ChartSeries } from "./SeriesChart";
 
 test("the trend is the least-squares line through the values, a gap left out of the fit", () => {
   expect(trendOf([1, 2, 3])).toEqual({ start: 1, end: 3 });
@@ -20,6 +20,17 @@ test("the average and the median leave out a bucket with no value", () => {
   expect(medianOf([4, 1, 3, 2])).toBe(2.5);
   expect(averageOf([null])).toBeNull();
   expect(medianOf([])).toBeNull();
+});
+
+test("one series adds up the others in each bucket, a gap counted as none", () => {
+  expect(summed("all", [{ key: "a", values: [1, null, 0.25] }, { key: "b", values: [2, 3] }], 3)).toEqual({ key: "all", values: [3, 3, 0.25] });
+  expect(summed("all", [], 2)).toEqual({ key: "all", values: [0, 0] });
+});
+
+test("a chart of a figure per bucket names its guides by the bucket, and writes a count and the first day plainly", () => {
+  expect(perBucket("week")).toEqual({ average: { label: "Average per week" }, median: { label: "Median per week" }, trend: { label: "Trend" } });
+  expect([countText(3), countText(2.25)]).toEqual(["3", "2.3"]);
+  expect(longDay("2026-11-28")).toBe("Nov 28, 2026");
 });
 
 const SERIES: ChartSeries[] = [

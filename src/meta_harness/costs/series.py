@@ -4,9 +4,12 @@ Nothing here reads anything: it picks the bucket a span is drawn in, turns each 
 a day, a week or a month, or each hour's into hours, keeps the most expensive values as series and folds the rest
 into "other", and fits a straight line through the buckets' totals, so every client draws the same trend. For the
 Day view's line it also gives, at every hour, what the 24 hours up to its end cost (trailing): still a day's cost,
-at 24 points a day. The Repos page's chart of merged pull requests takes its buckets from here too.
+at 24 points a day. The Repos page's chart of merged pull requests and the sysadmin's chart of each user's activity
+take their span and buckets from here too (span_of), so every chart of a figure per day follows one rule.
 """
 
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -53,6 +56,47 @@ def buckets(first: date, last: date, bucket: str) -> list[date]:
         else:
             day += timedelta(days=7 if bucket == "week" else 1)
     return found
+
+
+@dataclass(frozen=True)
+class Span:
+    """What a chart of a figure per day is drawn over: from its first day to its last, in buckets of one size."""
+
+    first: date
+    last: date
+    bucket: str
+    # The first day of every bucket, with none left out; none at all when there is nothing to draw.
+    starts: list[date]
+
+    def fold(self, by_day: Mapping[date, float]) -> list[float]:
+        """Each bucket's sum of its days' values, from a value per day: a bucket with none is 0, and a day outside
+        the span is left out. Whole numbers add up to whole numbers."""
+        index = {start: n for n, start in enumerate(self.starts)}
+        sums: list[float] = [0 for _ in self.starts]
+        for day, value in by_day.items():
+            n = index.get(bucket_start(day, self.bucket)) if self.first <= day <= self.last else None
+            if n is not None:
+                sums[n] += value
+        return sums
+
+    def served(self) -> dict[str, str | list[str]]:
+        """The span as a chart's read serves it: the bucket, the first and last day, and each bucket's first day."""
+        return {
+            "bucket": self.bucket,
+            "from": self.first.isoformat(),
+            "to": self.last.isoformat(),
+            "buckets": [start.isoformat() for start in self.starts],
+        }
+
+
+def span_of(days: Iterable[date], last: date) -> Span:
+    """The span a chart of these days is drawn over: from the first of them to last, in the bucket that span is
+    drawn in (bucket_for). A day after last is left out. With no day, the span is last alone, with no bucket to
+    draw."""
+    shown = [day for day in days if day <= last]
+    first = min(shown, default=last)
+    bucket = bucket_for(first, last)
+    return Span(first, last, bucket, buckets(first, last, bucket) if shown else [])
 
 
 def trend(totals: list[float]) -> dict | None:

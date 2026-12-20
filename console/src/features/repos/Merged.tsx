@@ -3,7 +3,7 @@ import { Box, Center, Loader, Paper, Text, Title } from "@mantine/core";
 import { api } from "../../api";
 import { useData } from "../../data";
 import { ReadFailed } from "../../components/ReadFailed";
-import { SeriesChart, seriesColor } from "../../components/SeriesChart";
+import { SeriesChart, countText, longDay, perBucket, seriesColor, summed } from "../../components/SeriesChart";
 import { StatTile } from "../../components/StatTile";
 
 // The All repos view's one series: every repo's merges added up.
@@ -12,10 +12,6 @@ const VIEWS = [
   { value: "all", label: "All repos" },
   { value: "repo", label: "By repo" },
 ];
-
-// A count on the axis or in the table. The average and the median can fall between two whole numbers.
-const count = (value: number) => (Number.isInteger(value) ? String(value) : value.toFixed(1));
-const longDay = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 // The pull requests Muxxy has merged, in every repo and all time, from its own records (GET /v1/activity/merged):
 // how many, and how many merged in each day, week or month from the first one to today. All repos draws one series,
@@ -29,9 +25,8 @@ export function Merged() {
   if (!found && !error) return <Center h={120}><Loader aria-label="Loading the merged pull requests" /></Center>;
   const repos = found?.repos ?? [];
   const byRepo = view !== ALL;
-  const series = byRepo
-    ? repos.map((r) => ({ key: r.repo, values: r.merged }))
-    : [{ key: ALL, values: (found?.buckets ?? []).map((_, i) => repos.reduce((sum, r) => sum + (r.merged[i] ?? 0), 0)) }];
+  const each = repos.map((r) => ({ key: r.repo, values: r.merged }));
+  const series = byRepo ? each : [summed(ALL, each, found?.buckets.length ?? 0)];
   const total = byRepo ? repos.filter((r) => !hidden.includes(r.repo)).reduce((sum, r) => sum + r.total, 0) : (found?.total ?? 0);
   // A repo keeps its color whatever is hidden: its place among every repo, by name.
   const order = repos.map((r) => r.repo).sort();
@@ -64,10 +59,10 @@ export function Merged() {
               look="bar"
               label={(key) => (key === ALL ? "All repos" : key)}
               color={(key) => seriesColor(key, order)}
-              show={count}
+              show={countText}
               title={(totals) => `Pull requests merged per ${per} from ${found.from} to ${found.to}, ${totals.reduce((sum, t) => sum + t, 0)} in all`}
               caption={`Pull requests merged per ${per}`}
-              guides={{ average: { label: `Average per ${per}` }, median: { label: `Median per ${per}` }, trend: { label: "Trend" } }}
+              guides={perBucket(per)}
               hide={byRepo ? { hidden, onChange: setHidden } : undefined}
               views={{ label: "Repos", value: view, data: VIEWS, onChange: setView }}
               trendOnly={{ on: trendOnly, onChange: setTrendOnly }}

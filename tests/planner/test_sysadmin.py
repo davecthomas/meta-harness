@@ -130,3 +130,76 @@ def test_the_sysadmin_sees_sandboxes_in_use_and_tasks_waiting_only_for_one(monke
     monkeypatch.setenv("MH_MAX_SANDBOXES", "many")
     with db.connect(autocommit=True) as conn:
         assert sysadmin.capacity(conn)["sandboxes"] is None
+
+
+def test_the_sysadmin_sees_each_users_activity_over_time_and_system_apart_and_a_regular_user_is_refused():
+    from datetime import datetime, timezone
+
+    ana, admin = f"ana-{uuid.uuid4().hex[:6]}@example.com", f"admin-{uuid.uuid4().hex[:6]}@example.com"
+    word = f"walrus{uuid.uuid4().hex[:8]}"
+    now = datetime.now(timezone.utc)
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES "
+            "(%s, 'user', 'active', 'test'), (%s, 'admin', 'active', 'test')",
+            (ana, admin),
+        )
+    events = Events()
+    app = create_app(
+        events, FakeTracker(), FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    with TestClient(app) as client:
+        body = {"statement": f"Count every {word}.", "repos": [REPO], "label": _label(), "start": False}
+        mine = client.post("/v1/goals", json=body, headers=_as(ana)).json()
+        muxxys = client.post("/v1/goals", json=body, headers=_as(ana)).json()
+        merged, open_, fixing = (f"t-{uuid.uuid4().hex[:12]}" for _ in range(3))
+        with db.connect(autocommit=True) as conn:
+            conn.execute("UPDATE planner.goal SET started_at = now(), goal_type = 'spec' WHERE id = %s", (mine["id"],))
+            # Muxxy's own goal, though she made it: it counts for System and not for her.
+            conn.execute(
+                "UPDATE planner.goal SET started_at = now(), audience = 'sysadmin' WHERE id = %s", (muxxys["id"],)
+            )
+            for task_id, goal_id, pr_url in (
+                (merged, mine["id"], f"https://github.com/{REPO}/pull/1"),
+                (open_, mine["id"], None),
+                (fixing, muxxys["id"], None),
+            ):
+                conn.execute(
+                    "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, goal_id, priority, title, "
+                    "description, acceptance_checks, status, pr_url) VALUES (%s, 'planner', %s, %s, 'bug', %s, 0, "
+                    "%s, 'Do it.', '[]', 'running', %s)",
+                    (task_id, f"ref-{uuid.uuid4().hex[:8]}", REPO, goal_id, f"Task {word}", pr_url),
+                )
+            conn.execute(
+                "INSERT INTO costs.daily_cost (day, source, item, goal_id, operator, usd) VALUES "
+                "(%s, 'model', %s, %s, %s, 2.50)",
+                (now.date(), uuid.uuid4().hex, mine["id"], ana),
+            )
+        tagged = {"tags": {"goal_id": mine["id"]}, "time_utc": now.isoformat()}
+        events.emit("pull_request_merged", {"pr_url": f"https://github.com/{REPO}/pull/1"}, task_id=merged, **tagged)
+        events.emit("goal_met", {"goal_id": mine["id"]}, **tagged)
+        events.emit("document_review_finished", {"goal_id": mine["id"], "state": "done"}, **tagged)
+
+        refused = client.get("/v1/sysadmin/users/activity", headers=_as(ana))
+        assert refused.status_code == 403
+        seen = client.get("/v1/sysadmin/users/activity", headers=_as(admin, "admin"))
+
+    assert seen.status_code == 200, seen.text
+    found = seen.json()
+    hers = next(u for u in found["users"] if u["user"] == ana)
+    assert {key: sum(values) for key, values in hers["values"].items()} == {
+        "merged": 1,
+        "goals_started": 1,
+        "documents_reviewed": 1,
+        "goals_met": 1,
+        "tasks_run": 2,
+        "spend": 2.5,
+        "active_users": 1,
+    }
+    assert {kind: sum(values) for kind, values in hers["by_type"]["goals_started"].items()} == {"spec": 1}
+    muxxy = next(u for u in found["users"] if u["user"] == "system")
+    assert sum(muxxy["values"]["goals_started"]) >= 1 and sum(muxxy["values"]["tasks_run"]) >= 1
+    assert not any(u["user"] == admin for u in found["users"]), "one with nothing to count is left out"
+    for name in (word, mine["id"], muxxys["id"], merged, open_, fixing):
+        assert name not in seen.text, "users and counts only: nothing of her work"
