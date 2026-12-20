@@ -14,7 +14,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, errors
+from meta_harness import db, display, errors
 from meta_harness.config.kinds import KINDS, ConfigError, check_task_policy
 from meta_harness.config.kinds import sandbox_ceiling
 from meta_harness import environment
@@ -241,7 +241,8 @@ def raise_shipped_size_limits(conn: psycopg.Connection) -> list[dict[str, Any]]:
                 extra={"problem": "setup", "fix_at": "config:task_policy"},
             )
             return []
-        note = f"{SIZE_LIMITS_RAISED}: {', '.join(f'{size} to ${raised[size]}' for size in sorted(raised))}"
+        raises = ", ".join(f"{size} to {display.money(raised[size])}" for size in sorted(raised))
+        note = f"{SIZE_LIMITS_RAISED}: {raises}"
         return [_insert(conn, kind, changed, SHIPPED_BY, note, "shipped", None)]
 
 

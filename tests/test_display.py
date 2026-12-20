@@ -2,6 +2,7 @@
 name (display.py). No database is needed: a reader with none gets the defaults."""
 
 import datetime as dt
+from decimal import Decimal
 
 import pytest
 
@@ -58,6 +59,8 @@ def test_money_and_numbers_read_in_the_locale_and_the_currency_is_always_us_doll
 
 def test_amounts_round_half_up_and_nothing_is_zero():
     assert display.money("0.005") == "$0.01" and display.money("31.3457854") == "$31.35"
+    assert display.money(Decimal("30.0000")) == "$30.00" and display.money(10) == "$10.00"
+    assert display.money("2512.5") == "$2,512.50" and display.money_small("0.0034836") == "$0.0035"
     assert display.money(None) == "$0.00" and display.money_small(None) == "$0.0000"
     assert display.money_small("0.00005") == "$0.0001" and display.money_whole("2.5") == "$3"
     assert display.percent("12.5") == "13%" and display.number(2.5) == "2.5"
@@ -78,6 +81,31 @@ def test_dates_and_times_read_in_the_locale_and_the_time_zone(locale, zone, show
         display.time(MOMENT, locale=locale, zone=zone),
         display.date_time(MOMENT, locale=locale, zone=zone),
     ] == shown
+
+
+@pytest.mark.parametrize(
+    ("locale", "zone", "shown"),
+    [
+        ("en-US", "America/Chicago", ["3:04 PM CST", "Dec 18, 2026, 3:04 PM CST"]),
+        ("de-DE", "Europe/Berlin", ["22:04 MEZ", "18.12.2026, 22:04 MEZ"]),
+        ("en-US", "UTC", ["9:04 PM UTC", "Dec 18, 2026, 9:04 PM UTC"]),
+        # en-US has no abbreviation for Berlin's zone, so the zone is its offset from GMT.
+        ("en-US", "Europe/Berlin", ["10:04 PM GMT+01:00", "Dec 18, 2026, 10:04 PM GMT+01:00"]),
+    ],
+)
+def test_text_for_a_reader_in_an_unknown_time_zone_names_the_zone(locale, zone, shown):
+    assert [
+        display.time(MOMENT, locale=locale, zone=zone, zone_name=True),
+        display.date_time(MOMENT, locale=locale, zone=zone, zone_name=True),
+    ] == shown
+    summer = MOMENT.replace(month=7)
+    assert display.time(summer, zone="America/Chicago", zone_name=True) == "4:04 PM CDT", "daylight time is named"
+
+
+def test_a_time_served_with_until_reads_in_utc_on_the_24_hour_clock_whatever_the_settings(monkeypatch):
+    _settings(monkeypatch, {"locale": "de-DE", "time_zone": "Europe/Berlin"})
+    assert display.utc_time(MOMENT) == "21:04 UTC", "the console finds this form and shows the reader's own time"
+    assert display.utc_time("2026-12-18T03:04:05-06:00") == "09:04 UTC"
 
 
 def test_iso_text_and_a_time_with_no_zone_are_read_as_utc():
@@ -128,6 +156,21 @@ def test_a_duration_reads_in_its_two_largest_units(locale):
     assert duration(minutes=2, seconds=30) == "2 min 30 s" and duration(minutes=2) == "2 min"
     assert duration(hours=3, minutes=5) == "3 h 5 min" and duration(days=2, hours=4) == "2 d 4 h"
     assert duration(days=1500) == {"en-US": "1,500 d", "de-DE": "1.500 d"}[locale]
+
+
+@pytest.mark.parametrize("locale", ["en-US", "de-DE"])
+def test_a_duration_in_words_is_one_unit_spelled_out(locale):
+    assert display.duration(45, words=True, locale=locale) == "45 seconds"
+    assert display.duration(1, words=True, locale=locale) == "1 second"
+    assert display.duration(60, words=True, locale=locale) == "1 minute"
+    assert display.duration(600, words=True, locale=locale) == "10 minutes"
+    assert display.duration(150, words=True, locale=locale) == "3 minutes", "whole minutes, rounded half up"
+    assert display.duration(600, before_noun=True, locale=locale) == "10-minute"
+    assert display.duration(30, before_noun=True, locale=locale) == "30-second"
+    assert (
+        display.duration(90_000, words=True, locale=locale)
+        == {"en-US": "1,500 minutes", "de-DE": "1.500 minutes"}[locale]
+    )
 
 
 def test_every_value_reads_in_the_locale_and_the_time_zone_the_advanced_settings_name(monkeypatch):

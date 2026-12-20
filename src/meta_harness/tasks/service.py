@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import inbound
 from meta_harness import said, shown
-from meta_harness import access_levels, auth, budget_request, db, local_repos, owners, prompts
+from meta_harness import access_levels, auth, budget_request, db, display, local_repos, owners, prompts
 from meta_harness import code_hosts
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import explain, failures, ledger, moves, pulls, standing
@@ -444,7 +444,7 @@ def create_app(
         ceiling = config_store.task_spend_ceiling()
         if max_usd is not None and max_usd > ceiling:
             raise errors.YoursToFix(
-                f"max_usd {max_usd} is above ${ceiling:.2f}, the most one task may spend "
+                f"max_usd {max_usd} is above {display.money(ceiling)}, the most one task may spend "
                 "(the task policy's max_task_usd). Set a lower limit, or have a sysadmin raise max_task_usd"
             )
 

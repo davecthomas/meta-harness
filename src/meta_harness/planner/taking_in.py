@@ -20,10 +20,9 @@ anyway or whose split they undid.
 
 import asyncio
 import logging
-from datetime import datetime
 from typing import Any
 
-from meta_harness import db, outbound
+from meta_harness import db, display, outbound
 from meta_harness.planner import assignees, copies, filings, issue_builder, sizing, splits, store
 from meta_harness.planner.split_issue import record, recorder, told
 from meta_harness.planner.tracker import Issue
@@ -358,8 +357,9 @@ def _tried(ref: str) -> int:
 
 
 def _at(due: str) -> str:
-    """When the builder's next paid try is due, as a person reads it."""
-    return f"{datetime.fromisoformat(due):%H:%M} UTC" if due else "its next look"
+    """When the builder's next paid try is due, as a person reads it. The issue's tracker is told, and its reader
+    may be in any time zone, so the zone is named."""
+    return display.time(due, zone_name=True) if due else "its next look"
 
 
 def _link_to(goal: dict, issue: Issue) -> None:

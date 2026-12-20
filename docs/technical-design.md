@@ -5322,13 +5322,27 @@ its delete checkbox only when its row lists `delete`.
   duration. Both read the Advanced setting `locale`. The services also read `time_zone`, and the console writes
   dates and times in the viewer's own time zone. The currency is always US dollars, and Muxxy's own words, such as
   "Today" or "5 minutes ago", stay English. `display.py` reads the two settings through `advanced.value` at most
-  once every five seconds. A workflow writes with the defaults, since workflow code does no I/O. `display.py` loads
-  Babel's data for the defaults as it is imported, and the run service's worker passes babel through its workflow
-  sandbox (`run_service/worker.py` `workflow_runner`), so a workflow writes from what is already loaded. The
-  console reads `GET /v1/display`, which any signed-in person may, once at sign-in (`components/DisplayLocale.tsx`), and again
+  once every five seconds. It reads them settled (`store.settled_document`), with no seed and no lock, so text a
+  configuration save writes inside its transaction never waits on it. A workflow writes with the defaults, since
+  workflow code does no I/O. `display.py` loads Babel's data for the defaults as it is imported, zone names and UTC
+  included, and the run service's worker passes babel through its workflow sandbox (`run_service/worker.py`
+  `workflow_runner`), so a workflow writes from what is already loaded. A test starts a fresh worker process and
+  writes its first values inside a workflow, each kind workflow code writes. It fails on a value whose data loads
+  there (`tests/run_service/test_babel_sandbox.py`). The console reads `GET /v1/display`, which any signed-in person may,
+  once at sign-in (`components/DisplayLocale.tsx`), and again
   after a configuration change. `moneyText` rewrites each "$<amount>" in a sentence the services wrote, with or
-  without separators. A budget hold's reason (`budget_request.py`) writes its amounts in en-US whatever the locale,
-  since Muxxy reads them back. `money.py` and `money.ts` write through the two modules.
+  without separators. `money.ts` writes through `display.ts`.
+  - Text read where the reader's time zone is unknown names the zone after each time (`zone_name`): "Dec 18, 2026,
+    3:04 PM CST", or the offset from GMT where the locale has no name for the zone. System health's issues, notes
+    and cards do, and so does the hold reason a tracker's issue gets. A sentence served with `until` names its time
+    as "21:04 UTC" (`display.utc_time`), which the console finds and shows in the reader's own time
+    (`components/Said.tsx`).
+  - A time limit in a sentence reads in words (`display.duration(..., words=True)`): "8 minutes", and "its
+    10-minute time limit" before a noun.
+  - A budget hold's reason writes in en-US whatever the locale, since Muxxy reads it back (`budget_request.py`).
+  - Machine output keeps plain values and ISO times: log lines, API answers, stored values and a prompt's values.
+    `tests/test_display_copies.py` fails code that writes "$" before a value, groups thousands, sets decimal places
+    in a sentence, or writes a date by itself, outside those.
 - **Confirm** actions that spend, ship, stop work or can't be undone. Show the effect, the most it can spend, and any
   unfixed findings or unpublished work. If the kill switch can't be read, admins must still be able to stop
   everything.

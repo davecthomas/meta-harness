@@ -21,7 +21,7 @@ def _run(required: bool) -> subprocess.CompletedProcess:
     if required:
         env["MH_REQUIRE_DATABASE"] = "1"
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_money.py"],
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_display_copies.py"],
         cwd=ROOT,
         env=env,
         capture_output=True,

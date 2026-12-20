@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from meta_harness import db, errors, money
+from meta_harness import db, display, errors
 from meta_harness.work import Work
 
 log = logging.getLogger("meta_harness.spend")
@@ -40,7 +40,7 @@ class OverLimit(errors.SettingError):
         # Where the limit is raised, as the limit says: Muxxy Health's button and the console's link to the field.
         self.fix_at, self.fix_field = limit.fix_at, limit.fix_field
         super().__init__(
-            f"The spend limit on {limit.says} is reached: {money.usd(spent)} of {money.usd(most)} "
+            f"The spend limit on {limit.says} is reached: {display.money(spent)} of {display.money(most)} "
             f"{limit.window_says}, so Muxxy called no model.",
             limit.raise_it,
         )
@@ -253,7 +253,7 @@ def record(work: Work, purpose: str, usd: Any, model: str = "", used: list[str] 
     except Exception as err:  # noqa: BLE001 - the call stands; its cost is missing from the totals
         log.error(
             "could not record the %s a %s call cost, so the spend limits count less than was spent: %s: %s",
-            money.usd(cost),
+            display.money(cost),
             purpose,
             type(err).__name__,
             err,

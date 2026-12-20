@@ -144,20 +144,20 @@ def test_a_goal_that_stopped_watching_is_asked_only_to_raise_its_monthly_budget(
     [asked] = actions.for_goal(goal, [], [])
     assert asked["action"] == actions.WATCH_BUDGET
     assert asked["what"] == (
-        "The goal has spent its budget of $10 for this month. Its work starts again next month, or when you raise "
+        "The goal has spent its budget of $10.00 for this month. Its work starts again next month, or when you raise "
         "the budget. Until then, new issues join and wait unless you stop watching."
     )
 
     [plain] = actions.for_goal(stopped, [], [])
     assert plain["action"] == "raise_budget"
     assert plain["what"] == (
-        "The goal has spent its budget of $10 for this month. Its work starts again next month, or when you raise "
+        "The goal has spent its budget of $10.00 for this month. Its work starts again next month, or when you raise "
         "the budget."
     )
     # The budget stays monthly after a stop, so the page still labels it per month.
     assert spend.watching(stopped)
     [over] = actions.for_goal({**stopped, "status": "active", "budget_state": "over"}, [], [])
-    assert over["what"] == "The goal is past its budget of $10 for this month and keeps running."
+    assert over["what"] == "The goal is past its budget of $10.00 for this month and keeps running."
 
 
 def test_a_suggestion_to_raise_the_budget_finds_the_watch_budget_need():
