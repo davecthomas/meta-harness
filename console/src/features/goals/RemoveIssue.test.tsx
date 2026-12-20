@@ -3,7 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import { theme } from "../../theme";
-import { RemoveIssue, canRemove } from "./RemoveIssue";
+import { RemoveIssue } from "./RemoveIssue";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -109,7 +109,10 @@ test("the x button has the tip Remove from goal and opens the confirm box", asyn
   expect(await screen.findByTestId("remove-issue")).toBeTruthy();
 });
 
-test("the button is for an issue with no task, or a queued or failed one", () => {
-  expect([null, undefined, "queued", "failed"].every((s) => canRemove(s))).toBe(true);
-  expect(["running", "closed", "blocked", "canceled"].some((s) => canRemove(s))).toBe(false);
+
+test("no file under features/goals keeps a list of task statuses that can be removed", () => {
+  const sources = import.meta.glob(["./**/*.ts", "./**/*.tsx", "!./**/*.test.ts", "!./**/*.test.tsx"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+  const named = Object.keys(sources).filter((f) => /canRemove|CANCELABLE/.test(sources[f]));
+  expect(Object.keys(sources).length).toBeGreaterThan(10);
+  expect(named).toEqual([]);
 });

@@ -50,14 +50,14 @@ export function asked(what: { ref?: string; task_id?: string }, asks = "Retry it
 // Each issue with the column and words the planner serves (planner/board.py): the planner asks about #5's failed
 // task and #8, which it would not start. #7's failed checks are Muxxy's to fix.
 const ISSUES = [
-  issue(1, { task_status: "queued", column: "queued", says: "Queued: waiting for its turn" }),
-  issue(2, { task_status: "running", column: "running", says: "Running now", at_work: true }),
-  issue(3, { task_status: "running", pr_url: "https://github.com/o/r/pull/30", pr_state: "open", checks: { head_sha: "a", state: "passed", failed: [] }, column: "review", says: "In review: pull request #30" }),
-  issue(4, { task_status: "closed", pr_url: "https://github.com/o/r/pull/40", pr_state: "merged", state: "closed", column: "done", says: "Done" }),
-  issue(5, { task_status: "failed", column: "attention", says: "Needs you: Retry it", need_key: "need-t-5" }),
+  issue(1, { removable: true, task_status: "queued", column: "queued", says: "Queued: waiting for its turn" }),
+  issue(2, { removable: true, task_status: "running", column: "running", says: "Running now", at_work: true }),
+  issue(3, { removable: true, task_status: "running", pr_url: "https://github.com/o/r/pull/30", pr_state: "open", checks: { head_sha: "a", state: "passed", failed: [] }, column: "review", says: "In review: pull request #30" }),
+  issue(4, { removable: false, task_status: "closed", pr_url: "https://github.com/o/r/pull/40", pr_state: "merged", state: "closed", column: "done", says: "Done" }),
+  issue(5, { removable: true, task_status: "failed", column: "attention", says: "Needs you: Retry it", need_key: "need-t-5" }),
   issue(6, { task_status: "blocked", depends_on: ["github:o/r#5"], column: "queued", says: "Waits on o/r#5, which needs you", says_shown: true }),
-  issue(7, { task_status: "running", pr_url: "https://github.com/o/r/pull/70", pr_state: "open", checks: { head_sha: "b", state: "failed", failed: ["lint"] }, column: "review", says: "Checks failed. Muxxy is fixing its failed checks: lint", says_shown: true }),
-  issue(8, { task_id: null, task_status: null, refused_reason: "no acceptance checks", column: "attention", says: "Needs you: Add acceptance checks", need_key: "need-github:o/r#8" }),
+  issue(7, { removable: true, task_status: "running", pr_url: "https://github.com/o/r/pull/70", pr_state: "open", checks: { head_sha: "b", state: "failed", failed: ["lint"] }, column: "review", says: "Checks failed. Muxxy is fixing its failed checks: lint", says_shown: true }),
+  issue(8, { removable: true, task_id: null, task_status: null, refused_reason: "no acceptance checks", column: "attention", says: "Needs you: Add acceptance checks", need_key: "need-github:o/r#8" }),
 ];
 // The same issues when nothing is asked: a failed task and an issue that was not started have stopped.
 const UNASKED = ISSUES.map((i) => (i.column === "attention" ? { ...i, column: "stopped" as const, says: i.task_id ? "Failed" : "Not started, see why above" } : i));
@@ -434,16 +434,17 @@ test("a held task's card says why it waits once, in its wait line, cut at three 
   expect(words.style.getPropertyValue("--text-line-clamp")).toBe("3");
 });
 
-// The x button: shown for an issue with no task or a queued or failed one, hidden once its task runs or ended.
+// The x button: shown for a box the planner serves as removable, and hidden for one it does not.
 const removable = (node: HTMLElement) => within(node).queryByRole("button", { name: /from the goal/ });
 
-test("a card and a node show the Remove from goal button for a queued, failed or taskless issue, and not for a running one", async () => {
+test("a card and a node show the Remove from goal button for a box marked removable, and not for one that is not", async () => {
   const { unmount } = renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} goalId="g-1" />);
   const card = (ref: string) => screen.getAllByTestId("issue-card").find((c) => within(c).queryAllByText(refLabel(ref)).length > 0)!;
   expect(removable(card("github:o/r#1"))).toBeTruthy();
   expect(removable(card("github:o/r#5"))).toBeTruthy();
   expect(removable(card("github:o/r#8"))).toBeTruthy();
-  expect(removable(card("github:o/r#2"))).toBeNull();
+  expect(removable(card("github:o/r#2"))).toBeTruthy();
+  expect(removable(card("github:o/r#3"))).toBeTruthy();
   expect(removable(card("github:o/r#4"))).toBeNull();
   fireEvent.mouseEnter(removable(card("github:o/r#1"))!);
   expect(await screen.findByText("Remove from goal")).toBeTruthy();
@@ -452,7 +453,8 @@ test("a card and a node show the Remove from goal button for a queued, failed or
   renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} goalId="g-1" />);
   expect(removable(screen.getByTestId("node-github:o/r#1"))).toBeTruthy();
   expect(removable(screen.getByTestId("node-github:o/r#5"))).toBeTruthy();
-  expect(removable(screen.getByTestId("node-github:o/r#2"))).toBeNull();
+  expect(removable(screen.getByTestId("node-github:o/r#2"))).toBeTruthy();
+  expect(removable(screen.getByTestId("node-github:o/r#4"))).toBeNull();
 });
 
 test("without a goal to act on, no card or node has the button", () => {
