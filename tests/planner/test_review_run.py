@@ -257,7 +257,7 @@ def test_a_version_gets_one_read_only_task_that_pins_its_reviewers_in_order(run)
 
     assert task["external_ref"] == run.ref(1) and task["task_type"] == "plan"
     assert task["pin"] == f"{FIRST},{SECOND}"
-    assert task["max_usd"] == str(review_run.spend_limit(planning.settings()))
+    assert task["max_usd"] == str(review_run.spend_limit())
     assert task["title"] == review_run.title(run.subject, run.goal) and task["goal_id"] == run.goal["id"]
     assert task["repo"] == run.goal["repos"][0] and task["acceptance_checks"] == []
     assert review_run.skill_text(run.subject) in task["description"], "the locked skill's text, in its prompt"

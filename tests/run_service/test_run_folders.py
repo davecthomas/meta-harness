@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 import pytest
 
 from meta_harness import fallback
+from meta_harness.config import kinds, store as config_store
 from meta_harness.run_service import run_folders
 
 DAY = 86400
@@ -51,12 +52,16 @@ def store(rows):
     return take
 
 
-def delete_old(root, statuses, policy=None, now_in_store=None):
+# The days each kind of folder is kept when the Advanced settings leave them out.
+DAYS = {key: float(days) for key, days in kinds.DEFAULT_RUN_DAYS.items()}
+
+
+def delete_old(root, statuses, limits=None, now_in_store=None):
     """One walk over root with the ended tasks listed as statuses, the store answering as now_in_store (the list
-    itself when not given)."""
+    itself when not given). limits: days that differ from the defaults."""
     tasks = listed(statuses)
     return run_folders.delete_old(
-        root, tasks, policy or {}, NOW, store(tasks if now_in_store is None else now_in_store)
+        root, tasks, {**DAYS, **(limits or {})}, NOW, store(tasks if now_in_store is None else now_in_store)
     )
 
 
@@ -96,7 +101,7 @@ def test_egress_check_folders_go_after_two_days(tmp_path):
     assert new.exists() and not old.exists()
 
 
-def test_the_policy_sets_the_times(tmp_path):
+def test_the_settings_set_the_times(tmp_path):
     folder = make(tmp_path, "t-a", 3)
     assert delete_old(tmp_path, {"t-a": "closed"}, {"closed_run_days": 5}) == []
     assert folder.exists()
@@ -118,7 +123,7 @@ def test_the_policy_sets_the_times(tmp_path):
 def test_a_task_uses_its_folder_until_it_has_been_ended_for_its_days(row, used):
     # No task (a folder no task owns) and an open task keep it. An ended task keeps it for its days after it ended,
     # however old the folder: a retry of a recent failure goes on from the work in it.
-    assert run_folders.in_use(row, run_folders.days({}), NOW) is used
+    assert run_folders.in_use(row, DAYS, NOW) is used
 
 
 @pytest.mark.parametrize("now_in_store", [task("queued", 0), task("running", 0), task("failed", 0)])
@@ -153,19 +158,23 @@ def test_a_folder_that_cannot_be_moved_stays_and_is_reported(tmp_path, caplog):
         raise PermissionError("read-only file system")
 
     with caplog.at_level(logging.WARNING):
-        assert run_folders.delete_old(tmp_path, listed({"t-a": "closed"}), {}, NOW, refused) == []
+        assert run_folders.delete_old(tmp_path, listed({"t-a": "closed"}), DAYS, NOW, refused) == []
     assert folder.exists()
     assert "run folder t-a could not be deleted" in caplog.text
 
 
-def test_a_bad_setting_falls_back_and_is_reported(caplog):
-    fallback.DEFAULTED.clear()
+def test_the_days_come_from_the_advanced_settings_and_a_bad_one_falls_back(monkeypatch, caplog):
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", None)
+    documents: dict[str, dict] = {"advanced": {"closed_run_days": 5}}
+    monkeypatch.setattr(config_store, "current_document", lambda kind: documents.get(kind, {}))
+    assert run_folders.days() == {"closed_run_days": 5.0, "failed_run_days": 7.0, "egress_check_run_days": 2.0}
+
+    documents["advanced"] = {"closed_run_days": "soon", "failed_run_days": 400, "egress_check_run_days": 4}
     with caplog.at_level(logging.ERROR):
-        found = run_folders.days({"closed_run_days": "soon", "failed_run_days": -1, "egress_check_run_days": 4})
-    assert found == {"closed_run_days": 2.0, "failed_run_days": 7.0, "egress_check_run_days": 4.0}
-    assert set(fallback.DEFAULTED) == {"task_policy.closed_run_days", "task_policy.failed_run_days"}
+        assert run_folders.days() == {"closed_run_days": 2.0, "failed_run_days": 7.0, "egress_check_run_days": 4.0}
+    assert set(fallback.DEFAULTED) == {"advanced.closed_run_days", "advanced.failed_run_days"}
     assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 2
-    fallback.DEFAULTED.clear()
 
 
 def test_a_low_disk_records_one_problem_and_none_once_space_is_back(tmp_path, caplog):

@@ -27,10 +27,10 @@ alone, and says when they do not hold the answer. The question is data: the mode
 it. The answer goes through the writing pass, and each is an `overview_question_answered` event with what it
 cost.
 
-Settings are the planning configuration's `overview`: the model (goal drafting's when it names none), its
-token limit, the least time between two reports, and `max_usd`, what reports and answers together may cost in a
-day (UTC). Past that the last report stays, and says when it was written, and a question is refused until the
-day ends. Each report is an `overview_report_written` event that carries it and what it cost, so the latest
+Settings are the planning configuration's `overview`, the model (goal drafting's when it names none) and its token
+limit, and two on the Advanced settings (config/advanced.py): Least time between two Overview reports, and Daily cap
+on each person's Overview, what one person's reports and answers together may cost in a day (UTC). Past that the
+last report stays, and says when it was written, and a question is refused until the day ends. Each report is an `overview_report_written` event that carries it and what it cost, so the latest
 report and the day's spend outlast a restart.
 
 It only reads: it starts, stops and changes nothing.
@@ -69,7 +69,7 @@ log = logging.getLogger("meta_harness.planner")
 
 EVENT = "overview_report_written"
 # What the planning configuration's `overview` is when it leaves a setting out.
-DEFAULTS = {"max_response_tokens": 900, "min_seconds": 300, "max_usd": "1.00"}
+DEFAULTS = {"max_response_tokens": 900}
 # How much of each goal a report is told of, so its prompt stays small however many goals run.
 MAX_GOALS = 30
 MAX_EVENTS = 15
@@ -209,8 +209,10 @@ class OverviewError(errors.OutsideError, RuntimeError):
     """A report could not be written. The message says why."""
 
 
-class OverLimit(OverviewError):
-    """Today's reports and answers have spent the Overview's max_usd. The message says when that resets."""
+class OverLimit(errors.SettingError, RuntimeError):
+    """Today's reports and answers have spent the Overview's daily cap, one for each person's Overview. The message
+    says when that resets. A setting's error, since a sysadmin raises the cap (Daily cap on each person's Overview,
+    on the Advanced settings)."""
 
     def __init__(self, spent: Decimal, limit: Decimal) -> None:
         self.resets_at = datetime.combine(datetime.now(UTC).date() + timedelta(days=1), time(), UTC)
@@ -253,9 +255,14 @@ Asker = Callable[[dict[str, Any], str], Awaitable[Answered]]
 
 
 def settings() -> dict[str, Any]:
-    """The planning configuration's `overview`, with what it leaves out. With no model of its own, a report is
-    written by the model that drafts and names goals (config/planner.json's goal_drafting)."""
+    """The planning configuration's `overview`, with what it leaves out, and the two Advanced settings read now:
+    `min_seconds` and `max_usd`. With no model of its own, a report is written by the model that drafts and names
+    goals (config/planner.json's goal_drafting)."""
+    from meta_harness.config import advanced
+
     config = {**DEFAULTS, **(planning.settings().get("overview") or {})}
+    config["min_seconds"] = advanced.value("overview_min_seconds")
+    config["max_usd"] = advanced.value("overview_max_usd")
     if not config.get("model"):
         drafter = drafting.settings()
         config["model"] = f"{drafter['engine']}:{drafter['model']}"
@@ -265,7 +272,8 @@ def settings() -> dict[str, Any]:
 
 
 def check(document: dict[str, Any]) -> list[str]:
-    """Problems with a planning configuration's `overview`."""
+    """Problems with a planning configuration's `overview`. Its `min_seconds` and `max_usd` moved to the Advanced
+    settings, which hold their ranges: here they keep only their type, until a later change removes them."""
     found = document.get("overview", {})
     if not isinstance(found, dict):
         return ["overview must be an object: the settings of the planner's Overview report"]
@@ -273,19 +281,18 @@ def check(document: dict[str, Any]) -> list[str]:
     model = found.get("model", "")
     if not isinstance(model, str) or (model and not all(model.partition(":")[::2])):
         reasons.append("overview.model must be <engine>:<model>, or left out to use goal drafting's model")
-    for key, what in (
-        ("max_response_tokens", "the most tokens one report may be"),
-        ("min_seconds", "the least seconds between two reports"),
-    ):
-        value = found.get(key, 1)
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            reasons.append(f"overview.{key} must be a whole number above 0: {what}")
+    tokens = found.get("max_response_tokens", 1)
+    if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 1:
+        reasons.append("overview.max_response_tokens must be a whole number above 0: the most tokens one report may be")
+    seconds = found.get("min_seconds", 1)
+    if isinstance(seconds, bool) or not isinstance(seconds, int):
+        reasons.append("overview.min_seconds must be a whole number: the least seconds between two reports")
     try:
-        if Decimal(str(found.get("max_usd", DEFAULTS["max_usd"]))) <= 0:
+        if not Decimal(str(found.get("max_usd", "1.00"))).is_finite():
             raise InvalidOperation
     except InvalidOperation:
         reasons.append(
-            "overview.max_usd must be an amount above 0: the most the Overview's reports and answers may cost in a day"
+            "overview.max_usd must be an amount: the most the Overview's reports and answers may cost in a day"
         )
     return reasons
 

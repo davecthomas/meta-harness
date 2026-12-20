@@ -255,9 +255,11 @@ def test_the_task_policys_merge_wait_is_whole_minutes_or_left_out(monkeypatch):
     assert kinds.check_task_policy({**policy, "review": {**policy["review"], "hold_minutes": -5}}) == [
         "review.hold_minutes must be a whole number of minutes, 0 or more (0: fix runs start at once)"
     ]
-    for bad in (-1, 1.5, "60", True):
+    # Moved to the Advanced settings, which hold its range: the old key keeps only its type.
+    assert kinds.check_task_policy({**policy, "merge_wait_minutes": -1}) == []
+    for bad in (1.5, "60", True):
         assert kinds.check_task_policy({**policy, "merge_wait_minutes": bad}) == [
-            "merge_wait_minutes must be a whole number of minutes, 0 or more (0: the default branch is not repaired)"
+            "merge_wait_minutes must be a whole number of minutes (0: the default branch is not repaired)"
         ]
 
 
@@ -1004,17 +1006,26 @@ def test_the_planner_starts_when_the_saved_planning_names_no_embedding_model(cli
     assert client.put("/v1/config/ai_models", json={"document": made}).status_code == 200
 
 
-def test_the_turns_a_task_may_use_by_size_are_checked_on_save_and_default_when_left_out():
-    from meta_harness.config import kinds
+def test_the_turns_a_task_may_use_by_size_are_checked_on_save_and_default_when_left_out(monkeypatch):
+    from meta_harness import fallback
+    from meta_harness.config import kinds, store
 
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", None)
     assert kinds.check_turn_limits(None) == [] and kinds.check_turn_limits({"medium": 150}) == []
-    reasons = kinds.check_turn_limits({"medium": 0, "huge": 5, "small": True})
+    reasons = kinds.check_turn_limits({"medium": 1.5, "huge": 5, "small": True})
     assert len(reasons) == 3 and all(r.startswith("max_turns_by_size") for r in reasons)
+    assert kinds.check_turn_limits({"medium": 0}) == [], "the Advanced settings hold its range: here only its type"
     assert kinds.check_turn_limits([1]) != []
-    assert kinds.max_turns_for({}, "medium") == 200, "a policy from before the setting reads the default"
-    assert kinds.max_turns_for({"max_turns_by_size": {"medium": 150}}, "medium") == 150
-    assert kinds.max_turns_for({"max_turns_by_size": {"medium": "lots"}}, "medium") == 200
-    assert kinds.max_turns_for({}, None) is None, "a task with no sized issue has no turn limit"
+    # The limit moved to the Advanced settings, which a reader asks.
+    documents: dict = {"advanced": {}}
+    monkeypatch.setattr(store, "current_document", lambda kind: documents.get(kind, {}))
+    assert kinds.max_turns_for("medium") == 200, "left out: the default"
+    documents["advanced"] = {"max_turns_by_size": {"medium": 150}}
+    assert kinds.max_turns_for("medium") == 150
+    documents["advanced"] = {"max_turns_by_size": {"medium": "lots"}}
+    assert kinds.max_turns_for("medium") == 200
+    assert kinds.max_turns_for(None) is None, "a task with no sized issue has no turn limit"
     shipped = kinds.KINDS["task_policy"].seed()
     assert shipped["max_turns_by_size"] == kinds.DEFAULT_MAX_TURNS and kinds.check_task_policy(shipped) == []
 

@@ -13,10 +13,12 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db
 from meta_harness.costs import model_source
-from meta_harness.planner import narratives, planning, store, updates
+from meta_harness.planner import narratives, store, updates
 
 from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _goal, _label, _no_title, migrated, registry  # noqa: F401
 from meta_harness import spend, work
+
+import advanced_values
 
 PERSONAS = {
     "product": {"label": "Product", "reader": "A product manager. They care about what users get."},
@@ -47,10 +49,7 @@ class Writer:
 def world(monkeypatch):
     from meta_harness.planner.service import create_app
 
-    real = planning.settings
-    monkeypatch.setattr(
-        planning, "settings", lambda: {**real(), "narratives": {"max_usd": "1.00", "personas": PERSONAS}}
-    )
+    advanced_values.given(monkeypatch, narratives_max_usd="1.00", narrative_readers=PERSONAS)
     with db.connect(autocommit=True) as conn:
         conn.execute("TRUNCATE planner.narrative, planner.narrative_spend")
     events, tasks, writer = Events(), FakeTasks(), Writer()
@@ -283,19 +282,19 @@ def test_a_narratives_facts_include_the_issues_the_plan_left_out(monkeypatch):
 
 def test_the_planning_configurations_narratives_are_checked():
     assert narratives.check({"narratives": {"personas": PERSONAS}}) == []
-    bad = narratives.check({"narratives": {"model": "nocolon", "max_usd": "0", "personas": {"x": {"label": "X"}}}})
+    bad = narratives.check({"narratives": {"model": "nocolon", "max_usd": "lots", "personas": {"x": {"label": "X"}}}})
     assert len(bad) == 3 and "narratives.personas.x must have a label" in bad[2]
+    # max_usd moved to the Advanced settings, which hold its range: the old key keeps only its type.
+    assert narratives.check({"narratives": {"max_usd": "0"}}) == []
 
 
 def test_a_configuration_that_names_no_reader_still_has_the_two_that_ship(monkeypatch):
-    real = planning.settings
-    # As a deployment whose configuration was stored before narratives existed.
-    monkeypatch.setattr(planning, "settings", lambda: {k: v for k, v in real().items() if k != "narratives"})
+    # As Advanced settings that leave Narrative readers out: the readers that ship.
+    document = advanced_values.given(monkeypatch)
+    document.pop("narrative_readers", None)
 
     assert narratives.personas() == [{"id": "product", "label": "Product"}, {"id": "developer", "label": "Developer"}]
-    monkeypatch.setattr(
-        planning, "settings", lambda: {**real(), "narratives": {"personas": {"exec": PERSONAS["product"]}}}
-    )
+    document["narrative_readers"] = {"exec": PERSONAS["product"]}
     assert [p["id"] for p in narratives.personas()] == ["exec"], "one that names its own gets only those"
 
 

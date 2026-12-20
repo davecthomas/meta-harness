@@ -122,27 +122,24 @@ WATCHING = (WATCH, SELF_HEALING)
 # The types that plan their issues from text, a document or what the person describes, so they need no open issue.
 FROM_TEXT = (SPEC, DESCRIBE)
 # The settings people tune for a type, under its name: how many reviews of a spec goal's document Muxxy starts unasked
-# (round_limit), counted again from each review a person asks for.
+# (round_limit), counted again from each review a person asks for. It is the default of Document reviews Muxxy starts
+# itself on the Advanced settings (config/advanced.py).
 SETTINGS_PATH = REPO_ROOT / "config" / "goal_types.json"
 DEFAULT_ROUND_LIMIT = 2
-# The round limit this process runs on, once check_settings has read it.
-_round_limit: int | None = None
 
 
-def check_settings() -> None:
-    """Reads the types' settings as the planner starts. A round limit that is not a whole number above 0 falls back
-    to DEFAULT_ROUND_LIMIT, logged and listed in what needs the operator (fallback.py): the default costs no more
-    than a person would expect."""
-    global _round_limit
+def filed_round_limit() -> int:
+    """config/goal_types.json's spec.round_limit, read on each use. One that is not a whole number above 0 falls back
+    to DEFAULT_ROUND_LIMIT, logged and listed in what needs the operator (fallback.py): the default costs no more than
+    a person would expect."""
     try:
         found = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         found = {}
     raw = ((found.get(SPEC.name) or {}) if isinstance(found, dict) else {}).get("round_limit", DEFAULT_ROUND_LIMIT)
     if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
-        _round_limit = raw
-        return
-    _round_limit = fallback.defaulted(
+        return raw
+    return fallback.defaulted(
         f"goal_types.{SPEC.name}.round_limit",
         json.dumps(raw),
         DEFAULT_ROUND_LIMIT,
@@ -151,11 +148,17 @@ def check_settings() -> None:
     )
 
 
+def check_settings() -> None:
+    """Reads the types' settings as the planner starts, so a bad round limit is reported then (filed_round_limit)."""
+    filed_round_limit()
+
+
 def round_limit() -> int:
-    """How many reviews of a spec goal's document Muxxy starts unasked, from config/goal_types.json (check_settings)."""
-    if _round_limit is None:
-        check_settings()
-    return int(_round_limit or DEFAULT_ROUND_LIMIT)
+    """How many reviews of a spec goal's document Muxxy starts unasked: Document reviews Muxxy starts itself, on the
+    Advanced settings, read on each use. config/goal_types.json's round_limit is its default."""
+    from meta_harness.config import advanced
+
+    return int(advanced.value("document_review_rounds"))
 
 
 # The moves between stages that the stage column records (advance), by type: from a stage, the stages it may move to.

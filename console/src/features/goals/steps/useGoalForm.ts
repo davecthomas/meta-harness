@@ -34,6 +34,7 @@ export interface Values {
   stopAfter: Stage | null;
   autonomy: Autonomy;
   budget: Amount;
+  // The allowed overage, in percent. "": none of its own, so the form takes Default overage for a new goal.
   overage: Amount;
   priority: Amount;
   parallel: Amount;
@@ -60,7 +61,7 @@ const EMPTY: Values = {
   stopAfter: null,
   autonomy: "standard",
   budget: "",
-  overage: 10,
+  overage: "",
   priority: 0,
   parallel: "",
   reviews: false,
@@ -99,7 +100,7 @@ export function valuesOf(goal: Goal): Values {
     stopAfter: STAGES.includes(goal.stop as Stage) ? (goal.stop as Stage) : null,
     autonomy: goal.autonomy ?? "standard",
     budget: goal.max_usd ? Number(goal.max_usd) : "",
-    overage: goal.budget_overage_percent ?? 10,
+    overage: goal.budget_overage_percent ?? "",
     priority: goal.priority ?? 0,
     parallel: goal.max_parallel ?? "",
     reviews: Boolean(goal.adversarial_review),
@@ -134,7 +135,15 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const [stopAfter, setStopAfter] = useState<Stage | null>(start.stopAfter);
   const [autonomy, setAutonomy] = useState<Autonomy>(start.autonomy);
   const [budget, setBudget] = useState<Amount>(start.budget);
-  const [overage, setOverage] = useState<Amount>(start.overage);
+  // The allowed overage the person or the goal set; null: none yet.
+  const [ownOverage, setOverage] = useState<Amount | null>(start.overage === "" ? null : start.overage);
+  // Default overage for a new goal, on Advanced, as GET /v1/me/defaults serves it.
+  const servedOverage = useData(api.settingDefaults()).data?.default_overage_percent;
+  // The allowed overage the form shows and sends: its own, else the served default. "" while that is not read, and
+  // then New goal sends none, so the planner gives the goal the default.
+  const overage: Amount = ownOverage ?? servedOverage ?? "";
+  // What an emptied overage goes back to: the served default, or null while it is not read.
+  const overageDefault = servedOverage ?? null;
   const [priority, setPriority] = useState<Amount>(start.priority);
   const [parallel, setParallel] = useState<Amount>(start.parallel);
   const [reviews, setReviews] = useState(start.reviews);
@@ -209,7 +218,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     setStopAfter(v.stopAfter);
     setAutonomy(v.autonomy);
     setBudget(v.budget);
-    setOverage(v.overage);
+    setOverage(v.overage === "" ? null : v.overage);
     setPriority(v.priority);
     setParallel(v.parallel);
     setReviews(v.reviews);
@@ -238,7 +247,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     source, setSource, chosen, setChosen, tracker, setTracker, trackerSettings, setTrackerSettings, label, setLabel,
     refs, setRefs, drop, setDrop, text, setText, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn,
     spec, setSpec, createEpic, setCreateEpic, stopAfter, setStopAfter, autonomy, setAutonomy, budget, setBudget,
-    overage, setOverage, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
+    overage, setOverage, overageDefault, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
     startNames, setStartNames, labeled, setLabeled,
     watching, asked, untracked, trackerTitle, typesFailed, stages, stopChoices, stopsAfter, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
     whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,

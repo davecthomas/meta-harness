@@ -3,7 +3,8 @@
 A goal with a budget (`max_usd`) says what the budget does once its runs have spent it:
 
 - `block`, the default: the goal stops spending at its blocking line, `max_usd` plus `budget_overage_percent`
-  of it (10 by default). Between the budget and that line the goal runs on, over budget.
+  of it (Default overage for a new goal, on the Advanced settings, when the goal sets none). Between the budget and
+  that line the goal runs on, over budget.
 - `warn`: no longer taken. A goal saved with it before every budget became a hard cap is read as `block`.
 
 A goal's budget is a hard cap at or below the deployment's ceiling, the task policy's `max_goal_usd` ($100
@@ -27,7 +28,6 @@ from typing import Any
 
 MODES = ("block", "warn")
 DEFAULT_MODE = "block"
-DEFAULT_OVERAGE_PERCENT = 10
 CENT = Decimal("0.01")
 # A task whose work is done, whatever became of its pull request: what it cost is what a task like it costs.
 FINISHED_TASK_STATUSES = ("closed", "ready")

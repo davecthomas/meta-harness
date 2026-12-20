@@ -331,7 +331,7 @@ async def run_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
                 ref,
                 request.image,
                 sandbox.Resources.from_profile(request.profile),
-                sandbox.services_for(request.profile),
+                await asyncio.to_thread(sandbox.services_for, request.profile),
             ),
         )
         for command in mine:

@@ -502,9 +502,17 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             ),
         )
     profile = request.candidate.profile
+    # Disk per run and Database beside every run, read once, as the run takes its lease, and kept in its progress:
+    # a sysadmin's save during the run changes neither, and a retried attempt keeps what the first one read.
+    if "disk_limit_gb" not in progress or "sandbox_services" not in progress:
+        from meta_harness.config import advanced
+
+        progress["disk_limit_gb"] = await asyncio.to_thread(disk_watch.limit_gb)
+        progress["sandbox_services"] = await asyncio.to_thread(advanced.value, "sandbox_services")
+    services = sandbox.services_for(profile, bool(progress["sandbox_services"]))
     box = await _beating(
         progress,
-        _lease(tag, run_id, ref, image, sandbox.Resources.from_profile(profile), sandbox.services_for(profile)),
+        _lease(tag, run_id, ref, image, sandbox.Resources.from_profile(profile), services),
     )
     # Only a run an earlier attempt started on the server has its guidance. A box that attempt leased and then
     # failed to start a run on still needs it.
@@ -523,10 +531,12 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             # Watches the services the run was given. When one stops, the run is stopped: its agent is not
             # told its database is gone, and went on paying for turns against nothing (2026-11-29).
             # A run's own watches, in the worker, which runs one copy and never bids to lead.
-            watching = passes.awaited(
-                "service watch", _watch_services(client, tag, run_id, sandbox.services_for(profile)), everywhere=True
+            watching = passes.awaited("service watch", _watch_services(client, tag, run_id, services), everywhere=True)
+            disk = passes.awaited(
+                "disk watch",
+                disk_watch.watch(client, tag, run_id, ref, int(progress["disk_limit_gb"])),
+                everywhere=True,
             )
-            disk = passes.awaited("disk watch", disk_watch.watch(client, tag, run_id, ref), everywhere=True)
             try:
                 async for event in harness_client.events_after(client, progress["last_event_id"]):
                     progress["last_event_id"] = event["id"]
@@ -2870,10 +2880,6 @@ async def post_comment(request: CommentRequest) -> str:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
 
 
-# How long a merge waits for the base's own checks when the task policy does not say.
-MERGE_WAIT_MINUTES = 60
-
-
 @activity.defn
 async def base_health(request: BaseHealthRequest) -> BaseHealth:
     """How the base branch's newest commit's checks stand, so nothing merges onto a broken base.
@@ -2898,10 +2904,11 @@ async def base_health(request: BaseHealthRequest) -> BaseHealth:
 
 
 def merge_wait_minutes() -> int:
-    """The task policy's merge_wait_minutes. No merge waits for the base now. Above 0, a base whose checks fail
-    is repaired. 0: nothing looks at the base."""
-    wait = routing.task_policy().get("merge_wait_minutes")
-    return MERGE_WAIT_MINUTES if wait is None else int(wait)
+    """Repair the default branch, on the Advanced settings (`merge_wait_minutes`), read now. No merge waits for the
+    base now. Above 0, a base whose checks fail is repaired. 0: nothing looks at the base."""
+    from meta_harness.config import advanced
+
+    return int(advanced.value("merge_wait_minutes"))
 
 
 async def look_at_base(repo: str, base: str, task_id: str, goal_id: str) -> base_repair.Base:

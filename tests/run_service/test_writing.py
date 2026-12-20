@@ -482,15 +482,17 @@ async def test_under_the_daily_limit_the_rewrite_is_called(monkeypatch):
     assert len(asked) == 1 and outcome.kept
 
 
-def test_the_limit_is_spent_only_when_one_is_set_and_the_day_has_reached_it(monkeypatch, spend_in_memory):
+def test_the_limit_is_spent_once_the_day_has_reached_the_advanced_cap_or_the_files(monkeypatch, spend_in_memory):
     from meta_harness import spend, work
+    from meta_harness.config import store
 
-    # The limit is a rule of the one spend module, which counts what each rewrite cost.
+    # The limit is a rule of the one spend module, which counts what each rewrite cost. Daily cap on the writing pass
+    # is read on each use: the Advanced document's value, else config/planner.json's daily_max_usd ($20).
     spend.record(work.current(), writing.SPEND, "1.50")
     spend.record(work.current(), "report", "40.00")
-    base = writing._filed()
     for limit, spent in ((None, False), ("2.00", False), ("1.50", True)):
-        monkeypatch.setattr(writing, "settings", lambda limit=limit: {**base, "daily_max_usd": limit})
+        document = {} if limit is None else {"writing_pass_day_usd": limit}
+        monkeypatch.setattr(store, "current_document", lambda kind, d=document: d if kind == "advanced" else {})
         assert writing.limit_spent() is spent
 
 

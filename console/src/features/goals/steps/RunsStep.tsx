@@ -165,7 +165,7 @@ export function RunsStep(props: {
                 )}
                 {budget !== "" &&
                   (locked.has("overage") ? (
-                    <LockedValue lead="Allowed overage.">{`${overage}%`}</LockedValue>
+                    <LockedValue lead="Allowed overage.">{overage === "" ? "The default" : `${overage}%`}</LockedValue>
                   ) : (
                     <NumberInput
                       label="Allowed overage"
@@ -180,6 +180,8 @@ export function RunsStep(props: {
                       max={room}
                       allowDecimal={false}
                       maw={260}
+                      // Empty while the default overage is not read: the planner then gives the goal the default.
+                      placeholder="The default"
                       value={overage}
                       onChange={form.setOverage}
                     />

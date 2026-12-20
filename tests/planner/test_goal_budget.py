@@ -14,6 +14,8 @@ from meta_harness.planner.service import create_app
 
 from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _no_title, migrated, registry  # noqa: F401
 
+import advanced_values
+
 REPO = "davecthomas/meta-harness"
 CHECKS = "## Acceptance checks\n\n- make test"
 
@@ -143,6 +145,16 @@ def test_a_goal_blocks_by_default_with_ten_percent_overage(world):
     )
     for bad in ({"budget_mode": "stop"}, {"budget_mode": "warn"}, {"budget_overage_percent": -1}):
         assert client.patch(f"/v1/goals/{goal['id']}", json=bad, headers=OPERATOR).status_code == 422
+
+
+def test_a_goal_created_without_an_overage_takes_the_advanced_default_and_defaults_serve_it(world, monkeypatch):
+    client, _, tracker, _ = world
+    advanced_values.given(monkeypatch, default_overage_percent=25)
+    assert client.get("/v1/me/defaults", headers=OPERATOR).json()["default_overage_percent"] == 25
+    goal = _goal(client, tracker)
+    assert goal["budget_overage_percent"] == 25 and Decimal(goal["budget_block_at"]) == Decimal("12.5")
+    named = _goal(client, tracker, budget_overage_percent=0)
+    assert named["budget_overage_percent"] == 0, "a goal that names its overage keeps it"
 
 
 def test_reaching_the_budget_is_recorded_once_and_the_goal_runs_on_to_its_blocking_line(world):

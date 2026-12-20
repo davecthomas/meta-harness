@@ -9,7 +9,8 @@ tests/config/test_advanced.py fails when the two differ.
 The document is flat: one key for each setting, and an object for a setting with one value for each issue size.
 
 A reader asks `value(key)` each time it uses a setting: the active Advanced document's value, else the default. A
-stored value the check refuses reads as the default. It is logged once and listed in what needs the operator until a
+default read from an environment setting or a file outside the setting's range is held to the nearest end of it, and
+said the same way as a stored value the check refuses. A stored value the check refuses reads as the default. It is logged once and listed in what needs the operator until a
 sysadmin saves a value the check takes (fallback.py). It never stops a service, since a stop would lock the sysadmin
 out of the page that fixes it. `check_settings` reads every setting this way when a service starts.
 
@@ -20,12 +21,23 @@ reads them there.
 
 import json
 import logging
+import math
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-from meta_harness import fallback
-from meta_harness.config.kinds import ISSUE_SIZES, MAX_TASK_USD, task_ceiling
+from meta_harness import environment, fallback
+from meta_harness.config.kinds import (
+    ConfigError,
+    DEFAULT_MAX_TURNS,
+    DEFAULT_RUN_DAYS,
+    ISSUE_SIZES,
+    MAX_TASK_USD,
+    task_ceiling,
+)
+
+if TYPE_CHECKING:
+    import psycopg
 
 log = logging.getLogger("meta_harness.settings")
 
@@ -40,7 +52,7 @@ AMOUNT = "amount"  # dollars and cents, stored as text to the cent, such as "10.
 WHOLE_DOLLARS = "whole_dollars"
 WHOLE_NUMBER = "whole_number"
 DAYS = "days"  # a number of days, which may have a fraction
-PERCENT = "percent"
+PERCENT = "percent"  # a whole percent
 SECONDS = "seconds"  # a whole number of seconds
 SWITCH = "switch"  # true or false
 TEXT = "text"
@@ -49,7 +61,7 @@ SIZES = "sizes"  # an object with one value for each issue size, each of the set
 READERS = "readers"  # an object of readers by id, each with a label and the text that says who reads it
 TYPES = (AMOUNT, WHOLE_DOLLARS, WHOLE_NUMBER, DAYS, PERCENT, SECONDS, SWITCH, TEXT, LABEL, SIZES, READERS)
 NUMBERS = (AMOUNT, WHOLE_DOLLARS, WHOLE_NUMBER, DAYS, PERCENT, SECONDS)
-WHOLE = (WHOLE_DOLLARS, WHOLE_NUMBER, SECONDS)
+WHOLE = (WHOLE_DOLLARS, WHOLE_NUMBER, PERCENT, SECONDS)
 
 # The sections of the Advanced tab, in order.
 SECTIONS = ("spending", "planning", "runs", "pull_requests", "timing")
@@ -96,6 +108,13 @@ class Setting:
     said_default: str = ""
     # More reasons the type and range do not give, for a value of the right type.
     rule: Callable[[Any], list[str]] = field(default=lambda given: [])
+    # For a number: 0 is taken too, below `least`, and turns the setting off.
+    or_zero: bool = False
+    # Where a default from the environment or a file is read, as a sysadmin finds it: the variable, or the key and
+    # its file. A default there outside the range is held to the nearest end of it (`default_of`).
+    read_from: str = ""
+    # For a whole number the Advanced tab shows as a switch: the value it stores when turned on. Off stores 0.
+    switch_on: int | None = None
 
 
 def _no_size_default() -> Decimal:
@@ -112,6 +131,124 @@ def _task_ceiling(others: dict[str, dict[str, Any]]) -> Decimal:
 def _most_any_limit(others: dict[str, dict[str, Any]]) -> Decimal:
     return MAX_TASK_USD
 
+
+def _at_most(most: int) -> Callable[[dict[str, dict[str, Any]]], Decimal]:
+    """A highest value that reads no other kind."""
+    return lambda others: Decimal(most)
+
+
+# The environment setting the cap on Muxxy's model calls in 24 hours defaults to, and its default when that is left
+# out (spend.py).
+MODEL_CALLS_ENV, MODEL_CALLS_USD = "MH_MODEL_CALLS_DAY_USD", 100
+# The disk one run may use when RUN_DISK_LIMIT_GB is left out (run_service/disk_watch.py).
+DISK_GB = 10
+
+
+def _model_calls_default() -> int:
+    """MH_MODEL_CALLS_DAY_USD, else $100. One that is not a whole number of 1 or more falls back to $100 (fallback.py)."""
+    return fallback.count(MODEL_CALLS_ENV, MODEL_CALLS_USD, least=1)
+
+
+def _disk_default() -> int:
+    """RUN_DISK_LIMIT_GB, else 10. One that is not a whole number of 1 or more falls back to 10 (fallback.py)."""
+    return fallback.count(environment.RUN_DISK_LIMIT_GB.name, DISK_GB)
+
+
+def _label_watch_default() -> int:
+    """MH_LABEL_WATCH_SECONDS, else 300, 0 to stop every watch. One that is not a number of seconds falls back to 300
+    (fallback.py); a fraction counts as the next whole second."""
+    setting = environment.MH_LABEL_WATCH_SECONDS
+    return math.ceil(fallback.seconds(setting.name, float(setting.default)))
+
+
+def _sandbox_services_default() -> bool:
+    """Whether MH_SANDBOX_SERVICES, the deployment's list of services beside a run, names the database."""
+    from meta_harness.run_service import sandbox
+
+    return any(s.strip() in sandbox.SERVICES for s in environment.MH_SANDBOX_SERVICES().split(","))
+
+
+def _writing_pass_default() -> Decimal:
+    """config/planner.json's writing_pass.daily_max_usd, which the writing pass's startup check holds above 0."""
+    from meta_harness.run_service import writing
+
+    return Decimal(str(writing.filed().get("daily_max_usd")))
+
+
+def _document_rounds_default() -> int:
+    """config/goal_types.json's spec.round_limit, else 2, read as the planner reads it (goal_types.round_limit)."""
+    from meta_harness.planner import goal_types
+
+    return goal_types.filed_round_limit()
+
+
+def _file_headers_default() -> bool:
+    from meta_harness.run_service import provenance_headers
+
+    return bool(provenance_headers.settings().get("enabled"))
+
+
+def _header_text_default() -> str:
+    from meta_harness.run_service import provenance_headers
+
+    return str(provenance_headers.settings().get("text") or "")
+
+
+def _header_text_rule(given: Any) -> list[str]:
+    """What the header's words may hold, as the file's check holds them (provenance_headers.text_problems)."""
+    from meta_harness.run_service import provenance_headers
+
+    return [f"file_header_text {problem}" for problem in provenance_headers.text_problems(given)]
+
+
+def _alert_label_default() -> str:
+    from meta_harness.planner import themes
+
+    return str(themes.settings().get("security_alerts") or "")
+
+
+def _alert_label_rule(given: Any) -> list[str]:
+    """A label every tracker takes as one, as config/theme_labels.json's check holds it (themes.label_problem)."""
+    from meta_harness.planner import themes
+
+    problem = themes.label_problem("security_alert_label", given) if given else ""
+    return [f"{problem}, or empty for none"] if problem else []
+
+
+def _readers_default() -> dict[str, dict[str, str]]:
+    from meta_harness.planner import narratives
+
+    return dict(narratives.READERS)
+
+
+def _readers_rule(given: Any) -> list[str]:
+    """A reader list holds a reader: none at all is the default readers, which leaving the setting out gives."""
+    return [] if given else ["narrative_readers must hold a reader. Remove it to use the default readers"]
+
+
+def _planning_limit() -> Decimal:
+    """The planner's spend limit for whoever the work is for: the planning configuration's max_usd, or the owner's
+    own on Settings, held to it (overrides.planning). A stored configuration with no amount there reads the shipped
+    one, and with neither, $1.00: the low side of a cap."""
+    from meta_harness import overrides
+    from meta_harness.config import kinds, store
+
+    for found in (
+        overrides.planning(store.current_document("planning")).get("max_usd"),
+        kinds.KINDS["planning"].seed().get("max_usd"),
+    ):
+        number = _number(AMOUNT, found)
+        if number is not None and number > 0:
+            return number
+    return Decimal("1.00")
+
+
+def _constant(found: Any) -> Callable[[], Any]:
+    return lambda: found
+
+
+# What a cap of a day or of one review says after its highest value.
+_MOST_ANY = "the most any spend limit takes. Lower it"
 
 SETTINGS: dict[str, Setting] = {
     setting.key: setting
@@ -145,15 +282,283 @@ SETTINGS: dict[str, Setting] = {
             least=Decimal(0),
             above=True,
             most=_most_any_limit,
-            most_is="the most any spend limit takes. Lower it",
+            most_is=_MOST_ANY,
+        ),
+        Setting(
+            key="model_calls_day_usd",
+            section="spending",
+            type=WHOLE_DOLLARS,
+            label="Cap on Muxxy's model calls in 24 hours",
+            default=_model_calls_default,
+            source="environment",
+            read_from=MODEL_CALLS_ENV,
+            least=Decimal(1),
+            most=_most_any_limit,
+            most_is=_MOST_ANY,
+        ),
+        Setting(
+            key="narratives_max_usd",
+            section="spending",
+            type=AMOUNT,
+            label="Daily cap on narratives and What's left suggestions",
+            default=_constant(Decimal("1.00")),
+            source="constant",
+            least=Decimal(0),
+            above=True,
+            most=_most_any_limit,
+            most_is=_MOST_ANY,
+        ),
+        Setting(
+            key="overview_max_usd",
+            section="spending",
+            type=AMOUNT,
+            label="Daily cap on each person's Overview",
+            default=_constant(Decimal("1.00")),
+            source="constant",
+            least=Decimal(0),
+            above=True,
+            most=_most_any_limit,
+            most_is=_MOST_ANY,
+        ),
+        Setting(
+            key="writing_pass_day_usd",
+            section="spending",
+            type=AMOUNT,
+            label="Daily cap on the writing pass",
+            default=_writing_pass_default,
+            source="file",
+            read_from="writing_pass.daily_max_usd in config/planner.json",
+            least=Decimal(0),
+            above=True,
+            most=_most_any_limit,
+            most_is=_MOST_ANY,
+        ),
+        Setting(
+            key="review_max_usd",
+            section="spending",
+            type=AMOUNT,
+            label="Spend limit of one review, of a plan or a document",
+            default=_planning_limit,
+            source="kind",
+            least=Decimal(0),
+            above=True,
+            most=_most_any_limit,
+            most_is=_MOST_ANY,
+        ),
+        Setting(
+            key="default_overage_percent",
+            section="spending",
+            type=PERCENT,
+            label="Default overage for a new goal",
+            default=_constant(10),
+            source="constant",
+            least=Decimal(0),
+            most=_at_most(1000),
+        ),
+        Setting(
+            key="max_split_parts",
+            section="planning",
+            type=WHOLE_NUMBER,
+            label="Most tasks from one issue",
+            default=_constant(8),
+            source="constant",
+            least=Decimal(1),
+            most=_at_most(20),
+        ),
+        Setting(
+            key="max_new_tasks",
+            section="planning",
+            type=WHOLE_NUMBER,
+            label="Most new tasks in one plan",
+            default=_constant(5),
+            source="constant",
+            least=Decimal(0),
+            above=True,
+        ),
+        Setting(
+            key="plan_review_rounds",
+            section="planning",
+            type=WHOLE_NUMBER,
+            label="Plan reviews Muxxy starts itself",
+            default=_constant(2),
+            source="constant",
+            least=Decimal(0),
+            above=True,
+        ),
+        Setting(
+            key="document_review_rounds",
+            section="planning",
+            type=WHOLE_NUMBER,
+            label="Document reviews Muxxy starts itself",
+            default=_document_rounds_default,
+            source="file",
+            read_from="spec.round_limit in config/goal_types.json",
+            least=Decimal(0),
+            above=True,
+        ),
+        Setting(
+            key="narratives_enabled",
+            section="planning",
+            type=SWITCH,
+            label="Narratives and What's left suggestions",
+            default=_constant(True),
+            source="constant",
+        ),
+        Setting(
+            key="narrative_readers",
+            section="planning",
+            type=READERS,
+            label="Narrative readers",
+            default=_readers_default,
+            source="constant",
+            rule=_readers_rule,
+        ),
+        Setting(
+            key="max_turns_by_size",
+            section="runs",
+            type=SIZES,
+            each=WHOLE_NUMBER,
+            label="Turns per task by size",
+            default=lambda: dict(DEFAULT_MAX_TURNS),
+            source="constant",
+            least=Decimal(0),
+            above=True,
+            said_default=", ".join(f"{size} {turns}" for size, turns in DEFAULT_MAX_TURNS.items()),
+        ),
+        Setting(
+            key="disk_per_run_gb",
+            section="runs",
+            type=WHOLE_NUMBER,
+            label="Disk per run",
+            default=_disk_default,
+            source="environment",
+            read_from=environment.RUN_DISK_LIMIT_GB.name,
+            least=Decimal(1),
+            most=_at_most(100),
+        ),
+        *(
+            Setting(
+                key=key,
+                section="runs",
+                type=DAYS,
+                label=label,
+                default=_constant(DEFAULT_RUN_DAYS[key]),
+                source="constant",
+                least=Decimal(0),
+                above=True,
+                most=_at_most(90),
+            )
+            for key, label in (
+                ("closed_run_days", "Days Muxxy keeps a closed run's folder"),
+                ("failed_run_days", "Days Muxxy keeps a failed run's folder"),
+                ("egress_check_run_days", "Days Muxxy keeps a failed egress check's folder"),
+            )
+        ),
+        Setting(
+            key="sandbox_services",
+            section="runs",
+            type=SWITCH,
+            label="Database beside every run",
+            default=_sandbox_services_default,
+            source="environment",
+            read_from=environment.MH_SANDBOX_SERVICES.name,
+        ),
+        Setting(
+            key="merge_wait_minutes",
+            section="pull_requests",
+            type=WHOLE_NUMBER,
+            label="Repair the default branch",
+            default=_constant(60),
+            source="constant",
+            least=Decimal(0),
+            switch_on=60,
+        ),
+        Setting(
+            key="file_headers",
+            section="pull_requests",
+            type=SWITCH,
+            label="File headers",
+            default=_file_headers_default,
+            source="file",
+            read_from="enabled in config/provenance.json",
+        ),
+        Setting(
+            key="file_header_text",
+            section="pull_requests",
+            type=TEXT,
+            label="File header text",
+            default=_header_text_default,
+            source="file",
+            read_from="text in config/provenance.json",
+            rule=_header_text_rule,
+        ),
+        Setting(
+            key="security_alert_label",
+            section="pull_requests",
+            type=LABEL,
+            label="Theme label of a security alert",
+            default=_alert_label_default,
+            source="file",
+            read_from="security_alerts in config/theme_labels.json",
+            rule=_alert_label_rule,
+        ),
+        Setting(
+            key="label_watch_seconds",
+            section="timing",
+            type=SECONDS,
+            label="How often label-watching goals look for new issues",
+            default=_label_watch_default,
+            source="environment",
+            read_from=environment.MH_LABEL_WATCH_SECONDS.name,
+            least=Decimal(60),
+            most=_at_most(3600),
+            or_zero=True,
+        ),
+        Setting(
+            key="updates_min_seconds",
+            section="timing",
+            type=SECONDS,
+            label="Least time between two planner updates on a goal",
+            default=_constant(90),
+            source="constant",
+            least=Decimal(0),
+            above=True,
+        ),
+        Setting(
+            key="overview_min_seconds",
+            section="timing",
+            type=SECONDS,
+            label="Least time between two Overview reports",
+            default=_constant(300),
+            source="constant",
+            least=Decimal(0),
+            above=True,
         ),
     )
 }
 
 # The other kinds a setting's range reads.
 READS = tuple(sorted({kind for setting in SETTINGS.values() for kind in setting.reads}))
-# The settings that moved here from another kind: the kind and its key there, which the seed copies from.
-MOVED: dict[str, tuple[str, str]] = {"max_usd_by_size": ("task_policy", "max_usd_by_size")}
+# The settings that moved here from another kind: the kind and the dotted path of the key there, which the seed
+# copies from.
+MOVED: dict[str, tuple[str, str]] = {
+    "max_usd_by_size": ("task_policy", "max_usd_by_size"),
+    "narratives_max_usd": ("planning", "narratives.max_usd"),
+    "overview_max_usd": ("planning", "overview.max_usd"),
+    "review_max_usd": ("planning", "adversarial_review.max_usd"),
+    "max_split_parts": ("planning", "max_split_parts"),
+    "max_new_tasks": ("planning", "max_new_tasks"),
+    "plan_review_rounds": ("planning", "adversarial_review.max_rounds"),
+    "narratives_enabled": ("planning", "narratives.enabled"),
+    "narrative_readers": ("planning", "narratives.personas"),
+    "max_turns_by_size": ("task_policy", "max_turns_by_size"),
+    "closed_run_days": ("task_policy", "closed_run_days"),
+    "failed_run_days": ("task_policy", "failed_run_days"),
+    "egress_check_run_days": ("task_policy", "egress_check_run_days"),
+    "merge_wait_minutes": ("task_policy", "merge_wait_minutes"),
+    "updates_min_seconds": ("planning", "updates.min_seconds"),
+    "overview_min_seconds": ("planning", "overview.min_seconds"),
+}
 
 
 def _dollars(amount: Decimal) -> str:
@@ -178,9 +583,10 @@ def _number(kind: str, given: Any) -> Decimal | None:
         return None
     if kind in WHOLE:
         return Decimal(given) if isinstance(given, int) else None
-    if kind in (DAYS, PERCENT) and not isinstance(given, int | float):
+    if kind == DAYS and not isinstance(given, int | float):
         return None
-    if kind == AMOUNT and not isinstance(given, int | float | str):
+    # A Decimal comes only from a default read from a file or the environment: a stored document holds JSON.
+    if kind == AMOUNT and not isinstance(given, int | float | str | Decimal):
         return None
     try:
         number = Decimal(str(given))
@@ -213,6 +619,8 @@ def _rule_words(setting: Setting, kind: str, most: Decimal | None) -> str:
         return _OTHER_WORDS[kind]
     words = _NUMBER_WORDS[kind]
     least = setting.least
+    if setting.or_zero:
+        words = f"0, or {words}"
     if least is not None and most is not None:
         reach = f"above {_shown(kind, least)} and at most" if setting.above else f"from {_shown(kind, least)} to"
         words = f"{words} {reach} {_shown(kind, most)}"
@@ -227,6 +635,8 @@ def _one(setting: Setting, kind: str, name: str, given: Any, most: Decimal | Non
     """Problems with one value of a type, named name in each reason."""
     if kind in NUMBERS:
         number = _number(kind, given)
+        if setting.or_zero and number == 0:
+            return setting.rule(given)
         least = setting.least
         low = number is not None and least is not None and (number <= least if setting.above else number < least)
         if number is None or low:
@@ -300,11 +710,38 @@ def _normal(kind: str, given: Any) -> Any:
     return given
 
 
+def default_of(setting: Setting) -> tuple[Any, Any]:
+    """A setting's default as a reader uses it, and the value it was held from, or None. A default read from the
+    environment or a file outside the setting's range is held to the nearest end of it: above the highest value, to
+    that; below the lowest a save takes, to that, which for a whole number above a bound is the next one up. The
+    source's own startup check holds the rest, as before."""
+    found = setting.default()
+    if setting.source not in ("environment", "file") or setting.type not in NUMBERS:
+        return found, None
+    number = _number(setting.type, found)
+    if number is None or (setting.or_zero and number == 0):
+        return found, None
+    least, most = setting.least, setting.most({})
+    if most is not None and number > most:
+        return _end(setting.type, most), found
+    if least is not None and number < least and (setting.or_zero or not setting.above):
+        return _end(setting.type, least), found
+    if least is not None and number <= least and setting.above and setting.type in WHOLE:
+        # Above the lowest: for a whole number, the next one up.
+        return _end(setting.type, least + 1), found
+    return found, None
+
+
+def _end(kind: str, bound: Decimal) -> Any:
+    """An end of a setting's range as a reader uses the setting's value: an int for a whole number type."""
+    return int(bound) if kind in WHOLE else bound
+
+
 def resolved(setting: Setting, document: Any, others: dict[str, dict[str, Any]]) -> tuple[Any, list[str]]:
     """A setting's value in a document as a reader uses it, and the reasons a value it holds was left out. A value
     the check refuses reads as the default. For a size setting, each size the check refuses is left out, so it
     reads as that size's default, and the others are kept."""
-    default = setting.default()
+    default, _ = default_of(setting)
     if not isinstance(document, dict) or setting.key not in document:
         return default, []
     given = document[setting.key]
@@ -336,6 +773,36 @@ def fix(setting: Setting) -> str:
     return f"Save a value for {setting.label} on Configuration, Advanced. It applies at once, with no restart"
 
 
+def fix_held(setting: Setting) -> str:
+    """What a sysadmin does about a default from the environment or a file that is outside the setting's range."""
+    return (
+        f"Set {setting.read_from} to {_rule_words(setting, setting.type, setting.most({}))}, or save a value for "
+        f"{setting.label} on Configuration, Advanced"
+    )
+
+
+def _held(setting: Setting, given: Any, held: Any) -> None:
+    """Records a default from the environment or a file that was held to the setting's range, logged and listed in
+    what needs the operator the first time this process meets it (fallback.note), under the setting's name: a value
+    saved on the Advanced tab then clears it, as it clears a stored value the check refused."""
+    name = f"{KIND}.{setting.key}"
+    raw = json.dumps(given, default=str)[:200]
+    shown = _said_default(setting, held)
+    entry = {"setting": name, "value": raw, "default": shown, "fix": fix_held(setting)}
+    if not fallback.note(name, entry):
+        return
+    # A setting set wrong is the sysadmin's to fix, not a defect (docs/technical-design.md).
+    log.error(
+        "the default of the Advanced setting %s, %s from %s, is outside its range: using %s. %s",
+        setting.key,
+        raw,
+        setting.read_from,
+        shown,
+        fix_held(setting),
+        extra={"problem": "setup", "fix_at": f"{PLACE}.{setting.key}"},
+    )
+
+
 def _fell_back(setting: Setting, given: Any, default: Any, reasons: list[str]) -> None:
     """Records a stored value the reader left out, logged and listed in what needs the operator the first time this
     process meets it (fallback.note)."""
@@ -360,18 +827,25 @@ def _fell_back(setting: Setting, given: Any, default: Any, reasons: list[str]) -
 def value(key: str) -> Any:
     """A setting as a reader uses it now: the active Advanced document's value, else its default. A value the check
     refuses reads as the default, and is logged and listed in what needs the operator until a sysadmin saves one it
-    takes. A document that cannot be read answers the default, the lower side of every cap. Never raises."""
+    takes, and so does a default held to the range (default_of) while it is in force. A document that cannot be read
+    answers the default, the lower side of every cap, and never raises."""
     from meta_harness.config import store
 
     setting = SETTINGS[key]
     try:
+        default, held_from = default_of(setting)
+    except Exception:  # noqa: BLE001 - a default read from a document that cannot be read answers the shipped one
+        default, held_from = setting.default(), None
+    try:
         document = store.current_document(KIND)
         others = {kind: store.current_document(kind) for kind in setting.reads}
     except Exception:  # noqa: BLE001 - an unreadable document answers the default, as a setting left out does
-        return setting.default()
+        return default
     found, reasons = resolved(setting, document, others)
     if reasons:
-        _fell_back(setting, document[key], setting.default(), reasons)
+        _fell_back(setting, document[key], default, reasons)
+    elif held_from is not None and key not in document:
+        _held(setting, held_from, default)
     else:
         fallback.clear(f"{KIND}.{key}")
     return found
@@ -410,14 +884,15 @@ def _wire(kind: str, number: Any) -> Any:
 
 def served(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Each setting's default and range, by key, for the Advanced tab to show rather than copy: its type, its
-    default, and least, above and most where its type has them. A size setting serves the default of each size,
-    and the setting a size left out takes (falls_to). document: the active Advanced document, which a size's
+    default, and least, above and most where its type has them, with or_zero when 0 is taken too and switch_on for a
+    number the tab shows as a switch. A size setting serves the default of each size, and the setting a size left
+    out takes (falls_to). document: the active Advanced document, which a size's
     default reads; others: the other kinds' active documents, which a range reads."""
     found: dict[str, dict[str, Any]] = {}
     for setting in SETTINGS.values():
         kind = setting.each if setting.type == SIZES else setting.type
         most = setting.most(others)
-        default = setting.default()
+        default, _ = default_of(setting)
         if setting.type == SIZES and setting.falls_to:
             taken, _ = resolved(SETTINGS[setting.falls_to], document, others)
             each = min(taken, most) if most is not None and isinstance(taken, Decimal) else taken
@@ -437,48 +912,173 @@ def served(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> dict[
             entry |= {"least": _wire(kind, setting.least), "above": setting.above}
         if most is not None:
             entry["most"] = _wire(kind, most)
+        if setting.or_zero:
+            entry["or_zero"] = True
+        if setting.switch_on is not None:
+            entry["switch_on"] = setting.switch_on
         found[setting.key] = entry
     return found
 
 
 def seed() -> dict[str, Any]:
-    """The kind's first version: each value that moved here (MOVED), copied from the kind it was in when this kind's
-    check takes it, or for a size setting each size it takes. What it refuses is logged and left out, so the
-    setting uses its default there. Read with
-    store.settled_document, which takes no lock: the seed may run inside the save that seeds those kinds on a fresh
-    database. Where services read files, it is built from the files on each read."""
+    """The kind's first version: each value that moved here (MOVED), copied from the kind it was in (copied).
+    Read with store.settled_document, which takes no lock: the seed may run inside the save that seeds those kinds
+    on a fresh database. Where services read files, it is built from the files on each read."""
     from meta_harness.config import store
 
     wanted = {kind for kind, _ in MOVED.values()} | set(READS)
     others = {kind: store.settled_document(kind) for kind in sorted(wanted)}
+    return copied(MOVED, others)
+
+
+# The note of the version that copies moved settings into an Advanced document seeded before they moved.
+COPIED_NOTE = "copied from Task policy and Planning"
+
+
+def add_moved(conn: "psycopg.Connection") -> list[dict[str, Any]]:
+    """At planner start: copies into the active Advanced document each moved setting no Advanced version ever held,
+    from the kind it was in, as the seed does (copied).
+
+    A deployment's Advanced document is seeded once, so a setting that moves here after that reaches it only this
+    way. Without it, the value a sysadmin set in Task policy or Planning would fall to its default once the readers
+    moved. A setting any version held is never copied again: a sysadmin who changed or removed it meant to. The
+    copy is one new version, origin `shipped`, checked like any save, and left unsaved when the check refuses it.
+    Returns the version saved, if any."""
+    from meta_harness.config import store
+
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{KIND}",))
+        current = store.active(conn, KIND)
+        held = {
+            key
+            for (key,) in conn.execute(
+                "SELECT DISTINCT jsonb_object_keys(document) FROM config.config_version "
+                "WHERE kind = %s AND jsonb_typeof(document) = 'object'",
+                (KIND,),
+            ).fetchall()
+        }
+        missing = {key: place for key, place in MOVED.items() if key not in held}
+        if not missing:
+            return []
+        wanted = {kind for kind, _ in missing.values()} | set(READS)
+        others = {kind: store.active(conn, kind)["document"] for kind in sorted(wanted)}
+        added = copied(missing, others)
+        if not added:
+            return []
+        document = {**current["document"], **added}
+        try:
+            store.check(conn, KIND, document)
+        except ConfigError:
+            return []
+        note = f"{COPIED_NOTE}: {', '.join(sorted(added))}"
+        return [store._insert(conn, KIND, document, store.SHIPPED_BY, note, "shipped", None)]
+
+
+def copied(keys: dict[str, tuple[str, str]], others: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The values of moved settings as Advanced takes them, from the kinds they were in: each value the check takes,
+    for a size setting each size it takes, and a number the old reader took held to the nearest end of the range,
+    so no value a sysadmin set falls to the default when it moves. What it cannot use is logged and left out, so
+    the setting uses its default there. keys: the settings to copy, as MOVED gives them; others: the kinds' active
+    documents."""
     document: dict[str, Any] = {}
-    for key, (kind, old) in MOVED.items():
-        source = others.get(kind) or {}
-        if old not in source:
+    for key, (kind, old) in keys.items():
+        given = _at(others.get(kind) or {}, old)
+        # Left out, or an empty object, which the kind read as its default: the setting starts at its default.
+        if given is None or given == {}:
             continue
-        setting, given = SETTINGS[key], source[old]
+        setting = SETTINGS[key]
+        most = setting.most(others)
         reasons = problems(setting, given, others)
-        if reasons and setting.type == SIZES and isinstance(given, dict):
-            # Each size the check takes is copied, as a reader keeps the good sizes of a stored value.
-            most = setting.most(others)
-            kept = {
-                size: each
-                for size, each in given.items()
-                if size in ISSUE_SIZES and not _one(setting, setting.each, f"{key}.{size}", each, most)
-            }
-            _left_out(key, kind, old, {size: each for size, each in given.items() if size not in kept}, reasons)
+        if not reasons:
+            document[key] = given
+            continue
+        if setting.type == SIZES and isinstance(given, dict):
+            kept, dropped = {}, {}
+            for size, each in given.items():
+                usable = _usable(setting, setting.each, f"{key}.{size}", each, most) if size in ISSUE_SIZES else None
+                if usable is None:
+                    dropped[size] = each
+                else:
+                    kept[size] = usable
+            if dropped:
+                _left_out(key, kind, old, dropped, reasons)
+            if any(kept[size] != given[size] for size in kept):
+                _held_moved(key, kind, old, {size: given[size] for size in kept}, kept)
             if kept:
                 document[key] = kept
             continue
-        if reasons:
+        usable = _usable(setting, setting.type, key, given, most)
+        if usable is None:
             _left_out(key, kind, old, given, reasons)
             continue
-        document[key] = given
+        _held_moved(key, kind, old, given, usable)
+        document[key] = usable
     return document
+
+
+def _usable(setting: Setting, kind: str, name: str, given: Any, most: Decimal | None) -> Any:
+    """A moved value as the check takes it: the value itself, a number the old reader took held to the nearest end
+    of the range, or None when there is none. The old readers took a whole number written as text or with a
+    fraction of zero, and read a number as a switch by whether it was zero."""
+    if not _one(setting, kind, name, given, most):
+        return given
+    if kind == SWITCH:
+        return bool(given) if isinstance(given, int | float) and not isinstance(given, bool) else None
+    if kind not in NUMBERS or isinstance(given, bool):
+        return None
+    try:
+        number = Decimal(str(given))
+    except (InvalidOperation, ValueError):
+        return None
+    if not number.is_finite() or (kind in WHOLE and number != number.to_integral_value()):
+        return None
+    least = setting.least
+    if least is not None and (number <= least if setting.above else number < least):
+        if setting.above:
+            return None
+        number = least
+    if most is not None and number > most:
+        number = most
+    if kind == AMOUNT:
+        held: Any = f"{number:.2f}"
+    elif kind in WHOLE or number == number.to_integral_value():
+        held = int(number)
+    else:
+        held = float(number)
+    return held if not _one(setting, kind, name, held, most) else None
+
+
+def _at(document: dict[str, Any], path: str) -> Any:
+    """The value at a dotted path of a document, such as narratives.max_usd; None when any part is left out."""
+    found: Any = document
+    for part in path.split("."):
+        if not isinstance(found, dict) or part not in found:
+            return None
+        found = found[part]
+    return found
 
 
 # The values the seed left out, by key and value, so a file read on every use logs each once a process.
 _LEFT_OUT: set[tuple[str, str]] = set()
+
+
+def _held_moved(key: str, kind: str, old: str, given: Any, held: Any) -> None:
+    """Logs a moved value the check refused that Advanced took held to the nearest value it takes, once a process."""
+    raw, kept = json.dumps(given, default=str)[:200], json.dumps(held, default=str)[:200]
+    if (key, f"{raw}->{kept}") in _LEFT_OUT:
+        return
+    _LEFT_OUT.add((key, f"{raw}->{kept}"))
+    log.warning(
+        "the Advanced settings took %s's %s, %s, as %s, the nearest value their check takes: %s is %s. %s",
+        kind,
+        old,
+        raw,
+        kept,
+        SETTINGS[key].label,
+        kept,
+        fix(SETTINGS[key]),
+        extra={"problem": "setup", "fix_at": PLACE},
+    )
 
 
 def _left_out(key: str, kind: str, old: str, given: Any, reasons: list[str]) -> None:

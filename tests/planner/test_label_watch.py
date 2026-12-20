@@ -20,6 +20,8 @@ from meta_harness.trackers.base import TrackerError
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, FakeTracker, _label, _no_title, _number  # noqa: F401
 from .test_planner import look_ended, looks, migrated, registry  # noqa: F401
 
+import advanced_values
+
 pytestmark = pytest.mark.db
 OTHER = "davecthomas/ai-api-unified"
 THIRD = "davecthomas/third"
@@ -744,7 +746,10 @@ def test_one_goals_failure_does_not_stop_the_next(api, app, parts, swept, monkey
 
 
 def test_it_runs_every_300_seconds_and_a_bad_setting_falls_back_naming_it(monkeypatch, caplog):
+    # The Advanced setting leaves it out here, so its default applies: MH_LABEL_WATCH_SECONDS, else 300.
     monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", None)
+    advanced_values.given(monkeypatch).pop("label_watch_seconds", None)
     monkeypatch.delenv("MH_LABEL_WATCH_SECONDS", raising=False)
     assert label_watch.every_seconds() == 300 and fallback.DEFAULTED == {}
     monkeypatch.setenv("MH_LABEL_WATCH_SECONDS", "60")
@@ -755,14 +760,47 @@ def test_it_runs_every_300_seconds_and_a_bad_setting_falls_back_naming_it(monkey
     assert "MH_LABEL_WATCH_SECONDS" in caplog.text and "MH_LABEL_WATCH_SECONDS" in fallback.DEFAULTED
 
 
-def test_the_planner_starts_the_pass_every_300_seconds(parts, monkeypatch):
+def test_an_environment_value_between_0_and_a_minute_is_held_to_a_minute_and_logged(monkeypatch, caplog):
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", None)
+    document = advanced_values.given(monkeypatch)
+    document.pop("label_watch_seconds", None)
+    monkeypatch.setenv("MH_LABEL_WATCH_SECONDS", "10")
+    with caplog.at_level(logging.ERROR, logger="meta_harness.settings"):
+        assert label_watch.every_seconds() == 60
+    assert "advanced.label_watch_seconds" in fallback.DEFAULTED
+    document["label_watch_seconds"] = 120
+    assert label_watch.every_seconds() == 120 and "advanced.label_watch_seconds" not in fallback.DEFAULTED
+
+
+def test_the_planner_always_starts_the_pass_and_asks_its_pace_before_each_wait(parts, monkeypatch):
     started = []
     monkeypatch.setattr(passes, "every", lambda name, seconds, turn, everywhere=False: started.append((name, seconds)))
-    monkeypatch.delenv("MH_LABEL_WATCH_SECONDS", raising=False)
     events, tracker, tasks = parts
     app = create_app(
         events, tracker, tasks, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=1, titler=_no_title
     )
     with TestClient(app):
         pass
-    assert ("label watch", 300.0) in started
+    assert ("label watch", label_watch.pace) in started
+
+    document = advanced_values.given(monkeypatch, label_watch_seconds=0)
+    assert label_watch.pace() == label_watch.OFF_SECONDS == 60, "off: the pass reads the setting again in a minute"
+    document["label_watch_seconds"] = 300
+    assert label_watch.pace() == 300
+
+
+def test_at_0_a_turn_looks_at_no_goal_and_a_value_saved_after_looks_again_with_no_restart(app, monkeypatch):
+    looked = []
+
+    async def looks(hooks):
+        looked.append(hooks)
+
+    monkeypatch.setattr(label_watch, "looks", looks)
+    document = advanced_values.given(monkeypatch, label_watch_seconds=0)
+    _turn(app)
+    assert looked == [], "every watch is off"
+
+    document["label_watch_seconds"] = 120
+    _turn(app)
+    assert looked == [app.state.label_watch]

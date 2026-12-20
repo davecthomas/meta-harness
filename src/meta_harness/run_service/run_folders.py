@@ -8,11 +8,11 @@ production held 886 of them, 61 GB of a 98 GB disk. A large run filled the disk 
 Each pass (`sweep`, run by the worker every RUN_FOLDER_SWEEP_SECONDS) does two things:
 
 - Deletes a folder once no task may still use it (`in_use`, the one place that decides) and nothing in it has
-  changed for a set time: the task policy's `closed_run_days` for a closed or canceled task (2), `failed_run_days`
-  for a failed one (7, so a retry of a recent failure goes on from the work its last run kept) and
-  `egress_check_run_days` for the egress check's folders (2). A task that is queued, blocked, running, taken over,
-  ready or review_unresolved keeps its folder, whatever its age, and so does a folder no task owns. A bad setting
-  falls back to its default (fallback.py).
+  changed for a set time, read from the Advanced settings at each pass: Days Muxxy keeps a closed run's folder for a
+  closed or canceled task (2), a failed run's for a failed one (7, so a retry of a recent failure goes on from the
+  work its last run kept) and a failed egress check's for the egress check's folders (2). A task that is queued,
+  blocked, running, taken over, ready or review_unresolved keeps its folder, whatever its age, and so does a folder
+  no task owns. A stored value the Advanced check refuses falls back to its default (config/advanced.py).
 - Logs an error when the data disk has less than 15% free, naming the space left and the largest run folders. The
   error reaches the sysadmin as a problem with a button to Logs (problems.py). Nothing is logged once space is back.
 
@@ -46,7 +46,7 @@ DAY = 86400.0
 EGRESS_PREFIX = "egress-check-"
 # A folder about to be deleted is first moved aside under this prefix (`claim`): no run of a task reads it after that.
 GONE_PREFIX = ".gone-"
-# The task statuses whose folders may go, under the policy key of their time. Every other status keeps its folder.
+# The task statuses whose folders may go, under the Advanced setting of their time. Every other status keeps its folder.
 ENDED = {"closed": "closed_run_days", "canceled": "closed_run_days", "failed": "failed_run_days"}
 # The task as `claim` reads it, under the lock each send-back takes (tasks/store.py). NOWAIT: a row another change
 # holds now counts as in use, since that change may be a retry.
@@ -59,21 +59,12 @@ LARGEST = 5
 SWEEP_SECONDS = fallback.seconds("RUN_FOLDER_SWEEP_SECONDS", 3600.0)
 
 
-def days(policy: dict[str, Any]) -> dict[str, float]:
-    """The retention days from the task policy, each default when left out or bad (with the fallback recorded). Bad
-    is the save's own rule (kinds.bad_run_days), so only a value the save never checked falls back."""
-    found: dict[str, float] = {}
-    for key, default in kinds.DEFAULT_RUN_DAYS.items():
-        value = policy.get(key)
-        if value is None:
-            found[key] = float(default)
-        elif kinds.bad_run_days(value):
-            found[key] = float(
-                fallback.defaulted(f"task_policy.{key}", str(value), default, "a number of days above 0")
-            )
-        else:
-            found[key] = float(value)
-    return found
+def days() -> dict[str, float]:
+    """The days each kind of ended run folder is kept, from the Advanced settings, read now. A stored value their
+    check refuses reads as its default (config/advanced.py)."""
+    from meta_harness.config import advanced
+
+    return {key: float(advanced.value(key)) for key in kinds.DEFAULT_RUN_DAYS}
 
 
 def changed_since(folder: Path, cutoff: float) -> bool:
@@ -182,15 +173,16 @@ def _delete(folder: Path, name: str) -> bool:
 def delete_old(
     root: Path,
     tasks: Mapping[str, Mapping[str, Any]],
-    policy: dict[str, Any],
+    limits: dict[str, float] | None = None,
     now: float | None = None,
     take: Callable[[str, Path, dict[str, float], float], Path | None] = claim,
 ) -> list[str]:
     """Deletes the run folders under root that no task may still use and that are past their time. tasks: each
-    ended task's status and status_changed_at by id, as the pass read them before its walk. take: moves a task's
-    folder aside once the task, read again under its lock, may not use it (`claim`). Returns the names deleted."""
+    ended task's status and status_changed_at by id, as the pass read them before its walk. limits: the days each
+    kind of folder is kept, by setting, the Advanced settings' (`days`) when left out. take: moves a task's folder
+    aside once the task, read again under its lock, may not use it (`claim`). Returns the names deleted."""
     now = time.time() if now is None else now
-    limits = days(policy)
+    limits = days() if limits is None else limits
     gone: list[str] = []
     if not root.is_dir():
         return gone
@@ -259,17 +251,12 @@ def ended_tasks() -> dict[str, dict[str, Any]]:
 def sweep(
     root: Path | None = None,
     tasks: Callable[[], Mapping[str, Mapping[str, Any]]] = ended_tasks,
-    policy: Callable[[], dict[str, Any]] | None = None,
 ) -> list[str]:
     """One pass: deletes the old folders of ended tasks, then checks the disk. Nothing here raises."""
     root = root or sandbox.RUNS_DIR
     gone: list[str] = []
     try:
-        if policy is None:
-            from meta_harness.run_service import routing
-
-            policy = routing.task_policy
-        gone = delete_old(root, tasks(), policy())
+        gone = delete_old(root, tasks())
     except Exception as err:  # noqa: BLE001 - a pass that fails is tried again at the next
         log.warning("the run folders could not be cleaned: %s", err, extra={"problem": "work"})
     try:

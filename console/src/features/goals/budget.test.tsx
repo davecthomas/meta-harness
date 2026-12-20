@@ -102,6 +102,17 @@ test("the budget and its overage share one row, with the most one goal may spend
   expect(screen.queryByRole("spinbutton")).toBeNull();
 });
 
+test("a goal row with no overage of its own shows Default overage for a new goal", async () => {
+  vi.stubGlobal("fetch", (url: string) =>
+    Promise.resolve(new Response(JSON.stringify(url === "/v1/me/defaults" ? { default_overage_percent: 25 } : { detail: "not stubbed" }), { status: url === "/v1/me/defaults" ? 200 : 404, headers: { "Content-Type": "application/json" } })),
+  );
+  const { container } = inPage(<BudgetRow goal={goal({ budget_overage_percent: undefined, budget_block_at: "12.50" })} readOnly={false} />);
+  const row = container.querySelector('[data-testid="budget-row"]')!;
+  // Before the default is read, the row names no number of its own.
+  expect(row.textContent).toContain("The default overage, stops at $12.50");
+  await waitFor(() => expect(row.textContent).toContain("25% over, stops at $12.50"));
+});
+
 test("the budget's pencil opens Change goal at step 4, and an ended goal has none", () => {
   const { unmount } = inPage(<BudgetRow goal={goal()} readOnly={false} />);
   expect(screen.getByRole("link", { name: "Change budget" }).getAttribute("href")).toBe("/goals/g-1/change?step=4&field=budget");

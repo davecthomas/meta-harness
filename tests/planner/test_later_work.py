@@ -14,6 +14,8 @@ from meta_harness.planner import later_work, plan_review, planning, planning_spe
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import REPO, _feature, _plan, draft, untracked  # noqa: F401
 
+import advanced_values
+
 
 def _summary(text: str, *gaps: str) -> tuple[str, dict]:
     return ("plan_summarized", {"summary": text, "gaps": list(gaps)})
@@ -93,15 +95,25 @@ def test_a_task_that_replaces_a_split_issue_always_stays_and_is_not_counted():
     assert [d["draft_id"] for d in within] == ["part1", "part2", "new1"] and left == ["Build new2"]
 
 
-def test_the_most_tasks_a_plan_holds_is_a_setting_checked_at_startup():
-    assert later_work.most({}) == later_work.DEFAULT_MOST == 5
-    assert later_work.most({"max_new_tasks": 3}) == 3
-    assert later_work.check({}) == [] and later_work.check({"max_new_tasks": 8}) == []
+def test_the_most_tasks_a_plan_holds_is_an_advanced_setting_read_on_each_use(monkeypatch):
+    from meta_harness import fallback
+    from meta_harness.config import advanced
+
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", None)
+    document = advanced_values.given(monkeypatch)
+    document.pop("max_new_tasks", None)
+    assert later_work.most() == later_work.DEFAULT_MOST == 5
+    document["max_new_tasks"] = 3
+    assert later_work.most() == 3
     for bad in (0, -1, "5", True, 2.5):
-        assert later_work.check({"max_new_tasks": bad}), bad
-        assert later_work.most({"max_new_tasks": bad}) == 5
-    refused = kinds.check_planning({**planning.settings(), "max_new_tasks": 0})
-    assert [r for r in refused if r.startswith("max_new_tasks must be a whole number above 0")]
+        document["max_new_tasks"] = bad
+        assert advanced.check({"max_new_tasks": bad}), bad
+        assert later_work.most() == 5, bad
+    # The planning configuration's old key keeps only its type until a later change removes it.
+    assert later_work.check({}) == [] and later_work.check({"max_new_tasks": 0}) == []
+    refused = kinds.check_planning({**planning.settings(), "max_new_tasks": "5"})
+    assert [r for r in refused if r.startswith("max_new_tasks must be a whole number")]
     assert not kinds.check_planning(planning.settings()), "the shipped configuration passes"
 
 
@@ -109,7 +121,7 @@ def test_a_goal_that_only_plans_and_a_watching_goal_are_planned_whole():
     assert later_work.applies({"id": "g"})
     assert not later_work.applies({"id": "g", "stops_after": "plan"})
     assert not later_work.applies({"id": "g", "watch": {"label": "bug"}})
-    assert later_work.told({"id": "g", "stops_after": "plan"}, {}, None) is None
+    assert later_work.told({"id": "g", "stops_after": "plan"}, None) is None
 
 
 def test_a_later_runs_task_waits_on_no_task_of_the_plan_before_it():

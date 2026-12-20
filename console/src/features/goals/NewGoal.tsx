@@ -533,7 +533,8 @@ export function NewGoal() {
       // What More holds goes only where More shows: a watching goal takes the server's defaults.
       ...(offers(source, "more")
         ? {
-            ...(budget === "" ? {} : { budget_overage_percent: Number(overage) || 0 }),
+            // No overage yet: the planner gives the goal Default overage for a new goal.
+            ...(budget === "" || overage === "" ? {} : { budget_overage_percent: Number(overage) || 0 }),
             max_parallel: parallel === "" ? null : Number(parallel),
             priority: Number(priority) || 0,
             adversarial_review: reviews,

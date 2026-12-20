@@ -21,14 +21,15 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from meta_harness import db, errors, fallback, money
+from meta_harness import db, errors, money
 from meta_harness.work import Work
 
 log = logging.getLogger("meta_harness.spend")
 
-# The most every direct model call together may cost in a day, whoever pays. A hard cap: Muxxy runs no model with
-# no limit over it. A bad value falls back to this default, which is the safe side.
-DAY_SETTING, DAY_USD = "MH_MODEL_CALLS_DAY_USD", 100
+# The most every direct model call together may cost in a day, whoever pays: Cap on Muxxy's model calls in 24 hours,
+# on the Advanced settings (config/advanced.py), whose default is MH_MODEL_CALLS_DAY_USD, else $100. A hard cap: Muxxy
+# runs no model with no limit over it. A bad value falls back to the default, which is the safe side.
+DAY_SETTING = "MH_MODEL_CALLS_DAY_USD"
 
 
 class OverLimit(errors.SettingError):
@@ -261,12 +262,18 @@ limit(
         raise_it=f"Wait until older calls are 24 hours old, or have a sysadmin raise it with {DAY_SETTING}.",
         purposes=(),
         since=last_day,
-        most=lambda: Decimal(fallback.count(DAY_SETTING, DAY_USD, least=1)),
+        most=lambda: _model_calls_most(),
     )
 )
 
 
+def _model_calls_most() -> Decimal:
+    from meta_harness.config import advanced
+
+    return Decimal(advanced.value("model_calls_day_usd"))
+
+
 def check_settings() -> None:
-    """Reads every limit's amount once, at startup, so a bad one is reported then (fallback.py)."""
+    """Reads every limit's amount once, at startup, so a bad one is reported then (fallback.py, config/advanced.py)."""
     for rule in limits():
         rule.most()

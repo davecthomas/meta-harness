@@ -103,6 +103,22 @@ def _configure_logging() -> None:
 GRACEFUL_STOP = timedelta(seconds=60)
 
 
+# The Advanced settings the worker reads (config/advanced.py), which it checks as it starts.
+WORKER_READS = (
+    "default_task_usd",
+    "disk_per_run_gb",
+    "sandbox_services",
+    "closed_run_days",
+    "failed_run_days",
+    "egress_check_run_days",
+    "merge_wait_minutes",
+    "file_headers",
+    "file_header_text",
+    "writing_pass_day_usd",
+    "model_calls_day_usd",
+)
+
+
 async def main() -> None:
     _configure_logging()
     try:
@@ -136,9 +152,10 @@ async def main() -> None:
     except RuntimeError as err:
         print(f"[worker] the local repo settings are not usable: {err}", flush=True)
         sys.exit(1)
-    # The Advanced settings it reads, the spend limit of a task with no size: a stored value their check refuses
-    # falls back to its default, and the worker still starts. Each task it loads reads the setting again.
-    advanced.check_settings(("default_task_usd",))
+    # The Advanced settings it reads: a stored value their check refuses falls back to its default, and the worker
+    # still starts. Each is read again where it is used: a task it loads, a run's lease and its new files, a merge,
+    # the run folder sweep, a model call and the writing pass.
+    advanced.check_settings(WORKER_READS)
     # Which settings fell back to their default (fallback.py), for what needs the operator. A report that cannot
     # be recorded is printed; the worker still starts. It is sent again when a setting read while the worker runs
     # falls back or is fixed, so a sysadmin's save clears it with no restart.

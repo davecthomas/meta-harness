@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import date, datetime
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
@@ -156,7 +156,8 @@ class NewGoal:
     max_parallel: int | None = None
     # What the budget does when it is reached, and how far past it a block goal may go (budget.py).
     budget_mode: str = budget.DEFAULT_MODE
-    budget_overage_percent: int = budget.DEFAULT_OVERAGE_PERCENT
+    # Left out: Default overage for a new goal, on the Advanced settings, read as the goal is made.
+    budget_overage_percent: int = field(default_factory=lambda: _default_overage())
     # True: a plan whose new task lacks acceptance checks, paths or a testable outcome cannot be approved
     # (draft_sizes.py).
     strict_issues: bool = False
@@ -188,6 +189,13 @@ class NewGoal:
     goal_type: str | None = None
     stops_after: str | None = None
     stage: str | None = None
+
+
+def _default_overage() -> int:
+    """Default overage for a new goal, on the Advanced settings: a new goal's allowed overage when it sets none."""
+    from meta_harness.config import advanced
+
+    return int(advanced.value("default_overage_percent"))
 
 
 def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = None) -> None:

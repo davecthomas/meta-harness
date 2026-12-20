@@ -23,7 +23,6 @@ VM holds.
 
 import json
 import logging
-import math
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
@@ -191,11 +190,16 @@ def check_planning(document: dict[str, Any], others: dict[str, dict[str, Any]] |
         for key, what in (
             ("max_response_tokens", "the most tokens one update may be"),
             ("max_per_goal", "the most updates one goal may have, which bounds what they cost"),
-            ("min_seconds", "the least seconds between two updates of a goal"),
         ):
             value = updates.get(key, 1)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 reasons.append(f"updates.{key} must be a whole number above 0: {what}")
+        # Moved to the Advanced settings, which hold its range: here only its type, until a later change removes it.
+        seconds = updates.get("min_seconds", 1)
+        if isinstance(seconds, bool) or not isinstance(seconds, int):
+            reasons.append(
+                "updates.min_seconds must be a whole number: the least seconds between two updates of a goal"
+            )
     if not isinstance(document.get("suggest_fixes", True), bool):
         reasons.append(
             "suggest_fixes must be true or false: whether the planner drafts fixes to a plan's gaps for you to accept"
@@ -324,16 +328,16 @@ MOST_TRIES = 3
 ON_OR_OFF = {"restart_checks": "Muxxy restarts a pull request's checks once for each commit"}
 
 
-# The days the run folder sweep keeps an ended task's run folder when the task policy names none, by policy key
-# (run_service/run_folders.py).
+# The days the run folder sweep keeps an ended task's run folder when the Advanced settings name none, by setting
+# (config/advanced.py, run_service/run_folders.py).
 DEFAULT_RUN_DAYS = {"closed_run_days": 2, "failed_run_days": 7, "egress_check_run_days": 2}
 
 
 def bad_run_days(value: Any) -> bool:
-    """Whether a task policy's run folder days are unusable: not a number, or not a finite number above 0. The save
-    (check_task_policy) and the run folder sweep (run_folders.days) both ask this, so the sweep never falls back
-    from a value the save took."""
-    return isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value < math.inf
+    """Whether a task policy's old run folder days are not a number. The days moved to the Advanced settings, whose
+    check holds their range, and no code reads these keys any more: the task policy keeps only their type until a
+    later change removes the keys."""
+    return isinstance(value, bool) or not isinstance(value, int | float)
 
 
 # The turns a task may use across all its runs, by its issue's size, before the Task Manager stops sending it
@@ -343,8 +347,9 @@ DEFAULT_MAX_TURNS = {"small": 100, "medium": 200, "large": 400}
 
 
 def check_turn_limits(limits: Any) -> list[str]:
-    """Problems with a task policy's max_turns_by_size: an object from issue size to a whole number of turns
-    above 0. Left out, or a size left out: that size has its default."""
+    """Problems with a task policy's old max_turns_by_size: an object from issue size to a whole number of turns.
+    The limit moved to the Advanced settings, which hold its range: here only its type, until a later change
+    removes the key."""
     if limits is None:
         return []
     if not isinstance(limits, dict):
@@ -353,20 +358,20 @@ def check_turn_limits(limits: Any) -> list[str]:
     for size, turns in limits.items():
         if size not in ISSUE_SIZES:
             reasons.append(f"max_turns_by_size: {size} is not an issue size; use {', '.join(ISSUE_SIZES)}")
-        elif isinstance(turns, bool) or not isinstance(turns, int) or turns < 1:
-            reasons.append(f"max_turns_by_size.{size} must be a whole number of turns, 1 or more, such as 200")
+        elif isinstance(turns, bool) or not isinstance(turns, int):
+            reasons.append(f"max_turns_by_size.{size} must be a whole number of turns, such as 200")
     return reasons
 
 
-def max_turns_for(document: dict[str, Any], size: str | None) -> int | None:
-    """The turns the task policy lets a task of this issue size use across its runs: its own setting, else the
-    default. None for a task whose issue has no size: it has no turn limit. A stored value the save check
-    would refuse reads as the default, which is the lower risk: the limit only ends Muxxy's own retries."""
+def max_turns_for(size: str | None) -> int | None:
+    """The turns a task of this issue size may use across its runs: Turns per task by size, on the Advanced
+    settings, read now. None for a task whose issue has no size: it has no turn limit. A stored value the Advanced
+    check refuses reads as the default, which is the lower risk: the limit only ends Muxxy's own retries."""
     if size not in ISSUE_SIZES:
         return None
-    found = (document.get("max_turns_by_size") or {}).get(size) if isinstance(document, dict) else None
-    good = isinstance(found, int) and not isinstance(found, bool) and found >= 1
-    return found if good else DEFAULT_MAX_TURNS[size]
+    from meta_harness.config import advanced
+
+    return int(advanced.value("max_turns_by_size")[size])
 
 
 def remedy_tries(document: dict[str, Any], name: str) -> int:
@@ -531,15 +536,15 @@ def check_task_policy(
                     )
                 elif name in ON_OR_OFF and tries > 1 and not stored:
                     reasons.append(f"remedies.{name} must be 0 or 1: {ON_OR_OFF[name]}, or not at all (0)")
+    # merge_wait_minutes, the run folder days and max_turns_by_size moved to the Advanced settings, which hold their
+    # ranges: here each keeps only its type, until a later change removes the keys.
     wait = document.get("merge_wait_minutes")
-    if wait is not None and (isinstance(wait, bool) or not isinstance(wait, int) or wait < 0):
-        reasons.append(
-            "merge_wait_minutes must be a whole number of minutes, 0 or more (0: the default branch is not repaired)"
-        )
+    if wait is not None and (isinstance(wait, bool) or not isinstance(wait, int)):
+        reasons.append("merge_wait_minutes must be a whole number of minutes (0: the default branch is not repaired)")
     for key in DEFAULT_RUN_DAYS:
         value = document.get(key)
         if value is not None and bad_run_days(value):
-            reasons.append(f"{key} must be a number of days above 0: how long an ended run folder is kept")
+            reasons.append(f"{key} must be a number of days: how long an ended run folder is kept")
     reasons += check_size_limits(document.get("max_usd_by_size"))
     reasons += check_turn_limits(document.get("max_turns_by_size"))
     if others is not None:

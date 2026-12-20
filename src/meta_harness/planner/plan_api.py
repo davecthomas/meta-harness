@@ -15,7 +15,6 @@ from meta_harness import errors, inbound
 from meta_harness import passes
 import asyncio
 import logging
-from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
 from fastapi import Depends, FastAPI
@@ -140,7 +139,7 @@ def _planning_usd() -> str | None:
 def _review_usd() -> str | None:
     """The spend limit of one plan review, with two decimals, for the button that starts one to name."""
     try:
-        return f"{Decimal(str(review_run.spend_limit(planning.settings()))):.2f}"
+        return f"{review_run.spend_limit():.2f}"
     except Exception:  # noqa: BLE001 - the button is still offered, without the figure
         return None
 

@@ -16,7 +16,7 @@ this module says what only a plan has, which is its prompt, when a plan is due a
 for the findings.
 
 When a review has findings that block, the planner revises the plan for them, changing only what they name
-(plans.merge), and the reviewer looks again, for the planning configuration's `adversarial_review.max_rounds`
+(plans.merge), and the reviewer looks again, for Plan reviews Muxxy starts itself (on the Advanced settings)
 reviews at most. All of that is the planner's own work, done before the operator is asked anything, inside
 what planning may spend unasked (planning_spend.py). What is still open after it is the operator's: have the
 planner fix it, approve anyway, or dismiss it.
@@ -43,8 +43,6 @@ from meta_harness.tasks import kinds
 log = logging.getLogger("meta_harness.planner")
 
 SKILL = "adversarial-plan-review"
-# How many reviews one plan gets, unless the planning configuration says: a review, a revision, a second look.
-DEFAULT_ROUNDS = 2
 KINDS = ("missing_step", "order", "size", "repo", "check", "risk", "scope")
 # The review run's words, under the names this module's callers use.
 PLANNER = review_run.PLANNER
@@ -85,15 +83,12 @@ def pick(planner_candidate: str, candidates: list[str]) -> list[str]:
     return [c for c in candidates if engine_of(c) and engine_of(c) != family]
 
 
-def max_rounds(config: dict[str, Any] | None = None) -> int:
-    """How many reviews one plan gets unasked: the planning configuration's `adversarial_review.max_rounds`.
-    config: the planning configuration, when the caller has read it."""
-    config = planning.settings() if config is None else config
-    try:
-        found = int((config.get("adversarial_review") or {}).get("max_rounds", DEFAULT_ROUNDS))
-    except (TypeError, ValueError):
-        return DEFAULT_ROUNDS
-    return found if found > 0 else DEFAULT_ROUNDS
+def max_rounds() -> int:
+    """How many reviews one plan gets unasked: Plan reviews Muxxy starts itself, on the Advanced settings, read
+    now."""
+    from meta_harness.config import advanced
+
+    return int(advanced.value("plan_review_rounds"))
 
 
 def _block(text: str) -> str:
@@ -182,7 +177,7 @@ def owed(goal: dict, plan: dict | None, found: list[dict], config: dict[str, Any
         and goal.get("adversarial_review")
         and _settled(goal, plan)
         and review_run.row_of(found, plan["version"]) is None
-        and len(found) < max_rounds(config)
+        and len(found) < max_rounds()
     )
 
 

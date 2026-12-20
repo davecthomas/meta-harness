@@ -5,8 +5,8 @@ tasks. Each was sized, the oversized ones went back to the planner, and a plan w
 without becoming one a person could approve. Tasks planned all at once also wait on each other, and the later
 ones are written against code the earlier ones then change.
 
-So a plan writes a few new tasks, the ones that come first (`most`, the planning configuration's
-`max_new_tasks`), and names the rest as later work, one line each. The planning run writes those lines among
+So a plan writes a few new tasks, the ones that come first (`most`, Most new tasks in one plan on the Advanced
+settings, `max_new_tasks`), and names the rest as later work, one line each. The planning run writes those lines among
 its gaps, each starting with `OPENING` (`rule`), and they are kept on the plan apart from its gaps
 (`planner.plan.later`).
 
@@ -34,7 +34,7 @@ from meta_harness.planner import goal_moves, goal_types, plans, store
 
 # How a planning run starts a gap that names work for a later plan (config/prompts/plan-goal-later.txt).
 OPENING = "Later:"
-# The most new tasks one plan holds, when the planning configuration does not say.
+# The most new tasks one plan holds, when the Advanced settings leave it out (config/advanced.py holds the same).
 DEFAULT_MOST = 5
 SETTING = "max_new_tasks"
 # The planning task that plans a goal's later work, by its external ref.
@@ -45,20 +45,19 @@ MAX_BUILT = 60
 NOT_PLANNED = "Not planned:"
 
 
-def most(config: dict[str, Any]) -> int:
-    """The most new tasks one plan holds. A configuration from before the setting gets the default."""
-    found = config.get(SETTING, DEFAULT_MOST)
-    return found if isinstance(found, int) and not isinstance(found, bool) and found >= 1 else DEFAULT_MOST
+def most() -> int:
+    """The most new tasks one plan holds: Most new tasks in one plan, read now."""
+    from meta_harness.config import advanced
+
+    return int(advanced.value(SETTING))
 
 
 def check(config: dict[str, Any]) -> list[str]:
-    """What is wrong with the setting, for the planning configuration's check; empty when it is fine or absent."""
+    """What is wrong with the planning configuration's old `max_new_tasks`, which moved to the Advanced settings:
+    only its type, until a later change removes the key. Empty when it is fine or absent."""
     value = config.get(SETTING, DEFAULT_MOST)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        return [
-            f"{SETTING} must be a whole number above 0: the most new tasks one plan holds. Muxxy plans the "
-            "rest of a goal when those tasks have ended"
-        ]
+    if isinstance(value, bool) or not isinstance(value, int):
+        return [f"{SETTING} must be a whole number: the most new tasks one plan holds"]
     return []
 
 
@@ -69,9 +68,9 @@ def applies(goal: dict[str, Any]) -> bool:
     return not goal_types.stops_after_plan(goal) and not goal_types.takes_in(goal)
 
 
-def rule(config: dict[str, Any]) -> prompts.Prompt:
+def rule() -> prompts.Prompt:
     """What a planning run is told about how many tasks a plan holds and how it names the rest."""
-    return prompts.render("plan-goal-later", most=str(most(config)), opening=OPENING)
+    return prompts.render("plan-goal-later", most=str(most()), opening=OPENING)
 
 
 def _built(goal_id: str) -> list[str]:
@@ -86,12 +85,12 @@ def _built(goal_id: str) -> list[str]:
     ]
 
 
-def told(goal: dict[str, Any], config: dict[str, Any], latest: dict[str, Any] | None) -> prompts.Prompt | None:
+def told(goal: dict[str, Any], latest: dict[str, Any] | None) -> prompts.Prompt | None:
     """The planning prompt's part about later work, None for a goal it does not apply to: the rule, then the
     later work the goal's newest plan names, then what the goal's issues built so far. latest: that plan."""
     if not applies(goal):
         return None
-    parts = [rule(config)]
+    parts = [rule()]
     if named := list((latest or {}).get("later") or []):
         listed = "\n".join(f"- {line}" for line in named)
         parts.append(prompts.render("plan-goal-later-named", later=listed, opening=OPENING))

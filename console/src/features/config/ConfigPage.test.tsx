@@ -6,6 +6,7 @@ import { CHECK_FIRST } from "../../action";
 import { AdminProvider } from "../../components/Role";
 import { ConfigPage, KindPanel } from "./ConfigPage";
 import { theme } from "../../theme";
+import { forget } from "../../data";
 
 const TIERS = {
   tiers: [
@@ -478,8 +479,9 @@ test("a tab that is not there opens the first one, never an empty page", async (
 });
 
 // The Advanced tab, with what GET /v1/config serves for it.
-function stubAdvanced() {
-  const advanced = { ...VERSION, kind: "advanced", document: { max_usd_by_size: { small: "10.00" } } };
+function stubAdvanced(document: Record<string, unknown> = { max_usd_by_size: { small: "10.00" } }) {
+  const advanced = { ...VERSION, kind: "advanced", document };
+  const policy = { ...VERSION, kind: "task_policy", document: { max_parallel: 4 } };
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/config") {
       return respond({
@@ -488,11 +490,16 @@ function stubAdvanced() {
           { kind: "task_policy", title: "Task policy", description: "Limits.", version: 1, edited_by: "seed", created_at: VERSION.created_at },
           { kind: "advanced", title: "Advanced", description: "Settings.", version: 1, edited_by: "seed", created_at: VERSION.created_at },
         ],
-        advanced: { default_task_usd: { type: "amount", section: "spending", default: "10.00", least: "0.00", above: true, most: "1000.00" } },
+        advanced: {
+          default_task_usd: { type: "amount", section: "spending", default: "10.00", least: "0.00", above: true, most: "1000.00" },
+          default_overage_percent: { type: "percent", section: "spending", default: 10, least: "0", above: false, most: "1000" },
+        },
       });
     }
     if (url === "/v1/config/advanced") return respond(advanced);
     if (url === "/v1/config/advanced/versions") return respond({ versions: [advanced] });
+    if (url === "/v1/config/task_policy") return respond(policy);
+    if (url === "/v1/config/task_policy/versions") return respond({ versions: [policy] });
     return respond({ detail: "not stubbed" }, 404);
   });
 }
@@ -529,4 +536,29 @@ test("a reader of the Advanced tab sees the values, the badge, and nothing that 
   expect(screen.queryByRole("button", { name: "Edit JSON" })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Edit / })).toBeNull();
   expect(screen.queryByLabelText("Task spend limit with no size")).toBeNull();
+});
+
+test("the task policy's budget line names Default overage for a new goal from the Advanced settings", async () => {
+  stubAdvanced({ default_overage_percent: 20 });
+  const { unmount } = render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/config?kind=task_policy"]}>
+        <ConfigPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(await screen.findByText(/its allowed overage, which is 20% unless the goal sets another/)).toBeTruthy();
+  unmount();
+  forget();
+
+  // Left out of the document, it is the default the service serves.
+  stubAdvanced({});
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/config?kind=task_policy"]}>
+        <ConfigPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(await screen.findByText(/its allowed overage, which is 10% unless the goal sets another/)).toBeTruthy();
 });

@@ -159,6 +159,31 @@ test("a change to step 4 alone says Muxxy doesn't plan the goal again", async ()
   expect(within(box).queryByTestId("running-tasks")).toBeNull();
 });
 
+test("an emptied overage goes back to Default overage for a new goal", async () => {
+  stub({ ...GOAL, budget_overage_percent: 15 });
+  // An answer with no lines to say, so no notice stays up for the tests after this one.
+  saved.answer = { status: 200, body: { ...GOAL, said: [], done: { errors: [] } } };
+  const base = globalThis.fetch;
+  let asked = false;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url !== "/v1/me/defaults") return base(url, init);
+    asked = true;
+    return respond({ default_overage_percent: 25 });
+  });
+  show("/goals/g-1/change?step=4");
+  const step = await screen.findByTestId("step-4");
+  fireEvent.click(within(step).getByTestId("more-settings"));
+  const field = within(step).getByLabelText("Allowed overage") as HTMLInputElement;
+  expect(field.value).toBe("15%");
+  await waitFor(() => expect(asked).toBe(true));
+  fireEvent.change(field, { target: { value: "" } });
+  const save = await screen.findByRole("button", { name: "Save" });
+  await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(save);
+  await waitFor(() => expect(saved.bodies).toHaveLength(1));
+  expect(saved.bodies[0].fields).toEqual({ budget_overage_percent: 25 });
+});
+
 test("each reason the save would be refused shows by the buttons", async () => {
   stub();
   show("/goals/g-1/change?step=2");

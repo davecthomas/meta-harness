@@ -27,6 +27,8 @@ export interface SettingDefaults {
   max_split_parts?: number;
   // The most new tasks one plan holds: Muxxy plans the rest of a goal when those have ended.
   max_new_tasks?: number;
+  // The allowed overage of a new goal, in percent: Default overage for a new goal, on Advanced.
+  default_overage_percent?: number;
   // Each kind of task with the models that run it by default, and every model a user may pick for one.
   // The levels of autonomy the sysadmin offers, least to most.
   autonomy_modes?: ("ask" | "standard" | "full" | "yolo")[];

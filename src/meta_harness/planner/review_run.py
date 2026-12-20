@@ -27,6 +27,7 @@ review, its reviewers, its prompt, how a finding reads, and its own log lines.
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
+from decimal import Decimal
 import logging
 import re
 from typing import Any, Protocol, TypeVar
@@ -193,10 +194,13 @@ def policy_reviewers() -> list[str]:
         return []
 
 
-def spend_limit(config: dict[str, Any]) -> Any:
-    """The spend limit of one review, whatever its subject: the planning configuration's
-    `adversarial_review.max_usd`, else its `max_usd`."""
-    return (config.get("adversarial_review") or {}).get("max_usd") or config["max_usd"]
+def spend_limit() -> Decimal:
+    """The spend limit of one review, whatever its subject: Spend limit of one review, of a plan or a document, on
+    the Advanced settings, read now. Left out, it is the planner's spend limit for whoever the work is for: the
+    planning configuration's max_usd, or the goal owner's own on Settings."""
+    from meta_harness.config import advanced
+
+    return advanced.value("review_max_usd")
 
 
 def skill_text(subject: Subject) -> str:
@@ -431,7 +435,7 @@ def _decide(subject: Subject, goal: dict, item: dict, asked_by: str | None) -> _
         # Any other is the run's next round, after its highest, so a finding's id (round and number) names one finding.
         round_no=row["round"] if row and not again else rounds_of(found) + 1,
         earlier=[f for r in found if r is not row or again for f in r["findings"] if f["status"] in (OPEN, REVISED)],
-        limit=spend_limit(config),
+        limit=spend_limit(),
     )
 
 

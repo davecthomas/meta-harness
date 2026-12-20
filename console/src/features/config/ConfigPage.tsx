@@ -107,6 +107,10 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field }: 
   const models = modelsData?.map((model) => model.name) ?? [];
   const classifiers = useClassifierEngines(summary.kind === "ai_models");
   const admin = useAdmin();
+  // Default overage for a new goal, which the task policy's budget line names: the active Advanced document's value,
+  // else the default the service serves. Read only from a service that has the Advanced settings; null until read.
+  const advancedDoc = useData(summary.kind === "task_policy" && advanced?.default_overage_percent ? api.config("advanced") : null).data;
+  const overage = advancedDoc ? (advancedDoc.document.default_overage_percent ?? advanced?.default_overage_percent?.default ?? null) : null;
 
   const original = current?.document ?? {};
   const document = staged ?? original;
@@ -240,7 +244,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field }: 
       {summary.kind === "repos" && <ReposView staging={staging} />}
       {summary.kind === "trackers" && <TrackersView staging={staging} />}
       {summary.kind === "planning" && <PlanningView staging={staging} />}
-      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} staging={staging} ceilings={ceilings} />}
+      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} staging={staging} ceilings={ceilings} overage={typeof overage === "number" ? overage : null} />}
       {summary.kind === "advanced" && <AdvancedView staging={staging} served={advanced} field={field} />}
       {summary.kind === "system_health" && <SystemHealthView staging={staging} />}
       {summary.kind === "other_harnesses" && <OtherHarnessesView staging={staging} />}
