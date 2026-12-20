@@ -216,7 +216,7 @@ export function RunsStep(props: {
                       repos={chosen}
                       source={props.readable ? props.issueSource : null}
                       required={false}
-                      fieldProps={{ description: "Optional. If you leave it empty, the goal gets its own label for the issues it creates.", ...({ "data-field": "label" } as object) }}
+                      fieldProps={{ placeholder: "The goal's own label", description: "Optional. If you leave it empty, the goal gets its own label for the issues it creates.", ...({ "data-field": "label" } as object) }}
                     />
                   ))}
               </Stack>
