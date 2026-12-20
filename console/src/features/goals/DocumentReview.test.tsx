@@ -48,7 +48,7 @@ test("the review's findings show on the goal page, with Review again and Accept 
   });
   const part = await screen.findByTestId("document-review");
   expect(await within(part).findByText(REVIEW.says)).toBeTruthy();
-  expect(within(part).getByText("Read from o/r docs/exports.md at commit abc123")).toBeTruthy();
+  expect(part.textContent).not.toContain("Read from");
   const [card] = within(part).getAllByTestId("review-finding");
   expect(card.textContent).toContain("Completeness");
   expect(card.textContent).toContain("The export has no file size limit.");
@@ -82,7 +82,7 @@ test("a review that read only the start of a long document says so beside where 
   const part = await screen.findByTestId("document-review");
   expect(
     await within(part).findByText(
-      "Read from o/r docs/exports.md at commit abc123. The document is longer than a review can read, so the review read only its first 60,000 characters.",
+      "The document is longer than a review can read, so the review read only its first 60,000 characters.",
     ),
   ).toBeTruthy();
 });

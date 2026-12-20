@@ -66,12 +66,11 @@ export function DocumentReview({ goal }: { goal: Goal }) {
   ));
   const around = (
     <>
-      {review?.read_from && (
+      {review?.shown_chars ? (
         <Text size="xs" c="dimmed">
-          Read from {review.read_from}
-          {review.shown_chars ? `. The document is longer than a review can read, so the review read only its first ${review.shown_chars.toLocaleString("en-US")} characters.` : ""}
+          The document is longer than a review can read, so the review read only its first {review.shown_chars.toLocaleString("en-US")} characters.
         </Text>
-      )}
+      ) : null}
       {story && story.pulls.length > 0 && (
         <Group gap="md" data-testid="document-pulls">
           {story.pulls.map((pull) => <Anchor key={pull.url} size="sm" href={pull.url} target="_blank" rel="noreferrer">Open pull request #{pull.number}</Anchor>)}
