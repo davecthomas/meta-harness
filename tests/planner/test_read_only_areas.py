@@ -134,17 +134,20 @@ def test_the_edges_own_calls_for_the_users_need_no_role(planner):
 
 # The deployment's credentials, each set to a value no answer may hold (access_levels.CREDENTIALS).
 CREDENTIALS = {
-    "ANTHROPIC_API_KEY": "sk-ant-known-anthropic-0001",
-    "OPENAI_API_KEY": "sk-known-openai-0002",
-    "GOOGLE_GEMINI_API_KEY": "known-gemini-0003",
-    "GATEWAY_API_KEY": "known-gateway-0004",
-    "MH_JIRA_TOKEN": "known-jira-token-0005",
-    "MH_SERVICE_KEY": "known-service-key-0006",
-    "MH_SESSION_KEY": "known-session-key-0007",
-    "MH_OPERATOR_KEY": "known-operator-key-0008",
-    "MH_TASK_API_KEY": "known-task-api-key-0009",
+    name: f"dummy-not-real-{name.lower()}"
+    for name in (
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GOOGLE_GEMINI_API_KEY",
+        "GATEWAY_API_KEY",
+        "MH_JIRA_TOKEN",
+        "MH_SERVICE_KEY",
+        "MH_SESSION_KEY",
+        "MH_OPERATOR_KEY",
+        "MH_TASK_API_KEY",
+    )
 }
-APP_KEY = "known-github-app-private-key-0010"
+APP_KEY = "dummy-not-real-" + "github-app-key"
 
 
 def test_no_area_a_user_or_a_muxxy_dev_reads_holds_a_credential(monkeypatch, tmp_path):
