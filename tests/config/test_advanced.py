@@ -53,9 +53,11 @@ def test_every_setting_declares_a_type_a_section_and_a_default_source():
     assert set(advanced.MOVED) <= set(advanced.SETTINGS)
 
 
-def test_the_advanced_kind_sits_right_after_the_task_policy():
+def test_the_advanced_kind_comes_after_the_kinds_its_first_version_reads():
+    # Its first version copies settings from Planning and Task policy, so it comes after both: last, as its tab is.
     names = list(kinds.KINDS)
-    assert names[names.index("task_policy") + 1] == "advanced"
+    assert names.index("advanced") > max(names.index("planning"), names.index("task_policy"))
+    assert names[-1] == "advanced"
     assert kinds.KINDS["advanced"].title == "Advanced"
 
 

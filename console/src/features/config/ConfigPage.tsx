@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { Alert, Badge, Button, Center, Code, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
@@ -26,6 +26,7 @@ import { TrackersView } from "../trackers/TrackersView";
 import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
 import type { Run } from "../../action";
 import { useData } from "../../data";
+import { keepTab, keptTab } from "./keptTab";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
 // What the first version of a kind is called. Muxxy writes it, from a file under config/ for some kinds and from
@@ -46,19 +47,34 @@ export function ConfigPage() {
   const maxSandboxes = config?.max_sandboxes ?? null;
   const ceilings = config?.spend_ceilings ?? null;
   const advanced = config?.advanced ?? null;
-  // The page opens on AI models. The router's tiers are part of it now: an old link to them goes there.
-  const asked = (params.get("kind") as ConfigKind) || "ai_models";
+  // A `kind` in the address always wins: a link from Help, Needs you or an error opens its own tab. The router's
+  // tiers are part of AI models now: an old link to them goes there.
+  const asked = params.get("kind") as ConfigKind | null;
   // A link to one setting, which its tab scrolls to and opens: `/config?kind=advanced&field=<key>`.
   const field = params.get("field");
-  const kind: ConfigKind = asked === "tiers" ? "ai_models" : asked;
-  // The kinds with a tab: a repo's settings are on the Repos page, and the tiers are under AI models.
+  const kind: ConfigKind | null = asked === "tiers" ? "ai_models" : asked;
+  // The kinds with a tab, in the order the service lists them, which is the order a goal runs: a repo's settings
+  // are on the Repos page, and the tiers are under AI models.
   const tabbed = (k: ConfigSummary) => k.kind !== "repos" && k.kind !== "tiers";
-
+  // With no `kind`, the page opens on the tab this browser showed last. With none kept, or one the page no longer
+  // offers, it opens on the first tab. The repositories' address shows no tab: it goes to the Repos page.
+  const wanted = kind ?? (keptTab() as ConfigKind | null);
+  const shown: ConfigKind | null = !kinds || kind === "repos" ? null : kinds.some((k) => tabbed(k) && k.kind === wanted) ? wanted : kinds.find(tabbed)?.kind ?? null;
+  // Each tab that shows, from a click or a link, is the one the next visit to `/config` opens on.
+  useEffect(() => {
+    if (shown) keepTab(shown);
+  }, [shown]);
 
   // The repositories' settings are on the Repos page, with everything else about a repo: the old address goes there.
   if (kind === "repos") return <Navigate to="/repos?tab=settings" replace />;
   if (!kinds) return error ? <><PageHeader title="Configuration" /><ErrorAlert error={error} /></> : <Center h={240}><Loader /></Center>;
-  const shown = kinds.some((k) => tabbed(k) && k.kind === kind) ? kind : kinds.find(tabbed)?.kind ?? null;
+  // `/config` alone becomes the address of the tab it opens on, in place of the visit. Back from a tab clicked next
+  // then returns to this tab, where a bare `/config` would open the clicked tab again, since it is now the kept one.
+  if (!asked && shown) {
+    const next = new URLSearchParams(params);
+    next.set("kind", shown);
+    return <Navigate to={`/config?${next}`} replace />;
+  }
   return (
     <>
       <PageHeader

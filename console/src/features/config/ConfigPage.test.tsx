@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { CHECK_FIRST } from "../../action";
@@ -7,6 +7,7 @@ import { AdminProvider } from "../../components/Role";
 import { ConfigPage, KindPanel } from "./ConfigPage";
 import { theme } from "../../theme";
 import { forget } from "../../data";
+import { KEPT_TAB } from "./keptTab";
 
 const TIERS = {
   tiers: [
@@ -27,7 +28,11 @@ function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
 
 function stub(onPut: (body: any, url: string) => Promise<Response>) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -582,4 +587,133 @@ test("every kind's first version says first version, since Muxxy writes it from 
   await waitFor(() => expect(screen.getByTestId("config-version-line").textContent).toContain("Version 1 · first version"));
   expect(await screen.findAllByText("first version")).toHaveLength(1);
   expect(screen.queryByText(/deployment's file/)).toBeNull();
+});
+
+// Every kind GET /v1/config lists, in its order: the order a goal runs. Repositories and Router tiers have no tab.
+const ALL_KINDS: [string, string][] = [
+  ["trackers", "Issue trackers"],
+  ["repos", "Repositories"],
+  ["planning", "Planning"],
+  ["task_policy", "Task policy"],
+  ["tiers", "Router tiers"],
+  ["ai_models", "AI models"],
+  ["profiles", "Harness profiles"],
+  ["skills", "Skills"],
+  ["system_health", "System health"],
+  ["machine_prices", "Machine prices"],
+  ["other_harnesses", "Other harnesses"],
+  ["advanced", "Advanced"],
+];
+const TAB_TITLES = ["Issue trackers", "Planning", "Task policy", "AI models", "Harness profiles", "Skills", "System health", "Machine prices", "Other harnesses", "Advanced"];
+
+// The list of kinds alone: each tab's own reads are not served, so its panel shows why, which these tests ignore.
+function stubAllKinds() {
+  vi.stubGlobal("fetch", (url: string) =>
+    url === "/v1/config"
+      ? respond({ source: "db", kinds: ALL_KINDS.map(([kind, title]) => ({ kind, title, description: title, version: 1, edited_by: "seed", created_at: VERSION.created_at })) })
+      : respond({ detail: "not stubbed" }, 404),
+  );
+}
+
+// What the address reads, and a Back button, as the browser has them.
+function Address() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <span data-testid="address">{location.search}</span>
+      <button onClick={() => navigate(-1)}>Browser back</button>
+    </>
+  );
+}
+
+function renderAt(address: string) {
+  return render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[address]}>
+        <ConfigPage />
+        <Address />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+async function selected(): Promise<string> {
+  await screen.findAllByRole("tab");
+  return screen.getAllByRole("tab").find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent ?? "";
+}
+
+test("with nothing kept, /config opens on Issue trackers, and the tabs follow the order a goal runs", async () => {
+  stubAllKinds();
+  renderAt("/config");
+  expect(await selected()).toBe("Issue trackers");
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(TAB_TITLES);
+  expect(screen.getByTestId("address").textContent).toBe("?kind=trackers");
+});
+
+test("after you open Planning, a new visit to /config opens Planning at its own address", async () => {
+  stubAllKinds();
+  const { unmount } = renderAt("/config");
+  fireEvent.click(await screen.findByRole("tab", { name: "Planning" }));
+  await waitFor(async () => expect(await selected()).toBe("Planning"));
+  unmount();
+  forget();
+
+  stubAllKinds();
+  renderAt("/config");
+  await waitFor(() => expect(screen.getByTestId("address").textContent).toBe("?kind=planning"));
+  expect(await selected()).toBe("Planning");
+});
+
+test("a link to a setting opens its own tab over the kept one, and the browser keeps that tab after", async () => {
+  localStorage.setItem(KEPT_TAB, "planning");
+  stubAllKinds();
+  renderAt("/config?kind=advanced&field=default_task_usd");
+  expect(await selected()).toBe("Advanced");
+  await waitFor(() => expect(localStorage.getItem(KEPT_TAB)).toBe("advanced"));
+});
+
+test("a kept tab the page does not offer opens Issue trackers", async () => {
+  // Repositories has no tab here: its address goes to the Repos page, which a kept tab never does.
+  for (const kept of ["no_such_tab", "repos"]) {
+    localStorage.setItem(KEPT_TAB, kept);
+    stubAllKinds();
+    const { unmount } = renderAt("/config");
+    expect(await selected()).toBe("Issue trackers");
+    expect(screen.getByTestId("address").textContent).toBe("?kind=trackers");
+    unmount();
+    forget();
+  }
+});
+
+test("the old address of the router tiers keeps AI models", async () => {
+  stubAllKinds();
+  renderAt("/config?kind=tiers");
+  expect(await selected()).toBe("AI models");
+  await waitFor(() => expect(localStorage.getItem(KEPT_TAB)).toBe("ai_models"));
+});
+
+test("Back after clicking a second tab shows the first", async () => {
+  stubAllKinds();
+  renderAt("/config");
+  expect(await selected()).toBe("Issue trackers");
+  fireEvent.click(screen.getByRole("tab", { name: "Planning" }));
+  await waitFor(async () => expect(await selected()).toBe("Planning"));
+  fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+  await waitFor(() => expect(screen.getByTestId("address").textContent).toBe("?kind=trackers"));
+  expect(await selected()).toBe("Issue trackers");
+});
+
+test("a browser that blocks storage opens Issue trackers, with no error", async () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("storage is blocked");
+  });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("storage is blocked");
+  });
+  stubAllKinds();
+  renderAt("/config");
+  expect(await selected()).toBe("Issue trackers");
+  fireEvent.click(screen.getByRole("tab", { name: "Planning" }));
+  await waitFor(async () => expect(await selected()).toBe("Planning"));
 });
