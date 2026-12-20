@@ -24,10 +24,20 @@ import logging
 import math
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from meta_harness import environment, fallback
-from meta_harness.config.kinds import DEFAULT_MAX_TURNS, DEFAULT_RUN_DAYS, ISSUE_SIZES, MAX_TASK_USD, task_ceiling
+from meta_harness.config.kinds import (
+    ConfigError,
+    DEFAULT_MAX_TURNS,
+    DEFAULT_RUN_DAYS,
+    ISSUE_SIZES,
+    MAX_TASK_USD,
+    task_ceiling,
+)
+
+if TYPE_CHECKING:
+    import psycopg
 
 log = logging.getLogger("meta_harness.settings")
 
@@ -822,7 +832,10 @@ def value(key: str) -> Any:
     from meta_harness.config import store
 
     setting = SETTINGS[key]
-    default, held_from = default_of(setting)
+    try:
+        default, held_from = default_of(setting)
+    except Exception:  # noqa: BLE001 - a default read from a document that cannot be read answers the shipped one
+        default, held_from = setting.default(), None
     try:
         document = store.current_document(KIND)
         others = {kind: store.current_document(kind) for kind in setting.reads}
@@ -908,40 +921,131 @@ def served(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> dict[
 
 
 def seed() -> dict[str, Any]:
-    """The kind's first version: each value that moved here (MOVED), copied from the kind it was in when this kind's
-    check takes it, or for a size setting each size it takes. What it refuses is logged and left out, so the
-    setting uses its default there. Read with
-    store.settled_document, which takes no lock: the seed may run inside the save that seeds those kinds on a fresh
-    database. Where services read files, it is built from the files on each read."""
+    """The kind's first version: each value that moved here (MOVED), copied from the kind it was in (copied).
+    Read with store.settled_document, which takes no lock: the seed may run inside the save that seeds those kinds
+    on a fresh database. Where services read files, it is built from the files on each read."""
     from meta_harness.config import store
 
     wanted = {kind for kind, _ in MOVED.values()} | set(READS)
     others = {kind: store.settled_document(kind) for kind in sorted(wanted)}
+    return copied(MOVED, others)
+
+
+# The note of the version that copies moved settings into an Advanced document seeded before they moved.
+COPIED_NOTE = "copied from Task policy and Planning"
+
+
+def add_moved(conn: "psycopg.Connection") -> list[dict[str, Any]]:
+    """At planner start: copies into the active Advanced document each moved setting no Advanced version ever held,
+    from the kind it was in, as the seed does (copied).
+
+    A deployment's Advanced document is seeded once, so a setting that moves here after that reaches it only this
+    way. Without it, the value a sysadmin set in Task policy or Planning would fall to its default once the readers
+    moved. A setting any version held is never copied again: a sysadmin who changed or removed it meant to. The
+    copy is one new version, origin `shipped`, checked like any save, and left unsaved when the check refuses it.
+    Returns the version saved, if any."""
+    from meta_harness.config import store
+
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{KIND}",))
+        current = store.active(conn, KIND)
+        held = {
+            key
+            for (key,) in conn.execute(
+                "SELECT DISTINCT jsonb_object_keys(document) FROM config.config_version "
+                "WHERE kind = %s AND jsonb_typeof(document) = 'object'",
+                (KIND,),
+            ).fetchall()
+        }
+        missing = {key: place for key, place in MOVED.items() if key not in held}
+        if not missing:
+            return []
+        wanted = {kind for kind, _ in missing.values()} | set(READS)
+        others = {kind: store.active(conn, kind)["document"] for kind in sorted(wanted)}
+        added = copied(missing, others)
+        if not added:
+            return []
+        document = {**current["document"], **added}
+        try:
+            store.check(conn, KIND, document)
+        except ConfigError:
+            return []
+        note = f"{COPIED_NOTE}: {', '.join(sorted(added))}"
+        return [store._insert(conn, KIND, document, store.SHIPPED_BY, note, "shipped", None)]
+
+
+def copied(keys: dict[str, tuple[str, str]], others: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The values of moved settings as Advanced takes them, from the kinds they were in: each value the check takes,
+    for a size setting each size it takes, and a number the old reader took held to the nearest end of the range,
+    so no value a sysadmin set falls to the default when it moves. What it cannot use is logged and left out, so
+    the setting uses its default there. keys: the settings to copy, as MOVED gives them; others: the kinds' active
+    documents."""
     document: dict[str, Any] = {}
-    for key, (kind, old) in MOVED.items():
+    for key, (kind, old) in keys.items():
         given = _at(others.get(kind) or {}, old)
         # Left out, or an empty object, which the kind read as its default: the setting starts at its default.
         if given is None or given == {}:
             continue
         setting = SETTINGS[key]
+        most = setting.most(others)
         reasons = problems(setting, given, others)
-        if reasons and setting.type == SIZES and isinstance(given, dict):
-            # Each size the check takes is copied, as a reader keeps the good sizes of a stored value.
-            most = setting.most(others)
-            kept = {
-                size: each
-                for size, each in given.items()
-                if size in ISSUE_SIZES and not _one(setting, setting.each, f"{key}.{size}", each, most)
-            }
-            _left_out(key, kind, old, {size: each for size, each in given.items() if size not in kept}, reasons)
+        if not reasons:
+            document[key] = given
+            continue
+        if setting.type == SIZES and isinstance(given, dict):
+            kept, dropped = {}, {}
+            for size, each in given.items():
+                usable = _usable(setting, setting.each, f"{key}.{size}", each, most) if size in ISSUE_SIZES else None
+                if usable is None:
+                    dropped[size] = each
+                else:
+                    kept[size] = usable
+            if dropped:
+                _left_out(key, kind, old, dropped, reasons)
+            if any(kept[size] != given[size] for size in kept):
+                _held_moved(key, kind, old, {size: given[size] for size in kept}, kept)
             if kept:
                 document[key] = kept
             continue
-        if reasons:
+        usable = _usable(setting, setting.type, key, given, most)
+        if usable is None:
             _left_out(key, kind, old, given, reasons)
             continue
-        document[key] = given
+        _held_moved(key, kind, old, given, usable)
+        document[key] = usable
     return document
+
+
+def _usable(setting: Setting, kind: str, name: str, given: Any, most: Decimal | None) -> Any:
+    """A moved value as the check takes it: the value itself, a number the old reader took held to the nearest end
+    of the range, or None when there is none. The old readers took a whole number written as text or with a
+    fraction of zero, and read a number as a switch by whether it was zero."""
+    if not _one(setting, kind, name, given, most):
+        return given
+    if kind == SWITCH:
+        return bool(given) if isinstance(given, int | float) and not isinstance(given, bool) else None
+    if kind not in NUMBERS or isinstance(given, bool):
+        return None
+    try:
+        number = Decimal(str(given))
+    except (InvalidOperation, ValueError):
+        return None
+    if not number.is_finite() or (kind in WHOLE and number != number.to_integral_value()):
+        return None
+    least = setting.least
+    if least is not None and (number <= least if setting.above else number < least):
+        if setting.above:
+            return None
+        number = least
+    if most is not None and number > most:
+        number = most
+    if kind == AMOUNT:
+        held: Any = f"{number:.2f}"
+    elif kind in WHOLE or number == number.to_integral_value():
+        held = int(number)
+    else:
+        held = float(number)
+    return held if not _one(setting, kind, name, held, most) else None
 
 
 def _at(document: dict[str, Any], path: str) -> Any:
@@ -956,6 +1060,25 @@ def _at(document: dict[str, Any], path: str) -> Any:
 
 # The values the seed left out, by key and value, so a file read on every use logs each once a process.
 _LEFT_OUT: set[tuple[str, str]] = set()
+
+
+def _held_moved(key: str, kind: str, old: str, given: Any, held: Any) -> None:
+    """Logs a moved value the check refused that Advanced took held to the nearest value it takes, once a process."""
+    raw, kept = json.dumps(given, default=str)[:200], json.dumps(held, default=str)[:200]
+    if (key, f"{raw}->{kept}") in _LEFT_OUT:
+        return
+    _LEFT_OUT.add((key, f"{raw}->{kept}"))
+    log.warning(
+        "the Advanced settings took %s's %s, %s, as %s, the nearest value their check takes: %s is %s. %s",
+        kind,
+        old,
+        raw,
+        kept,
+        SETTINGS[key].label,
+        kept,
+        fix(SETTINGS[key]),
+        extra={"problem": "setup", "fix_at": PLACE},
+    )
 
 
 def _left_out(key: str, kind: str, old: str, given: Any, reasons: list[str]) -> None:

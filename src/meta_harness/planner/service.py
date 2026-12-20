@@ -401,6 +401,7 @@ def add_shipped_configuration(pool, events: Events) -> None:
         for saved in [
             *config_store.sync_locked(conn),
             *config_store.add_shipped(conn),
+            *advanced.add_moved(conn),
             *config_store.raise_shipped_size_limits(conn),
             *config_store.add_shipped_to_profiles(conn),
             *config_store.replace_engines(conn),

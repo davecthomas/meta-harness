@@ -95,16 +95,16 @@ def test_the_seed_copies_the_stored_task_policys_limits_by_size():
     }
 
 
-def test_the_seed_leaves_out_and_logs_a_stored_size_its_check_refuses(caplog):
+def test_the_seed_holds_a_stored_size_above_the_ceiling_to_it(caplog):
     with db.connect(autocommit=True) as conn:
         policy = {**POLICY, "max_task_usd": "30", "max_usd_by_size": {"small": "4.00", "large": "40.00"}}
         store._insert(conn, "task_policy", policy, "op@example.com", "an old limit above the ceiling", "edit", None)
         with caplog.at_level("WARNING", logger="meta_harness.settings"):
             seeded = store.active(conn, "advanced")
-    # The size the check takes is copied; the one above the ceiling is left out and takes the limit with no size.
-    assert seeded["document"]["max_usd_by_size"] == {"small": "4.00"}
-    assert "left out" in caplog.text and "max_usd_by_size" in caplog.text
-    assert advanced.value("max_usd_by_size") == {"small": Decimal("4.00")}
+    # A task's limit was always held to the ceiling, so the seed keeps the size there rather than dropping it.
+    assert seeded["document"]["max_usd_by_size"] == {"small": "4.00", "large": "30.00"}
+    assert "nearest value their check takes" in caplog.text and "max_usd_by_size" in caplog.text
+    assert advanced.value("max_usd_by_size") == {"small": Decimal("4.00"), "large": Decimal("30.00")}
 
 
 def test_a_save_refuses_a_size_limit_above_the_most_one_task_may_spend_and_the_reverse(client):
@@ -205,3 +205,35 @@ def test_a_size_the_task_policy_once_held_is_not_added_back_to_advanced():
 
         assert store.add_shipped(conn) == []
         assert "large" not in store.active(conn, "advanced")["document"]["max_usd_by_size"]
+
+
+def test_settings_that_moved_after_the_seed_are_copied_once_from_the_kinds_they_were_in(caplog):
+    """A deployment seeded Advanced when only the size limits had moved. The settings that moved later reach it at
+    the next planner start, with each value the sysadmin set, and never again once any version held them."""
+    planning = {**kinds.KINDS["planning"].seed(), "max_split_parts": 5}
+    planning["narratives"] = {**(planning.get("narratives") or {}), "enabled": False}
+    policy = {**POLICY, "failed_run_days": 120, "closed_run_days": 3}
+    with db.connect(autocommit=True) as conn:
+        store._insert(conn, "task_policy", policy, "op@example.com", "our run days", "edit", None)
+        store._insert(conn, "planning", planning, "op@example.com", "our planning", "edit", None)
+        store._insert(conn, "advanced", {"max_usd_by_size": POLICY["max_usd_by_size"]}, "seed", "", "seed", None)
+        with caplog.at_level("WARNING", logger="meta_harness.settings"):
+            [saved] = advanced.add_moved(conn)
+        assert saved["origin"] == "shipped" and saved["note"].startswith(advanced.COPIED_NOTE)
+        assert advanced.add_moved(conn) == []
+    store._cache.clear()
+    assert advanced.value("max_split_parts") == 5
+    assert advanced.value("narratives_enabled") is False
+    assert advanced.value("closed_run_days") == 3
+    # The old check took any number of days; Advanced takes at most 90, so 120 is held there, not dropped to 7.
+    assert advanced.value("failed_run_days") == 90
+    assert "as 90, the nearest value their check takes" in caplog.text
+    assert advanced.value("max_usd_by_size") == {size: Decimal(v) for size, v in POLICY["max_usd_by_size"].items()}
+
+    # A sysadmin empties a copied field: the next start leaves it at the default.
+    with db.connect(autocommit=True) as conn:
+        document = {k: v for k, v in store.active(conn, "advanced")["document"].items() if k != "max_split_parts"}
+        store._insert(conn, "advanced", document, "op@example.com", "back to the default", "edit", None)
+        assert advanced.add_moved(conn) == []
+    store._cache.clear()
+    assert advanced.value("max_split_parts") == advanced.SETTINGS["max_split_parts"].default()

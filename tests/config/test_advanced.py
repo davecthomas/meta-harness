@@ -207,21 +207,31 @@ def _sizes(document: dict) -> dict:
     return {key: value for key, value in document.items() if key == "max_usd_by_size"}
 
 
-def test_the_seed_copies_each_size_the_check_takes_and_leaves_out_and_logs_one_it_refuses(monkeypatch, caplog):
+def test_the_seed_copies_each_size_holds_one_above_the_ceiling_and_leaves_out_and_logs_one_it_cannot_use(
+    monkeypatch, caplog
+):
     settled = {"task_policy": {**POLICY, "max_usd_by_size": {"small": "4.00", "medium": "9.00"}}, "planning": {}}
     monkeypatch.setattr(store, "settled_document", lambda kind: settled[kind])
     assert _sizes(advanced.seed()) == {"max_usd_by_size": {"small": "4.00", "medium": "9.00"}}
 
+    # Above the most one task may spend: held to it, as a task's limit always was.
     settled["task_policy"] = {**POLICY, "max_task_usd": "30", "max_usd_by_size": {"small": "4.00", "large": "40"}}
     with caplog.at_level("WARNING", logger="meta_harness.settings"):
-        assert _sizes(advanced.seed()) == {"max_usd_by_size": {"small": "4.00"}}
+        assert _sizes(advanced.seed()) == {"max_usd_by_size": {"small": "4.00", "large": "30.00"}}
+        assert _sizes(advanced.seed()) == {"max_usd_by_size": {"small": "4.00", "large": "30.00"}}
+    [held] = [r for r in caplog.records if "nearest value their check takes" in r.getMessage()]
+    assert "max_usd_by_size" in held.getMessage() and "Task spend limit by size" in held.getMessage()
+    assert held.levelno == logging.WARNING and held.fix_at == "config:advanced"
+
+    # Not an amount at all: left out and logged, so that size takes its default.
+    caplog.clear()
+    settled["task_policy"] = {**POLICY, "max_usd_by_size": {"small": "4.00", "large": "lots"}}
+    with caplog.at_level("WARNING", logger="meta_harness.settings"):
         assert _sizes(advanced.seed()) == {"max_usd_by_size": {"small": "4.00"}}
     [logged] = [r for r in caplog.records if "left out" in r.getMessage()]
-    assert "max_usd_by_size" in logged.getMessage() and "Task spend limit by size" in logged.getMessage()
-    assert '"large": "40"' in logged.getMessage() and '"small"' not in logged.getMessage()
-    assert logged.levelno == logging.WARNING and logged.fix_at == "config:advanced"
+    assert '"large": "lots"' in logged.getMessage() and '"small"' not in logged.getMessage()
 
-    settled["task_policy"] = {**POLICY, "max_task_usd": "30", "max_usd_by_size": {"large": "40"}}
+    settled["task_policy"] = {**POLICY, "max_usd_by_size": {"large": "lots"}}
     assert _sizes(advanced.seed()) == {}
 
     settled["task_policy"] = {k: v for k, v in POLICY.items() if k != "max_usd_by_size"}

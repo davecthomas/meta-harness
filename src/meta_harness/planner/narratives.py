@@ -119,8 +119,6 @@ def check(document: dict[str, Any]) -> list[str]:
             raise InvalidOperation
     except InvalidOperation:
         reasons.append("narratives.max_usd must be an amount: the most narratives may cost in a day")
-    if not isinstance(found.get("enabled", True), bool):
-        reasons.append("narratives.enabled must be true or false: whether Muxxy writes narratives")
     personas = found.get("personas", {})
     if not isinstance(personas, dict):
         return reasons + ["narratives.personas must be an object: each reader by a short id"]

@@ -182,8 +182,11 @@ first versions.
   Advanced tab (`config/advanced.py`). One list declares each setting's key, type, range and where its default comes
   from. The check, the readers and the defaults and ranges `GET /v1/config` serves (`advanced`) all read it. A reader
   asks `advanced.value(key)` on each use: the active document's value, else the default. Its first version copies
-  each value that moved from another kind when its check takes it, read with `store.settled_document`, and logs and
-  leaves out any other. In file mode each read builds it from the files. The planner and the worker read every
+  each value that moved from another kind, read with `store.settled_document`. It holds a number the old reader took
+  that the new range refuses to the nearest end, and logs and leaves out any other value it cannot use. The next
+  planner start copies a setting that moved after the deployment seeded Advanced the same way
+  (`advanced.add_moved`), once: it never copies a setting any version held. In file mode each read builds it from
+  the files. The planner and the worker read every
   setting at startup. A stored value the check refuses falls back to its default through `fallback.py`, and Needs you
   lists it until a sysadmin saves one the check takes, with no restart. It never stops a service, since a stop would
   lock the sysadmin out of the page that fixes it. A setting's field opens from `/config?kind=advanced&field=<key>`.
