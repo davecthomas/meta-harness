@@ -26,6 +26,7 @@ import { StatGrid, StatTile } from "../../components/StatTile";
 // sees every cost source; anyone else, the model cost of their own work, and the page says which it is showing.
 // The range, bucket, breakdown and filters live in the URL, so a view can be shared.
 
+const EMPTY_KEY = "-";
 const DEFAULT_RANGE = "7";
 
 const RANGES = [
@@ -209,9 +210,10 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   const own = costs?.scope === "own";
   // The series the person hid with their legend chips, from the URL's comma-separated list. They belong to the
   // breakdown in view, so a new breakdown or category clears them.
-  const hidden = (params.get("hide") ?? "").split(",").filter(Boolean);
+  // The empty key (Other, No label) is written as "-" in the URL, since an empty entry would not survive the split.
+  const hidden = (params.get("hide") ?? "").split(",").filter(Boolean).map((k) => (k === EMPTY_KEY ? "" : k));
   const shownCosts = costs ? withoutSeries(costs, hidden) : costs;
-  const toggle = (key: string) => set({ hide: (hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key]).join(",") || null });
+  const toggle = (key: string) => set({ hide: (hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key]).map((k) => (k === "" ? EMPTY_KEY : k)).join(",") || null });
   // An outside system that is down now: the page says so, since its numbers take in the time it was down.
   const down = useOutside();
 

@@ -511,10 +511,21 @@ test("a legend chip hides its series in the chart and the list, and pressing it 
 });
 
 test("one control shows every hidden series again, and the chips come from the link", async () => {
-  show({ ...COSTS, group_by: "activity", series: [{ key: "coding", usd: [0, 3.25, 1.26], total: 4.51 }, { key: "", usd: [0, 4.2, 0], total: 4.2 }], labels: { coding: "Write code" } }, "/performance?by=activity&hide=coding,");
+  show({ ...COSTS, group_by: "activity", series: [{ key: "coding", usd: [0, 3.25, 1.26], total: 4.51 }, { key: "", usd: [0, 4.2, 0], total: 4.2 }], labels: { coding: "Write code" } }, "/performance?by=activity&hide=coding,-");
   const legend = await screen.findByTestId("cost-legend");
   expect(within(legend).getByRole("button", { name: "Write code" }).getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(within(legend).getByRole("button", { name: "Show all" }));
   await waitFor(() => expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(2));
   expect(within(screen.getByTestId("cost-legend")).queryByRole("button", { name: "Show all" })).toBeNull();
+});
+
+test("the chip for a series with no key hides it and shows it again", async () => {
+  show({ ...COSTS, group_by: "activity", series: [{ key: "coding", usd: [0, 3.25, 1.26], total: 4.51 }, { key: "", usd: [0, 4.2, 0], total: 4.2 }], labels: { coding: "Write code" } }, "/performance?by=activity");
+  const legend = await screen.findByTestId("cost-legend");
+  fireEvent.click(within(legend).getByRole("button", { name: "Other" }));
+  await waitFor(() => expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(1));
+  expect(screen.getByTestId("cost-breakdown").textContent).not.toContain("Other");
+  expect(within(screen.getByTestId("cost-legend")).getByRole("button", { name: "Other" }).getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(within(screen.getByTestId("cost-legend")).getByRole("button", { name: "Other" }));
+  await waitFor(() => expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(2));
 });
