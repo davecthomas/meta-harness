@@ -124,7 +124,7 @@ def turn(events: Any, tasks: Any) -> int:
         log.error(
             "the milestones pass has no place in the event log to start from, so Muxxy celebrates no one's "
             "milestones. Run mh migrate, which records that place",
-            extra={"problem": "setup"},
+            extra={"problem": "defect"},
         )
         return 0
     read_to = int(found[0])

@@ -37,7 +37,7 @@ const NOTICES = read<Notices>("/v1/me/notices", { on: ["notices"] }, (r: unknown
 export const celebrateApi = {
   notices: () => NOTICES,
   // Marks one notice seen, on every device: the answer is the notices still due.
-  markSeen: (key: string) =>
+  markNoticeSeen: (key: string) =>
     send<Notices>(
       "/v1/me/notices/seen",
       { method: "POST", body: JSON.stringify({ key }) },

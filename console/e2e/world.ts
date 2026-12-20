@@ -357,6 +357,8 @@ export function answer(world: World, url: URL): unknown {
   // The header's Talk button reads this on every page: a model is chosen for talking, and this person has its key.
   if (path === "/v1/me/talk/log") return { conversations: [] };
   if (path === "/v1/me/talk") return { enabled: true, chosen: true, providers: [{ provider: "openai", name: "OpenAI", set: true }] };
+  // Every page reads the person's notices for a celebration (features/celebrate): none is due here.
+  if (path === "/v1/me/notices") return { notices: [] };
   if (path === "/v1/me/keys") return { enabled: true, keys: [{ provider: "anthropic", name: "Anthropic", set: true, needed: true, hint: "", set_at: NOW }] };
   if (path === "/v1/github/connection") return { enabled: true, why_off: null, state: "connected", connected: true, login: "operator", scopes: "repo", workflows: true, connected_at: NOW, owners: [] };
   if (path === "/v1/repos/reachable") return { repos: [], owners: [], chosen: [], stale: false, why: null };

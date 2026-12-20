@@ -52,7 +52,7 @@ export function Celebrate() {
     if (!next) return;
     shown.current.add(next.key);
     setShowing(next);
-    void act((run) => run(celebrateApi.markSeen(next.key)));
+    void act((run) => run(celebrateApi.markNoticeSeen(next.key)));
   }, [data, showing, act]);
 
   if (!showing) return null;
