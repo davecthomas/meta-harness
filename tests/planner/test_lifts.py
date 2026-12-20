@@ -41,6 +41,9 @@ ASKED = {
     # Only while no need for the GitHub permission names it: then taking the workflow file out of its Paths.
     "access": "edit_issue",
 }
+# A goal that acts as a person's connection. One that acts as the GitHub App has no connection to reconnect.
+BY_CONNECTION = {**ACTIVE, "acts_as": "dave@example.com"}
+PAGE = "https://github.com/settings/apps/muxxy/permissions"
 
 
 def _held(kind: str, ref: str = "mh:i-1") -> dict:
@@ -68,7 +71,7 @@ def test_a_new_kind_of_hold_with_no_action_fails(monkeypatch):
 
 @pytest.mark.parametrize("kind", sorted(failures.HOLDS))
 def test_each_hold_asks_only_for_what_lifts_it(kind):
-    found = actions.for_goal(ACTIVE, [_held(kind)], [])
+    found = actions.for_goal(BY_CONNECTION, [_held(kind)], [])
     if kind in ASKED:
         assert [(n["action"], n["ref"]) for n in found] == [(ASKED[kind], "mh:i-1")]
         assert found[0]["asks"] == actions.ASKS[ASKED[kind]]
@@ -78,14 +81,14 @@ def test_each_hold_asks_only_for_what_lifts_it(kind):
 
 def test_an_issue_held_for_the_workflow_permission_offers_no_split_and_no_run_anyway():
     links = [_held("access", "mh:i-1"), _held("access", "mh:i-2")]
-    found = actions.for_goal(ACTIVE, links, [], missing=["workflow"])
+    found = actions.for_goal(BY_CONNECTION, links, [], missing=["workflow"])
 
     # One need for the permission, naming both issues (for_scopes), and nothing of their own.
     assert [(n["action"], n["issues"]) for n in found] == [("grant_github", ["mh:i-1", "mh:i-2"])]
     assert not any(n["action"] in ("split_or_run", "read_then_run", "plan_or_run") for n in found)
     # Refused for a reason the connection's scopes do not explain: each issue is asked to drop the workflow file
     # from its Paths, still with no Split and no Run anyway.
-    alone = actions.for_goal(ACTIVE, links, [], missing=[])
+    alone = actions.for_goal(BY_CONNECTION, links, [], missing=[])
     assert [n["action"] for n in alone] == ["edit_issue", "edit_issue"]
     view = actions.held_view(links[0])
     assert view["lifted_by"] == "grant_github"
@@ -126,3 +129,28 @@ def test_an_issue_nothing_holds_has_no_hold_view():
         "run_label": None,
         "held_fix": None,
     }
+
+
+def test_a_workflow_hold_on_a_goal_that_acts_as_the_app_offers_the_apps_permission_page():
+    links = [_held("access", "mh:i-1"), _held("access", "mh:i-2")]
+    found = actions.for_goal(ACTIVE, links, [], app_page=PAGE)
+
+    assert [(n["action"], n["issues"], n["link"]) for n in found] == [("grant_github", ["mh:i-1", "mh:i-2"], PAGE)]
+    assert "GitHub App" in found[0]["what"]
+    assert not any(n["action"] in ("edit_issue", "open_issue") for n in found)
+
+
+def test_the_app_need_falls_back_to_the_page_that_lists_the_apps():
+    [need] = actions.for_goal(ACTIVE, [_held("access")], [], app_page="")
+    assert need["link"] == "https://github.com/settings/apps"
+
+
+@pytest.mark.parametrize("kind", ["no_repo", "size", "outsider", "access"])
+def test_an_issue_muxxy_filed_for_itself_offers_neither_edit_nor_open(kind):
+    link = {**_held(kind), "self_filed": True}
+    found = actions.for_goal(BY_CONNECTION, [link], [])
+
+    assert not any(n["action"] in ("edit_issue", "open_issue") for n in found)
+    assert "open_issue" not in actions.held_view(link)["held_buttons"]
+    asked = actions.actionable([{"what": "", "ref": "mh:i-1", "action": "open_issue"}], ACTIVE, [link], [])
+    assert not any(n["action"] in ("edit_issue", "open_issue") for n in asked)

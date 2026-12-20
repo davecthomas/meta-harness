@@ -1863,8 +1863,8 @@ HELD: dict[str, Kind] = {
         "It tries again by itself, or you can edit the issue to add what it lacks.",
     ),
     "access": Kind(
-        "This issue changes a workflow file, and Muxxy may not change one in its repo.",
-        "It starts once Muxxy has the GitHub permission to change workflow files.",
+        "This issue changes a workflow file, and the GitHub App may not change one in its repo.",
+        "It starts once the GitHub App has the permission to change workflow files.",
     ),
     "outside": Kind("This issue waits on a system outside Muxxy.", "It starts once that system answers."),
     "reread": Kind(
