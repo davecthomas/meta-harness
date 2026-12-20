@@ -430,3 +430,22 @@ test("a need about a failed task whose issue the planner serves no buttons for o
   expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
   vi.unstubAllGlobals();
 });
+
+test("a workflow hold on a goal that acts as the GitHub App opens the App's permission page", () => {
+  const page = "https://github.com/settings/apps/muxxy/permissions";
+  show({ what: WORKFLOW, ref: "", action: "grant_github", scope: "workflow", issues: held(1), link: page }, "g-1");
+  const open = screen.getByRole("link", { name: "Open the GitHub App" });
+  expect(open.getAttribute("href")).toBe(page);
+  expect(screen.queryByRole("button", { name: "Give the permission" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit the issue" })).toBeNull();
+});
+
+test("no need on the goal's own page draws Show the goal's issues, and one shown away from it still does", () => {
+  for (const action of ["split_or_run", "open_task", "stuck_goal", "open_issue"] as const) {
+    show({ what: "", ref: action === "stuck_goal" ? "" : "mh:i-1", action }, "g-1");
+    expect(screen.queryByRole("button", { name: "Show the goal's issues" })).toBeNull();
+    cleanup();
+  }
+  show({ what: "", ref: "", action: "stuck_goal" }, "g-1", true);
+  expect(screen.getByRole("button", { name: "Show the goal's issues" })).toBeTruthy();
+});

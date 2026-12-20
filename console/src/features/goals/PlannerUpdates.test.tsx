@@ -141,7 +141,7 @@ test("every need comes with the button that resolves it, from the action it carr
     { what: "Look at the export change.", ref: "mh:i-2", action: "settle_review", task_id: "t-2", pr_url: pr(8) },
     { what: "Answer the agent's question.", ref: "mh:i-3", action: "open_task", task_id: "t-3" },
     { what: "Raise the budget.", ref: "", action: "raise_budget" },
-    { what: "Decide on the held issue.", ref: "jira:VL-7", action: "open_issue" },
+    { what: "Decide on the held issue.", ref: "github:o/r#7", action: "open_issue" },
     { what: "The broken task failed.", ref: "mh:i-4", action: "retry", task_id: "t-4" },
     { what: "Split the big issue or run it as one.", ref: "jira:VL-8", action: "split_or_run" },
   ];
@@ -166,7 +166,8 @@ test("every need comes with the button that resolves it, from the action it carr
   expect(await within(rows[2]).findByRole("button", { name: "Merge as is" })).toBeTruthy();
   expect(within(rows[2]).getByRole("link", { name: "See the findings" }).getAttribute("href")).toBe("/tasks/t-2?tab=reviews");
   expect(within(rows[3]).getByRole("link", { name: "Open the task" }).getAttribute("href")).toBe("/tasks/t-3");
-  expect(within(rows[5]).getByRole("button", { name: "Show the goal's issues" })).toBeTruthy();
+  expect(within(rows[5]).getByRole("link", { name: "Open the issue" }).getAttribute("href")).toBe("https://github.com/o/r/issues/7");
+  expect(within(rows[5]).queryByRole("button", { name: "Show the goal's issues" })).toBeNull();
   expect(await within(rows[7]).findByRole("button", { name: "Run anyway" })).toBeTruthy();
   expect(within(rows[7]).getByRole("button", { name: "Split" })).toBeTruthy();
 
