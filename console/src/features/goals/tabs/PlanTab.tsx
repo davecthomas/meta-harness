@@ -4,6 +4,7 @@ import { Group, Loader, Text } from "@mantine/core";
 import { api, type GoalPlan as Plan } from "../../../api";
 import { PlanBody } from "../../plan/PlanPage";
 import { ApprovedPlan } from "../GoalPlan";
+import { PlanSteps } from "../PlanSteps";
 import { Empty, ErrorAlert } from "../../../components/ui";
 import { openText } from "../../../components/ReadFailed";
 import type { GoalTabProps } from "./types";
@@ -44,5 +45,14 @@ function PlanParts({ goal, load, loadProgress, reload }: GoalTabProps) {
     );
   }
   if (shown?.approved_at) return <ApprovedPlan goal={goal} onPlanAgain={reload} />;
+  const steps = shown?.decision?.steps;
+  if (steps?.length) {
+    return (
+      <>
+        {shown?.decision?.says && <Text size="sm" mb="sm">{shown.decision.says}</Text>}
+        <PlanSteps steps={steps} />
+      </>
+    );
+  }
   return <Empty>This goal has no plan.</Empty>;
 }

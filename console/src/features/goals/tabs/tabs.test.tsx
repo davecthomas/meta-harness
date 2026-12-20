@@ -181,6 +181,26 @@ test.each([
   expect(screen.queryByText("This goal has no plan.")).toBeNull();
 });
 
+// Before the plan stage the decision serves the goal's stages as steps. The tab draws them with its sentence.
+test("a decision with steps draws each step and its sentence, never that the goal has no plan", async () => {
+  const steps = [
+    { stage: "review", label: "Review", state: "working", stop: false, task_id: null, pr_url: null },
+    { stage: "improve", label: "Improve", state: "next", stop: true, task_id: null, pr_url: null },
+  ];
+  renderPage(goal("active"), { state: "none", says: "The goal is in review.", buttons: [], planning: false, steps });
+  fireEvent.click(await screen.findByRole("tab", { name: "Plan" }));
+  expect(await screen.findByTestId("plan-step-review")).toBeTruthy();
+  expect(screen.getByTestId("plan-step-improve")).toBeTruthy();
+  expect(screen.getByText("The goal is in review.")).toBeTruthy();
+  expect(screen.queryByText("This goal has no plan.")).toBeNull();
+});
+
+test("a decision with no steps and no plan still says the goal has no plan", async () => {
+  renderPage(goal("active"), { state: "none", says: "", buttons: [], planning: false, steps: [] });
+  fireEvent.click(await screen.findByRole("tab", { name: "Plan" }));
+  expect(await screen.findByText("This goal has no plan.")).toBeTruthy();
+});
+
 test("an active goal whose planning flag is true opens on its plan, which asks, and shows no narrative", async () => {
   renderPage(goal("active", { plan_approved_at: "2026-11-08T21:00:00Z", planned: true, planning: true }));
   await screen.findByRole("tab", { name: "Plan" });
