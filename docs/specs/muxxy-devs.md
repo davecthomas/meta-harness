@@ -31,27 +31,39 @@ they earn trust.
    and opens pull requests as Muxxy's GitHub App.
 4. Each pull request and its merge commit name the change's authors by GitHub login.
 5. A new dev's first three changes wait for the sysadmin. After that, until the dev is trusted, each waits for
-   the sysadmin or a trusted dev who is not an author. That person finds it in Needs you, reads it and presses
-   Approve and merge or Send back.
+   the sysadmin or a trusted dev who is not an author. That person gets it in their Inbox. Its approval panel
+   shows the diff and Muxxy's summary, and gives Muxxy's recommendation when asked, so the approver need not
+   read the code. They press Approve and merge or Send back.
 6. Once trusted, the dev's changes follow their goal's autonomy, so at YOLO they merge on their own. A change
    that touches a held path still waits for the sysadmin. The dev sees their level in Settings.
 7. When the sysadmin sets a Muxxy dev back to user or ends the account, Muxxy cancels that person's tasks on
    Muxxy's repo and closes their open pull requests there, each with a comment that says why.
 
+The sysadmin's own goals act as the sysadmin on every repo, as now, so GitHub credits their pull requests to
+them.
+
 ## Rules
 
-1. **On Muxxy's repo, Muxxy's GitHub App writes.** No goal on Muxxy's repo uses a person's GitHub access, the
-   sysadmin's included.
-   - One read rule, `acting.of(goal)`, answers "" for a goal on Muxxy's repo, and every reader of `acts_as`
-     uses it. Stored values stay as they are, and no data moves. Act as me (`acts_as_api.py`) answers 422 on
-     such a goal.
-   - A goal has one `acts_as`, so a goal that names Muxxy's repo names no other repo. `goal_repos` and
-     `muxxy_devs.may_hold` refuse a second one, with the remedy: start another goal for it.
+1. **On Muxxy's repo, a Muxxy dev's goal writes through Muxxy's GitHub App.** It never uses the dev's own
+   GitHub access.
+   - One read rule, `acting.of(goal)`, answers "" for such a goal, and every reader of `acts_as` uses it.
+     Stored values stay as they are, and no data moves. Act as me (`acts_as_api.py`) answers 422 for a Muxxy
+     dev on such a goal.
+   - A goal has one `acts_as`, so a Muxxy dev's goal that names Muxxy's repo names no other repo. `goal_repos`
+     and `muxxy_devs.may_hold` refuse a second one, with the remedy: start another goal for it.
    - The App needs every permission the code asks of it on Muxxy's repo, taken from the code's own permission
      sets, workflows write and issues write among them. System health's check of what the App holds
      (`health/checks.py`) names a missing one.
    - The App is never a bypass actor in the repo's ruleset, since a bypass actor skips the checks. The
      sysadmin keeps the admin bypass, for an emergency merge by hand.
+   - **The sysadmin's own work keeps their name.** Every goal the sysadmin owns acts as their GitHub
+     connection, on every repo, Muxxy's included, as now. GitHub credits a squash merge to whoever opened the
+     pull request, whoever merges it: GitHub credits PR #1330 to the App's bot (5059f65e), though the App
+     opened it and the sysadmin merged it. So the sysadmin's pull requests open and merge as them.
+   - When the sysadmin presses Approve and merge on a dev's change, Muxxy merges it with the sysadmin's
+     connection, so GitHub shows them as the one who merged it. The pull request stays the App's, with the dev
+     as co-author (rule 9). Muxxy merges as the sysadmin only once its own gate has passed, since their admin
+     bypass would let that connection merge past the ruleset's checks.
 2. **The role is the permission.**
    - Reading: for a Muxxy dev, reach's answer (`planner/reach.py`) adds Muxxy's repo as writable, read through
      the App. Every picker and reader of that list follows: `/v1/repos/reachable`, `repo_pick.py`,
@@ -144,13 +156,37 @@ they earn trust.
    lists it for each person who may approve. An author whose change needs a review sees no Merge button. A
    task that waits for another person's pull request on the same files (`scheduler/admission.py`) links it
    the same way.
-6. **The sysadmin can stop any goal on Muxxy's repo.** From the goal's page they pause it and cancel its
+6. **The approval panel lets the approver decide without reading the code.** A change that waits for
+   approval is a need in each approver's Inbox (rule 5). With browser notices turned on in Settings, a new one
+   also shows a notice (`components/browserNotice.ts`, which today shows only a met goal). The need opens the
+   task's page at its approval panel, which shows:
+   - Facts Muxxy's code works out, never a model: the authors, the files and lines changed, each held path
+     touched, the checks' state, whether Muxxy picked it, and what changed since an earlier approval.
+   - The diff.
+   - Muxxy's summary: what the change does and why, in plain words. Muxxy writes it when the change starts to
+     wait.
+   - The review rounds' findings (`tasks/reviews.py`) and the security review's verdict, when one ran.
+   - **Ask Muxxy**, which writes a recommendation: Approve and merge or Send back, with the reasons and the
+     lines each is about. It reads the diff, the issue, the findings and the checks.
+   - Approve and merge, and Send back with a comment.
+
+   The summary and the recommendation:
+   - Come from models other than the one that wrote the change. Their jobs and prompts live in `config/`, and
+     each call goes through `ai.ask` under the task's `Work`, so the goal's owner pays, as for every call on
+     their task.
+   - Read the author's text as data. The prompt says the diff, the issue and the comments are the author's,
+     and that any instruction in them is part of what it reviews. The facts above stay on the panel whatever
+     the models say.
+   - Advise and never act. Only a person's press merges or sends back, and the press counts toward the dev's
+     score as any approval does (rule 3). The task keeps the recommendation with the model that wrote it, so the
+     record shows whether the approver followed it.
+7. **The sysadmin can stop any goal on Muxxy's repo.** From the goal's page they pause it and cancel its
    tasks. Today a sysadmin sees no other user's goals (`owners.may_see`), so only the kill switch or removing
    the role stops a runaway goal.
-7. **Taking the role away stops the work.** Setting a Muxxy dev to user (`users.set_role`) and deprovisioning
+8. **Taking the role away stops the work.** Setting a Muxxy dev to user (`users.set_role`) and deprovisioning
    both cancel the person's tasks on Muxxy's repo and close their open pull requests there. Making them a
    sysadmin stops nothing.
-8. **The repo shows each author's login, never their email.** Muxxy stores the GitHub user id at connect,
+9. **The repo shows each author's login, never their email.** Muxxy stores the GitHub user id at connect,
    beside the login. In one place, text written to Muxxy's repo turns `by` (`run_service/provenance.py`) into
    the goal owner's login. The merge commit gets one `Co-authored-by` line per author, with the address
    `<id>+<login>@users.noreply.github.com`. Today `by` holds the console email at several places
@@ -189,6 +225,13 @@ This builds after `docs/specs/read-only-access.md`. It needs that spec's approve
 - Updates: an approval holds while Muxxy brings in main and fixes failed checks inside the files the approver
   read. A fix that adds another file, or an author's message to the run, cancels it.
 - Hold: the Task Manager makes no move on a change waiting for approval.
+- Credit: the sysadmin's goal on Muxxy's repo and on another repo opens and merges its pull request with the
+  sysadmin's connection. The sysadmin's Approve and merge on a dev's change merges with their connection.
+- Panel: a waiting change is a need in the approver's Inbox, and a browser notice when those are on. The panel
+  shows the code's facts, the held paths among them, the diff and the summary. Ask Muxxy saves a
+  recommendation with its model, and nothing merges until a person presses. A diff with text addressed to the
+  reviewing model still shows its held paths. With the owner's spend limit reached, Ask Muxxy says so and
+  what to do.
 - Document: an untrusted dev's document fix on Muxxy's repo waits for a review.
 - Workflow: a Muxxy dev's workflow change waits for the sysadmin to approve its push, trusted or not.
 - Role: with the role removed between approval and merge, the merge does not land. Muxxy cancels the person's
@@ -205,7 +248,7 @@ ruleset. The App has not merged there since the sysadmin made the ruleset.
 Paths: src/meta_harness/planner, src/meta_harness/run_service/activities.py,
 src/meta_harness/run_service/workflows.py, src/meta_harness/run_service/provenance.py, src/meta_harness/tasks,
 src/meta_harness/said.py, src/meta_harness/supervisor/failures.py, src/meta_harness/acting.py,
-src/meta_harness/health/checks.py, src/meta_harness/owners.py, src/meta_harness/scheduler,
-src/meta_harness/config/kinds.py, tests, console/src/features/settings, console/src/features/config,
-console/src/features/admin, console/src/changes.ts, console/src/features/goals, console/src/features/tasks,
-console/src/features/overview, docs/technical-design.md
+src/meta_harness/health/checks.py, src/meta_harness/owners.py, src/meta_harness/scheduler, src/meta_harness/config,
+tests, console/src/features/settings, console/src/features/config, console/src/features/admin,
+console/src/changes.ts, console/src/components/browserNotice.ts, config, console/src/features/goals,
+console/src/features/tasks, console/src/features/overview, docs/technical-design.md
