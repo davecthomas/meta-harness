@@ -83,9 +83,9 @@ def test_on_a_fresh_database_the_first_save_seeds_every_kind_without_waiting(cli
 
 
 def test_on_a_fresh_database_a_first_save_refused_for_its_amounts_answers_at_once(client, monkeypatch):
-    """The task policy's check names the Advanced size limits in dollars while the save holds its uncommitted seed of
-    Advanced. Text that read the display setting there would ask a second connection for Advanced, which waits on
-    that seed for good, so a save's text writes in SAVE_LOCALE (advanced.py)."""
+    """The task policy's check names the Advanced size limits in dollars, with display.py, while the save holds its
+    uncommitted seed of Advanced. display.py reads its settings settled, so the save answers at once: the usual read
+    would ask a second connection for Advanced, which waits on that seed for good."""
     monkeypatch.setattr(display, "_held", None)
     refused = client.put("/v1/config/task_policy", json={"document": {**POLICY, "max_task_usd": "30.00"}})
     assert refused.status_code == 422, refused.text

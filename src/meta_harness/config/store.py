@@ -241,10 +241,7 @@ def raise_shipped_size_limits(conn: psycopg.Connection) -> list[dict[str, Any]]:
                 extra={"problem": "setup", "fix_at": "config:task_policy"},
             )
             return []
-        from meta_harness.config.advanced import SAVE_LOCALE
-
-        # Written while the task policy's lock is held, so in SAVE_LOCALE, which says why.
-        raises = ", ".join(f"{size} to {display.money(raised[size], locale=SAVE_LOCALE)}" for size in sorted(raised))
+        raises = ", ".join(f"{size} to {display.money(raised[size])}" for size in sorted(raised))
         note = f"{SIZE_LIMITS_RAISED}: {raises}"
         return [_insert(conn, kind, changed, SHIPPED_BY, note, "shipped", None)]
 

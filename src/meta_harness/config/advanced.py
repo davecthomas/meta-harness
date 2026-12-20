@@ -594,27 +594,15 @@ MOVED: dict[str, tuple[str, str]] = {
 }
 
 
-# The locale of the values a configuration save's text writes: its check's reasons, the seed's and add_moved's, and
-# the note of a version saved at startup. A save writes that text inside its transaction, which on a fresh database
-# holds an uncommitted seed of Advanced, and add_moved holds Advanced's lock while it checks. Reading the display
-# setting there asks a second connection for Advanced, which waits on that seed for good. So it is en-US.
-SAVE_LOCALE = display.DEFAULT_LOCALE
-
-
-def _dollars(amount: Decimal) -> str:
-    """An amount as a reason writes it: "$1,000.00"."""
-    return display.money(amount, locale=SAVE_LOCALE)
-
-
 def _shown(kind: str, number: Decimal) -> str:
     """A number of a type as a reason writes it."""
     if kind == AMOUNT:
-        return _dollars(number)
+        return display.money(number)
     if kind == WHOLE_DOLLARS:
-        return display.money_whole(number, locale=SAVE_LOCALE)
+        return display.money_whole(number)
     if kind == PERCENT:
-        return display.percent(number, locale=SAVE_LOCALE)
-    return display.number(number, locale=SAVE_LOCALE)
+        return display.percent(number)
+    return display.number(number)
 
 
 def _number(kind: str, given: Any) -> Decimal | None:
@@ -808,7 +796,7 @@ def _said_default(setting: Setting, default: Any) -> str:
     if setting.type == SIZES and not default:
         return setting.said_default or "none"
     if setting.type == AMOUNT and isinstance(default, Decimal):
-        return _dollars(default)
+        return display.money(default)
     return json.dumps(default, default=str)
 
 

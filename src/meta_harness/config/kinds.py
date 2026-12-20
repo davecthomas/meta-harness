@@ -418,22 +418,16 @@ def _under_size_limits(ceiling: Decimal, advanced: dict[str, Any]) -> list[str]:
             above.append((size, amount))
     if not above:
         return []
-    from meta_harness.config.advanced import SAVE_LOCALE
-
-    def usd(amount: Decimal) -> str:
-        # Written inside the save's transaction, so in SAVE_LOCALE, which says why.
-        return display.money(amount, locale=SAVE_LOCALE)
-
     if len(above) == 1:
         size, amount = above[0]
-        limits_said = f"the {usd(amount)} spend limit of a {size} task"
+        limits_said = f"the {display.money(amount)} spend limit of a {size} task"
     else:
-        sizes = [f"{size} ({usd(amount)})" for size, amount in above]
+        sizes = [f"{size} ({display.money(amount)})" for size, amount in above]
         limits_said = f"the spend limits of {', '.join(sizes[:-1])} and {sizes[-1]} tasks"
     highest = max(amount for _, amount in above)
     return [
-        f"max_task_usd is {usd(ceiling)}, below {limits_said} on the Advanced tab. Lower Task spend limit by size "
-        f"there first, or keep max_task_usd at {usd(highest)} or more"
+        f"max_task_usd is {display.money(ceiling)}, below {limits_said} on the Advanced tab. Lower Task spend limit by size "
+        f"there first, or keep max_task_usd at {display.money(highest)} or more"
     ]
 
 
