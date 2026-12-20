@@ -23,6 +23,7 @@
     GET        /v1/costs                      costs over time, by source, goal, model and more (costs/api.py)
     GET, PUT   /v1/me/settings                the signed-in user's own settings
     GET        /v1/activity                   one year's activity on Muxxy's pull requests, by repo, for the Activity tab
+    GET        /v1/activity/merged            the pull requests Muxxy has merged, per bucket and repo, for the Activity tab
     GET        /v1/overview/report            the planner's report on all running goals (overview.py)
     GET        /v1/overview/spend-today       what every task spent today (UTC), and the five that cost the most
     POST       /v1/overview/ask               answer the operator's question about the work from the same record
@@ -3260,6 +3261,25 @@ def create_app(
             build,
             kinds=("task", "goal") if current else (),
             seconds=None if current else 3600,
+        )
+
+    merged_answers = kept.Answers()
+
+    @app.get("/v1/activity/merged")
+    def merged_pull_requests(tz: str | None = None, who: str = Depends(operator)) -> dict:
+        """The pull requests Muxxy has merged, in every repo and all time, for the chart on the Repos page's Activity
+        tab: the total, and each repo's count per bucket from the first merge to today, dated in the time zone tz
+        names (activity.merged). Every repo a task opened a pull request in can show, as on GET /v1/activity. The
+        answer is kept by zone, day and who may see it until a task changes, since a merge is a task's event."""
+        zone = activity.zone_of(tz)
+
+        def build() -> tuple[dict, bool]:
+            with inbound.reading("the tasks", "Reload the page to try again"):
+                return activity.merged(cost_facts.every_task(tasks), events, tz=tz), True
+
+        today = datetime.now(zone).date().isoformat()
+        return merged_answers.answer(
+            (tz or "", today), kept.audience(owners.asking_admin(), who), build, kinds=("task",)
         )
 
     @app.patch("/v1/goals/{goal_id}")

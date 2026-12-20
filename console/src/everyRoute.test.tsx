@@ -49,6 +49,7 @@ const MISLEADS = /needs you|retry|merge|reconnect|open the fix task|checks fail/
 // with why. A string that is one of these, whole, is not weighed.
 const NAMES: [RegExp, string][] = [
   [/^Merged( \d+)?$/, "the Activity tab's legend names the state Merged, with its count"],
+  [/^Pull requests merged per (day|week|month) from [\d-]+ to [\d-]+, \d+ in all$/, "the Activity tab's chart of the pull requests merged, named by its span and its count"],
   [/^Needs you$/, "the Overview's heading for its list, drawn over an empty list too"],
   [/^Clearing a task marks it done if its pull request merged, and cancels it if not\. The pull request stays on GitHub\.$/, "the Pull request open tab's own note on what Clear does, drawn whenever the tab lists a task"],
   [/^Muxxy asks you before it retries a task or sends one back\. You merge every pull request yourself\.$/, "the goal's own autonomy setting, described on its Settings tab"],

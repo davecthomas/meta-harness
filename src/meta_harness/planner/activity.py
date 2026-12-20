@@ -1,4 +1,5 @@
-"""The repos' pull requests and days of activity, for the Repos page's Activity tab.
+"""The repos' pull requests and days of activity, and the pull requests Muxxy has merged, for the Repos page's
+Activity tab.
 
 A pull request is the one a task opened. Its facts come from their owners:
 the task's pull request URL and times from the Task API, and its events from
@@ -6,11 +7,13 @@ the events recorded on it. No query reads another component's tables. What the w
 Performance page's, from GET /v1/costs.
 """
 
+from collections.abc import Callable
 from datetime import date, datetime, timezone, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from meta_harness import errors
+from meta_harness.costs import series
 from meta_harness.planner import actions
 from meta_harness.planner.progress import EventReader
 from meta_harness.supervisor import pulls
@@ -25,6 +28,8 @@ EVENT_TYPES = (
 )
 # The counts a day holds, each from the event kind that makes it.
 COUNTS = ("pushes", "opened", "merged", "closed", "reviews", "goals_met")
+# The one event the merged pull requests are counted from.
+MERGE_TYPES = ("pull_request_merged",)
 
 
 class UnknownZone(errors.YoursToFix):
@@ -49,16 +54,14 @@ TASKS_PER_READ = 100
 EVENTS_PER_READ = 5000
 
 
-def _events(reader: EventReader, task_ids: list[str]) -> dict[str, list[dict]]:
-    """Each task's attempts and pull request events, in position order."""
+def _events(reader: EventReader, task_ids: list[str], types: tuple[str, ...] = EVENT_TYPES) -> dict[str, list[dict]]:
+    """Each task's events of these types, in position order: by default its attempts and pull request events."""
     by_task: dict[str, list[dict]] = {}
     for start in range(0, len(task_ids), TASKS_PER_READ):
         chunk = ",".join(task_ids[start : start + TASKS_PER_READ])
         position = 0
         while True:
-            page = reader.read(
-                from_position=position, limit=EVENTS_PER_READ, task_id=chunk, event_type=",".join(EVENT_TYPES)
-            )
+            page = reader.read(from_position=position, limit=EVENTS_PER_READ, task_id=chunk, event_type=",".join(types))
             for event in page["events"]:
                 by_task.setdefault(event.get("task_id") or "", []).append(event)
             if len(page["events"]) < EVENTS_PER_READ:
@@ -114,10 +117,10 @@ def _tally(days: dict[str, dict[str, int]], event: dict, zone: tzinfo, first: da
     if not first <= day <= last:
         return False
     kind = event["event_type"]
+    # A merge is counted apart, by merged_by_day, as the merged pull requests' own read counts it.
     adds = {
         "pushes": int(_is_push(event)),
         "opened": int(kind == "pull_request_opened"),
-        "merged": int(kind == "pull_request_merged"),
         "closed": int(kind == "pull_request_closed"),
         "reviews": int(kind == "pull_request_reviewed"),
         "goals_met": int(kind == "goal_met"),
@@ -128,6 +131,31 @@ def _tally(days: dict[str, dict[str, int]], event: dict, zone: tzinfo, first: da
     for key, count in adds.items():
         mine[key] += count
     return True
+
+
+def merged_by_day(
+    tasks: list[dict], events: dict[str, list[dict]], zone: tzinfo, group: Callable[[dict], str]
+) -> dict[str, dict[date, int]]:
+    """How many pull requests merged on each day, dated in the viewer's zone, for each group of tasks that group
+    names, such as a repo. Both the days of activity and the merged pull requests' read count merges here.
+
+    Each pull_request_merged event of a task is one pull request merged: the event's id names the task and the pull
+    request (sweep.py _emit_end), so a merge the run and the sweep both record is one event. A task reopened after
+    its pull request merged has the merge of its second pull request as well."""
+    counts: dict[str, dict[date, int]] = {}
+    for task in tasks:
+        for event in events.get(task["id"], []):
+            if event["event_type"] != "pull_request_merged" or not event.get("time_utc"):
+                continue
+            day = datetime.fromisoformat(event["time_utc"]).astimezone(zone).date()
+            mine = counts.setdefault(group(task), {})
+            mine[day] = mine.get(day, 0) + 1
+    return counts
+
+
+def repo_of(task: dict) -> str:
+    """The repo a task's work counts under. A repo's name is the same in any case."""
+    return task["repo"].lower()
 
 
 def pr_state(task: dict, events: list[dict]) -> str:
@@ -248,10 +276,10 @@ def activity(
     goal_repos: dict[str, set[str]] = {}
     for task in recent:
         mine = events.get(task["id"], [])
-        repo_days = counted.setdefault(task["repo"].lower(), {})
+        repo_days = counted.setdefault(repo_of(task), {})
         tallied = [_tally(repo_days, event, zone, first, last) for event in mine]
         if task.get("goal_id"):
-            goal_repos.setdefault(str(task["goal_id"]), set()).add(task["repo"].lower())
+            goal_repos.setdefault(str(task["goal_id"]), set()).add(repo_of(task))
         # The opening and the end of the pull request the task holds now, not of one it had before.
         own = pulls.of_pull_request(mine, task["pr_url"])
         opened = next((e for e in own if e["event_type"] == "pull_request_opened"), None)
@@ -262,6 +290,10 @@ def activity(
         )
         contributed[task["id"]] = contributed_at(opened_at, mine)
         prs.append({"task_id": task["id"], "repo": task["repo"], "opened_at": opened_at, "active": active})
+    for repo, merges in merged_by_day(recent, events, zone, repo_of).items():
+        for day, count in merges.items():
+            if first <= day <= last:
+                counted[repo].setdefault(day.isoformat(), dict.fromkeys(COUNTS, 0))["merged"] += count
     # A goal met counts in each repo where it has a pull request.
     seen: set[str] = set()
     for event in _goal_met_events(reader, sorted(goal_repos)) if goal_repos else []:
@@ -278,4 +310,47 @@ def activity(
         "first_year": first_year,
         "total": sum(pr["active"] for pr in prs),
         "repos": _by_repo(prs, contributed, counted),
+    }
+
+
+def merged(
+    tasks: list[dict], reader: EventReader, now: datetime | None = None, tz: str | None = None
+) -> dict[str, Any]:
+    """The pull requests Muxxy has merged, in every repo and all time, for the Activity tab's chart: the total, and
+    for each repo how many merged in each bucket from the day the first one merged to today, dated in the viewer's
+    zone (tz, UTC when none). The bucket follows the span (series.bucket_for), and the buckets are the Performance
+    page's (series.buckets), so both charts follow one rule. A bucket with no merge counts 0. The repos come most
+    merged first, then by name, each with its newest task's spelling.
+
+    Merges are counted as the days of activity count them (merged_by_day), from the tasks with a pull request and
+    only their pull_request_merged events, so the read stays small."""
+    zone = zone_of(tz)
+    today = (now or datetime.now(timezone.utc)).astimezone(zone).date()
+    with_pr = sorted((t for t in tasks if t.get("pr_url")), key=lambda t: datetime.fromisoformat(t["created_at"]))
+    events = _events(reader, [t["id"] for t in with_pr], MERGE_TYPES) if with_pr else {}
+    by_repo = {
+        repo: {day: count for day, count in merges.items() if day <= today}
+        for repo, merges in merged_by_day(with_pr, events, zone, repo_of).items()
+    }
+    first = min((day for merges in by_repo.values() for day in merges), default=today)
+    bucket = series.bucket_for(first, today)
+    starts = series.buckets(first, today, bucket) if any(by_repo.values()) else []
+    index = {start: n for n, start in enumerate(starts)}
+    names = {repo_of(task): task["repo"] for task in with_pr}
+    repos = []
+    for repo, merges in by_repo.items():
+        counts = [0] * len(starts)
+        for day, count in merges.items():
+            counts[index[series.bucket_start(day, bucket)]] += count
+        if any(counts):
+            repos.append({"repo": names[repo], "total": sum(counts), "merged": counts})
+    repos.sort(key=lambda r: r["repo"].lower())
+    repos.sort(key=lambda r: r["total"], reverse=True)
+    return {
+        "total": sum(r["total"] for r in repos),
+        "bucket": bucket,
+        "from": first.isoformat(),
+        "to": today.isoformat(),
+        "buckets": [start.isoformat() for start in starts],
+        "repos": repos,
     }

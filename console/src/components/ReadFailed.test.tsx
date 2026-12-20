@@ -39,7 +39,8 @@ test.each([
       <MemoryRouter>{section}</MemoryRouter>
     </MantineProvider>,
   );
-  expect((await screen.findByTestId("read-failed")).textContent).toMatch(said);
+  // A page with more than one section that failed says so in each: the Activity tab's merges and its year.
+  await vi.waitFor(() => expect(screen.getAllByTestId("read-failed").some((f) => said.test(f.textContent ?? ""))).toBe(true));
 });
 
 test("what an error said of itself shows under Details, and a read with nothing more shows no Details", () => {
