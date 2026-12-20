@@ -104,8 +104,8 @@ test("Spent today shows the planner's figure and its top tasks, and reads no eve
   });
   render(<MantineProvider theme={theme}><MemoryRouter><TodaySpend /></MemoryRouter></MantineProvider>);
   const tile = await screen.findByTestId("today-spend");
-  expect(tile.textContent).toContain("$2,512.50");
-  expect(within(tile).getByTestId("today-top-total").textContent).toBe("Total of these 2: $2,012.25");
+  expect(tile.textContent).toContain("$2512.50");
+  expect(within(tile).getByTestId("today-top-total").textContent).toBe("Total of these 2: $2012.25");
   expect(asked.filter((url) => url.startsWith("/v1/events"))).toEqual([]);
 });
 

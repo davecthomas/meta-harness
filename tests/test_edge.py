@@ -63,15 +63,6 @@ def test_every_path_the_console_calls_has_a_route(tmp_path):
     assert unrouted == [], "add each to ROUTES in meta_harness/edge/app.py, with the service that owns it"
 
 
-def test_how_numbers_and_dates_read_goes_to_the_planner_for_anyone_signed_in(tmp_path):
-    """Every page writes numbers and dates in the locale the services write in, so a person who is no admin reads it
-    too, unlike the rest of the configuration."""
-    both = ("dave@example.com", "ann@example.com")
-    client, seen = _edge(tmp_path, identity="ann@example.com", operators=both, admins=("dave@example.com",))
-    assert client.get("/v1/display").status_code == 200
-    assert [(r.url.port, r.url.path, r.headers["X-MH-Role"]) for r in seen] == [(8303, "/v1/display", "user")]
-
-
 def test_the_overview_report_and_ask_go_to_the_planner(tmp_path):
     client, seen = _edge(tmp_path)
     assert client.get("/v1/overview/report?since=2025-01-01T00:00:00Z").status_code == 200

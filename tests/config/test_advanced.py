@@ -365,7 +365,6 @@ def test_every_type_the_list_may_hold_is_checked(monkeypatch):
             {"small": 100, "large": 400},
             {"small": 0},
         ),
-        advanced.CHOICE: (setting("k", advanced.CHOICE, choices=lambda: ["one", "two"]), "two", "three"),
     }
     assert set(tried) | {advanced.AMOUNT} == set(advanced.TYPES)
     monkeypatch.setattr(advanced, "SETTINGS", {s.key: s for s, _, _ in tried.values()})
@@ -462,8 +461,6 @@ TAKEN = {
     "label_watch_seconds": (0, 0),
     "updates_min_seconds": (30, 30),
     "overview_min_seconds": (60, 60),
-    "locale": ("de-DE", "de-DE"),
-    "time_zone": ("Europe/Berlin", "Europe/Berlin"),
 }
 REFUSED = {
     "model_calls_day_usd": (0, 1001, 2.5, "100"),
@@ -491,8 +488,6 @@ REFUSED = {
     "label_watch_seconds": (30, 3601, -1, 1.5),
     "updates_min_seconds": (0, -5, 1.5),
     "overview_min_seconds": (0, "300"),
-    "locale": ("de_DE", "Klingon", "", 5),
-    "time_zone": ("Mars/Base", "america/chicago", None),
 }
 
 
@@ -618,13 +613,3 @@ def test_the_tab_is_served_what_it_needs_for_a_number_shown_as_a_switch_and_a_ra
     assert served["merge_wait_minutes"]["switch_on"] == 60
     assert served["label_watch_seconds"]["or_zero"] is True and served["label_watch_seconds"]["least"] == "60"
     assert served["default_overage_percent"]["default"] == 10
-
-
-def test_a_choice_setting_serves_every_value_a_save_takes():
-    served = advanced.served({}, {})
-    assert served["locale"]["type"] == "choice" and served["locale"]["default"] == "en-US"
-    assert {"en-US", "de-DE"} <= set(served["locale"]["choices"])
-    assert served["time_zone"]["default"] == "America/Chicago" and "Europe/Berlin" in served["time_zone"]["choices"]
-    assert advanced.check({"time_zone": "Mars/Base"}) == [
-        'time_zone must be a value from its list on the Advanced tab, such as "America/Chicago"'
-    ]

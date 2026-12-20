@@ -73,6 +73,11 @@ export interface AiModelsPage {
 // it out, and the highest a save takes. A service from before them serves none, and the fields then name no amount.
 export type SpendCeilings = Record<"max_goal_usd" | "max_task_usd", { default: string; most: string }>;
 
+// An Advanced setting's default and range, as GET /v1/config serves them by key (config/advanced.py `served`). A
+// number type's values are text: least, with above when a value must be above it, and most. A size setting serves
+// each size's default, and falls_to names the setting a size left empty takes. or_zero: 0 is taken too, below least.
+// switch_on: a whole number the tab shows as a switch, which stores this when turned on and 0 when turned off. A
+// service from before the Advanced tab serves none, and each field then says "The default".
 // What a harness profile or a repo whose entry leaves its own setting out gets, as GET /v1/config serves it
 // (config/api.py): Database beside every run, and each repo's File headers and theme labels, by its name in lower case.
 export interface RepoAsDeployment {
@@ -85,12 +90,6 @@ export interface AsDeployment {
   repos: Record<string, RepoAsDeployment>;
 }
 
-// An Advanced setting's default and range, as GET /v1/config serves them by key (config/advanced.py `served`). A
-// number type's values are text: least, with above when a value must be above it, and most. A size setting serves
-// each size's default, and falls_to names the setting a size left empty takes. or_zero: 0 is taken too, below least.
-// switch_on: a whole number the tab shows as a switch, which stores this when turned on and 0 when turned off.
-// choices: every value a choice setting takes, which its field offers. A service from before the Advanced tab
-// serves none, and each field then says "The default".
 export interface AdvancedServed {
   type: string;
   section: string;
@@ -103,15 +102,6 @@ export interface AdvancedServed {
   falls_to?: string;
   or_zero?: boolean;
   switch_on?: number;
-  choices?: string[];
-}
-
-// How numbers, money, dates and times read, as GET /v1/display serves them to every signed-in person: the Advanced
-// settings locale and time_zone, defaults included. The console writes in the locale (display.ts), and dates and
-// times in the viewer's own time zone.
-export interface DisplaySettings {
-  locale: string;
-  time_zone: string;
 }
 
 // The config feature's calls; src/api.ts spreads them into `api`.
@@ -144,8 +134,6 @@ export const configApi = {
   // ref (the default branch when empty). Saves nothing; a 422 says why the repository cannot be listed.
   skillSource: (url: string, ref?: string) => read<SkillSource>(`/v1/config/skills/source${query({ url, ref })}`, { on: [] }),
   config: (kind: ConfigKind) => read<ConfigVersion>(`/v1/config/${kind}`, { on: ["config"] }),
-  // A saved Advanced setting is a configuration change, which every console hears, so each reads it again.
-  display: () => read<DisplaySettings>("/v1/display", { on: ["config"] }),
   configVersions: (kind: ConfigKind) =>
     read<ConfigVersion[]>(`/v1/config/${kind}/versions`, { on: ["config"] }, (r: unknown) => listed(r, "versions")),
   // Each answers the version it made active, which the page shows at once.

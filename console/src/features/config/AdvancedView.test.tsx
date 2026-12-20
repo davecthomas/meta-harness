@@ -2,7 +2,7 @@ import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { AdvancedView, CHOICES_UNLISTED, LABELS_UNLISTED } from "./AdvancedView";
+import { AdvancedView, LABELS_UNLISTED } from "./AdvancedView";
 import { viewOnly, type Staging } from "./ConfigViews";
 import type { AdvancedServed } from "./api";
 import { setIn } from "./staging";
@@ -43,8 +43,6 @@ const SERVED: Record<string, AdvancedServed> = {
   security_alert_label: { type: "label", section: "pull_requests", default: "muxxy-health-security" },
   label_watch_seconds: { type: "seconds", section: "timing", default: 300, least: "60", above: false, most: "3600", or_zero: true },
   updates_min_seconds: { type: "seconds", section: "timing", default: 90, least: "0", above: true },
-  locale: { type: "choice", section: "display", default: "en-US", choices: ["de-DE", "en-GB", "en-US"] },
-  time_zone: { type: "choice", section: "display", default: "America/Chicago", choices: ["America/Chicago", "Europe/Berlin", "UTC"] },
 };
 
 const DOCUMENT = { max_usd_by_size: { small: "10.00", medium: "25.00", large: "50.00" } };
@@ -70,13 +68,6 @@ function show(node: React.ReactNode) {
   return render(<MantineProvider theme={theme}>{node}</MantineProvider>);
 }
 
-// Types a value into a choice's field, which offers its list in a box beside it, and presses Enter.
-function choose(name: string, value: string) {
-  const input = screen.getByRole("combobox", { name });
-  fireEvent.change(input, { target: { value } });
-  fireEvent.keyDown(input, { key: "Enter" });
-}
-
 // Types a value into a field and presses Enter.
 function enter(name: string, value: string) {
   const input = screen.getByLabelText(name);
@@ -95,7 +86,7 @@ function respond(body: unknown, status = 200) {
 
 test("each setting shows its value, or the served default, in its section", () => {
   show(<Staged start={{ max_usd_by_size: { small: "10.00", large: "50.00" } }} />);
-  for (const name of ["Spending", "Planning", "Tasks and runs", "Pull requests and files", "Timing", "Numbers and dates"]) {
+  for (const name of ["Spending", "Planning", "Tasks and runs", "Pull requests and files", "Timing"]) {
     expect(screen.getByRole("heading", { name })).toBeTruthy();
   }
   expect(screen.getByText("Small: $10.00 per task")).toBeTruthy();
@@ -112,8 +103,6 @@ test("each setting shows its value, or the served default, in its section", () =
   expect(screen.getByText("300 seconds, the default")).toBeTruthy();
   expect(screen.getByText("90 seconds, the default")).toBeTruthy();
   expect(screen.getByText("muxxy-health-security, the default")).toBeTruthy();
-  expect(screen.getByText("en-US, the default")).toBeTruthy();
-  expect(screen.getByText("America/Chicago, the default")).toBeTruthy();
   expect(screen.getByRole("button", { name: "What Task spend limit by size is" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "What Task spend limit with no size is" })).toBeTruthy();
 });
@@ -477,42 +466,4 @@ test("a link to a size setting opens its first size", () => {
   show(<Staged field="max_usd_by_size" />);
   expect(screen.getByLabelText("Task spend limit by size, small")).toBeTruthy();
   expect(screen.queryByLabelText("Task spend limit by size, medium")).toBeNull();
-});
-
-test("a choice is picked from the list the service serves, refused off it, and emptied back to the default", async () => {
-  show(<Staged />);
-  fireEvent.click(screen.getByRole("button", { name: "Edit Time zone" }));
-  const input = screen.getByRole("combobox", { name: "Time zone" });
-  fireEvent.focus(input);
-  fireEvent.change(input, { target: { value: "Euro" } });
-  expect(await screen.findByText("Europe/Berlin")).toBeTruthy();
-  choose("Time zone", "Mars/Base");
-  expect(await screen.findByText(/Muxxy has no time zone named Mars\/Base/)).toBeTruthy();
-  expect("time_zone" in staged()).toBe(false);
-  choose("Time zone", "europe/berlin");
-  await waitFor(() => expect(staged().time_zone).toBe("Europe/Berlin"));
-
-  fireEvent.click(screen.getByRole("button", { name: "Edit Time zone" }));
-  choose("Time zone", "");
-  await waitFor(() => expect("time_zone" in staged()).toBe(false));
-});
-
-test("a saved choice the list no longer holds is marked", () => {
-  show(<Staged start={{ locale: "xx-NOPE" }} />);
-  expect(rowOf("locale").getByText("Muxxy has no locale named xx-NOPE")).toBeTruthy();
-});
-
-test("a choice whose list the service did not send still takes a typed value", async () => {
-  const { choices: _, ...unlisted } = SERVED.locale;
-  show(<Staged served={{ ...SERVED, locale: unlisted }} />);
-  fireEvent.click(screen.getByRole("button", { name: "Edit Number and date format" }));
-  expect(screen.getByRole("combobox", { name: "Number and date format" }).getAttribute("placeholder")).toBe("Type its name");
-  choose("Number and date format", "fr-FR");
-  await waitFor(() => expect(staged().locale).toBe("fr-FR"));
-  expect(CHOICES_UNLISTED).toMatch(/type the value exactly/);
-});
-
-test("a link to a choice opens its field", () => {
-  show(<Staged field="locale" />);
-  expect(screen.getByRole("combobox", { name: "Number and date format" })).toBeTruthy();
 });
