@@ -280,7 +280,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
   const counted = props.issues.filter(hasCard);
   const done = counted.filter((i) => columnOf(i) === "done").length;
   // A canceled task is never done, unless its issue closed elsewhere (the planner puts that one in Done).
-  const canceled = counted.filter((i) => i.task_status === "canceled" && columnOf(i) !== "done").length;
+  const canceled = counted.filter((i) => (i.shown ?? i.task_status) === "canceled" && columnOf(i) !== "done").length;
   const spent = props.goal && perMonth(props.goal) ? spentOf(props.goal) : Object.values(props.spend).reduce((a, b) => a + b, 0);
   const budget = props.budget ? Number(props.budget) : null;
   const projected = projection(spent, done, counted.length);
