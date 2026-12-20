@@ -36,6 +36,7 @@ from meta_harness.planner import needs as all_needs
 from meta_harness.planner import goal_moves, splits
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
 from meta_harness.supervisor import failures, moves
+from meta_harness.tasks import kinds as task_kinds
 
 # The Board's columns: a task's stage (shown.STAGES), and Needs attention for what the list of needs asks about.
 COLUMNS = (shown.QUEUED, shown.RUNNING, shown.REVIEW, shown.DONE, "attention", shown.STOPPED)
@@ -631,3 +632,30 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
             }
         )
     return rows
+
+
+# The stage a goal's own task is for, as its card names it (the goal's stages: planner/goal_types.py).
+OWN_STAGES = {task_kinds.DOCUMENT_REVIEW: "Review", task_kinds.DOCUMENT_FIX: "Improve", task_kinds.PLAN_REVIEW: "Plan"}
+
+
+def own_stage(task: dict) -> str:
+    """The stage a task of the goal's own is for: Review, Improve or Plan; Task for any other."""
+    return OWN_STAGES.get(task_kinds.of(task)) or ("Plan" if task.get("task_type") == "plan" else "Task")
+
+
+def own_link(task: dict) -> dict:
+    """An issue link for a task of the goal that no issue's card holds (a document's review, a planning run, a plan's
+    review), so progress.issues_progress and `place` decide its card as they do an issue's. Its ref is `task:<id>`."""
+    return {
+        "ref": f"task:{task['id']}",
+        "title": task.get("title"),
+        "repo": task.get("repo") or "",
+        "state": "closed" if task.get("status") == "closed" else "open",
+        "task_id": task["id"],
+    }
+
+
+def own_tasks(tasks: list[dict], linked: set[str]) -> list[dict]:
+    """The goal's tasks that no issue holds: its tasks, less those of an issue that left it (membership.current)
+    and those an issue's card shows (linked: their ids). The Spend tab lists the same tasks."""
+    return [t for t in tasks if t["id"] not in linked]

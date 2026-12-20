@@ -14,6 +14,8 @@ export type GoalTabProps = {
   status: string;
   // Each issue's progress, and what each task spent; null until the first read.
   progress: IssueProgress[] | null;
+  // The goal's own tasks, which no issue holds: a document's review, a planning run, a plan's review.
+  ownTasks?: IssueProgress[];
   spend: Record<string, number>;
   taskSteps: Record<string, MhEvent[]>;
   spentNow: number | undefined;

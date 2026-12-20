@@ -93,6 +93,7 @@ export function GoalPage() {
   // Each issue's progress, for the board.
   const progressRead = useData(api.goalIssuesChecked(goalId));
   const progress: IssueProgress[] | null = progressRead.data?.issues ?? null;
+  const ownTasks: IssueProgress[] | undefined = progressRead.data?.own_tasks;
   // What each task's runs spent and the goal's total, from the one place that adds it up: the same read as the
   // goal's Spend window, so the board, the budget line and that window never disagree. It is read once the goal
   // has any task. A planning task belongs to no issue, and its runs count too: a goal that only planned showed
@@ -103,7 +104,7 @@ export function GoalPage() {
   // Each running task's recorded steps, for the board's line that says what it is doing now: read again each time
   // the issues are, beside them, so the board shows without this line if the read is slow or fails.
   const [taskSteps, setTaskSteps] = useState<Record<string, MhEvent[]>>({});
-  const running = (progress ?? []).filter((i) => i.task_id && i.at_work).map((i) => i.task_id!).join(",");
+  const running = [...(progress ?? []), ...(ownTasks ?? [])].filter((i) => i.task_id && i.at_work).map((i) => i.task_id!).join(",");
   useEffect(() => {
     if (!running) return void setTaskSteps({});
     let current = true;
@@ -245,7 +246,7 @@ export function GoalPage() {
   shown.current = active;
   const reload = () => void Promise.all([load(), loadProgress()]);
   const tabProps: GoalTabProps = {
-    goal, tasks, open, status, progress, spend, taskSteps, spentNow, waiting, states, refreshed, refreshError,
+    goal, tasks, open, status, progress, ownTasks, spend, taskSteps, spentNow, waiting, states, refreshed, refreshError,
     load, loadProgress, reload, saveField, showSpend: () => goTab("spend"),
   };
   // What the goal's runs have spent, once the board has added it up: newer than the planner's last look.

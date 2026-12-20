@@ -48,7 +48,7 @@ function ListBox({ count, split, children }: { count: number; split: number; chi
 
 // The goal's work: what is stuck, failed or set aside, how far it has come, and its issues as a board, graph or table.
 export function WorkTab(props: GoalTabProps) {
-  const { goal, tasks, open, status, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
+  const { goal, tasks, ownTasks, open, status, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
   const needed = useNeededTasks();
   const byLabel = useTakesByLabel(goal);
   // Every row with its task, so the board, the graph and the table open the task, not the tracker.
@@ -62,12 +62,15 @@ export function WorkTab(props: GoalTabProps) {
   // The issues the goal works on: one that is not ready is listed apart, and is not counted as left to do.
   const working = useMemo(() => (progress ?? []).filter((i) => !i.waits_for_status && !i.set_aside), [progress]);
   // The Board and the Graph also show what the goal set aside, in Stopped; the progress counts do not.
-  const onBoard = useMemo(() => (progress ?? []).filter((i) => !i.waits_for_status), [progress]);
+  // The goal's own tasks (a document's review, a planning run) are drawn with them: they have no issue.
+  const own = useMemo(() => ownTasks ?? [], [ownTasks]);
+  const onBoard = useMemo(() => [...(progress ?? []).filter((i) => !i.waits_for_status), ...own], [progress, own]);
   // What each issue is called and was split into or from, for the table, whose rows hold neither.
   const byRef = useMemo(() => new Map((progress ?? []).map((i) => [i.ref, i])), [progress]);
   const splitFrom = useMemo(() => originals(progress ?? []), [progress]);
   // A goal's issues are all in one response; the table reads ahead through them 50 at a time.
   const issues = useMemo(() => withTasks(goal.issues ?? [], tasks) ?? [], [goal, tasks]);
+  const drawn = issues.length + own.length;
   const shown = useInfinite(
     async (offset, limit) => ({ items: issues.slice(offset, offset + limit), total: issues.length }),
     50,
@@ -105,7 +108,7 @@ export function WorkTab(props: GoalTabProps) {
       <div id="goal-issues" />
       <SectionTitle
         right={
-          issues.length > 0 && (
+          drawn > 0 && (
             <Group gap="md">
             {states && (
               <Text size="xs" c="dimmed" data-testid="states-checked">
@@ -134,8 +137,8 @@ export function WorkTab(props: GoalTabProps) {
       {progress && <GoalFailures issues={progress} tasks={tasks} need={servedNeed(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
       {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
-      <ListBox count={issues.length} split={(progress ?? []).filter((i) => !hasCard(i)).length}>
-      {issues.length > 0 && progress && shownView === "board" ? (
+      <ListBox count={drawn} split={(progress ?? []).filter((i) => !hasCard(i)).length}>
+      {drawn > 0 && progress && shownView === "board" ? (
         <GoalBoard
           issues={onBoard}
           all={progress}
@@ -156,18 +159,18 @@ export function WorkTab(props: GoalTabProps) {
             </>
           )}
         />
-      ) : issues.length > 0 && progress && shownView === "graph" ? (
+      ) : drawn > 0 && progress && shownView === "graph" ? (
         <>
           <GoalGraph issues={onBoard} all={progress} tasks={tasks} ended={!open} goalId={open ? goal.id : undefined} onRemoved={() => reload()} needs={goalNeeds} onNeedDone={reload} />
           {open && <UndoSplits goalId={goal.id} issues={working} onChanged={() => reload()} />}
         </>
-      ) : issues.length ? (
+      ) : drawn ? (
         <IssueOpensProvider issues={progress ?? []}>
         {(opener) => (
         <TaskList
           needed={needed}
           columns={{ issueState: true, waitsOn: true }}
-          rows={shown.items.map((i) => {
+          rows={[...shown.items.map((i) => {
             const read = byRef.get(i.ref);
             // A split issue whose parts run in its place has no card (hasCard): its row opens its parts, with no task
             // or status of its own, as its Graph node does.
@@ -195,9 +198,19 @@ export function WorkTab(props: GoalTabProps) {
                 </>
               ),
             };
-          })}
+          }),
+          // The goal's own tasks, which no issue holds: each opens its task, with its stage under the title.
+          ...own.map((t) => ({
+            key: t.ref,
+            testId: `issue-row-${t.ref}`,
+            task: t.task_id ? tasks[t.task_id] : undefined,
+            title: t.title ?? undefined,
+            shown: t.shown ?? undefined,
+            note: <Text size="xs" c="dimmed" data-testid="row-stage">{t.stage}</Text>,
+          }))]}
           actions={(row) => {
             const read = byRef.get(row.key);
+            if (!read && row.key.startsWith("task:")) return null;
             return (
               <>
                 {!goal.ended && read && <UndoSplit goalId={goal.id} issue={read} onChanged={() => reload()} />}

@@ -191,7 +191,7 @@ function IssueCard(props: {
         )}
         </Group>
         <Group gap={6}>
-          <IssueLink issueRef={issue.ref} mono />
+          {issue.stage ? <Text size="xs" c="dimmed" data-testid="card-stage">{issue.stage}</Text> : <IssueLink issueRef={issue.ref} mono />}
         </Group>
         <Group gap={6}>
           {/* The one status the planner serves for the issue (board.py shown_of): the Table and the task's page
@@ -453,7 +453,8 @@ function Graph(props: GraphProps) {
   // The node under the pointer or holding the keyboard.
   const [lit, setLit] = useState<string | null>(null);
   const opener = useIssueOpens();
-  if (!waits && !splits) {
+  // The goal's own tasks (issue.stage) have no order to draw, yet the graph shows them with the rest.
+  if (!waits && !splits && !props.issues.some((i) => i.stage)) {
     return (
       <Paper withBorder p="md" mb="lg" data-testid="graph-no-order">
         <Text size="sm" fw={600}>No issue here waits on another or was split into others</Text>
@@ -536,7 +537,7 @@ function Graph(props: GraphProps) {
             const panel = opensPanel(i);
             const face = (
               <>
-                <title>{`${title} (${refLabel(i.ref)}): ${standing(i, waitsOn(i))}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
+                <title>{`${title} (${i.stage ?? refLabel(i.ref)}): ${standing(i, waitsOn(i))}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
                 {/* Done and needs-you keep their border's color and width under the pointer and the keyboard. */}
                 <rect x={INSET} y={INSET} width={NODE_W - BOX_BORDER_WIDTH} height={NODE_H - BOX_BORDER_WIDTH} rx={6}
                   fill={on ? "var(--mantine-color-default-hover)" : "var(--mantine-color-body)"}
@@ -550,7 +551,7 @@ function Graph(props: GraphProps) {
                 <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 30 ? `${title.slice(0, 29)}…` : title}</text>
                 {/* A split node's line is never red: the part that needs you is, with its button below. */}
                 <text x={10} y={35} fontSize={11} fill={!split && where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, waitsOn(i))}</text>
-                <text x={10} y={50} fontSize={10} fill="var(--mantine-color-dimmed)">{refLabel(i.ref).split("/").pop()}</text>
+                <text x={10} y={50} fontSize={10} fill="var(--mantine-color-dimmed)">{i.stage ?? refLabel(i.ref).split("/").pop()}</text>
               </>
             );
             return (

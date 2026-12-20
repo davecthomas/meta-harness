@@ -3074,9 +3074,9 @@ def create_app(
         """
         goal = await asyncio.to_thread(load, goal_id)
         states = await current_states(goal)
-        shown = await asyncio.to_thread(issues_view, goal_id, goal)
+        shown, own = await asyncio.to_thread(issues_view, goal_id, goal)
         await read_missing_titles(goal, shown)
-        return {"goal_id": goal_id, "goal_status": goal["status"], **states, "issues": shown}
+        return {"goal_id": goal_id, "goal_status": goal["status"], **states, "issues": shown, "own_tasks": own}
 
     @app.get("/v1/goals/{goal_id}/cancel-effects")
     def goal_cancel_effects(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -3123,14 +3123,16 @@ def create_app(
             held = len(store.links(conn, goal["id"]))
         return watch.served(goal, events.read, held)  # pyright: ignore[reportAttributeAccessIssue]
 
-    def issues_view(goal_id: str, goal: dict | None = None) -> list[dict]:
+    def issues_view(goal_id: str, goal: dict | None = None) -> tuple[list[dict], list[dict]]:
         """The goal's issues with their tasks' facts and, given the goal, where each stands on its Board and
-        what a person may do about it (board.place)."""
+        what a person may do about it (board.place). Beside them, the goal's own tasks, the ones no issue holds
+        (a document's review, a planning run), placed by the same rules; empty without the goal."""
         with app.state.pool.connection() as conn:
             links = store.links(conn, goal_id)
         task_ids = [link["task_id"] for link in links if link["task_id"]]
         with inbound.reading("the goal's tasks", "Reload the page to try again"):
-            found = tasks.list(None, goal_id, None) if task_ids else []
+            # Every task of the goal, whether an issue holds it or not: the goal's own tasks show beside them.
+            found = tasks.list(None, goal_id, None) if goal or task_ids else []
             known = {task["id"] for task in found}
             for task_id in task_ids:
                 if task_id not in known:
@@ -3141,7 +3143,7 @@ def create_app(
             outgrown = auto_split.offers_split(links, found, events) if task_ids else set()
         rows = progress.issues_progress(links, found, recorded, outgrown, goal)
         if goal is None:
-            return rows
+            return rows, []
         try:
             # The goal's needs, from the one list (needs.py): what puts an issue in Needs attention.
             asked = needs.of_goal(goal, found) if needs.asks_of(goal) else []
@@ -3151,7 +3153,11 @@ def create_app(
                 "goal %s: could not read what it needs, for its Board: %s", goal_id, err, extra={"problem": "defect"}
             )
             asked = []
-        return board.place(goal, rows, found, asked)
+        mine = membership.current(board.own_tasks(found, set(task_ids)))
+        own = progress.issues_progress([board.own_link(t) for t in mine], mine, [], (), goal)
+        for row, task in zip(own, mine, strict=True):
+            row["stage"] = board.own_stage(task)
+        return board.place(goal, rows, found, asked), board.place(goal, own, mine, asked)
 
     @app.get("/v1/goals/{goal_id}/spend")
     def goal_spend(goal_id: str, who: str = Depends(operator)) -> dict:
