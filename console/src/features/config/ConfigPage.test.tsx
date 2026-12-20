@@ -165,7 +165,7 @@ test("a refused save shows each reason beside the value it is about, the rest on
   expect(screen.getByText("1 change not saved yet")).toBeTruthy();
 });
 
-test("Discard drops the staged changes, and Advanced: JSON opens the document with them", async () => {
+test("Discard drops the staged changes, and Edit JSON opens the document with them", async () => {
   stub(() => respond({}));
   renderPage();
 
@@ -173,7 +173,7 @@ test("Discard drops the staged changes, and Advanced: JSON opens the document wi
   fireEvent.click(await screen.findByRole("option", { name: "Fail the task", hidden: true }));
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Advanced: JSON" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit JSON" }));
   const json = (await screen.findByLabelText(/JSON/, { selector: "textarea" })) as HTMLTextAreaElement;
   expect(json.value).toContain('"on_exhausted": "fail"');
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -444,16 +444,16 @@ test("a tier's name edits in place, and a rename carries the default tier with i
   fireEvent.keyDown(name, { key: "Enter" });
 
   expect(await screen.findByText("2 changes not saved yet")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Advanced: JSON" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit JSON" }));
   const json = (await screen.findByLabelText(/JSON/, { selector: "textarea" })) as HTMLTextAreaElement;
   expect(JSON.parse(json.value)).toMatchObject({ router: { default_tier: "small", tiers: [{ name: "small" }] } });
 });
 
-test("Advanced: JSON refuses a document whose shape the view can't show, and stages nothing", async () => {
+test("Edit JSON refuses a document whose shape the view can't show, and stages nothing", async () => {
   stub(() => respond({}));
   renderPage();
 
-  fireEvent.click(await screen.findByRole("button", { name: "Advanced: JSON" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit JSON" }));
   const json = await screen.findByLabelText(/JSON/, { selector: "textarea" });
   fireEvent.change(json, { target: { value: '{"allowed": [], "jobs": {}, "router": {"tiers": "standard", "default_tier": "standard"}}' } });
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
@@ -475,4 +475,58 @@ test("a tab that is not there opens the first one, never an empty page", async (
     </MantineProvider>,
   );
   expect((await screen.findByRole("tab", { name: "AI models" })).getAttribute("aria-selected")).toBe("true");
+});
+
+// The Advanced tab, with what GET /v1/config serves for it.
+function stubAdvanced() {
+  const advanced = { ...VERSION, kind: "advanced", document: { max_usd_by_size: { small: "10.00" } } };
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/config") {
+      return respond({
+        source: "db",
+        kinds: [
+          { kind: "task_policy", title: "Task policy", description: "Limits.", version: 1, edited_by: "seed", created_at: VERSION.created_at },
+          { kind: "advanced", title: "Advanced", description: "Settings.", version: 1, edited_by: "seed", created_at: VERSION.created_at },
+        ],
+        advanced: { default_task_usd: { type: "amount", section: "spending", default: "10.00", least: "0.00", above: true, most: "1000.00" } },
+      });
+    }
+    if (url === "/v1/config/advanced") return respond(advanced);
+    if (url === "/v1/config/advanced/versions") return respond({ versions: [advanced] });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+}
+
+test("the Advanced tab sits after Task policy, and a link to a setting opens its field", async () => {
+  stubAdvanced();
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/config?kind=advanced&field=default_task_usd"]}>
+        <ConfigPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect((await screen.findByRole("tab", { name: "Advanced" })).getAttribute("aria-selected")).toBe("true");
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Task policy", "Advanced"]);
+  expect(await screen.findByLabelText("Task spend limit with no size")).toBeTruthy();
+  expect(screen.getByText("Small: $10.00 per task")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit JSON" })).toBeTruthy();
+});
+
+test("a reader of the Advanced tab sees the values, the badge, and nothing that changes them", async () => {
+  stubAdvanced();
+  render(
+    <MantineProvider theme={theme}>
+      <AdminProvider value={false}>
+        <MemoryRouter initialEntries={["/config?kind=advanced&field=default_task_usd"]}>
+          <ConfigPage />
+        </MemoryRouter>
+      </AdminProvider>
+    </MantineProvider>,
+  );
+  expect(await screen.findByText("$10.00 per task, the default")).toBeTruthy();
+  expect(screen.getByTestId("read-only")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit JSON" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Edit / })).toBeNull();
+  expect(screen.queryByLabelText("Task spend limit with no size")).toBeNull();
 });

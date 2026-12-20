@@ -10,7 +10,8 @@ import { SideScroll } from "../../components/SideScroll";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { DataTable, ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
 import { TaskPolicyView, type Staging } from "./ConfigViews";
-import type { SpendCeilings } from "./api";
+import type { AdvancedServed, SpendCeilings } from "./api";
+import { AdvancedView } from "./AdvancedView";
 import { PlanningView } from "./PlanningView";
 import { SystemHealthView } from "./SystemHealthView";
 import { OtherHarnessesView } from "./OtherHarnessesView";
@@ -40,8 +41,11 @@ export function ConfigPage() {
   const source = config?.source ?? "db";
   const maxSandboxes = config?.max_sandboxes ?? null;
   const ceilings = config?.spend_ceilings ?? null;
+  const advanced = config?.advanced ?? null;
   // The page opens on AI models. The router's tiers are part of it now: an old link to them goes there.
   const asked = (params.get("kind") as ConfigKind) || "ai_models";
+  // A link to one setting, which its tab scrolls to and opens: `/config?kind=advanced&field=<key>`.
+  const field = params.get("field");
   const kind: ConfigKind = asked === "tiers" ? "ai_models" : asked;
   // The kinds with a tab: a repo's settings are on the Repos page, and the tiers are under AI models.
   const tabbed = (k: ConfigSummary) => k.kind !== "repos" && k.kind !== "tiers";
@@ -72,7 +76,7 @@ export function ConfigPage() {
         </SideScroll>
         {kinds.filter(tabbed).map((k) => (
           <Tabs.Panel key={k.kind} value={k.kind}>
-            <KindPanel summary={k} maxSandboxes={maxSandboxes} ceilings={ceilings} />
+            <KindPanel summary={k} maxSandboxes={maxSandboxes} ceilings={ceilings} advanced={advanced} field={k.kind === shown ? field : null} />
           </Tabs.Panel>
         ))}
       </Tabs>
@@ -80,7 +84,7 @@ export function ConfigPage() {
   );
 }
 
-export function KindPanel({ summary, maxSandboxes, ceilings }: { summary: ConfigSummary; maxSandboxes: number | null; ceilings?: SpendCeilings | null }) {
+export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field }: { summary: ConfigSummary; maxSandboxes: number | null; ceilings?: SpendCeilings | null; advanced?: Record<string, AdvancedServed> | null; field?: string | null }) {
   const { data: current, error: currentError } = useData(api.config(summary.kind));
   const { data: versions, error: versionsError } = useData(api.configVersions(summary.kind));
   // The document with the staged changes, or null while nothing is staged.
@@ -207,7 +211,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings }: { summary: Config
             </Text>
           </Stack>
           {admin ? (
-            <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Advanced: JSON</Button>
+            <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>
           ) : (
             <Badge variant="light" color="gray" tt="none" data-testid="read-only">Only an admin can change this</Badge>
           )}
@@ -237,6 +241,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings }: { summary: Config
       {summary.kind === "trackers" && <TrackersView staging={staging} />}
       {summary.kind === "planning" && <PlanningView staging={staging} />}
       {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} staging={staging} ceilings={ceilings} />}
+      {summary.kind === "advanced" && <AdvancedView staging={staging} served={advanced} field={field} />}
       {summary.kind === "system_health" && <SystemHealthView staging={staging} />}
       {summary.kind === "other_harnesses" && <OtherHarnessesView staging={staging} />}
       {summary.kind === "machine_prices" && <MachinePricesView staging={staging} />}
@@ -311,6 +316,7 @@ const KIND_NAMES: Record<ConfigKind, string> = {
   skills: "skills",
   planning: "planning",
   task_policy: "task policy",
+  advanced: "Advanced settings",
   system_health: "System health settings",
   other_harnesses: "other harnesses",
   machine_prices: "machine prices",

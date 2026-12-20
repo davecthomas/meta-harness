@@ -756,6 +756,7 @@ export const TOPICS: Topic[] = [
           ["Skills", "Instructions for a kind of work. After you import a skill, add it to a harness profile."],
           ["Planning", "Which goals get a plan, where its new tasks go, how the planner writes, and its spend limits. It also controls updates, suggested fixes and similar goals."],
           ["Task policy", "How many tasks run at once, the levels, the budget policy, and the most one goal or one task may spend. It also controls text checks, credential redaction, fix rounds and automatic steps. Wait before a fix run lets people dismiss findings first."],
+          ["Advanced", "Settings you tune, each with its default. Task spend limit by size sets what a small, medium or large task may spend. Task spend limit with no size covers a task whose issue and size set none."],
           ["System health", "How Muxxy files its own defects. [Muxxy Health](#sysadmin-health) explains each setting."],
         ],
       },
@@ -771,11 +772,11 @@ export const TOPICS: Topic[] = [
       },
       { kind: "text", text: "To use an earlier version, find it in the history and press Make active. Then press Make active again to confirm. Running tasks keep most of the settings they started with. A new limit on parallel tasks applies when Muxxy next starts tasks." },
       { kind: "text", text: "Most one goal may spend and Most one task may spend are $100 unless you set them. You can set each up to $1,000. For a goal that watches a label, Most one goal may spend caps its budget per month." },
-      { kind: "text", text: "These Task policy settings are under Advanced: JSON:" },
+      { kind: "text", text: "Each Advanced field shows its default until you set a value. Empty a field to use the default again. No size limit may pass Most one task may spend, and Muxxy holds Task spend limit with no size to it. A new size limit applies to tasks Muxxy makes after you save. Task spend limit with no size applies to tasks that start after you save." },
+      { kind: "text", text: "This Task policy setting is under Edit JSON:" },
       {
         kind: "terms",
         items: [
-          ["`max_usd_by_size`", "The default spend limits for small, medium and large tasks."],
           ["`merge_wait_minutes`", "Above 0, Muxxy repairs a default branch whose GitHub checks fail. At 0, it doesn't. Merges don't wait either way."],
         ],
       },

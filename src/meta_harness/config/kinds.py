@@ -6,7 +6,9 @@
 - `repos`: the repo registry, as in config/repos.example.json.
 - `task_policy`: the task policy, as in config/task_policy.json: how many tasks
   run at once (`max_parallel`), the review loop's reviewers and rounds, and the
-  spend limit a task gets for its issue's size (`max_usd_by_size`).
+  most one task or one goal may spend.
+- `advanced`: the Advanced settings (advanced.py), such as the spend limit a task
+  gets for its issue's size (`max_usd_by_size`), seeded from the task policy.
 - `skills`: the skills a harness profile may name, each with its files
   (skills.py), seeded from config/skills/.
 - `system_health`: the sysadmin's System health settings, as in
@@ -260,12 +262,28 @@ def default_task_ceiling() -> Decimal:
     return Decimal(TASK_SPEND_CEILING_USD)
 
 
-def check_size_limits(limits: Any, ceiling: Decimal | None = None) -> list[str]:
-    """Problems with a task policy's max_usd_by_size: an object from issue size to a finite dollar amount above 0
-    and at most ceiling, the most one task may spend (the task service refuses a task's limit above it), as a
-    string or a number. Left out, or a size left out: a task of that size gets no spend limit from its size.
-    ceiling None: the default ceiling."""
-    ceiling = default_task_ceiling() if ceiling is None else ceiling
+def usable_task_ceiling(value: Any) -> Decimal | None:
+    """A task policy's max_task_usd as an amount, when it is one a save takes: above 0 and at most MAX_TASK_USD.
+    None for any other value."""
+    try:
+        amount = Decimal(str(value))
+    except InvalidOperation:
+        return None
+    usable = value is not None and not isinstance(value, bool) and amount.is_finite() and 0 < amount <= MAX_TASK_USD
+    return amount if usable else None
+
+
+def task_ceiling(document: dict[str, Any]) -> Decimal:
+    """The most one task may spend under a task policy: its own max_task_usd when usable, else the default."""
+    found = usable_task_ceiling(document.get("max_task_usd")) if isinstance(document, dict) else None
+    return default_task_ceiling() if found is None else found
+
+
+def check_size_limits(limits: Any) -> list[str]:
+    """Problems with a task policy's max_usd_by_size: an object from issue size to a finite dollar amount above 0,
+    as a string or a number. The limits moved to the Advanced settings, whose check holds each to the most one
+    task may spend (advanced.py), and no code reads this key any more: the task policy keeps only this type check
+    of it until a later change removes the key."""
     if limits is None:
         return []
     if not isinstance(limits, dict):
@@ -282,11 +300,6 @@ def check_size_limits(limits: Any, ceiling: Decimal | None = None) -> list[str]:
             positive = False
         if not positive:
             reasons.append(f'max_usd_by_size.{size} must be a dollar amount above 0, such as "5.00"')
-        elif value > ceiling:
-            reasons.append(
-                f"max_usd_by_size.{size} {amount} is above {ceiling:.2f}, the most one task may spend "
-                "(max_task_usd), so no task of that size could be created. Lower it, or raise max_task_usd"
-            )
     return reasons
 
 
@@ -385,6 +398,34 @@ def _on_or_off(name: str, tries: int) -> int:
     return 1
 
 
+def _under_size_limits(ceiling: Decimal, advanced: dict[str, Any]) -> list[str]:
+    """Why a task policy's most one task may spend cannot be ceiling: a spend limit by size that the Advanced
+    settings set above it, which would leave no task of that size able to start. Empty when none is above it."""
+    limits = advanced.get("max_usd_by_size") if isinstance(advanced, dict) else None
+    above: list[tuple[str, Decimal]] = []
+    for size in ISSUE_SIZES:
+        given = limits.get(size) if isinstance(limits, dict) else None
+        try:
+            amount = Decimal(str(given))
+        except InvalidOperation:
+            continue
+        if given is not None and not isinstance(given, bool) and amount.is_finite() and amount > ceiling:
+            above.append((size, amount))
+    if not above:
+        return []
+    if len(above) == 1:
+        size, amount = above[0]
+        limits_said = f"the ${amount:,.2f} spend limit of a {size} task"
+    else:
+        sizes = [f"{size} (${amount:,.2f})" for size, amount in above]
+        limits_said = f"the spend limits of {', '.join(sizes[:-1])} and {sizes[-1]} tasks"
+    highest = max(amount for _, amount in above)
+    return [
+        f"max_task_usd is ${ceiling:,.2f}, below {limits_said} on the Advanced tab. Lower Task spend limit by size "
+        f"there first, or keep max_task_usd at ${highest:,.2f} or more"
+    ]
+
+
 def check_task_policy(
     document: dict[str, Any],
     others: dict[str, dict[str, Any]] | None = None,
@@ -443,21 +484,13 @@ def check_task_policy(
             "limit, and track only records the spend against it"
         )
     ceiling = document.get("max_task_usd")
-    # The ceiling a size's limit is held to: this policy's own when usable, else the default.
-    task_ceiling = default_task_ceiling()
-    if ceiling is not None:
-        try:
-            amount = Decimal(str(ceiling))
-            usable = not isinstance(ceiling, bool) and amount.is_finite() and 0 < amount <= MAX_TASK_USD
-        except InvalidOperation:
-            usable = False
-        if usable:
-            task_ceiling = amount
-        else:
-            reasons.append(
-                f"max_task_usd must be an amount above 0 and at most {MAX_TASK_USD}. It is the most one task "
-                "may spend, whatever its own limit or the budget policy says"
-            )
+    if ceiling is not None and usable_task_ceiling(ceiling) is None:
+        reasons.append(
+            f"max_task_usd must be an amount above 0 and at most {MAX_TASK_USD}. It is the most one task "
+            "may spend, whatever its own limit or the budget policy says"
+        )
+    elif others is not None and "advanced" in others:
+        reasons += _under_size_limits(task_ceiling(document), others["advanced"])
     goal_ceiling = document.get("max_goal_usd")
     if goal_ceiling is not None:
         try:
@@ -507,7 +540,7 @@ def check_task_policy(
         value = document.get(key)
         if value is not None and bad_run_days(value):
             reasons.append(f"{key} must be a number of days above 0: how long an ended run folder is kept")
-    reasons += check_size_limits(document.get("max_usd_by_size"), task_ceiling)
+    reasons += check_size_limits(document.get("max_usd_by_size"))
     reasons += check_turn_limits(document.get("max_turns_by_size"))
     if others is not None:
         profiles = (others.get("profiles") or {}).get("profiles", {})
@@ -622,6 +655,18 @@ def check_repos(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
     return reasons
 
 
+def _seed_advanced() -> dict[str, Any]:
+    from meta_harness.config import advanced
+
+    return advanced.seed()
+
+
+def _check_advanced(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+    from meta_harness.config import advanced
+
+    return advanced.check(document, others)
+
+
 def _seed_system_health() -> dict[str, Any]:
     from meta_harness.health import settings
 
@@ -727,6 +772,14 @@ KINDS: dict[str, Kind] = {
         "Limits on running tasks: how many at once, what they may spend, and who reviews them.",
         seed_task_policy,
         check_task_policy,
+    ),
+    "advanced": Kind(
+        "advanced",
+        "Advanced",
+        "Spend limits and other settings a sysadmin tunes, each with its default.",
+        _seed_advanced,
+        _check_advanced,
+        "from the task policy",
     ),
     "system_health": Kind(
         "system_health",

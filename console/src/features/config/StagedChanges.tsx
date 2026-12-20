@@ -84,7 +84,7 @@ export function ReviewDialog(props: {
   );
 }
 
-// Advanced: the JSON of the active document with the staged changes. Applying it stages what it holds.
+// Edit JSON: the JSON of the active document with the staged changes. Applying it stages what it holds.
 export function JsonDialog(props: {
   title: string;
   document: Record<string, any>;

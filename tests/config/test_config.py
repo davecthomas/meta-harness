@@ -79,6 +79,7 @@ def test_every_kind_is_seeded_from_its_file_on_first_read(client):
         "skills",
         "planning",
         "task_policy",
+        "advanced",
         "system_health",
         "other_harnesses",
         "machine_prices",
