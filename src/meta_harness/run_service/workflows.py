@@ -156,7 +156,7 @@ with workflow.unsafe.imports_passed_through():
     from meta_harness.run_service.security_review import TEMPLATE as SECURITY_TEMPLATE
     from meta_harness.run_service.resume_activities import ResumeState, resume_state
     from meta_harness.run_service.restart_activities import RestartRequest, close_for_restart
-    from meta_harness.money import usd
+    from meta_harness import display
     from meta_harness import budget_request
     from meta_harness.run_service.shared import (
         FollowUpsRequest,
@@ -745,7 +745,7 @@ class RunTask:
         held = self._ended_hold
         if held is not None and held[0]:
             return failures.GOAL_BUDGET_ENDED, f"the goal had no budget left for the task's runs, and {held[1]}"
-        return failures.NO_GRANT, f"the task spent its {usd(limit)} spend limit"
+        return failures.NO_GRANT, f"the task spent its {display.money(limit)} spend limit"
 
     async def _parallel_grant(
         self, picked: list[Candidate], limit: Decimal
@@ -970,8 +970,10 @@ class RunTask:
                         # The hold was for the goal's budget, not the task's own limit (_no_grant).
                         self._because("goal_budget_ended", ended=self._ended_hold[1] if self._ended_hold else "")
                         raise _failed(spent_words, attempts)
-                    self._because("spend_limit_used", usd=usd(limit), runs=len(attempts))
-                    raise _failed(f"the task spent its {usd(limit)} spend limit after {len(attempts)} runs", attempts)
+                    self._because("spend_limit_used", usd=display.money(limit), runs=len(attempts))
+                    raise _failed(
+                        f"the task spent its {display.money(limit)} spend limit after {len(attempts)} runs", attempts
+                    )
                 attempt = len(attempts) + 1
                 run_id = run_id_for(info.workflow_id, attempt)
                 self._current_run_id = run_id
@@ -1146,7 +1148,7 @@ class RunTask:
                 harness=harness,
                 spent_usd=str(spent),
                 outcome="planned",
-                outcome_reason=f"the smoke run finished in {harness.turns} turns for {usd(spent)}",
+                outcome_reason=f"the smoke run finished in {harness.turns} turns for {display.money(spent)}",
             )
         if request.task_type == "plan" and workflow.patched("plan-task"):
             workflow.logger.info("%s: the planning run finished; the planner reads its drafts", info.workflow_id)
@@ -1422,13 +1424,12 @@ class RunTask:
             start_to_close_timeout=ROUTE_TIMEOUT,
             retry_policy=ROUTE_RETRY,
         )
-        confidence = f", confidence {result.confidence:.2f}" if result.confidence is not None else ""
         workflow.logger.info(
             "%s: routed to tier %s (%s%s), candidates %s",
             info.workflow_id,
             result.tier,
             result.method,
-            confidence,
+            f", confidence {result.confidence:.2f}" if result.confidence is not None else "",
             ", ".join(c.label for c in result.candidates),
         )
         if self._task_id:
@@ -1594,7 +1595,7 @@ class RunTask:
             cause = ""
             for reviewer in policy.reviewers:
                 if loop.left() <= 0 and not self._holds():
-                    spent = f"the task spent its {usd(loop.limit)} spend limit"
+                    spent = f"the task spent its {display.money(loop.limit)} spend limit"
                     return SecurityResult(asked=True, why=spent, cause=failures.NO_GRANT)
                 harness, detail = await self._loop_run(
                     loop,
@@ -2743,7 +2744,7 @@ class RunTask:
         why = cause = ""
         for reviewer in reviewers:
             if loop.left() <= 0 and not self._holds():
-                return None, "", (f"the task spent its {usd(loop.limit)} spend limit", failures.NO_GRANT)
+                return None, "", (f"the task spent its {display.money(loop.limit)} spend limit", failures.NO_GRANT)
             harness, detail = await self._loop_run(
                 loop, prompt, reviewer, "review", thinking=None, purpose="a review of the pull request"
             )
@@ -2890,7 +2891,7 @@ class RunTask:
         as before."""
         if loop.left() <= 0 and not self._holds():
             self._because("fix_spend_used", round=round_no)
-            return f"the task spent its {usd(loop.limit)} spend limit before fix round {round_no}"
+            return f"the task spent its {display.money(loop.limit)} spend limit before fix round {round_no}"
         fix.round_no = round_no
         prompt = await self._loop_prompt(fix)
         merge_base = loop.published.base if fix.conflict else ""
@@ -3424,7 +3425,7 @@ class RunTask:
         run = next((a for a in runs if a.run_id in self._unclosed), None)
         if run is None:
             return
-        spent = usd(run.spent_usd)
+        spent = display.money(run.spent_usd)
         self._because("run_cleanup_failed", run=run.attempt, usd=spent)
         raise _failed(
             f"run {run.attempt} on {run.candidate} failed and its cleanup failed too, so it counts its whole {spent} "
