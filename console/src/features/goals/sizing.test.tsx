@@ -103,7 +103,7 @@ test("the card shows the model's doubt about the checks and paths an issue has, 
 
   const queued = screen.getByTestId("column-queued");
   const lines = within(queued).getByTestId("issue-doubts").children;
-  expect([...lines].map((l) => l.textContent)).toEqual(["Its checks may not prove the fix: make test does not reach the parser", "Its paths may not cover the change"]);
+  expect([...lines].map((l) => l.textContent)).toEqual(["Its checks may not prove the change: make test does not reach the parser", "Its paths may not cover the change"]);
   expect(within(queued).queryByTestId("issue-gap")).toBeNull();
   expect(doubtText({ part: "paths", reason: "it skips docs" })).toBe("Its paths may not cover the change: it skips docs");
 });
