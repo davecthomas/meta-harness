@@ -190,6 +190,10 @@ first versions.
   setting at startup. A stored value the check refuses falls back to its default through `fallback.py`, and Needs you
   lists it until a sysadmin saves one the check takes, with no restart. It never stops a service, since a stop would
   lock the sysadmin out of the page that fixes it. A setting's field opens from `/config?kind=advanced&field=<key>`.
+  A choice setting takes one value from the list its declaration gives (`choices`), which `GET /v1/config` serves
+  for its field to offer, and a save refuses any other. Number and date format (`locale`) is a BCP 47 tag from the
+  locales Babel knows, en-US by default, and Time zone (`time_zone`) an IANA name from `zoneinfo`, America/Chicago
+  by default ([Console rules](#console-rules), Numbers, money and dates).
   A message about a setting says "A sysadmin can raise <field>" or "A sysadmin can turn on <field>" with its label,
   and serves the key as `fix_field`. A reached cap's error carries it from its `spend.Limit` through `errors.body`.
   The narratives' and What's left's `why`, the Overview's note and a disk stop's need (`planner/actions.py`
@@ -4667,7 +4671,7 @@ Each source file lists its routes. A new path prefix also needs an entry in `ROU
 |---|---|---|
 | Task service | `tasks/service.py` | Services, Task API callers and users. Users can't submit tasks |
 | Planner | `planner/service.py` and the modules it registers | Services, operator keys and users. Admin routes refuse users who aren't admins |
-| Configuration, in the planner | `config/api.py` | Admins and operator keys. Users may read only the lists of models, images and classifiers |
+| Configuration, in the planner | `config/api.py` | Admins and operator keys. Users may read only the lists of models, images and classifiers, and `GET /v1/display` |
 | Costs, in the planner | `costs/api.py` | Users see their own model costs. Admins see everything |
 | Scheduler | `scheduler/service.py` | Users may read the kill switch. Admins and operator keys may change it |
 | Event service | `events/service.py` | Services may append. Users may only read |
@@ -5310,6 +5314,17 @@ its delete checkbox only when its row lists `delete`.
   The board reads the version the run saved (`GET /v1/goals/{id}/plan/versions/{version}`), so a later version
   leaves it as it was. The timeline's cost line names the planner's sizing and writing pass apart from the runs'.
 - **Failures:** never show a failed read as an empty list, or an unknown cost as zero.
+- **Numbers, money and dates:** the services write each number, amount, date and time for people with
+  `display.py`, and the console with `console/src/display.ts`. Each has one function for each kind of value: an
+  amount, a model call's cost, whole dollars, a number, a percent, a date, a time, both, a day, how long ago and a
+  duration. Both read the Advanced setting `locale`. The services also read `time_zone`, and the console writes
+  dates and times in the viewer's own time zone. The currency is always US dollars, and Muxxy's own words, such as
+  "Today" or "5 minutes ago", stay English. `display.py` reads the two settings through `advanced.value` at most
+  once every five seconds. A workflow writes with the defaults, since workflow code does no I/O. The console reads
+  `GET /v1/display`, which any signed-in person may, once at sign-in (`components/DisplayLocale.tsx`), and again
+  after a configuration change. `moneyText` rewrites each "$<amount>" in a sentence the services wrote, with or
+  without separators. A budget hold's reason (`budget_request.py`) writes its amounts in en-US whatever the locale,
+  since Muxxy reads them back. `money.py` and `money.ts` write through the two modules.
 - **Confirm** actions that spend, ship, stop work or can't be undone. Show the effect, the most it can spend, and any
   unfixed findings or unpublished work. If the kill switch can't be read, admins must still be able to stop
   everything.
