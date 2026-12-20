@@ -683,7 +683,7 @@ KINDS: dict[str, Kind] = {
     ),
     "run_disk_limit": Kind(
         "Muxxy stopped the task's run because it wrote more to disk than one run may.",
-        "Edit the issue so the task writes less, or a sysadmin can raise Disk per run. Then retry the task.",
+        "Edit the issue so the task writes less and retry it, or a sysadmin can raise Disk per run.",
     ),
     "goal_budget_ended": Kind(
         "The goal had no budget left for the task's runs, and {ended}.", "Raise the goal's budget, then retry the task."
