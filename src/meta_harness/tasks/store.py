@@ -63,6 +63,19 @@ COLUMNS = (
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
 NAME_CHARS = 28
+# Words that join two others. A name that ends on one reads as cut off.
+JOINING_WORDS = (
+    "a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "of", "on", "or", "per", "the", "to",
+    "vs", "with", "without",
+)  # fmt: skip
+
+
+def ends_on_joining_word(name: str) -> bool:
+    """Whether a name ends on a word that joins two others, as a name cut mid-phrase does."""
+    words = str(name or "").strip(" .:;,").lower().split()
+    return bool(words) and words[-1] in JOINING_WORDS
+
+
 # Tasks older than this get no name: their work is long over, and a page shows their title.
 NAMED_DAYS = 30
 # The most times the supervisor sends one parked task back by itself, for its merge or through its review
@@ -202,18 +215,20 @@ def clean_name(name: str) -> str:
         raise Invalid("a task's name needs at least one word; send two to four that say what the task does")
     if len(cleaned.split()) > NAME_WORDS or len(cleaned) > NAME_CHARS:
         raise Invalid(f"the name {cleaned!r} is too long: send at most {NAME_WORDS} words and {NAME_CHARS} characters")
+    if ends_on_joining_word(cleaned):
+        raise Invalid(f"the name {cleaned!r} ends on a joining word: send a name that ends on a noun or a verb")
     return cleaned
 
 
 def unnamed(conn: psycopg.Connection, limit: int = 60) -> tuple[list[dict], dict[str, list[str]]]:
-    """The newest tasks with no name yet, and the names already taken in each of their goals. Review and fix
+    """The newest tasks with no name yet, or a name that ends on a joining word, and the names already taken in each of their goals. Review and fix
     runs and deploys' smoke tasks are never named: a person does not follow them by name."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT id, goal_id, title, task_type FROM tasks.task WHERE name IS NULL "
+            "SELECT id, goal_id, title, task_type FROM tasks.task WHERE (name IS NULL OR lower(substring(trim(both ' .:;,' from name) from '[^ ]+$')) = ANY(%s)) "
             "AND task_type NOT IN ('review', 'fix', 'smoke') AND created_at > now() - make_interval(days => %s) "
             "ORDER BY created_at DESC LIMIT %s",
-            (NAMED_DAYS, limit),
+            (list(JOINING_WORDS), NAMED_DAYS, limit),
         )
         found = cur.fetchall()
         goals = sorted({t["goal_id"] for t in found if t["goal_id"]})
