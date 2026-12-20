@@ -398,7 +398,7 @@ class Narratives:
         config = settings()
         why = ""
         if not writes:
-            why = "it is written again when the goal's owner opens the goal"
+            why = "Muxxy writes it again when the goal's owner opens the goal"
         elif not config["enabled"]:
             why = "narratives are turned off. Turn them on in Configuration, Planning"
         elif await asyncio.to_thread(over_limit):

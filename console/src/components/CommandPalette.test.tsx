@@ -117,7 +117,7 @@ function Where() {
   return <p data-testid="where">{pathname + search}</p>;
 }
 
-function renderPalette({ admin = false, needs = [] as object[], refuse = 0, at = "/", moves = ["sweep", "pause", "cancel"] } = {}) {
+function renderPalette({ admin = false, needs = [] as object[], refuse = 0, at = "/", moves = ["sweep", "pause", "cancel", "change", "follow_up"] } = {}) {
   const sent: { url: string; method: string }[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const respond = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -221,6 +221,17 @@ test("a goal's move is offered only when the goal's row lists it", async () => {
   const mine = await labels();
   expect(mine).toContain("Cancel the goal and close its issuesActions");
   for (const label of ["Pause the goal", "Start the goal", "Build this plan", "Reopen the goal", "Raise the goal's budget", "Check for new issues now"]) expect(mine).not.toContain(`${label}Actions`);
+});
+
+// A sysadmin reads another user's goal: its row lists no move for them, so the palette offers what opens a page and
+// nothing that changes the goal.
+test("a goal whose row lists no move is offered no command that changes it", async () => {
+  renderPalette({ at: "/goals/g-1", moves: [] });
+  await screen.findByText("Open the plan");
+  const mine = await labels();
+  for (const label of ["Pause the goal", "Approve the plan", "Cancel the goal and close its issues", "Stop watching the goal's label", "Plan the goal again", "Check for new issues now"]) {
+    expect(mine).not.toContain(`${label}Actions`);
+  }
 });
 
 test("a goal's command whose button asks first asks in the palette, and sends only on the answer", async () => {

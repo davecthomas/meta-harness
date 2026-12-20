@@ -29,14 +29,14 @@ afterEach(() => {
 
 // The moves the planner serves for a goal in each status (planner/goal_moves.py, tests/planner/test_goal_moves.py).
 const SERVED_MOVES: Record<string, string[]> = {
-  not_started: ["start", "cancel"],
-  active: ["sweep", "pause", "cancel"],
-  paused: ["resume", "cancel"],
-  stalled: ["resume", "cancel"],
-  planning: ["cancel"],
-  budget_exhausted: ["cancel"],
-  met: ["reopen"],
-  canceled: ["reopen"],
+  not_started: ["start", "cancel", "change", "follow_up"],
+  active: ["sweep", "pause", "cancel", "change", "follow_up"],
+  paused: ["resume", "cancel", "change", "follow_up"],
+  stalled: ["resume", "cancel", "change", "follow_up"],
+  planning: ["cancel", "change", "follow_up"],
+  budget_exhausted: ["cancel", "change", "follow_up"],
+  met: ["reopen", "follow_up"],
+  canceled: ["reopen", "follow_up", "delete"],
 };
 // What the planner serves with a goal: its moves, and whether it is over or being planned.
 function servedGoal<T extends { status: string; started_at?: string | null }>(goal: T) {
@@ -1247,4 +1247,31 @@ test("with a drafted plan that waits for approval, the header shows no planning 
   await pass(100);
   expect(screen.queryByRole("group", { name: "Time the goal has been planning" })).toBeNull();
   expect(screen.getByRole("group", { name: "Time the goal has been running" })).toBeTruthy();
+});
+
+// A sysadmin reads another user's goal: the planner serves it with no move the reader may make
+// (planner/goal_moves.py), and the page draws each control only when its move is in that list.
+test.each(["active", "paused", "planning", "canceled"])("a %s goal served with no move draws no control that changes it", async (status) => {
+  const read = { ...goal(status), title: "Their export", statement: "Let users export.", max_usd: "10", issues: [], owner: "ana@example.com", owner_name: "Ana", mine: false, moves: [] };
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method && init.method !== "GET") sent.push(`${init.method} ${url}`);
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond(read);
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  expect(await screen.findByRole("heading", { name: "Their export" })).toBeTruthy();
+  expect(screen.getByText("Let users export.")).toBeTruthy();
+  for (const name of ["Change goal", "Cancel goal", "Pause", "Resume", "Reopen goal", "Start", "Raise budget"]) expect(screen.queryByRole("button", { name }), name).toBeNull();
+  expect(screen.queryByRole("link", { name: "Change description" })).toBeNull();
+  expect(screen.queryByText("Improve with AI")).toBeNull();
+  // The title reads as a heading, not a field.
+  fireEvent.click(screen.getByText("Their export"));
+  expect(screen.queryByLabelText("Title")).toBeNull();
+  // The Settings tab shows the settings, with no pencil.
+  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
+  await screen.findByRole("tabpanel");
+  expect(screen.queryAllByRole("link", { name: /^Change / })).toHaveLength(0);
+  expect(screen.queryAllByRole("button", { name: /^Edit / })).toHaveLength(0);
+  expect(sent).toEqual([]);
 });

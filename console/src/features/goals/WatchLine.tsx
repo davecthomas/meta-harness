@@ -12,7 +12,8 @@ export const EVERY_REPO = "Every repo you can push to";
 
 // What a watching goal watches, in which repos, and what it took in last. Stop watching lets the goal finish
 // what it holds; a goal that stopped shows Watch again while it is open. Nothing for a goal that watches nothing.
-export function WatchLine({ goal, open, onChanged }: { goal: Goal; open: boolean; onChanged?: () => void }) {
+// changes: the viewer may change the goal now (moves.ts), which the buttons need.
+export function WatchLine({ goal, changes, onChanged }: { goal: Goal; changes: boolean; onChanged?: () => void }) {
   const watch = goal.watch;
   if (!watch) return null;
   const stopped = !!watch.stopped_at;
@@ -41,10 +42,10 @@ export function WatchLine({ goal, open, onChanged }: { goal: Goal; open: boolean
         {stopped ? `Stopped watching ${label}. The goal finishes the issues it holds.` : `Watching ${label}. Repos: ${watch.repos.length ? watch.repos.join(", ") : EVERY_REPO}.`}
         {!stopped && taken}
       </Text>
-      {open && !stopped && (
+      {changes && !stopped && (
         <CommandButton command={GOAL.stop_watching} given={given} size="compact-xs" variant="default" doing="Stopping…" leftSection={<IconEyeOff size={14} />} onDone={onChanged} />
       )}
-      {open && stopped && (
+      {changes && stopped && (
         <CommandButton command={GOAL.watch} given={given} size="compact-xs" variant="default" doing="Starting…" leftSection={<IconEye size={14} />} onDone={onChanged} />
       )}
     </Group>

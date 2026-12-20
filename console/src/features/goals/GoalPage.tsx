@@ -34,6 +34,7 @@ import { DescriptionField, ImproveLink, TitleField } from "./GoalFields";
 import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../../components/ui";
 import type { Run } from "../../action";
 import { useSent } from "./useSent";
+import { may } from "./moves";
 
 // How the note of a refresh that failed starts, so the next one that works can take it away.
 const REFRESH_FAILED = "The goal could not be refreshed";
@@ -240,13 +241,16 @@ export function GoalPage() {
   if (!goal && missing) return <NoSuchRecord kind="goal" id={goalId} />;
   if (!goal) return goalRead.error ? <><PageHeader title="Goal" /><ErrorAlert error={`${REFRESH_FAILED}: ${goalRead.error}`} next={READS_AGAIN} /></> : <Center h={240}><Loader /></Center>;
   const open = !goal.ended;
+  // Whether the person viewing the goal may change it now, which its row says (moves.ts): false once it has ended,
+  // and on another user's goal a sysadmin reads.
+  const changes = may(goal, "change");
   const status = goalStatus(goal);
-  const editable = { goal, readOnly: !open, save: saveField };
+  const editable = { goal, readOnly: !changes, save: saveField };
   const active = picked ?? openingTab(goal.status, planning);
   shown.current = active;
   const reload = () => void Promise.all([load(), loadProgress()]);
   const tabProps: GoalTabProps = {
-    goal, tasks, open, status, progress, ownTasks, spend, taskSteps, spentNow, waiting, states, refreshed, refreshError,
+    goal, tasks, open, changes, followUp: may(goal, "follow_up"), status, progress, ownTasks, spend, taskSteps, spentNow, waiting, states, refreshed, refreshError,
     load, loadProgress, reload, saveField, showSpend: () => goTab("spend"),
   };
   // What the goal's runs have spent, once the board has added it up: newer than the planner's last look.
@@ -277,7 +281,7 @@ export function GoalPage() {
       });
     }
   }
-  if (open) {
+  if (changes) {
     buttons.push({
       key: "change",
       label: buttonLabel(GOAL.change),
@@ -288,7 +292,7 @@ export function GoalPage() {
       ),
     });
   }
-  if (goal.moves?.includes("cancel")) {
+  if (may(goal, "cancel")) {
     buttons.push({
       key: "cancel",
       label: buttonLabel(GOAL.cancel),
@@ -373,12 +377,12 @@ export function GoalPage() {
                 </>
               )}
             </Text>
-            <DescriptionField goal={goal} readOnly={!open} />
-            {open && <ImproveLink goal={goal} />}
+            <DescriptionField goal={goal} readOnly={!changes} />
+            {changes && <ImproveLink goal={goal} />}
             <Group gap="xs"><StatusBadge status={goalBadge(goal)} label={goalLabel(goal, goalBadge(goal))} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
             <StageLine goal={goal} />
           </Stack>
-      <WatchLine goal={goal} open={open} onChanged={reload} />
+      <WatchLine goal={goal} changes={changes} onChanged={reload} />
       <WaitsFor goal={goal} />
       {/* Only while the goal stays ended, as the planner serves it. A reload closes no issue: the alert says where
           to close them, and offers no Reload. */}

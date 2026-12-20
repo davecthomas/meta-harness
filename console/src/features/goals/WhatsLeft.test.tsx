@@ -62,7 +62,7 @@ function read(more: Partial<NextStepsRead> = {}): NextStepsRead {
 // answers, by its address. Returns what was asked.
 function show(
   answer: (url: string, n: number) => unknown,
-  props: { ended: boolean; planning?: boolean; autonomy?: "ask" | "standard" | "full" | "yolo" },
+  props: { ended: boolean; followUp?: boolean; planning?: boolean; autonomy?: "ask" | "standard" | "full" | "yolo" },
   post: (url: string) => unknown = () => ({ goal_id: "g-new", already: false }),
 ) {
   const asked: { url: string; method: string; body?: unknown }[] = [];
@@ -78,7 +78,7 @@ function show(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/goals/g-1"]}>
         <Routes>
-          <Route path="/goals/g-1" element={<WhatsLeft goalId="g-1" tracker="Jira" {...props} />} />
+          <Route path="/goals/g-1" element={<WhatsLeft goalId="g-1" tracker="Jira" followUp {...props} />} />
           <Route path="/goals/g-new" element={<div>the new goal's page</div>} />
         </Routes>
         <Frame />
@@ -637,4 +637,14 @@ test("an issue the plan left out that waits on an open issue shows why_not and n
   expect(within(item).getByTestId("item-why-not").textContent).toBe(why);
   expect(within(item).queryByRole("button", { name: /start/i })).toBeNull();
   expect(within(item).queryByRole("checkbox")).toBeNull();
+});
+
+// A person who may not act on what the goal leaves, such as a sysadmin reading another user's goal, reads it with no
+// button and has nothing written (planner/goal_moves.py follow_up).
+test("a person the goal serves no follow_up reads What's left with no button and asks for no writing", async () => {
+  const asked = show(() => read({ follow_ups: [FOLLOW], left: [{ ...LEFT, can_close: true, can_start: true }], steps: [STEP], written_at: "2026-11-23T10:00:00Z" }), { ended: true, followUp: false });
+  expect(await screen.findByText(STEP.title)).toBeTruthy();
+  expect(screen.queryAllByRole("button")).toEqual([]);
+  expect(screen.queryAllByRole("checkbox")).toEqual([]);
+  expect(asked.every((call) => call.method === "GET" && !call.url.includes("write=true"))).toBe(true);
 });

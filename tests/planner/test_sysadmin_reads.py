@@ -102,8 +102,10 @@ def test_a_sysadmin_reads_another_users_goal_its_spend_and_its_issues_and_is_off
     owned = edge.get(path, headers=_as(ana)).json()
     assert owned["moves"] == goal_moves.for_goal(owned) and "change" in owned["moves"], "the owner gets every move"
 
+    assert owned["mine"] is True
     read = edge.get(path, headers=_as(root, "admin"))
     assert read.status_code == 200 and read.json()["moves"] == [], "a sysadmin on another user's goal gets none"
+    assert read.json()["mine"] is False
     assert read.json()["owner"] == ana
     for part in ("spend", "issues", "updates", "plan", "removed", "cancel-effects"):
         assert edge.get(f"{path}/{part}", headers=_as(root, "admin")).status_code == 200, part

@@ -12,7 +12,7 @@ import { NOTHING_CHANGED } from "../../action";
 const GOAL = {
   id: "g-1", statement: "Fix issue #55", repos: ["o/r"], label: "mh:fix", modality: "fix", status: "active", auto_merge: false,
   max_usd: null, priority: 0, created_by: "dave", created_at: "2026-11-08T20:40:00Z", started_at: "2026-11-08T20:41:00Z",
-  closed_at: null, issues: [], moves: ["sweep", "pause", "cancel"], ended: false, planning: false,
+  closed_at: null, issues: [], moves: ["sweep", "pause", "cancel", "change", "follow_up"], ended: false, planning: false,
 };
 
 function respond(body: unknown) {

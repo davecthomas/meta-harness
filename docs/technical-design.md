@@ -5075,15 +5075,16 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   fetches keep running, so a tab shows current data when chosen. The page keeps each tab's scroll position.
 - **What the viewer may do:** the goal's row serves the moves its viewer may make now (`goal_moves.moves`): every move
   its state allows for whoever may change it, and none for anyone else, such as a sysadmin reading another user's
-  goal. Each control on the page and its tabs draws only when its move is listed: the header's buttons by their own
+  goal. Each control on the page and its tabs draws only when the row lists its move: the header's buttons by their own
   move, every field, pencil, plan control and issue control by `change`, and What's left's buttons by `follow_up`.
-  The server holds each change to the same rule (`owners.may_change`), so the page and the server agree.
+  Change goal tells a reader without `change` that only the goal's owner can change it. The server holds each
+  change to the same rule (`owners.may_change`), so the page and the server agree.
 
 ### Goals page
 
 The Goals page (`GoalsPage.tsx`) lists `GET /v1/goals` by status tab, a page at a time. A sysadmin's list holds every
-user's goals, with a User column: the owner's first name, or their email when no name is known, and the email on
-hover (`owner_name`, `owner`). Only mine (`?mine=1`, off by default) lists only the goals they may change
+user's goals, with a User column. It shows the owner's first name, or their email when no name is known, and the
+email on hover (`owner_name`, `owner`). Only mine (`?mine=1`, off by default) lists only the goals they may change
 (`mine=true`). Anyone else's list holds their own goals, with no User column and no Only mine. A canceled goal offers
 its delete checkbox only when its row lists `delete`.
 
@@ -5110,8 +5111,8 @@ its delete checkbox only when its row lists `delete`.
   the item is about. A command that is one of a goal's moves names the move (`planner/goal_moves.py` `MOVES`), and
   is offered only for a goal whose row lists that move (`offered`), so the palette offers Resume on a paused goal's
   page and never Pause. A command that changes the goal otherwise names `change` (its fields, issues, plan and
-  settings, while it is open) or `follow_up` (What's left), so a sysadmin reading another user's goal, whose row lists
-  no move, is offered none of them. The service refuses one that does not apply now. A caller with no button of the command's own runs it through one hook
+  settings, while it is open) or `follow_up` (What's left), so the palette offers none of them to a sysadmin reading
+  another user's goal, whose row lists no move. The service refuses one that does not apply now. A caller with no button of the command's own runs it through one hook
   (`useCommandRunner`, `console/src/runCommand.ts`): the palette, after the command's question when its button asks
   first (`ConfirmDialog`), and a spoken conversation, after the planner has asked
   ([The console's Talk button](#the-consoles-talk-button)). The hook opens a page, runs a send through `useAction`

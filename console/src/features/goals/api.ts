@@ -641,13 +641,20 @@ export interface NextStepsRead {
 }
 
 export const goalsApi = {
-  // A goal's row changes with its own record, where its tasks and its plan stand, and what it has spent.
-  goals: (statuses: string[], offset: number, limit: number): Read<Page<Goal>> =>
+  // A goal's row changes with its own record, where its tasks and its plan stand, and what it has spent. mine: only the
+  // goals the person may change, as every list of their own goals reads them. Only the Goals page reads every goal
+  // a sysadmin may see, with mine off (Only mine). For anyone else the two are the same list.
+  goals: (statuses: string[], offset: number, limit: number, mine = true): Read<Page<Goal>> =>
     read<Page<Goal>>(
-      "/v1/goals" + query({ status: statuses.join(","), offset, limit }),
+      "/v1/goals" + query({ status: statuses.join(","), offset, limit, mine: mine ? "true" : undefined }),
       {
         on: GOAL_ROW,
-        rows: { kind: "goal", holds: (goal: Goal) => !statuses.length || statuses.includes(goal.status), of: (page) => page.items, put: pageWith },
+        rows: {
+          kind: "goal",
+          holds: (goal: Goal) => (!statuses.length || statuses.includes(goal.status)) && (!mine || goal.mine !== false),
+          of: (page) => page.items,
+          put: pageWith,
+        },
       },
       (r: { goals: Goal[]; total: number }) => ({ items: listed<Goal>(r, "goals"), total: r.total }),
     ),

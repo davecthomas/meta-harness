@@ -183,14 +183,21 @@ test("a command is offered only when all it takes is given, and an admin's only 
   expect(offered(all, { goal: "g-1", amount: 20 }, true)).toEqual(all);
 });
 
-// The goal's row lists the moves the goal offers now (planner/goal_moves.py), so a caller offers Resume to a
-// paused goal and never Pause, and offers neither before it has read the row.
+// The goal's row lists the moves its viewer may make now (planner/goal_moves.py), so a caller offers Resume to a
+// paused goal and never Pause, and offers neither before it has read the row. A command that changes the goal
+// otherwise is under `change` or `follow_up`, so a row that lists no move, as a sysadmin reading another user's goal
+// is served, offers none of them.
 test("a command that is one of a goal's moves is offered only for a goal whose row lists the move", () => {
   const pause = COMMANDS.find((command) => command.id === "goals.pause")!;
   const resume = COMMANDS.find((command) => command.id === "goals.resume")!;
   const review = COMMANDS.find((command) => command.id === "goals.review_plan")!;
-  expect(offered([pause, resume, review], { goal: "g-1" }, false, ["resume", "cancel"])).toEqual([resume, review]);
-  expect(offered([pause, resume, review], { goal: "g-1" }, false)).toEqual([review]);
+  expect(offered([pause, resume, review], { goal: "g-1" }, false, ["resume", "cancel", "change"])).toEqual([resume, review]);
+  expect(offered([pause, resume, review], { goal: "g-1" }, false)).toEqual([]);
+  // Every command that takes a goal and changes something is offered only under one of the goal's moves, so a row
+  // with none offers nothing that changes it.
+  const changing = COMMANDS.filter((command) => command.changes && command.takes.includes("goal") && command.takes.length === 1);
+  expect(changing.length).toBeGreaterThan(10);
+  expect(offered(changing, { goal: "g-1" }, true, [])).toEqual([]);
   // Every move the goal's page draws a button for is a command's.
   const moves = COMMANDS.flatMap((command) => command.move ?? []);
   for (const move of ["build", "start", "resume", "raise_budget", "reopen", "sweep", "pause", "cancel"]) expect(moves, move).toContain(move);

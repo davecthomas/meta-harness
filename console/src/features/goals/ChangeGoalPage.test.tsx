@@ -30,6 +30,8 @@ const GOAL = {
   tracker_settings: {},
   status: "active",
   ended: false,
+  // What the planner serves the goal's owner (planner/goal_moves.py).
+  moves: ["sweep", "pause", "cancel", "change", "follow_up"],
   autonomy: "standard",
   max_usd: "20.00",
   priority: 0,
@@ -187,6 +189,17 @@ test("a step whose values differ from the goal says Changed", async () => {
   await waitFor(() => expect(screen.getByTestId("changed-4")).toBeTruthy());
   expect(screen.queryByTestId("changed-2")).toBeNull();
   expect(screen.queryByTestId("changed-3")).toBeNull();
+});
+
+// A sysadmin reads another user's goal: its row lists no move for them (planner/goal_moves.py), so the page says who
+// may change it and draws no step.
+test("a goal whose row offers no change says only its owner can change it, and draws no step", async () => {
+  stub({ ...GOAL, mine: false, moves: [] });
+  show();
+  expect(await screen.findByText("Only the goal's owner can change it. You can read it on its page.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open the goal's page" }).getAttribute("href")).toBe("/goals/g-1");
+  expect(screen.queryByTestId("step-1")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
 });
 
 test("a goal that has ended shows the reopen line and no steps", async () => {

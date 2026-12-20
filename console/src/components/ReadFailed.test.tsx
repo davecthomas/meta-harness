@@ -116,13 +116,13 @@ test.each<[string, () => Promise<HTMLElement>]>([
   ["the pull requests", () => (failReads(), draw(<Activity />), screen.findByTestId("read-failed"))],
   ["today's spend", () => (failReads(), draw(<TodaySpend />), screen.findByTestId("read-failed"))],
   ["the similar goals shown", () => (failReads(), draw(<SimilarShown />), screen.findByTestId("read-failed"))],
-  ["what an ended goal leaves", () => (failReads(), draw(<WhatsLeft goalId="g-1" ended tracker="GitHub" />), screen.findByTestId("read-failed"))],
-  ["what a goal set aside", () => (failReads(), draw(<SetAsideIssues goalId="g-1" issues={[]} onChanged={() => undefined} />), screen.findByTestId("read-failed"))],
+  ["what an ended goal leaves", () => (failReads(), draw(<WhatsLeft goalId="g-1" ended followUp tracker="GitHub" />), screen.findByTestId("read-failed"))],
+  ["what a goal set aside", () => (failReads(), draw(<SetAsideIssues goalId="g-1" issues={[]} readOnly={false} onChanged={() => undefined} />), screen.findByTestId("read-failed"))],
   [
     "the rest of what a goal set aside",
     async () => {
       failReads();
-      draw(<SetAsideIssues goalId="g-1" issues={[ASIDE]} onChanged={() => undefined} />);
+      draw(<SetAsideIssues goalId="g-1" issues={[ASIDE]} readOnly={false} onChanged={() => undefined} />);
       fireEvent.click(screen.getByRole("button", { name: /^Set aside/ }));
       return screen.findByTestId("read-failed");
     },

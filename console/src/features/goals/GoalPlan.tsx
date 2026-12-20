@@ -13,6 +13,7 @@ import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
 import { IssueDecisions, LeftOut, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
+import { may } from "./moves";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { AiTyping } from "../../components/AiWriting";
 import { Said } from "../../components/Said";
@@ -321,6 +322,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
 
   // Whether the planning task is drafting the plan.
   const drafting = !!shown?.planning_task_id;
+  // Whether the plan's tasks may be edited here: not while the planner drafts them, and only by a person who may
+  // change the goal (moves.ts), not a sysadmin reading another user's goal.
+  const locked = drafting || !may(goal, "change");
   // Planning with no plan and no planning task yet: the task waits its turn (for a sandbox, say). The server
   // serves that as the decision's state, and the page looks again for the task.
   const waiting = shown?.decision?.state === "waiting";
@@ -459,7 +463,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   // Whether the Plan tab's decision bar says the decision's sentence above this section: it does, except for a
   // YOLO goal's quiet plan, which has no decision bar (yolo.for_page).
   const barSays = embedded && !asks?.quiet;
-  const offers = (action: string) => !!asks && (asks.buttons.some((b) => b.action === action) || asks.link?.action === action);
+  const offers = (action: string) => may(goal, "change") && !!asks && (asks.buttons.some((b) => b.action === action) || asks.link?.action === action);
   const canApprove = !!plan && offers("approve_plan") && !dirty && !drafting;
   // Why the plan can't be approved, in a person's words. The plan's own `invalid` is written for the planning
   // model, with its draft ids: it is shown only by a planner too old to serve the plain form.
@@ -478,7 +482,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
     <>
       <SectionTitle
         right={
-          !drafting && (
+          !locked && (
             <Group gap="xs">
               <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={() => setEditing({ draft: { draft_id: "", repo: goal.repos[0], title: "", body: "\n\n## Acceptance checks\n\n- ", labels: [], depends_on: [] }, isNew: true })}>
                 Add a task
@@ -557,7 +561,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">The planning task's run</Anchor>}
           </Group>
           )}
-          {shown.applied_fix && !dirty && !embedded && (
+          {shown.applied_fix && !dirty && !embedded && !locked && (
             <Alert color="blue" variant="light" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
                 <div style={{ flex: "1 1 280px" }}><FixFacts need={shown.applied_fix} /></div>
@@ -599,14 +603,14 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {issues.length > 0 && (
             <div>
               <SubTitle>The goal's issues</SubTitle>
-              <IssueDecisions issues={issues} items={items} drafts={base} progress={approvedHere(shown, plan.version) ? nowRead : undefined} onChange={drafting ? undefined : setEditedItems} onRemoveDrafts={drafting ? undefined : removeDrafts} />
+              <IssueDecisions issues={issues} items={items} drafts={base} progress={approvedHere(shown, plan.version) ? nowRead : undefined} onChange={locked ? undefined : setEditedItems} onRemoveDrafts={locked ? undefined : removeDrafts} />
             </div>
           )}
           {(drafts.length > 0 || issues.length > 0) && (
             <div>
               <SubTitle>New tasks</SubTitle>
               {drafts.length === 0 && <Text size="sm" c="dimmed">None. The goal's existing issues cover the work.</Text>}
-              {drafts.length > 1 && !drafting && (
+              {drafts.length > 1 && !locked && (
                 <Group gap="sm" mb="xs">
                   <Checkbox
                     label="Select all"
@@ -631,10 +635,10 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                   key={draft.draft_id}
                   draft={draft}
                   index={index}
-                  onEdit={drafting ? undefined : () => setEditing({ draft, isNew: false })}
-                  onRemove={drafting ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
+                  onEdit={locked ? undefined : () => setEditing({ draft, isNew: false })}
+                  onRemove={locked ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
                   picked={picks.includes(draft.draft_id)}
-                  onPick={drafting ? undefined : (on) => pick(draft.draft_id, on)}
+                  onPick={locked ? undefined : (on) => pick(draft.draft_id, on)}
                 />
               )}
             />
@@ -645,10 +649,10 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                 key={draft.draft_id}
                 draft={draft}
                 index={index}
-                onEdit={drafting ? undefined : () => setEditing({ draft, isNew: false })}
-                onRemove={drafting ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
+                onEdit={locked ? undefined : () => setEditing({ draft, isNew: false })}
+                onRemove={locked ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
                   picked={picks.includes(draft.draft_id)}
-                  onPick={drafting ? undefined : (on) => pick(draft.draft_id, on)}
+                  onPick={locked ? undefined : (on) => pick(draft.draft_id, on)}
               />
             ))
           )}
@@ -771,7 +775,8 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
     setAsking(false);
     onPlanAgain?.();
   };
-  const replan = shown?.decision?.buttons.find((b) => b.action === "replan") ?? null;
+  // Only for a person who may change the goal (moves.ts): a sysadmin reading another user's goal reads its plan.
+  const replan = (may(goal, "change") && shown?.decision?.buttons.find((b) => b.action === "replan")) || null;
   useEffect(() => {
     if (!replan) return;
     const open = () => setAsking(true);

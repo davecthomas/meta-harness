@@ -19,7 +19,7 @@ test("the goal's Table view shows Running time, and keeps Issue state, Waits on,
   const props = {
     goal: { id: "g-1", status: "met", ended: false, tracker: "github", issues: [{ ref: "github:o/r#8", task_id: "t-1", state: "closed", depends_on: ["github:o/r#7"], refused_reason: null }] },
     tasks: { "t-1": task },
-    open: true,
+    open: true, changes: true, followUp: true,
     status: "met",
     progress: null,
     spend: {},
@@ -55,7 +55,7 @@ test("a running issue's row has no Remove button", async () => {
   };
   const props = {
     goal: { id: "g-1", status: "active", ended: false, tracker: "github", issues: [{ ref: "github:o/r#8", task_id: "t-1", state: "open", depends_on: [], refused_reason: null }] },
-    tasks: { "t-1": task }, open: true, status: "active", progress: null, spend: {}, taskSteps: {}, waiting: null, states: null,
+    tasks: { "t-1": task }, open: true, changes: true, followUp: true, status: "active", progress: null, spend: {}, taskSteps: {}, waiting: null, states: null,
     refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
   } as unknown as GoalTabProps;
   render(
@@ -73,7 +73,7 @@ test("an active watching goal with no issue says what it watches and that none i
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
   const props = {
     goal: { id: "g-1", status: "active", ended: false, tracker: "github", label: "mh:fix", planning: false, watch: { repos: [], since: "2026-11-01T10:00:00Z", stopped_at: null, read_at: "2026-11-01T10:00:10Z", last: null }, issues: [] },
-    tasks: {}, open: true, status: "active", progress: [], spend: {}, taskSteps: {}, waiting: null, states: null,
+    tasks: {}, open: true, changes: true, followUp: true, status: "active", progress: [], spend: {}, taskSteps: {}, waiting: null, states: null,
     refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
   } as unknown as GoalTabProps;
   render(
@@ -90,7 +90,7 @@ test("an issue's repo reason shows beside it", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
   const props = {
     goal: { id: "g-1", status: "active", ended: false, tracker: "github", issues: [{ ref: "github:o/r#8", task_id: null, state: "open", depends_on: [], refused_reason: null, repo_reason: "It holds the API." }] },
-    tasks: {}, open: true, status: "active", progress: null, spend: {}, taskSteps: {}, waiting: null, states: null,
+    tasks: {}, open: true, changes: true, followUp: true, status: "active", progress: null, spend: {}, taskSteps: {}, waiting: null, states: null,
     refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
   } as unknown as GoalTabProps;
   render(
@@ -107,7 +107,7 @@ test("a goal not started says when its tasks appear", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
   const props = {
     goal: { id: "g-1", status: "active", ended: false, tracker: "github", issues: [] },
-    tasks: {}, open: true, status: "not_started", progress: null, spend: {}, taskSteps: {}, waiting: null, states: null,
+    tasks: {}, open: true, changes: true, followUp: true, status: "not_started", progress: null, spend: {}, taskSteps: {}, waiting: null, states: null,
     refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
   } as unknown as GoalTabProps;
   render(
@@ -124,7 +124,7 @@ test("a goal with no issue yet links its Change goal words to the Change goal pa
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
   const props = {
     goal: { id: "g-1", status: "planning", ended: false, tracker: "github", label: "mh:fix", issues: [] },
-    tasks: {}, open: true, status: "planning", progress: null, spend: {}, taskSteps: {}, waiting: [], states: null,
+    tasks: {}, open: true, changes: true, followUp: true, status: "planning", progress: null, spend: {}, taskSteps: {}, waiting: [], states: null,
     refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
   } as unknown as GoalTabProps;
   render(
@@ -143,7 +143,7 @@ test("in the Table an issue with no task opens the waiting panel with its reason
   const issue = { ref: "github:o/r#8", task_id: null, state: "open", depends_on: [], refused_reason: null };
   const props = {
     goal: { id: "g-1", status: "met", ended: false, tracker: "github", issues: [issue] },
-    tasks: {}, open: true, status: "met", spend: {}, taskSteps: {}, waiting: null, states: null,
+    tasks: {}, open: true, changes: true, followUp: true, status: "met", spend: {}, taskSteps: {}, waiting: null, states: null,
     progress: [{ ...issue, repo: "o/r", title: "Queued one", opens: { kind: "waiting", why: "It waits for the Wednesday window.", waits_for: [] } }],
     refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
   } as unknown as GoalTabProps;
@@ -172,7 +172,7 @@ test("a split issue that carries its part's need counts once: the panel, Needs a
     goal: { id: "g-1", status: "active", ended: false, tracker: "jira", issues: [whole, part] },
     // The split issue's own task closed when it was split.
     tasks: { "t-6": task("t-6", "Rework the export", "closed", whole.ref), "t-7": task("t-7", "Fix the export", "failed", part.ref) },
-    open: true, status: "active", spend: {}, taskSteps: {}, waiting: null, states: null,
+    open: true, changes: true, followUp: true, status: "active", spend: {}, taskSteps: {}, waiting: null, states: null,
     progress: [
       { ...whole, repo: "o/r", title: "Rework the export", task_status: "closed", split_in_place: true, card: false, was_split: true, split_into: [part.ref], need_ref: part.ref, need_key: need.key, column: "attention", says: "VL-16367 needs you", opens: { kind: "parts", parts: [{ ref: part.ref, task_id: "t-7" }] } },
       { ...part, repo: "o/r", title: "Fix the export", task_status: "failed", need_key: need.key, column: "attention", says: "Needs you: Retry it", opens: { kind: "task", task_id: "t-7" }, diagnosis: { kind: "fix_rounds", summary: "The task failed", cause: "Its checks failed.", fix: "Retry it.", remedies: ["retry"], detail: "" } },
@@ -220,7 +220,7 @@ test("a goal's own task, which no issue holds, is drawn on the Board, the Graph 
   };
   const props = {
     goal: { id: "g-1", status: "active", ended: false, tracker: "github", issues: [] },
-    tasks: { "t-9": task }, open: true, status: "active", progress: [], ownTasks: [row], spend: {}, taskSteps: {}, waiting: null, states: null,
+    tasks: { "t-9": task }, open: true, changes: true, followUp: true, status: "active", progress: [], ownTasks: [row], spend: {}, taskSteps: {}, waiting: null, states: null,
     refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
   } as unknown as GoalTabProps;
   render(

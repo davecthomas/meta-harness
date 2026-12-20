@@ -48,7 +48,7 @@ function ListBox({ count, split, children }: { count: number; split: number; chi
 
 // The goal's work: what is stuck, failed or set aside, how far it has come, and its issues as a board, graph or table.
 export function WorkTab(props: GoalTabProps) {
-  const { goal, tasks, ownTasks, open, status, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
+  const { goal, tasks, ownTasks, open, changes, status, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
   const needed = useNeededTasks();
   const byLabel = useTakesByLabel(goal);
   // Every row with its task, so the board, the graph and the table open the task, not the tracker.
@@ -100,7 +100,7 @@ export function WorkTab(props: GoalTabProps) {
             </DataTable>
           ) : (
             <Empty>
-              No open issue has the label <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in the goal's repos yet. Add the label to an issue, or pick issues with {goal.ended ? "Change goal" : <Anchor component={Link} to={changeLink(goal.id, 3)}>Change goal</Anchor>}.
+              No open issue has the label <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge> in the goal's repos yet. Add the label to an issue, or pick issues with {changes ? <Anchor component={Link} to={changeLink(goal.id, 3)}>Change goal</Anchor> : "Change goal"}.
             </Empty>
           )}
         </>
@@ -134,20 +134,20 @@ export function WorkTab(props: GoalTabProps) {
           <Group gap="sm"><Text size="sm">{`Until Muxxy can read that list, no issue shows under Needs attention: ${needsError}`}</Text><Button size="xs" variant="default" onClick={readNeedsAgain}>Try again</Button></Group>
         </Alert>
       )}
-      {open && !heldBy(goal) && <UnstickGoal goalId={goal.id} onChanged={() => reload()} />}
+      {changes && !heldBy(goal) && <UnstickGoal goalId={goal.id} onChanged={() => reload()} />}
       {progress && <GoalFailures issues={progress} tasks={tasks} need={servedNeed(goalNeeds)} ended={!open} onChanged={() => reload()} />}
-      {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
+      {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!changes} onChanged={() => reload()} />}
       {counted.length > 0 && <GoalProgress issues={counted} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
       <ListBox count={drawn} split={(progress ?? []).filter((i) => !hasCard(i)).length}>
       {drawn > 0 && progress && shownView === "board" ? (
         <GoalBoard
           issues={onBoard}
           all={progress}
-          setAsideGoalId={goal.id}
+          setAsideGoalId={changes ? goal.id : undefined}
           tasks={tasks}
           spend={spend}
           steps={taskSteps}
-          goalId={open ? goal.id : undefined}
+          goalId={changes ? goal.id : undefined}
           onFixed={() => reload()}
           onRemoved={() => reload()}
           needs={goalNeeds}
@@ -155,15 +155,15 @@ export function WorkTab(props: GoalTabProps) {
           onNeedDone={reload}
           actions={(i) => (
             <>
-              <HeldActions goalId={goal.id} label={goal.label} issue={i} readOnly={!open} onChanged={() => reload()} />
-              {open && <UndoSplit goalId={goal.id} issue={i} onChanged={() => reload()} />}
+              <HeldActions goalId={goal.id} label={goal.label} issue={i} readOnly={!changes} onChanged={() => reload()} />
+              {changes && <UndoSplit goalId={goal.id} issue={i} onChanged={() => reload()} />}
             </>
           )}
         />
       ) : drawn > 0 && progress && shownView === "graph" ? (
         <>
-          <GoalGraph issues={onBoard} all={progress} tasks={tasks} ended={!open} goalId={open ? goal.id : undefined} onRemoved={() => reload()} needs={goalNeeds} onNeedDone={reload} />
-          {open && <UndoSplits goalId={goal.id} issues={working} onChanged={() => reload()} />}
+          <GoalGraph issues={onBoard} all={progress} tasks={tasks} ended={!open} goalId={changes ? goal.id : undefined} onRemoved={() => reload()} needs={goalNeeds} onNeedDone={reload} />
+          {changes && <UndoSplits goalId={goal.id} issues={working} onChanged={() => reload()} />}
         </>
       ) : drawn ? (
         <IssueOpensProvider issues={progress ?? []}>
@@ -214,8 +214,8 @@ export function WorkTab(props: GoalTabProps) {
             if (!read && row.key.startsWith("task:")) return null;
             return (
               <>
-                {!goal.ended && read && <UndoSplit goalId={goal.id} issue={read} onChanged={() => reload()} />}
-                {!goal.ended && (!read || hasCard(read)) && canRemove(row.task?.status) && <RemoveIssue goalId={goal.id} issueRef={row.key} effect={read?.remove_effect} onRemoved={() => reload()} />}
+                {changes && read && <UndoSplit goalId={goal.id} issue={read} onChanged={() => reload()} />}
+                {changes && (!read || hasCard(read)) && canRemove(row.task?.status) && <RemoveIssue goalId={goal.id} issueRef={row.key} effect={read?.remove_effect} onRemoved={() => reload()} />}
               </>
             );
           }}
@@ -228,8 +228,8 @@ export function WorkTab(props: GoalTabProps) {
       </ListBox>
       <div ref={shown.sentinel} />
       {/* What the goal goes on without, below the issues: they matter more. */}
-      {progress && <SetAsideIssues goalId={goal.id} issues={progress} onChanged={() => reload()} />}
-      <RemovedIssues goalId={goal.id} readOnly={!open} onChanged={() => reload()} />
+      {progress && <SetAsideIssues goalId={goal.id} issues={progress} readOnly={!changes} onChanged={() => reload()} />}
+      <RemovedIssues goalId={goal.id} readOnly={!changes} onChanged={() => reload()} />
     </>
   );
 }

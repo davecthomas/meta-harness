@@ -128,10 +128,12 @@ const NEED = "need";
 
 // The planner keeping the operator up to date, at the head of the goal's page: its latest update in plain
 // language (where the goal stands, what changed, what needs the operator, what happens next), the ones before
-// it, and a way to ask for one now. open: the goal is not closed, so its updates are reread as it moves.
+// it, and a way to ask for one now. open: the goal is not closed, so its updates are reread as it moves. changes:
+// the viewer may change the goal (moves.ts), so they may ask for an update, which their keys pay for, and the new one
+// they start is awaited.
 // Nothing is shown when updates are off, or for a goal that never had one and will not get one.
 // standing: where the goal stands, whose named need the line at the top of the goal's page draws (needOwners.ts).
-export function PlannerUpdates({ goalId, open, planning = false, label = null, standing: where = null }: { goalId: string; open: boolean; planning?: boolean; label?: string | null; standing?: GoalStanding | null }) {
+export function PlannerUpdates({ goalId, open, changes, planning = false, label = null, standing: where = null }: { goalId: string; open: boolean; changes: boolean; planning?: boolean; label?: string | null; standing?: GoalStanding | null }) {
   const read: PlannerUpdatesRead | null = useData(api.goalUpdates(goalId)).data;
   const [earlier, setEarlier] = useState(false);
   // The store reads the updates again when the goal changes, a new update included (goal_update_written). The
@@ -152,7 +154,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null, s
   if (!updates.length && !open) return null;
   const [latest, ...before] = updates;
   // The goal moved since the latest update: its words are held back until the new one arrives.
-  const moved = open && read.stale === true && !read.capped;
+  const moved = open && changes && read.stale === true && !read.capped;
   // The panel's sentences about its own updates are the server's (said.py UPDATES).
   const says = read.says ?? {};
   // An update is about the plan as it was when written. Once the plan is another version, what the update asks
@@ -208,7 +210,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null, s
             )}
           </Stack>
         </Group>
-        {open && (
+        {open && changes && (
           <Button size="xs" variant="default" style={{ flexShrink: 0 }} leftSection={<IconRefresh size={14} />} loading={asking} disabled={acted} onClick={() => void ask(ASK)}>
             {buttonLabel(GOAL.ask_update)}
           </Button>
@@ -230,7 +232,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null, s
               <Loader size="xs" />
               <Text size="sm"><Said served={says.acted} inline /></Text>
             </Group>
-          ) : open && read.capped && read.stale ? (
+          ) : open && changes && read.capped && read.stale ? (
             // Every update the configuration allows is written: say so, with where to raise it, and still ask.
             <>
               <Group gap="xs" data-testid="planner-capped" role="status">

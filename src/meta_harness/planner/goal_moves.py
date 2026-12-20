@@ -206,10 +206,12 @@ def moves(goal: dict) -> list[str]:
 
 
 def give(goals: list[dict]) -> None:
-    """Put on each goal what the console draws of it without deciding: `moves` (the viewer's), `budget_alert`,
-    and `ended`, which says the page shows an ended goal. Called after the goal's cost is on it (goal_costs). The
-    planning phase is plan_pass.give's."""
+    """Put on each goal what the console draws of it without deciding: `moves` (the viewer's), `mine` (whether the
+    viewer may change it, which every list of their own goals holds to), `budget_alert`, and `ended`, which says the
+    page shows an ended goal. Called after the goal's cost is on it (goal_costs). The planning phase is
+    plan_pass.give's."""
     for goal in goals:
+        goal["mine"] = owners.changeable(goal)
         goal["moves"] = moves(goal)
         goal["budget_alert"] = budget_alert(goal)
         goal["ended"] = goal.get("status") in ENDED
