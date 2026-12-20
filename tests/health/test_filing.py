@@ -846,3 +846,30 @@ def test_a_project_with_no_pickup_status_is_logged_once_as_a_tracker_setting(con
     assert "jira:VL-100" in said and "The Jira project VL has no pick-up status" in said
     assert (problems.mark(record), problems.fix_at(record)) == ("setup", "config:trackers"), "set with the tracker"
     assert tracker.assigned == [("jira:VL-100", "acct-1"), ("jira:VL-101", "acct-1")]
+
+
+def test_a_high_defect_last_seen_before_the_newest_deploy_ended_waits_until_it_is_seen_after_it(conn) -> None:
+    """A defect whose every sighting came before the newest deploy's end came from the code that deploy replaced:
+    nothing files it and nothing asks about it. Seen once after the deploy, it is filed."""
+    _seed(conn)
+    conn.execute("DELETE FROM planner.health_deploy")
+    conn.execute(
+        "INSERT INTO planner.health_deploy (deploy_id, commit, started_at, ended_at, outcome) "
+        "VALUES ('d1', 'c1', %s, %s, 'ok')",
+        (NOW - timedelta(minutes=80), NOW - timedelta(hours=1)),
+    )
+    try:
+        events, model = Emitted(), Model()
+        automatic = replace(HEALTH, file_issues="automatic")
+        run = lambda: asyncio.run(  # noqa: E731
+            filing.file_due(Tracker(), events, automatic, model.transport(), NOW)
+        )
+        assert run() == [] and model.asked == [], "nothing is filed or checked"
+        assert events.moves() == [], "nothing asks about it"
+        assert not _row(conn)["auto_seen_at"]
+        back = problem(3, 0.5, "sig-loud", level="ERROR", count=1, mark="defect", named=[])
+        store.ingest(conn, Events([back]), now=NOW)
+        store.refresh(conn, now=NOW)
+        assert run() == ["jira:VL-100"]
+    finally:
+        conn.execute("DELETE FROM planner.health_deploy")
