@@ -67,6 +67,7 @@ it exposes nothing.
 | Issue trackers (`trackers`) | Read | Read | Users pick from its projects now. Its sign-in is the deployment's `MH_JIRA_EMAIL` and `MH_JIRA_TOKEN`, never in the document (`trackers/base.py`). |
 | Planning (`planning`) | Read | Read | The planner's voice and spend limits. Settings shows part of it now. |
 | Task policy (`task_policy`) | Read | Read | The limits on a person's tasks: how many run at once, what each may spend, who reviews them, which autonomy levels a goal may take. |
+| Trust (`trust`) | None | None | Probe: the numbers that decide a Muxxy dev's trust level (`docs/specs/muxxy-devs.md`). A dev who knew them could steer their own level. A dev sees their level in Settings. |
 | System health (`system_health`) | Read | None | Follows: it decides only System health's goals, which a user does not see. |
 | Other harnesses (`other_harnesses`) | None | None | Follows: it feeds only the comparison with other harnesses. |
 | Machine prices (`machine_prices`) | None | None | Follows: it feeds only Scale and cost. |

@@ -18,21 +18,26 @@ The last one matters most. Every merge to Muxxy's repo deploys, unless it change
 (`deploy/production_needs.py`). The services run as `mh` with `/etc/meta-harness/env`, which holds the GitHub
 App's private key and the key that decrypts every stored GitHub token, the sysadmin's included. The edge runs
 the same code with the session key. The console's code runs in the sysadmin's browser. So whoever merges to
-Muxxy's repo alone can act as the sysadmin on GitHub. Each merge needs a second person.
+Muxxy's repo alone can act as the sysadmin on GitHub. So a dev's changes need a second person until a trust
+score, earned from those reviews, says they can merge on their own.
 
 ## The flow
 
 1. A sysadmin marks someone a Muxxy dev on the Users page, as now. One line on the page says what the role
    allows: start goals on Muxxy's repo, and approve another person's change, which then runs in production
-   with Muxxy's keys. The dev is never a collaborator on GitHub.
+   with Muxxy's keys. The page shows each dev's trust level and the record behind it. The dev is never a
+   collaborator on GitHub.
 2. The Muxxy dev connects GitHub in Settings, as now, so Muxxy knows their login.
 3. They start a goal on Muxxy's repo, which every repo picker offers them. Muxxy reads the repo, pushes to it
    and opens pull requests as Muxxy's GitHub App.
 4. Each pull request and its merge commit name the change's authors by GitHub login.
-5. A finished pull request waits for a second person: the sysadmin or a Muxxy dev who is not one of its
-   authors. That person finds it in Needs you, reads the change and presses Approve and merge or Send back.
-   A pull request that touches a held path waits for the sysadmin.
-6. When the sysadmin sets a Muxxy dev back to user or ends the account, Muxxy cancels that person's tasks on
+5. Until the dev is trusted, a finished pull request waits for a second person: the sysadmin or a trusted
+   Muxxy dev who is not one of its authors. That person finds it in Needs you, reads the change and presses
+   Approve and merge or Send back. A pull request that touches a held path waits for the sysadmin.
+6. Each review moves the dev's trust score. Once they are trusted, their changes follow their goal's autonomy,
+   as the sysadmin's do, so at YOLO they merge on their own. A few, picked at random, still get a review, to
+   keep the score current. The dev sees their level in Settings, never how Muxxy works it out.
+7. When the sysadmin sets a Muxxy dev back to user or ends the account, Muxxy cancels that person's tasks on
    Muxxy's repo and closes their open pull requests there, each with a comment that says why.
 
 ## Rules
@@ -57,27 +62,46 @@ Muxxy's repo alone can act as the sysadmin on GitHub. Each merge needs a second 
    - Pushing and merging: the publish activity and `merge_pr` ask `muxxy_devs.may_hold` of the goal's owner
      when the repo is Muxxy's. It passes system goals. A task with no goal runs only on the operator key,
      which is the sysadmin's. A former dev's change never lands, paused goal or not.
-3. **Nobody merges their own change to Muxxy's repo.** A change that has a Muxxy dev among its authors merges
-   only when someone who is not an author approves it, at every autonomy level.
+3. **A trust score decides whether a dev's change needs a second person.** It is the one rule that decides
+   whether a Muxxy dev's change may merge on their goal's autonomy alone.
    - A change's authors are the goal's owner when they are a Muxxy dev, and the authors of the issue it came
      from. A new `muxxy_devs.authors(issue)` gives an issue's authors: who wrote it and everyone who changed its
      words, sysadmins left out. Muxxy keeps them on every filing and split. `wrote` answers only whether
      some dev wrote it, so it cannot decide this.
-   - So a dev's issue that the sysadmin's goal picks up waits for a second person, even at YOLO.
-   - The sysadmin may approve, or any Muxxy dev who is not an author.
-   - A pull request that touches a held path (`HELD_PATHS`, `run_service/activities.py`) needs the sysadmin.
-     The list gains `samples/temporal-run-task/stack.sh`, which production builds the egress allow list
-     from (`services.sh`), as the list holds the Makefile now. A workflow change's push needs the sysadmin too
-     (`tasks/workflow_changes.py`).
-   - A document goal's fix counts, though today it merges by itself when it changes only the document.
-     `AGENTS.md` steers every agent on the repo.
-   - For a change by a Muxxy dev, a model's security review never stands in for the approval. The sysadmin's
-     own goals and the system goals keep it, as now.
-4. **An approval is for one commit.**
-   - The approval names the pull request's head commit, and records who approved, as a workflow change's
-     approval does (`tasks/workflow_changes.py`). `merge_pr` reads it from the database, works out the
-     authors itself, and merges only that commit.
-   - A new head cancels the approval, unless the pull request's own diff is unchanged (`moved_files`).
+   - Each reviewed pull request counts once for each of its authors, by its first decision. Approve and merge
+     on the first look counts as approved. Send back counts as not approved. So does a merged change that a
+     later commit reverts (`This reverts commit`).
+   - The score is the share approved among the dev's last 10 reviewed pull requests. A dev has no score until
+     reviewers decide 3 of them. Muxxy works it out from those records each time and stores no score of its own.
+   - At 80% or more, the dev is trusted. Their changes follow their goal's autonomy, as the sysadmin's own
+     goals do. Held paths and workflow pushes get a model's security review at Assertive and YOLO, and the
+     sysadmin's approval at Chill and Standard, never the dev's own. One in five of their pull requests,
+     picked at random, still waits for a review, so the score keeps moving.
+   - With no score or below 80%, a change that has the dev among its authors merges only when someone who is
+     not an author approves it, at every autonomy level. The approver is the sysadmin or a trusted Muxxy dev.
+     A model's security review never stands in. A held path or a workflow push needs the sysadmin.
+   - A change with several authors needs the review when any of them is untrusted.
+   - So a dev's issue that the sysadmin's goal picks up waits for a review until that dev is trusted, even at
+     YOLO.
+   - `HELD_PATHS` (`run_service/activities.py`) gains `samples/temporal-run-task/stack.sh`, which production
+     builds the egress allow list from (`services.sh`), as the list holds the Makefile now.
+   - A document goal's fix counts as a change, though today it merges by itself when it changes only the
+     document. `AGENTS.md` steers every agent on the repo.
+   - A dev sees their trust level in Settings, as an icon and a label: New until they have a score, Reviewed
+     below the bar, Trusted at or above it. Each label says what it means for their changes. A dev never sees
+     the share, the count or the numbers. A trusted dev's change picked for review says only that it was
+     picked. On the Users page the sysadmin sees each dev's level and the record behind it, and can start a
+     dev's record over.
+   - The numbers live in a new configuration kind, `trust` (`config/kinds.py`), which only the sysadmin reads:
+     a dev who knew them could steer their own level. Its defaults are 3 to start, the last 10, 80%, and one in
+     five. The repo is public, so the defaults are too; the numbers a sysadmin sets are not.
+4. **An approval holds through Muxxy's own updates.** Many people and Muxxy itself change main all day, so an
+   approval that a new commit canceled would rarely survive to the merge.
+   - The approval records who approved and the head they read, as a workflow change's approval does
+     (`tasks/workflow_changes.py`). `merge_pr` reads it from the database and works out the authors itself.
+   - Muxxy's own updates keep it: bringing in main, fixing a conflict and fixing failed checks.
+   - A run an author asks for after the approval cancels it, and the change waits again. Send back, a message
+     to the run and a change to the issue's words each start one.
    - On Muxxy's repo, `by_operator` skips the held-path check only when the approver is the sysadmin.
    - Send back returns the change with a comment only its authors read. It never reaches an agent's prompt, so
      the approver writes no part of what they approve.
@@ -112,16 +136,23 @@ This builds after `docs/specs/read-only-access.md`. It needs that spec's approve
   still gets 404.
 - One repo: a goal that names Muxxy's repo and another answers 422 with its remedy. So does Act as me on a
   goal on Muxxy's repo.
-- Own merge: the author's Merge answers 403 with the remedy, ask another Muxxy dev or the sysadmin. At YOLO the
-  model's merge waits. A dev who is not an author presses Approve and merge, and it lands. On a held path,
-  that dev's approval answers 403 and the sysadmin's lands it. The sysadmin's own changes and the system
-  goals' changes merge as now.
-- Authors: a change from a dev's issue in the sysadmin's YOLO goal waits. A dev who edited a Jira issue's words
-  is its author and cannot approve the change.
-- Commit: a push after approval cancels it, unless the pull request's diff is unchanged.
+- Review: an untrusted dev's Merge on their own change answers 403 with the remedy, ask a trusted Muxxy dev
+  or the sysadmin. At YOLO the model's merge waits. A trusted dev who is not an author presses Approve and
+  merge, and it lands. An untrusted dev's approval answers 403. On a held path, only the sysadmin's lands it.
+  The sysadmin's own changes and the system goals' changes merge as now.
+- Score: a dev with 2 reviewed pull requests has no score. After 3 approved on the first look, their YOLO
+  change merges by itself, and about one in five still waits. A Send back or a revert counts against them,
+  and below 80% every change waits again. Starting a record over brings back review.
+- Level: a dev's Settings shows New, Reviewed or Trusted, and no answer to a dev holds the share, the count or
+  the `trust` numbers. A dev's read of the `trust` kind answers 404.
+- Authors: a change from an untrusted dev's issue in the sysadmin's YOLO goal waits. A dev who edited a Jira
+  issue's words is its author and cannot approve the change.
+- Updates: an approval holds while Muxxy brings in main and fixes failed checks. An author's message to the run
+  cancels it.
 - Hold: the Task Manager makes no move on a change waiting for approval.
-- Document: a dev's document fix on Muxxy's repo waits for a second person.
-- Workflow: a Muxxy dev's workflow change waits for the sysadmin to approve its push, at every level.
+- Document: an untrusted dev's document fix on Muxxy's repo waits for a review.
+- Workflow: an untrusted dev's workflow change waits for the sysadmin to approve its push. A trusted dev's
+  gets the security review at YOLO.
 - Role: with the role removed between approval and merge, the merge does not land. Muxxy cancels the person's
   tasks on Muxxy's repo and closes their pull requests, each with its comment.
 - Stop: the sysadmin pauses a dev's goal on Muxxy's repo and cancels its tasks.
@@ -136,6 +167,7 @@ ruleset. The App has not merged there since the sysadmin made the ruleset.
 Paths: src/meta_harness/planner, src/meta_harness/run_service/activities.py,
 src/meta_harness/run_service/workflows.py, src/meta_harness/run_service/provenance.py, src/meta_harness/tasks,
 src/meta_harness/said.py, src/meta_harness/supervisor/failures.py, src/meta_harness/acting.py,
-src/meta_harness/health/checks.py, src/meta_harness/owners.py, src/meta_harness/scheduler, tests,
+src/meta_harness/health/checks.py, src/meta_harness/owners.py, src/meta_harness/scheduler,
+src/meta_harness/config/kinds.py, tests, console/src/features/settings, console/src/features/config,
 console/src/features/admin, console/src/features/goals, console/src/features/tasks,
 console/src/features/overview, docs/technical-design.md
