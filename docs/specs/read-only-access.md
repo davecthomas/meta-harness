@@ -120,9 +120,9 @@ open.
 
 1. **One table decides access.** A new module holds each role's level for each area: none, read, approve or change.
    Its areas and levels are the table above, plus a person's own goals, which their owner changes. A new role, or a
-   new level for a role, is one line. Approve is read, plus Approve and merge and Send back on a pull request that
-   waits for the reader (`docs/specs/muxxy-devs.md`). A Muxxy dev holds it only once trusted, which is per person,
-   so `may_approve` asks that spec's trust rule after the table.
+   new level for a role, is one line. Approve is read, plus Ask Muxxy, Approve and merge and Send back on a pull
+   request that waits for the reader (`docs/specs/muxxy-devs.md`). A Muxxy dev holds it only once trusted, which is
+   per person, so `may_approve` asks that spec's trust rule after the table.
 2. **Read, approve and change are three questions.** `may_see` becomes `may_read`, `may_approve` and `may_change`,
    each answered from the table. Reads keep their one SQL rule (`owners.goal_clause`, `event_clause`,
    `row_rules.py`). For a Muxxy dev, each rule adds goals with `audience` sysadmin, and the goals on Muxxy's own
@@ -133,10 +133,10 @@ open.
 3. **The method says which question, with two exceptions.** A GET asks `may_read`, and every other method asks
    `may_change`. One exception is a GET that makes the server reach an address the asker names: it asks
    `may_change`. Today that is `GET /v1/config/skills/source`, which runs `git ls-remote` on that URL. The other is
-   Approve and merge and Send back, which ask `may_approve`. The new module lists such routes. The edge's check and
-   each route's check both read the module, so they cannot disagree. The edge's `ADMIN_WRITES` and its `/v1/admin`
-   and `/v1/sysadmin` rule become checks of the table's areas, and so does each route's `auth.admin_only` or
-   `is_admin` test.
+   Ask Muxxy, Approve and merge and Send back, which ask `may_approve`. The new module lists such routes. The edge's
+   check and each route's check both read the module, so they cannot disagree. The edge's `ADMIN_WRITES` and its
+   `/v1/admin` and `/v1/sysadmin` rule become checks of the table's areas, and so does each route's
+   `auth.admin_only` or `is_admin` test.
 4. **A read area holds no credential.** A credential lives in Secret Manager or the environment and is never in
    a configuration document or an answer. An area that would need one in its answer is invisible.
 5. **An area that mixes rows gives each reader theirs.** Audit and Reviewer findings return only the rows the reader
@@ -189,10 +189,10 @@ open.
 
 ## Checks
 
-- Access: the table answers each role, area and level as above. A Muxxy dev reads a system goal, its tasks,
-  events and costs, and Muxxy Health; a user still gets 404 for a system goal. A Muxxy dev reads another person's
-  goal on Muxxy's own repo and gets 403 for any change but Approve and merge and Send back; a user gets 404
-  for it.
+- Access: the table answers each role, area and level as above. A Muxxy dev reads a system goal, its tasks, events
+  and costs, and Muxxy Health; a user still gets 404 for a system goal. A Muxxy dev reads another person's goal on
+  Muxxy's own repo and gets 403 for any change but Ask Muxxy, Approve and merge and Send back; a user gets 404 for
+  it.
 - Role: a Muxxy dev reading a system goal gets its tasks from the planner, which reads them from the tasks
   service. They get its costs and its SQL rows under `db.session`, and its new events on the live stream. A
   user made a Muxxy dev reads system goals on their next request.
