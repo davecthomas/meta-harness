@@ -2925,12 +2925,14 @@ seen, and started the pass at the newest event then, so the console celebrates n
 
 The console celebrates a due milestone (`features/celebrate/Celebrate.tsx`, mounted for every signed-in person).
 The octopus comes down from the top of the screen and throws confetti, over one line that names the milestone and
-links to the pull request or the goal. The console marks it seen the moment it shows, and it stays until the person
-closes it. A mark that fails leaves it due, so the next page shows it. A notice that is not celebrated shows plainly
+links to the pull request or the goal. The line opens with "Congratulations!". The console marks it seen the moment
+it shows. It leaves 8 seconds after the octopus lands (`STAYS_SECONDS`), flying back up with its line, and waits while
+the pointer is over the line or the keyboard is in it. The X and Escape close it sooner. A mark that fails leaves it
+due, so the next page shows it. A notice that is not celebrated shows plainly
 at the top of every page, from the same read (`features/celebrate/Notices.tsx`): what it links to, its line and a
 Close button. Showing it marks nothing, so it shows on every page and device until the person closes it. Close marks
 it seen through the same send, and a close that fails says so beside it. With reduced motion on, the octopus and the
-line show still, with no confetti. A sysadmin who views the console as a regular user can play either celebration
+line show still, with no confetti, and fade out when it leaves. A sysadmin who views the console as a regular user can play either celebration
 from the strip's Show celebration menu (`components/ViewAs.tsx`). It is the same component with a sample line that
 links nowhere, and it sends nothing, so it marks no notice seen. The samples copy the planner's lines, and
 `tests/planner/test_notice_lines.py` holds the two to the same words.
