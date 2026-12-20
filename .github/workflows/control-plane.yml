@@ -55,7 +55,8 @@ jobs:
     # A console-only change runs the tests that read the console in the console's own job.
     if: ${{ !cancelled() && !contains(fromJSON(needs.scope.outputs.skip || '[]'), 'control plane tests') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The planner part takes close to 10 minutes with coverage on a pull request, and a slow runner went over.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
