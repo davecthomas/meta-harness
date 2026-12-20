@@ -278,3 +278,100 @@ def test_first_year_is_the_earliest_year_with_a_pull_request() -> None:
         task("t-new", "o/r", 5),
     ]
     assert activity.activity(tasks, Reader(), NOW, year=2026)["first_year"] == 2023
+
+
+# The pull requests merged, in every repo and all time, for the chart at the top of the Activity tab.
+
+
+def merged_reader(*merges: tuple[str, str]) -> Reader:
+    """A reader holding each task's pull request opening and, for each (task, time), its merge at that time."""
+    tasks_seen = {task_id for task_id, _ in merges}
+    return at_time(
+        *[(t, "pull_request_opened", "2020-01-01T10:00:00+00:00") for t in sorted(tasks_seen)],
+        *[(t, "pull_request_merged", when) for t, when in merges],
+    )
+
+
+def test_merged_counts_each_repos_merges_per_day_from_the_first_one_to_today_and_a_task_with_no_merge_counts_nothing():
+    tasks = [task("t-1", "o/a", 90), task("t-2", "o/a", 80), task("t-3", "o/b", 70), task("t-4", "o/b", 60)]
+    reader = merged_reader(
+        ("t-1", "2026-11-28T10:00:00+00:00"), ("t-2", "2026-11-30T09:00:00+00:00"), ("t-3", "2026-11-30T10:00:00+00:00")
+    )
+    reader.events.append({**reader.events[0], "position": 99, "task_id": "t-4", "event_type": "pull_request_closed"})
+
+    assert activity.merged(tasks, reader, NOW) == {
+        "total": 3,
+        "bucket": "day",
+        "from": "2026-11-28",
+        "to": "2026-11-30",
+        "buckets": ["2026-11-28", "2026-11-29", "2026-11-30"],
+        "repos": [
+            {"repo": "o/a", "total": 2, "merged": [1, 0, 1]},
+            {"repo": "o/b", "total": 1, "merged": [0, 0, 1]},
+        ],
+    }
+
+
+def test_merged_over_90_days_is_counted_a_week_at_a_time_from_the_monday_of_the_first_merge():
+    # NOW is Monday 2026-11-30. The first merge, 100 days before it, is Sunday 2026-08-23: its week began on the 17th.
+    reader = merged_reader(("t-1", "2026-08-23T10:00:00+00:00"), ("t-2", "2026-08-24T10:00:00+00:00"))
+    reader.events += merged_reader(("t-3", "2026-11-30T10:00:00+00:00")).events
+    for n, event in enumerate(reader.events, start=1):
+        event["position"] = n
+    found = activity.merged([task("t-1", "o/a", 0), task("t-2", "o/a", 0), task("t-3", "o/b", 0)], reader, NOW)
+
+    assert (found["bucket"], found["from"], found["total"]) == ("week", "2026-08-23", 3)
+    assert found["buckets"][:2] == ["2026-08-17", "2026-08-24"] and found["buckets"][-1] == "2026-11-30"
+    assert len(found["buckets"]) == 16
+    [a, b] = found["repos"]
+    assert (a["repo"], a["merged"][:2], sum(a["merged"])) == ("o/a", [1, 1], 2)
+    assert (b["repo"], b["merged"][-1], sum(b["merged"])) == ("o/b", 1, 1)
+
+
+def test_merged_over_two_years_is_counted_a_month_at_a_time():
+    reader = merged_reader(("t-1", "2024-05-10T10:00:00+00:00"), ("t-2", "2026-11-02T10:00:00+00:00"))
+    found = activity.merged([task("t-1", "o/r", 0), task("t-2", "o/r", 0)], reader, NOW)
+
+    assert found["bucket"] == "month"
+    assert found["buckets"][0] == "2024-05-01" and found["buckets"][-1] == "2026-11-01"
+    assert len(found["buckets"]) == 31
+    assert found["repos"] == [{"repo": "o/r", "total": 2, "merged": [1, *[0] * 29, 1]}]
+
+
+@pytest.mark.parametrize(("days", "bucket"), [(90, "day"), (91, "week"), (730, "week"), (731, "month")])
+def test_the_bucket_follows_the_span_from_the_first_merge_to_today(days: int, bucket: str) -> None:
+    first = (NOW - timedelta(days=days - 1)).isoformat()
+    found = activity.merged([task("t-1", "o/r", 0)], merged_reader(("t-1", first)), NOW)
+    assert found["bucket"] == bucket
+
+
+def test_merged_dates_each_merge_in_the_viewers_zone_and_takes_the_newest_spelling_of_a_repo():
+    # 00:30 UTC on the 30th is the evening of the 29th in Chicago.
+    reader = merged_reader(("t-1", "2026-11-30T00:30:00+00:00"), ("t-2", "2026-11-30T10:00:00+00:00"))
+    tasks = [task("t-1", "Acme/API", 9), task("t-2", "acme/api", 2)]
+    found = activity.merged(tasks, reader, NOW, CHICAGO)
+    assert (found["from"], found["buckets"]) == ("2026-11-29", ["2026-11-29", "2026-11-30"])
+    assert found["repos"] == [{"repo": "acme/api", "total": 2, "merged": [1, 1]}]
+
+
+def test_with_no_merge_there_is_nothing_to_draw():
+    found = activity.merged([task("t-1", "o/r", 5), task("t-2", "o/r", 5, pr_url=None)], merged_reader(), NOW)
+    assert found == {"total": 0, "bucket": "day", "from": "2026-11-30", "to": "2026-11-30", "buckets": [], "repos": []}
+
+
+def test_merged_reads_only_merge_events_once_and_counts_as_the_days_of_activity_do():
+    reader = merged_reader(("t-1", "2026-03-04T10:00:00+00:00"), ("t-2", "2026-11-29T10:00:00+00:00"))
+    asked: list[dict] = []
+    real = reader.read
+
+    def recording(from_position: int = 0, limit: int = 500, before_position: int | None = None, **filters: str):
+        asked.append(filters)
+        return real(from_position, limit, before_position, **filters)
+
+    reader.read = recording  # type: ignore[method-assign]
+    tasks = [task("t-1", "o/r", 0, created_at="2026-03-01T10:00:00+00:00"), task("t-2", "o/r", 30)]
+    found = activity.merged(tasks, reader, NOW)
+    assert asked == [{"task_id": "t-1,t-2", "event_type": "pull_request_merged"}]
+
+    year = activity.activity(tasks, reader, NOW, year=2026)
+    assert sum(d["merged"] for d in year["repos"][0]["days"]) == found["total"] == 2

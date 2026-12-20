@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ActivityDay, PullRequests, RepoActivity } from "../../api";
+import type { ActivityDay, MergedPullRequests, PullRequests, RepoActivity } from "../../api";
 import { theme } from "../../theme";
 import { changed, forget } from "../../data";
 import { Activity } from "./Activity";
@@ -38,16 +38,22 @@ const FOUND: PullRequests = {
   repos: [repo("o/web", 2, WEB_DAYS), repo("o/api", 8)],
 };
 const NONE: PullRequests = { days: 334, year: 2026, first_year: 2026, total: 0, repos: [] };
+const MERGED: MergedPullRequests = {
+  total: 3, bucket: "day", from: "2026-11-29", to: "2026-11-30", buckets: ["2026-11-29", "2026-11-30"],
+  repos: [{ repo: "o/web", total: 3, merged: [1, 2] }],
+};
 
 const json = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
+// asked: the year's reads only, as the tests below count them; the merged pull requests answer beside them.
 function show(answer: (url: string) => Promise<Response>, at = "/repos?tab=activity") {
   vi.useFakeTimers({ toFake: ["Date"], now: TODAY });
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     // No outside system is down (components/Outside.tsx reads it beside the pull requests).
     if (url === "/v1/outside") return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    if (url.startsWith("/v1/activity/merged")) return json(MERGED);
     asked.push(url);
     return answer(url);
   });
@@ -68,7 +74,9 @@ test("each repo has its own grid and no state labels, in the planner's order", a
 
   const boxes = await screen.findAllByTestId(/^repo-activity-/);
   expect(asked).toEqual([`/v1/activity?year=2026&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`]);
-  expect(screen.getByRole("heading", { level: 2, name: "GitHub activity from Muxxy" })).toBeTruthy();
+  // The pull requests merged over all time come first, then the year's activity.
+  await screen.findByTestId("merged-chart");
+  expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Pull requests merged", "GitHub activity from Muxxy"]);
   expect(boxes.map((box) => within(box).getByRole("heading").textContent)).toEqual(["o/web", "o/api"]);
 
   const [web, api] = boxes.map((box) => within(box));

@@ -54,3 +54,12 @@ test.each([
   const again = described.about.shows ? SHOWN.filter((path) => path !== "/v1/goals/g-1/plan") : SHOWN;
   expect(new Set(reads)).toEqual(new Set(again));
 });
+
+// The Document review's story says whether Muxxy's fix of the document runs or waits for the owner's merge, from the
+// fix's task and the needs list (planner/document_story.py). So a change to either reads it again. 2026-12-20: the
+// top line said the fix waited for a merge while the story under it still said Muxxy was fixing it, until a reload.
+test("the Document review is read again when a task or the needs list of its goal changes", () => {
+  const about = api.documentReview("g-1").about;
+  expect(about.goal).toBe("g-1");
+  expect(about.on).toEqual(expect.arrayContaining(["goal", "task", "needs"]));
+});

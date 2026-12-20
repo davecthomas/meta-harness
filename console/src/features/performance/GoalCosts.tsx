@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { DataTable, ErrorAlert, SectionTitle } from "../../components/ui";
 import { usd } from "../../money";
-import { seriesColor } from "./CostChart";
+import { seriesColor } from "../../components/SeriesChart";
 import type { GoalCosts as Found } from "./api";
 import { useData } from "../../data";
 
