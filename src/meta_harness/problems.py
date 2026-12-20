@@ -225,10 +225,49 @@ def fix_at(record: logging.LogRecord) -> str | None:
     return found if FIX_AT.match(found) else None
 
 
+# Where a message may link to: the code host's own pages.
+CODE_HOST = ("https://github.com/",)
+QUOTED = re.compile(r"'[^'\n]{1,300}'|\"[^\"\n]{1,300}\"|\u201c[^\u201d\n]{1,300}\u201d")
+# A word holding a digit: an id, a count, a time, an address.
+DIGITS = re.compile(r"\S*\d\S*")
+# A route (/v1/overview) or a file's path, with its line or none (src/meta_harness/edge/slow.py:57): it names code
+# and holds nothing private, so a masked message keeps it, digits and all.
+KEPT_WORD = re.compile(
+    r"(?:/[\w.{}-]+)+/?|[\w.-]+(?:/[\w.-]+)*\.(?:py|ts|tsx|js|json|sql|txt|md|toml|yaml|yml)(?::\d+)?"
+)
+
+
+def _kept(word: str) -> bool:
+    """Whether a word holding a digit stays in a masked message: an address on the code host, a route or a file's
+    path, before the punctuation that ends a clause."""
+    return word.startswith(CODE_HOST) or KEPT_WORD.fullmatch(word.rstrip(".,;:)")) is not None
+
+
+def masked(text: str) -> str:
+    """A message with its values replaced: quoted text and every word holding a digit masked, but a route or a
+    file's path. A log call that puts its values in the message itself (an f-string, as Temporal's does) gives a
+    different text each time. This is the text a filed issue shows and the text a problem's signature is made
+    from, so the two always match."""
+    text = QUOTED.sub("'\u2026'", text)
+    text = DIGITS.sub(lambda m: m.group(0) if _kept(m.group(0)) else "#", text)
+    return " ".join(text.split())
+
+
+def hashed(logger: str, template: str) -> str:
+    """The 16 hex digits that name a logger's message template."""
+    return hashlib.sha256(f"{logger}\x1f{template}".encode()).hexdigest()[:16]
+
+
 def template_signature(record: logging.LogRecord) -> str:
     """The record's logger and message template, whatever its values: a problem's signature before version 3, which
     gave two files logging the same words under the same logger one signature."""
-    return hashlib.sha256(f"{record.name}\x1f{record.msg}".encode()).hexdigest()[:16]
+    return hashed(record.name, str(record.msg))
+
+
+def message_template(record: logging.LogRecord) -> str:
+    """The text a problem's signature is made from. A call with values (`log.error("x %s", v)`) has its template
+    in `msg` already. A call with none has put its values in the message, so they are masked."""
+    return str(record.msg) if record.args else masked(str(record.msg))
 
 
 # A signature before version 3: 16 hex digits. Version 3's has 24, so a row keyed by one is never mistaken for a row
@@ -245,7 +284,7 @@ def with_path(template: str, path: str) -> str:
 def signature(record: logging.LogRecord) -> str:
     """A problem's name: the same for every record the same line of code logs, whatever its values, and different
     for each file that logs the same words under the same logger."""
-    return with_path(template_signature(record), where(record))
+    return with_path(hashed(record.name, message_template(record)), where(record))
 
 
 def reportable(record: logging.LogRecord) -> bool:
