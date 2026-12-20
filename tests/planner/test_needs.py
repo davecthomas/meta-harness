@@ -593,3 +593,27 @@ def test_no_console_page_matches_a_need_to_an_issue_or_a_goal_by_its_fields():
     shared = (console / "features" / "overview" / "needsYou.ts").read_text()
     assert "export function aboutGoal(" in shared and "goal_ids" in shared
     assert '"need_key": all_needs.key_of(' in (ROOT / "src" / "meta_harness" / "planner" / "board.py").read_text()
+
+
+def test_the_github_apps_permission_page_is_read_for_a_goal_that_acts_as_the_app(monkeypatch):
+    from meta_harness import github_app
+    from meta_harness.health import destination
+
+    page = "https://github.com/settings/apps/muxxy/permissions"
+    reads: list[int] = []
+
+    async def pages(self) -> dict[str, str]:
+        reads.append(1)
+        return {"acme": page}
+
+    monkeypatch.setattr(destination, "_pages", None)
+    monkeypatch.setattr(github_app, "apps_from_env", lambda: {"acme": object()})
+    monkeypatch.setattr(github_app.GitHubApps, "__init__", lambda self: None)
+    monkeypatch.setattr(github_app.GitHubApps, "pages", pages)
+
+    assert needs.app_page({"acts_as": None, "repos": ["acme/web"]}) == page
+    assert needs.app_page({"acts_as": "", "repos": ["acme/web"]}) == page and len(reads) == 1, "read once an hour"
+    assert needs.app_page({"acts_as": "dave", "repos": ["acme/web"]}) == "", "a person's connection has none"
+    monkeypatch.setattr(github_app, "apps_from_env", lambda: {})
+    assert needs.app_page({"acts_as": None, "repos": []}) == "", "no App is configured"
+    monkeypatch.setattr(destination, "_pages", None)

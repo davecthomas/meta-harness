@@ -10,15 +10,13 @@ This module reads only what it is given: it calls nothing outside it. It keeps o
 first found each goal standing still, and which of that goal's stuck issues it has logged (`StandingStill`).
 """
 
-import asyncio
-import concurrent.futures
 import logging
 import re
 import threading
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 
-from meta_harness import fallback, github_app, github_user, outside, shown
+from meta_harness import fallback, github_user, outside, shown
 from meta_harness import said as plain_words
 from meta_harness.health import destination
 from meta_harness.health import store as health_store
@@ -833,7 +831,7 @@ def for_goal(
     PLAN_DOCUMENT). They wait on its owner whatever the goal's autonomy.
 
     app_page: the GitHub App's permission page, for a goal that acts as the App and holds an issue for workflow
-    access (None: read it, github_app_page). That goal has no connection to reconnect, so its one need opens
+    access (None: the general GitHub App page). That goal has no connection to reconnect, so its one need opens
     that page.
 
     Each is what `actionable` answers, with the goal it is about (`goal_id`) and that goal's label, which
@@ -924,7 +922,7 @@ def for_goal(
     # A connection lacking a scope Muxxy asks for: one need for each, whatever the goal's autonomy.
     found = for_scopes(missing or [], for_scope, goal) + found
     if for_scope and acts_as_app(goal):
-        found.insert(0, for_app(for_scope, app_page if app_page is not None else github_app_page(goal)))
+        found.insert(0, for_app(for_scope, app_page if app_page is not None else destination.GITHUB_APP))
     # A base branch that fails its checks, which this goal's operator is asked to have fixed (base_fix.py).
     found += for_bases(bases or [])
     # A repo's time limit that is too low for a check, listed once for the repo (check_limits.py).
@@ -1158,28 +1156,6 @@ def for_scopes(missing: list[str], held: list[str], goal: dict) -> list[dict]:
 def acts_as_app(goal: dict) -> bool:
     """Whether the goal acts as the GitHub App: no person's connection is named, so none can be reconnected."""
     return not str(goal.get("acts_as") or "").strip()
-
-
-def github_app_page(goal: dict) -> str:
-    """The permission page of the GitHub App for the goal's repos (github_app.permissions_page), read at most once
-    an hour. Empty when no App is configured or its page cannot be read."""
-    try:
-        if not github_app.apps_from_env():
-            return ""
-    except ValueError:
-        return ""
-
-    def read() -> dict[str, str]:
-        apps = github_app.GitHubApps()
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return asyncio.run(apps.pages())
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            return pool.submit(lambda: asyncio.run(apps.pages())).result()
-
-    pages = destination.app_pages(read)
-    return destination.app_page(pages, " ".join(goal.get("repos") or []))
 
 
 def for_app(held: list[str], page: str) -> dict:
