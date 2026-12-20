@@ -24,12 +24,12 @@ const cancelAsks = (says: string): Asks => ({ title: "Cancel the goal", says, co
 
 export const GOAL = {
   build: asMove("build", sending("goals.build", "Build this plan", "Adds the plan's issues to the goal and starts their tasks.", ["goal"], move("resume"))),
-  // A goal that stopped after its document's review: its next stage fixes the document in a pull request as the review
-  // asks, and it stops after that.
-  improve_document: asMove("improve_document", sending("goals.improve_document", "Improve this document", "Fixes the document in a pull request as its review asks, then stops.", ["goal"], move("resume"))),
-  // A goal that stopped after its document's review or its improvement: its next stage plans the document, and it
-  // stops after the plan.
-  plan_document: asMove("plan_document", sending("goals.plan_document", "Plan this document", "Plans the reviewed document, then stops once the plan has its approval.", ["goal"], move("resume"))),
+  // A goal that stopped after its document's review goes on to a later stop its owner picks (goal_types.later_stops):
+  // Improve fixes the document in a pull request as the review asks and stops after that; Plan plans the document
+  // and stops once the plan has its approval; Plan and build plans it and builds it once the plan has its approval.
+  improve_document: asMove("improve_document", sending("goals.improve_document", { label: "Improve this document", short: "Improve" }, "Fixes the document in a pull request as its review asks, then stops.", ["goal"], sends("nextStage", (given) => [goal(given), "improve"]))),
+  plan_document: asMove("plan_document", sending("goals.plan_document", { label: "Plan this document", short: "Plan" }, "Plans the reviewed document, then stops once the plan has its approval.", ["goal"], sends("nextStage", (given) => [goal(given), "plan"]))),
+  plan_build_document: asMove("plan_build_document", sending("goals.plan_build_document", { label: "Plan and build this document", short: "Plan and build" }, "Plans the reviewed document, then builds it once the plan has its approval.", ["goal"], sends("nextStage", (given) => [goal(given), "build"]))),
   // A document's review that found something that blocks: review the document again, or go on with the findings open.
   review_document: sending("goals.review_document", "Review again", "Reads the document where it lives and reviews it again.", ["goal"], sends("reviewDocument", (given) => [goal(given)])),
   accept_document: sending("goals.accept_document", "Accept as it is", "Leaves the review's open findings open and moves the goal on.", ["goal"], sends("acceptDocument", (given) => [goal(given)])),

@@ -264,7 +264,8 @@ def test_a_goal_that_only_planned_says_everywhere_that_it_waits_for_build_this_p
     needs = [n for n in client.get("/v1/needs", headers=OPERATOR).json()["needs"] if n["goal_id"] == goal["id"]]
     assert [(n["action"], n["asks"]) for n in needs] == [("build_plan", "Build this plan")]
     assert (
-        needs[0]["what"] == "You asked for a plan only, and its 2 tasks are written. Build this plan starts the work."
+        needs[0]["what"]
+        == "You asked for a plan only, and its 2 tasks are written. Muxxy builds the plan once you start the work."
     )
     # The planner's panel reads the same list, and its update is written after the approval, not shown as old.
     panel = client.get(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR).json()
@@ -298,7 +299,8 @@ def test_a_goal_that_only_planned_and_has_had_its_updates_says_its_last_is_from_
 
     assert panel["paused"] is True
     assert (
-        panel["says"]["paused"]["text"] == "I wrote this before the plan was approved. Build this plan starts the work."
+        panel["says"]["paused"]["text"]
+        == "I wrote this before the plan was approved. Muxxy builds the plan once you start the work."
     )
 
 

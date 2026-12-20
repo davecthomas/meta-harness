@@ -2032,10 +2032,16 @@ def waits_served(
     }
 
 
+# What comes next for a stopped goal: its owner picks one of its later stops (goal_types.later_stops). A goal that
+# only planned has one, which builds its plan.
+STOPPED_NEXT = "It goes on when you pick what comes next."
+PLANNED_NEXT = "Muxxy builds the plan once you start the work."
+
+
 # What the Goal Planner's panel says about its own updates (planner/updates.py serves these with a goal's
 # updates): none yet, the goal moved since the last, the person just acted, the plan is another version, a new
-# plan is being written, the goal is paused or only planned, and the goal has had every update the configuration
-# allows. The planner speaks as I.
+# plan is being written, the goal is paused, only planned or stopped after a stage of its document, and the goal has
+# had every update the configuration allows. The planner speaks as I.
 UPDATES: dict[str, Kind] = {
     "first": Kind("Your planner is looking at this goal.", "Its first update comes once it has read the goal."),
     "moved": Kind("This goal just changed.", "I am writing what changed."),
@@ -2049,7 +2055,9 @@ UPDATES: dict[str, Kind] = {
     ),
     "paused": Kind("I wrote this before the goal was paused.", "Resume the goal to have it carry on."),
     # A goal that only planned, paused at its approval (goal_moves.planned_only), whose update predates it.
-    "planned": Kind("I wrote this before the plan was approved.", "Build this plan starts the work."),
+    "planned": Kind("I wrote this before the plan was approved.", PLANNED_NEXT),
+    # A goal that stopped after its document's review or its improvement (goal_types.ending), whose update predates it.
+    "stopped": Kind("I wrote this before the goal stopped where you set it to stop.", STOPPED_NEXT),
     "capped": Kind(
         "This goal has had its {most} updates, so I write no more for it.",
         "Raise Most updates a goal may have, under Configuration, Planning, to have more written.",
@@ -2278,24 +2286,31 @@ def ending(kind: str | None, open_findings: int = 0) -> str:
     return ENDINGS.get(kind, "")
 
 
-# Where a goal working a stage of its document stands (planner/stages.py), by stage and state: the reason its banner
-# gives and the step it asks (goal_standing.py). waits: the stage's need waits on its owner. works: Muxxy works the
-# stage. merged: the fix of the improve stage merged, and Muxxy reads the document again.
+# Where a goal working a stage of its document stands (planner/stages.py), by stage and state: the reason the line at
+# the top of its page gives and the step it says comes next (goal_standing.py). The line is drawn only on the goal's
+# page, and the owner's choices sit under Document review. waits: the stage's need waits on its owner. works: Muxxy
+# works the stage. again: Muxxy reviews the document again after its fix merged. pull: Muxxy fixes the document in
+# pull request {number}. merged: the fix's pull request merged, and Muxxy reviews the document again next.
 STAGE_STANDING = {
-    ("review", "waits"): (
-        "its document's review waits for you",
-        "Change the document and press Review again, or accept it as it is, on its page.",
+    ("review", "waits"): ("the document's review waits for you", "Your choices are under Document review."),
+    ("review", "works"): ("Muxxy is reviewing the document", "The findings show under Document review when it ends."),
+    ("review", "again"): (
+        "Muxxy is reviewing the document again, now that its fix has merged",
+        "The findings show under Document review when it ends.",
     ),
-    ("review", "works"): ("it is reviewing its document", "Its findings show on its page once the review ends."),
-    ("improve", "waits"): (
-        "its document's fix did not land",
-        "Press Improve again, Review again or Accept as it is on its page.",
-    ),
+    ("improve", "waits"): ("the document's fix did not land", "Your choices are under Document review."),
     ("improve", "works"): (
-        "it is fixing its document",
-        "Muxxy reviews it again once the pull request that fixes it merges.",
+        "Muxxy is fixing the document in a pull request",
+        "Once it merges, Muxxy reviews the document again.",
     ),
-    ("improve", "merged"): ("its document's fix merged", "Muxxy reads the document and reviews it again."),
+    ("improve", "pull"): (
+        "Muxxy is fixing the document in pull request #{number}",
+        "Once it merges, Muxxy reviews the document again.",
+    ),
+    ("improve", "merged"): (
+        "the pull request that fixes the document merged",
+        "Muxxy reviews the document again next.",
+    ),
 }
 
 
@@ -2303,9 +2318,52 @@ STAGE_STANDING = {
 REVIEWING_HELD = STAGE_STANDING[("review", "works")]
 
 
-def stage(name: str, state: str) -> tuple[str, str]:
-    """Where a goal working its document's stage `name` stands in `state` (STAGE_STANDING): the reason and the step."""
-    return STAGE_STANDING[(name, state)]
+def pull_number(url: str | None) -> int | None:
+    """The number a person names a pull request by, from its address ("#12"), or None for an address that holds
+    none."""
+    found = re.search(r"/pull/(\d+)", str(url or ""))
+    return int(found[1]) if found else None
+
+
+def stage(name: str, state: str, number: int | None = None) -> tuple[str, str]:
+    """Where a goal working its document's stage `name` stands in `state` (STAGE_STANDING): the reason and the step.
+    number: the fix's pull request, for the improve stage's `pull`."""
+    reason, step = STAGE_STANDING[(name, state)]
+    return reason.format(number=number), step
+
+
+# How a goal that stopped after a stage ended, as the line at the top of its page says it (stopped_after) and its
+# next stop's need says it away from its page (actions.said), by its ending (goal_types.ending).
+STOPPED = {
+    "reviewed": "the goal stopped after its document's review, which found nothing that blocks",
+    "improved": "the goal stopped after Muxxy fixed its document and the next review found nothing that blocks",
+    "accepted": "the goal stopped after you accepted its document with findings still open",
+    "unreviewed": "the goal stopped after you accepted its document without a review",
+    "planned": "the goal stopped after its plan's approval",
+}
+# Said with a goal stopped after its review whose improvement would fix nothing (document_improve.fixable).
+NOTHING_TO_FIX = {
+    "unreviewed": "Muxxy has nothing in it to fix, since no review ran.",
+    "": "Muxxy has nothing in it to fix, since only its author can answer what is left.",
+}
+
+
+def stopped_after(how: str, fixes: bool = True) -> tuple[str, str]:
+    """Where a goal that stopped after a stage stands, by how that stage ended (goal_types.ending): the reason and
+    the step, which name none of its buttons. fixes: improving the document would fix something
+    (document_improve.fixable); False adds that it would not."""
+    reason = STOPPED.get(how, STOPPED["reviewed"])
+    step = PLANNED_NEXT if how == "planned" else STOPPED_NEXT
+    if not fixes:
+        step = f"{NOTHING_TO_FIX.get(how, NOTHING_TO_FIX[''])} {step}"
+    return reason, step
+
+
+def stopped_said(how: str, fixes: bool = True) -> str:
+    """The sentence of a stopped goal's next stop need (actions.PLAN_DOCUMENT, IMPROVE_DOCUMENT, build_plan): where it
+    stands, as the line on its page says it (stopped_after)."""
+    reason, step = stopped_after(how, fixes)
+    return f"{reason[:1].upper()}{reason[1:]}. {step}"
 
 
 def document_unread(err: object) -> str:
@@ -2400,49 +2458,6 @@ REVIEW_FIRST = (
     "This goal is reviewing its document, so it has no plan to change yet. Change the document where it lives, then "
     "press Review again."
 )
-
-
-def review_done(how: str) -> str:
-    """What a goal that stopped after its document's review or its improvement says beside Plan this document
-    (actions.PLAN_DOCUMENT). how: accepted when its owner accepted the document with findings left open, unreviewed
-    when they accepted it with no review that ran, improved when a pull request fixed it as its review asked, else
-    reviewed."""
-    if how == "accepted":
-        return "You accepted the document as it is. Plan this document plans it, and Muxxy builds nothing yet."
-    if how == "unreviewed":
-        return "You accepted the document without a review. Plan this document plans it, and Muxxy builds nothing yet."
-    if how == "improved":
-        return (
-            "Muxxy fixed the document as its review asked, and nothing in it blocks now. Plan this document plans it, "
-            "and Muxxy builds nothing yet."
-        )
-    return "The document's review found nothing that blocks. Plan this document plans it, and Muxxy builds nothing yet."
-
-
-def improve_next(how: str, fixes: bool = True) -> str:
-    """What a goal that stopped after its document's review says beside Improve this document
-    (actions.IMPROVE_DOCUMENT). how: accepted when its owner accepted the document with findings left open,
-    unreviewed when they accepted it before any review, else reviewed. fixes: the press leaves Muxxy something to fix
-    (document_improve.fixable); without it the stage ends at once."""
-    if how == "unreviewed":
-        return (
-            "You accepted the document without a review, so Muxxy has nothing to fix. Improve this document ends at "
-            "once, and Plan this document comes next."
-        )
-    if not fixes:
-        return (
-            "The document's review left nothing Muxxy can fix: only its author can answer what is left. Improve this "
-            "document ends at once, and Plan this document comes next."
-        )
-    if how == "accepted":
-        return (
-            "You accepted the document as it is. Improve this document fixes it in a pull request as its review asks, "
-            "and stops there."
-        )
-    return (
-        "The document's review found nothing that blocks. Improve this document applies the review's other fixes in a "
-        "pull request, and stops there."
-    )
 
 
 def review_waits(
@@ -2611,6 +2626,63 @@ def fix_line(fix: dict[str, Any]) -> str:
     if fix["state"] == "landed":
         return f"The fix of the document in {where} merged."
     return ""
+
+
+# Which review of a goal's document a sentence of its story is about, by its place among them (document_story.told).
+ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+
+
+def _problems(count: int, new: bool) -> str:
+    """How many problems a review found, as its story says it: "5 problems", "1 new problem", "no new problems"."""
+    kind = "new problem" if new else "problem"
+    if not count:
+        return f"no {kind}s"
+    return f"{count} {kind}{'' if count == 1 else 's'}"
+
+
+def review_told(at: int, state: str, started: bool, why: str, found: int) -> str:
+    """What one review of a goal's document did, for its story (document_story.told). at: its place among the goal's
+    reviews, from 0. state: how its row stands. started: it had a task. why: why it did not start, when it did not.
+    found: the problems it found that no earlier review had."""
+    nth = ORDINALS[at] if at < len(ORDINALS) else "next"
+    if state == "running":
+        return f"The {nth} review is running now."
+    if state == "failed" and not started and why.strip():
+        return f"The {nth} review did not start: {_as_clause(why)}."
+    if state in ("failed", "canceled"):
+        return f"The {nth} review did not finish."
+    return f"The {nth} review found {_problems(found, new=at > 0)}."
+
+
+def fix_told(state: str, number: int | None, fixed: int, given: int) -> str:
+    """What Muxxy did about a review's findings, for its document's story (document_story.told): the fix filed for
+    that review, by its state (document_fix.py). number: its pull request, when it has one. fixed: how many of the
+    findings given it are now fixed. given: how many it was given. "" for a fix the goal left."""
+    where = f"pull request #{number}" if number is not None else "a pull request"
+    if state == "filing":
+        return "Muxxy is filing the issue that fixes them."
+    if state == "running":
+        return f"Muxxy is fixing them in {where}."
+    if state == "ended":
+        return f"Muxxy's fix in {where} did not land." if number is not None else "Muxxy's fix did not land."
+    if state != "landed":
+        return ""
+    if given and fixed == given:
+        return f"Muxxy fixed it in {where}." if given == 1 else f"Muxxy fixed all {given} in {where}."
+    if fixed:
+        return f"Muxxy fixed {fixed} of the {given} in {where}."
+    return f"Muxxy's fix merged in {where}."
+
+
+def still_open(blocking: int, advice: int) -> str:
+    """What is still open after every review of a goal's document, for its story: the problems that block and the
+    suggestions. "" when nothing is."""
+    said_now = []
+    if blocking:
+        said_now.append("1 problem still blocks." if blocking == 1 else f"{blocking} problems still block.")
+    if advice:
+        said_now.append("1 suggestion is still open." if advice == 1 else f"{advice} suggestions are still open.")
+    return " ".join(said_now)
 
 
 # The fix issue Muxxy files for a review that left a fix (document_improve.file_fix): its title and body are this

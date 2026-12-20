@@ -20,6 +20,7 @@ import { GoalStanding } from "./GoalStanding";
 import { StageLine } from "./StageLine";
 import { HealthProblem } from "./HealthProblem";
 import { useGoalNeeds } from "../overview/needsYou";
+import { headerMoves } from "./needOwners";
 import { goalBadge } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
 import { ActionMenu } from "../../components/ActionMenu";
@@ -39,10 +40,11 @@ const REFRESH_FAILED = "The goal could not be refreshed";
 
 // The command each served goal move's button runs (goalCommands.ts), under the command's label; raise_budget and
 // cancel have dialogs of their own. doing: what the button says from the click until the service answers.
-const MOVE_BUTTONS: Partial<Record<GoalMove, { command: Sends<"goalAction">; doing: string; icon: ReactNode; variant?: string }>> = {
+const MOVE_BUTTONS: Partial<Record<GoalMove, { command: Sends<"goalAction"> | Sends<"nextStage">; doing: string; icon: ReactNode; variant?: string }>> = {
   build: { command: GOAL.build, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
   improve_document: { command: GOAL.improve_document, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
   plan_document: { command: GOAL.plan_document, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
+  plan_build_document: { command: GOAL.plan_build_document, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
   start: { command: GOAL.start, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
   resume: { command: GOAL.resume, doing: "Resuming…", icon: <IconPlayerPlay size={16} /> },
   reopen: { command: GOAL.reopen, doing: "Reopening…", icon: <IconArrowBackUp size={16} /> },
@@ -253,9 +255,10 @@ export function GoalPage() {
   const sources = (goal.source ?? []).map((x) => x.trim()).filter(Boolean);
   const sourceText = sources.length > 1 ? sources.slice(0, -1).join(", ") + " and " + sources[sources.length - 1] : (sources[0] ?? "");
 
-  // The header's action buttons, best first. On a phone the first few stay in a row and the rest go in a menu.
+  // The header's action buttons, best first. On a phone the first few stay in a row and the rest go in a menu. A move
+  // a listed need offers is drawn with that need, at the top of the page, and not here too (needOwners.ts).
   const buttons: HeaderButton[] = [];
-  for (const move of goal.moves ?? []) {
+  for (const move of headerMoves(goal.moves ?? [], goalNeeds)) {
     const button = MOVE_BUTTONS[move];
     if (move === "raise_budget") buttons.push({ key: move, label: buttonLabel(GOAL.raise_budget), icon: <IconPlayerPlay size={16} />, own: true, node: <ResumeBudget key={move} goalId={goal.id} goal={goal} /> });
     else if (button) {
@@ -380,7 +383,7 @@ export function GoalPage() {
       {!open && <ErrorAlert error={leftOpen} retry={false} />}
       <ErrorAlert error={unread && `${REFRESH_FAILED}: ${unread}`} next={READS_AGAIN} />
       <BudgetAlert goal={goal} onResumed={() => undefined} />
-      <GoalStanding standing={goal.standing} needs={goalNeeds} />
+      <GoalStanding standing={goal.standing} needs={goalNeeds} goalId={goal.id} label={goal.label ?? null} />
       <HealthProblem goal={goal} />
       <GoalChanges changes={goal.changes ?? []} />
       <Tabs

@@ -5,11 +5,10 @@ import { TaskList } from "../../tasks/TaskList";
 import { withTasks } from "../issueTasks";
 import { type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Table, Text } from "@mantine/core";
 import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
 import { UnstickGoal } from "../Unstick";
 import { GoalBoard, GoalGraph, GoalProgress, hasCard, servedNeed } from "../GoalBoard";
-import { NeedButton } from "../needActions";
 import { heldBy, useOutside } from "../../../components/Outside";
 import { HolderLink } from "../HolderLink";
 import { GoalFailures } from "../GoalFailures";
@@ -104,15 +103,6 @@ export function WorkTab(props: GoalTabProps) {
       )}
 
       <div id="goal-issues" />
-      {/* A goal that only planned: its tasks are written and wait for Build this plan (planner/actions.py). */}
-      {goalNeeds.filter((need) => need.action === "build_plan").map((need) => (
-        <Alert key={need.action} color="cyan" variant="light" mb="md" data-testid="build-plan">
-          <Stack gap="xs" align="flex-start">
-            <Text size="sm">{need.what}</Text>
-            <NeedButton need={need} planning={false} goalId={goal.id} label={goal.label ?? null} onDone={reload} />
-          </Stack>
-        </Alert>
-      ))}
       <SectionTitle
         right={
           issues.length > 0 && (

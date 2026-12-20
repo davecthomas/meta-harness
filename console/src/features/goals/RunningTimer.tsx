@@ -7,7 +7,7 @@ import { useNow } from "../../clock";
 import { useData } from "../../data";
 import { draftingSince, planningElapsed } from "./planClock";
 
-type Running = Pick<Goal, "id" | "status" | "running_seconds" | "running_since" | "running_as_of">;
+type Running = Pick<Goal, "id" | "status" | "running_seconds" | "running_since" | "running_as_of" | "ending">;
 
 const two = (n: number) => String(n).padStart(2, "0");
 
@@ -23,7 +23,9 @@ export function formatRunning(seconds: number, ended = false): string {
 
 // How long the goal has been running, from the planner's figure. The count adds only the time that has passed
 // on this page since it read the goal, measured with the page's own clock against itself, so a clock that is
-// hours off changes nothing. Nothing shows when the planner gave no figure.
+// hours off changes nothing. Nothing shows when the planner gave no figure, or when nothing has run yet: a goal
+// saved and not started showed "0m 00s". A goal that stopped after the stage its owner set it to stop after
+// (`ending`) says it stopped there, not that it paused.
 // While the planner drafts the goal's plan, the timer counts from when it was asked instead, as the plan's
 // "Planning for" line does. The plan is the store's copy, the one the Plan tab shows, so the header reads nothing
 // of its own and shows the same start on every tab.
@@ -39,9 +41,10 @@ export function RunningTimer({ goal }: { goal: Running }) {
   if (asked) {
     return <TimerText label="Time the goal has been planning" text={formatRunning(planningElapsed(asked, now) / 1000)} />;
   }
-  if (base == null) return null;
+  if (base == null || (base === 0 && !counting)) return null;
   const seconds = counting ? base + Math.max(0, now - readAt) / 1000 : base;
-  const label = ended ? "Time the goal took" : status === "paused" ? "Time the goal ran before it paused" : "Time the goal has been running";
+  const paused = goal.ending ? "Time the goal ran before it stopped" : "Time the goal ran before it paused";
+  const label = ended ? "Time the goal took" : status === "paused" ? paused : "Time the goal has been running";
   return <TimerText label={label} text={ended ? "Took " + formatRunning(seconds, true) : formatRunning(seconds)} />;
 }
 

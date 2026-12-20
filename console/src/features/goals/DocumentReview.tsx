@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Alert, Anchor, Group, Stack, Text } from "@mantine/core";
-import { api, type DocumentFixShown, type Goal } from "../../api";
+import { api, type DocumentFixShown, type Goal, type ReviewShown } from "../../api";
+import { drawnBy } from "./needOwners";
 import { useData } from "../../data";
 import { SectionTitle } from "../../components/ui";
 import { AsWritten, Details } from "../../components/Said";
@@ -9,9 +10,6 @@ import { NeedButton } from "./needActions";
 import { issueUrl } from "../trackers/refs";
 import { ReviewFindings } from "../plan/ReviewFindings";
 
-// The needs this part draws: a review that found something that blocks, a goal that stopped after its review or its
-// improvement, and a fix of the document that ended without landing.
-const DOCUMENT_NEEDS = new Set(["review_document", "improve_document", "improve_again", "plan_document"]);
 // The needs that wait on a decision about the document, drawn in orange; the others are a next stage's button.
 const DECIDE = new Set(["review_document", "improve_again"]);
 
@@ -31,13 +29,25 @@ function DocumentFix({ fix }: { fix: DocumentFixShown }) {
   );
 }
 
-// The review of a goal's document, on its page: what the review found, where Muxxy read the text, each finding that
-// is still open, and the buttons the goal's needs serve for it. Nothing before the goal's first review.
+// The review with its fixed findings left out of its counts, when the story says what Muxxy fixed: a lone "5 fixed"
+// beside the story said it twice, and less plainly.
+function toldOnce(review: ReviewShown): ReviewShown {
+  return review.groups ? { ...review, groups: { ...review.groups, fixed: [] } } : review;
+}
+
+// The review of a goal's document, on its page: what each review found and what Muxxy did about it, with a link to
+// each fix's pull request, where Muxxy read the text, each finding that is still open, and the buttons of the needs
+// this part draws. Nothing before the goal's first review.
 export function DocumentReview({ goal }: { goal: Goal }) {
   const { data } = useData(api.documentReview(goal.id));
   const { items } = useNeedsYou();
-  const needs = useMemo(() => needsOfGoal(items, goal.id).filter((need) => DOCUMENT_NEEDS.has(need.action ?? "")), [items, goal.id]);
+  // The needs this part draws (needOwners.ts): a review that found something that blocks, and a fix of the document
+  // that ended without landing. A goal that stopped after a stage has its buttons at the top of the page.
+  const needs = useMemo(() => needsOfGoal(items, goal.id).filter((need) => drawnBy(need.action) === "document"), [items, goal.id]);
   const review = data?.review ?? null;
+  // What each review found and what Muxxy did about it, with the fix's pull requests (document_story.py); absent
+  // from an older planner, whose review line and fix line say it instead.
+  const story = data?.story ?? null;
   if (!review && !needs.length) return null;
   const needButtons = needs.map((need) => (
     <Alert key={need.key ?? need.action} color={DECIDE.has(need.action ?? "") ? "orange" : "cyan"} variant="light" data-need-key={need.key}>
@@ -62,8 +72,13 @@ export function DocumentReview({ goal }: { goal: Goal }) {
           {review.shown_chars ? `. The document is longer than a review can read, so the review read only its first ${review.shown_chars.toLocaleString("en-US")} characters.` : ""}
         </Text>
       )}
+      {story && story.pulls.length > 0 && (
+        <Group gap="md" data-testid="document-pulls">
+          {story.pulls.map((pull) => <Anchor key={pull.url} size="sm" href={pull.url} target="_blank" rel="noreferrer">Open pull request #{pull.number}</Anchor>)}
+        </Group>
+      )}
       {review?.summary && review.started && <Details label="The reviewer's summary"><AsWritten>{review.summary}</AsWritten></Details>}
-      {goal.document_fix && <DocumentFix fix={goal.document_fix} />}
+      {!story && goal.document_fix && <DocumentFix fix={goal.document_fix} />}
       {needButtons}
     </>
   );
@@ -72,7 +87,7 @@ export function DocumentReview({ goal }: { goal: Goal }) {
     <div id="goal-document-review" data-testid="document-review">
       <SectionTitle>Document review</SectionTitle>
       <Stack gap="xs" mb="md">
-        {review ? <ReviewFindings review={review}>{around}</ReviewFindings> : around}
+        {review ? <ReviewFindings review={story ? toldOnce(review) : review} says={story?.says}>{around}</ReviewFindings> : around}
       </Stack>
     </div>
   );

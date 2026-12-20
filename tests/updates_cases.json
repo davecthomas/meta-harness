@@ -99,18 +99,18 @@
   "raw": "",
   "raw_by": "muxxy",
   "refs": [],
-  "text": "I wrote this before the plan was approved. Build this plan starts the work.",
+  "text": "I wrote this before the plan was approved. Muxxy builds the plan once you start the work.",
   "until": null,
   "wordings": {
-   "balanced.high": "I wrote this before the plan was approved. Build this plan starts the work.",
-   "balanced.low": "I wrote this before the plan was approved. Build this plan starts the work.",
-   "balanced.medium": "I wrote this before the plan was approved. Build this plan starts the work.",
-   "casual.high": "I wrote this before the plan was approved. Build this plan starts the work.",
-   "casual.low": "I wrote this before the plan was approved. Build this plan starts the work.",
-   "casual.medium": "I wrote this before the plan was approved. Build this plan starts the work.",
-   "formal.high": "I wrote this before the plan was approved. Build this plan starts the work.",
-   "formal.low": "I wrote this before the plan was approved. Build this plan starts the work.",
-   "formal.medium": "I wrote this before the plan was approved. Build this plan starts the work."
+   "balanced.high": "I wrote this before the plan was approved. Muxxy builds the plan once you start the work.",
+   "balanced.low": "I wrote this before the plan was approved. Muxxy builds the plan once you start the work.",
+   "balanced.medium": "I wrote this before the plan was approved. Muxxy builds the plan once you start the work.",
+   "casual.high": "I wrote this before the plan was approved. Muxxy builds the plan once you start the work.",
+   "casual.low": "I wrote this before the plan was approved. Muxxy builds the plan once you start the work.",
+   "casual.medium": "I wrote this before the plan was approved. Muxxy builds the plan once you start the work.",
+   "formal.high": "I wrote this before the plan was approved. Muxxy builds the plan once you start the work.",
+   "formal.low": "I wrote this before the plan was approved. Muxxy builds the plan once you start the work.",
+   "formal.medium": "I wrote this before the plan was approved. Muxxy builds the plan once you start the work."
   }
  },
  "replaced": {
@@ -149,6 +149,25 @@
    "formal.high": "I am writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
    "formal.low": "I am writing a new version of the plan. Nothing about the plan needs you until the new one is ready.",
    "formal.medium": "I am writing a new version of the plan. Nothing about the plan needs you until the new one is ready."
+  }
+ },
+ "stopped": {
+  "kind": "updates_stopped",
+  "raw": "",
+  "raw_by": "muxxy",
+  "refs": [],
+  "text": "I wrote this before the goal stopped where you set it to stop. It goes on when you pick what comes next.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "I wrote this before the goal stopped where you set it to stop. It goes on when you pick what comes next.",
+   "balanced.low": "I wrote this before the goal stopped where you set it to stop. It goes on when you pick what comes next.",
+   "balanced.medium": "I wrote this before the goal stopped where you set it to stop. It goes on when you pick what comes next.",
+   "casual.high": "I wrote this before the goal stopped where you set it to stop. It goes on when you pick what comes next.",
+   "casual.low": "I wrote this before the goal stopped where you set it to stop. It goes on when you pick what comes next.",
+   "casual.medium": "I wrote this before the goal stopped where you set it to stop. It goes on when you pick what comes next.",
+   "formal.high": "I wrote this before the goal stopped where you set it to stop. It goes on when you pick what comes next.",
+   "formal.low": "I wrote this before the goal stopped where you set it to stop. It goes on when you pick what comes next.",
+   "formal.medium": "I wrote this before the goal stopped where you set it to stop. It goes on when you pick what comes next."
   }
  }
 }

@@ -207,6 +207,13 @@ export interface ReviewShown {
   shown_chars?: number | null;
 }
 
+// What a goal's document went through (planner/document_story.py): a sentence for each review, what it found and what
+// Muxxy did about it, and the fix's pull requests it names, to link. Absent from an older planner.
+export interface DocumentStory {
+  says: string;
+  pulls: { number: number; url: string }[];
+}
+
 // A goal type as the planner serves it (GET /v1/goals/types), with its card in New goal's step 1: the label, and
 // what the card says under it.
 export interface GoalTypeShown {
@@ -746,6 +753,10 @@ export const goalsApi = {
     }),
   goalAction: (id: string, action: "pause" | "resume" | "cancel" | "complete" | "reopen" | "sweep") =>
     send<unknown>(`/v1/goals/${id}/${action}`, { method: "POST" }, { changes: [{ kinds: ["goal", "task", "plan", "needs"], goal: id }] }),
+  // A goal that stopped after a stage goes on to the later stop its owner picked (planner/goal_types.py later_stops):
+  // Improve, Plan, or Plan and build, which is the stop after build.
+  nextStage: (id: string, stop: Stage) =>
+    send<unknown>(`/v1/goals/${id}/resume`, { method: "POST", body: JSON.stringify({ stop }) }, { changes: [{ kinds: ["goal", "task", "plan", "needs"], goal: id }] }),
   // A proposed statement for a goal, saved nowhere; and saving the one the operator accepted on a goal.
   enrichGoal: (body: EnrichRequest) => send<GoalProposal>("/v1/goals/enrich", { method: "POST", body: JSON.stringify(body), headers: SAVES_NOTHING }, {}),
   // These answer the goal's row, as its own read serves it: every list that holds the goal shows it at once.
@@ -762,7 +773,7 @@ export const goalsApi = {
     }, { changes: [{ kinds: ["goal", "task", "spend", "needs"], goal: id }] }),
   // The review of the goal's document; null before its first. Review again reads the document where it lives and
   // reviews it; Accept as it is leaves the open findings open and moves the goal on, and answers the goal's row.
-  documentReview: (id: string) => read<{ review: ReviewShown | null }>(`/v1/goals/${id}/document-review`, { on: ["goal"], goal: id }),
+  documentReview: (id: string) => read<{ review: ReviewShown | null; story?: DocumentStory | null }>(`/v1/goals/${id}/document-review`, { on: ["goal"], goal: id }),
   reviewDocument: (id: string) =>
     send<{ review: ReviewShown | null }>(`/v1/goals/${id}/document-review`, { method: "POST" }, {
       shows: shows(goalsApi.documentReview(id), (answer: { review: ReviewShown | null }) => answer),

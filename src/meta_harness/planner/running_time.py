@@ -3,8 +3,9 @@
 """How long a goal has been running, worked out from recorded times.
 
 The total comes only from records: the goal's started_at, its goal_changed events (status changes), its
-planning runs (plan_requested) and its tasks' task_created and task_status_changed events. Nothing is
-stored, so a reload or a restart of the service gives the same total. The rule is in docs/technical-design.md.
+planning runs (plan_requested), the reviews of its document (document_review_started) and its tasks' task_created
+and task_status_changed events. Nothing is stored, so a reload or a restart of the service gives the same total.
+The rule is in docs/technical-design.md.
 """
 
 from collections.abc import Callable
@@ -17,7 +18,13 @@ from meta_harness.planner import goal_types, planning_spend
 STOPPED_STATUSES = frozenset({"paused", "met", "canceled"})
 # A work task that has reached one of these holds no work. Only closed is done.
 GONE = frozenset({"closed", "canceled"})
-EVENT_TYPES = ("goal_changed", "plan_requested", "task_created", "task_status_changed")
+# A review of a goal's document starting (review_run.started for document_review.Document): a goal from a document
+# starts its work with the review, before any plan, so its clock starts at its first review.
+DOCUMENT_REVIEW_STARTED = "document_review_started"
+EVENT_TYPES = ("goal_changed", "plan_requested", DOCUMENT_REVIEW_STARTED, "task_created", "task_status_changed")
+# The records that start work: a planning run, and a review of the goal's document. Either starts the clock again
+# after the last work task ended.
+STARTS = ("plan_requested", DOCUMENT_REVIEW_STARTED)
 
 
 def _time(value: Any) -> datetime | None:
@@ -67,14 +74,17 @@ def _total(goal: dict, events: list[dict], now: datetime) -> tuple[float | None,
     planning_tasks = _planning_tasks(goal, ordered)
     plan_times = [_time(e.get("time_utc")) for e in ordered if e["event_type"] == "plan_requested"]
     plan_times = [t for t in plan_times if t is not None]
+    # A goal from a document reviews it, and may fix it, before its first plan: its first stage is its first review.
+    review_times = [_time(e.get("time_utc")) for e in ordered if e["event_type"] == DOCUMENT_REVIEW_STARTED]
+    work_starts = [t for t in (*plan_times, *review_times) if t is not None]
     started_at = _time(goal.get("started_at"))
     if goal_types.takes_in(goal):
         # A watching goal's first plan is saved with no planning run, and its intakes plan while it is active:
         # it starts when it starts, or at a planning run from before it watched.
         begins = [t for t in (*plan_times, started_at) if t is not None]
         start = min(begins) if begins else None
-    elif plan_times:
-        start = min(plan_times)
+    elif work_starts:
+        start = min(work_starts)
     elif goal.get("plan_task_id") or goal.get("plan_approved_at"):
         # Planned, with no planning run on record: counting from started_at would leave the planning out.
         return None, None
@@ -123,8 +133,8 @@ def _total(goal: dict, events: list[dict], now: datetime) -> tuple[float | None,
         elif e["event_type"] == "goal_changed":
             if change := _status_change(e):
                 current = change.get("to")
-        elif e["event_type"] == "plan_requested":
-            ended_done = False  # a new planning run is work starting
+        elif e["event_type"] in STARTS:
+            ended_done = False  # a new planning run, or a review of the document, is work starting
         else:
             payload = e.get("payload") or {}
             task_id = e.get("task_id") or payload.get("task_id")

@@ -12,6 +12,7 @@ import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
 import { SubTitle, when } from "../../components/ui";
 import { NeedButton, type Need } from "./needActions";
+import { drawnBy } from "./needOwners";
 import { useWaitingNeeds } from "../overview/needsYou";
 import { WaitsOnOutside } from "../../components/Outside";
 import { AiTyping } from "../../components/AiWriting";
@@ -163,14 +164,16 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
       : null;
   const ofPlan = (need: Need) => PLAN_ACTIONS.includes(need.action || (need.ref ? "open_issue" : "approve_plan"));
   // What needs the operator is the planner's one list, read as the panel is: the update's own rows are what
-  // its model wrote when it was written, kept for a planner that does not serve the list.
-  const asked = read.needs ?? latest?.needs_you ?? [];
+  // its model wrote when it was written, kept for a planner that does not serve the list. A need another part of
+  // the goal's page draws is drawn there, once (needOwners.ts).
+  const listed = read.needs ?? latest?.needs_you ?? [];
+  const asked = listed.filter((need) => drawnBy(need.action) === "planner");
   // What an outside system holds asks nothing until it is back: said once, calmly, with no button.
   const waiting = asked.map((need) => waitsOn(need, goalId)).filter((system): system is string => !!system);
   const needs = (standing?.replanning ? asked.filter((need) => !ofPlan(need)) : asked).filter((need) => !waitsOn(need, goalId));
   // What the update's model noted for the operator that the list does not hold: a plan's gaps to weigh
   // before approving. Said as text under the rows, with no button of its own.
-  const held = new Set(needs.map((need) => need.what));
+  const held = new Set([...needs, ...listed].map((need) => need.what));
   const notes = read.needs ? (latest?.needs_you ?? []).map((need) => need.what).filter((what) => what && !held.has(what)) : [];
 
   return (

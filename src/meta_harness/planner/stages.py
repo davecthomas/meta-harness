@@ -9,10 +9,13 @@ waits for (said.awaited) and the goal's own read (service.served) ask the stage,
 of a stage is document_flow.py's.
 
 A stage a goal can stop before is offered by a button once the stage before it ends (goal_types.STAGE_BUTTONS): each
-such stage says what its button's need holds (Follows.button, read by `asks`). The plan is one, though its own work is
-the plan pass's (plan_pass.py, actions.plan_decision), so `Plan` is only that button here.
+such stage says what its button's need holds (Follows.button, read by `asks`), with every later stop the goal may go
+on to (goal_types.later_stops), a button each. The plan is one, though its own work is the plan pass's (plan_pass.py,
+actions.plan_decision), so `Plan` is only that button here. A goal that stopped after a stage says how it ended and
+what comes next (`stopped`), so its page never calls it paused.
 """
 
+from collections.abc import Sequence
 from typing import Any, Protocol
 
 from meta_harness import said
@@ -26,7 +29,7 @@ from meta_harness.planner import (
     specs,
     store,
 )
-from meta_harness.planner.goal_standing import OfStage
+from meta_harness.planner.goal_standing import OfStage, Stopped
 from meta_harness.planner.stage_deps import Deps
 
 
@@ -46,9 +49,10 @@ class Stage(Protocol):
         None while it asks nothing."""
         ...
 
-    def standing(self, goal: dict) -> OfStage:
+    def standing(self, goal: dict, tasks: Sequence[dict] | None = None) -> OfStage:
         """What the goal says of where it stands in this stage: the action of its need, and the sentences while that
-        need waits on its owner and while Muxxy works (said.stage)."""
+        need waits on its owner and while Muxxy works (said.stage). tasks: the goal's open tasks, when read, which
+        tell a fix whose task closed from one still at work."""
         ...
 
     def awaited(self, goal: dict) -> str:
@@ -72,8 +76,14 @@ class Follows(Protocol):
 
 
 def _offers(name: str, goal: dict, **more: Any) -> dict[str, Any]:
-    """The need of the button that offers stage `name`, with how the stage before it ended and `more`."""
-    return {"action": goal_types.STAGE_BUTTONS[name], "ending": goal_types.ending(goal) or "", **more}
+    """The need of the button that offers stage `name`, with how the stage before it ended, every later stop the goal
+    may go on to (`stops`, goal_types.later_stops), one button each, and `more`."""
+    return {
+        "action": goal_types.STAGE_BUTTONS[name],
+        "ending": goal_types.ending(goal) or "",
+        "stops": goal_types.later_stops(goal),
+        **more,
+    }
 
 
 class Review:
@@ -113,8 +123,11 @@ class Review:
             "merged": bool(asked.get("merged")),
         }
 
-    def standing(self, goal: dict) -> OfStage:
-        return OfStage(actions.REVIEW_DOCUMENT, said.stage(self.name, "waits"), said.stage(self.name, "works"))
+    def standing(self, goal: dict, tasks: Sequence[dict] | None = None) -> OfStage:
+        # A review after a fix merged says it reviews the document again.
+        fix = document_fix.newest(goal["id"])
+        works = "again" if fix is not None and fix.state == document_fix.LANDED else "works"
+        return OfStage(actions.REVIEW_DOCUMENT, said.stage(self.name, "waits"), said.stage(self.name, works), self.name)
 
     def awaited(self, goal: dict) -> str:
         return "goal_review_only_awaited" if goal_types.stop_of(goal) == goal_types.REVIEW else "goal_review_awaited"
@@ -139,13 +152,22 @@ class Improve:
         return {"action": actions.IMPROVE_AGAIN, "why": str(asked.get("why") or "")}
 
     def button(self, goal: dict) -> dict[str, Any]:
-        # Improve this document, with whether the press leaves Muxxy something to fix: its sentence says so when not.
-        return _offers(self.name, goal, fixes=document_improve.fixable(goal))
+        # Improve this document, with whether the press leaves Muxxy something to fix: its sentence says so when not,
+        # and it offers only the stops after it, since an improvement that fixes nothing ends at once.
+        offered = _offers(self.name, goal, fixes=document_improve.fixable(goal))
+        if not offered["fixes"]:
+            offered["stops"] = [stop for stop in offered["stops"] if stop != self.name]
+        return offered
 
-    def standing(self, goal: dict) -> OfStage:
+    def standing(self, goal: dict, tasks: Sequence[dict] | None = None) -> OfStage:
         fix = document_fix.newest(goal["id"])
-        works = "merged" if fix is not None and fix.state == document_fix.LANDED else "works"
-        return OfStage(actions.IMPROVE_AGAIN, said.stage(self.name, "waits"), said.stage(self.name, works))
+        number = said.pull_number(fix.pr_url) if fix is not None else None
+        works = "pull" if number is not None else "works"
+        if fix is not None and (fix.state == document_fix.LANDED or _closed(fix, tasks)):
+            works = "merged"
+        return OfStage(
+            actions.IMPROVE_AGAIN, said.stage(self.name, "waits"), said.stage(self.name, works, number), self.name
+        )
 
     def awaited(self, goal: dict) -> str:
         return "goal_improve_awaited"
@@ -163,6 +185,16 @@ class Plan:
 
     def button(self, goal: dict) -> dict[str, Any]:
         return _offers(self.name, goal)
+
+
+def _closed(fix: document_fix.Fix, tasks: Sequence[dict] | None) -> bool:
+    """Whether the fix's task closed with its pull request, before the improve stage's turn records how
+    (document_improve.turn): a fix under way, with a pull request, whose task is no longer among the goal's open
+    tasks. Muxxy merges the pull request and closes the task in one step at Assertive and YOLO, so the line on the
+    goal's page says the fix merged from then, not from the next pass. False when the open tasks were not read."""
+    if tasks is None or fix.state != document_fix.RUNNING or not fix.task_id or not fix.pr_url:
+        return False
+    return all(task.get("id") != fix.task_id for task in tasks)
 
 
 # The stages of a goal's document, by name.
@@ -191,10 +223,23 @@ def asks(goal: dict) -> list[dict[str, Any]]:
     return found
 
 
-def standing(goal: dict) -> OfStage | None:
-    """What the goal says of where it stands in the stage it works, or None when it works none."""
+def standing(goal: dict, tasks: Sequence[dict] | None = None) -> OfStage | None:
+    """What the goal says of where it stands in the stage it works, or None when it works none. tasks: its open
+    tasks, when read (Stage.standing)."""
     stage = of(goal)
-    return stage.standing(goal) if stage is not None else None
+    return stage.standing(goal, tasks) if stage is not None else None
+
+
+def stopped(goal: dict) -> Stopped | None:
+    """What a goal that stopped after a stage says of where it stands (goal_types.ending): the stage it stopped
+    after, how that stage ended and what comes next (said.stopped_after), and, for a goal whose improvement is one of its
+    later stops, whether that would fix anything (document_improve.fixable). None for any other goal."""
+    how = goal_types.ending(goal)
+    if how is None:
+        return None
+    later = goal_types.later_stops(goal)
+    fixes = goal_types.IMPROVE not in later or document_improve.fixable(goal)
+    return Stopped(goal_types.stop_of(goal), *said.stopped_after(how, fixes))
 
 
 def awaited(goal: dict) -> str:
