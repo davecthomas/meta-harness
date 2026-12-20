@@ -28,3 +28,13 @@ test("the count, the bar and the layout read the served column: a task still run
   expect(layout([running]).column.get(running.ref)).toBe("running");
   expect(counted([running, issue(2, "done")])).toBe("1 of 2 tasks done");
 });
+
+test("a done issue and a done review task of the goal count together", () => {
+  const review = { ...issue(2, "done"), ref: "task:t-2", task_status: "closed", pr_state: null } as IssueProgress;
+  expect(counted([{ ...issue(1, "done"), task_status: "closed" } as IssueProgress, review])).toBe("2 of 2 tasks done");
+});
+
+test("canceled tasks are named apart from the done ones", () => {
+  const canceled = (n: number) => ({ ...issue(n, "stopped"), task_status: "canceled" }) as IssueProgress;
+  expect(counted([{ ...issue(1, "done"), task_status: "closed" } as IssueProgress, canceled(2), canceled(3)])).toBe("1 of 3 tasks done, 2 canceled");
+});

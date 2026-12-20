@@ -64,6 +64,7 @@ export function WorkTab(props: GoalTabProps) {
   // The Board and the Graph also show what the goal set aside, in Stopped; the progress counts do not.
   // The goal's own tasks (a document's review, a planning run) are drawn with them: they have no issue.
   const own = useMemo(() => ownTasks ?? [], [ownTasks]);
+  const counted = useMemo(() => [...working, ...own], [working, own]);
   const onBoard = useMemo(() => [...(progress ?? []).filter((i) => !i.waits_for_status), ...own], [progress, own]);
   // What each issue is called and was split into or from, for the table, whose rows hold neither.
   const byRef = useMemo(() => new Map((progress ?? []).map((i) => [i.ref, i])), [progress]);
@@ -136,7 +137,7 @@ export function WorkTab(props: GoalTabProps) {
       {open && !heldBy(goal) && <UnstickGoal goalId={goal.id} onChanged={() => reload()} />}
       {progress && <GoalFailures issues={progress} tasks={tasks} need={servedNeed(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!open} onChanged={() => reload()} />}
-      {working.length > 0 && <GoalProgress issues={working} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
+      {counted.length > 0 && <GoalProgress issues={counted} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
       <ListBox count={drawn} split={(progress ?? []).filter((i) => !hasCard(i)).length}>
       {drawn > 0 && progress && shownView === "board" ? (
         <GoalBoard

@@ -112,11 +112,18 @@ def pull_request_open(row: dict) -> bool:
     return bool(row.get("pr_url")) and row.get("pr_state") not in ("closed", "merged")
 
 
+# The reason the goal's Cancel gives each task it ends (sweep.cancel_goal_tasks).
+GOAL_CANCELED_REASON = "its goal was canceled"
+
+
 def finished(row: dict) -> bool:
     """Whether the issue's own work is done. One with a task is done only once the task ended as done (a task
-    canceled because its issue closed elsewhere counts); one with no task once it is closed or merged."""
+    canceled because its issue closed elsewhere counts, but not one the goal's Cancel ended, even when Cancel
+    closed its issue); one with no task once it is closed or merged."""
     if row.get("task_id") or row.get("task_status"):
         status = row.get("task_status")
+        if status == "canceled" and GOAL_CANCELED_REASON in str(row.get("task_status_reason") or ""):
+            return False
         return status == "closed" or (status == "canceled" and row.get("state") == "closed")
     return row.get("state") == "closed" or row.get("pr_state") == "merged"
 

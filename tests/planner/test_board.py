@@ -596,3 +596,10 @@ def test_a_queued_issue_with_no_task_opens_why_it_waits():
     assert opens["why"] == found["github:o/r#2"]["says"] != ""
     assert opens["waits_for"] == ["github:o/r#1"]
     assert found["github:o/r#2"]["card"] is True
+
+
+def test_a_task_the_goals_cancel_ended_is_not_done_even_when_cancel_closed_its_issue():
+    ended = {"task_status": "canceled", "state": "closed", "task_status_reason": "its goal was canceled"}
+    assert _column(_merged(pr_url=None, pr_state=None, **ended)) == "stopped"
+    elsewhere = {"task_status": "canceled", "state": "closed", "task_status_reason": "its issue #5 was closed"}
+    assert _column(_merged(pr_url=None, pr_state=None, **elsewhere)) == "done"
