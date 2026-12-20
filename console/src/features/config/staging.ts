@@ -1,4 +1,5 @@
 import type { ConfigKind } from "../../api";
+import { ADVANCED_SECTIONS } from "./advanced";
 import { REMEDIES } from "./remedies";
 
 // Changes to a configuration kind are staged on a copy of its document and saved together as one version.
@@ -255,6 +256,13 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
   if (kind === "machine_prices") {
     return reason.match(/^(machines\.\d+(\.\w+)?|region) /)?.[1] ?? null;
   }
+  // Advanced: each reason starts with its setting's key (`check` in config/advanced.py), or "<key>.<size>" for one
+  // size of a size setting, which goes on that size's field.
+  if (kind === "advanced") {
+    const key = ADVANCED_SECTIONS.flatMap((section) => section.settings).find((setting) => reason.startsWith(`${setting.key} `) || reason.startsWith(`${setting.key}:`) || reason.startsWith(`${setting.key}.`))?.key;
+    if (!key) return null;
+    return reason.match(new RegExp(`^(${key}\\.\\w+) `))?.[1] ?? key;
+  }
   const field = fieldOf(reason, Object.keys(TASK_POLICY_FIELDS));
   return field ? TASK_POLICY_FIELDS[field] : null;
 }
@@ -303,7 +311,7 @@ export function lineDiff(before: string, after: string): { sign: "+" | "-" | " "
 
 const isStrings = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
 
-// Why a document from Advanced: JSON can't be staged: the containers the kind's view reads are the wrong shape,
+// Why a document from Edit JSON can't be staged: the containers the kind's view reads are the wrong shape,
 // as a tiers field that is a string would be. Empty when the view can show it. The values themselves are left
 // to the service, whose refusal Review and save shows beside them.
 export function shapeProblems(kind: ConfigKind, document: Record<string, any>): string[] {
@@ -353,6 +361,11 @@ export function shapeProblems(kind: ConfigKind, document: Record<string, any>): 
   } else if (kind === "task_policy") {
     optional(document.review, isObject, "review must be an object");
     if (isObject(document.review)) optional(document.review.reviewers, isStrings, "review.reviewers must be a list of reviewers");
+  } else if (kind === "advanced") {
+    // A size setting's row reads one value for each size.
+    for (const setting of ADVANCED_SECTIONS.flatMap((section) => section.settings).filter((each) => each.type === "sizes")) {
+      optional(document[setting.key], isObject, `${setting.key} must be an object from issue size to a value`);
+    }
   }
   return problems;
 }

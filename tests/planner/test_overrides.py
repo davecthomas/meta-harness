@@ -180,3 +180,19 @@ def test_a_repo_override_with_a_bad_name_or_an_empty_check_is_refused():
         "not a repo is not a repo's name. Write it as owner/name, as GitHub does",
         "a check for o/r is empty or over 300 characters. Write each check as one command",
     ]
+
+
+@pytestmark_db
+def test_the_settings_page_shows_the_sysadmins_size_limits_from_the_advanced_settings(console, monkeypatch):
+    """Task spend limit by size lives on the Advanced settings, so a user's Settings page shows the sysadmin's
+    value from there beside their own."""
+    from decimal import Decimal
+
+    from meta_harness.config import advanced
+
+    real = advanced.value
+    monkeypatch.setattr(
+        advanced, "value", lambda key: {"small": Decimal("4.00")} if key == "max_usd_by_size" else real(key)
+    )
+    ana = f"ana-{uuid.uuid4().hex[:6]}@example.com"
+    assert console.get("/v1/me/defaults", headers=_as(ana)).json()["budgets"] == {"small": "4.00"}

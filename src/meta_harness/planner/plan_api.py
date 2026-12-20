@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from meta_harness import db, overrides, owners
 from meta_harness import said as plain_words
 from meta_harness.said import capped
+from meta_harness.config import advanced
 from meta_harness.config import store as config_store
 from meta_harness.planner import (
     actions,
@@ -112,9 +113,9 @@ class GapDismissIn(BaseModel):
 
 
 def _limits(goal: dict) -> tuple[dict[str, str], int | None]:
-    """What the plan's figures are worked out from: the task policy's spend limit for each task size, and the
-    most of the goal's tasks that run at once. A policy that cannot be read gives none: the figures then count
-    nothing, and the page says the tasks are not sized."""
+    """What the plan's figures are worked out from: the spend limit for each task size (Task spend limit by size,
+    on the Advanced settings), and the most of the goal's tasks that run at once. A policy that cannot be read
+    gives none: the figures then count nothing, and the page says the tasks are not sized."""
     try:
         policy = config_store.current_document("task_policy")
     except Exception:  # noqa: BLE001 - the plan is still shown, without what it may spend
@@ -122,8 +123,8 @@ def _limits(goal: dict) -> tuple[dict[str, str], int | None]:
     # The goal's owner may have set their own limit for a task of a size (overrides.py).
     mine, ceiling = overrides.of(owners.owner_of(goal)), policy.get("max_task_usd")
     limits = {
-        size: overrides.size_limit(size, limit, ceiling, mine)
-        for size, limit in (policy.get("max_usd_by_size") or {}).items()
+        size: str(overrides.size_limit(size, limit, ceiling, mine))
+        for size, limit in advanced.value("max_usd_by_size").items()
     }
     return limits, goal.get("max_parallel") or policy.get("max_parallel")
 

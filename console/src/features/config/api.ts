@@ -1,6 +1,6 @@
 import { listed, query, read, send, shows } from "../../client";
 
-export type ConfigKind = "ai_models" | "tiers" | "profiles" | "repos" | "trackers" | "skills" | "planning" | "task_policy" | "system_health" | "other_harnesses" | "machine_prices";
+export type ConfigKind = "ai_models" | "tiers" | "profiles" | "repos" | "trackers" | "skills" | "planning" | "task_policy" | "advanced" | "system_health" | "other_harnesses" | "machine_prices";
 
 // A skill as the skills configuration keeps it: what it is for, where it came from, and its files.
 export interface SkillEntry {
@@ -73,12 +73,29 @@ export interface AiModelsPage {
 // it out, and the highest a save takes. A service from before them serves none, and the fields then name no amount.
 export type SpendCeilings = Record<"max_goal_usd" | "max_task_usd", { default: string; most: string }>;
 
+// An Advanced setting's default and range, as GET /v1/config serves them by key (config/advanced.py `served`). A
+// number type's values are text: least, with above when a value must be above it, and most. A size setting serves
+// each size's default, and falls_to names the setting a size left empty takes. A service from before the Advanced
+// tab serves none, and each field then says "The default".
+export interface AdvancedServed {
+  type: string;
+  section: string;
+  default: unknown;
+  least?: string;
+  above?: boolean;
+  most?: string;
+  each?: string;
+  sizes?: string[];
+  falls_to?: string;
+}
+
 // The config feature's calls; src/api.ts spreads them into `api`.
 export const configApi = {
   // max_sandboxes: the most sandboxes the deployment's VM holds, the ceiling on max_parallel; null when unset.
   // spend_ceilings: the task policy's spend ceilings, each one's default and highest amount.
+  // advanced: each Advanced setting's default and range, by key.
   configKinds: () =>
-    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; spend_ceilings?: SpendCeilings }>("/v1/config", { on: ["config"] }),
+    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; spend_ceilings?: SpendCeilings; advanced?: Record<string, AdvancedServed> }>("/v1/config", { on: ["config"] }),
   configModels: () =>
     read<{ name: string; engine: string; model: string; status: string }[]>("/v1/config/models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
   // The harness images the deployment builds, which a profile's image is picked from; default: the image a

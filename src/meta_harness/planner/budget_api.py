@@ -23,12 +23,12 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import db
+from meta_harness.config import advanced
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.money import usd
 from meta_harness.planner import budget, goal_moves, goal_types, store
 from meta_harness.tasks import spend
-from meta_harness.run_service.shared import DEFAULT_SPEND_LIMIT_USD
 
 
 class ResumeIn(BaseModel):
@@ -47,7 +47,8 @@ def figures(goal: dict, tasks: Any, events: Any, now: datetime | None = None) ->
     spent = sum(costs.values(), Decimal(0))
     with db.session(autocommit=True) as conn:
         links = store.links(conn, goal["id"])
-    worked = budget.worked_out(spent, found, costs, links, Decimal(DEFAULT_SPEND_LIMIT_USD))
+    # A task with no limit of its own counts at Task spend limit with no size, as its run starts with.
+    worked = budget.worked_out(spent, found, costs, links, advanced.no_size_limit())
     return {"spent": spent, "tasks": found, "resume": worked}
 
 

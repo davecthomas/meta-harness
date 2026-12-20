@@ -1,0 +1,206 @@
+"""The Advanced settings in the database: seeded from the task policy, saved and checked across kinds, served with
+their defaults, read by the services, and given the sizes a release ships."""
+
+import copy
+import dataclasses
+import json
+from decimal import Decimal
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from meta_harness import db, fallback, migrations
+from meta_harness import said as plain_words
+from meta_harness.config import advanced, kinds, store
+from meta_harness.config import api as config_api
+from meta_harness.run_service import routing
+from meta_harness.run_service.paths import REPO_ROOT
+
+pytestmark = pytest.mark.db
+
+REPOS = json.loads((REPO_ROOT / "config" / "repos.example.json").read_text())
+POLICY = json.loads((REPO_ROOT / "config" / "task_policy.json").read_text())
+
+
+@pytest.fixture(scope="module", autouse=True)
+def migrated():
+    try:
+        with db.connect() as conn:
+            migrations.apply(conn)
+    except Exception as err:  # noqa: BLE001
+        pytest.skip(f"no Postgres at {db.database_url()}: {err}")
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch):
+    """Each test starts with no versions, reads the database, and has no setting fallen back."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE config.active, config.config_version")
+    monkeypatch.setitem(
+        kinds.KINDS, "repos", dataclasses.replace(kinds.KINDS["repos"], seed=lambda: copy.deepcopy(REPOS))
+    )
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", None)
+    monkeypatch.setattr(advanced, "_LEFT_OUT", set())
+    store._cache.clear()
+    routing._versioned_router.cache_clear()
+    yield
+    store._cache.clear()
+
+
+class Events:
+    def __init__(self):
+        self.events = []
+
+    def emit(self, event_type, payload=None, **fields):
+        self.events.append((event_type, payload or {}, fields))
+        return "id"
+
+
+@pytest.fixture
+def client():
+    app = FastAPI()
+    plain_words.install_scrubber(app)
+    app.state.pool = db.pool()
+    app.include_router(config_api.router(lambda: app.state.pool, lambda: "op@example.com", Events()))
+    with TestClient(app) as test_client:
+        yield test_client
+    app.state.pool.close()
+
+
+def test_on_a_fresh_database_the_first_save_seeds_every_kind_without_waiting(client):
+    """The task policy's save seeds Advanced inside it, which reads the task policy with settled_document: a read
+    that took the seed's lock would wait on the save's own uncommitted seed for good."""
+    policy = {**POLICY, "max_parallel": 3}
+    saved = client.put("/v1/config/task_policy", json={"document": policy})
+    assert saved.status_code == 200, saved.text
+    seeded = client.get("/v1/config/advanced").json()
+    assert (seeded["version"], seeded["origin"]) == (1, "seed")
+    assert seeded["document"] == {"max_usd_by_size": POLICY["max_usd_by_size"]}
+
+
+def test_the_seed_copies_the_stored_task_policys_limits_by_size():
+    with db.connect(autocommit=True) as conn:
+        policy = {**POLICY, "max_usd_by_size": {"small": "4.00", "medium": "9.00", "large": "30.00"}}
+        store._insert(conn, "task_policy", policy, "op@example.com", "limits of our own", "edit", None)
+        seeded = store.active(conn, "advanced")
+    assert seeded["document"] == {"max_usd_by_size": {"small": "4.00", "medium": "9.00", "large": "30.00"}}
+    assert advanced.value("max_usd_by_size") == {
+        "small": Decimal("4.00"),
+        "medium": Decimal("9.00"),
+        "large": Decimal("30.00"),
+    }
+
+
+def test_the_seed_leaves_out_and_logs_a_stored_size_its_check_refuses(caplog):
+    with db.connect(autocommit=True) as conn:
+        policy = {**POLICY, "max_task_usd": "30", "max_usd_by_size": {"small": "4.00", "large": "40.00"}}
+        store._insert(conn, "task_policy", policy, "op@example.com", "an old limit above the ceiling", "edit", None)
+        with caplog.at_level("WARNING", logger="meta_harness.settings"):
+            seeded = store.active(conn, "advanced")
+    # The size the check takes is copied; the one above the ceiling is left out and takes the limit with no size.
+    assert seeded["document"] == {"max_usd_by_size": {"small": "4.00"}}
+    assert "left out" in caplog.text and "max_usd_by_size" in caplog.text
+    assert advanced.value("max_usd_by_size") == {"small": Decimal("4.00")}
+
+
+def test_a_save_refuses_a_size_limit_above_the_most_one_task_may_spend_and_the_reverse(client):
+    advanced_document = client.get("/v1/config/advanced").json()["document"]
+    above = {**advanced_document, "max_usd_by_size": {**advanced_document["max_usd_by_size"], "large": "150.00"}}
+    refused = client.put("/v1/config/advanced", json={"document": above})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["reasons"] == [
+        "max_usd_by_size.large is $150.00, above $100.00, the most one task may spend. Lower it, or raise Most one "
+        "task may spend on Configuration, Task policy first"
+    ]
+
+    policy = client.get("/v1/config/task_policy").json()["document"]
+    lowered = client.put("/v1/config/task_policy", json={"document": {**policy, "max_task_usd": "30.00"}})
+    assert lowered.status_code == 422
+    assert lowered.json()["detail"]["reasons"] == [
+        "max_task_usd is $30.00, below the $50.00 spend limit of a large task on the Advanced tab. Lower Task spend "
+        "limit by size there first, or keep max_task_usd at $50.00 or more"
+    ]
+
+    # Raise the ceiling first, and the size limit saves.
+    assert (
+        client.put("/v1/config/task_policy", json={"document": {**policy, "max_task_usd": "200.00"}}).status_code == 200
+    )
+    assert client.put("/v1/config/advanced", json={"document": above}).status_code == 200
+    # The limit with no size is held to the ceiling, never refused for passing it.
+    no_size = {**above, "default_task_usd": "500.00"}
+    assert client.put("/v1/config/advanced", json={"document": no_size}).status_code == 200
+    assert advanced.value("default_task_usd") == Decimal("500.00")
+    assert advanced.no_size_limit() == Decimal("200.00")
+
+
+def test_the_configuration_list_serves_each_advanced_default_and_range(client):
+    served = client.get("/v1/config").json()["advanced"]
+    assert served["default_task_usd"]["default"] == "10.00" and served["default_task_usd"]["most"] == "1000.00"
+    assert served["max_usd_by_size"]["most"] == "100.00"
+    assert served["max_usd_by_size"]["default"] == {"small": "10.00", "medium": "10.00", "large": "10.00"}
+
+    policy = client.get("/v1/config/task_policy").json()["document"]
+    client.put("/v1/config/task_policy", json={"document": {**policy, "max_task_usd": "250.00"}})
+    document = client.get("/v1/config/advanced").json()["document"]
+    client.put("/v1/config/advanced", json={"document": {**document, "default_task_usd": "20.00"}})
+    served = client.get("/v1/config").json()["advanced"]
+    assert served["max_usd_by_size"]["most"] == "250.00"
+    assert served["max_usd_by_size"]["default"]["small"] == "20.00"
+
+
+def test_a_saved_value_reaches_the_readers_on_their_next_use(client):
+    assert advanced.value("default_task_usd") == Decimal("10.00")
+    document = client.get("/v1/config/advanced").json()["document"]
+    sizes = {"small": "6.00", "medium": "12.00"}
+    saved = client.put(
+        "/v1/config/advanced", json={"document": {**document, "max_usd_by_size": sizes, "default_task_usd": "7.50"}}
+    )
+    assert saved.status_code == 200, saved.text
+    assert advanced.value("default_task_usd") == Decimal("7.50")
+    assert store.max_usd_for_size("small") == "6.00"
+    assert store.max_usd_for_size("large") is None, "the size left out takes the limit with no size"
+
+
+def test_a_stored_value_the_check_refuses_falls_back_until_a_save_fixes_it(client):
+    with db.connect(autocommit=True) as conn:
+        store.active(conn, "advanced")
+        store._insert(conn, "advanced", {"default_task_usd": "-3"}, "op@example.com", "written by hand", "edit", None)
+    advanced.check_settings()
+    assert fallback.DEFAULTED["advanced.default_task_usd"]["default"] == "$10.00"
+    assert advanced.no_size_limit() == Decimal("10.00")
+
+    saved = client.put("/v1/config/advanced", json={"document": {"default_task_usd": "11.00"}})
+    assert saved.status_code == 200, saved.text
+    assert advanced.value("default_task_usd") == Decimal("11.00")
+    assert fallback.DEFAULTED == {}
+
+
+def test_a_release_adds_a_shipped_size_neither_advanced_nor_the_task_policy_ever_held(monkeypatch):
+    with db.connect(autocommit=True) as conn:
+        policy = {**POLICY, "max_usd_by_size": {"small": "10.00", "medium": "25.00"}}
+        store._insert(conn, "task_policy", policy, "op@example.com", "no large limit", "edit", None)
+        assert store.active(conn, "advanced")["document"] == {"max_usd_by_size": {"small": "10.00", "medium": "25.00"}}
+
+        saved = store.add_shipped(conn)
+
+        assert [(s["kind"], s["note"]) for s in saved] == [("advanced", "added from the shipped file: large")]
+        assert store.active(conn, "advanced")["document"]["max_usd_by_size"] == POLICY["max_usd_by_size"] | {
+            "small": "10.00",
+            "medium": "25.00",
+        }
+        assert store.add_shipped(conn) == [], "a second start adds nothing"
+
+
+def test_a_size_the_task_policy_once_held_is_not_added_back_to_advanced():
+    """A sysadmin who removed a size from the task policy meant to: its move to Advanced does not bring it back."""
+    with db.connect(autocommit=True) as conn:
+        store.active(conn, "task_policy")
+        policy = {**POLICY, "max_usd_by_size": {"small": "10.00", "medium": "25.00"}}
+        store._insert(conn, "task_policy", policy, "op@example.com", "large tasks take the default", "edit", None)
+        store.active(conn, "advanced")
+
+        assert store.add_shipped(conn) == []
+        assert "large" not in store.active(conn, "advanced")["document"]["max_usd_by_size"]

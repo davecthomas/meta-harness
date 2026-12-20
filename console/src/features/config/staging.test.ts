@@ -102,6 +102,13 @@ test("a refused save's reasons go to the tier, profile, repo or field they name"
   expect(reasonTarget("task_policy", {}, "reviewer x names harness profile y, which the profiles lack")).toBe("reviewers");
   expect(reasonTarget("task_policy", {}, 'max_goal_usd must be an amount above 0 and at most 1000, such as "100.00"')).toBe("max_goal_usd");
   expect(reasonTarget("task_policy", {}, "max_task_usd must be an amount above 0 and at most 1000")).toBe("max_task_usd");
+  expect(reasonTarget("task_policy", {}, "max_task_usd is $30.00, below the $40.00 spend limit of a large task on the Advanced tab")).toBe("max_task_usd");
+  // Advanced: a reason about one size goes on that size's field, any other on its setting's.
+  expect(reasonTarget("advanced", {}, "max_usd_by_size.large is $150.00, above $100.00, the most one task may spend")).toBe("max_usd_by_size.large");
+  expect(reasonTarget("advanced", {}, "max_usd_by_size: huge is not an issue size. Use small, medium or large")).toBe("max_usd_by_size");
+  expect(reasonTarget("advanced", {}, "max_usd_by_size must be an object from issue size (small, medium, large) to an amount")).toBe("max_usd_by_size");
+  expect(reasonTarget("advanced", {}, 'default_task_usd must be an amount above $0.00 and at most $1,000.00, such as "10.00"')).toBe("default_task_usd");
+  expect(reasonTarget("advanced", {}, "max_parallel is not an Advanced setting. Remove it")).toBeNull();
 });
 
 // The service's words for a remedy it refuses (`check_task_policy` in config/kinds.py). remedies.retry is the start
@@ -136,6 +143,8 @@ test("shapeProblems names each container a kind's view can't read, and passes a 
   ]);
   expect(shapeProblems("repos", { repos: [] })).toEqual(["repos must be an object of named entries"]);
   expect(shapeProblems("task_policy", { review: { reviewers: "x" } })).toEqual(["review.reviewers must be a list of reviewers"]);
+  expect(shapeProblems("advanced", { max_usd_by_size: ["10.00"] })).toEqual(["max_usd_by_size must be an object from issue size to a value"]);
+  expect(shapeProblems("advanced", { max_usd_by_size: { small: "x" }, default_task_usd: "y" })).toEqual([]);
 });
 
 test("the review says each change in words, by where it is, one line for each change counted", () => {

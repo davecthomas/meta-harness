@@ -22,6 +22,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from meta_harness import charter, clients, fallback, local_repos, prompts
+from meta_harness.config import advanced
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import passes
 from meta_harness.run_service import events, provenance_headers, routing, run_folders
@@ -135,12 +136,17 @@ async def main() -> None:
     except RuntimeError as err:
         print(f"[worker] the local repo settings are not usable: {err}", flush=True)
         sys.exit(1)
+    # The Advanced settings it reads, the spend limit of a task with no size: a stored value their check refuses
+    # falls back to its default, and the worker still starts. Each task it loads reads the setting again.
+    advanced.check_settings(("default_task_usd",))
     # Which settings fell back to their default (fallback.py), for what needs the operator. A report that cannot
-    # be recorded is printed; the worker still starts.
+    # be recorded is printed; the worker still starts. It is sent again when a setting read while the worker runs
+    # falls back or is fixed, so a sysadmin's save clears it with no restart.
     try:
         events.emit("settings_checked", fallback.checked("worker"))
     except Exception as err:  # noqa: BLE001
         print(f"[worker] could not record its settings: {err}", flush=True)
+    fallback.install_resend(lambda: events.emit("settings_checked", fallback.checked("worker")))
     client = await Client.connect(TEMPORAL_ADDRESS, namespace=TEMPORAL_NAMESPACE)
     worker = Worker(
         client,

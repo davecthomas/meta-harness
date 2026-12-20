@@ -15,7 +15,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors
-from meta_harness.config.kinds import KINDS, ConfigError, check_size_limits, check_task_policy
+from meta_harness.config.kinds import KINDS, ConfigError, check_task_policy
 from meta_harness.config.kinds import sandbox_ceiling
 from meta_harness import environment
 
@@ -135,10 +135,16 @@ def _read_by_services(conn: psycopg.Connection, kind: str) -> None:
         )
 
 
-# The kinds whose entries, by name, reach the deployment from the shipped files: the document's key
-# holding them. Tiers are left out: they are an ordered routing list, and an added tier changes routing.
-# The task policy's spend limit by issue size reaches a deployment that had none, one size at a time.
-SHIPPED_ENTRIES = {"profiles": "profiles", "skills": "skills", "task_policy": "max_usd_by_size"}
+# The kinds whose entries, by name, reach the deployment from the shipped files: the document's key holding them,
+# the shipped document they come from, and the kinds whose earlier versions count as having held an entry. Tiers are
+# left out: they are an ordered routing list, and an added tier changes routing. The spend limit by issue size
+# reaches a deployment that had none, one size at a time: it ships in config/task_policy.json and lives on the
+# Advanced settings, and a size the task policy held before it moved counts as held.
+SHIPPED_ENTRIES: dict[str, tuple[str, Callable[[], dict[str, Any]], tuple[str, ...]]] = {
+    "profiles": ("profiles", lambda: KINDS["profiles"].seed(), ("profiles",)),
+    "skills": ("skills", lambda: KINDS["skills"].seed(), ("skills",)),
+    "advanced": ("max_usd_by_size", lambda: KINDS["task_policy"].seed(), ("advanced", "task_policy")),
+}
 SHIPPED_BY = "meta-harness"
 
 
@@ -151,16 +157,17 @@ def add_shipped(conn: psycopg.Connection) -> list[dict[str, Any]]:
     additions would be refused is left as it is. Returns the versions saved.
     """
     saved = []
-    for kind, key in SHIPPED_ENTRIES.items():
+    for kind, (key, shipped_from, held_in) in SHIPPED_ENTRIES.items():
         current = active(conn, kind)
-        shipped = KINDS[kind].seed().get(key) or {}
+        shipped = shipped_from().get(key) or {}
         with conn.transaction():
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
             seen = {
                 name
                 for (name,) in conn.execute(
-                    "SELECT DISTINCT jsonb_object_keys(document->%s) FROM config.config_version WHERE kind = %s",
-                    (key, kind),
+                    "SELECT DISTINCT jsonb_object_keys(document->%s) FROM config.config_version "
+                    "WHERE kind = ANY(%s) AND jsonb_typeof(document->%s) = 'object'",
+                    (key, list(held_in), key),
                 ).fetchall()
             }
             added = {name: entry for name, entry in shipped.items() if name not in seen}
@@ -581,24 +588,23 @@ def budget_policy(fresh: bool = False) -> str:
 
 
 def max_usd_for_size(size: str | None) -> str | None:
-    """The spend limit the task policy's max_usd_by_size gives a task of this issue size, as a dollar string;
-    None when the issue was not sized, the policy names no usable limit for its size (one above the task ceiling
-    is not), or the policy cannot be read."""
+    """The spend limit Task spend limit by size, on the Advanced settings, gives a task of this issue size, as a
+    dollar string; None when the issue was not sized, or no usable limit is set for its size (one above the task
+    ceiling is not, and neither is one the settings cannot read). The task then takes the limit with no size when
+    its run starts (run_service/task_activities.py)."""
     if not size:
         return None
-    try:
-        limits = current_document("task_policy").get("max_usd_by_size")
-    except Exception:  # noqa: BLE001 - an unreadable policy leaves the task unlimited by size, as before sizing
-        return None
-    if not isinstance(limits, dict) or limits.get(size) is None:
-        return None
+    from meta_harness.config import advanced
+
+    limit = advanced.value("max_usd_by_size").get(size)
+    ceiling = task_spend_ceiling()
     # A limit above the ceiling would get the task refused, so it gives none.
-    if check_size_limits({size: limits[size]}, task_spend_ceiling()):
+    if limit is None or limit > ceiling:
         return None
     # The user the work is for may have set their own limit for a task of this size, held to the ceiling.
     from meta_harness import overrides
 
-    return str(overrides.size_limit(size, limits[size], task_spend_ceiling()))
+    return str(overrides.size_limit(size, limit, ceiling))
 
 
 def _checked_policy() -> dict[str, Any]:

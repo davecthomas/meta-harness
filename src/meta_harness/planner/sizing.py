@@ -18,7 +18,7 @@ model's reason. A doubt is shown on the card and holds nothing.
 Who sizes: the issue builder, with this module's call, before it files an issue and as a goal takes one in
 (issue_builder.py, taking_in.py). One too large for one run is split. The size is stored on the task as its
 complexity (small: low, medium: medium, large: high), and a task's spend limit is the one its issue names on a
-`Spend limit: $N` line, else the task policy's max_usd_by_size for its size.
+`Spend limit: $N` line, else the Advanced settings' max_usd_by_size for its size (config/advanced.py).
 
 Sizing calls start at most issue_sizing.max_per_minute a minute (30 when left out), across every goal, and
 one the gateway turns away for its rate limit waits as long as the gateway asks, then is sent again: a plan

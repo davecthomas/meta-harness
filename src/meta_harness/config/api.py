@@ -1,7 +1,8 @@
 """The configuration part of the REST API.
 
     GET  /v1/config                       every kind: its title, description and active version; max_sandboxes;
-                                          spend_ceilings, each task policy ceiling's default and highest amount
+                                          spend_ceilings, each task policy ceiling's default and highest amount;
+                                          advanced, each Advanced setting's default and range, by key
     GET  /v1/config/models                the models a tier candidate can name, for the tier form
     GET  /v1/config/classifiers           the router classifier's engines, each with its models, for the tier form
     GET  /v1/config/images                the harness images the deployment builds, for a profile's image; 422
@@ -32,7 +33,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 from meta_harness import auth
-from meta_harness.config import ai_models, images, programs, skills, store
+from meta_harness.config import advanced, ai_models, images, programs, skills, store
 from meta_harness.config.classifiers import classifier_engines
 from meta_harness.config.kinds import (
     GOAL_SPEND_CEILING_USD,
@@ -136,6 +137,12 @@ def router(
                         "created_at": current["created_at"],
                     }
                 )
+            # What the Advanced tab shows beside each field: the default a save of the active documents leaves
+            # in force, and the range their check holds a value to.
+            settings = advanced.served(
+                store.active(conn, advanced.KIND)["document"],
+                {kind: store.active(conn, kind)["document"] for kind in advanced.READS},
+            )
         try:
             ceiling = sandbox_ceiling()
         except ConfigError:
@@ -145,6 +152,7 @@ def router(
             "source": "db" if store.from_database() else "file",
             "max_sandboxes": ceiling,
             "spend_ceilings": spend_ceilings(),
+            "advanced": settings,
         }
 
     @api.get("/v1/config/models")
