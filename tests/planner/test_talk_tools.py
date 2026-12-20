@@ -167,6 +167,25 @@ async def test_plan_gives_its_tasks_figures_what_it_asks_and_its_open_findings(s
     assert session.goal == "g-1"
 
 
+async def test_plan_of_a_goal_before_its_plan_stage_gives_its_steps(session):
+    steps = [
+        {"stage": "review", "state": "working", "stop": False},
+        {"stage": "improve", "state": "next", "stop": True},
+    ]
+    says = "Review is under way. The goal stops after Improve."
+    session.reads = talk_tools.Reads(
+        goals=session.reads.goals,
+        goal=session.reads.goal,
+        plan=lambda goal_id: {"plan": None, "decision": {"says": says, "steps": steps}},
+        search=session.reads.search,
+    )
+    assert await talk_tools.plan(session, {"name": "Speed up the build"}) == {
+        "plan": None,
+        "says": says,
+        "steps": steps,
+    }
+
+
 async def test_task_says_where_it_stands_and_what_it_needs_and_puts_the_conversation_on_it(session):
     answer = await talk_tools.task(session, {"name": "add the button"})
     assert answer == {

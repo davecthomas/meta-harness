@@ -23,6 +23,7 @@ import { buttonLabel, described } from "../../commands";
 import { PLAN } from "./planCommands";
 import { useAction, type Run } from "../../action";
 import { sayEach } from "./sayEach";
+import { PlanSteps } from "./PlanSteps";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
 // While the planner drafts, how often the plan is read again for its draft.
@@ -493,6 +494,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       {unsaved.element}
       {!embedded && offers("approve_plan") && <LeftOut issues={issues} items={items} />}
       <ErrorAlert error={stopped ?? read.error} />
+      {!plan && !!asks?.steps?.length && <PlanSteps steps={asks.steps} />}
       {/* An approval in progress says so in the page, where the plan is: a popup over it asked for nothing. */}
       {approving && (
         <Alert color="blue" mb="md" title="Starting the goal" data-testid="approve-progress" role="status">

@@ -342,7 +342,10 @@ async def plan(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     session.on(goal=one["id"])
     drafts = (served.get("plan") or {}).get("drafts") or []
     if not served.get("plan"):
-        return {"plan": None, "says": (served.get("decision") or {}).get("says") or "This goal has no plan."}
+        decision = served.get("decision") or {}
+        found = {"plan": None, "says": decision.get("says") or "This goal has no plan."}
+        # A goal not at its Plan stage has its stages up to its stop in place of a plan (plan_steps.of).
+        return {**found, "steps": decision["steps"]} if decision.get("steps") else found
     glance, decision = served.get("glance") or {}, served.get("decision") or {}
     findings = [f for f in (served.get("review") or {}).get("findings") or [] if f.get("status") == "open"]
     return {

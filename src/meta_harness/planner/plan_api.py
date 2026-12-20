@@ -36,6 +36,7 @@ from meta_harness.planner import (
     intake,
     plan_pass,
     plan_review,
+    plan_steps,
     plan_view,
     planning,
     planning_spend,
@@ -285,6 +286,7 @@ def register(
             yolo_stop=yolo_stop,
             step=step,
             pickup=plan is None and plan_pass.planning(goal) and ready.waits_for_pickup(goal["id"]),
+            steps=plan_steps.of(goal) if plan is None else None,
         )
         return {
             # The plan's adversarial review: who reviewed, its rounds, and every finding with its status; None
