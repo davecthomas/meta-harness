@@ -20,7 +20,7 @@ from typing import Any, Callable
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db, outbound
+from meta_harness import access_levels, db, outbound
 from meta_harness.planner import closing, person_steps, store
 from meta_harness.trackers.base import DONE, TrackerError, post_decision
 from meta_harness.run_service.provenance import COMMENT, Provenance
@@ -94,7 +94,7 @@ async def _wont_do(found: Any, link: dict, goal: dict, who: str) -> bool:
     return changed[0]
 
 
-def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], tracker: Any) -> None:
+def register(app: FastAPI, operator: Callable[..., str], load: store.Load, tracker: Any) -> None:
     """Adds the route that closes an issue removed from a goal."""
     from meta_harness.planner.sweep import goal_tracker
 
@@ -103,7 +103,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         """Close, as won't do, an issue the goal removed. Answers whether the issue changed: false when it was
         closed already. 404 for an issue the goal never held, 409 for one it still holds, 502 when the tracker
         would not close it, saying why."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         link = await asyncio.to_thread(_link, ref)
         if link is None or link["goal_id"] != goal_id:
             raise errors.NotThere(

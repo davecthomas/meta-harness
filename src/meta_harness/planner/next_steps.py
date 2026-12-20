@@ -444,7 +444,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     async def read(goal_id: str, write: bool = Query(True), who: str = Depends(operator)) -> dict:
         """The goal's next steps, from storage, written again only when the goal has changed, with its follow-ups
         and the issues it left. write=false reads what is stored and writes nothing, and so does a reader who may
-        not change the goal (owners.changeable), such as a sysadmin reading another user's goal: the model is paid
+        not change the goal (owners.may_change), such as a sysadmin reading another user's goal: the model is paid
         by whoever asks."""
         goal = await asyncio.to_thread(load, goal_id)
-        return await next_steps.for_goal(goal, write and owners.changeable(goal))
+        return owners.spend_shown(goal, await next_steps.for_goal(goal, write and owners.may_change(goal)))

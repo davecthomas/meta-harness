@@ -9,7 +9,7 @@ Made by:
 
 - `Work.from_request` in a service's request handling: the signed-in user the edge names, or the user a calling
   service names, or a service's own work. A read about one goal or task, or of the list of every goal, reads
-  widely (`reading`, inbound.reads_every_goal), and a sysadmin's such work reads every goal (owners.may_see).
+  widely (`reading`, inbound.reads_every_goal), and a sysadmin's such work reads every user's goal (owners.py).
 - `Work.for_goal` in a service's own work for one goal: it reads everything, the goal's owner's keys pay, and it
   acts on the code host as the goal's operator.
 - `Work.for_task` in an activity, which holds a task's id and no goal.
@@ -30,8 +30,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from meta_harness import access_levels, owners, user_keys
 from meta_harness import acting as _acting
-from meta_harness import owners, user_keys
 
 # Whose GitHub access the running work uses: an operator's login, or "" for the GitHub App. Only a `Work` sets it,
 # and the code host reads it as `Work.acts_as`.
@@ -42,14 +42,20 @@ def _name(user: str | None) -> str | None:
     return user.strip().lower() if user and user.strip() else None
 
 
+def _role(user: str | None, role: str) -> str:
+    """The role a work for this user holds: one the table names, and none for work that names nobody."""
+    return access_levels.role_of(role) if user else ""
+
+
 @dataclass(frozen=True)
 class Work:
     """One piece of work: who it reads as, whose keys pay for its model calls, and who it is on the code host."""
 
     # The console user whose goals this work may see. None reads everything: a service's own work.
     for_user: str | None = None
-    # Whether that user is an admin, who also sees what belongs to no goal and a sysadmin's goals.
-    is_admin: bool = False
+    # That user's role (access_levels.ROLES), which decides what else they read and change (access_levels.py). An
+    # admin also sees what belongs to no goal. "" for work that names nobody.
+    role: str = ""
     # Whose keys pay for a model call. None: the deployment's.
     payer: str | None = None
     # The operator this work is on the code host. Empty: the GitHub App.
@@ -63,9 +69,14 @@ class Work:
     # payer as the user: user_keys.stamp). Empty: none, or several.
     repo: str = ""
     # Whether the work reads widely: a read about one goal or task, or of the list of every goal
-    # (inbound.reads_every_goal). A sysadmin's such work reads every goal; any other work, a change and every
-    # other list included, is held to the goals its user may change (owners.may_change).
+    # (inbound.reads_every_goal). A sysadmin's such work reads every user's goal; any other work, a change and every
+    # other list included, reads only what their role reads without it (access_levels.WHILE_READING).
     reading: bool = False
+
+    @property
+    def is_admin(self) -> bool:
+        """Whether the user this work is for is an admin."""
+        return self.role == access_levels.ADMIN
 
     @classmethod
     def from_request(
@@ -76,29 +87,32 @@ class Work:
         for_admin: str | None = None,
         reading: bool = False,
         for_reading: str | None = None,
+        for_role: str | None = None,
     ) -> Work:
         """A request's work.
 
         A request with a role is the edge's, for the signed-in user it names (actor, role): the edge sends a role
         on everything it forwards, and no service does. One with no role is a service's. It is for the user that
-        service called for (for_user, for_admin) when it names one. With no such user, a service acting under its
-        own name (owners.SERVICE_ACTORS) and a request naming nobody read everything. Any other actor is held to
-        their own goals. The user's keys pay, and the deployment's when there is no user.
+        service called for (for_user, with for_role, or from a service that sends no role, for_admin) when it names
+        one. With no such user, a service acting under its own name (owners.SERVICE_ACTORS) and a request naming
+        nobody read everything. Any other actor is held to their own goals. A role the code does not know is a
+        user's. The user's keys pay, and the deployment's when there is no user.
 
         reading: the request reads widely (inbound.reads_every_goal). A service's request for a user reads so only
         when the user's own request did too (for_reading), so a change never reads more through the service it
         calls."""
         named_actor = bool(actor and actor.strip())
         if named_actor and role is not None:
-            user, admin = _name(actor), role == "admin"
+            user, said = _name(actor), access_levels.role_of(role)
         elif for_user and for_user.strip():
-            user, admin = _name(for_user), for_admin == "1"
+            fallback = access_levels.ADMIN if for_admin == "1" else access_levels.USER
+            user, said = _name(for_user), access_levels.role_of(for_role) if for_role else fallback
             reading = reading and for_reading == "1"
         elif named_actor and not owners.is_service_actor(actor):
-            user, admin = _name(actor), False
+            user, said = _name(actor), access_levels.USER
         else:
-            user, admin = None, False
-        return cls(for_user=user, is_admin=admin, payer=user, payer_named=False, reading=bool(user) and reading)
+            user, said = None, ""
+        return cls(for_user=user, role=said, payer=user, payer_named=False, reading=bool(user) and reading)
 
     @classmethod
     def for_goal(cls, goal: dict[str, Any]) -> Work:
@@ -114,9 +128,13 @@ class Work:
         return cls(acts_as=acts_as, named=False, payer_named=False)
 
     @classmethod
-    def as_user(cls, user: str | None, admin: bool = False) -> Work:
-        """A service's own work for one user: it reads what they may see, and their keys pay."""
-        return cls(for_user=_name(user), is_admin=admin, payer=_name(user), payer_named=False)
+    def as_user(cls, user: str | None, role: str = access_levels.USER, admin: bool = False) -> Work:
+        """A service's own work for one user, in their role: it reads what they may see, and their keys pay. admin:
+        the user is an admin, as callers from before the role say it."""
+        found = _name(user)
+        return cls(
+            for_user=found, role=_role(found, access_levels.ADMIN if admin else role), payer=found, payer_named=False
+        )
 
     @classmethod
     def for_deployment(cls, reason: str) -> Work:
@@ -135,14 +153,15 @@ class Work:
         """This work about one repo, such as a task's. Empty or None: none."""
         return dataclasses.replace(self, repo=repo or "")
 
-    def seen_by(self, user: str | None, admin: bool = False) -> Work:
-        """This work reading as another user. None: everything."""
-        return dataclasses.replace(self, for_user=_name(user), is_admin=admin, named=True)
+    def seen_by(self, user: str | None, role: str = access_levels.USER) -> Work:
+        """This work reading as another user, in their role. None: everything."""
+        found = _name(user)
+        return dataclasses.replace(self, for_user=found, role=_role(found, role), named=True)
 
     def _set(self) -> list[tuple[Any, Any]]:
         return [
             (owners._asking, owners._asking.set(self.for_user)),
-            (owners._admin, owners._admin.set(self.is_admin)),
+            (owners._role, owners._role.set(self.role)),
             (owners._named, owners._named.set(self.named)),
             (owners._reading, owners._reading.set(self.reading)),
             (user_keys._payer, user_keys._payer.set(self.payer if self.payer_named else user_keys.UNNAMED)),
@@ -177,7 +196,7 @@ def current() -> Work:
     payer_named = user_keys._payer.get() is not user_keys.UNNAMED
     return Work(
         for_user=owners.asking(),
-        is_admin=owners.asking_admin(),
+        role=owners.asking_role(),
         payer=user_keys.payer(),
         acts_as=_acts_as.get(),
         named=owners.named(),

@@ -91,7 +91,9 @@ def test_a_sysadmins_list_holds_every_users_goal_with_its_owner_and_only_mine_th
 
     # A user's list holds their own goals only, as before, and Only mine changes nothing for them.
     assert set(_listed(edge, _as(ana))) == {hers["id"]} == set(_listed(edge, _as(ana), "&mine=true"))
-    assert set(_listed(edge, _as(bo, "muxxy_dev"))) == {his["id"]}, "a Muxxy dev reads as a user does"
+    # A Muxxy dev also reads the goals Muxxy runs on itself (access_levels.TABLE), and no other user's goal.
+    devs = {g for g, row in _listed(edge, _as(bo, "muxxy_dev")).items() if row.get("audience") != "sysadmin"}
+    assert devs == {his["id"]}, "a Muxxy dev reads no other user's goal"
 
 
 def test_a_sysadmins_search_like_every_list_outside_one_goal_holds_their_own_work(edge):

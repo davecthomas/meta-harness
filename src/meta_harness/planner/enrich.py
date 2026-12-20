@@ -37,7 +37,7 @@ import httpx
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import charter, db, goal_repos, outbound
+from meta_harness import access_levels, charter, db, goal_repos, outbound
 from meta_harness import prompts
 from meta_harness.costs import model_source
 from meta_harness.costs import store as costs_store
@@ -361,7 +361,7 @@ def known_of(body: EnrichIn, goal: dict | None) -> Known:
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    load: Callable[[str], dict],
+    load: store.Load,
     events: Any,
     served: Callable[[str], Awaitable[dict]],
 ) -> None:
@@ -372,8 +372,9 @@ def register(
     @app.post("/v1/goals/enrich")
     async def enrich_goal(body: EnrichIn, who: str = Depends(operator)) -> dict:
         """A richer statement for the goal, what was added and why, and questions only the operator can
-        answer. Saves nothing. 404 for an unknown goal_id; 502 when the model fails, saying what to do."""
-        goal = await asyncio.to_thread(load, body.goal_id) if body.goal_id else None
+        answer. Saves nothing but its cost, which a named goal carries, so only whoever may change that goal asks.
+        404 for an unknown goal_id; 502 when the model fails, saying what to do."""
+        goal = await asyncio.to_thread(load, body.goal_id, access_levels.CHANGE) if body.goal_id else None
         try:
             proposal = await propose(known_of(body, goal))
         except EnrichError as err:
@@ -397,7 +398,7 @@ def register(
         one whose status moved while the statement was saved."""
 
         def save() -> None:
-            goal = load(goal_id)
+            goal = load(goal_id, access_levels.CHANGE)
             if goal["status"] in ENDED:
                 raise errors.NotNow(f"the goal is {goal['status']}: reopen it to change it")
             statement = body.statement.strip()

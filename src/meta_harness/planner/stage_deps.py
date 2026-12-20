@@ -5,6 +5,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from meta_harness.planner.store import Load
+
 
 @dataclass(frozen=True)
 class Deps:
@@ -16,7 +18,7 @@ class Deps:
     tasks: Any
     events: Any
     tracker: Callable[[dict], Any]
-    load: Callable[[str], dict]
+    load: Load
     planned: Callable[[dict, str], Awaitable[Any]]
     served: Callable[[str], Awaitable[dict]]
     failures: dict[str, str] = field(default_factory=dict)

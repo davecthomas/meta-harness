@@ -160,7 +160,9 @@ def test_the_clients_carry_the_asking_user_and_nothing_for_a_services_own_work(m
     with work.current().seen_by("Bo@Example.com").run():
         tasks.get("t-1")
         reader.read(0, 1)
-    with work.current().seen_by("root@example.com", admin=True).run():
+    with work.current().seen_by("root@example.com", "admin").run():
+        tasks.get("t-1")
+    with work.current().seen_by("dev@example.com", "muxxy_dev").run():
         tasks.get("t-1")
 
     assert seen == [
@@ -168,7 +170,9 @@ def test_the_clients_carry_the_asking_user_and_nothing_for_a_services_own_work(m
         {},
         {"x-mh-for": "bo@example.com"},
         {"x-mh-for": "bo@example.com"},
+        # The admin flag goes beside the role while a deploy runs code from before the role.
         {"x-mh-for": "root@example.com", "x-mh-for-admin": "1"},
+        {"x-mh-for": "dev@example.com", "x-mh-for-role": "muxxy_dev"},
     ]
 
 

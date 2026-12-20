@@ -135,7 +135,7 @@ async def _read(tracker: Any, refs: list[str], now: bool) -> dict[str, Issue | s
     """Each follow-up as its tracker has it, read together and kept for ISSUE_SECONDS for whoever may see it. now:
     read again though one is kept."""
     seen = work.current()
-    who = kept.audience(seen.is_admin, seen.for_user or "")
+    who = kept.audience(seen.role, seen.for_user or "")
 
     async def read(ref: str) -> Issue:
         async def build() -> tuple[Issue, bool]:

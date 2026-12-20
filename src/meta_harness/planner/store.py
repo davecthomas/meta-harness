@@ -4,13 +4,13 @@ import uuid
 from datetime import date, datetime
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, goal_repos, owners, work
+from meta_harness import access_levels, auth, db, goal_repos, owners, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import budget
 from meta_harness import errors
@@ -309,19 +309,87 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
 
 
 def get(conn: psycopg.Connection, goal_id: str) -> dict:
+    """The goal, for whoever is asking to read it (owners.may_read).
+
+    Raises:
+        NotFound: They may not read it. A goal a console user may not read is, to them, no goal at all.
+    """
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(f"SELECT {ROW_COLUMNS} FROM planner.goal WHERE id = %s", (goal_id,))
+        # Whether the Muxxy devs share it comes in the same read, by the function the read rules use (owners.py).
+        cur.execute(
+            f"SELECT {ROW_COLUMNS}, {owners.TEAM_SQL} AS on_muxxy_team FROM planner.goal WHERE id = %s", (goal_id,)
+        )
         row = cur.fetchone()
-    # A goal a console user does not own is, to them, no goal at all.
-    if row is None or not owners.allowed(row):
+    if row is None:
+        raise NotFound(goal_id)
+    on_team = bool(row.pop("on_muxxy_team"))
+    if not access_levels.at_least(owners.level(row, on_team), access_levels.READ):
         raise NotFound(goal_id)
     return _goal(row)
 
 
+def get_to_change(conn: psycopg.Connection, goal_id: str) -> dict:
+    """The goal, for whoever is asking to change it or anything of it: its fields, plan, issues or tasks. Every write
+    that names a goal loads it here, since the row rules hold reads only (row_rules.py).
+
+    Raises:
+        NotFound: They may not read it.
+        auth.NotAllowed: They may read it and not change it. The error says who can.
+    """
+    return held(conn, goal_id, access_levels.CHANGE)
+
+
+def get_to_approve(conn: psycopg.Connection, goal_id: str) -> dict:
+    """The goal, for whoever is asking to approve a change of it that waits for them: a pull request's merge, or a
+    workflow change's push.
+
+    Raises:
+        NotFound: They may not read it.
+        auth.NotAllowed: They may read it and not approve it. The error says who can.
+    """
+    return held(conn, goal_id, access_levels.APPROVE)
+
+
+class Load(Protocol):
+    """A route's load of a goal for whoever is asking (held): to read it, the default, or to change it or approve a
+    change of it (access_levels.LEVELS). The planner's service gives one to each module with routes that name a
+    goal."""
+
+    def __call__(self, goal_id: str, wanted: str = access_levels.READ, /) -> dict: ...
+
+
+def held(conn: psycopg.Connection, goal_id: str, wanted: str) -> dict:
+    """The goal, for whoever is asking to do what they want with it (access_levels.LEVELS): get's read, then their
+    level for it.
+
+    Raises:
+        NotFound: They may not read it.
+        auth.NotAllowed: They read it, and their level is below the one wanted. The error says who can.
+    """
+    goal = get(conn, goal_id)
+    return goal if wanted == access_levels.READ else held_to(goal, goal_id, wanted)
+
+
+def held_to(row: dict | None, goal_id: str, wanted: str) -> dict:
+    """The goal's row, when whoever is asking may do what they want with it: read, change, or approve a change of
+    it (access_levels.LEVELS). A goal they may not read is refused as if it did not exist.
+
+    Raises:
+        NotFound: They may not read it.
+        auth.NotAllowed: They read it, and their level is below the one wanted. The error says who can.
+    """
+    found = owners.level(row) if row is not None else access_levels.NONE
+    if row is None or not access_levels.at_least(found, access_levels.READ):
+        raise NotFound(goal_id)
+    if not access_levels.at_least(found, wanted):
+        raise auth.NotAllowed(*owners.why_not(row, wanted))
+    return row
+
+
 def _seen(where: str, params: list, mine: bool = False) -> tuple[str, list]:
-    """A goal query's condition and its values, held to the goals whoever is asking may see: all of them for
-    a service's own work, a console user's own for that user, and sysadmin goals for a sysadmin, with every goal
-    while their work reads widely (owners.py). mine: only the goals they may change."""
+    """A goal query's condition and its values, held to the goals whoever is asking may read: all of them for
+    a service's own work, and for a console user the goals their role reads (owners.py), with every goal for a
+    sysadmin while their work reads widely. mine: only the goals they may change."""
     found = owners.goal_row_clause(changes=mine)
     if found is None:
         return where, params
@@ -471,10 +539,7 @@ def update(
         fields["start_after"] = fields["start_after"] or None
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {ROW_COLUMNS} FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
-        row = cur.fetchone()
-        # Only whoever may change the goal changes it: a sysadmin who reads every goal changes only their own.
-        if row is None or not owners.changeable(row):
-            raise NotFound(goal_id)
+        row = held_to(cur.fetchone(), goal_id, access_levels.CHANGE)
         if only_if is not None and row["status"] != only_if:
             return _goal(row), {}
         if stage_was is not ANY_STAGE and row["stage"] != stage_was:

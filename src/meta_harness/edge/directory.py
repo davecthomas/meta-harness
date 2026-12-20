@@ -1,4 +1,4 @@
-"""The console's users as the edge knows them: who may sign in, and who is an admin.
+"""The console's users as the edge knows them: who may sign in, and each one's role.
 
 The planner keeps the users (meta_harness.planner.users) and an admin changes them from the console. The edge
 reads the list and decides each request by it, rereading every few seconds, so a deprovisioned user's session
@@ -141,6 +141,16 @@ class Directory:
                 return who in self.operators and (not self.admins or who in self.admins)
             return who in self.first
         return self.allowed(who) and self.users[who]["role"] == "admin"
+
+    def role(self, who: str) -> str:
+        """The role the users' record gives this identity: admin, muxxy_dev or user (planner/users.py ROLES). A user
+        for anyone the edge does not let in, and for everyone while only the first access list decides, which names
+        no Muxxy dev. Whether an admin is the deployment's sysadmin is the edge's to decide (MH_SYSADMINS)."""
+        if self.is_admin(who):
+            return "admin"
+        if self.users is None or not self.allowed(who):
+            return "user"
+        return "muxxy_dev" if self.users[who]["role"] == "muxxy_dev" else "user"
 
     def signed_in(self, who: str, first_name: str | None = None) -> None:
         """Tells the planner of a sign-in, so an invited user becomes active and the sign-in shows on the Users

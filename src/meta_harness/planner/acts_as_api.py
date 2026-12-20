@@ -15,8 +15,8 @@ from typing import Any
 import httpx
 from fastapi import Depends, FastAPI
 
-from meta_harness import acting, local_repos
-from meta_harness.planner import github_api, reach
+from meta_harness import access_levels, acting, local_repos
+from meta_harness.planner import github_api, reach, store
 
 
 def shown(goal: dict, who: str) -> dict[str, Any]:
@@ -39,7 +39,7 @@ def shown(goal: dict, who: str) -> dict[str, Any]:
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    load: Callable[[str], dict],
+    load: store.Load,
     events: Any,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> None:
@@ -51,7 +51,7 @@ def register(
     async def act_as_me(goal_id: str, who: str = Depends(operator)) -> dict:
         """The goal uses the caller's GitHub connection from now on. 409 when they have none; 422 when they
         cannot push to one of its repos."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if not await asyncio.to_thread(acting.connected, who):
             raise errors.NotNow("you have not connected GitHub. Connect it in Settings")
         found = await reach.reachable(who, transport=transport)

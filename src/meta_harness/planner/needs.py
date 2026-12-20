@@ -37,7 +37,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import auth, db, github_user, kept, outside, owners
+from meta_harness import access_levels, auth, db, github_user, kept, outside, owners
 from meta_harness import said as plain_words
 from meta_harness.planner import membership
 from meta_harness.planner import (
@@ -78,19 +78,31 @@ def missing_scopes(goal: dict) -> list[str]:
     return github_user.missing_scopes(row["scopes"] or "")
 
 
-def for_reader(goal: dict, found: list[dict]) -> list[dict]:
-    """The goal's needs that the person reading them can answer. None for a goal they may not change
-    (owners.changeable), such as another user's goal a sysadmin reads: its needs are its owner's. A need for a
-    GitHub permission is theirs only when the goal acts as their connection (`acts_as`). Its button connects the
-    GitHub account of whoever presses it. For anyone else that changes nothing, and the need stays (First
-    principles 6). A project's pick-up status is chosen only by a sysadmin, in Issue trackers: the goal's plan
-    tells anyone else why it waits (actions.PICKUP_SAID). Work that names nobody, such as the planner's watch,
-    reads every need."""
+def answers(goal: dict) -> bool:
+    """Whether whoever is asking may answer any of the goal's needs: they may change it, or approve its changes
+    (owners.py). A person who may only read a goal, such as a Muxxy dev reading a goal Muxxy runs on itself or a
+    sysadmin reading another user's goal, is asked nothing about it: its needs are its owner's. A row that carries its
+    `access` (owners.give) is not read again."""
+    return access_levels.at_least(owners.access_of(goal), access_levels.APPROVE)
+
+
+def for_reader(goal: dict, found: list[dict], tasks: list[dict] | None = None) -> list[dict]:
+    """The goal's needs that the person reading them can answer. One who may only read the goal is asked nothing,
+    such as a sysadmin reading another user's goal, whose needs are its owner's, and one who may approve its changes
+    but not change it is asked only for those approvals (actions.approves, by the goal's tasks). A need for a GitHub
+    permission is theirs only when the goal acts as their connection (`acts_as`). Its button connects the GitHub
+    account of whoever presses it. For anyone else that changes nothing, and the need stays (First principles 6). A
+    project's pick-up status is chosen only by a sysadmin, in Issue trackers: the goal's plan tells anyone else why it
+    waits (actions.PICKUP_SAID). Work that names nobody, such as the planner's watch, reads every need."""
     reader = owners.asking()
     if reader is None:
         return found
-    if not owners.changeable(goal):
+    held = owners.access_of(goal)
+    if not access_levels.at_least(held, access_levels.APPROVE):
         return []
+    if held == access_levels.APPROVE:
+        by_id = {str(task.get("id")): task for task in tasks or []}
+        found = [need for need in found if actions.approves(need, by_id.get(str(need.get("task_id") or "")))]
     if not owners.asking_admin():
         found = [need for need in found if need["action"] != actions.CHOOSE_PICKUP]
     if str(goal.get("acts_as") or "").strip().lower() == reader.strip().lower():
@@ -142,6 +154,7 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
                 stage=stages.asks(goal),
             ),
         ),
+        tasks,
     )
 
 
@@ -299,7 +312,7 @@ def health_part() -> list[dict]:
             {**need, "goal": ""}
             for need in _health_answers.answer(
                 ("health",),
-                kept.audience(True, ""),
+                kept.audience(access_levels.ADMIN, ""),
                 lambda: (_health_needs(), True),
                 kinds=HEALTH_KINDS,
                 seconds=HEALTH_KEPT_SECONDS,
@@ -330,6 +343,10 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     held: list[dict] = []
     with db.session(autocommit=True) as conn:
         goals = [goal for goal in store.list_goals(conn, list(store.OPEN_GOAL_STATUSES)) if asks_of(goal)]
+    # A goal its reader may only read asks them nothing, and its held work is no part of their list either. Their
+    # access to every goal comes from one read (owners.give), which each goal's part reads again.
+    owners.give(goals)
+    goals = [goal for goal in goals if answers(goal)]
     if goals:
         # Each goal in a copy of the caller's context, so it is read as the same work, by the same reader.
         with ThreadPoolExecutor(max_workers=GOALS_AT_ONCE, thread_name_prefix="needs") as pool:

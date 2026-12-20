@@ -15,7 +15,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import passes
-from meta_harness import db
+from meta_harness import access_levels, db
 from meta_harness.planner import plan_pass, ready, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.trackers.base import TrackerError
@@ -36,7 +36,7 @@ def waits_to_plan(goal: dict) -> bool:
 def register(
     app: FastAPI,
     operator: Callable[..., Any],
-    load: Callable[[str], dict],
+    load: store.Load,
     events: Any,
     plan: Callable[[dict, str], Any],
     swept: Callable[[dict], Any],
@@ -51,7 +51,7 @@ def register(
         record which ones the goal goes on without. A goal that waits for this to be planned is planned now.
         Leaving every one out is an answer too. An included issue that did not move still waits, and not_moved
         says why, for the person who pressed Include."""
-        goal = load(goal_id)
+        goal = load(goal_id, access_levels.CHANGE)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         if set(body.include) & set(body.leave_out):

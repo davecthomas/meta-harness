@@ -55,8 +55,9 @@ def register(
     host: code_hosts.CodeHost | None = None,
     retry: Callable[[str, str], Awaitable[Any]] | None = None,
 ) -> None:
-    """Adds the route. task_pull(task_id): the task the caller may see, with its pull request's repo and
-    number, raising 404 for a task they may not see or one with no pull request. host: the code host (a test's).
+    """Adds the route. task_pull(task_id): the task the caller may change, with its pull request's repo and
+    number, raising 404 for a task they may not see or one with no pull request, and 403 for one of a goal they may
+    only read. host: the code host (a test's).
     retry(task_id, who): sends the task back to the queue as that person's Retry, for a task whose review loop ended
     on a pull request Muxxy left closed."""
     host = host or code_hosts.of()

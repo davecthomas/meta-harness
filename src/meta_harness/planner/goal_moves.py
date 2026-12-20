@@ -5,17 +5,19 @@ Resume for a paused one, Raise budget by its own sum of spend), and the budget a
 and decided whether the budget stops the goal. Those are the services' decisions, made once here and served
 with the goal: `moves` (best first), `budget_alert`, and the cancel dialog's counts (`cancel_effect`).
 
-The moves are the viewer's. Whoever may change the goal (owners.changeable) gets every move its state allows
-(`for_goal`). Anyone else gets none, but for one: a sysadmin reading another user's goal that reviews, plans or runs
-gets Stop (`stoppable`). The goal's page draws each of its controls only when that control's move is served, the
-header's buttons and the rest (`change` for its fields, issues, plan and settings), and the server holds every
-change to the same rule (owners.may_change), Stop to `stoppable`. What canceling does to each task is one rule,
-`on_cancel`, which the cancel itself applies (sweep.cancel_goal_tasks), so the dialog counts what the cancel does.
+The moves are the viewer's. Whoever may change the goal (owners.may_change) gets every move its state allows
+(`for_goal`). Anyone else gets none, such as a Muxxy dev reading a goal Muxxy runs on itself, but for one: a
+sysadmin who may not change a goal that reviews, plans or runs gets Stop (`stoppable`, owners.may_stop). The goal's
+page draws each of its controls only when that control's move is served, the header's buttons and the rest (`change`
+for its fields, issues, plan and settings), and the server holds every change to the same rule (owners.may_change),
+Stop to `stoppable`. What canceling does to each task is one rule, `on_cancel`, which the cancel itself applies
+(sweep.cancel_goal_tasks), so the dialog counts what the cancel does.
 
-A sysadmin's Stop (`stop`) is the only change a sysadmin may make to another user's goal. It asks for a reason and
-pauses the goal for its owner (`pause_for`, which pauses a deprovisioned user's goals too), and the owner gets a
-notice that names the reason (notices.GOAL_STOPPED), which the top of the goal's page says while it stays paused
-(goal_standing.py). The owner resumes it as any paused goal.
+A sysadmin's Stop (`stop`) is the only change a sysadmin may make to a goal they may not change, since a sysadmin
+must be able to halt any user's work (access_levels.STOPPERS). It asks for a reason and pauses the goal for its
+owner (`pause_for`, which pauses a deprovisioned user's goals too), and the owner gets a notice that names the reason
+(notices.GOAL_STOPPED), which the top of the goal's page says while it stays paused (goal_standing.py). The owner
+resumes it as any paused goal.
 
 This module imports three other planner modules: goal_types, which says where a goal stands, the store, and the
 store of notices. goal_types imports only the store of the planner's modules, and through it budget and voice, and
@@ -35,7 +37,7 @@ import json
 from decimal import Decimal
 from typing import Any
 
-from meta_harness import auth, db, errors, owners, shown
+from meta_harness import access_levels, auth, db, errors, owners, shown
 from meta_harness.events.client import Events
 from meta_harness.planner import goal_types, notices, store
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
@@ -216,22 +218,17 @@ def for_goal(goal: dict) -> list[str]:
 
 
 def stoppable(goal: dict) -> bool:
-    """Whether whoever is asking may stop this goal: a sysadmin, on another user's goal that reviews, plans or runs.
-    The one change a sysadmin may make to a goal they may not change (owners.changeable), offered as Stop (moves) and
-    held by its route (stop)."""
-    return (
-        owners.asking() is not None
-        and owners.asking_admin()
-        and not owners.changeable(goal)
-        and goal.get("status") in PAUSABLE
-    )
+    """Whether whoever is asking may stop this goal now: they may stop a goal they may not change (owners.may_stop),
+    and it reviews, plans or runs. Offered as Stop (moves) and held by its route (stop)."""
+    return owners.may_stop(goal) and goal.get("status") in PAUSABLE
 
 
 def moves(goal: dict) -> list[str]:
     """The moves whoever is asking may make with the goal now, best first: every move its state allows for
-    whoever may change it (owners.changeable), Stop for a sysadmin who may stop it (stoppable), and none for anyone
-    else."""
-    if owners.changeable(goal):
+    whoever may change it (owners.may_change), Stop for one who may stop it (stoppable), and none for anyone else. A
+    goal offers no approval: one who may approve its changes approves them on its tasks (tasks/service.py), and reads
+    the goal. The goal's `access`, when its row carries it (owners.give), is their level."""
+    if owners.access_of(goal) == access_levels.CHANGE:
         return for_goal(goal)
     return ["stop"] if stoppable(goal) else []
 
@@ -262,7 +259,7 @@ def stop(events: Events, goal_id: str, who: str, reason: str) -> dict:
     and why, keeps the reason on the goal while it stays paused (goal_standing.py), and tells its owner in a notice
     they close (notices.GOAL_STOPPED). Returns the goal paused. Its running tasks are told by the route, as at its
     owner's pause (service.py tell_running). A reason is needed: the owner reads it."""
-    if owners.asking() is None or not owners.asking_admin():
+    if not owners.stops():
         raise auth.NotAllowed("only a sysadmin can stop another user's goal. Its owner can pause it on its page")
     reason = " ".join(reason.split())
     if not reason:
@@ -272,7 +269,7 @@ def stop(events: Events, goal_id: str, who: str, reason: str) -> dict:
     if not stoppable(goal):
         raise StopRefused(
             "this goal is yours to change: pause it instead"
-            if owners.changeable(goal)
+            if owners.may_change(goal)
             else "the goal is not running now, so there is nothing to stop. Reload the page to see where it stands"
         )
     paused, changed = pause_for(events, goal_id, who, goal["status"], {"sysadmin_stop_reason": reason})
@@ -294,10 +291,10 @@ def stop(events: Events, goal_id: str, who: str, reason: str) -> dict:
 def give(goals: list[dict]) -> None:
     """Put on each goal what the console draws of it without deciding: `moves` (the viewer's), `mine` (whether the
     viewer may change it, which every list of their own goals holds to), `budget_alert`, and `ended`, which says the
-    page shows an ended goal. Called after the goal's cost is on it (goal_costs). The planning phase is
-    plan_pass.give's."""
+    page shows an ended goal. Called after the goal's cost is on it (goal_costs), and after its `access` (owners.give),
+    which both read. The planning phase is plan_pass.give's."""
     for goal in goals:
-        goal["mine"] = owners.changeable(goal)
+        goal["mine"] = owners.access_of(goal) == access_levels.CHANGE
         goal["moves"] = moves(goal)
         goal["budget_alert"] = budget_alert(goal)
         goal["ended"] = goal.get("status") in ENDED

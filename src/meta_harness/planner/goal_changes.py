@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import db, errors, inbound
+from meta_harness.planner import store
 
 MAX_TEXT = 4000
 CLOSED = ("met", "canceled")
@@ -51,6 +52,8 @@ def add(goal_id: str, text: str, who: str, events: Any) -> dict:
         raise errors.YoursToFix(f"a change can be at most {MAX_TEXT} characters: shorten it")
     # Locked, so two sends of one change at once save it once.
     with db.session(autocommit=True) as conn, conn.transaction():
+        # A described change is the goal's owner's to make: one who may only read the goal is told who can.
+        store.get_to_change(conn, goal_id)
         status, changes = inbound.found(
             conn.execute("SELECT status, changes FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,)).fetchone(),
             "goal",

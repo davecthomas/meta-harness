@@ -28,7 +28,7 @@ import psycopg
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import errors
+from meta_harness import access_levels, errors
 from meta_harness.planner import goal_types, next_steps, started_items, store, whats_left
 from meta_harness.planner.started_items import Item
 from meta_harness.trackers import registry as tracker_registry
@@ -221,19 +221,20 @@ class Starts:
         return record
 
 
-def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], starts: Starts) -> None:
-    """Adds the routes. load(goal_id) reads the goal or answers 404."""
+def register(app: FastAPI, operator: Callable[..., str], load: store.Load, starts: Starts) -> None:
+    """Adds the routes. load(goal_id, wanted) reads the goal or answers 404, and 403 for one the caller may only read:
+    a start takes items of the goal, each of which starts one goal (started_items.py), so it changes the goal."""
 
     @app.post("/v1/goals/{goal_id}/whats-left/goal", status_code=201)
     async def start_from_items(goal_id: str, body: StartIn, who: str = Depends(operator)) -> dict:
         """Starts one goal from one or more items of the goal's What's left. The same items again answer with the
         goal they started."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         return await starts.start(goal, body.items, body.stops_after, who)
 
     @app.post("/v1/goals/{goal_id}/next-steps/{step}/goal", status_code=201)
     async def start_from_step(goal_id: str, step: str, who: str = Depends(operator)) -> dict:
         """Starts a goal from one next step, planned and built. A step starts one goal: asking again answers with
         it."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         return await starts.start(goal, [step], goal_types.BUILD, who)

@@ -9,7 +9,7 @@ import psycopg
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import owners, said, shown
+from meta_harness import access_levels, auth, owners, said, shown
 from meta_harness.supervisor import failures
 from meta_harness.tasks import kinds
 from meta_harness.money import usd
@@ -422,6 +422,52 @@ def get(conn: psycopg.Connection, task_id: str) -> dict:
     return _jsonable(row)
 
 
+def get_to_change(conn: psycopg.Connection, task_id: str) -> dict:
+    """The task, for whoever is asking to change it: cancel, retry, restart, message, answer its review or its budget.
+    Every write that names a task loads it here, since the row rules hold reads only (row_rules.py).
+
+    Raises:
+        NotFound: They may not read it.
+        auth.NotAllowed: They read its goal and may not change it. The error says who can.
+    """
+    return _held(conn, task_id, access_levels.CHANGE)
+
+
+def get_to_approve(conn: psycopg.Connection, task_id: str) -> dict:
+    """The task, for whoever is asking to approve a change of it that waits for them: its pull request's merge, or
+    its workflow change's push.
+
+    Raises:
+        NotFound: They may not read it.
+        auth.NotAllowed: They read its goal and may not approve it. The error says who can.
+    """
+    return _held(conn, task_id, access_levels.APPROVE)
+
+
+def get_spend(conn: psycopg.Connection, task_id: str) -> dict:
+    """The task, for whoever is asking to see what it spent: spend stays the owner's on a goal the Muxxy devs share
+    (access_levels.SPEND_STAYS_OWNERS).
+
+    Raises:
+        NotFound: They may not read it.
+        auth.NotAllowed: They read its goal and not its spend. The error says who sees it.
+    """
+    task = get(conn, task_id)
+    goal, found = owners.goal_access(conn, task["goal_id"])
+    if not found.spend:
+        raise auth.NotAllowed(*owners.why_no_spend(goal or {}))
+    return task
+
+
+def _held(conn: psycopg.Connection, task_id: str, wanted: str) -> dict:
+    """The task, when whoever is asking may do what they want with its goal (access_levels.LEVELS)."""
+    task = get(conn, task_id)
+    goal, found = owners.goal_level(conn, task["goal_id"])
+    if not access_levels.at_least(found, wanted):
+        raise auth.NotAllowed(*owners.why_not(goal or {}, wanted))
+    return task
+
+
 def seed(conn: psycopg.Connection, task_id: str) -> str | None:
     """The text a document fix's first commit adds, for a fix that adds the document as a new file (NewTask.seed), or
     None. Read alone, never on the task's row: it may hold a whole document, which no list of tasks carries."""
@@ -542,14 +588,10 @@ def claimable(conn: psycopg.Connection) -> list[dict]:
 
 
 def seen(conn: psycopg.Connection, task_ids: list[str]) -> set[str]:
-    """Which of these tasks whoever is asking may see: all of them for a service's own work, and for a console
-    user those of their own goals (owners.py). For figures added up from events, which carry a task's id."""
-    mine = owners.goal_clause()
-    if mine is None:
-        return set(task_ids)
-    with conn.cursor() as cur:
-        cur.execute(f"SELECT id FROM tasks.task WHERE id = ANY(%s) AND {mine[0]}", [task_ids, *mine[1]])
-        return {row[0] for row in cur.fetchall()}
+    """Which of these tasks are whoever is asking's own figures: all of them for a service's own work, and for a
+    console user the tasks of the goals they run (owners.held_tasks), not those of goals they only read. For figures
+    added up from events, which carry a task's id, such as Performance: a person's own cost."""
+    return owners.held_tasks(conn, task_ids)
 
 
 def goals_of(conn: psycopg.Connection, task_ids: list[str]) -> tuple[dict[str, str | None], dict[str, str]]:

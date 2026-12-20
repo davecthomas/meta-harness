@@ -17,7 +17,7 @@ import psycopg
 from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
-from meta_harness import db, errors, shown, work
+from meta_harness import access_levels, db, errors, owners, shown, work
 from meta_harness import said as plain_words
 from meta_harness.planner import (
     actions,
@@ -208,9 +208,10 @@ def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..
         with db.session(autocommit=True) as conn:
             return what_happens(conn, store.get(conn, goal_id), change, unreachable)
 
-    def current(goal_id: str) -> dict:
+    def current(goal_id: str, wanted: str = access_levels.READ) -> dict:
+        """The goal, for whoever is asking to do what they want with it (store.held)."""
         with db.session(autocommit=True) as conn:
-            return store.get(conn, goal_id)
+            return store.held(conn, goal_id, wanted)
 
     @app.get("/v1/goals/{goal_id}/change")
     async def preview(
@@ -235,13 +236,14 @@ def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..
                 await goal_repos(change.repos, who)
             except (errors.YoursToFix, errors.SettingError) as err:
                 unreachable = str(err)
-        return await asyncio.to_thread(read, goal_id, change, unreachable)
+        return owners.spend_shown(goal, await asyncio.to_thread(read, goal_id, change, unreachable))
 
     @app.post("/v1/goals/{goal_id}/repos/pick")
     async def pick_again(goal_id: str, body: PickIn, who: str = Depends(operator)) -> dict:
         """Pick the goal's repos again for the description sent, and save nothing. Answers {repos: {name:
-        reason, said}; `said` is the no_repo_found sentence, set only when Muxxy found none. 409 for a met or canceled goal."""
-        goal = await asyncio.to_thread(current, goal_id)
+        reason, said}; `said` is the no_repo_found sentence, set only when Muxxy found none. 409 for a met or canceled goal.
+        The pick runs a model call the goal's owner pays for, so only whoever may change the goal asks for one."""
+        goal = await asyncio.to_thread(current, goal_id, access_levels.CHANGE)
         if goal["status"] in goal_changes.CLOSED:
             raise goal_changes.GoalClosed("this goal is closed: reopen it first, then change it")
         try:

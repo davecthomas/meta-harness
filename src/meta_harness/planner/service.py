@@ -70,7 +70,7 @@ from meta_harness import fallback, outbound
 from meta_harness import charter, prompts
 from meta_harness import said as plain_words
 from meta_harness.outbound import rules as writing_rules
-from meta_harness import acting, auth, db, github_user, outside, overrides, owners, retrying, user_keys
+from meta_harness import access_levels, acting, auth, db, github_user, outside, overrides, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
 from meta_harness.config import advanced
 from meta_harness.config import api as config_api
@@ -1601,9 +1601,12 @@ def create_app(
 
     operator = cast(Callable[..., str], operator_async)
 
-    def load(goal_id: str) -> dict:
+    def load(goal_id: str, wanted: str = access_levels.READ, /) -> dict:
+        """The goal, for whoever is asking to do what they want with it (store.Load): read it, or change it or
+        anything of it, or approve a change of it. Every route that changes a goal, its plan, issues or tasks loads
+        it with change first (store.get_to_change)."""
         with app.state.pool.connection() as conn:
-            return store.get(conn, goal_id)
+            return store.held(conn, goal_id, wanted)
 
     def holding(refs: list[str]) -> dict[str, str]:
         """The open goal that holds each of the refs, for a route to read with asyncio.to_thread. One that another
@@ -1646,7 +1649,7 @@ def create_app(
         """move, returning the fields that changed with their old values, as change_with does. A move to active
         is a start: a goal with no approved plan goes to planning instead (store.started). `also` changes in
         the same update."""
-        goal = load(goal_id)
+        goal = load(goal_id, access_levels.CHANGE)
         current = goal["status"]
         if current not in origins:
             raise errors.NotNow(
@@ -1915,6 +1918,12 @@ def create_app(
         ]
         return {"repos": await asyncio.to_thread(recent_repos.ordered, listed + theirs)}
 
+    def task_to_change(task: dict) -> None:
+        """Refuses whoever is asking a change of a task of a goal they may only read (store.get_to_change). A task of
+        no goal is the deployment's own, which only an admin or a service reads at all."""
+        if task.get("goal_id"):
+            load(str(task["goal_id"]), access_levels.CHANGE)
+
     async def task_pull(task_id: str) -> tuple[dict, str, int]:
         """A task with its pull request's repo and number. 404 when the task has none."""
         task = await asyncio.to_thread(tasks.get, task_id)
@@ -1933,7 +1942,14 @@ def create_app(
         left closed)."""
         await asyncio.to_thread(tasks.retry, task_id, actor=who)
 
-    restart_checks_api.register(app, operator, task_pull, events, retry=retry_as)
+    async def pull_to_change(task_id: str) -> tuple[dict, str, int]:
+        """task_pull, for whoever is asking to change the task's pull request: comment on it, or start its checks
+        again."""
+        found = await task_pull(task_id)
+        await asyncio.to_thread(task_to_change, found[0])
+        return found
+
+    restart_checks_api.register(app, operator, pull_to_change, events, retry=retry_as)
 
     @app.get("/v1/pulls/{task_id}/attempts")
     async def attempt_compare(task_id: str, who: str = Depends(operator)) -> dict:
@@ -2130,7 +2146,7 @@ def create_app(
     @app.post("/v1/pulls/{task_id}/comments", status_code=201)
     async def pull_comment(task_id: str, body: LineCommentIn, who: str = Depends(operator)) -> dict:
         """A review comment on lines of the pull request, posted as the GitHub App, its text naming the operator."""
-        _, repo, number = await task_pull(task_id)
+        _, repo, number = await pull_to_change(task_id)
         try:
             pull = await code_hosts.of().read_pull_request(repo, number)
             signed = Provenance(COMMENT, task=task_id, by=who)
@@ -2848,6 +2864,9 @@ def create_app(
         """Each goal as every page shows it, from its stored row. The goal list and a goal's own read both serve
         this and nothing else builds it, so a page that reads one goal can put its row into every list that
         holds the goal."""
+        # What whoever asks may do with each goal: change, approve or read (owners.py), from one read for the whole
+        # list. First, as the standings' needs and the moves read it.
+        hidden = owners.give(goals)
         owner_names(goals)
         standings(goals)
         # What each goal has cost, the same total as its Spend section; unknown, with why, when unreadable.
@@ -2859,6 +2878,9 @@ def create_app(
         # The stage each goal is in and how it ended, when it stopped after one, in place of its type columns
         # (goal_types.give). Last, as the type columns go.
         goal_types.give(goals)
+        # A goal whose spend stays its owner's shows anyone else none of it (access_levels.py), once its row holds
+        # everything above.
+        owners.hide_spend(goals, hidden)
         return goals
 
     def owner_names(goals: list[dict]) -> None:
@@ -2906,7 +2928,7 @@ def create_app(
                 stages.standing(goal, of_goal),
                 stages.stopped(goal),
                 goal.get("sysadmin_stop_reason"),
-                owners.changeable(goal),
+                owners.access_of(goal) == access_levels.CHANGE,
             )
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
@@ -3043,7 +3065,7 @@ def create_app(
         # Only the copy that leads writes: while a deploy runs two, the other's facts may be gone by then. A reader
         # who may not change the goal, such as a sysadmin reading another user's, writes nothing: the model is paid by
         # whoever asks.
-        writes = passes.leads() and owners.changeable(goal)
+        writes = passes.leads() and owners.may_change(goal)
         if moved and writes and goal_id not in app.state.updates_writing and not capped:
             app.state.updates_writing.add(goal_id)
 
@@ -3087,7 +3109,7 @@ def create_app(
         elif goal_types.ending(goal) is not None:
             # A goal that stopped after a stage of its document is not paused: the note says it stopped there.
             says["paused"] = says["stopped"]
-        return {
+        answer = {
             # True: the goal has moved since the latest update, which is shown as the one before, not as now.
             "stale": moved,
             "updates": written,
@@ -3106,11 +3128,13 @@ def create_app(
             "enabled": bool(updates.settings()["enabled"]),
             "error": app.state.update_errors.get(goal_id),
         }
+        return owners.spend_shown(goal, answer)
 
     @app.post("/v1/goals/{goal_id}/updates")
     async def ask_for_update(goal_id: str, who: str = Depends(operator)) -> dict:
-        """Has the planner write an update now, whether or not anything has changed since its last."""
-        goal = await asyncio.to_thread(load, goal_id)
+        """Has the planner write an update now, whether or not anything has changed since its last. The goal's owner
+        pays for it, so it is a change of the goal."""
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if not updates.settings()["enabled"]:
             raise errors.NotNow(
                 "the planner's updates are off: turn them on in Configuration, Planning, then ask again"
@@ -3140,16 +3164,17 @@ def create_app(
         states = await current_states(goal)
         shown, own = await asyncio.to_thread(issues_view, goal_id, goal)
         await read_missing_titles(goal, shown)
-        return {"goal_id": goal_id, "goal_status": goal["status"], **states, "issues": shown, "own_tasks": own}
+        answer = {"goal_id": goal_id, "goal_status": goal["status"], **states, "issues": shown, "own_tasks": own}
+        return owners.spend_shown(goal, answer)
 
     @app.get("/v1/goals/{goal_id}/cancel-effects")
     def goal_cancel_effects(goal_id: str, who: str = Depends(operator)) -> dict:
         """What canceling the goal would do to each of its tasks, by the rule the cancel applies: the ids of
         those canceled, those stopped, and those left with a pull request open (goal_moves.cancel_effect)."""
-        load(goal_id)
+        goal = load(goal_id)
         with inbound.reading("the goal's tasks", "Open the dialog again to retry"):
             found = tasks.list(None, goal_id, None)
-        return {"goal_id": goal_id, **goal_moves.cancel_effect(found)}
+        return owners.spend_shown(goal, {"goal_id": goal_id, **goal_moves.cancel_effect(found)})
 
     async def read_missing_titles(goal: dict, shown: list[dict]) -> None:
         """Give a row with no task and no title the issue's title, read from its tracker and kept on the link,
@@ -3226,11 +3251,14 @@ def create_app(
     @app.get("/v1/goals/{goal_id}/spend")
     def goal_spend(goal_id: str, who: str = Depends(operator)) -> dict:
         """Where the goal's money went: each of its tasks with what its runs spent, in all and by kind of run
-        (the task's own runs, reviews, fixes), most expensive first, and the goal's total against its budget."""
+        (the task's own runs, reviews, fixes), most expensive first, and the goal's total against its budget. Only for
+        whoever sees the goal's spend (owners.shows_spend)."""
         from meta_harness.events import pages
         from meta_harness.tasks import spend
 
         goal = load(goal_id)
+        if not owners.shows_spend(goal):
+            raise inbound.NotAllowed(*owners.why_no_spend(goal))
         with inbound.reading("the goal's tasks", "Reload the page to try again"):
             found = tasks.list(None, goal_id, None)
         # Every task's spend events in one read for many tasks, not a read for each.
@@ -3263,7 +3291,7 @@ def create_app(
     @app.post("/v1/goals/{goal_id}/issues")
     async def add_issues(goal_id: str, body: RefsIn, who: str = Depends(operator)) -> dict:
         """Hold issues for the goal by ref. An active goal takes them in at once."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         said: list[str] = []
@@ -3277,7 +3305,7 @@ def create_app(
 
     def drop(goal_id: str, ref: str, force: bool, who: str) -> dict:
         """Remove an issue from the goal (membership.leave), for the route and Change goal's save."""
-        load(goal_id)
+        load(goal_id, access_levels.CHANGE)
         return membership.leave(goal_id, ref, force, who, tasks, events)
 
     @app.delete("/v1/goals/{goal_id}/issues/{ref:path}")
@@ -3320,7 +3348,7 @@ def create_app(
         current = year == datetime.now(zone).year
         return activity_answers.answer(
             (year, tz or ""),
-            kept.audience(owners.asking_admin(), who),
+            kept.audience(owners.asking_role(), who),
             build,
             kinds=("task", "goal") if current else (),
             seconds=None if current else 3600,
@@ -3342,7 +3370,7 @@ def create_app(
 
         today = datetime.now(zone).date().isoformat()
         return merged_answers.answer(
-            (tz or "", today), kept.audience(owners.asking_admin(), who), build, kinds=("task",)
+            (tz or "", today), kept.audience(owners.asking_role(), who), build, kinds=("task",)
         )
 
     @app.patch("/v1/goals/{goal_id}")
@@ -3359,7 +3387,9 @@ def create_app(
                 fields[clearable] = getattr(body, clearable)
         # The Self-healing system goal changes only its budget and level, and no other goal takes its label.
         sent = {*fields, *(["adversarial_review"] if review is not None else [])}
-        self_healing.refuse_change(await asyncio.to_thread(load, goal_id), sent, fields.get("label"))
+        self_healing.refuse_change(
+            await asyncio.to_thread(load, goal_id, access_levels.CHANGE), sent, fields.get("label")
+        )
         if "max_parallel" in fields and (why := parallel_reason(body.max_parallel)):
             raise errors.YoursToFix(why)
         # Turning merging on without naming a level moves the goal to full, so that is checked too.
@@ -3372,7 +3402,7 @@ def create_app(
             goal = await asyncio.to_thread(lambda: change(goal_id, who, **fields))
         else:
             # Only the review was sent: the goal is read first, so a goal that is not there or not theirs is refused.
-            goal = await asyncio.to_thread(load, goal_id)
+            goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if review is not None:
             await asyncio.to_thread(plan_review.set_enabled, goal_id, review)
         if "repos" in fields:
@@ -3495,7 +3525,7 @@ def create_app(
         while a newer one waits: a goal that only planned with a newer plan goes to planning instead, for its
         owner to approve that plan (goal_changes_apply.newer_plan). A goal that stopped after a stage goes on to
         the later stop the body names (goal_types.later_stops), else its next stage."""
-        current = await asyncio.to_thread(load, goal_id)
+        current = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         stop = body.stop if body is not None else None
         if stop is not None and stop not in goal_types.later_stops(current):
             raise errors.NotNow(plain_words.MOVED_ON)
@@ -3584,7 +3614,7 @@ def create_app(
     def complete(goal_id: str, who: str = Depends(operator)) -> dict:
         """Set a goal met by hand, for one whose remaining issues no longer matter. A goal that stopped after a stage
         (goal_types.ending) built nothing to call met: its next stage's button or Cancel ends its wait."""
-        found = load(goal_id)
+        found = load(goal_id, access_levels.CHANGE)
         if goal_types.ending(found):
             raise errors.NotNow(plain_words.STOPPED_NOT_MET)
         if goal_types.stage_and_ending(found)["stage"] in goal_types.KEPT_STAGES:
@@ -3619,7 +3649,8 @@ def create_app(
 
     @app.post("/v1/goals/{goal_id}/sweep")
     async def sweep_now(goal_id: str, who: str = Depends(operator)) -> dict:
-        goal = await asyncio.to_thread(load, goal_id)
+        """Sweeps the goal now: it takes in its new issues and makes their tasks, a change of the goal."""
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if goal["status"] not in ("active", "budget_exhausted"):
             raise errors.NotNow(f"the goal is {goal['status']}")
         # A watching goal's sweep reads no label (sweep.py), so its label is read first: a look takes in what
@@ -3743,6 +3774,12 @@ def create_app(
             found, _ = store.page_goals(conn, list(store.OPEN_GOAL_STATUSES), 100, 0)
         return rows(found)
 
+    def plan_as_shown(goal_id: str) -> dict:
+        """The goal's plan as its page shows it to whoever asks, without its figures for one who may not see the
+        goal's spend (owners.spend_shown)."""
+        goal = load(goal_id)
+        return owners.spend_shown(goal, app.state.plan_shown(goal))
+
     # A conversation's tools answer from what the pages are served: the goal list's rows, the plan as its page
     # shows it, and the palette's search.
     talk_api.register(
@@ -3754,7 +3791,7 @@ def create_app(
         talk_tools.Reads(
             goals=open_goals,
             goal=lambda goal_id: rows([load(goal_id)])[0],
-            plan=lambda goal_id: app.state.plan_shown(load(goal_id)),
+            plan=plan_as_shown,
             search=lambda text: search(q=text, who=""),
         ),
     )

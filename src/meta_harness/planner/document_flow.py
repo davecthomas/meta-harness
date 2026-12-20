@@ -25,7 +25,7 @@ from collections.abc import Callable
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import errors, said
+from meta_harness import access_levels, errors, said
 from meta_harness.planner import document_fix, document_improve, document_lives, document_review, goal_types
 from meta_harness.planner import document_story, review_run
 from meta_harness.planner.stage_deps import Deps
@@ -151,7 +151,8 @@ def register(app: FastAPI, operator: Callable[..., str], deps: Deps) -> None:
     document_lives.on_read(document_improve.was_read)
 
     def reviewing(goal_id: str) -> dict:
-        goal = deps.load(goal_id)
+        """The reviewing goal, for whoever is asking to change it: every route that takes it moves its review on."""
+        goal = deps.load(goal_id, access_levels.CHANGE)
         if goal.get("status") != goal_types.REVIEWING:
             raise errors.NotNow(said.NOT_REVIEWING)
         return goal

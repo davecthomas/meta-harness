@@ -22,7 +22,7 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
 from meta_harness.work import Work
-from meta_harness import auth, inbound, kept, owners, shown
+from meta_harness import access_levels, auth, inbound, kept, owners, shown
 from meta_harness.config import kinds
 from meta_harness.planner import activity, goal_types, store, user_activity
 from meta_harness.planner.progress import EventReader
@@ -234,5 +234,9 @@ def register(app: FastAPI, operator: Callable[..., str], events: EventReader) ->
 
         today = datetime.now(zone).date().isoformat()
         return answers.answer(
-            (tz or "", today), kept.audience(True, who), build, kinds=ACTIVITY_KINDS, seconds=ACTIVITY_SECONDS
+            (tz or "", today),
+            kept.audience(access_levels.ADMIN, who),
+            build,
+            kinds=ACTIVITY_KINDS,
+            seconds=ACTIVITY_SECONDS,
         )

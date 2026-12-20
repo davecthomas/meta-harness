@@ -203,8 +203,11 @@ def test_the_planner_passes_the_role_on_for_an_admin_and_for_another_user(monkey
         client.get("/v1/needs", headers=_as("root@example.com", "admin"))
         admin_seen, seen[:] = list(seen), []
         client.get("/v1/needs", headers=_as("ana@example.com", "user"))
+        ana_seen, seen[:] = list(seen), []
+        client.get("/v1/needs", headers=_as("dev@example.com", "muxxy_dev"))
     assert admin_seen and all(h == {"X-MH-For": "root@example.com", "X-MH-For-Admin": "1"} for h in admin_seen)
-    assert seen and all(h == {"X-MH-For": "ana@example.com"} for h in seen)
+    assert ana_seen and all(h == {"X-MH-For": "ana@example.com"} for h in ana_seen)
+    assert seen and all(h == {"X-MH-For": "dev@example.com", "X-MH-For-Role": "muxxy_dev"} for h in seen)
 
 
 def test_an_unreadable_event_service_is_said_to_a_sysadmin_only():
@@ -228,7 +231,7 @@ def test_an_unreadable_event_service_is_said_to_a_sysadmin_only():
 
 
 def test_a_sysadmin_reads_another_users_goal_and_is_asked_nothing_about_it(edge):
-    """A sysadmin reads every user's goal (owners.may_see), and what needs them is about the goals they may change. The
+    """A sysadmin reads every user's goal (owners.may_read), and what needs them is about the goals they may change. The
     one move such a goal offers them is Stop (goal_moves.stoppable), which no need asks for."""
     from .test_planning import REPO
 

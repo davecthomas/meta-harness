@@ -7,7 +7,7 @@ from meta_harness import owners, user_keys, work
 from meta_harness.work import Work
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
-SETS = re.compile(r"\b_(asking|admin|named|reading|payer|acts_as)\.(set|reset)\(")
+SETS = re.compile(r"\b_(asking|admin|role|named|reading|payer|acts_as)\.(set|reset)\(")
 
 
 def _state() -> tuple:
@@ -42,6 +42,16 @@ def test_a_request_from_the_edge_is_for_the_user_it_names_who_pays():
 def test_a_services_request_is_for_the_user_it_calls_for_and_else_reads_everything():
     with Work.from_request(None, None, "bo@example.com", "1").run():
         assert (owners.asking(), owners.asking_admin()) == ("bo@example.com", True)
+    # A service sends the role a flag cannot say, a Muxxy dev's, and the role wins; an admin is said by the flag.
+    with Work.from_request(None, None, "bo@example.com", None, for_role="muxxy_dev").run():
+        assert (owners.asking(), owners.asking_role()) == ("bo@example.com", "muxxy_dev")
+        assert owners.for_headers() == {"X-MH-For": "bo@example.com", "X-MH-For-Role": "muxxy_dev"}
+    with Work.from_request(None, None, "bo@example.com", "1", for_role="admin").run():
+        assert owners.asking_role() == "admin"
+    with Work.from_request(None, None, "bo@example.com").run():
+        assert owners.asking_role() == "user"
+    with Work.from_request("bo@example.com", "muxxy_dev").run():
+        assert (owners.asking_role(), work.current().is_admin) == ("muxxy_dev", False)
     with Work.from_request("supervisor", None).run():
         assert _state() == (None, False, True, None, True, "")
     with Work.from_request("bo@example.com", None).run():
@@ -65,8 +75,12 @@ def test_the_deployments_own_work_names_itself_and_pays_with_its_keys():
 
 
 def test_work_for_one_user_reads_what_they_may_see():
-    with Work.as_user("bo@example.com", admin=True).run():
+    with Work.as_user("bo@example.com", "admin").run():
         assert _state()[:4] == ("bo@example.com", True, True, "bo@example.com")
+    with Work.as_user("bo@example.com", "muxxy_dev").run():
+        assert (owners.asking_role(), owners.asking_admin()) == ("muxxy_dev", False)
+    with Work.as_user("bo@example.com", "no-such-role").run():
+        assert owners.asking_role() == "user", "a role the code does not know is a user's"
 
 
 def test_a_step_changes_one_fact_and_keeps_the_rest():

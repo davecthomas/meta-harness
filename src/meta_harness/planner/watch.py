@@ -32,7 +32,7 @@ import psycopg
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import db, errors, owners, work
+from meta_harness import access_levels, db, errors, owners, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import goal_moves, goal_types, plans, store
 
@@ -265,7 +265,7 @@ def served(goal: dict[str, Any], read: Callable[..., dict[str, Any]], held: int 
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    load: Callable[[str], dict],
+    load: store.Load,
     events: Any,
     look: Callable[[dict], None],
     served: Callable[[str], Awaitable[dict]],
@@ -279,7 +279,7 @@ def register(
         watch that starts again looks at its label at once. 409 for a goal that ended, or when another open
         goal watches the label in the same place. Answers the goal as its own read serves it, so a page shows it
         at once in every list."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         watch = goal.get("watch")
         if not watch:
             raise errors.YoursToFix(NOT_WATCHING)

@@ -56,7 +56,7 @@ def test_a_database_that_is_not_there_is_said_at_once():
 
 
 def _asking(conn) -> tuple[str, str]:
-    return conn.execute("SELECT current_setting(%s, true), current_setting(%s, true)", db.ASKING).fetchone()
+    return conn.execute("SELECT current_setting(%s, true), current_setting(%s, true)", db.ASKING[:2]).fetchone()
 
 
 def test_a_session_tells_the_database_who_is_asking_and_the_next_caller_starts_with_nobody(conn):

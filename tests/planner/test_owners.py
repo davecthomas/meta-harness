@@ -53,11 +53,16 @@ def _goal(client, headers: dict, statement: str = "Add exports.") -> dict:
 
 
 def test_the_owner_of_a_goal_is_its_creator_and_only_they_may_see_it():
-    goal = {"owner": "Ana@Example.com", "created_by": "someone-else"}
+    goal = {"owner": "Ana@Example.com", "created_by": "someone-else", "repos": [REPO]}
     assert owners.owner_of(goal) == "ana@example.com"
-    assert owners.may_see("ana@example.com", goal) and not owners.may_see("bo@example.com", goal)
+    with work.Work.as_user("ana@example.com").run():
+        assert owners.may_change(goal)
+    for role in ("user", "muxxy_dev", "admin"):
+        with work.Work.as_user("bo@example.com", role).run():
+            assert not owners.may_read(goal), f"another person's goal is none of a {role}'s"
     # A goal from before owners were recorded is its creator's.
-    assert owners.may_see("ana@example.com", {"owner": None, "created_by": "ana@example.com"})
+    with work.Work.as_user("ana@example.com").run():
+        assert owners.may_change({"owner": None, "created_by": "ana@example.com", "repos": [REPO]})
 
 
 def test_a_user_sees_their_own_goal_and_another_user_sees_no_such_goal(console):

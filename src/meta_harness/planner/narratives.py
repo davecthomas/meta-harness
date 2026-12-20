@@ -449,7 +449,7 @@ class Narratives:
         system = prompts.render("narrative-goal", voice=voiced())
         prompt = prompts.render("goal-facts", facts=json.dumps(found, indent=1, default=str))
         # Only whoever may change the goal has it written: the model is paid by whoever asks.
-        return await self._fresh(goal["id"], name, digest, system, prompt, persona, owners.changeable(goal))
+        return await self._fresh(goal["id"], name, digest, system, prompt, persona, owners.may_change(goal))
 
     async def for_overview(self, name: str) -> dict[str, Any]:
         persona = _persona(name)
@@ -512,7 +512,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         """The goal's narrative for that reader: from storage, written again only when the goal has changed."""
         goal = await asyncio.to_thread(load, goal_id)
         try:
-            return await narratives.for_goal(goal, persona)
+            return owners.spend_shown(goal, await narratives.for_goal(goal, persona))
         except NarrativeError as err:
             raise refused(err) from err
 

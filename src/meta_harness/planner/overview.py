@@ -52,12 +52,12 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel, Field
 
 from meta_harness.config import ai_models
-from meta_harness import db, outbound, owners, spend
+from meta_harness import access_levels, db, outbound, owners, spend
 from meta_harness import said as plain_words
 from meta_harness.events import pages
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import membership
-from meta_harness.planner import actions, drafting, planning, store, updates, voice
+from meta_harness.planner import actions, drafting, planning, store, updates, users, voice
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
 from meta_harness import errors
@@ -488,26 +488,32 @@ def _shown(found: dict[str, Any]) -> dict[str, Any]:
 
 
 def running_goals() -> list[dict]:
-    """The goals a report covers: every running one. A paused goal is not running."""
+    """The goals a report covers: every running one whoever asks runs (owners.held), not those they only read. A
+    paused goal is not running."""
     with db.session(autocommit=True) as conn:
-        return store.list_goals(conn, list(store.RUNNING_GOAL_STATUSES))
+        found = store.list_goals(conn, list(store.RUNNING_GOAL_STATUSES))
+    return owners.held(found)
 
 
 def finished_goals(since: datetime | None) -> list[dict]:
-    """The goals met since the operator last looked."""
+    """The goals met since the operator last looked, of those whoever asks runs (owners.held)."""
     with db.session(autocommit=True) as conn:
-        return [g for g in store.list_goals(conn, ["met"]) if _after(g.get("closed_at"), since)]
+        found = [g for g in store.list_goals(conn, ["met"]) if _after(g.get("closed_at"), since)]
+    return owners.held(found)
 
 
 def tasks_spent_today(events: Any, now: datetime | None = None) -> SpentToday:
     """What each task's runs spent since the UTC day began: the sum of spent_usd on today's attempt_finished
     events, by task. A paused, met or canceled goal's task counts. A run with no task counts for no task. The
-    events client reads as whoever asks, so a user's figure covers their own tasks."""
+    events client reads as whoever asks, and the figure covers the tasks of the goals they run (owners.held_tasks),
+    not those of goals they only read."""
     start = spend.day(now or datetime.now(UTC))
     ended = pages.every(events.read, event_type="attempt_finished", since=start.isoformat())
+    with db.session(autocommit=True) as conn:
+        theirs = owners.held_tasks(conn, sorted({str(e["task_id"]) for e in ended if e.get("task_id")}))
     tasks: dict[str, Decimal] = {}
     for event in ended:
-        if task := event.get("task_id"):
+        if (task := event.get("task_id")) and task in theirs:
             usd = Decimal(str((event.get("payload") or {}).get("spent_usd") or 0))
             tasks[task] = tasks.get(task, Decimal(0)) + usd
     return SpentToday(start.date().isoformat(), tasks)
@@ -1298,26 +1304,24 @@ class Overviews:
         """The sweep's turn, for each owner whose Overview is open: a new report when their goals changed.
         One owner's failure is logged and does not stop the next owner's."""
         for owner, overview in list(self.each.items()):
-            # Read as the owner stands now: a sysadmin's report holds the sysadmin goals, and one who is no longer
-            # an admin gets none of them in a report written after the change.
-            with work.Work.as_user(owner, await asyncio.to_thread(_is_admin, owner)).run():
+            # Read as the owner stands now, in their role: a sysadmin's report holds the sysadmin goals, and one who
+            # is no longer an admin gets none of them in a report written after the change.
+            with work.Work.as_user(owner, await asyncio.to_thread(_role, owner)).run():
                 try:
                     await overview.refresh()
                 except OverviewError as err:
                     overview._failed(f"the Overview report could not be refreshed: {err}")
 
 
-def _is_admin(owner: str | None) -> bool:
-    """Whether this owner is an admin now, by the console's users. False for nobody, and when the users cannot be
-    read: a report then leaves the sysadmin goals out until the next refresh."""
+def _role(owner: str | None) -> str:
+    """This owner's role now, by the console's users (users.role_of). A user for nobody, and when the users cannot
+    be read: a report then leaves out what only their role reads, such as the sysadmin goals, until the next
+    refresh."""
     if not owner:
-        return False
+        return access_levels.USER
     try:
         with db.session(autocommit=True) as conn:
-            row = conn.execute(
-                "SELECT 1 FROM planner.console_user WHERE email = %s AND role = 'admin' AND status <> 'deprovisioned'",
-                (owner,),
-            ).fetchone()
+            return users.role_of(conn, owner)
     except Exception as err:  # noqa: BLE001 - the report is written without the sysadmin goals this time
         # A fixed query on the users' table: only the database failing to answer reaches here.
         log.warning(
@@ -1326,8 +1330,7 @@ def _is_admin(owner: str | None) -> bool:
             err,
             extra={"problem": "outside"},
         )
-        return False
-    return row is not None
+        return access_levels.USER
 
 
 def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | Overviews") -> None:

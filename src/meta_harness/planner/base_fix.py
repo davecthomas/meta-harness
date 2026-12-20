@@ -36,7 +36,7 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, issue_text, outbound, outside
+from meta_harness import access_levels, db, issue_text, outbound, outside
 from meta_harness.planner import aside, check_limits, goal_issue, goal_moves, store, watch
 from meta_harness import said
 from meta_harness.said import capped
@@ -528,13 +528,13 @@ def _reopen(goal_id: str, status: str, who: str) -> tuple[dict, dict]:
         return store.update(conn, goal_id, only_if="met", status=status)
 
 
-def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) -> None:
+def register(app: FastAPI, operator: Any, load: store.Load, tracker: Any, events: Any) -> None:
     @app.post("/v1/goals/{goal_id}/base-fix")
     async def start_base_fix(goal_id: str, who: str = Depends(operator)) -> dict:
         """Start the fix task for each failing base this goal's operator was asked about that a task can fix. A base
         whose every failing check stopped where the code is not to blame gets none (for_a_task), and a time limit
         that is too low has a task of its own (planner/check_limits.py)."""
-        goal = load(goal_id)
+        goal = load(goal_id, access_levels.CHANGE)
         rows = _findings(await asyncio.to_thread(asked, goal_id))
         if not rows:
             raise errors.NotNow(
@@ -572,7 +572,7 @@ def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) 
     @app.post("/v1/goals/{goal_id}/base-rerun")
     async def rerun_base_checks(goal_id: str, who: str = Depends(operator)) -> dict:
         """Run the code host's failed checks again on each failing base this goal's operator was asked about."""
-        goal = load(goal_id)
+        goal = load(goal_id, access_levels.CHANGE)
         rows = [row for row in _findings(await asyncio.to_thread(asked, goal_id)) if on_host(row)]
         if not rows:
             raise errors.NotNow(

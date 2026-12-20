@@ -20,7 +20,7 @@ from typing import Any, Awaitable, Callable
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import db, overrides, owners
+from meta_harness import access_levels, db, overrides, owners
 from meta_harness import said as plain_words
 from meta_harness.said import capped
 from meta_harness.config import advanced
@@ -183,7 +183,7 @@ def approved_by(events: Any, goal_id: str, approved: bool) -> dict:
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    load: Callable[[str], dict],
+    load: store.Load,
     events: Any,
     tracker: Any,
     tasks: Any,
@@ -216,7 +216,8 @@ def register(
             )
 
     def planning_goal(goal_id: str) -> dict:
-        goal = load(goal_id)
+        """The planning goal, for whoever is asking to change it: every route that takes it changes its plan."""
+        goal = load(goal_id, access_levels.CHANGE)
         if not plan_pass.planning(goal):
             raise errors.NotNow(
                 f"the goal is {goal['status']}, and its plan can be changed only while the goal is planning. "
@@ -337,7 +338,7 @@ def register(
         """The plan's versions, oldest first: who or what made each, when, and how many tasks it had."""
         goal = load(goal_id)
         with db.session(autocommit=True) as conn:
-            return {"goal_id": goal["id"], "versions": plan_view.versions(conn, goal["id"])}
+            return owners.spend_shown(goal, {"goal_id": goal["id"], "versions": plan_view.versions(conn, goal["id"])})
 
     @app.get("/v1/goals/{goal_id}/plan/versions/{version}")
     def plan_version(goal_id: str, version: int, who: str = Depends(operator)) -> dict:
@@ -347,7 +348,8 @@ def register(
         goal = load(goal_id)
         with db.session(autocommit=True) as conn:
             plan = plans.at(conn, goal["id"], version)
-        return {"goal_id": goal["id"], "plan": inbound.found(plan, f"version {version} of this goal's plan")}
+        found = inbound.found(plan, f"version {version} of this goal's plan")
+        return owners.spend_shown(goal, {"goal_id": goal["id"], "plan": found})
 
     @app.get("/v1/goals/{goal_id}/plan")
     async def read_plan(goal_id: str, who: str = Depends(operator)) -> dict:
@@ -359,7 +361,7 @@ def register(
         # page asks again (passes.lead). A reader who may not change the goal, such as a sysadmin reading another
         # user's, collects nothing either: the planner's sweep collects it.
         planning_ended = (plan_pass.planning(goal) or goal["status"] == "paused") and goal.get("plan_task_id")
-        if planning_ended and passes.leads() and owners.changeable(goal):
+        if planning_ended and passes.leads() and owners.may_change(goal):
             collecting = passes.awaited(
                 "plan collecting",
                 planning.collect(goal, tasks, events, sizer=sizer, issues_of=issues_of, complete_of=complete_of),
@@ -369,7 +371,7 @@ def register(
             await asyncio.wait({collecting}, timeout=PLAN_WAIT_SECONDS)
             # Read again whether or not it ended: another caller's collecting may have saved the plan meanwhile.
             goal = load(goal_id)
-        return await asyncio.to_thread(shown, goal)
+        return owners.spend_shown(goal, await asyncio.to_thread(shown, goal))
 
     @app.put("/v1/goals/{goal_id}/plan")
     def save_plan(goal_id: str, body: PlanIn, who: str = Depends(operator)) -> dict:
@@ -391,7 +393,7 @@ def register(
         its new plan's approval pauses it again for Build this plan. Any other goal is refused, by the rule that
         offers Plan again (goal_moves.replannable). A note is saved as a change: a start refused after that answers
         with `said`, why no run started, and the note stays saved (goal_changes_apply.revise)."""
-        goal = load(goal_id)
+        goal = load(goal_id, access_levels.CHANGE)
         if goal["status"] == goal_types.REVIEWING:
             # It has no plan yet: its document changes where it lives, and Review again reads it.
             raise errors.NotNow(plain_words.REVIEW_FIRST)
@@ -538,7 +540,7 @@ def register(
         list."""
 
         def turn() -> None:
-            goal = load(goal_id)
+            goal = load(goal_id, access_levels.CHANGE)
             was = bool(goal.get("adversarial_review"))
             plan_review.set_enabled(goal["id"], body.on)
             changed = {"adversarial_review": was} if was != body.on else {}
@@ -822,7 +824,9 @@ def register(
         goal = load(goal_id)
         with db.session(autocommit=True) as conn:
             plan = sound.left_out(conn, goal_id)
-        return {"goal_id": goal_id, "plan": plan, "bases": actions.for_bases(base_fix.not_repaired(goal))}
+        return owners.spend_shown(
+            goal, {"goal_id": goal_id, "plan": plan, "bases": actions.for_bases(base_fix.not_repaired(goal))}
+        )
 
     app.state.press_plan = press
     app.state.resume_approvals = resume_approvals
