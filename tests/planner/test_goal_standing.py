@@ -62,6 +62,29 @@ def test_a_goal_that_is_not_running_is_held_and_says_how_to_start_it_and_an_ende
         assert goal_standing.of(status, [_task("a", "failed", "operator")], _never)["state"] == "done"
 
 
+@pytest.mark.parametrize(
+    ("reason", "text"),
+    [
+        ("Too much spend", 'The Muxxy sysadmin stopped this goal for this reason: "Too much spend".'),
+        (
+            "It works on\n the wrong repo.",
+            'The Muxxy sysadmin stopped this goal for this reason: "It works on the wrong repo."',
+        ),
+    ],
+)
+def test_a_goal_a_sysadmin_stopped_says_their_reason_in_the_notices_sentence_while_it_stays_paused(reason, text):
+    found = goal_standing.of(
+        "paused", [_task("a", "queued", "operator", "goal_not_active")], _never, sysadmin_stop=reason
+    )
+    assert found["state"] == "sysadmin_stopped" and found["state"] in STATES
+    assert found["reason"] == said.sysadmin_stopped(reason)
+    assert found["said"]["text"] == f"{text} Resume the goal to let its tasks start.", "one stop, the quote's own"
+    # The sysadmin who reads another user's goal may not resume it: the line tells them no step to take.
+    theirs = goal_standing.of("paused", [], _never, sysadmin_stop=reason, resumes=False)
+    assert theirs["said"]["text"] == text and theirs["ask"] == ""
+    assert goal_standing.of("active", [], list, sysadmin_stop=reason)["state"] != "sysadmin_stopped"
+
+
 # What a planning goal says of itself while Muxxy writes its plan (stages.Plan.standing).
 PLANNING = goal_standing.OfStage("approve_plan", said.stage("plan", "works"), said.stage("plan", "works"), "plan")
 # The need of a plan that waits for its owner, as the list of needs serves it.

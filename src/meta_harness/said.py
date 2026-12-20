@@ -2114,12 +2114,17 @@ def fixed(text: str, raw: str | None = "", kind: str | None = None, raw_by: str 
     }
 
 
+# A sentence that has its end: a stop, and after it at most a closing quote or bracket.
+_ENDED = re.compile(r"[.!?…][\"”’')]?$")
+
+
 def standing_served(reason: str, ask: str = "") -> dict[str, Any]:
     """The sentence for where a goal stands, from the reason and the ask its standing records: one sentence the
     page draws, with the reason as written in `raw` (Muxxy's, so a page hides it) for Details."""
     first = reason.strip()
     first = first[:1].upper() + first[1:]
-    if first and first[-1] not in ".!?":
+    # A reason that ends in a quote whose words end with a stop has its end already, as a sysadmin's own words may.
+    if first and not _ENDED.search(first):
         first += "."
     text = f"{first} {ask.strip()}".strip()
     return fixed(text, reason, "goal_standing", "muxxy")
@@ -2330,6 +2335,12 @@ STAGE_STANDING = {
 
 # What a reviewing goal says while Muxxy works on its document and no stage of it is known: its review's words.
 REVIEWING_HELD = STAGE_STANDING[("review", "works")]
+
+
+def sysadmin_stopped(reason: str) -> str:
+    """The one sentence that says a sysadmin stopped a goal, with the reason in their own words: the notice its owner
+    gets (planner/notices.py) and the line at the top of the goal's page while it stays paused (goal_standing.py)."""
+    return f'The Muxxy sysadmin stopped this goal for this reason: "{" ".join(reason.split())}"'
 
 
 def pull_number(url: str | None) -> int | None:

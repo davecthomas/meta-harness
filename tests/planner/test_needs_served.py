@@ -228,7 +228,8 @@ def test_an_unreadable_event_service_is_said_to_a_sysadmin_only():
 
 
 def test_a_sysadmin_reads_another_users_goal_and_is_asked_nothing_about_it(edge):
-    """A sysadmin reads every user's goal (owners.may_see), and what needs them is about the goals they may change."""
+    """A sysadmin reads every user's goal (owners.may_see), and what needs them is about the goals they may change. The
+    one move such a goal offers them is Stop (goal_moves.stoppable), which no need asks for."""
     from .test_planning import REPO
 
     body = {"statement": "Add exports", "repos": [REPO], "modality": "feature"}
@@ -237,7 +238,7 @@ def test_a_sysadmin_reads_another_users_goal_and_is_asked_nothing_about_it(edge)
     root = _as("root@example.com", "admin")
 
     read = edge.get(f"/v1/goals/{made.json()['id']}", headers=root)
-    assert read.status_code == 200 and read.json()["moves"] == []
+    assert read.status_code == 200 and read.json()["moves"] == ["stop"]
     assert all(n["goal_id"] != made.json()["id"] for n in edge.get("/v1/needs", headers=root).json()["needs"])
     assert edge.get(f"/v1/goals/{made.json()['id']}", headers=_as("bo@example.com", "user")).status_code == 404
 

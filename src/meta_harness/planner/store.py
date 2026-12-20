@@ -64,7 +64,7 @@ GOAL_COLUMNS = (
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
     "create_epic, epic_ref, source, audience, repo_reasons, start_after, start_after_refs, watch, intake_at, "
-    "budget_reached_month"
+    "budget_reached_month, sysadmin_stop_reason"
 )
 # The goal's type, the stage it stops after, the stage it is in, and how the stage it stopped after ended. The store
 # writes them and holds them on every goal row it reads, only goal_types reads them, and goal_types.give takes them off
@@ -425,7 +425,7 @@ def update(
 ) -> tuple[dict, dict]:
     """Change title, statement, label, repos, auto_merge, priority, max_usd, budget_mode,
     budget_overage_percent, max_parallel, strict_issues, provenance, stops_after, stage, stage_ending,
-    stage_open_findings, repo_reasons or status. Returns (goal, the fields that changed with their old values). The type's columns (TYPE_COLUMNS) are only goal_types' to read: what
+    stage_open_findings, repo_reasons, sysadmin_stop_reason or status. Returns (goal, the fields that changed with their old values). The type's columns (TYPE_COLUMNS) are only goal_types' to read: what
     changed leaves them out, so goal_changed records no column only goal_types reads. kept_changed, when given, gets
     those of them that changed, with their old values.
 
@@ -458,6 +458,7 @@ def update(
         "repo_reasons",
         "start_after",
         "start_after_refs",
+        "sysadmin_stop_reason",
     }
     if set(fields) - allowed:
         raise GoalError(f"a goal update takes only {sorted(allowed)}")
@@ -505,6 +506,11 @@ def update(
             fields["repo_reasons"] = None
             if row["repo_reasons"] is not None:
                 changed["repo_reasons"] = row["repo_reasons"]
+        if "status" in changed and "sysadmin_stop_reason" not in fields and row["sysadmin_stop_reason"] is not None:
+            # A sysadmin's stop holds only while the goal stays paused: any move from there, such as its owner's
+            # resume, ends it (goal_moves.stop).
+            fields["sysadmin_stop_reason"] = None
+            changed["sysadmin_stop_reason"] = row["sysadmin_stop_reason"]
         if not changed:
             return _goal(row), {}
         repos_now = [name.lower() for name in fields.get("repos", row["repos"])]

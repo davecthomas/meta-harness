@@ -2697,6 +2697,18 @@ Users see only their own goals, reports and costs. Another user's goal answers 4
 also reads every user's goal, with its tasks, events and spend, and changes only their own: a change to another user's
 goal answers 404. An operator key that names no user can read all goals ([Security](#security)).
 
+**A sysadmin's Stop.** The one change a sysadmin may make to another user's goal is Stop, on a goal that reviews,
+plans or runs (`goal_moves.stoppable`). The goal's row serves it as the only move for that reader, and
+`POST /v1/goals/{id}/stop` holds the same rule. The sysadmin must write a reason; a stop with none answers 422 and
+changes nothing. Anyone who is not a sysadmin gets 403. The route reads the goal and pauses it as the deployment's own
+work (`goal_moves.pause_for`, which also pauses a deprovisioned user's goals), since the row rules hold the sysadmin's
+change to their own goals. The goal's running tasks are told as at its owner's pause. `goal_changed` records the
+sysadmin as its actor, with the status change and the reason (`sysadmin_stop_reason`). The goal keeps that reason
+while it stays paused, and any move of its status clears it (`store.update`). The top of the goal's page then says,
+for every reader, `The Muxxy sysadmin stopped this goal for this reason: "<reason>"` (standing `sysadmin_stopped`,
+`said.sysadmin_stopped`). Only a reader who may resume the goal gets the Resume step after it (`owners.changeable`). The owner gets a notice with the same sentence that links to the goal
+([Milestones and notices](#milestones-and-notices)). The owner resumes the goal as any paused goal.
+
 **Connecting GitHub.** OAuth asks for `repo` and `workflow`. Each sign-in has a one-time state for that operator, and
 their console session must return it. Otherwise, the planner asks GitHub for no token. The token is encrypted in
 `planner.github_connection`. It is never sent to the console or a sandbox, logged or put in an event. A partial
@@ -2760,12 +2772,13 @@ choose its button. Every page reads its answer:
   its stage: reviewing the document, fixing it in pull request #N, or reviewing it again once the fix merged. A
   planning goal says what Muxxy does with its plan, and once the plan waits for its owner, what its need says. A goal
   that stopped after the stage its owner set it to stop after stands `stopped`: it says how that stage ended and that
-  it goes on when its owner picks what comes next, and never that it is paused, though its status stays `paused`. The
-  standing names the stage it speaks for (`stage`), and the goal's page draws such a standing at its top at every
-  stage (`GoalStanding.tsx`). When it names one need, the merge of a task's pull request or the plan's, it serves that
-  need's action and key (`need`), and the line draws its button: Merge pull request #N, or Open the plan, which opens
-  the Plan tab. A planning goal whose plan waits for its owner shows "Plan waits for you" in its status badge
-  (`goalBadge`).
+  it goes on when its owner picks what comes next, and never that it is paused, though its status stays `paused`. A
+  goal a sysadmin stopped stands `sysadmin_stopped` while it stays paused, and the line at the top says their reason
+  ([A sysadmin's Stop](#accounts-github-access-and-keys)). The standing names the stage it speaks for (`stage`), and
+  the goal's page draws such a standing at its top at every stage (`GoalStanding.tsx`). When it names one need, the
+  merge of a task's pull request or the plan's, it serves that need's action and key (`need`), and the line draws its
+  button: Merge pull request #N, or Open the plan, which opens the Plan tab. A planning goal whose plan waits for its
+  owner shows "Plan waits for you" in its status badge (`goalBadge`).
 - Each need is drawn once on a goal's page, by the part `console/src/features/goals/needOwners.ts` names: the line at
   the top draws the later stops of a stopped goal, Build this plan and the need its standing names (`ownerOf`), the
   Document review section draws the review's and the fix's decisions, and the planner's Needs you draws the rest. The
@@ -2874,6 +2887,10 @@ that names it and whether the console celebrates it. Every notice for one person
 finds it calls `notices.add` with a kind of its own. `add` records `user_notice_due`, whose `owner` is the person,
 so only that person's console reads its notices again.
 
+A sysadmin's Stop of one of the person's goals adds a `goal_stopped` notice, whose key names the goal and the stop,
+so a second stop is told too. Its line is `said.sysadmin_stopped` with the sysadmin's reason, and it links to the
+goal under its title. A kind's line can be made from the notice's facts (`Kind.line`).
+
 The first two kinds are milestones (`planner/milestones.py`): a person's first merged pull request on Muxxy and
 their first goal met. Muxxy's own events decide them: `pull_request_merged`, which the Activity tab counts merges
 from, and `goal_met`. A goal's milestones are its owner's, and a sysadmin goal is nobody's. A pass (`milestones`,
@@ -2886,7 +2903,10 @@ seen, and started the pass at the newest event then, so the console celebrates n
 The console celebrates a due milestone (`features/celebrate/Celebrate.tsx`, mounted for every signed-in person).
 The octopus comes down from the top of the screen and throws confetti, over one line that names the milestone and
 links to the pull request or the goal. The console marks it seen the moment it shows, and it stays until the person
-closes it. A mark that fails leaves it due, so the next page shows it. With reduced motion on, the octopus and the
+closes it. A mark that fails leaves it due, so the next page shows it. A notice that is not celebrated shows plainly
+at the top of every page, from the same read (`features/celebrate/Notices.tsx`): what it links to, its line and a
+Close button. Showing it marks nothing, so it shows on every page and device until the person closes it. Close marks
+it seen through the same send, and a close that fails says so beside it. With reduced motion on, the octopus and the
 line show still, with no confetti. A sysadmin who views the console as a regular user can play either celebration
 from the strip's Show celebration menu (`components/ViewAs.tsx`). It is the same component with a sample line that
 links nowhere, and it sends nothing, so it marks no notice seen. The samples copy the planner's lines, and
@@ -5108,12 +5128,13 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   fetches keep running, so a tab shows current data when chosen. The page keeps each tab's scroll position.
 - **What the viewer may do:** the goal's row serves the moves its viewer may make now (`goal_moves.moves`): every move
   its state allows for whoever may change it, and none for anyone else, such as a sysadmin reading another user's
-  goal. Each control on the page and its tabs draws only when the row lists its move: the header's buttons by their own
+  goal. On such a goal that runs, the sysadmin gets Stop alone, whose dialog asks for the reason (`StopGoal.tsx`).
+  Each control on the page and its tabs draws only when the row lists its move: the header's buttons by their own
   move, every field, pencil, plan control and issue control by `change`, and What's left's buttons by `follow_up`.
   Change goal tells a reader without `change` that only the goal's owner can change it. The server holds each
-  change to the same rule (`owners.may_change`), so the page and the server agree. A goal from a planner from
-  before, with no `mine`, keeps the old rule for the page's own moves during a deploy: `change` while it is open,
-  `follow_up` always, `delete` once it has ended, as only Canceled offers it (`moves.ts`).
+  change to the same rule (`owners.may_change`), Stop to `goal_moves.stoppable`, so the page and the server agree. A
+  goal from a planner from before, with no `mine`, keeps the old rule for the page's own moves during a deploy:
+  `change` while it is open, `follow_up` always, `delete` once it has ended, as only Canceled offers it (`moves.ts`).
 - **A task's page:** each task row says whether its reader may change it (`mine`: whoever may change its goal,
   `owners.changeable_goals`). For a reader who may not, the task serves no move (`tasks/service.py` `_for_reader`), so
   the page draws none of its move buttons: Cancel, Retry, Merge, the hold's and the review's answers. The controls
@@ -5270,6 +5291,8 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   an allowed domain. Removing a domain doesn't remove its users. `edge/directory.py` covers the first users.
 - **Admins:** they need the `admin` role. If `MH_SYSADMINS` isn't empty, it must also name them. The edge checks admin
   paths, configuration changes and kill switch changes. The service checks the role again.
+- **Another user's goal:** a sysadmin reads it and changes nothing on it but Stop, which pauses a goal that runs, for
+  a reason its owner reads ([A sysadmin's Stop](#accounts-github-access-and-keys)).
 - **Removed access:** the [edge](#edge-and-sign-in) checks the user list on every request. Removing a user also tries
   to pause their goals, and remove their keys and GitHub connection. Running work can finish.
 - **Sessions:** cookies are `HttpOnly`, `Secure` and `SameSite=Strict`. Changes must come from `MH_CONSOLE_ORIGIN`.
@@ -5700,7 +5723,7 @@ name used more than once in the code has its module beside it.
 | `Turns` | none (dataclass) | Follows the model's replies in a conversation and says whether a turn that ended was its whole answer to what the person last said. |
 | `Took` | none (dataclass) | Holds what the planner made of one call in a conversation, and nothing the call was given. It names what the call was about (`Found`), the command, which of an amount and words it carried, and why it did not run. |
 | `Line` | none (dataclass) | One thing Muxxy understood in a conversation, with none of the words. It is both the `understood` frame and a row of `planner.talk_line`, and holds its sentence for the person (`says`). |
-| `Kind` (`planner/notices.py`) | none (dataclass) | One kind of notice for one person: the line that names it and whether the console celebrates it. |
+| `Kind` (`planner/notices.py`) | none (dataclass) | One kind of notice for one person: its line, or what makes the line from its facts. It also says whether the console celebrates it. |
 | `Sized` | none (dataclass) | Reports an issue's size, missing parts and suggested split. |
 | `Sound` | none (dataclass) | Separates a plan's sound part from what is left out. |
 | `SpecDraft` | none (dataclass) | Returns a goal title and statement drafted from a specification. |

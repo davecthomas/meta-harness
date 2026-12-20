@@ -139,3 +139,55 @@ test("a notice that is not celebrated draws no celebration", async () => {
   expect(screen.queryByTestId("celebrate")).toBeNull();
   expect(marked).toEqual([]);
 });
+
+// A sysadmin stopped one of the person's goals (planner/goal_moves.py stop): the notice says why and links to the goal.
+const stopped: Notice = {
+  key: "goal_stopped:g-1:2026-12-20T10:00:00+00:00",
+  kind: "goal_stopped",
+  says: 'The Muxxy sysadmin stopped this goal for this reason: "It spends far more than its issues need."',
+  label: "CSV export",
+  link: "/goals/g-1",
+  celebrate: false,
+  due_at: "2026-12-20T10:00:00Z",
+};
+
+test("a notice the person closes shows plainly with its line and its link, and stays on every page until they close it", async () => {
+  motion(false);
+  const marked = planner([stopped]);
+  const first = page();
+
+  const shown = await screen.findByTestId("notice");
+  expect(shown.getAttribute("data-kind")).toBe("goal_stopped");
+  expect(shown.textContent).toContain(stopped.says);
+  expect(within(shown).getByRole("link", { name: "CSV export" }).getAttribute("href")).toBe("/goals/g-1");
+  expect(screen.queryByTestId("celebrate")).toBeNull();
+  expect(document.querySelector(".celebrate-piece")).toBeNull();
+
+  // Shown, it is marked nothing: the next page on any device shows it again.
+  await act(() => changed({ kinds: ["notices"] }));
+  expect(marked).toEqual([]);
+  first.unmount();
+  forget();
+  page();
+  const again = await screen.findByTestId("notice");
+
+  // Closed, it is marked seen, and no page shows it again.
+  fireEvent.click(within(again).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(marked).toEqual([stopped.key]));
+  await waitFor(() => expect(screen.queryByTestId("notice")).toBeNull());
+  await act(() => changed({ kinds: ["notices"] }));
+  expect(screen.queryByTestId("notice")).toBeNull();
+});
+
+test("a close that fails says so beside the notice, which stays", async () => {
+  motion(false);
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me/notices") return respond({ notices: [stopped] });
+    if (url === "/v1/me/notices/seen") return respond({ detail: "the notices could not be saved. Try again" }, 409);
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  page();
+  fireEvent.click(within(await screen.findByTestId("notice")).getByRole("button", { name: "Close" }));
+  expect((await screen.findByTestId("action-failed")).textContent).toContain("could not be saved");
+  expect(screen.getByTestId("notice")).toBeTruthy();
+});

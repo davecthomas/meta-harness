@@ -62,6 +62,15 @@ test("needs another part of the page says in full leave the banner to that part"
   expect(screen.getByTestId("goal-standing")).toBeTruthy();
 });
 
+test("a goal a sysadmin stopped says their reason at the top, in the sentence its owner's notice says", () => {
+  const text = 'The Muxxy sysadmin stopped this goal for this reason: "It spends far more than its issues need." Resume the goal to let its tasks start.';
+  show({ state: "sysadmin_stopped", reason: text, ask: "", yours: [], moving: 0, said: { text, raw: text, raw_by: "muxxy", kind: "goal_standing", wordings: {} } });
+  const shown = screen.getByTestId("goal-standing");
+  expect(shown.getAttribute("data-state")).toBe("sysadmin_stopped");
+  expect(shown.textContent).toContain('stopped this goal for this reason: "It spends far more than its issues need."');
+  expect(within(shown).queryAllByRole("button")).toHaveLength(0);
+});
+
 test("a goal an outside system holds says what it waits on, and never that it needs you", () => {
   show({ ...waiting, outside: "actions" });
   expect(screen.queryByTestId("goal-standing")).toBeNull();

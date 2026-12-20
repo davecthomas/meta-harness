@@ -129,7 +129,9 @@ def test_a_sysadmin_goal_offers_a_sysadmin_its_moves():
     system = {"id": "g-1", "status": "active", "owner": "system", "audience": "sysadmin", "max_usd": None}
     with work.Work.from_request("root@example.com", "admin", reading=True).run():
         assert goal_moves.moves(system) == goal_moves.for_goal(system)
-        assert goal_moves.moves({**system, "owner": "ana@example.com", "audience": None}) == []
+        hers = {**system, "owner": "ana@example.com", "audience": None}
+        assert goal_moves.moves(hers) == ["stop"], "another user's running goal offers only Stop (test_sysadmin_stop)"
+        assert goal_moves.moves({**hers, "status": "paused"}) == []
     with work.Work.from_request("ana@example.com", "user", reading=True).run():
         assert goal_moves.moves({**system, "owner": "ana@example.com", "audience": None}) != []
         assert goal_moves.moves(system) == []
@@ -152,7 +154,9 @@ def test_a_change_by_a_sysadmin_to_another_users_goal_gets_an_error_and_changes_
 
 def test_no_route_of_the_planner_changes_another_users_goal_for_a_sysadmin(edge):
     """Every route that changes something, asked by a sysadmin about another user's goal: none succeeds, and the goal
-    is as it was. A new route that changes a goal without its store's rule fails here."""
+    is as it was. A new route that changes a goal without its store's rule fails here. The one change a sysadmin may
+    make, Stop, needs a reason and a goal that runs (test_sysadmin_stop.py): this goal, saved without starting, does
+    not."""
     ana, root = _user("ana"), _user("root")
     goal = _goal(edge, _as(ana))
     before = _row(goal["id"])
