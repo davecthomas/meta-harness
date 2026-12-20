@@ -217,14 +217,14 @@ def test_a_retry_not_made_within_2_minutes_is_retry_on_the_tasks_page_and_in_eve
     task_id = _failed_in(api, goal_id)
     _record(task_id, Decision("supervisor", "retry_due", "it failed outside", action="retry", kind="retry_due"))
     coming = _read(api, task_id).json()
-    assert coming["retry"]["coming"] is True and coming["standing"]["moves"] == []
+    assert coming["retry"]["coming"] is True and coming["standing"]["moves"] == ["cancel"]
 
     _failed_since(task_id, timedelta(minutes=8))
     late = _read(api, task_id).json()
     assert late["retry"]["reason"] == rules.NOT_RETRIED
-    assert late["standing"]["moves"] == ["retry"] and late["standing"]["recommended"] == "retry"
+    assert late["standing"]["moves"] == ["retry", "cancel"] and late["standing"]["recommended"] == "retry"
     listed = _listed(api, goal_id, task_id)
-    assert listed["retry"] == late["retry"] and listed["standing"]["moves"] == ["retry"]
+    assert listed["retry"] == late["retry"] and listed["standing"]["moves"] == ["retry", "cancel"]
 
 
 def test_a_raise_not_made_within_2_minutes_brings_the_holds_answers_back_on_every_page(api):  # noqa: F811

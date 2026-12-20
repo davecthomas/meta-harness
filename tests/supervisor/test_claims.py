@@ -149,7 +149,7 @@ def test_a_failed_task_offers_no_retry_while_the_task_manager_is_retrying_it(aut
     facts = Facts("failed", failure="transient", retry_due=True, autonomy=autonomy)
     served = _served_failed(_failed(rules.RETRY_WAITS[0] + timedelta(minutes=1)), facts)
     assert served["retry"]["coming"] is True
-    assert served["moves"] == [] and served["recommended"] is None
+    assert served["moves"] == ["cancel"] and served["recommended"] is None
 
 
 @pytest.mark.parametrize("autonomy", ("standard", "full", "yolo"))
@@ -157,7 +157,7 @@ def test_a_retry_not_made_within_2_minutes_brings_retry_back(autonomy):
     facts = Facts("failed", failure="transient", retry_due=True, autonomy=autonomy)
     served = _served_failed(_failed(rules.RETRY_WAITS[0] + timedelta(minutes=2, seconds=1)), facts)
     assert served["retry"]["reason"] == rules.NOT_RETRIED
-    assert served["moves"] == ["retry"], "a failed task has ended: no Cancel"
+    assert served["moves"] == ["retry", "cancel"]
     assert served["recommended"] == "retry"
 
 
@@ -186,7 +186,7 @@ def test_a_claim_that_ran_out_is_read_from_the_task_as_it_stands_when_the_record
     assert moves.behind(old, task)
     task = {**task, "retry": rules.retry_coming(task, NOW, enabled=True, failure="transient")}
     served = moves.served(old, task)
-    assert served is not None and served["owner"] == "operator" and served["moves"] == ["retry"]
+    assert served is not None and served["owner"] == "operator" and served["moves"] == ["retry", "cancel"]
     assert not moves.behind(served, task), "the served owner is the task's as it stands now"
 
 
@@ -196,7 +196,7 @@ def test_retry_comes_back_when_the_task_manager_never_got_past_the_wait():
     facts = Facts("failed", failure="transient", retry_due=False, retry_at=NOW.isoformat())
     served = _served_failed(_failed(rules.RETRY_WAITS[0] + timedelta(minutes=5)), facts)
     assert served["situation"] == "retry_waiting"
-    assert served["moves"] == ["retry"]
+    assert served["moves"] == ["retry", "cancel"]
 
 
 def test_a_goal_that_asks_first_already_offers_retry_and_claims_none():

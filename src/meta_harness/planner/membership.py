@@ -25,14 +25,14 @@ PullRequest = Literal["refuse", "cancel", "keep"]
 
 
 def end_task(tasks: TaskClient, task: dict, why: str, who: str, pull_request: PullRequest = "refuse") -> str | None:
-    """Ends the task of an issue that leaves its goal, by the one rule: a task that has not ended is canceled,
-    and one that has ended keeps its status. Returns the id of the task canceled, or None.
+    """Ends the task of an issue that leaves its goal, by the one rule: every task but a closed or canceled one is
+    canceled, and those keep their status. Returns the id of the task canceled, or None.
 
     Raises:
         NotNow: The task's pull request is open and `pull_request` is "refuse".
         OutsideError: The Task API refused the cancel.
     """
-    if task.get("status") not in shown.NOT_OVER:
+    if task.get("status") not in shown.CANCELABLE:
         return None
     if task.get("pr_url") and pull_request != "cancel":
         if pull_request == "keep":

@@ -26,7 +26,7 @@ def test_a_retried_task_offers_no_old_retry_and_asks_nothing_until_the_next_pass
 
 def test_a_standing_as_new_as_its_task_offers_its_moves():
     failed = {"status": "failed", "status_changed_at": "2026-12-03T19:55:00+00:00", "status_reason": "x"}
-    assert moves.served(_standing(), failed)["moves"] == ["retry"]
+    assert moves.served(_standing(), failed)["moves"] == ["retry", "cancel"]
     assert actions.waits_on_operator({**failed, "standing": _standing()})
 
 

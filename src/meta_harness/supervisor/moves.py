@@ -77,8 +77,8 @@ ON_THE_PAGE_WAIT = {
     "give_verdict": "operator_review",
     "approve_workflow_change": "workflow_change",
 }
-# The task statuses a person may cancel from: work that has not ended. A failed task has ended already.
-CANCELABLE = shown.NOT_OVER
+# The task statuses a person may cancel from: every one but closed and canceled.
+CANCELABLE = shown.CANCELABLE
 # The levels of autonomy whose owner asked not to be asked: Assertive and YOLO (rules.ASKS_NOBODY).
 ASKS_NOBODY = ("full", "yolo")
 # The moves a person is offered whoever has the task that are a step Muxxy takes itself at those levels: a running
@@ -102,7 +102,7 @@ PERMISSION_MOVES = {
 CLAIMED_FOR = timedelta(minutes=2)
 # The steps a task's page says the Task Manager is taking, each with the moves a person gets once CLAIMED_FOR has
 # passed with the step untaken: a raise of a held task's own limit (remedies/raise_limit.py for_page), and a retry
-# of a task that failed on a problem outside it (rules.retry_coming), which has ended, so it has no Cancel.
+# of a task that failed on a problem outside it (rules.retry_coming).
 CLAIMED = {"raise_limit": ON_THE_PAGE["budget_hold"], "retry": ("retry",)}
 
 
@@ -392,7 +392,7 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     task still waits on it. A step the Task Manager said it was taking and did not take within CLAIMED_FOR gives a
     person its moves (claim_passed), whoever the record says has the task, and the task is served as the person's
     (has_it), with the page's sentence for the claim as its reason and `claim_passed` naming the step. Work an
-    outside system holds offers nothing. A person may always stop work that has not ended (cancel), give back a
+    outside system holds offers nothing. A person may always cancel a task that is not closed or canceled, give back a
     review they took over, and run again a canceled task nothing else runs again: none of those is a step Muxxy
     takes itself, at any autonomy, so each is offered whoever has the task. A person may take over a running review
     too, except at Assertive and YOLO (autonomy: the goal's), whose owner left the review to the agent: there the
@@ -443,8 +443,8 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
         for move in offered
         if move not in ON_THE_PAGE_WAIT or (status == "running" and waits == ON_THE_PAGE_WAIT[move])
     ]
-    # A task that ended cannot be canceled: the Task API refuses it, so no button offers it. A review is given
-    # back only while someone holds it, which is read from the task below.
+    # A closed or canceled task cannot be canceled, so no button offers it. A review is given back only while
+    # someone holds it, which is read from the task below.
     offered = [move for move in offered if (move != "cancel" or status in CANCELABLE) and move != "release_review"]
     # Only a move the supervisor ranked for a person is recommended: the ones always open to a person are not. A
     # task that failed on its own work, asked of a person or set aside, has none: its sentence says the step that
@@ -457,7 +457,7 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     if status == "running" and task.get("review_claimed_by"):
         # Whoever took the review over may give it back at any point, before the agent's review ends too.
         offered.append("release_review")
-    if status in CANCELABLE and not task.get("cancel_requested") and not standing.get("over"):
+    if status in CANCELABLE and not task.get("cancel_requested"):
         offered.append("cancel")
     if autonomy in ASKS_NOBODY:
         offered = [move for move in offered if move not in MUXXYS_AT_ASKS_NOBODY]

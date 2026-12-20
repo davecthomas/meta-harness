@@ -140,9 +140,9 @@ test("an address that names no topic opens Help at its start", () => {
   expect(screen.getByTestId("where").textContent).toBe("/help");
 });
 
-// Pause is a goal's button, and a failed task has ended, so its page offers no Cancel (moves.CANCELABLE). The
+// Pause is a goal's button, and a task's page offers Cancel while it is not closed or canceled (moves.CANCELABLE). The
 // topics that say what a task's page shows name only the buttons it draws.
-test("Help names only the buttons a task's page draws: no Pause, and no Cancel on a failed task", () => {
+test("Help names only the buttons a task's page draws: no Pause", () => {
   const text = (slug: string) => TOPICS.find((t) => t.slug === slug)!.blocks.flatMap(words).join("\n");
   const all = TOPICS.flatMap((t) => t.blocks.flatMap(words)).join("\n");
   expect(all).not.toContain("Pause and Cancel always show");

@@ -63,19 +63,19 @@ def test_retry_is_offered_only_where_the_task_manager_does_not_retry_itself(auto
         assert served["recommended"] == "retry"
     else:
         assert "retry" not in served["moves"] and served["recommended"] is None
-    assert "cancel" not in served["moves"], "a failed task has ended: the Task API refuses to cancel it"
+    assert "cancel" in served["moves"], "a failed task is cancelable: the Task Manager may retry it"
     assert served["diagnosis"]["kind"] == "infrastructure"
 
 
 @pytest.mark.parametrize("autonomy", LEVELS)
-def test_a_failed_task_a_person_has_offers_retry_and_never_a_cancel_the_task_api_refuses(autonomy):
+def test_a_failed_task_a_person_has_offers_retry_and_cancel(autonomy):
     # With no drives left, so a person has it at YOLO too: there Muxxy presses Retry itself while it may.
     stopped = Facts("failed", goal="active", failure="permanent", autonomy=autonomy, drives_left=False)
     served = _served(stopped, status_reason="x")
     if autonomy in ("full", "yolo"):
         assert served["situation"] == "set_aside"
     # Retry stays a choice, and none is marked: no move offered addresses what stopped the task (VL-15038).
-    assert served["moves"] == ["retry"] and served["recommended"] is None
+    assert served["moves"] == ["retry", "cancel"] and served["recommended"] is None
 
 
 @pytest.mark.parametrize("autonomy", LEVELS)
