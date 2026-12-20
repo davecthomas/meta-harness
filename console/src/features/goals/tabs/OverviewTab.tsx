@@ -30,9 +30,10 @@ export function OverviewTab({ goal, open, progress }: GoalTabProps) {
       {goal.stages?.includes("review") && <DocumentReview goal={goal} />}
       <GoalSummary goal={goal} open={open} />
       {goal.spec && <SpecView goalId={goal.id} spec={goal.spec} planned={hasPlan(goal)} />}
-      {/* A goal still being planned has no work to tell of, and its plan is in the Plan tab. */}
+      {/* A goal still being planned has no work to tell of: the line at the top of the page says what Muxxy does with
+          its plan, and the plan is in the Plan tab. */}
       {!planning && <Narrative title="Narrative so far" goalId={goal.id} />}
-      {!planning && <PlannerUpdates goalId={goal.id} open={open} label={goal.label ?? null} />}
+      {!planning && <PlannerUpdates goalId={goal.id} open={open} label={goal.label ?? null} standing={goal.standing} />}
       {/* What the goal leaves: its follow-ups, the issues an ended goal left with the button that closes them, and
           the planner's suggestions, by themselves once the goal has ended and when asked while it runs. Keyed by the
           goal, so the page of a goal started from it opens on Plan it first, with nothing checked. */}

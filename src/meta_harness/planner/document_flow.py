@@ -161,7 +161,7 @@ def register(app: FastAPI, operator: Callable[..., str], deps: Deps) -> None:
         """The goal's document review, with every finding, as its page shows it, and what the document went through:
         each review, what it found and what Muxxy did about it (document_story.of)."""
         deps.load(goal_id)
-        return {"review": document_review.current(goal_id), "story": document_story.of(goal_id)}
+        return {"review": document_review.current(goal_id), "story": document_story.of(goal_id, deps.tasks)}
 
     @app.post("/v1/goals/{goal_id}/document-review")
     async def review_again(goal_id: str, who: str = Depends(operator)) -> dict:

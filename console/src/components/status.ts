@@ -44,6 +44,7 @@ export const STATUSES: Record<string, StatusWords> = {
   unreviewed: { label: "Accepted without a review", color: "cyan", meaning: "Someone accepted its document before any review of it ran. It goes on when someone presses its next stage's button." },
   improved: { label: "Improved: ready to build", color: "cyan", meaning: "Muxxy fixed its document in a pull request, and a new review found nothing that blocks. Muxxy plans it when someone presses Plan or Plan and build at the top of the goal's page." },
   planning: { label: "Planning", color: "indigo", meaning: "A planning task is drafting its issues, for you to review and approve." },
+  plan_waits: { label: "Plan waits for you", color: "orange", meaning: "Its plan is ready. Its tasks start once you approve the plan on its Plan tab." },
   active: { label: "Active", color: "teal", meaning: "It is running: it picks up its issues and runs a task for each." },
   paused: { label: "Paused", color: "yellow", meaning: "It picks up no issues and starts no tasks until someone resumes it." },
   not_started: { label: "Not started", color: "cyan", meaning: "It was saved and never started. Press Start to begin it." },

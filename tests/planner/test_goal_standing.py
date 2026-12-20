@@ -62,10 +62,34 @@ def test_a_goal_that_is_not_running_is_held_and_says_how_to_start_it_and_an_ende
         assert goal_standing.of(status, [_task("a", "failed", "operator")], _never)["state"] == "done"
 
 
+# What a planning goal says of itself while Muxxy writes its plan (stages.Plan.standing).
+PLANNING = goal_standing.OfStage("approve_plan", said.stage("plan", "works"), said.stage("plan", "works"), "plan")
+# The need of a plan that waits for its owner, as the list of needs serves it.
+APPROVE = {"what": "The plan is ready. None of its tasks start until you approve it.", "action": "approve_plan"}
+
+
 def test_a_goal_being_planned_waits_on_you_only_when_its_plan_does():
-    waiting = goal_standing.of("planning", [], lambda: [{"what": "Approve the plan.", "action": "approve_plan"}])
-    assert (waiting["state"], waiting["reason"]) == ("needs_you", "its plan waits for you")
+    waiting = goal_standing.of("planning", [], lambda: [{**APPROVE, "goal_id": "g"}], PLANNING)
+    assert (waiting["state"], waiting["reason"], waiting["stage"]) == ("needs_you", APPROVE["what"], "plan")
+    assert waiting["need"] == {"action": "approve_plan", "key": "approve_plan:g"}, "the line draws its button"
     assert goal_standing.of("planning", [], list)["state"] == "held"
+
+
+def test_a_goal_whose_plan_muxxy_writes_says_so_and_what_comes_next():
+    writing = goal_standing.of("planning", [], list, PLANNING)
+
+    assert (writing["state"], writing["reason"], writing["ask"], writing["stage"]) == (
+        "held",
+        "Muxxy is writing the plan",
+        "It shows on the Plan tab when it is ready, for you to approve.",
+        "plan",
+    )
+    assert writing["need"] is None, "nothing to press"
+    yolo = goal_standing.OfStage("approve_plan", said.stage("plan", "yolo"), said.stage("plan", "yolo"), "plan")
+    assert goal_standing.of("planning", [], list, yolo)["ask"] == "Muxxy approves it itself, then starts its tasks."
+    for state, reason in (("approving", "Muxxy is creating the plan's tasks"), ("reviewing", "a second model")):
+        stage = goal_standing.OfStage("approve_plan", said.stage("plan", state), said.stage("plan", state), "plan")
+        assert goal_standing.of("planning", [], list, stage)["reason"].startswith(reason)
 
 
 def test_a_goal_with_nothing_left_is_idle_and_a_task_not_looked_at_yet_counts_as_moving():
@@ -112,9 +136,10 @@ IMPROVING = goal_standing.OfStage(
 def test_a_reviewing_goal_says_what_its_tasks_need_and_that_it_is_fixing_its_document():
     fix = _task("b", "ready", "operator", "improve_merge_held")
 
-    waiting = goal_standing.of("reviewing", [fix], lambda: [NEED], IMPROVING)
+    waiting = goal_standing.of("reviewing", [fix], lambda: [{**NEED, "action": "retry"}], IMPROVING)
 
     assert (waiting["state"], waiting["reason"]) == ("needs_you", NEED["what"]), "the banner says what the list asks"
+    assert waiting["need"] == {"action": "retry", "key": "retry:b"}, "and draws its button"
     two = goal_standing.of(
         "reviewing", [fix, _task("c", "ready", "operator")], lambda: [NEED, {**NEED, "task_id": "c"}]
     )
@@ -128,3 +153,27 @@ def test_a_reviewing_goal_says_what_its_tasks_need_and_that_it_is_fixing_its_doc
     asked = goal_standing.of("reviewing", [], lambda: [{"action": "improve_again"}], IMPROVING)
     assert (asked["state"], asked["reason"]) == ("needs_you", "the document's fix did not land"), "its stage's need"
     assert goal_standing.of("reviewing", [], list)["reason"] == said.REVIEWING_HELD[0]
+
+
+def test_a_fix_that_waits_for_its_merge_says_so_and_names_the_merge_whose_button_the_line_draws():
+    fix = _task("b", "ready", "operator", "improve_merge_held")
+    pull = goal_standing.OfStage(
+        "improve_again",
+        said.stage("improve", "waits"),
+        said.stage("improve", "pull", 1858),
+        "improve",
+        said.stage("improve", "merge", 1858),
+    )
+
+    waiting = goal_standing.of("reviewing", [fix], lambda: [NEED], pull)
+
+    assert (waiting["state"], waiting["stage"]) == ("needs_you", "improve")
+    assert waiting["said"]["text"] == (
+        "Muxxy's fix of the document waits for you to merge pull request #1858. "
+        "Once it merges, Muxxy reviews the document again."
+    )
+    assert waiting["need"] == {"action": "merge", "key": "merge:b"}
+    two = goal_standing.of(
+        "reviewing", [fix, _task("c", "ready", "operator")], lambda: [NEED, {**NEED, "task_id": "c"}]
+    )
+    assert two["need"] is None, "with two, the line names neither: Needs you lists them"

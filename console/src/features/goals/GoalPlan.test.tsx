@@ -882,6 +882,23 @@ test("the first stage says when it starts as the plan's decision gives it", asyn
   expect(first.textContent).not.toContain("as soon as you approve");
 });
 
+test("on the Plan tab an approval's count of its tasks is said once, by the decision bar above", async () => {
+  // 2026-12-20: "Creating its tasks: 0 of 2" showed twice, in the decision bar and in this section under it.
+  const approving = served(planned({}, { approving: true }));
+  const says = "Starting the goal. Creating its tasks: 0 of 3 so far.";
+  const body = { ...approving, decision: { ...approving.decision!, state: "approving", says, buttons: [] } };
+  vi.stubGlobal("fetch", () => answer(body));
+  const { unmount } = render(<MantineProvider theme={theme}><MemoryRouter><GoalPlan goal={GOAL} embedded onApproved={() => undefined} /></MemoryRouter></MantineProvider>);
+
+  await screen.findByText("Tasks");
+  expect(screen.queryByTestId("approve-progress")).toBeNull();
+  unmount();
+
+  // On the plan's own page, with no decision bar above, the section says it.
+  render(<MantineProvider theme={theme}><MemoryRouter><GoalPlan goal={GOAL} onApproved={() => undefined} /></MemoryRouter></MantineProvider>);
+  expect((await screen.findByTestId("approve-progress")).textContent).toContain("Creating its tasks: 0 of 3 so far.");
+});
+
 test("a plan's tasks fall into stages by what each waits for", () => {
   const stages = stagesOf([draft("ui", ["api"]), draft("api", ["store"]), draft("store"), draft("docs"), draft("e2e", ["ui", "docs"]), draft("late", ["o/a#9"])]);
   expect(stages.map((stage) => stage.map((d) => d.draft_id))).toEqual([["store", "docs", "late"], ["api"], ["ui"], ["e2e"]]);

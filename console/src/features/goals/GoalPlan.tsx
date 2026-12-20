@@ -495,8 +495,10 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       {!embedded && offers("approve_plan") && <LeftOut issues={issues} items={items} />}
       <ErrorAlert error={stopped ?? read.error} />
       {!plan && !!asks?.steps?.length && <PlanSteps steps={asks.steps} />}
-      {/* An approval in progress says so in the page, where the plan is: a popup over it asked for nothing. */}
-      {approving && (
+      {/* An approval in progress says so in the page, where the plan is: a popup over it asked for nothing. Once the
+          plan says it is approving, the Plan tab's decision bar above says how many tasks exist so far (barSays):
+          said there once, not here too. */}
+      {approving && !(barSays && shown.approving) && (
         <Alert color="blue" mb="md" title="Starting the goal" data-testid="approve-progress" role="status">
           <Group gap="xs">
             <Loader size="xs" />

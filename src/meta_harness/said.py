@@ -2286,11 +2286,14 @@ def ending(kind: str | None, open_findings: int = 0) -> str:
     return ENDINGS.get(kind, "")
 
 
-# Where a goal working a stage of its document stands (planner/stages.py), by stage and state: the reason the line at
-# the top of its page gives and the step it says comes next (goal_standing.py). The line is drawn only on the goal's
-# page, and the owner's choices sit under Document review. waits: the stage's need waits on its owner. works: Muxxy
-# works the stage. again: Muxxy reviews the document again after its fix merged. pull: Muxxy fixes the document in
-# pull request {number}. merged: the fix's pull request merged, and Muxxy reviews the document again next.
+# Where a goal working a stage of its document, or its plan, stands (planner/stages.py), by stage and state: the
+# reason the line at the top of its page gives and the step it says comes next (goal_standing.py). The line is drawn
+# only on the goal's page, and the owner's choices about the document sit under Document review. waits: the stage's
+# need waits on its owner. works: Muxxy works the stage. again: Muxxy reviews the document again after its fix merged.
+# pull: Muxxy fixes the document in pull request {number}. merge: that pull request waits for its owner's merge, whose
+# button the line draws. merged: the fix's pull request merged, and Muxxy reviews the document again next. The plan's:
+# works, while Muxxy writes it; yolo, the same where Muxxy approves it itself; reviewing, while a second model reviews
+# it; approving, while Muxxy creates its tasks. A plan that waits for its owner says what its need says.
 STAGE_STANDING = {
     ("review", "waits"): ("the document's review waits for you", "Your choices are under Document review."),
     ("review", "works"): ("Muxxy is reviewing the document", "The findings show under Document review when it ends."),
@@ -2307,10 +2310,21 @@ STAGE_STANDING = {
         "Muxxy is fixing the document in pull request #{number}",
         "Once it merges, Muxxy reviews the document again.",
     ),
+    ("improve", "merge"): (
+        "Muxxy's fix of the document waits for you to merge pull request #{number}",
+        "Once it merges, Muxxy reviews the document again.",
+    ),
     ("improve", "merged"): (
         "the pull request that fixes the document merged",
         "Muxxy reviews the document again next.",
     ),
+    ("plan", "works"): ("Muxxy is writing the plan", "It shows on the Plan tab when it is ready, for you to approve."),
+    ("plan", "yolo"): ("Muxxy is writing the plan", "Muxxy approves it itself, then starts its tasks."),
+    ("plan", "reviewing"): (
+        "a second model is checking the plan for problems",
+        "The plan shows on the Plan tab when the check ends.",
+    ),
+    ("plan", "approving"): ("Muxxy is creating the plan's tasks", "The goal starts once they exist."),
 }
 
 
@@ -2654,13 +2668,16 @@ def review_told(at: int, state: str, started: bool, why: str, found: int) -> str
     return f"The {nth} review found {_problems(found, new=at > 0)}."
 
 
-def fix_told(state: str, number: int | None, fixed: int, given: int) -> str:
+def fix_told(state: str, number: int | None, fixed: int, given: int, merge: bool = False) -> str:
     """What Muxxy did about a review's findings, for its document's story (document_story.told): the fix filed for
     that review, by its state (document_fix.py). number: its pull request, when it has one. fixed: how many of the
-    findings given it are now fixed. given: how many it was given. "" for a fix the goal left."""
+    findings given it are now fixed. given: how many it was given. merge: the fix's pull request waits for its owner's
+    merge (the goal's needs ask for it). "" for a fix the goal left."""
     where = f"pull request #{number}" if number is not None else "a pull request"
     if state == "filing":
         return "Muxxy is filing the issue that fixes them."
+    if state == "running" and merge:
+        return f"Muxxy fixed them in {where}, which waits for you to merge it."
     if state == "running":
         return f"Muxxy is fixing them in {where}."
     if state == "ended":
@@ -2674,11 +2691,15 @@ def fix_told(state: str, number: int | None, fixed: int, given: int) -> str:
     return f"Muxxy's fix merged in {where}."
 
 
-def still_open(blocking: int, advice: int) -> str:
+def still_open(blocking: int, advice: int, accepted: bool = False) -> str:
     """What is still open after every review of a goal's document, for its story: the problems that block and the
-    suggestions. "" when nothing is."""
+    suggestions. accepted: the goal's owner accepted the document with those problems open, so none of them blocks
+    now. "" when nothing is."""
     said_now = []
-    if blocking:
+    if blocking and accepted:
+        problems = "1 problem" if blocking == 1 else f"{blocking} problems"
+        said_now.append(f"You accepted the document with {problems} still open.")
+    elif blocking:
         said_now.append("1 problem still blocks." if blocking == 1 else f"{blocking} problems still block.")
     if advice:
         said_now.append("1 suggestion is still open." if advice == 1 else f"{advice} suggestions are still open.")

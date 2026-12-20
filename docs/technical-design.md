@@ -1347,9 +1347,13 @@ takes `stages.asks`), the line at the top of the goal's page (`goal_standing.of`
 `stages.stopped`), `said.awaited` (its `stage` kind), the goal's read (`stages.shown`) and the planner's turn
 (`service.review_turn`) ask the stage and name none; `tests/planner/test_stages.py` fails a needs, actions or
 standing module that names one by its module, its constant, its words (`said.stage`) or a string. The sentences a stage's standing says are `said.STAGE_STANDING`, by stage and state: the review
-runs, runs again after a fix merged, or waits; the fix runs in pull request #N, merged, or did not land. The improve
+runs, runs again after a fix merged, or waits; the fix runs in pull request #N, waits for its owner to merge pull
+request #N, merged, or did not land. The improve
 stage reads the goal's open tasks, so the line says the fix merged once its task closed with its pull request, before
-the next pass records it. A goal that stopped after a stage says how that stage ended and that it goes on when its
+the next pass records it. A planning goal speaks for its plan the same way (`stages.Plan.standing`): Muxxy writes the
+plan, and its owner approves it or Muxxy does at YOLO; a second model checks it; or Muxxy creates its tasks while an
+approval runs. A review that blocks and leaves a fix Muxxy starts by itself asks its owner nothing
+(`stages.Review.asks`, `document_improve.due`): the planner's next turn moves the goal on to improve. A goal that stopped after a stage says how that stage ended and that it goes on when its
 owner picks what comes next (`said.STOPPED`), never that it is paused.
 What follows the end of a stage is `planner/document_flow.py`'s, in one place: a review that leaves a fix moves the
 goal to improve (`document_improve.due`), a fix that merged moves it back to review, a review that passed or an
@@ -1468,7 +1472,10 @@ The document is the shared review run's second subject (`document_review.Documen
   `DocumentReview.tsx` with the plan review's `ReviewFindings`): the review run's `current`, with where the review
   stands, where Muxxy read the text and its groups, and its `story` (`planner/document_story.py`). The story says
   what each review found and what Muxxy did about it, with a link to each fix's pull request: "The first review found
-  5 problems. Muxxy fixed all 5 in pull request #1852. The second review found no new problems." It takes the place
+  5 problems. Muxxy fixed all 5 in pull request #1852. The second review found no new problems." A fix whose pull
+  request waits for its owner's merge says so, as the goal's needs ask for the merge (`document_story.merging`), and
+  problems left open past the review are the ones its owner accepted: "You accepted the document with 2 problems still
+  open." (`document_story.accepted`). It takes the place
   of the review's line and of the count of fixed findings. From an older planner, with no story, the goal's newest
   fix shows beside them with its line (`said.fix_line`, served by `document_improve.shown`). An epic or issue also gets one
   comment with them through `outbound.prepare`, written as the model's, posted as a decision
@@ -2144,6 +2151,9 @@ as they are in the tracker, with no new plan.
   its own, so a request cut short does not stop it. A planner that stops leaves the claims of its running approvals,
   and the next one finishes each as the person who approved it. Startup releases every other claim: one that names
   nobody, one older than 15 minutes, and one whose plan has a newer version. So **only one planner may run**.
+  An approval can outlast the browser's wait for its answer, so the Plan tab reads the plan on a pace while tasks are
+  created, and its decision bar says how many exist so far. Once the plan reads approved, the tab reads the goal and
+  its tasks again (`PlanTab.tsx`), so the page moves on with no reload.
 - Approving again skips issues already recorded. If the tracker refuses an issue, the goal stays in `planning`.
 - The approval files each draft's issue through the issue builder ([Filing an issue](#filing-an-issue)), in
   dependency order. The approval records the issue in the plan and the goal's links as soon as it exists, before the builder
@@ -2703,17 +2713,23 @@ choose its button. Every page reads its answer:
 - The goal's standing (`planner/goal_standing.py`) waits on a person exactly when nothing in the goal moves
   (`actions.moving`, the one rule for whether a task moves) and its needs ask for something. The banner shows that
   standing's one sentence, and the needs list below says what each thing is. A reviewing goal waits on a person
-  whenever its needs ask for something: its review, its fix that did not land, or a need of one of its tasks, such as
-  the merge of the pull request that fixes its document, in that need's words. Otherwise it says what Muxxy does in
-  its stage: reviewing the document, fixing it in pull request #N, or reviewing it again once the fix merged. A goal
+  whenever its needs ask for something: its review, its fix that did not land, or a need of one of its tasks, in that
+  need's words, and the merge of the pull request that fixes its document in the stage's: "Muxxy's fix of the document
+  waits for you to merge pull request #N." Otherwise it says what Muxxy does in
+  its stage: reviewing the document, fixing it in pull request #N, or reviewing it again once the fix merged. A
+  planning goal says what Muxxy does with its plan, and once the plan waits for its owner, what its need says. A goal
   that stopped after the stage its owner set it to stop after stands `stopped`: it says how that stage ended and that
   it goes on when its owner picks what comes next, and never that it is paused, though its status stays `paused`. The
   standing names the stage it speaks for (`stage`), and the goal's page draws such a standing at its top at every
-  stage (`GoalStanding.tsx`).
+  stage (`GoalStanding.tsx`). When it names one need, the merge of a task's pull request or the plan's, it serves that
+  need's action and key (`need`), and the line draws its button: Merge pull request #N, or Open the plan, which opens
+  the Plan tab. A planning goal whose plan waits for its owner shows "Plan waits for you" in its status badge
+  (`goalBadge`).
 - Each need is drawn once on a goal's page, by the part `console/src/features/goals/needOwners.ts` names: the line at
-  the top draws the later stops of a stopped goal and Build this plan, the Document review section draws the review's
-  and the fix's decisions, and the planner's Needs you draws the rest. The header leaves out a move a listed need
-  offers (`headerMoves`). `needOwners.test.tsx` fails a page that draws one twice.
+  the top draws the later stops of a stopped goal, Build this plan and the need its standing names (`ownerOf`), the
+  Document review section draws the review's and the fix's decisions, and the planner's Needs you draws the rest. The
+  header leaves out a move a listed need offers (`headerMoves`). `needOwners.test.tsx` fails a page that draws one
+  twice.
 - The Tasks page's Waits on you lists the tasks the needs name (the Task API's `ids`), the same set whose status reads
   Needs you. The needs list's rows draw from those tasks.
 - Unstick acts only on the tasks a goal's needs ask about, and the Activity tab's waiting and blocked follow the needs'
@@ -5499,7 +5515,7 @@ name used more than once in the code has its module beside it.
 | `Filing` (`planner/document_improve.py`) | none (dataclass) | One filing of a document's fix issue: the goal, its document, the fix and who asked for it. |
 | `Fix` (`planner/document_fix.py`) | none (dataclass) | One fix of a goal's document as the planner keeps it: its review's round, its issue, task and pull request, where it stands and when its document was first read after it merged. Moved only by `document_fix.move`, as `FIX_MOVES` allows; `move_or_read` goes on from the row as another pass left it when that pass moved it first. A move the table does not list is a `FixMoveError`, a `Fault`. |
 | `GoalType` (`planner/goal_types.py`) | none (dataclass) | One kind of goal: its stages, the stages it may stop after, and who may start it. |
-| `OfStage` (`planner/goal_standing.py`) | none (dataclass) | What a goal working a stage of its document says of where it stands: its need's action, the sentences while it waits and while Muxxy works, and the stage's name. |
+| `OfStage` (`planner/goal_standing.py`) | none (dataclass) | What a goal working a stage of its document, or being planned, says of where it stands: its need's action, the sentences while it waits and while Muxxy works, the stage's name, and the sentences while a fix's pull request waits for its owner's merge. |
 | `Stopped` (`planner/goal_standing.py`) | none (dataclass) | What a goal that stopped after a stage says of where it stands: the stage it stopped after, how that stage ended and what comes next. |
 | `Known` | none (dataclass) | Gives the enrichment model what is known about a goal. |
 | `File`, `Issue`, `Upload` (`planner/document_lives.py`) | none; meet `document_lives.Place` | Read a goal's document where it lives, tell an epic or issue the review's findings, say where it lives to its reviewer (`said_where`), say which file its fix's pull request changes (`Lands`), link that pull request (`link`) and record where the document lives once it merged (`after_merge`). `document_lives.read` is every read: it saves the text, gives its version and tells each `on_read` hook. |

@@ -37,14 +37,17 @@ ASKS = "Each one says what to do. The goal goes on as soon as one of them is don
 
 @dataclass(frozen=True)
 class OfStage:
-    """What a goal working a stage of its document says of where it stands (stages.Stage.standing): the action of the
-    stage's need, the reason and step while that need waits on its owner, the reason and step while Muxxy works
-    (said.stage), and the stage's name, which the standing serves so the goal's page draws it at its top."""
+    """What a goal working a stage of its document, or its plan, says of where it stands (stages.standing): the action
+    of the stage's need, the reason and step while that need waits on its owner, the reason and step while Muxxy works
+    (said.stage), and the stage's name, which the standing serves so the goal's page draws it at its top. merge: the
+    reason and step while the pull request that fixes the document waits for its owner's merge, or None when the
+    stage has no such pull request."""
 
     action: str
     waits: tuple[str, str]
     works: tuple[str, str]
     name: str = ""
+    merge: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -64,12 +67,15 @@ def of(
     stage: OfStage | None = None,
     stopped: Stopped | None = None,
 ) -> dict[str, Any]:
-    """The goal's standing: {state, reason, ask, moving, outside, stage, said}, from its status, its current tasks
-    (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
+    """The goal's standing: {state, reason, ask, moving, outside, stage, need, said}, from its status, its current
+    tasks (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
     than the tasks. outside is the id of the system outside Muxxy most of its tasks wait on, or None. stage: what the
-    stage of its document a reviewing goal works says of it (stages.standing). stopped: what a goal that stopped after
-    a stage says of it (stages.stopped), which is never that it is paused. The served `stage` names the stage either
-    speaks for, so the goal's page draws that standing at its top at every stage; None for any other standing."""
+    stage of its document a reviewing goal works, or the plan of a planning goal, says of it (stages.standing).
+    stopped: what a goal that stopped after a stage says of it (stages.stopped), which is never that it is paused.
+    The served `stage` names the stage either speaks for, so the goal's page draws that standing at its top at every
+    stage; None for any other standing. The served `need` is the one need the standing names, whose button the line
+    at the top of the goal's page draws (its action and its key in the needs list, needs.key_of): the merge of the
+    pull request that fixes the document, or the plan that waits for its owner. None when it names none."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")
     system = waits_on(tasks)
@@ -79,19 +85,28 @@ def of(
         return _standing("stopped", stopped.reason, stopped.step, moving, system, stopped.name)
     if status == "planning":
         asked = needs()
-        if needs_list.plan_waits(asked):
-            return _standing("needs_you", "its plan waits for you", HELD["planning"][1], moving, system)
+        named = stage.name if stage is not None else ""
+        # The plan waits for its owner: the line says what its need says, and draws its button.
+        if (plan := needs_list.plan_need(asked)) is not None:
+            said_of = (str(plan["what"]), "") if plan.get("what") else ("its plan waits for you", HELD["planning"][1])
+            return _standing("needs_you", *said_of, moving, system, named, plan)
+        # Muxxy works on the plan, and nothing else is asked: what it does and what comes next.
+        if stage is not None and not asked:
+            return _standing("held", *stage.works, moving, system, named)
     if status == "reviewing":
         asked = needs()
         named = stage.name if stage is not None else ""
         if stage is not None and any(need["action"] == stage.action for need in asked):
             return _standing("needs_you", *stage.waits, moving, system, named)
         # A need of one of its tasks: most often the merge of the pull request that fixes its document, which waits
-        # on its owner at Chill and Standard, and at every level when it changes another file.
+        # on its owner at Chill and Standard, and at every level when it changes another file. The line names it and
+        # draws its button: the merge in the stage's words, any other in its need's.
         current = {task["id"] for task in tasks}
         of_tasks = [need for need in asked if need.get("task_id") and need["task_id"] in current]
         if len(of_tasks) == 1 and of_tasks[0].get("what"):
-            return _standing("needs_you", str(of_tasks[0]["what"]), "", moving, system, named)
+            need = of_tasks[0]
+            merge = stage.merge if stage is not None and need["action"] == actions.MERGE else None
+            return _standing("needs_you", *(merge or (str(need["what"]), "")), moving, system, named, need)
         if of_tasks:
             return _standing(
                 "needs_you",
@@ -146,7 +161,13 @@ def _count(n: int, one: str, many: str) -> str:
 
 
 def _standing(
-    state: str, reason: str, ask: str, moving: int = 0, system: str | None = None, stage: str = ""
+    state: str,
+    reason: str,
+    ask: str,
+    moving: int = 0,
+    system: str | None = None,
+    stage: str = "",
+    need: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "state": state,
@@ -158,5 +179,7 @@ def _standing(
         "outside": system or None,
         # The stage the standing speaks for: the stage of its document the goal works, or the one it stopped after.
         "stage": stage or None,
+        # The one need the standing names, whose button the line at the top of the goal's page draws.
+        "need": {"action": need["action"], "key": needs_list.key_of(need)} if need is not None else None,
         "said": said.standing_served(reason, ask),
     }
