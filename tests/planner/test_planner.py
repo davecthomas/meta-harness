@@ -1312,7 +1312,7 @@ def test_a_removed_issue_is_not_swept_back_in_by_its_label_and_another_goal_may_
     assert _sweep(api, other)["joined"] in ([ref], []), "another goal may take the issue"
 
 
-def test_a_removed_issue_whose_task_failed_keeps_its_status_is_listed_as_removed_and_can_be_added_back(api, parts):
+def test_a_removed_issue_whose_task_failed_is_canceled_and_listed_as_removed_and_can_be_added_back(api, parts):
     events, tracker, tasks = parts
     label = _label()
     goal = _goal(api, label)
@@ -1324,8 +1324,8 @@ def test_a_removed_issue_whose_task_failed_keeps_its_status_is_listed_as_removed
 
     removed = api.delete(path, headers=OPERATOR)
 
-    assert removed.status_code == 200 and removed.json()["task_canceled"] is None
-    assert task["status"] == "failed", "an ended task keeps its status: failed can only become queued or closed"
+    assert removed.status_code == 200 and removed.json()["task_canceled"] == task["id"]
+    assert task["status"] == "canceled", "a failed task is canceled like any task that is not closed or canceled"
     assert membership.current([task]) == [], "no reader of the goal's current work sees it"
     listed = api.get(f"/v1/goals/{goal['id']}/removed", headers=OPERATOR).json()["issues"]
     assert [i["ref"] for i in listed] == [ref]
