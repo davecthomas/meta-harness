@@ -32,8 +32,8 @@ type From = "repo" | "issue" | "upload";
 export function documentTitle(stop: Stage | null | undefined): string {
   if (stop === "review") return "Review a document";
   if (stop === "improve") return "Review and improve a document";
-  if (stop === "plan") return "Plan from a document";
-  return "Plan and build from a document";
+  if (stop === "plan") return "Review, improve, and plan from a document";
+  return "Review, improve, plan, and build from a document";
 }
 
 

@@ -238,7 +238,7 @@ export const TOPICS: Topic[] = [
         items: [
           ["Save and plan", "Starts the planner. [The plan](#plans) then appears on the goal's page."],
           ["Save, plan, and build", "At YOLO, starts the planner. Muxxy approves the plan and starts the tasks. If Stop after is Plan, the button says Save and plan."],
-          ["Save, review, and plan", "For a document, starts Muxxy's review of it. Once nothing in it blocks, Muxxy starts the planner."],
+          ["Save, review, improve, and plan", "For a document, starts Muxxy's review of it. When a finding blocks, Muxxy fixes the document in a pull request. Once nothing in it blocks, Muxxy starts the planner. At YOLO the button also says build."],
           ["Save and review", "For a document that stops after Review. Muxxy plans nothing until you press Plan or Plan and build. If Stop after is Improve, the button says Save, review, and improve. Muxxy then also fixes the document in a pull request."],
           ["Save and start", "Starts work on existing issues without a plan. You see this button if the sysadmin has turned off planning for them."],
           ["Save", "Stores the goal. Press Start on its page when you are ready."],
