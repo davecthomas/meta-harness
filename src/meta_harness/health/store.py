@@ -267,7 +267,13 @@ def resign(conn: psycopg.Connection) -> int:
         return 0
 
 
-def _move(conn: psycopg.Connection, cur: psycopg.Cursor, old: dict[str, Any], new: str, **named: Any) -> None:
+def _move(
+    conn: psycopg.Connection,
+    cur: psycopg.Cursor[dict[str, Any]],
+    old: dict[str, Any],
+    new: str,
+    **named: Any,
+) -> None:
     """Moves a row whole to the signature `new`, merged into the row already there, with its sightings, what names
     it by signature and its System health goal's source. `named` are the columns the moved row takes."""
     signature = str(old["signature"])
