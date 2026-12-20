@@ -15,6 +15,7 @@ import { Refreshing } from "../../components/Refreshing";
 import { fresh, useData } from "../../data";
 import { NotSent, useAction, type Run } from "../../action";
 import { usd } from "../../money";
+import { SettingLink } from "../../components/SettingLink";
 
 const APPEARANCES = [
   { value: "light", label: "Light" },
@@ -33,6 +34,19 @@ const NO_OVERRIDES: UserSettings["overrides"] = {
   models: {},
   repos: {},
 };
+
+// What a row that shows the sysadmin's value says: the value, and that a sysadmin set it.
+const bySysadmin = (value: string | number | undefined) => (value === undefined || value === "" ? "Set by a sysadmin" : `${value}, set by a sysadmin`);
+
+// A value only a sysadmin sets, on Advanced: the row says so, and a sysadmin's row links to the field.
+function SysadminValue({ value, field }: { value: number | undefined; field: string }) {
+  return (
+    <Stack gap={2}>
+      <Text size="sm">{bySysadmin(value)}</Text>
+      <SettingLink field={field} />
+    </Stack>
+  );
+}
 
 // A candidate as a person reads it: harness:pi-lean/claude:claude-sonnet-5-5 is "claude-sonnet-5-5 on pi-lean".
 export function modelName(candidate: string): string {
@@ -103,6 +117,14 @@ export function SettingsPage() {
   ];
   const limit = (label: string, value: string | null, fallback: string | undefined, onSave: (v: string | null, run: Run) => Promise<void>) => (
     <InlineField kind="number" label={label} value={value === null ? null : Number(value)} min={0} decimalScale={2} prefix="$" allowEmpty empty={asDefault(fallback)} showSaved onCommit={(v, run) => onSave(v === null ? null : String(v), run)} />
+  );
+  // A task's spend limit by size: the user's own, else the sysadmin's, from Task spend limit by size on Advanced, which
+  // the row says and a sysadmin's row links to.
+  const sizeLimit = (label: string, value: string | null, fallback: string | undefined, onSave: (v: string | null, run: Run) => Promise<void>) => (
+    <Stack gap={2}>
+      <InlineField kind="number" label={label} value={value === null ? null : Number(value)} min={0} decimalScale={2} prefix="$" allowEmpty empty={bySysadmin(fallback === undefined ? undefined : usd(fallback))} showSaved onCommit={(v, run) => onSave(v === null ? null : String(v), run)} />
+      <SettingLink field="max_usd_by_size" />
+    </Stack>
   );
 
   return (
@@ -176,9 +198,9 @@ export function SettingsPage() {
           items={[
             ["Muxxy's tone", <InlineField kind="select" label="Muxxy's tone" value={mine.voice.tone ?? ""} data={choice(["casual", "balanced", "formal"], defaults?.voice?.tone)} showSaved onCommit={(v, run) => saveOverride("voice", { tone: (v || null) as UserSettings["overrides"]["voice"]["tone"] }, run)} />, "How casual or formal the planner sounds when it writes to you."],
             ["Muxxy's level of detail", <InlineField kind="select" label="Muxxy's detail" value={mine.voice.detail ?? ""} data={choice(["low", "medium", "high"], defaults?.voice?.detail)} showSaved onCommit={(v, run) => saveOverride("voice", { detail: (v || null) as UserSettings["overrides"]["voice"]["detail"] }, run)} />, "How much the planner says in each plan."],
-            ["Spend limit, small task", limit("Spend limit of a small task", mine.budgets.small, defaults?.budgets?.small, (v, run) => saveOverride("budgets", { small: v }, run)), "The most a small task may spend."],
-            ["Spend limit, medium task", limit("Spend limit of a medium task", mine.budgets.medium, defaults?.budgets?.medium, (v, run) => saveOverride("budgets", { medium: v }, run)), "The most a medium task may spend."],
-            ["Spend limit, large task", limit("Spend limit of a large task", mine.budgets.large, defaults?.budgets?.large, (v, run) => saveOverride("budgets", { large: v }, run)), "The most a large task may spend."],
+            ["Spend limit, small task", sizeLimit("Spend limit of a small task", mine.budgets.small, defaults?.budgets?.small, (v, run) => saveOverride("budgets", { small: v }, run)), "The most a small task may spend."],
+            ["Spend limit, medium task", sizeLimit("Spend limit of a medium task", mine.budgets.medium, defaults?.budgets?.medium, (v, run) => saveOverride("budgets", { medium: v }, run)), "The most a medium task may spend."],
+            ["Spend limit, large task", sizeLimit("Spend limit of a large task", mine.budgets.large, defaults?.budgets?.large, (v, run) => saveOverride("budgets", { large: v }, run)), "The most a large task may spend."],
             ...(defaults?.tiers ?? []).map((tier): [string, ReactNode, string] => [
               `Coding models for ${tier.name} tasks`,
               <InlineField
@@ -198,8 +220,8 @@ export function SettingsPage() {
             ]),
             ["Spend limit, one planning run", limit("Spend limit of one planning run", mine.planning.max_usd, defaults?.planning?.max_usd, (v, run) => saveOverride("planning", { max_usd: v }, run)), "The most one planning run may spend."],
             ["Planner spending without asking", limit("Spend limit of planning the planner starts by itself", mine.planning.max_unasked_usd, defaults?.planning?.max_unasked_usd, (v, run) => saveOverride("planning", { max_unasked_usd: v }, run)), "The most the planner may spend on planning it starts by itself."],
-            ["Most tasks from one issue", <Text size="sm">{defaults?.max_split_parts ?? ""}</Text>, "Muxxy splits an issue only when one run can't finish it or one review can't check it. The same edit across many files stays one task. When an issue says how to divide its work, Muxxy follows it."],
-            ["Most new tasks in one plan", <Text size="sm">{defaults?.max_new_tasks ?? ""}</Text>, "Muxxy plans the rest of a goal when those tasks have ended."],
+            ["Most tasks from one issue", <SysadminValue value={defaults?.max_split_parts} field="max_split_parts" />, "Muxxy splits an issue only when one run can't finish it or one review can't check it. The same edit across many files stays one task. When an issue says how to divide its work, Muxxy follows it."],
+            ["Most new tasks in one plan", <SysadminValue value={defaults?.max_new_tasks} field="max_new_tasks" />, "Muxxy plans the rest of a goal when those tasks have ended."],
           ]}
         />
       </Paper>

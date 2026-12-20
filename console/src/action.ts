@@ -24,6 +24,8 @@ export interface Failure {
   partly: boolean;
   // The refusal's error code (client.ts ERROR_CODES), for a link to where it is fixed (components/Failed.tsx).
   code?: string;
+  // The Advanced setting the refusal names, by key, for a sysadmin's link to its field (components/Failed.tsx).
+  field?: string;
 }
 
 export interface Action {
@@ -94,7 +96,8 @@ function failure(err: unknown): Failure {
   }
   if (refused(err)) {
     const code = err instanceof ApiError ? err.code : "";
-    return { said: errorText(err), more: errorMore(err), next: NOTHING_CHANGED, answered: true, partly: false, code };
+    const field = err instanceof ApiError ? err.fixField : "";
+    return { said: errorText(err), more: errorMore(err), next: NOTHING_CHANGED, answered: true, partly: false, code, ...(field ? { field } : {}) };
   }
   const shown = !!err && typeof err === "object" && readAgain.has(err);
   return { said: errorText(err), more: errorMore(err), next: shown ? CHECK_FIRST : SHOWS_IF_MADE, answered: false, partly: false };

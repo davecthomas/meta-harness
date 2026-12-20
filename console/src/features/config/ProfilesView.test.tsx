@@ -187,3 +187,41 @@ test("every column name has an info tip with text", async () => {
     fireEvent.mouseLeave(tip);
   }
 });
+
+// Database beside a profile's runs: on stores ["postgres"], off stores [], and as the deployment leaves `services` out,
+// so Database beside every run on Advanced decides (sandbox.services_for).
+function showDatabase(profile: Record<string, any>, sandboxServices: boolean | null = true) {
+  vi.stubGlobal("fetch", (url: string) => (url === "/v1/config/images" ? respond(IMAGES) : url === "/v1/config/tools" ? respond(TOOLS) : respond(PROGRAMS)));
+  const document = { profiles: { "pi-lean": { tools: ["read"], max_turns: 80, max_minutes: 45, ...profile } } };
+  const staged: [unknown[], any][] = [];
+  render(
+    <MantineProvider theme={theme}>
+      <ProfilesView staging={{ document, original: document, stage: (path, value) => staged.push([path, value]), reasons: () => [] }} sandboxServices={sandboxServices} />
+    </MantineProvider>,
+  );
+  return staged;
+}
+
+async function pick(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Edit Database of pi-lean" }));
+  fireEvent.click(await screen.findByRole("option", { name, hidden: true }));
+}
+
+test("a profile's database is on, off, or as the deployment, which names what the deployment gives", async () => {
+  const staged = showDatabase({});
+  expect(screen.getByText("As the deployment (on)")).toBeTruthy();
+  await pick("Off");
+  await waitFor(() => expect(staged).toEqual([[["profiles", "pi-lean", "services"], []]]));
+  cleanup();
+
+  const on = showDatabase({ services: [] }, false);
+  expect(screen.getByText("Off")).toBeTruthy();
+  await pick("On");
+  await waitFor(() => expect(on).toEqual([[["profiles", "pi-lean", "services"], ["postgres"]]]));
+  cleanup();
+
+  const back = showDatabase({ services: ["postgres"] }, false);
+  expect(screen.getByText("On")).toBeTruthy();
+  await pick("As the deployment (off)");
+  await waitFor(() => expect(back).toEqual([[["profiles", "pi-lean", "services"], undefined]]));
+});

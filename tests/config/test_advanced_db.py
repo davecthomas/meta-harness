@@ -152,6 +152,22 @@ def test_the_configuration_list_serves_each_advanced_default_and_range(client):
     assert served["max_usd_by_size"]["default"]["small"] == "20.00"
 
 
+def test_the_configuration_list_serves_what_a_profile_or_a_repo_gets_as_the_deployment(client):
+    """Database beside every run for a profile that leaves `services` out, and each repo's File headers and theme
+    labels from the files and the Advanced settings, for an entry that leaves its own out."""
+    document = client.get("/v1/config/advanced").json()["document"]
+    client.put("/v1/config/advanced", json={"document": {**document, "sandbox_services": False, "file_headers": False}})
+    names = list(client.get("/v1/config/repos").json()["document"]["repos"])
+
+    deployment = client.get("/v1/config").json()["as_deployment"]
+
+    assert deployment["sandbox_services"] is False
+    assert set(deployment["repos"]) == {name.lower() for name in names}
+    for each in deployment["repos"].values():
+        assert each["file_headers"] is False and isinstance(each["themes"], list)
+        assert isinstance(each["default_theme"], str)
+
+
 def test_a_saved_value_reaches_the_readers_on_their_next_use(client):
     assert advanced.value("default_task_usd") == Decimal("10.00")
     document = client.get("/v1/config/advanced").json()["document"]

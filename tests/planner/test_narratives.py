@@ -198,7 +198,10 @@ def test_narratives_stop_at_their_cost_for_the_day_and_an_unknown_reader_is_refu
 
     assert capped.status_code == 503 and writer.calls == []
     assert "used today's $1.00 limit" in capped.json()["detail"]
-    assert "Raise it in Configuration, Planning" in capped.json()["detail"], "the refusal says what to do"
+    assert "A sysadmin can raise Daily cap on narratives and What's left suggestions" in capped.json()["detail"]
+    # The console links the field beside the error for a sysadmin (errors.body).
+    assert capped.json()["fix_field"] == "narratives_max_usd"
+    assert "Try again in a minute" not in capped.json()["detail"], "the reason says when to look again"
     unknown = _read(client, goal["id"], "investor")
     assert unknown.status_code == 422 and "choose one of product, developer" in unknown.json()["detail"]
 

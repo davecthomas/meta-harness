@@ -261,11 +261,14 @@ def test_with_suggestions_failed_over_their_limit_or_off_the_read_still_has_the_
 
     spend.record(work.Work.for_deployment("a test"), "narratives", "5")
     over = _shown(client, goal, write=True)
-    assert has_both(over) and "Raise it in Configuration, Planning" in over["why"]
+    assert has_both(over) and "A sysadmin can raise Daily cap on narratives and What's left suggestions" in over["why"]
+    assert over["fix_field"] == "narratives_max_usd"
 
     advanced_values.given(monkeypatch, narratives_enabled=False)
     off = _shown(client, goal, write=True)
-    assert has_both(off) and off["why"].startswith("suggestions are turned off") and off["enabled"] is False
+    assert has_both(off) and off["why"].startswith("suggestions are off") and off["enabled"] is False
+    assert "A sysadmin can turn on Narratives and What's left suggestions" in off["why"]
+    assert off["fix_field"] == "narratives_enabled"
     assert writer.calls == []
 
 

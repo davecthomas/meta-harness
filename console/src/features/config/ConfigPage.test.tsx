@@ -562,3 +562,24 @@ test("the task policy's budget line names Default overage for a new goal from th
   );
   expect(await screen.findByText(/its allowed overage, which is 10% unless the goal sets another/)).toBeTruthy();
 });
+
+test("every kind's first version says first version, since Muxxy writes it from a file or from other settings", async () => {
+  // The Advanced settings start from the task policy: their first version came from no file of their own, whatever
+  // note it was stored with.
+  stubAdvanced();
+  const seeded = { ...VERSION, kind: "advanced", note: "from the deployment's file", document: { max_usd_by_size: { small: "10.00" } } };
+  const fetchAdvanced = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/v1/config/advanced" ? respond(seeded) : url === "/v1/config/advanced/versions" ? respond({ versions: [seeded] }) : fetchAdvanced(url, init),
+  );
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/config?kind=advanced"]}>
+        <ConfigPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await waitFor(() => expect(screen.getByTestId("config-version-line").textContent).toContain("Version 1 · first version"));
+  expect(await screen.findAllByText("first version")).toHaveLength(1);
+  expect(screen.queryByText(/deployment's file/)).toBeNull();
+});

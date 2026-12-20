@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { failureText, type Failure } from "../action";
 import type { ErrorCode } from "../client";
 import { Details } from "./Said";
+import { SettingLink } from "./SettingLink";
 
 // Where a person fixes what a refusal names, by its error code: a button beside the failure.
 const FIXED_AT: Partial<Record<ErrorCode, { label: string; to: string }>> = {
@@ -23,6 +24,7 @@ export function Failed({ failure }: { failure: Failure }) {
           {fix.label}
         </Button>
       )}
+      <SettingLink field={failure.field} />
       {failure.more && <Details>{failure.more}</Details>}
     </Box>
   );

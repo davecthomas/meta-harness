@@ -33,6 +33,8 @@ export interface WorkReportAnswer {
   // Whether a new report will be written soon: false when today's limit is spent or the write failed.
   coming?: boolean;
   note?: string | null;
+  // The Advanced setting the note names, such as the Overview's daily cap: a sysadmin sees a link to its field.
+  fix_field?: string | null;
   error?: string | null;
   // The sentence for `error`, with the error as written marked as an outside system's (said.py `fixed`).
   said?: Served | null;

@@ -37,6 +37,8 @@ class OverLimit(errors.SettingError):
 
     def __init__(self, limit: Limit, spent: Decimal, most: Decimal) -> None:
         self.limit, self.spent, self.most = limit, spent, most
+        # Where the limit is raised, as the limit says: Muxxy Health's button and the console's link to the field.
+        self.fix_at, self.fix_field = limit.fix_at, limit.fix_field
         super().__init__(
             f"The spend limit on {limit.says} is reached: {money.usd(spent)} of {money.usd(most)} "
             f"{limit.window_says}, so Muxxy called no model.",
@@ -62,6 +64,11 @@ class Limit:
     most: Callable[[], Decimal | None]
     # What was spent in the window before this ledger held it: a feature's old table, until its window passes.
     before: Callable[[datetime], Decimal] | None = None
+    # Where a sysadmin raises it (problems.FIX_AT), such as `config:advanced`, and its Advanced setting's key, which
+    # the console links for a sysadmin. A reached limit names its kind's page alone: a dotted `config:<kind>.<key>`
+    # is a setting that fell back to its default, which System health calls fixed once it leaves that list.
+    fix_at: str | None = None
+    fix_field: str | None = None
 
     def covers(self, purpose: str) -> bool:
         return not self.purposes or any(purpose.startswith(p) for p in self.purposes)
@@ -259,10 +266,12 @@ limit(
         name="model calls",
         says="Muxxy's own model calls",
         window_says="in the last 24 hours",
-        raise_it=f"Wait until older calls are 24 hours old, or have a sysadmin raise it with {DAY_SETTING}.",
+        raise_it="Wait until older calls are 24 hours old. A sysadmin can raise Cap on Muxxy's model calls in 24 hours.",
         purposes=(),
         since=last_day,
         most=lambda: _model_calls_most(),
+        fix_at="config:advanced",
+        fix_field="model_calls_day_usd",
     )
 )
 

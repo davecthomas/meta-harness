@@ -96,8 +96,8 @@ export function isChanged(before: unknown, after: unknown, path: Path): boolean 
 }
 
 // The fields of a harness profile and of a repo that a refused save's reason can name, after "<name>: ".
-const PROFILE_FIELDS = ["tools", "max_turns", "max_minutes", "bash_allow", "resources.cpu", "resources.memory_gb", "image"];
-const REPO_FIELDS = ["tracker", "default_checks", "deploy_check"];
+const PROFILE_FIELDS = ["tools", "max_turns", "max_minutes", "bash_allow", "resources.cpu", "resources.memory_gb", "image", "services"];
+const REPO_FIELDS = ["tracker", "default_checks", "deploy_check", "file_headers", "themes", "default_theme"];
 
 // The jobs of the AI models page, by key and the name a refused save's reason calls them. In the service's order,
 // with its names: tests/config/test_ai_models_allowed.py fails when they differ.

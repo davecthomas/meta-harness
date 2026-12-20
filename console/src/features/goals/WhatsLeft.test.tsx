@@ -186,12 +186,15 @@ test("a running goal writes none until asked, then says it is writing them, with
 });
 
 test("a running goal asked for suggestions it cannot have says why, and offers no button that would ask again", async () => {
-  const over = "narratives and the suggestions in What's left have used today's $1.00 limit. Raise it in Configuration, Planning, or look again tomorrow";
-  show((url) => (url.endsWith("write=false") ? read() : read({ why: over })), { ended: false });
+  const over = "narratives and the suggestions in What's left have used today's $1.00 limit. Look again tomorrow. A sysadmin can raise Daily cap on narratives and What's left suggestions";
+  show((url) => (url.endsWith("write=false") ? read() : read({ why: over, fix_field: "narratives_max_usd" })), { ended: false });
 
   fireEvent.click(await screen.findByRole("button", { name: "Get suggestions now" }));
 
-  expect((await screen.findByTestId("suggestions-why")).textContent).toContain("Raise it in Configuration, Planning");
+  const why = await screen.findByTestId("suggestions-why");
+  expect(why.textContent).toContain("A sysadmin can raise Daily cap on narratives and What's left suggestions");
+  // A sysadmin sees a link to the field beside the words.
+  expect(within(why).getByTestId("setting-link").getAttribute("href")).toBe("/config?kind=advanced&field=narratives_max_usd");
   expect(screen.queryByRole("button", { name: "Get suggestions now" })).toBeNull();
 });
 
@@ -445,11 +448,12 @@ test("the follow-ups and the issues left show while the suggestions are being wr
 });
 
 test("with no suggestions and a reason, Suggestions says the reason and the other groups show", async () => {
-  const off = "suggestions are turned off. Turn on narratives in Configuration, Planning";
-  show(() => read({ why: off, follow_ups: [FOLLOW], left: [LEFT] }), { ended: true });
+  const off = "suggestions are off. A sysadmin can turn on Narratives and What's left suggestions";
+  show(() => read({ why: off, fix_field: "narratives_enabled", follow_ups: [FOLLOW], left: [LEFT] }), { ended: true });
 
   const suggestions = await screen.findByTestId("whats-left-suggestions");
-  expect(within(suggestions).getByTestId("suggestions-why").textContent).toContain("Turn on narratives in Configuration, Planning");
+  expect(within(suggestions).getByTestId("suggestions-why").textContent).toContain("A sysadmin can turn on Narratives and What's left suggestions");
+  expect(within(suggestions).getByTestId("setting-link").getAttribute("href")).toBe("/config?kind=advanced&field=narratives_enabled");
   expect(within(suggestions).queryByTestId("suggestions-none")).toBeNull();
   expect(screen.getAllByTestId("follow-up")).toHaveLength(1);
   expect(screen.getAllByTestId("left-issue")).toHaveLength(1);

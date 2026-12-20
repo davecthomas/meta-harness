@@ -751,7 +751,7 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
-          ["Harness profiles", "An agent's tools, skills, limits, computer resources, allowed commands and image."],
+          ["Harness profiles", "An agent's tools, skills, limits, computer resources, allowed commands and image. Database is On, Off or As the deployment, which follows Database beside every run on Advanced."],
           ["Issue trackers", "The trackers that goals can use, and the default for new goals. Each Jira project has its own issue type, status names and Pick-up status. With no Pick-up status, Muxxy works on [none of its issues](#issues)."],
           ["Skills", "Instructions for a kind of work. After you import a skill, add it to a harness profile."],
           ["Planning", "Which goals get a plan, where its new tasks go, how the planner writes, and its spend limits. It also controls updates, suggested fixes and similar goals."],
@@ -760,7 +760,7 @@ export const TOPICS: Topic[] = [
           ["System health", "How Muxxy files its own defects. [Muxxy Health](#sysadmin-health) explains each setting."],
         ],
       },
-      { kind: "text", text: "Repository defaults are on the Settings tab of [Repos](/repos?tab=settings)." },
+      { kind: "text", text: "Repository defaults are on the Settings tab of [Repos](/repos?tab=settings). Each repository can set its own File headers and theme labels there. A theme is a label and the paths it covers, and the planner gives a new issue the label of the paths it changes. A repository that sets neither uses the deployment's: File headers from config/provenance.json or Advanced, and theme labels from config/theme_labels.json." },
       { kind: "heading", text: "Save a change" },
       {
         kind: "steps",
@@ -773,6 +773,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "To use an earlier version, find it in the history and press Make active. Then press Make active again to confirm. Running tasks keep most of the settings they started with. A new limit on parallel tasks applies when Muxxy next starts tasks." },
       { kind: "text", text: "Most one goal may spend and Most one task may spend are $100 unless you set them. You can set each up to $1,000. For a goal that watches a label, Most one goal may spend caps its budget per month." },
       { kind: "text", text: "Each Advanced field shows its default until you set a value. Empty a field to use the default again. No size limit may pass Most one task may spend, and Muxxy holds Task spend limit with no size to it. A new size limit applies to tasks Muxxy makes after you save. Task spend limit with no size applies to tasks that start after you save." },
+      { kind: "text", text: "A message about a cap, a limit or a switch says a sysadmin can raise it or turn it on, and names its Advanced field. You see a link to that field beside the message, and Muxxy Health's button opens it. Other people see only the words. On a user's Settings page, a row that shows your value says a sysadmin set it, and your own rows link to the field." },
       { kind: "text", text: "Each section of [Advanced](/config?kind=advanced) holds these fields:" },
       {
         kind: "terms",

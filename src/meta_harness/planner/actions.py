@@ -909,6 +909,7 @@ def for_goal(
             "since": ((by_id.get(need["task_id"]) or {}).get("standing") or {}).get("since") or "",
             "goal_id": goal["id"],
             "label": goal.get("label") or "",
+            **({"fix_field": field} if (field := stop_field(by_id.get(need["task_id"]))) else {}),
         }
         for need in found[:most]
     ]
@@ -1318,6 +1319,19 @@ def _by_cause(task: dict) -> bool:
     status = task.get("status")
     stopped = status == "review_unresolved" and not failures.left_findings(task) and not failures.review_passed(task)
     return status == "failed" or stopped
+
+
+# The Advanced setting a task's stop names, by the stop's cause (failures.CAUSES): a run that wrote more to disk than
+# Disk per run lets. The task's need serves the setting's key as `fix_field`, so the console links the field beside
+# the need for a sysadmin: a task stop's button belongs to this list (needs.py), and the link with it.
+STOP_FIELDS = {"DiskLimit": "disk_per_run_gb"}
+
+
+def stop_field(task: dict | None) -> str:
+    """The Advanced setting the task's stop names (STOP_FIELDS), or "" for a task that did not stop on one."""
+    if not task or task.get("status") != "failed":
+        return ""
+    return STOP_FIELDS.get(failures.of(task).cause, "")
 
 
 def after_failure(task: dict) -> str:

@@ -8,6 +8,7 @@ import { beingWritten } from "./api";
 import { ErrorAlert, when } from "../../components/ui";
 import { openText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
+import { SettingLink } from "../../components/SettingLink";
 import { copyText } from "../../components/copyText";
 
 const CHOSEN = "mh:narrative-persona";
@@ -93,7 +94,7 @@ export function Narrative({ title, goalId = null }: {
             </Group>
           )}
           {/* Why there is no narrative to show: none was read, or the read after one being written failed. */}
-          {error && (!read || read.writing) && <ErrorAlert error={error} />}
+          {error && (!read || read.writing) && <ErrorAlert error={error} field={held.fixField} />}
           {read && read.text && (
             <>
               <Text size="sm" style={{ whiteSpace: "pre-wrap" }} data-testid="narrative-text">{read.text}</Text>
@@ -103,7 +104,7 @@ export function Narrative({ title, goalId = null }: {
                 </Button>
                 <Text size="xs" c="dimmed">
                   {read.written_at ? `Written ${when(read.written_at)}.` : ""}
-                  {read.writing ? "" : read.stale ? <> It is out of date. <Said raw={read.why} inline /></> : " AI writes it again only when something changes."}
+                  {read.writing ? "" : read.stale ? <> It is out of date. <Said raw={read.why} inline /> <SettingLink field={read.fix_field} /></> : " AI writes it again only when something changes."}
                 </Text>
               </Group>
               {copiedNow === "no" && <Text size="xs" c="orange">This browser would not copy it. Select the text above and copy it by hand.</Text>}

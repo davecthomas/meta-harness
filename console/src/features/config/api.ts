@@ -78,6 +78,18 @@ export type SpendCeilings = Record<"max_goal_usd" | "max_task_usd", { default: s
 // each size's default, and falls_to names the setting a size left empty takes. or_zero: 0 is taken too, below least.
 // switch_on: a whole number the tab shows as a switch, which stores this when turned on and 0 when turned off. A
 // service from before the Advanced tab serves none, and each field then says "The default".
+// What a harness profile or a repo whose entry leaves its own setting out gets, as GET /v1/config serves it
+// (config/api.py): Database beside every run, and each repo's File headers and theme labels, by its name in lower case.
+export interface RepoAsDeployment {
+  file_headers: boolean;
+  themes: { label: string; paths: string[] }[];
+  default_theme: string;
+}
+export interface AsDeployment {
+  sandbox_services: boolean;
+  repos: Record<string, RepoAsDeployment>;
+}
+
 export interface AdvancedServed {
   type: string;
   section: string;
@@ -98,7 +110,7 @@ export const configApi = {
   // spend_ceilings: the task policy's spend ceilings, each one's default and highest amount.
   // advanced: each Advanced setting's default and range, by key.
   configKinds: () =>
-    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; spend_ceilings?: SpendCeilings; advanced?: Record<string, AdvancedServed> }>("/v1/config", { on: ["config"] }),
+    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; spend_ceilings?: SpendCeilings; advanced?: Record<string, AdvancedServed>; as_deployment?: AsDeployment }>("/v1/config", { on: ["config"] }),
   configModels: () =>
     read<{ name: string; engine: string; model: string; status: string }[]>("/v1/config/models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
   // The harness images the deployment builds, which a profile's image is picked from; default: the image a

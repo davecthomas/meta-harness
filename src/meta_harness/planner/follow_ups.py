@@ -232,7 +232,8 @@ async def by_theme(repo: str, pr_url: str, findings: list[dict[str, Any]]) -> di
     """The findings by the theme label each is filed under, in the order of their first findings: the theme of
     the finding's own file, else the one that covers most of the pull request's changed files. "" holds the
     findings of a repo with no themes."""
-    own = {id(f): themes.of(repo, str(f.get("path") or "")) for f in findings}
+    labels = themes.each_of(repo, [str(f.get("path") or "") for f in findings])
+    own = {id(f): labels[str(f.get("path") or "")] for f in findings}
     rest = ""
     if not all(own.values()):
         changed = await _changed(repo, pr_url) if themes.themed(repo) else []

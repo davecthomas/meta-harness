@@ -5,7 +5,7 @@ import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { DataTable } from "../../components/ui";
-import { changed, Reasons, stageOptional, type Staging } from "./ConfigViews";
+import { changed, ownChoices, Reasons, stageOptional, type OwnSetting, type Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
 import { useData } from "../../data";
 
@@ -18,8 +18,16 @@ export const PROFILE_HEAD: [label: string, info: string][] = [
   ["Resources", "The processors and memory a run's sandbox gets."],
   ["Bash allowlist", "The programs a run may start from the shell."],
   ["Image", "The sandbox image a run starts from."],
+  ["Database", "Whether a run gets its own Postgres database beside it. As the deployment follows Database beside every run on Advanced."],
   ["", ""],
 ];
+
+// Database beside a profile's runs, as sandbox.services_for reads `services`: a list naming postgres is on, any
+// other list is off, and none leaves it to Database beside every run on Advanced.
+function databaseOf(profile: Record<string, any>): OwnSetting {
+  if (!Array.isArray(profile.services)) return "deployment";
+  return profile.services.includes("postgres") ? "on" : "off";
+}
 
 // What a profile added from the table starts as: the lean profile's tools and limits, the default image.
 const NEW_PROFILE = { image: null, tools: ["read", "write", "edit", "ls", "find", "grep", "bash"], max_turns: 80, max_minutes: 45 };
@@ -94,7 +102,9 @@ function AllowlistField({ s, name, value, list }: { s: Staging; name: string; va
 // The harness profiles, one row each: tools, limits, resources, bash allowlist and image, each edited in place.
 // skills: every skill a profile may name, from the skills configuration. A profile's image is picked from the
 // images the deployment builds, since a run on an image that does not exist fails at start; empty is the default.
-export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; skills?: string[] }) {
+// sandboxServices: Database beside every run on Advanced, what a profile that leaves `services` out gets; null when
+// it could not be read.
+export function ProfilesView({ staging: s, skills = [], sandboxServices = null }: { staging: Staging; skills?: string[]; sandboxServices?: boolean | null }) {
   const profiles: Record<string, any> = s.document.profiles ?? {};
   const images = useImages();
   // The tools a profile may name, as the save checks them; a tool is typed until they load. A read-only view reads
@@ -169,6 +179,18 @@ export function ProfilesView({ staging: s, skills = [] }: { staging: Staging; sk
               <Reasons reasons={s.reasons(`profile:${name}:image`)} />
             </Table.Td>
             <Table.Td>
+              <InlineField
+                kind="select"
+                label={`Database of ${name}`}
+                value={databaseOf(p)}
+                data={ownChoices(sandboxServices)}
+                changed={changed(s, at("services"))}
+                reasons={s.reasons(`profile:${name}:services`)}
+                readOnly={s.readOnly}
+                onCommit={(v) => s.stage(at("services"), v === "on" ? ["postgres"] : v === "off" ? [] : undefined)}
+              />
+            </Table.Td>
+            <Table.Td>
               {!s.readOnly && (
                 <ActionIcon variant="subtle" color="red" aria-label={`Remove profile ${name}`} onClick={() => s.stage(["profiles", name], undefined)}>
                   <IconTrash size={16} />
@@ -197,7 +219,7 @@ function AddProfileRow({ names, onAdd }: { names: string[]; onAdd: (name: string
   };
   return (
     <Table.Tr>
-      <Table.Td colSpan={7}>
+      <Table.Td colSpan={PROFILE_HEAD.length}>
         <Group gap="xs" align="flex-start">
           <TextInput
             size="xs"

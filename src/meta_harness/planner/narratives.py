@@ -181,6 +181,15 @@ def _save(scope: str, persona: str, digest: str, text: str, model: str, usd_cost
 
 # What the spend limits count a narrative's or a goal's next steps' model call as (meta_harness/spend.py).
 SPEND = "narratives"
+# The Advanced settings a reason for no narrative names, by key, served beside it as `fix_field` so the console links
+# the field for a sysadmin, and the page that holds them (config/advanced.py PLACE).
+SWITCH, CAP, PLACE = "narratives_enabled", "narratives_max_usd", "config:advanced"
+# Why there is no new narrative, when a sysadmin's setting stops it: narratives are off, or the day's cap is spent.
+OFF_SAID = "narratives are off. A sysadmin can turn on Narratives and What's left suggestions"
+CAP_SAID = (
+    "narratives have used today's {usd} limit. Read this again tomorrow. A sysadmin can raise Daily cap on "
+    "narratives and What's left suggestions"
+)
 
 
 def _before(since: datetime) -> Decimal:
@@ -197,11 +206,13 @@ spend.limit(
         name="narratives",
         says="narratives and the suggestions in What's left",
         window_says="today (UTC)",
-        raise_it="Raise it in Configuration, Planning, or read this again tomorrow.",
+        raise_it="Read this again tomorrow. A sysadmin can raise Daily cap on narratives and What's left suggestions.",
         purposes=(SPEND,),
         since=spend.day,
         most=lambda: _day_most(),
         before=_before,
+        fix_at=PLACE,
+        fix_field=CAP,
     )
 )
 
@@ -410,16 +421,13 @@ class Narratives:
             self._failed.clear(key)
             return shown | kept | {"stale": False, "why": ""}
         config = settings()
-        why = ""
+        why, field = "", ""
         if not writes:
             why = "Muxxy writes it again when the goal's owner opens the goal"
         elif not config["enabled"]:
-            why = "narratives are turned off. Turn them on in Configuration, Planning"
+            why, field = OFF_SAID, SWITCH
         elif await asyncio.to_thread(over_limit):
-            why = (
-                f"narratives have used today's ${Decimal(str(config['max_usd'])):.2f} limit. Raise it in "
-                "Configuration, Planning, or read this again tomorrow"
-            )
+            why, field = CAP_SAID.format(usd=f"${Decimal(str(config['max_usd'])):.2f}"), CAP
         elif failed := self._failed.why(key, digest):
             why = failed
         else:
@@ -429,8 +437,10 @@ class Narratives:
             none_yet = {"digest": "", "text": "", "model": "", "written_at": None}
             return shown | (kept or none_yet) | {"stale": bool(kept), "why": "", "writing": True}
         if kept:
-            return shown | kept | {"stale": True, "why": why}
-        raise NarrativeError(why)
+            return shown | kept | {"stale": True, "why": why} | ({"fix_field": field} if field else {})
+        missing = NarrativeError(why)
+        missing.fix_field = field or None
+        raise missing
 
     async def for_goal(self, goal: dict, name: str) -> dict[str, Any]:
         persona = _persona(name)
@@ -486,9 +496,11 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     """Adds the routes. load(goal_id) reads the goal or answers 404."""
 
     def refused(err: NarrativeError) -> errors.MuxxyError:
-        # Its reason says what to do when it knows; else the refusal does.
-        then = "" if "again" in str(err) else ". Try again in a minute"
-        return inbound.NotReady(f"there is no narrative to show yet: {err}{then}")
+        # Its reason says what to do when it knows, or names the setting a sysadmin changes; else the refusal does.
+        then = "" if "again" in str(err) or err.fix_field else ". Try again in a minute"
+        found = inbound.NotReady(f"there is no narrative to show yet: {err}{then}")
+        found.fix_field = err.fix_field
+        return found
 
     @app.get("/v1/overview/personas")
     def readers(who: str = Depends(operator)) -> dict:

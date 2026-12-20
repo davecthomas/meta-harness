@@ -8,6 +8,8 @@ import { RepoPick } from "../goals/RepoPick";
 import { RowCards } from "../../components/RowCards";
 import { DataTable } from "../../components/ui";
 import { changed, Reasons, type Staging } from "./ConfigViews";
+import type { RepoAsDeployment } from "./api";
+import { FileHeadersField, ThemesField } from "./RepoSettings";
 import { RemovedRows, removedEntries } from "./RemovedRows";
 import { READS_AGAIN, useData } from "../../data";
 
@@ -48,7 +50,9 @@ function DeployCheck({ name, value, staging: s }: { name: string; value: string;
   return <InlineField kind="select" value={value || null} data={data} clearable searchable placeholder="Pick a check" {...shared} onCommit={stage} />;
 }
 
-export function ReposView({ staging: s }: { staging: Staging }) {
+// asDeployment: what a repo whose entry leaves its own File headers or theme labels out gets, by its name in lower
+// case; null when it could not be read.
+export function ReposView({ staging: s, asDeployment = null }: { staging: Staging; asDeployment?: Record<string, RepoAsDeployment> | null }) {
   const repos: Record<string, any> = s.document.repos ?? {};
   const names = Object.keys(repos);
   // Only an edit adds a repository, and only an admin may list the App's: a read-only view reads none.
@@ -131,7 +135,7 @@ export function ReposView({ staging: s }: { staging: Staging }) {
           </Group>
           <RowCards
             table={
-              <DataTable head={["Repository", "Default acceptance checks", "Deploy job", ""]}>
+              <DataTable head={["Repository", "Default acceptance checks", "Deploy job", "File headers", "Theme labels", ""]}>
                 {Object.entries(repos).map(([name, r]) => (
                   <Table.Tr key={name} data-testid={`repo-${name}`}>
                     <Table.Td>
@@ -144,6 +148,12 @@ export function ReposView({ staging: s }: { staging: Staging }) {
                     </Table.Td>
                     <Table.Td>
                       <DeployCheck name={name} value={r.deploy_check ?? ""} staging={s} />
+                    </Table.Td>
+                    <Table.Td>
+                      <FileHeadersField s={s} name={name} entry={r} deployment={asDeployment?.[name.toLowerCase()]} />
+                    </Table.Td>
+                    <Table.Td miw={260}>
+                      <ThemesField s={s} name={name} entry={r} deployment={asDeployment?.[name.toLowerCase()]} />
                     </Table.Td>
                     <Table.Td>
                       <Group justify="flex-end">{removeButton(name)}</Group>
@@ -164,6 +174,8 @@ export function ReposView({ staging: s }: { staging: Staging }) {
               fields: [
                 ["Default acceptance checks", checksField(name, r)],
                 ["Deploy job", <DeployCheck name={name} value={r.deploy_check ?? ""} staging={s} />],
+                ["File headers", <FileHeadersField s={s} name={name} entry={r} deployment={asDeployment?.[name.toLowerCase()]} />],
+                ["Theme labels", <ThemesField s={s} name={name} entry={r} deployment={asDeployment?.[name.toLowerCase()]} />],
               ],
               actions: removeButton(name),
             }))}

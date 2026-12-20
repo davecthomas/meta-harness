@@ -46,6 +46,18 @@ export function stageOptional(s: Staging, path: Path, value: unknown) {
   s.stage(path, empty ? undefined : value);
 }
 
+// A setting a profile or a repo may set for itself, or leave to the deployment's: on, off, or as the deployment,
+// which leaves the key out so the Advanced setting decides. `deployment`: what the deployment gives now, when known.
+export type OwnSetting = "deployment" | "on" | "off";
+export function ownChoices(deployment: boolean | null | undefined): { value: OwnSetting; label: string }[] {
+  const now = deployment === true ? " (on)" : deployment === false ? " (off)" : "";
+  return [
+    { value: "deployment", label: `As the deployment${now}` },
+    { value: "on", label: "On" },
+    { value: "off", label: "Off" },
+  ];
+}
+
 export function Reasons({ reasons }: { reasons: string[] }) {
   if (!reasons.length) return null;
   return (

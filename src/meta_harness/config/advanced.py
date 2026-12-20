@@ -768,6 +768,22 @@ def _said_default(setting: Setting, default: Any) -> str:
     return json.dumps(default, default=str)
 
 
+# How a message that names a setting says a sysadmin can change it, before the field's name (rule 11 of
+# docs/specs/advanced-settings.md): every message the server writes about a setting says "A sysadmin can raise" or
+# "A sysadmin can turn on" with the field's name, or the same words inside a sentence.
+CAN_CHANGE = ("sysadmin can raise ", "sysadmin can turn on ")
+
+
+def named(text: str) -> str:
+    """The key of the setting a message names, as it says a sysadmin can change it ("A sysadmin can raise Disk per
+    run"), or "" when it names none. Muxxy Health's button opens that field (health/destination.py). The longest name
+    is matched first, so a name that starts another is not taken for it."""
+    for setting in sorted(SETTINGS.values(), key=lambda s: -len(s.label)):
+        if any(f"{words}{setting.label}" in text for words in CAN_CHANGE):
+            return setting.key
+    return ""
+
+
 def fix(setting: Setting) -> str:
     """What a sysadmin does about a stored value Muxxy cannot use."""
     return f"Save a value for {setting.label} on Configuration, Advanced. It applies at once, with no restart"

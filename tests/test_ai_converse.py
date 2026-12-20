@@ -147,7 +147,9 @@ async def test_a_conversation_that_reaches_a_limit_is_ended_and_says_which(monke
     wire = _ends_when_asked("1.20").say(_usage("0.40"), _usage("1.10"), _usage("1.15"))
     async with _talk(wire) as talk:
         got = [frame["type"] async for frame in talk if isinstance(frame, dict)]
-    assert isinstance(talk.stopped, spend.OverLimit) and spend.DAY_SETTING in str(talk.stopped)
+    assert isinstance(
+        talk.stopped, spend.OverLimit
+    ) and "A sysadmin can raise Cap on Muxxy's model calls in 24 hours" in str(talk.stopped)
     # It was told to end once, at the report that reached the limit, and its cost to the end is counted.
     assert _sent(wire) == ["session.start", "session.end"]
     assert got == ["usage", "usage", "usage", "session.ended"]

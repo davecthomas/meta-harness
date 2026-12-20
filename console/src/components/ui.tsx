@@ -8,6 +8,7 @@ import { ApiError, SIGNED_OUT, sessionEnded } from "../client";
 import { statusWords } from "./status";
 import { useAdmin } from "./Role";
 import { errorText } from "./ReadFailed";
+import { SettingLink } from "./SettingLink";
 import { Details } from "./Said";
 
 // Small pieces every page shares, so each page reads as layout and data.
@@ -132,17 +133,21 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
 // "not signed in" too. It offers Sign in again alone, since neither the page's next step nor Reload can work until
 // then.
 // more: what the error of a failed read said of itself (the read's `more`), under Details as ReadFailed shows it.
-export function ErrorAlert({ error: given, more, next, retry = true }: { error: string | Error | null; more?: string; next?: ReactNode; retry?: boolean }) {
+// field: the Advanced setting the error names (the read's `fixField`); an ApiError carries its own. A sysadmin sees a
+// link to its field under the error.
+export function ErrorAlert({ error: given, more, next, retry = true, field }: { error: string | Error | null; more?: string; next?: ReactNode; retry?: boolean; field?: string | null }) {
   const admin = useAdmin();
   if (!given) return null;
   // An error object is said by errorText; another type than ApiError keeps its message under Details.
   const error = typeof given === "string" ? given : errorText(given);
+  const named = field || (given instanceof ApiError ? given.fixField : "");
   const message = more || (typeof given !== "string" && !(given instanceof ApiError) ? given.message : "");
   const signedOut = sessionEnded(given);
   return (
     <Alert color="red" mb="md" title={signedOut ? "Your session ended" : "Something failed"} data-testid="error-alert">
       <Stack gap="xs">
         <Text size="sm">{signedOut ? "The console could not read this page because you are no longer signed in." : error}</Text>
+        {!signedOut && <SettingLink field={named} />}
         {message && message !== error ? <Details>{message}</Details> : null}
         {signedOut ? (
           <Group gap="xs">

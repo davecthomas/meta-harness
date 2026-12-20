@@ -11,6 +11,8 @@ export interface NarrativeRead {
   // Older than what it is about: it could not be written again just now, and `why` says so.
   stale: boolean;
   why: string;
+  // The Advanced setting `why` names, when a sysadmin's setting stopped a new one: a sysadmin sees a link to it.
+  fix_field?: string;
   // A new one is being written in the background: the store reads again until it is there.
   writing?: boolean;
   goals?: number;

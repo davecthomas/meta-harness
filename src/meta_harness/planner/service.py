@@ -487,10 +487,11 @@ def _deploy_state(run: code_hosts.CheckRun) -> str:
 
 def _config_saved(kind: str, document: dict[str, Any]) -> None:
     """What the planner does after each configuration save or rollback: drops the tracker moves the save gave a
-    pick-up status, and reads the Advanced settings again when the save touched them, so a fixed value leaves what
-    needs the operator at once."""
+    pick-up status, and reads the Advanced settings and the repos' own settings again when the save touched them, so
+    a fixed value leaves what needs the operator at once."""
     filings.pickup_saved(kind, document)
     advanced.saved(kind)
+    repos.saved(kind)
 
 
 def create_app(
@@ -1681,6 +1682,7 @@ def create_app(
     health_settings.check_settings()
     themes.check_settings()
     advanced.check_settings()
+    repos.check_settings()
     jira_tracker.check_allowed_hosts()
     draft = drafter or drafting.draft_goal
 

@@ -4,6 +4,7 @@ import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
+import { AdminProvider } from "../../components/Role";
 import { SettingsPage } from "./SettingsPage";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -129,7 +130,7 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
     </MantineProvider>,
   );
   const section = await screen.findByTestId("my-overrides");
-  await waitFor(() => expect(section.textContent).toContain("$3.00, the default"));
+  await waitFor(() => expect(section.textContent).toContain("$3.00, set by a sysadmin"));
   expect(section.textContent).toContain("Casual, the default");
   // The split rule shows with its number, so a person knows how Muxxy divides an issue's work.
   expect(section.textContent).toContain("Most tasks from one issue8");
@@ -287,4 +288,42 @@ test("a field saves nothing when the settings cannot be read first, and says why
   expect(await screen.findByText("Muxxy could not read your settings, so it saved nothing. Try again.")).toBeTruthy();
   expect(put).toHaveLength(0);
   expect(notify.checked).toBe(SAVED.notifications);
+});
+
+// Each row that shows the sysadmin's value says so, and a sysadmin's row links to its field on Advanced.
+async function sysadminsRows(admin: boolean) {
+  const overrides = { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null } };
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me/settings") return respond({ ...SAVED, overrides });
+    if (url === "/v1/repos") return respond({ repos: [] });
+    if (url === "/v1/me/defaults") return respond({ voice: { tone: "casual", detail: "low" }, budgets: { small: "3.00", medium: "8.00", large: "20.00" }, planning: { max_usd: "4.00" }, max_task_usd: "100.00", max_split_parts: 8, max_new_tasks: 5 });
+    return respond({});
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <AdminProvider value={admin}>
+        <MemoryRouter>
+          <SettingsPage />
+        </MemoryRouter>
+      </AdminProvider>
+    </MantineProvider>,
+  );
+  const section = await screen.findByTestId("my-overrides");
+  await waitFor(() => expect(section.textContent).toContain("Most tasks from one issue8, set by a sysadmin"));
+  expect(section.textContent).toContain("Most new tasks in one plan5, set by a sysadmin");
+  expect(section.textContent).toContain("$3.00, set by a sysadmin");
+  expect(section.textContent).toContain("$20.00, set by a sysadmin");
+  expect(section.textContent).toContain("$4.00, the default");
+  return Array.from(section.querySelectorAll("[data-testid=setting-link]")).map((a) => a.getAttribute("href"));
+}
+
+test("a row with the sysadmin's value says so, and a sysadmin's row links to the field on Advanced", async () => {
+  const links = await sysadminsRows(true);
+  expect(links).toContain("/config?kind=advanced&field=max_split_parts");
+  expect(links).toContain("/config?kind=advanced&field=max_new_tasks");
+  expect(links.filter((href) => href === "/config?kind=advanced&field=max_usd_by_size")).toHaveLength(3);
+});
+
+test("anyone else reads that a sysadmin sets it, with no link", async () => {
+  expect(await sysadminsRows(false)).toEqual([]);
 });

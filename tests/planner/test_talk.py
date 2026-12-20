@@ -320,7 +320,7 @@ def test_with_no_model_no_key_or_a_limit_reached_the_person_reads_why_and_no_con
     spend.record(talk.works.Work.for_deployment("a test"), "report", "1.00")
     with client.websocket_connect("/v1/me/talk", headers=ANA) as ws:
         ended = ws.receive_json()
-    assert ended["reason"] == "off" and spend.DAY_SETTING in ended["says"]
+    assert ended["reason"] == "off" and "A sysadmin can raise Cap on Muxxy's model calls in 24 hours" in ended["says"]
     assert not client.opened
 
 
@@ -332,7 +332,10 @@ def test_a_limit_reached_while_talking_ends_it_and_says_how_to_raise_it(served, 
         ws.receive_json()
         _until_turn_end(ws)
         ended = ws.receive_json()
-    assert (ended["reason"], ended["usd"]) == ("limit", "1.25") and spend.DAY_SETTING in ended["says"]
+    assert (ended["reason"], ended["usd"]) == (
+        "limit",
+        "1.25",
+    ) and "A sysadmin can raise Cap on Muxxy's model calls in 24 hours" in ended["says"]
     assert json.loads(gateway.wire.sent[-1]) == {"type": "session.end"}
 
 
