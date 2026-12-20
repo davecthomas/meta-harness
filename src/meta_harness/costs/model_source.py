@@ -20,7 +20,7 @@ from typing import Any, Callable
 import psycopg
 
 from meta_harness import goal_repos, local_repos
-from meta_harness.costs import store
+from meta_harness.costs import activity, store
 from meta_harness.costs.store import Cost
 
 SOURCE = "model"
@@ -119,6 +119,7 @@ def _harvest(
                     at=_at(event),
                     source=SOURCE,
                     item=kind_of(spec, payload.get("tier")),
+                    activity=activity.of_run(spec, payload.get("tier")),
                     usd=usd,
                     goal_id=spec.get("goal_id") or "",
                     task_id=event.get("task_id") or "",
@@ -138,6 +139,7 @@ def _harvest(
                     at=_at(event),
                     source=SOURCE,
                     item=WRITING,
+                    activity=activity.OF_EVENT["writing_checked"],
                     usd=usd,
                     goal_id=spec.get("goal_id") or "",
                     task_id=event["task_id"],
@@ -165,6 +167,7 @@ def _harvest(
                     at=_at(event),
                     source=SOURCE,
                     item=item,
+                    activity=activity.OF_EVENT.get(event["event_type"], ""),
                     usd=usd,
                     goal_id=about,
                     repo=goal_repos.item_repo(owner.get("repos") or []),
@@ -179,7 +182,16 @@ def _harvest(
             passed = payload.get("writing") if event["event_type"] in CARRIES_WRITING else None
             if isinstance(passed, dict) and (rewrite_usd := Decimal(str(passed.get("usd_cost") or 0))):
                 engine, model = model_of(str(passed.get("model") or ""))
-                costs.append(replace(cost, item=WRITING, usd=rewrite_usd, model=model, engine=engine))
+                costs.append(
+                    replace(
+                        cost,
+                        item=WRITING,
+                        activity=activity.OF_EVENT["writing_checked"],
+                        usd=rewrite_usd,
+                        model=model,
+                        engine=engine,
+                    )
+                )
         position = max(int(event["position"]) for event in seen)
         store.add(conn, name, costs, position, hourly=name == HOURS)
         counted += len(found)

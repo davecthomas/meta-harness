@@ -46,7 +46,17 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
 from meta_harness import db, fallback
-from meta_harness.costs import cloud_source, compare, gateway_source, machine, model_source, restart, run_usage, scale
+from meta_harness.costs import (
+    activity,
+    cloud_source,
+    compare,
+    gateway_source,
+    machine,
+    model_source,
+    restart,
+    run_usage,
+    scale,
+)
 from meta_harness.costs import series, store
 from meta_harness.work import Work
 from meta_harness import environment
@@ -68,7 +78,7 @@ MIN_COMPARABLE_USD = 1.0
 HOUR_VIEW_DAYS = 7
 HOURLY_LINE_DAYS = 31
 # The filters a request may give, each a comma-separated list of values.
-FILTERS = ("source", "kind", "goal", "task", "repo", "model", "engine", "operator")
+FILTERS = ("source", "kind", "goal", "task", "repo", "model", "engine", "operator", "activity")
 # The filters and breakdowns that are a task's facts, not a cost row's columns.
 TASK_FACTS = ("label", "outcome")
 # A task's pull request outcome: merged, closed without merging, still open, or none opened.
@@ -438,7 +448,9 @@ def register(
         start: date | None = Query(default=None, alias="from"),
         end: date | None = Query(default=None, alias="to"),
         bucket: str = Query("day", pattern="^(hour|day|week|month)$"),
-        group_by: str = Query("source", pattern="^(source|kind|goal|task|repo|model|engine|operator|label|outcome)$"),
+        group_by: str = Query(
+            "source", pattern="^(source|kind|goal|task|repo|model|engine|operator|activity|label|outcome)$"
+        ),
         source: str | None = None,
         kind: str | None = None,
         goal_id: str | None = Query(default=None, alias="goal"),
@@ -446,6 +458,7 @@ def register(
         repo: str | None = None,
         model: str | None = None,
         engine: str | None = None,
+        activity_is: str | None = Query(default=None, alias="activity"),
         operator_is: str | None = Query(default=None, alias="operator"),
         label: str | None = None,
         outcome: str | None = None,
@@ -471,6 +484,7 @@ def register(
             "model": model,
             "engine": engine,
             "operator": operator_is,
+            "activity": activity_is,
         }
         filters = {name: [v for v in value.split(",") if v] for name, value in given.items() if value}
         if not is_admin:
@@ -571,7 +585,10 @@ def register(
             total = float(store.total(conn, first, last, filters))
             before = float(store.total(conn, first - timedelta(days=days), first - timedelta(days=1), filters))
             costliest = store.top(conn, first, last, "task", filters, TOP_TASKS)
-            choices = {name: store.values(conn, name, filters) for name in ("source", "kind", "goal", "repo", "model")}
+            choices = {
+                name: store.values(conn, name, filters)
+                for name in ("source", "kind", "goal", "repo", "model", "activity")
+            }
             # The users whose work cost something, for an admin only: anyone else sees their own work alone.
             users = store.values(conn, "operator", filters) if is_admin else []
             choices["operator"] = sorted({payer_of(u) for u in users})
@@ -603,6 +620,13 @@ def register(
             for key, name in PAYER_NAMES.items()
             if key in choices["operator"] or (group_by == "operator" and key in {s["key"] for s in built["series"]})
         }
+        labels.update(
+            {
+                key: name
+                for key, name in activity.NAMES.items()
+                if key in choices["activity"] or key in {s["key"] for s in built["series"]}
+            }
+        )
         for key in (
             {s["key"] for s in built["series"]} | set(choices["goal"]) if group_by == "goal" else set(choices["goal"])
         ):
