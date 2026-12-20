@@ -72,6 +72,7 @@ it exposes nothing.
 | System health (`system_health`) | Read | None | Follows: it decides only System health's goals, which a user does not see. |
 | Other harnesses (`other_harnesses`) | None | None | Follows: it feeds only the comparison with other harnesses. |
 | Machine prices (`machine_prices`) | None | None | Follows: it feeds only Scale and cost. |
+| Advanced (`advanced`) | Read | Read | Spend caps, planning limits, run limits and timing that shape a person's tasks (`docs/specs/advanced-settings.md`), such as the disk limit a task stopped at. None holds a credential. |
 | A kind's version history and notes | As its kind | As its kind | A note says why a setting changed. |
 
 Saving, rolling back and reading a skill to import are changes. That includes `GET /v1/config/skills/source`,
