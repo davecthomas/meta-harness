@@ -30,6 +30,12 @@ export const forSystemHealth = (goal: Pick<Goal, "audience">) => goal.audience =
 export const GoalHistory = () => <GoalList />;
 export const SystemHealthGoals = () => <GoalList system />;
 
+// Open goals with the latest activity first; ties go to the goal created later. A goal served without `active_at`
+// (older planner during a deploy) counts by its `updated_at`.
+const activeAt = (g: Goal) => Date.parse(g.active_at ?? g.updated_at ?? g.created_at) || 0;
+const latestActivityFirst = (a: Goal, b: Goal) =>
+  activeAt(b) - activeAt(a) || (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0);
+
 // One list for both sections, so a goal and its tasks look and act the same in each.
 function GoalList({ system = false }: { system?: boolean }) {
   const { rows: open, error } = useRows(api.openGoals());
@@ -37,7 +43,7 @@ function GoalList({ system = false }: { system?: boolean }) {
   const { rows: pastRead, total: pastCount } = useRows(api.goals(PAST, 0, PAST_SHOWN));
   if (!open) return <TreeNote error={!!error}>{error ? readFailed("the goals", error) : "Loading…"}</TreeNote>;
   const mine = (g: Goal) => forSystemHealth(g) === system;
-  const current = open.filter(mine);
+  const current = open.filter(mine).sort(latestActivityFirst);
   const past = (pastRead ?? []).filter(mine);
   const pastTotal = pastRead ? pastCount : past.length;
   const base = system ? SYSTEM_GOALS : "/goals";

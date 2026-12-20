@@ -125,6 +125,7 @@ from meta_harness.planner import (
     intake,
     issue_repo,
     goal_moves,
+    goal_activity,
     goal_standing,
     board,
     merge_checks,
@@ -2827,6 +2828,7 @@ def create_app(
         wanted = [goal for goal in goals if goal["status"] not in ("met", "canceled")]
         for goal in goals:
             goal["standing"] = goal_standing.of(goal["status"], [], list) if goal not in wanted else None
+            goal["active_at"] = goal.get("updated_at")
         if not wanted:
             return
         try:
@@ -2835,12 +2837,15 @@ def create_app(
             )
         except Exception as err:  # noqa: BLE001 - a goal's page does not fail for want of its standing
             log.warning("could not read the tasks for the goals' standings: %s", err, extra={"problem": "outside"})
+            for goal in wanted:
+                goal["active_at"] = goal_activity.of(goal, [])
             return
         by_goal: dict[str, list[dict]] = {}
         for task in found:
             by_goal.setdefault(task.get("goal_id") or "", []).append(task)
         for goal in wanted:
             of_goal = by_goal.get(goal["id"], [])
+            goal["active_at"] = goal_activity.of(goal, of_goal)
             goal["standing"] = goal_standing.of(
                 goal["status"],
                 of_goal,

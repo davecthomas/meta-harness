@@ -56,6 +56,25 @@ test("goals list current ones first and past ones folded away, and a goal opens 
   expect(await screen.findByRole("link", { name: /Old work/ })).toBeTruthy();
 });
 
+test("open goals are listed with the latest activity first, whatever their creation order", async () => {
+  const at = (id: string, title: string, created: string, active: string) => ({ ...goal(id, title, "active"), created_at: created, active_at: active });
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/goals")) {
+      return respond(ended(url) ? { goals: [], total: 0 } : { goals: [
+        at("g-1", "Newest made", "2026-11-03T00:00:00Z", "2026-11-03T00:00:00Z"),
+        at("g-2", "Oldest made", "2026-11-01T00:00:00Z", "2026-11-09T00:00:00Z"),
+        at("g-3", "Middle made", "2026-11-02T00:00:00Z", "2026-11-05T00:00:00Z"),
+      ], total: 3 });
+    }
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  show(<GoalHistory />);
+  await screen.findByRole("link", { name: /Oldest made/ });
+  const names = screen.getAllByRole("link").map((l) => l.textContent ?? "");
+  expect(names.findIndex((n) => /Oldest made/.test(n))).toBeLessThan(names.findIndex((n) => /Middle made/.test(n)));
+  expect(names.findIndex((n) => /Middle made/.test(n))).toBeLessThan(names.findIndex((n) => /Newest made/.test(n)));
+});
+
 test("the goal whose page is open starts open", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {

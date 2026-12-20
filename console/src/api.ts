@@ -138,6 +138,9 @@ export interface Goal {
   priority: number;
   created_by: string;
   created_at: string;
+  updated_at?: string;
+  // The latest of the goal's own update and the last status change of its open tasks. Absent from an older planner.
+  active_at?: string | null;
   // When the goal first became active: null for a goal saved without starting.
   started_at: string | null;
   // When the goal was met or canceled; null while it is open.
