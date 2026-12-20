@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from meta_harness import db, fallback, migrations
+from meta_harness import db, display, fallback, migrations
 from meta_harness import said as plain_words
 from meta_harness.config import advanced, kinds, store
 from meta_harness.config import api as config_api
@@ -80,6 +80,19 @@ def test_on_a_fresh_database_the_first_save_seeds_every_kind_without_waiting(cli
     assert (seeded["version"], seeded["origin"]) == (1, "seed")
     assert seeded["document"]["max_usd_by_size"] == POLICY["max_usd_by_size"]
     assert set(seeded["document"]) <= set(advanced.MOVED), "only what moved, from the stored kinds"
+
+
+def test_on_a_fresh_database_a_first_save_refused_for_its_amounts_answers_at_once(client, monkeypatch):
+    """The task policy's check names the Advanced size limits in dollars while the save holds its uncommitted seed of
+    Advanced. Text that read the display setting there would ask a second connection for Advanced, which waits on
+    that seed for good, so a save's text writes in SAVE_LOCALE (advanced.py)."""
+    monkeypatch.setattr(display, "_held", None)
+    refused = client.put("/v1/config/task_policy", json={"document": {**POLICY, "max_task_usd": "30.00"}})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["reasons"] == [
+        "max_task_usd is $30.00, below the $50.00 spend limit of a large task on the Advanced tab. Lower Task spend "
+        "limit by size there first, or keep max_task_usd at $50.00 or more"
+    ]
 
 
 def test_the_seed_copies_the_stored_task_policys_limits_by_size():

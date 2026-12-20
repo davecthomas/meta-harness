@@ -14,7 +14,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, errors
+from meta_harness import db, display, errors
 from meta_harness.config.kinds import KINDS, ConfigError, check_task_policy
 from meta_harness.config.kinds import sandbox_ceiling
 from meta_harness import environment
@@ -241,7 +241,11 @@ def raise_shipped_size_limits(conn: psycopg.Connection) -> list[dict[str, Any]]:
                 extra={"problem": "setup", "fix_at": "config:task_policy"},
             )
             return []
-        note = f"{SIZE_LIMITS_RAISED}: {', '.join(f'{size} to ${raised[size]}' for size in sorted(raised))}"
+        from meta_harness.config.advanced import SAVE_LOCALE
+
+        # Written while the task policy's lock is held, so in SAVE_LOCALE, which says why.
+        raises = ", ".join(f"{size} to {display.money(raised[size], locale=SAVE_LOCALE)}" for size in sorted(raised))
+        note = f"{SIZE_LIMITS_RAISED}: {raises}"
         return [_insert(conn, kind, changed, SHIPPED_BY, note, "shipped", None)]
 
 

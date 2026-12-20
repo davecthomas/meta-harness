@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Callable
 
-from meta_harness import environment, fallback
+from meta_harness import display, environment, fallback
 from meta_harness.config.kinds import (
     ConfigError,
     DEFAULT_MAX_TURNS,
@@ -255,14 +255,10 @@ def _constant(found: Any) -> Callable[[], Any]:
 
 
 def _locales() -> list[str]:
-    from meta_harness import display
-
     return display.locales()
 
 
 def _time_zones() -> list[str]:
-    from meta_harness import display
-
     return display.time_zones()
 
 
@@ -598,9 +594,16 @@ MOVED: dict[str, tuple[str, str]] = {
 }
 
 
+# The locale of the values a configuration save's text writes: its check's reasons, the seed's and add_moved's, and
+# the note of a version saved at startup. A save writes that text inside its transaction, which on a fresh database
+# holds an uncommitted seed of Advanced, and add_moved holds Advanced's lock while it checks. Reading the display
+# setting there asks a second connection for Advanced, which waits on that seed for good. So it is en-US.
+SAVE_LOCALE = display.DEFAULT_LOCALE
+
+
 def _dollars(amount: Decimal) -> str:
     """An amount as a reason writes it: "$1,000.00"."""
-    return f"${amount:,.2f}"
+    return display.money(amount, locale=SAVE_LOCALE)
 
 
 def _shown(kind: str, number: Decimal) -> str:
@@ -608,10 +611,10 @@ def _shown(kind: str, number: Decimal) -> str:
     if kind == AMOUNT:
         return _dollars(number)
     if kind == WHOLE_DOLLARS:
-        return f"${number:,.0f}"
+        return display.money_whole(number, locale=SAVE_LOCALE)
     if kind == PERCENT:
-        return f"{number}%"
-    return str(number)
+        return display.percent(number, locale=SAVE_LOCALE)
+    return display.number(number, locale=SAVE_LOCALE)
 
 
 def _number(kind: str, given: Any) -> Decimal | None:
