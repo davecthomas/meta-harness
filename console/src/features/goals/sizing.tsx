@@ -30,7 +30,7 @@ const GAP_WORDS: Record<IssueGap, string> = {
   testable_outcome: "a testable outcome",
 };
 const DOUBT_WORDS: Record<IssueDoubt["part"], string> = {
-  acceptance_checks: "Its checks may not prove the fix",
+  acceptance_checks: "Its checks may not prove the change",
   paths: "Its paths may not cover the change",
 };
 const SIZE_COLORS: Record<IssueSize, string> = { small: "teal", medium: "blue", large: "orange" };
@@ -47,7 +47,7 @@ export function gapText(missing: IssueGap[] | undefined): string | null {
   return `Missing ${list}`;
 }
 
-// A doubt in words, with the model's reason: "Its checks may not prove the fix: they test the old path".
+// A doubt in words, with the model's reason: "Its checks may not prove the change: they test the old path".
 export function doubtText(doubt: IssueDoubt): string {
   const words = DOUBT_WORDS[doubt.part] ?? doubt.part;
   const reason = (doubt.reason ?? "").trim().replace(/\.$/, "");
