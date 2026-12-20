@@ -126,7 +126,7 @@ def _named_in_code() -> set[str]:
 
 
 # Prompts the release before still renders while a deploy restarts the services. A later pull request deletes them.
-FOR_THE_RELEASE_BEFORE: set[str] = set()
+FOR_THE_RELEASE_BEFORE: set[str] = {"goal-update", "next-steps"}
 
 
 def test_every_prompt_in_the_folder_is_one_the_code_uses():

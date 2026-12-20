@@ -2484,6 +2484,11 @@ past goals, and links to the Goals page for the rest. That page opens on Met whe
 ### What's left
 
 A goal's Overview shows what it leaves for later, and starts a goal from any of it (`WhatsLeft.tsx`).
+The planner's update (`goal-update-v2`) and the next steps (`next-steps-v2`) are told the goal's stage and the stage
+it stops after. A Document goal that stops before its plan makes no plan and no issues, so both prompts tell the
+model to speak of no plan, issues or approval. The first versions of both prompts stay for the release before a
+deploy.
+
 `GET /v1/goals/{id}/next-steps` answers on every read with three groups:
 
 - **Follow-ups from reviews** (`follow_ups`): each issue a merged pull request's findings went on, from the

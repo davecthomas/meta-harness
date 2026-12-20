@@ -400,7 +400,9 @@ async def test_narratives_and_next_steps_are_in_the_planners_voice(monkeypatch):
     assert "friendly and casual" in told and "Do not name files" in told
     assert told.rstrip().endswith("A product manager."), "the reader still comes last"
 
-    await next_steps.write(next_steps.system(), prompts.render("goal-facts", facts="{}"), httpx.MockTransport(gateway))
+    await next_steps.write(
+        next_steps.system("build", "build"), prompts.render("goal-facts", facts="{}"), httpx.MockTransport(gateway)
+    )
     assert "friendly and casual" in sent[0]["system_prompt"]
 
 
@@ -415,7 +417,7 @@ async def test_a_narrative_that_could_not_be_written_says_so_without_the_error(m
     made = narratives.Narratives(None, Events(), broken)
     await made._write(("g-1", "product"), "d", "s", "p", "r")
     steps = next_steps.NextSteps(None, Events(), broken)
-    await steps._write("g-1", "d", "p", [])
+    await steps._write("g-1", "d", "p", [], "s")
 
     for why in (made._failed.why(("g-1", "product"), "d"), steps._failed.why("g-1", "d")):
         assert why and "502" not in why and "claude" not in why and "{" not in why

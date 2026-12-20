@@ -238,7 +238,9 @@ async def test_the_model_is_asked_with_a_schema_its_provider_takes_and_no_more_s
     monkeypatch.setattr(next_steps.outbound, "prepare", as_written)
 
     facts = prompts.render("goal-facts", facts="{}")
-    steps, model, cost = await next_steps.write(next_steps.system(), facts, httpx.MockTransport(gateway))
+    steps, model, cost = await next_steps.write(
+        next_steps.system("build", "build"), facts, httpx.MockTransport(gateway)
+    )
 
     assert [s["title"] for s in steps] == ["Step 0", "Step 1", "Step 2"] and cost == "0.002"
     assert steps[0] == {
@@ -259,16 +261,18 @@ def test_what_a_goal_left_for_later_is_where_next_steps_come_from_and_a_new_prom
 ):
     """The rebrand goal met its specification, which left the old name on GitHub and Jira and the new web
     addresses for later. The first prompt read "out of scope" as nothing to suggest, and wrote none."""
-    told = next_steps.system().text
+    told = next_steps.system("build", "build").text
     assert "Each of the plan's gaps is a next step" in told and "out of scope" in told
     client, events, tasks, writer = world
     goal = _feature(client)
     _read(client, goal["id"])
     assert len(writer.calls) == 1
 
-    first = next_steps.system()
-    monkeypatch.setattr(next_steps, "system", lambda: replace(first, text=first.text + " A change.", digest="changed"))
-    monkeypatch.setattr(next_steps, "_prompt_key", lambda: "changed")
+    first = next_steps.system("build", "build")
+    monkeypatch.setattr(
+        next_steps, "system", lambda stage, stop: replace(first, text=first.text + " A change.", digest="changed")
+    )
+    monkeypatch.setattr(next_steps, "_prompt_key", lambda stage, stop: "changed")
     client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
     _read(client, goal["id"])
 
@@ -400,9 +404,22 @@ def test_a_step_keeps_the_goals_repos_it_names_and_its_done_and_one_stored_befor
 def test_the_prompt_renders_with_its_values_and_the_merged_values_agree():
     """A prompt's values never change once merged (tests/prompt_values.json): the release before fills it during a
     deploy."""
-    told = next_steps.system()
+    told = next_steps.system("review", "review")
 
     assert f"at most {next_steps.MAX_STEPS} next steps" in told.text and "$" not in told.text
     assert narratives.voiced().text in told.text
     shipped = json.loads((Path(__file__).parents[1] / "prompt_values.json").read_text(encoding="utf-8"))
     assert shipped["next-steps"] == sorted(prompts.needs("next-steps")) == ["max_steps", "voice"]
+    assert shipped["next-steps-v2"] == sorted(prompts.needs("next-steps-v2")) == ["max_steps", "stage", "stop", "voice"]
+    assert "in its review stage and stops after its review stage" in told.text
+
+
+def test_the_next_steps_prompt_gets_the_goals_stage_and_stop(world):
+    """A new goal is in its plan stage and stops after its build, and the prompt it writes under says so."""
+    client, events, tasks, writer = world
+    goal = _feature(client)
+    _read(client, goal["id"])
+
+    told = writer.calls[0][0].text
+    assert "in its plan stage and stops after its build stage" in told and "$" not in told
+    assert next_steps._prompt_key("plan", "build") != next_steps._prompt_key("review", "review")

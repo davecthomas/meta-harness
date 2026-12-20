@@ -1,16 +1,19 @@
 """Narrative summaries: one stored for each goal and reader, written again only when the goal changes."""
 
 import asyncio
+import json
 import threading
 import time
 from decimal import Decimal
+
+import httpx
 
 import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db
 from meta_harness.costs import model_source
-from meta_harness.planner import narratives, planning, store
+from meta_harness.planner import narratives, planning, store, updates
 
 from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _goal, _label, _no_title, migrated, registry  # noqa: F401
 from meta_harness import spend, work
@@ -401,3 +404,23 @@ def test_a_narrative_written_again_for_facts_it_had_before_records_its_event_and
     assert len(writer.calls) == 3 and len(written) == 3, "each write is recorded"
     assert written[0]["digest"] == written[2]["digest"] != written[1]["digest"]
     assert counted(events, goal["id"]) == Decimal("0.006"), "the goal's cost counts all three"
+
+
+async def test_the_planners_update_gets_the_goals_stage_and_stop(monkeypatch):
+    """A Document goal that stops after its review makes no plan, so its update is told where it stops."""
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "k")
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        data = {"headline": "h", "body": "b", "needs_you": [], "next": ""}
+        return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_cost": "0.001"})
+
+    goal = {"id": "g-1", "status": "paused", "goal_type": "spec", "stops_after": "review", "stage": "review"}
+    found = updates.facts(goal, [], [], None)
+    await updates.write_update(found, None, httpx.MockTransport(handler))
+
+    told = seen[0]["system_prompt"]
+    assert "in its review stage and stops after its review stage" in told and "$" not in told
+    assert "Then say nothing of a plan, issues or approval" in told
