@@ -79,9 +79,30 @@ export function hourMark(iso: string, n: number): string | null {
   return at.toLocaleTimeString("en-US", { hour: "numeric" });
 }
 
+// A day with its year, such as "Nov 28, 2026": where a chart's span starts.
+export function longDay(iso: string): string {
+  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+// A count as text, on the axis, in a popup or the table. The average and the median can fall between two whole
+// numbers.
+export function countText(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
 const round = (n: number) => Math.round(n * 10_000) / 10_000;
 const sum = (values: number[]) => values.reduce((all, v) => all + v, 0);
 const known = (values: (number | null | undefined)[]) => values.filter((v): v is number => v !== null && v !== undefined);
+
+// One series that adds up the others in each of the buckets: the view of all of them as one, such as All repos.
+export function summed(key: string, series: ChartSeries[], buckets: number): ChartSeries {
+  return { key, values: Array.from({ length: buckets }, (_, i) => round(sum(series.map((s) => s.values[i] ?? 0)))) };
+}
+
+// The guides of a chart of a figure per day, week or month: its average and median per bucket, and the trend.
+export function perBucket(per: string): Guides {
+  return { average: { label: `Average per ${per}` }, median: { label: `Median per ${per}` }, trend: { label: "Trend" } };
+}
 
 // The least-squares line through the values, by bucket, as its value at the first and last bucket. A bucket with no
 // value is left out of the fit. Null with fewer than two values, where a line says nothing.
