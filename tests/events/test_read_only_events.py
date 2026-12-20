@@ -142,3 +142,48 @@ def test_a_team_goals_events_reach_another_dev_without_those_that_carry_spend(mo
         assert seen(owner, "muxxy_dev") == every
         assert seen(dev, "muxxy_dev") == [("attempt_finished", "system"), ("debug_ping", "team")]
         assert seen(admin, "admin") == every
+
+
+# The Audit page's changes by people, as it asks for them (console/src/features/admin/AdminPages.tsx).
+AUDIT_TYPES = "config_changed,kill_switch_changed,user_invited,user_role_changed,user_deprovisioned"
+
+
+def test_audit_gives_each_reader_the_changes_by_people_they_read():
+    """A user and a Muxxy dev read the kill switch turned on or off, and a configuration saved of a kind they read.
+    None of them reads a user invited, a role changed or access ended, nor a configuration of a kind they cannot
+    read: the trust numbers, the machine prices, and System health's settings for a user. A sysadmin reads every
+    one. Each is about no goal, so this is the events rule's own (owners.event_clause), not the console's."""
+    mark = uuid.uuid4().hex[:8]
+    sent = [
+        ("config_changed", 1, {"kind": "repos", "version": 2, "origin": "edit", "note": mark}),
+        ("config_changed", 1, {"kind": "advanced", "version": 3, "origin": "edit", "note": mark}),
+        ("config_changed", 1, {"kind": "system_health", "version": 4, "origin": "edit", "note": mark}),
+        ("config_changed", 1, {"kind": "machine_prices", "version": 5, "origin": "edit", "note": mark}),
+        ("config_changed", 1, {"kind": "trust", "version": 6, "origin": "edit", "note": mark}),
+        ("kill_switch_changed", 1, {"engaged": True, "reason": mark}),
+        ("user_invited", 2, {"email": f"{mark}@example.com", "role": "user"}),
+        ("user_role_changed", 1, {"email": f"{mark}@example.com", "from": "user", "to": "muxxy_dev"}),
+        ("user_deprovisioned", 1, {"email": f"{mark}@example.com"}),
+    ]
+    with TestClient(create_app(service_keys=KEYS), headers=AUTH) as http:
+        events = [
+            new_event(kind, "test", payload, schema_version=version, actor="root@example.com")
+            for kind, version, payload in sent
+        ]
+        assert http.post("/v1/events", json={"events": events}).status_code == 200
+
+    def audit(role: str) -> list[str]:
+        with TestClient(create_app(service_keys=KEYS)) as http:
+            found = http.get(f"/v1/events?event_type={AUDIT_TYPES}", headers=_for(f"{role}@example.com", role))
+        assert found.status_code == 200, found.text
+        ours = [e for e in found.json()["events"] if mark in json.dumps(e["payload"])]
+        return sorted(f"{e['event_type']}:{e['payload'].get('kind', '')}" for e in ours)
+
+    assert audit("user") == ["config_changed:advanced", "config_changed:repos", "kill_switch_changed:"]
+    assert audit("muxxy_dev") == [
+        "config_changed:advanced",
+        "config_changed:repos",
+        "config_changed:system_health",
+        "kill_switch_changed:",
+    ]
+    assert audit("admin") == sorted(f"{kind}:{payload.get('kind', '')}" for kind, _, payload in sent)

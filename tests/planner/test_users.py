@@ -152,7 +152,7 @@ def test_a_regular_console_user_is_refused_by_the_planner_itself(world):
         client.delete("/v1/admin/users/pat@example.com", headers=user),
         client.put("/v1/config/repos", json={"document": {}}, headers=user),
     ):
-        assert refused.status_code == 403 and "only an admin" in refused.json()["detail"]
+        assert refused.status_code == 403 and refused.json()["detail"].endswith("Ask a sysadmin.")
     assert _users(client)["pat@example.com"]["role"] == "user"
 
     admin = {**OPERATOR, "X-MH-Role": "admin"}

@@ -3,6 +3,7 @@
 import httpx
 from fastapi.testclient import TestClient
 
+from meta_harness.config.kinds import KINDS
 from meta_harness.edge.app import create_app
 from meta_harness.edge.directory import Directory
 
@@ -292,3 +293,146 @@ def test_the_edges_read_of_the_users_outlasts_a_planner_restart():
     # The edge calls the planner through remote.connect, whose row for the planner holds that policy.
     assert remote.SYSTEMS["planner"].policy is retrying.THROUGH_RESTART
     assert 'remote.connect_sync(\n                "planner"' in open(directory.__file__).read()
+
+
+# One request of each area of the access table the edge holds (access_levels.py), by its method and path.
+AREA_REQUESTS = [
+    *[("GET", f"/v1/config/{kind}") for kind in KINDS],
+    *[("GET", f"/v1/config/{kind}/versions") for kind in KINDS],
+    *[("PUT", f"/v1/config/{kind}") for kind in KINDS],
+    *[("POST", f"/v1/config/{kind}/rollback") for kind in KINDS],
+    ("GET", "/v1/config/ai-models"),
+    ("GET", "/v1/config/skills/source"),
+    ("POST", "/v1/config/skills/read"),
+    ("GET", "/v1/sysadmin/health"),
+    ("GET", "/v1/sysadmin/health-assignee"),
+    ("GET", "/v1/sysadmin/health-preview"),
+    ("POST", "/v1/sysadmin/health/abc/file"),
+    ("POST", "/v1/sysadmin/health/abc/send"),
+    ("POST", "/v1/sysadmin/health/abc/dismiss"),
+    ("PUT", "/v1/sysadmin/health/abc/kind"),
+    ("GET", "/v1/sysadmin/self-healing"),
+    ("GET", "/v1/sysadmin/users"),
+    ("GET", "/v1/sysadmin/users/activity"),
+    ("POST", "/v1/sysadmin/informs/read"),
+    ("GET", "/v1/admin/users"),
+    ("POST", "/v1/admin/users"),
+    ("PATCH", "/v1/admin/users/ann@example.com"),
+    ("DELETE", "/v1/admin/users/ann@example.com"),
+    ("GET", "/v1/admin/invite-domains"),
+    ("PUT", "/v1/admin/invite-domains"),
+    ("GET", "/v1/admin/invite-email"),
+    ("PUT", "/v1/admin/invite-email"),
+    ("DELETE", "/v1/admin/invite-email"),
+    ("GET", "/v1/admin/pages"),
+    ("PUT", "/v1/admin/pages/privacy"),
+    ("DELETE", "/v1/admin/pages/privacy"),
+    ("POST", "/v1/admin/pages/privacy/preview"),
+    ("GET", "/v1/admin/logs"),
+    ("GET", "/v1/admin/deploys"),
+    ("GET", "/v1/version"),
+    ("GET", "/v1/kill-switch"),
+    ("POST", "/v1/kill-switch"),
+    ("GET", "/v1/reviewers"),
+    ("POST", "/v1/costs/harvest"),
+    ("POST", "/v1/costs/sizes"),
+    ("GET", "/v1/costs/scale"),
+    ("POST", "/v1/costs/scale/restart"),
+    ("GET", "/v1/costs/harnesses"),
+    ("GET", "/v1/repos/available"),
+]
+# What every user reads, as the spec's tables give it: most configuration, the invite domains and email, privacy
+# and terms, the version, the kill switch and their Reviewer findings.
+USER_READS = {
+    *[
+        ("GET", f"/v1/config/{kind}")
+        for kind in KINDS
+        if kind not in ("system_health", "other_harnesses", "machine_prices")
+    ],
+    *[
+        ("GET", f"/v1/config/{kind}/versions")
+        for kind in KINDS
+        if kind not in ("system_health", "other_harnesses", "machine_prices")
+    ],
+    ("GET", "/v1/config/ai-models"),
+    ("GET", "/v1/admin/invite-domains"),
+    ("GET", "/v1/admin/invite-email"),
+    ("GET", "/v1/admin/pages"),
+    ("GET", "/v1/version"),
+    ("GET", "/v1/kill-switch"),
+    ("GET", "/v1/reviewers"),
+}
+# A Muxxy dev reads those, and what steers the goals that fix Muxxy: System health's settings, Muxxy Health's
+# problems and the Self-healing system goal.
+DEV_READS = USER_READS | {
+    ("GET", "/v1/config/system_health"),
+    ("GET", "/v1/config/system_health/versions"),
+    ("GET", "/v1/sysadmin/health"),
+    ("GET", "/v1/sysadmin/health-assignee"),
+    ("GET", "/v1/sysadmin/health-preview"),
+    ("GET", "/v1/sysadmin/self-healing"),
+}
+# What a configuration form picks from, and the list of kinds: open to every user.
+OPEN_CONFIG = [
+    "/v1/config",
+    "/v1/config/models",
+    "/v1/config/embedding-models",
+    "/v1/config/classifiers",
+    "/v1/config/images",
+    "/v1/config/images/programs",
+    "/v1/config/tools",
+]
+
+
+def test_each_role_reaches_the_areas_the_access_table_gives_it_and_is_told_who_can_reach_the_rest(tmp_path) -> None:
+    """A user and a Muxxy dev read what the table gives them, and get 403 on every other area and on every change,
+    with who can do it: a sysadmin. GET /v1/config/skills/source is a change, since it reads any URL it is given. The
+    lists a configuration form picks from stay open. A sysadmin reaches every one. A refused request reaches no
+    service."""
+    planner = Planner(
+        [
+            {"email": "dave@example.com", "role": "admin", "status": "active"},
+            {"email": "mia@example.com", "role": "muxxy_dev", "status": "active"},
+            {"email": "pat@example.com", "role": "user", "status": "active"},
+        ]
+    )
+    forwarded: list[tuple[str, str]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        forwarded.append((request.method, request.url.path))
+        return httpx.Response(200, json={})
+
+    def edge(identity: str) -> TestClient:
+        app = create_app(
+            dist=tmp_path, identity=identity, operators=set(), service_key="key",
+            transport=httpx.MockTransport(answer), directory=_directory(planner, operators=()),
+            logs_transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"entries": []})),
+        )  # fmt: skip
+        return TestClient(app)
+
+    assert ("GET", "/v1/config/skills/source") not in DEV_READS
+    for who, reads in (("pat@example.com", USER_READS), ("mia@example.com", DEV_READS)):
+        client = edge(who)
+        wrong = []
+        for method, path in AREA_REQUESTS:
+            forwarded.clear()
+            answered = client.request(method, path, json={})
+            if (method, path) in reads:
+                if answered.status_code != 200:
+                    wrong.append(f"{method} {path} answered {answered.status_code}, and {who} reads it")
+                continue
+            detail = answered.json().get("detail", "") if answered.status_code == 403 else ""
+            told = detail in (
+                f"{who} can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin.",
+                f"{who} cannot see this. Only a sysadmin can see it. Ask a sysadmin.",
+            )
+            if not told or forwarded:
+                wrong.append(f"{method} {path} answered {answered.status_code} {answered.text[:120]} to {who}")
+        for path in OPEN_CONFIG:
+            if client.get(path).status_code != 200:
+                wrong.append(f"GET {path} is closed to {who}")
+        assert wrong == [], "\n".join(wrong)
+
+    sysadmin = edge("dave@example.com")
+    for method, path in AREA_REQUESTS:
+        assert sysadmin.request(method, path, json={}).status_code != 403, (method, path)

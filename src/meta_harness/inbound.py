@@ -26,7 +26,7 @@ from typing import Any
 from fastapi import Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
 from starlette.requests import HTTPConnection
 
-from meta_harness import auth, errors, owners, passes, retrying
+from meta_harness import access_levels, auth, errors, owners, passes, retrying
 from meta_harness.work import Work
 
 
@@ -51,12 +51,6 @@ class Caller:
     actor: str = ""
     # The signed-in user's role, which the edge sends on everything it forwards and no service does.
     role: str | None = None
-
-    @property
-    def admin(self) -> bool:
-        """Whether the caller is an admin: a key of the service's own callers is, and the edge names the role of
-        who it acts for."""
-        return not self.service or self.role == "admin"
 
     @property
     def from_browser(self) -> bool:
@@ -235,8 +229,8 @@ class NotReady(errors.MuxxyError):
 # lead go once its work has ended, within its unit's fifteen-second stop (deploy/vm/units), and the new copy takes
 # over what it left in a few seconds more.
 LEAD_WAIT_SECONDS = 30.0
-# The methods that change nothing: a request with one only reads (only_reads).
-READS = frozenset({"GET", "HEAD", "OPTIONS"})
+# The methods that change nothing: a request with one only reads (only_reads), and asks the access table for read.
+READS = access_levels.READS
 
 
 class NotLeading(NotReady):

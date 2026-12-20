@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from meta_harness import db, owners, work
+from meta_harness import access_levels, db, owners, work
 from meta_harness.planner import muxxy_devs
 
 from .test_task_service import SERVICE_KEY, _as, _task, api, events, migrated  # noqa: F401
@@ -163,3 +163,67 @@ def test_every_task_write_refuses_a_muxxy_dev_reading_a_system_goals_task(api): 
     assert seen >= 20, "every write route of the task service is enumerated"
     assert wrong == [], "\n".join(wrong)
     assert api.get(f"/v1/tasks/{task['id']}", headers=_as(SERVICE_KEY)).json()["status"] == "ready"
+
+
+def test_reviewer_findings_count_only_the_tasks_each_reader_reads_with_their_spend(api, events, monkeypatch):  # noqa: F811
+    """GET /v1/reviewers counts each reviewer's rounds over the tasks the asker reads and whose spend they see
+    (store.readable_figures): a user their own, a Muxxy dev their own and the system goals', never another dev's goal
+    on Muxxy's own repo, whose spend stays its owner's, and a sysadmin those and the devs' goals. No one counts another
+    user's tasks in a list."""
+    monkeypatch.setattr(muxxy_devs, "own_repo", lambda: REPO)
+    user, dev, other_dev, admin = person("user"), person("muxxy_dev"), person("muxxy_dev"), person("admin")
+    reviewed = {
+        "user": _goal_with_a_task(api, user)[1]["id"],
+        "dev": _goal_with_a_task(api, dev)[1]["id"],
+        "system": _goal_with_a_task(api, owners.SYSTEM, audience=owners.SYSADMIN)[1]["id"],
+        "team": _goal_with_a_task(api, other_dev)[1]["id"],
+        "admin": _goal_with_a_task(api, admin)[1]["id"],
+    }
+    mark = uuid.uuid4().hex[:6]
+    now = datetime.now(UTC).isoformat()
+    for whose, task_id in reviewed.items():
+        verdict = {"round": 1, "verdict": "changes", "reviewer": f"{mark}-{whose}"}
+        events.emit("pull_request_reviewed", verdict, task_id=task_id, time_utc=now)
+    for position, event in enumerate(events.events, start=1):
+        event[2]["position"] = position
+
+    def counted(reader: str, role: str) -> set[str]:
+        answer = api.get("/v1/reviewers", params={"days": 7}, headers=_for(reader, role))
+        assert answer.status_code == 200, answer.text
+        rows = answer.json()["reviewers"]
+        return {r["reviewer"].removeprefix(f"{mark}-") for r in rows if r["reviewer"].startswith(mark) and r["rounds"]}
+
+    assert counted(user, "user") == {"user"}
+    assert counted(dev, "muxxy_dev") == {"dev", "system"}
+    assert counted(admin, "admin") == {"admin", "system", "dev", "team"}
+
+
+def test_the_writes_an_admin_may_make_to_a_muxxy_devs_task_are_the_ones_the_access_table_lists_as_approve(
+    api,  # noqa: F811
+    monkeypatch,
+):
+    """An admin approves a Muxxy dev's task on Muxxy's own repo: every write the access table lists as an approve
+    (access_levels.APPROVES) passes its check, and every other write answers that they cannot change it. So the
+    route that loads a task to approve it and the table name the same routes."""
+    monkeypatch.setattr(muxxy_devs, "own_repo", lambda: REPO)
+    _, task = _goal_with_a_task(api, person("muxxy_dev"))
+    admin = _for(person("admin"), "admin")
+    spec = api.app.openapi()
+    parts = spec.get("components", {}).get("schemas", {})
+    approves, refused = set(), set()
+    for path, methods in sorted(spec["paths"].items()):
+        if "{task_id}" not in path or path in SERVICE_ONLY:
+            continue
+        for method, operation in sorted(methods.items()):
+            if method.upper() in ("GET", "HEAD", "OPTIONS"):
+                continue
+            content = (operation.get("requestBody") or {}).get("content", {}).get("application/json")
+            body = BODIES.get(path) or (example(content["schema"], parts) if content else None)
+            answer = api.request(method.upper(), url(path, {"{task_id}": task["id"]}), json=body, headers=admin)
+            detail = str(answer.json().get("detail")) if answer.content else ""
+            if answer.status_code == 403 and f"{READ_ONLY} change it" in detail:
+                refused.add((method.upper(), path))
+            else:
+                approves.add((method.upper(), path))
+    assert approves == set(access_levels.APPROVES)
+    assert refused, "the other writes are enumerated"

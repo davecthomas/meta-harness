@@ -134,7 +134,8 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
             await signal.stop()
             pool.close()
 
-    app = FastAPI(title="meta-harness event service", lifespan=lifespan)
+    # Every route is held to the access table (auth.held_to_table).
+    app = FastAPI(title="meta-harness event service", lifespan=lifespan, dependencies=[Depends(auth.held_to_table)])
     said.install_scrubber(app)
 
     def _filters(run_id, task_id, event_type, source, goal_id=None) -> dict[str, str]:

@@ -7,9 +7,18 @@ A person's level for a thing is one of four, each holding the ones before it:
 - approve: read, and they approve a pull request that waits for them (its merge, or a workflow change's push);
 - change: they do everything the thing offers.
 
-The role is the console user's: `admin` (the sysadmin), `muxxy_dev` or `user` (planner/users.py). The table holds
-the goals' areas. `owners.py` says which area a goal is for whoever asks, and asks this table for their level. A new
-role, or a new level for a role, is one line here.
+The role is the console user's: `admin` (the sysadmin), `muxxy_dev` or `user` (planner/users.py). The table holds the
+goals' areas, which `owners.py` tells apart for whoever asks, and every other area: each configuration kind, Muxxy
+Health, the users, the costs and the rest of the console. A sysadmin reads every area but the deployment's
+credentials, and changes each that has a change. An area is none to the other roles for one of five reasons, said
+beside it: it holds a credential, it shows another person (People), it maps the deployment for an attacker (Probe), it
+serves only an area that is none to them (Follows), or it sets the bar Muxxy measures them against (Measure). Every
+other area they read: a setting that shapes someone's work explains what they see, and no setting holds a credential.
+
+Each request names its area by its path (`asks`), and its method says the level it needs: a read for a GET and a
+change for any other, but for the few requests listed below. The edge and each service ask this module the same
+question of the same path (auth.table_refusal), so the two never disagree. A new role, or a new level for a role, is
+one line here.
 """
 
 from __future__ import annotations
@@ -27,12 +36,150 @@ LEVELS = (NONE, READ, APPROVE, CHANGE)
 # person owns, a Muxxy dev or an admin (TEAM_GOAL): the devs work on that repo together. Anyone else's goal
 # (OTHERS_GOAL).
 OWN_GOAL, SYSTEM_GOAL, TEAM_GOAL, OTHERS_GOAL = "own_goal", "system_goal", "team_goal", "others_goal"
+GOAL_AREAS = (OWN_GOAL, SYSTEM_GOAL, TEAM_GOAL, OTHERS_GOAL)
+
+# The configuration kinds (config/kinds.py KINDS), one area each by the kind's name, its version history and notes
+# included: the Configuration page and the Repos page's Settings tab. A kind the table does not name is UNLISTED.
+CONFIG_KINDS = (
+    "ai_models",
+    "tiers",
+    "profiles",
+    "skills",
+    "repos",
+    "trackers",
+    "planning",
+    "task_policy",
+    "trust",
+    "system_health",
+    "other_harnesses",
+    "machine_prices",
+    "advanced",
+)
+
+# The other areas.
+HEALTH = "health"
+LOGS = "logs"
+REVIEWERS = "reviewers"
+KILL_SWITCH = "kill_switch"
+VERSION = "version"
+DEPLOYS = "deploys"
+GETTING_STARTED = "getting_started"
+USERS = "users"
+USER_STATISTICS = "user_statistics"
+USER_ACTIVITY = "user_activity"
+INFORMS = "informs"
+INVITES = "invites"
+PUBLIC_PAGES = "public_pages"
+AUDIT_CHANGES = "audit_changes"
+AUDIT_USERS = "audit_users"
+COSTS = "costs"
+SCALE = "scale"
+HARNESS_COMPARISON = "harness_comparison"
+REPOS_AVAILABLE = "repos_available"
+CREDENTIALS = "credentials"
+# A path under /v1/admin or /v1/sysadmin, or a configuration kind, that the table does not name: a route added
+# without its row. Only the sysadmin reaches it, as every such path once was, until its row says otherwise.
+UNLISTED = "unlisted"
+
+
+def _row(admin: str, muxxy_dev: str = NONE, user: str = NONE) -> dict[str, str]:
+    """One area's level for each role."""
+    return {ADMIN: admin, MUXXY_DEV: muxxy_dev, USER: user}
+
 
 TABLE: dict[str, dict[str, str]] = {
-    OWN_GOAL: {ADMIN: CHANGE, MUXXY_DEV: CHANGE, USER: CHANGE},
-    SYSTEM_GOAL: {ADMIN: CHANGE, MUXXY_DEV: READ, USER: NONE},
-    TEAM_GOAL: {ADMIN: APPROVE, MUXXY_DEV: APPROVE, USER: NONE},
-    OTHERS_GOAL: {ADMIN: READ, MUXXY_DEV: NONE, USER: NONE},
+    OWN_GOAL: _row(CHANGE, CHANGE, CHANGE),
+    SYSTEM_GOAL: _row(CHANGE, READ),
+    TEAM_GOAL: _row(APPROVE, APPROVE),
+    OTHERS_GOAL: _row(READ),
+    # Which model runs each job and which a user may pick (with /v1/config/ai-models). Settings shows part of it.
+    "ai_models": _row(CHANGE, READ, READ),
+    # Which profile and model a task of each difficulty runs on.
+    "tiers": _row(CHANGE, READ, READ),
+    # What an agent may use and how long it may run, which explains a task that stopped at a limit.
+    "profiles": _row(CHANGE, READ, READ),
+    # The instructions an agent loads, so a person reads what their agent was told.
+    "skills": _row(CHANGE, READ, READ),
+    # Every registered repo, which GET /v1/repos lists to every user, and its checks, which /v1/me/defaults gives.
+    "repos": _row(CHANGE, READ, READ),
+    # The trackers users pick projects from. Its sign-in is the deployment's MH_JIRA_EMAIL and MH_JIRA_TOKEN, never in
+    # the document (trackers/base.py).
+    "trackers": _row(CHANGE, READ, READ),
+    # The planner's voice and spend limits. Settings shows part of it.
+    "planning": _row(CHANGE, READ, READ),
+    # The limits on a person's tasks: how many run at once, what each may spend, who reviews them, which autonomy
+    # levels a goal may take.
+    "task_policy": _row(CHANGE, READ, READ),
+    # Measure: the numbers that decide a Muxxy dev's trust level (is_trusted). A dev who knew them could
+    # steer their own level.
+    "trust": _row(CHANGE),
+    # Follows: it decides only System health's goals, which a user does not see. A Muxxy dev reads those goals.
+    "system_health": _row(CHANGE, READ),
+    # Follows: it feeds only the comparison with other harnesses.
+    "other_harnesses": _row(CHANGE),
+    # Follows: it feeds only Scale and cost.
+    "machine_prices": _row(CHANGE),
+    # Spend caps, planning limits, run limits and timing that shape a person's tasks, such as the disk limit a task
+    # stopped at (config/advanced.py). None holds a credential.
+    "advanced": _row(CHANGE, READ, READ),
+    # Muxxy Health's problems (/v1/sysadmin/health, its assignee and preview). People: a problem is a logged warning
+    # or error and may name other users' goals, repos and accounts; a Muxxy dev reads one before steering the goal
+    # that fixes it. Filing, sending, dismissing and setting a problem's kind are changes.
+    HEALTH: _row(CHANGE, READ),
+    # People and Probe: every user's requests and model calls, and any credential that slipped past redaction. A Muxxy
+    # dev reads a problem's lines on Muxxy Health.
+    LOGS: _row(READ),
+    # Reviewer findings (/v1/reviewers): the route counts only the tasks the asker reads and whose spend they see
+    # (tasks/store.py readable_figures), so each reader sees their own, and a Muxxy dev the system goals' too.
+    REVIEWERS: _row(READ, READ, READ),
+    # The kill switch (/v1/kill-switch): the banner says it is on and who can lift it.
+    KILL_SWITCH: _row(CHANGE, READ, READ),
+    # Deploys: the version and commit a person runs (GET /v1/version), which main's public history explains.
+    VERSION: _row(READ, READ, READ),
+    # Deploys: the Google Cloud project, region and zone (/v1/admin/deploys), and the Google Cloud page. Probe: links
+    # into the VM, Logs Explorer and Secret Manager, which only the project's own access opens.
+    DEPLOYS: _row(READ),
+    # Getting started: the deployment's steps. Each is something only a sysadmin can do, and a reader is never asked to
+    # do what they cannot. The Overview builds it from reads of their own, so it has no path: the console reads its
+    # level in GET /v1/me.
+    GETTING_STARTED: _row(READ),
+    # Users (/v1/admin/users): who may sign in, each role, who invited them. People.
+    USERS: _row(CHANGE),
+    # User statistics (/v1/sysadmin/users). People: each user's sign-in, goal and task counts, spend, key providers and
+    # GitHub login.
+    USER_STATISTICS: _row(READ),
+    # User activity (/v1/sysadmin/users/activity). People: each user's use of Muxxy over time.
+    USER_ACTIVITY: _row(READ),
+    # What informs a sysadmin in their Inbox (/v1/sysadmin/informs, planner/informs.py). People: a user's first
+    # sign-in, and the deployment's own news.
+    INFORMS: _row(CHANGE),
+    # Invite domains and invite email (/v1/admin/invite-domains, /v1/admin/invite-email): who can be invited and what
+    # they are told. Every invitee gets the email.
+    INVITES: _row(CHANGE, READ, READ),
+    # Privacy and terms (/v1/admin/pages): published to everyone at /privacy and /terms.
+    PUBLIC_PAGES: _row(CHANGE, READ, READ),
+    # Audit, changes by people: a configuration saved or rolled back, the kill switch turned on or off. The facts each
+    # kind's version history and the banner show. A configuration's row shows only to a reader of its kind (AUDITED).
+    AUDIT_CHANGES: _row(READ, READ, READ),
+    # Audit, changes by people: a user invited, a role changed, access ended. People.
+    AUDIT_USERS: _row(READ),
+    # Costs (the Costs page): every user's AI cost and the cloud bill (/v1/costs and /v1/costs/goals beyond a person's
+    # own, which Performance shows; /v1/costs/harvest and /v1/costs/sizes). People, and the bill is the deployment's.
+    COSTS: _row(CHANGE),
+    # Scale and cost (/v1/costs/scale and its restart). People: it counts every user's work and the cloud bill.
+    SCALE: _row(CHANGE),
+    # The comparison with other harnesses (/v1/costs/harnesses). People: it counts every user's work and the cloud
+    # bill.
+    HARNESS_COMPARISON: _row(READ),
+    # Repos the GitHub Apps reach that the registry lacks (/v1/repos/available). Probe: it lists private repos the
+    # reader may have no access to.
+    REPOS_AVAILABLE: _row(READ),
+    # The deployment's credentials: its provider keys, GATEWAY_API_KEY, MH_JIRA_TOKEN, the GitHub Apps' private keys,
+    # MH_SERVICE_KEY, MH_SESSION_KEY, MH_OPERATOR_KEY and MH_TASK_API_KEY. Credential: they live in Secret Manager and
+    # the environment, and no answer holds one, a sysadmin's included. Another user's provider keys are their owner's
+    # alone, who sees which providers have one and each key's last four characters (user_keys.py).
+    CREDENTIALS: _row(NONE),
+    UNLISTED: _row(CHANGE),
 }
 # The areas whose level holds only while the work reads widely: a read about one goal or task, or of the list of
 # every goal (work.Work.reading, inbound.reads_every_goal). A sysadmin reads another user's goal on its own page and
@@ -50,6 +197,128 @@ SPEND_HIDDEN: dict[str, frozenset[str]] = {TEAM_GOAL: frozenset({MUXXY_DEV})}
 # stop). It is the one change a role makes to a goal it may not change, and it widens no level above: a sysadmin
 # still reads another user's goal only in a read, and changes nothing else of it.
 STOPPERS = frozenset({ADMIN})
+
+# Each area's paths. A path is its area's when it is one of these or lies under one, the longest first. A path under
+# /v1/config names its kind's area by its first part (CONFIG_KINDS), but for the parts below. Any other path under
+# /v1/admin or /v1/sysadmin is UNLISTED, and every other path is about no area of this table: a goal's or a task's,
+# whose stores decide (owners.py), or a person's own.
+PATHS: dict[str, str] = {
+    "/v1/config/ai-models": "ai_models",
+    "/v1/sysadmin/health": HEALTH,
+    "/v1/sysadmin/health-assignee": HEALTH,
+    "/v1/sysadmin/health-preview": HEALTH,
+    "/v1/admin/logs": LOGS,
+    "/v1/reviewers": REVIEWERS,
+    "/v1/kill-switch": KILL_SWITCH,
+    "/v1/version": VERSION,
+    "/v1/admin/deploys": DEPLOYS,
+    # The Self-healing system goal's card and its Fixing row.
+    "/v1/sysadmin/self-healing": SYSTEM_GOAL,
+    "/v1/admin/users": USERS,
+    "/v1/sysadmin/users": USER_STATISTICS,
+    "/v1/sysadmin/users/activity": USER_ACTIVITY,
+    "/v1/sysadmin/informs": INFORMS,
+    "/v1/admin/invite-domains": INVITES,
+    "/v1/admin/invite-email": INVITES,
+    "/v1/admin/pages": PUBLIC_PAGES,
+    "/v1/costs/harvest": COSTS,
+    "/v1/costs/sizes": COSTS,
+    "/v1/costs/scale": SCALE,
+    "/v1/costs/harnesses": HARNESS_COMPARISON,
+    "/v1/repos/available": REPOS_AVAILABLE,
+}
+# PATHS, the longest first, so a path finds the row nearest it.
+_NEAREST_FIRST = tuple(sorted(PATHS, key=len, reverse=True))
+# Configuration's paths. The list of kinds itself (CONFIG) shows each person the kinds they read, and the lists a
+# configuration form picks from, by the first part under it (OPEN_CONFIG), are open to every user (config/api.py).
+CONFIG = "/v1/config"
+OPEN_CONFIG = frozenset({"models", "embedding-models", "classifiers", "images", "tools"})
+# The paths whose every request is the sysadmin's unless a row above says otherwise.
+SYSADMIN_PREFIXES = ("/v1/admin", "/v1/sysadmin")
+
+# The requests whose method does not say the level they need. A GET that makes the server reach an address the asker
+# names is a change: GET /v1/config/skills/source runs `git ls-remote` on any URL it is given. The task routes that
+# approve a change its pull request holds ask approve: its merge, a decision on a held review, and its workflow
+# change's push (tasks/service.py loads each with store.get_to_approve).
+CHANGES_ON_READ = frozenset({"/v1/config/skills/source"})
+APPROVES = frozenset(
+    {
+        ("POST", "/v1/tasks/{task_id}/merge"),
+        ("POST", "/v1/tasks/{task_id}/reviews/{round_no}/findings/{finding}/dismiss"),
+        ("POST", "/v1/tasks/{task_id}/reviews/{round_no}/proceed"),
+        ("POST", "/v1/tasks/{task_id}/review/claim"),
+        ("POST", "/v1/tasks/{task_id}/review/release"),
+        ("POST", "/v1/tasks/{task_id}/review/verdict"),
+        ("POST", "/v1/tasks/{task_id}/workflow-change/approve"),
+    }
+)
+# The methods that change nothing.
+READS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# The events about no goal that an area holds, by type: the Audit page's changes by people. A person reads one when
+# their role reads its area, and a configuration's change when they read its kind too (its payload's `kind`).
+CONFIG_CHANGED = "config_changed"
+AUDITED: dict[str, str] = {
+    CONFIG_CHANGED: AUDIT_CHANGES,
+    "kill_switch_changed": AUDIT_CHANGES,
+    "user_invited": AUDIT_USERS,
+    "user_role_changed": AUDIT_USERS,
+    "user_deprovisioned": AUDIT_USERS,
+}
+
+
+def _under(path: str, prefix: str) -> bool:
+    """Whether a path is this one or lies under it."""
+    return path == prefix or path.startswith(prefix + "/")
+
+
+def area_of(path: str) -> str | None:
+    """The area a request's path is about (PATHS), or None for a path about no area of the table: a goal's or a
+    task's, whose stores decide, a person's own, or a list every user reads. A path the table does not name under
+    /v1/admin, /v1/sysadmin or a configuration kind is UNLISTED."""
+    if path == CONFIG:
+        return None
+    for known in _NEAREST_FIRST:
+        if _under(path, known):
+            return PATHS[known]
+    if path.startswith(CONFIG + "/"):
+        kind = path.split("/")[3]
+        if kind in OPEN_CONFIG:
+            return None
+        return kind if kind in CONFIG_KINDS else UNLISTED
+    return UNLISTED if any(_under(path, prefix) for prefix in SYSADMIN_PREFIXES) else None
+
+
+def _fits(pattern: str, path: str) -> bool:
+    """Whether a path is a route's, whose parts in braces take any one part."""
+    wanted, given = pattern.split("/"), path.split("/")
+    return len(wanted) == len(given) and all(
+        part == found or (part.startswith("{") and part.endswith("}") and bool(found))
+        for part, found in zip(wanted, given)
+    )
+
+
+def wanted(method: str, path: str) -> str:
+    """The level a request needs: read for a method that changes nothing, change for any other, and the level
+    CHANGES_ON_READ or APPROVES says for the requests they list."""
+    if path in CHANGES_ON_READ:
+        return CHANGE
+    if any(method == listed and _fits(pattern, path) for listed, pattern in APPROVES):
+        return APPROVE
+    return READ if method in READS else CHANGE
+
+
+def asks(method: str, path: str) -> tuple[str, str] | None:
+    """The area a request is about and the level it needs, or None for a request about no area of the table."""
+    found = area_of(path)
+    return None if found is None else (found, wanted(method, path))
+
+
+def levels_of(role: str, user: str) -> dict[str, str]:
+    """Each area's level for this person, in this role, as GET /v1/me serves them to the console, which reads them
+    and never works access out from a role. A goal area's level is the one a read of the goal gives (WHILE_READING);
+    each goal's row carries the asker's level for it besides."""
+    return {found: level(role, found, user, reading=True) for found in TABLE if found != UNLISTED}
 
 
 def is_trusted(user: str) -> bool:

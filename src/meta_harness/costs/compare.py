@@ -28,7 +28,7 @@ from typing import Any, Callable
 from ai_api_unified.pricing.pricing_registry import get_model_pricing
 from fastapi import Depends, FastAPI, Query
 
-from meta_harness import db, errors, fallback, inbound, owners
+from meta_harness import db, errors, fallback, owners
 from meta_harness.config.models import ENGINE_FOR_PROVIDER
 from meta_harness.costs import machine, model_source, run_usage, store
 from meta_harness.work import Work
@@ -258,25 +258,23 @@ def compare(
     }
 
 
-def register(app: FastAPI, admin: Callable[..., bool], cloud_connected: Callable[[], bool]) -> None:
-    """Adds GET /v1/costs/harnesses. cloud_connected answers whether the Google Cloud bill is read."""
+def register(app: FastAPI, operator: Callable[..., str], cloud_connected: Callable[[], bool]) -> None:
+    """Adds GET /v1/costs/harnesses, which only whoever reads the comparison reaches (access_levels.HARNESS_COMPARISON,
+    held by every service's app: auth.held_to_table). cloud_connected answers whether the Google Cloud bill is
+    read."""
 
     @app.get("/v1/costs/harnesses")
     def costs_against_harnesses(
         start: date | None = Query(default=None, alias="from"),
         end: date | None = Query(default=None, alias="to"),
         source: str | None = Query(default=None, pattern="^model$"),
-        is_admin: bool = Depends(admin),
+        who: str = Depends(operator),
     ) -> dict:
         """What the work from one day to another cost on Muxxy, and what the same work would have cost on each
-        other coding harness. Only an admin sees it, since it counts every user's work and the cloud bill. With
+        other coding harness. Only a sysadmin sees it, since it counts every user's work and the cloud bill. With
         source=model, Muxxy's cost is its AI calls alone and the days run to the day asked for. Otherwise it adds
         the cloud bill, and when the bill is read the days end at the last full day it covers; asked_to is the day
         asked for, and days is empty when the bill does not reach the first day yet."""
-        if not is_admin:
-            raise inbound.NotAllowed(
-                "only an admin can see the comparison with other harnesses. Ask an admin to open it"
-            )
         last = end or datetime.now(UTC).date()
         first = start or last - timedelta(days=29)
         if first > last or (last - first).days > MAX_DAYS:

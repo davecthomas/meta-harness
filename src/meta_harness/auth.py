@@ -8,8 +8,9 @@ and event. In the cloud the values come from Secret Manager.
 import hmac
 
 from fastapi import Header
+from starlette.requests import HTTPConnection
 
-from meta_harness import environment, errors, owners
+from meta_harness import access_levels, environment, errors, owners
 
 
 class NoKey(errors.YoursToFix):
@@ -64,9 +65,38 @@ def not_system(actor: str | None) -> None:
         raise NotAllowed(f"{actor!r} is the name of Muxxy's own goals. Send your own name as who is acting")
 
 
-def admin_only(role: str | None = Header(default=None, alias="X-MH-Role")) -> None:
-    """Refuses a console user who is not an admin. The edge names the role of who it acts for on every request
-    it forwards; a service or an operator key acting for itself sends none. The edge checks the role first:
-    this is the same rule held where the change is made, so a mistake in the edge's path rules is not enough."""
-    if role is not None and role != "admin":
-        raise NotAllowed("only an admin may do this; an admin can change your role")
+def table_refusal(who: str, role: str, method: str, path: str) -> NotAllowed | None:
+    """The error for a request about an area of the access table (access_levels.py) that the person, in this role,
+    does not hold at the level the request needs, or None when they do or it is about no area. The edge asks it of
+    every request it forwards or answers, and every service's routes ask it again (held_to_table), of the same path,
+    so the two never disagree. Every change in the table is a sysadmin's, so the error names them."""
+    found = access_levels.asks(method, path)
+    if found is None:
+        return None
+    area, wanted = found
+    held = access_levels.level(role, area, who)
+    if access_levels.at_least(held, wanted):
+        return None
+    if access_levels.at_least(held, access_levels.READ):
+        return NotAllowed(
+            f"{who or 'You'} can read this, but not change it.", "Only a sysadmin can change it. Ask a sysadmin."
+        )
+    return NotAllowed(f"{who or 'You'} cannot see this.", "Only a sysadmin can see it. Ask a sysadmin.")
+
+
+def held_to_table(
+    connection: HTTPConnection,
+    role: str | None = Header(default=None, alias="X-MH-Role"),
+    actor: str | None = Header(default=None, alias="X-MH-Actor"),
+) -> None:
+    """Refuses a console user a request about an area of the access table their role does not hold at the level it
+    needs (table_refusal). Every service's app depends on it, so it holds every route. The edge names the role of who
+    it acts for on every request it forwards; a service or an operator key acting for itself sends none, and passes.
+    The edge checks first: this is the same rule held where the change is made, so a mistake in the edge is not
+    enough. A WebSocket is no read: it asks the level of a change."""
+    if role is None:
+        return
+    method = str(connection.scope.get("method") or "WEBSOCKET")
+    refused = table_refusal(actor or "", access_levels.role_of(role), method, connection.scope["path"])
+    if refused is not None:
+        raise refused

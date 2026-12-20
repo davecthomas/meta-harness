@@ -26,7 +26,7 @@ from typing import Any, Callable, Literal
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness import auth, owners
+from meta_harness import owners
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 from meta_harness import errors
@@ -303,19 +303,20 @@ def signed_in(conn: psycopg.Connection, email: str, first_name: str | None = Non
 
 
 def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
-    """Adds the users routes. The edge lets only an admin reach them."""
+    """Adds the users routes. Only a sysadmin reaches them (access_levels.USERS), and invite domains, which every
+    user reads (access_levels.INVITES). The seed and the sign-in report are the edge's own calls, with its key."""
 
     def refused(err: Exception) -> errors.MuxxyError:
         if isinstance(err, NotFound):
             return errors.NotThere(f"{err.args[0]} is not a user. Reload the Users page to see who is")
         return errors.NotNow(str(err))
 
-    @app.get("/v1/admin/users", dependencies=[Depends(auth.admin_only)])
+    @app.get("/v1/admin/users")
     def users(who: str = Depends(operator)) -> dict:
         with app.state.pool.connection() as conn:
             return {"users": list_users(conn)}
 
-    @app.post("/v1/admin/users", status_code=201, dependencies=[Depends(auth.admin_only)])
+    @app.post("/v1/admin/users", status_code=201)
     def invite_user(body: InviteIn, who: str = Depends(operator)) -> dict:
         try:
             with app.state.pool.connection() as conn:
@@ -326,13 +327,13 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
         events.emit("user_invited", {"email": user["email"], "role": user["role"]}, actor=who, schema_version=2)
         return user
 
-    @app.get("/v1/admin/invite-domains", dependencies=[Depends(auth.admin_only)])
+    @app.get("/v1/admin/invite-domains")
     def invite_domains(who: str = Depends(operator)) -> dict:
         """The email domains a user may be invited from."""
         with app.state.pool.connection() as conn:
             return {"domains": domains(conn)}
 
-    @app.put("/v1/admin/invite-domains", dependencies=[Depends(auth.admin_only)])
+    @app.put("/v1/admin/invite-domains")
     def set_invite_domains(body: DomainsIn, who: str = Depends(operator)) -> dict:
         """Replace the domains a user may be invited from. Users already invited keep their access."""
         with app.state.pool.connection() as conn:
@@ -363,7 +364,7 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
             )
         return {"email": email.lower()}
 
-    @app.patch("/v1/admin/users/{email}", dependencies=[Depends(auth.admin_only)])
+    @app.patch("/v1/admin/users/{email}")
     def change_role(email: str, body: RoleIn, who: str = Depends(operator)) -> dict:
         try:
             with app.state.pool.connection() as conn:
@@ -375,7 +376,7 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
             events.emit("user_role_changed", changed, actor=who)
         return user
 
-    @app.delete("/v1/admin/users/{email}", dependencies=[Depends(auth.admin_only)])
+    @app.delete("/v1/admin/users/{email}")
     def deprovision_user(email: str, who: str = Depends(operator)) -> dict:
         try:
             with app.state.pool.connection() as conn:

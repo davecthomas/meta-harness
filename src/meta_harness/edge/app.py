@@ -41,13 +41,17 @@ here. The edge signs operators in itself, with Google:
 With MH_GOOGLE_CLIENT_ID unset (locally), MH_CONSOLE_DEV_IDENTITY names the
 operator and there is no sign-in.
 
-GET /v1/me answers who is signed in and their roles; GET /auth/config, the OAuth client id.
+GET /v1/me answers who is signed in, their role, and their level for each area of the access table
+(access_levels.py), which the console reads and never works out from a role; `roles` stays beside them for consoles
+from before. GET /auth/config, the OAuth client id.
 
 Who may use the console, and who is an admin, are the planner's users, which
 an admin changes on the console's Users page (meta_harness.edge.directory).
 MH_CONSOLE_OPERATORS and MH_CONSOLE_ADMINS are the first access list: they
-decide until the planner has users, and seed them. A regular user gets 403 on configuration writes, kill
-switch writes and every /v1/admin path, which the edge serves itself:
+decide until the planner has users, and seed them. Each request is held to the access table (access_levels.py): a
+person reads an area their role reads and changes one it changes, and gets 403 with who can for any other
+(auth.table_refusal). So a regular user reads most configuration and changes none of it, and reads no user's
+statistics. Every service's routes hold the same rule. The edge serves two areas itself:
 GET /v1/admin/deploys says what is deployed, and GET /v1/admin/logs reads the
 VM's services' and the edge's logs from Cloud Logging (meta_harness.edge.logs).
 """
@@ -69,7 +73,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
-from meta_harness import fallback, said
+from meta_harness import access_levels, auth, fallback, said
 from meta_harness import __version__, remote, retrying
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.slow import SlowReads
@@ -185,17 +189,6 @@ def sysadmins_from_env() -> set[str]:
     """MH_SYSADMINS: the only accounts that may be an admin, whatever role a user's record holds. The
     deployment sets it, so nobody becomes a sysadmin from inside the console. Empty: the users' roles decide."""
     return {a.strip().lower() for a in environment.MH_SYSADMINS().split(",") if a.strip()}
-
-
-# Writes only an admin may make, by path prefix. Every /v1/admin path is an admin's, whatever the method.
-ADMIN_WRITES = ("/v1/config", "/v1/kill-switch")
-
-
-def admin_only(method: str, path: str) -> bool:
-    """Whether a request needs the admin role."""
-    if path in ("/v1/admin", "/v1/sysadmin") or path.startswith(("/v1/admin/", "/v1/sysadmin/")):
-        return True
-    return method in WRITE_METHODS and any(path == p or path.startswith(p + "/") for p in ADMIN_WRITES)
 
 
 # Calls only a control-plane service makes. The edge forwards with its service key, so it refuses these from a
@@ -465,8 +458,8 @@ def create_app(
 
     def is_admin(who: str) -> bool:
         """Whether this user is the deployment's sysadmin: an admin by their record, and one of MH_SYSADMINS
-        when the deployment names any. The admin pages, configuration, the kill switch and the sysadmin console
-        are theirs alone."""
+        when the deployment names any. What else their role reads and changes is the access table's
+        (access_levels.py)."""
         return users.is_admin(who) and (not only or who in only)
 
     def as_user(request: Request) -> bool:
@@ -476,19 +469,21 @@ def create_app(
             return False
         return session_claims(request.cookies.get(SESSION_COOKIE, ""), signing_key).get("view") == "user"
 
-    def admin_now(request: Request, who: str) -> bool:
-        """Whether this request is an admin's: the user is one, and is not viewing as a regular user. Every
-        admin check on a request uses this, so the view is held here and in the services, not only on the
-        page."""
-        return is_admin(who) and not as_user(request)
+    def refused_by_table(request: Request, who: str) -> Response | None:
+        """The 403 for a request about an area of the access table the person's role does not hold at the level it
+        needs, or None (auth.table_refusal). Every check of a request uses this with the role it sends (role_of), so a
+        sysadmin's view as a regular user is held here and in the services, not only on the page. It reads the path
+        the edge forwards, so a service's own check of the same table answers the same."""
+        refused = auth.table_refusal(who, role_of(who, as_user(request)), request.method, request.scope["path"])
+        return None if refused is None else private(JSONResponse({"detail": str(refused)}, status_code=403))
 
     def role_of(who: str, viewing_as_user: bool) -> str:
         """The role a service is told the user has (X-MH-Role): admin for the sysadmin, muxxy_dev for a Muxxy dev,
         and user for anyone else, a sysadmin viewing the console as a regular user included. A service reads what
         else the role lets the user read and change (access_levels.py)."""
         if is_admin(who):
-            return "user" if viewing_as_user else "admin"
-        return "muxxy_dev" if users.role(who) == "muxxy_dev" else "user"
+            return access_levels.USER if viewing_as_user else access_levels.ADMIN
+        return access_levels.MUXXY_DEV if users.role(who) == access_levels.MUXXY_DEV else access_levels.USER
 
     app = FastAPI(title="meta-harness edge", docs_url=None, redoc_url=None)
     said.install_scrubber(app)
@@ -674,8 +669,16 @@ def create_app(
         who, denied = signed_in(request)
         if denied:
             return denied
-        roles = ["operator", "admin", "sysadmin"] if admin_now(request, who) else ["operator"]
-        found: dict[str, Any] = {"identity": who, "roles": roles}
+        # The role and each area's level for it, a sysadmin viewing as a regular user's as a user's. `roles` is what
+        # consoles from before them read.
+        role = role_of(who, as_user(request))
+        roles = ["operator", "admin", "sysadmin"] if role == access_levels.ADMIN else ["operator"]
+        found: dict[str, Any] = {
+            "identity": who,
+            "roles": roles,
+            "role": role,
+            "areas": access_levels.levels_of(role, who),
+        }
         if is_admin(who) and verify is not None:
             # A sysadmin may view the console as a regular user, and is told when they are.
             found["view"] = "user" if as_user(request) else "sysadmin"
@@ -725,9 +728,11 @@ def create_app(
     def version(request: Request) -> Response:
         """What runs: the version every shipping pull request bumps, and the commit, which tells apart deployments
         of one version. MH_COMMIT is the deployed commit; locally, the checkout's."""
-        _, denied = signed_in(request)
+        who, denied = signed_in(request)
         if denied:
             return denied
+        if refused := refused_by_table(request, who):
+            return refused
         return private(JSONResponse({"version": __version__, "commit": deployed_commit()}))
 
     @app.get("/v1/admin/logs")
@@ -750,13 +755,8 @@ def create_app(
         who, denied = await asyncio.to_thread(signed_in, request)
         if denied:
             return denied
-        if not admin_now(request, who):
-            return private(
-                JSONResponse(
-                    {"detail": f"{who} is not an admin, and only an admin may do this. Ask an admin to do it"},
-                    status_code=403,
-                )
-            )
+        if refused := refused_by_table(request, who):
+            return refused
         try:
             since, until = time_range(minutes, start, end)
             people = user_keys.emails_by_id(users.emails())
@@ -792,13 +792,8 @@ def create_app(
         who, denied = signed_in(request)
         if denied:
             return denied
-        if not admin_now(request, who):
-            return private(
-                JSONResponse(
-                    {"detail": f"{who} is not an admin, and only an admin may do this. Ask an admin to do it"},
-                    status_code=403,
-                )
-            )
+        if refused := refused_by_table(request, who):
+            return refused
         return private(
             JSONResponse(
                 {
@@ -837,13 +832,8 @@ def create_app(
                     status_code=403,
                 )
             )
-        if admin_only(request.method, request.url.path) and not admin_now(request, who):
-            return private(
-                JSONResponse(
-                    {"detail": f"{who} is not an admin, and only an admin may do this. Ask an admin to do it"},
-                    status_code=403,
-                )
-            )
+        if refused := refused_by_table(request, who):
+            return refused
         if request.url.path.startswith(USERS_PATH):
             # The seed and the sign-in report are the edge's own calls, never a browser's.
             if request.url.path.endswith(("/seed", "/signed-in")):
