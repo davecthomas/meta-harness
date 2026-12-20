@@ -881,21 +881,26 @@ def _fell_back(setting: Setting, given: Any, default: Any, reasons: list[str]) -
     )
 
 
-def value(key: str) -> Any:
+def value(key: str, *, settled: bool = False) -> Any:
     """A setting as a reader uses it now: the active Advanced document's value, else its default. A value the check
     refuses reads as the default, and is logged and listed in what needs the operator until a sysadmin saves one it
     takes, and so does a default held to the range (default_of) while it is in force. A document that cannot be read
-    answers the default, the lower side of every cap, and never raises."""
+    answers the default, the lower side of every cap, and never raises.
+
+    settled: read the committed documents with store.settled_document, which seeds nothing and takes no lock. A
+    reader that may run while its own caller holds an uncommitted seed of a kind, such as the text a save writes on
+    a fresh database (display.py), passes it: the usual read would wait on that seed for good."""
     from meta_harness.config import store
 
     setting = SETTINGS[key]
+    read = store.settled_document if settled else store.current_document
     try:
         default, held_from = default_of(setting)
     except Exception:  # noqa: BLE001 - a default read from a document that cannot be read answers the shipped one
         default, held_from = setting.default(), None
     try:
-        document = store.current_document(KIND)
-        others = {kind: store.current_document(kind) for kind in setting.reads}
+        document = read(KIND)
+        others = {kind: read(kind) for kind in setting.reads}
     except Exception:  # noqa: BLE001 - an unreadable document answers the default, as a setting left out does
         return default
     found, reasons = resolved(setting, document, others)

@@ -29,7 +29,8 @@ def _settings(monkeypatch, document: dict) -> list[str]:
         asked.append(kind)
         return document if kind == "advanced" else {}
 
-    monkeypatch.setattr(store, "current_document", current)
+    # display.py reads settled (store.settled_document), so a caller holding a seed never waits on it.
+    monkeypatch.setattr(store, "settled_document", current)
     return asked
 
 

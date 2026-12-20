@@ -279,3 +279,22 @@ def test_settings_that_moved_after_the_seed_are_copied_once_from_the_kinds_they_
         assert advanced.add_moved(conn) == []
     store._cache.clear()
     assert advanced.value("max_split_parts") == advanced.SETTINGS["max_split_parts"].default()
+
+
+def test_display_reads_its_settings_at_once_inside_a_transaction_that_holds_the_advanced_seed(monkeypatch):
+    """A value written inside a transaction that has just seeded the Advanced kind on a fresh database, such as a
+    save's reasons or a task's, reads the display settings at once: display.py reads them settled, with no seed and
+    no lock. The usual read would seed the kind again on a second connection and wait on this one's lock for good."""
+    import threading
+
+    from meta_harness import display
+
+    monkeypatch.setattr(display, "_held", None)
+    read: list[tuple[str, str]] = []
+    with db.connect() as conn:
+        with conn.transaction():
+            store.active(conn, advanced.KIND)
+            reader = threading.Thread(target=lambda: read.append(display.settings()), daemon=True)
+            reader.start()
+            reader.join(timeout=10)
+    assert read == [(display.DEFAULT_LOCALE, display.DEFAULT_TIME_ZONE)]

@@ -7,7 +7,10 @@ Muxxy's own words, such as "Today" or "5 minutes ago", stay English. The console
 with console/src/display.ts, in the viewer's own time zone.
 
 The two settings are read through `advanced.value`, as every reader of an Advanced setting reads them, so a stored
-value that no longer works reads as the default and is listed in what needs the operator. One read lasts
+value that no longer works reads as the default and is listed in what needs the operator. They are read settled: the
+committed documents, with no seed and no lock. A value is often written inside a transaction that has just seeded a
+configuration kind on a fresh database, such as a save's reasons or a task's, and the usual read would wait on that
+seed for good. One read lasts
 HELD_SECONDS, since a page or a log line can write hundreds of values. Where there is no database, as in a unit
 test or the command line, `advanced.value` answers the default. Workflow code must do no I/O and stay
 deterministic, so a Temporal workflow writes with the defaults and never reads the settings.
@@ -69,7 +72,7 @@ def settings() -> tuple[str, str]:
 
     _reading.on = True
     try:
-        locale, zone = str(advanced.value("locale")), str(advanced.value("time_zone"))
+        locale, zone = str(advanced.value("locale", settled=True)), str(advanced.value("time_zone", settled=True))
     finally:
         _reading.on = False
     _held = (now, locale, zone)
