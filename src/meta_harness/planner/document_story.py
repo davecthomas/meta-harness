@@ -14,7 +14,7 @@ import logging
 import re
 from typing import Any
 
-from meta_harness import db, said
+from meta_harness import db, errors, said
 from meta_harness.planner import actions, document_fix, document_review, goal_types, review_run, store
 
 log = logging.getLogger("meta_harness.planner")
@@ -104,13 +104,15 @@ def merging(goal_id: str, fixes: list[document_fix.Fix], tasks: Any) -> frozense
 
     try:
         _, asked = needs.by_id(goal_id, tasks)
-    except Exception as err:  # noqa: BLE001 - the story is told without it
+    except errors.OutsideError as err:  # the Task API did not answer: the story is told without it
         log.warning(
             "could not read the needs for goal %s's document story: %s", goal_id, err, extra={"problem": "outside"}
         )
         return frozenset()
     return frozenset(
-        need["task_id"] for need in asked if need["action"] == actions.MERGE and need["task_id"] in under_way
+        str(need["task_id"])
+        for need in asked
+        if need.get("action") == actions.MERGE and need.get("task_id") in under_way
     )
 
 
