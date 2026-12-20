@@ -12,8 +12,9 @@
     PUT  /v1/sysadmin/health/{signature}/kind         set its kind, which every sweep keeps for the signature, or
                                                       give it back to the rules with none
 
-The problems are the deployment's, so only a sysadmin reads or changes them: the edge lets only a sysadmin reach
-/v1/sysadmin, and admin_only holds the same rule here (docs/technical-design.md).
+The problems are the deployment's: a sysadmin reads and changes them, and a Muxxy dev reads them to steer the goals
+that fix them (access_levels.HEALTH). The edge holds each route to the access table, and so does the planner's app
+(auth.held_to_table).
 """
 
 import asyncio
@@ -25,7 +26,7 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel, Field
 
 from meta_harness.work import Work
-from meta_harness import auth, db, outbound, outside
+from meta_harness import db, outbound, outside
 from meta_harness.health import causes, destination, filing, moves, rules, store, verifying
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions, aside_api, self_healing
@@ -117,7 +118,7 @@ def register(
     tasks: Any = None,
     apps: Any = None,
 ) -> None:
-    """Adds the Health page's routes. The edge lets only a sysadmin reach them; admin_only holds the rule too.
+    """Adds the Health page's routes, which the access table holds (access_levels.HEALTH).
     tracker and events: what File issue and Send to the self-healing goal write to and record on. tasks: the Task
     API, which a send asks to retry the Self-healing system goal's ended task. apps: the deployment's GitHub Apps,
     whose own pages a card's button opens; None leaves the button on the general page."""
@@ -126,7 +127,7 @@ def register(
         # A route that works in a thread has no event loop of its own: the read runs in one made for it.
         return destination.app_pages(lambda: asyncio.run(apps.pages())) if apps is not None else {}
 
-    @app.get("/v1/sysadmin/health-assignee", dependencies=[Depends(auth.admin_only)])
+    @app.get("/v1/sysadmin/health-assignee")
     def assignee(who: str = Depends(operator)) -> dict:
         """Who System health's issues go to now, for the settings page: the account, and whether it is the
         sysadmin's own, matched by email while none is picked. An empty account means none is picked and none
@@ -137,7 +138,7 @@ def register(
             raise inbound.NotReady(f"the System health settings could not be read: {err}. Reload the page") from err
         return {"account": settings.assignee, "matched": settings.assignee_matched}
 
-    @app.get("/v1/sysadmin/health-preview", dependencies=[Depends(auth.admin_only)])
+    @app.get("/v1/sysadmin/health-preview")
     def preview(
         per_day: int = Query(ge=1, le=1_000_000),
         spread: int = Query(ge=1, le=1_000_000),
@@ -149,7 +150,7 @@ def register(
         with app.state.pool.connection() as conn:
             return store.preview(conn, rules.Lines(per_day=per_day, spread=spread, hours=hours))
 
-    @app.get("/v1/sysadmin/health", dependencies=[Depends(auth.admin_only)])
+    @app.get("/v1/sysadmin/health")
     def health(who: str = Depends(operator)) -> dict:
         """Every problem of the last week, by kind, defect first, high before normal, with the buttons its row
         offers. repo: where its code is, for a link to the line; label: the one each filed issue carries; kinds and
@@ -195,7 +196,7 @@ def register(
             "summaries_wait": _summaries_wait(),
         }
 
-    @app.post("/v1/sysadmin/health/{signature}/file", dependencies=[Depends(auth.admin_only)])
+    @app.post("/v1/sysadmin/health/{signature}/file")
     async def file_issue(signature: str, who: str = Depends(operator)) -> dict:
         """Files the problem as an issue in the System health settings' tracker, or links it to the open issue
         that already holds its signature, with a comment carrying the new counts."""
@@ -220,7 +221,7 @@ def register(
             ) from None
         return {"signature": signature, "state": rules.FILED, **filed}
 
-    @app.post("/v1/sysadmin/health/{signature}/send", dependencies=[Depends(auth.admin_only)])
+    @app.post("/v1/sysadmin/health/{signature}/send")
     async def send(signature: str, who: str = Depends(operator)) -> dict:
         """Sends a filed problem that waits for a sysadmin to the Self-healing system goal: the row stops holding it
         (store.send), the goal's ended task on its issue goes back to work, and the issue gets System health's
@@ -256,7 +257,7 @@ def register(
             raise errors.OutsideError(str(err)) from None
         return {"signature": signature, "state": moved.state, "goal_id": goal_id, "retried": retried}
 
-    @app.post("/v1/sysadmin/health/{signature}/dismiss", dependencies=[Depends(auth.admin_only)])
+    @app.post("/v1/sysadmin/health/{signature}/dismiss")
     def dismiss(signature: str, body: Dismissal, who: str = Depends(operator)) -> dict:
         """Dismisses the problem for the time picked, with the sysadmin's reason. It comes back when that time
         ends, or when it reaches high after a dismissal that was not for good. A press on a cause's card
@@ -274,7 +275,7 @@ def register(
         _recorded(events, moved, "a sysadmin dismissed it")
         return {"signature": signature, "state": rules.DISMISSED}
 
-    @app.post("/v1/sysadmin/health/{signature}/undismiss", dependencies=[Depends(auth.admin_only)])
+    @app.post("/v1/sysadmin/health/{signature}/undismiss")
     def undismiss(signature: str, who: str = Depends(operator)) -> dict:
         """Undoes the problem's dismissal: it is seen again, and suggested at once when it is a defect. A press on
         a cause's card undoes it for every problem on it."""
@@ -291,7 +292,7 @@ def register(
         _recorded(events, moved, "a sysadmin undid its dismissal")
         return {"signature": signature}
 
-    @app.put("/v1/sysadmin/health/{signature}/kind", dependencies=[Depends(auth.admin_only)])
+    @app.put("/v1/sysadmin/health/{signature}/kind")
     def choose_kind(signature: str, body: KindChoice, who: str = Depends(operator)) -> dict:
         """Sets the problem's kind. Muxxy keeps that choice for the signature from then on, over its rules. With
         no kind, the rules decide again. A press on a cause's card sets it for every problem on it."""

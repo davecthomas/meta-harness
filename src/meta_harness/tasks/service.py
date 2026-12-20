@@ -433,7 +433,8 @@ def create_app(
         finally:
             app.state.pool.close()
 
-    app = FastAPI(title="meta-harness task service", lifespan=lifespan)
+    # Every route is held to the access table (auth.held_to_table).
+    app = FastAPI(title="meta-harness task service", lifespan=lifespan, dependencies=[Depends(auth.held_to_table)])
     said.install_scrubber(app)
 
     def within_ceiling(max_usd: Decimal | None) -> None:
@@ -1037,13 +1038,14 @@ def create_app(
     @app.get("/v1/reviewers")
     def reviewers_table(days: int = Query(30, ge=1, le=365), who: Caller = Depends(caller)) -> dict:
         """How each reviewer's findings turned out over the last `days`: rounds, findings, fixed, not fixed,
-        dismissed and never judged, and what its review runs cost (tasks/reviewers.py). Read from the events."""
+        dismissed and never judged, and what its review runs cost (tasks/reviewers.py). Read from the events, and
+        counting only the tasks the asker reads with their cost (store.readable_figures)."""
         until = datetime.now(timezone.utc)
         since = until - timedelta(days=days)
         with inbound.reading("the review events", "Reload to try again"):
             recorded = pages.every(events.read, event_type=",".join(reviewers.EVENT_TYPES))
         with app.state.pool.connection() as conn:
-            mine = store.seen(conn, sorted({e["task_id"] for e in recorded if e.get("task_id")}))
+            mine = store.readable_figures(conn, sorted({e["task_id"] for e in recorded if e.get("task_id")}))
         return {
             "since": since.isoformat(),
             "until": until.isoformat(),

@@ -6,11 +6,11 @@ import json
 
 import pytest
 from psycopg.types.json import Jsonb
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from meta_harness import said as plain_words
-from meta_harness import db, migrations
+from meta_harness import auth, db, inbound, migrations
 from meta_harness.config import api as config_api
 from meta_harness.config import ai_models, kinds, store
 from meta_harness.run_service import routing
@@ -57,7 +57,8 @@ class Events:
 @pytest.fixture
 def client():
     events = Events()
-    app = FastAPI()
+    # Held to the access table, as every service's app is.
+    app = FastAPI(dependencies=[Depends(auth.held_to_table)])
     plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     app.state.pool = db.pool()
     app.include_router(config_api.router(lambda: app.state.pool, lambda: "op@example.com", events))
@@ -850,15 +851,54 @@ def test_restart_checks_is_on_or_off_and_a_policy_stored_with_more_still_reads_a
     assert fallback.DEFAULTED == {} and sent[-1] == {}
 
 
-def test_only_a_sysadmin_reads_configuration_or_its_history(client):
-    """Configuration names every repo, the trackers' site and who saved each version: a user reads none of it."""
-    user, admin = {"X-MH-Role": "user"}, {"X-MH-Role": "admin"}
-    for path in ("/v1/config", "/v1/config/repos", "/v1/config/task_policy/versions"):
-        refused = client.get(path, headers=user)
-        assert refused.status_code == 403, path
-        assert "only an admin may do this" in refused.json()["detail"]
-        assert client.get(path, headers=admin).status_code == 200, path
-        # A service or an operator key acting for itself names no role, and reads as before.
+@pytest.fixture
+def as_planner(client):
+    """The configuration API as the planner serves it: the edge's key names who is asking and their role, so a
+    request runs as their work (inbound.identify)."""
+    events = Events()
+    caller = inbound.identify({"svc-key": "edge"}, always_a_user=True)
+
+    async def operator(who: inbound.Caller = Depends(caller)) -> str:
+        return who.actor
+
+    app = FastAPI(dependencies=[Depends(auth.held_to_table)])
+    plain_words.install_scrubber(app)
+    app.state.pool = db.pool()
+    app.include_router(config_api.router(lambda: app.state.pool, operator, events))
+    with TestClient(app) as test_client:
+        yield test_client
+    app.state.pool.close()
+
+
+def _as(role: str) -> dict[str, str]:
+    return {"Authorization": "Bearer svc-key", "X-MH-Actor": "pat@example.com", "X-MH-Role": role}
+
+
+def test_each_role_reads_the_kinds_the_access_table_gives_it_and_only_a_sysadmin_changes_one(as_planner, client):
+    """A user and a Muxxy dev read most kinds, their versions and notes, and change none. The machine prices and
+    the other harnesses' prices are the sysadmin's alone, and the Self-healing settings are for a Muxxy dev too.
+    The list of kinds holds the kinds the asker reads."""
+    every = set(kinds.KINDS)
+    user_reads = every - {"other_harnesses", "machine_prices", "system_health"}
+    for role, reads in (("user", user_reads), ("muxxy_dev", user_reads | {"system_health"}), ("admin", every)):
+        listed = as_planner.get("/v1/config", headers=_as(role))
+        assert listed.status_code == 200, (role, listed.text)
+        assert {k["kind"] for k in listed.json()["kinds"]} == reads, role
+        for name in every:
+            for path in (f"/v1/config/{name}", f"/v1/config/{name}/versions"):
+                answer = as_planner.get(path, headers=_as(role))
+                assert answer.status_code == (200 if name in reads else 403), (role, path, answer.text)
+        changed = as_planner.put("/v1/config/repos", json={"document": {}}, headers=_as(role))
+        if role == "admin":
+            assert changed.status_code != 403, changed.text
+        else:
+            assert changed.status_code == 403 and changed.json()["detail"] == (
+                "pat@example.com can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin."
+            )
+    refused = as_planner.get("/v1/config/machine_prices", headers=_as("user"))
+    assert refused.json()["detail"] == "pat@example.com cannot see this. Only a sysadmin can see it. Ask a sysadmin."
+    # A service or an operator key acting for itself names no role, and reads and changes as before.
+    for path in ("/v1/config", "/v1/config/repos", "/v1/config/task_policy/versions", "/v1/config/machine_prices"):
         assert client.get(path).status_code == 200, path
 
 

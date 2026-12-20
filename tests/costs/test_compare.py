@@ -7,10 +7,10 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from meta_harness import db, fallback, migrations, said
+from meta_harness import auth, db, fallback, migrations, said
 from meta_harness.costs import compare, run_usage, store
 
 pytestmark = pytest.mark.db
@@ -172,10 +172,9 @@ def test_a_harness_is_refused_without_a_priced_model_and_falls_back_when_read(mo
 
 def test_only_an_admin_sees_the_comparison_and_it_ends_where_the_cloud_bill_does(clean):
     """The comparison ends at the bill's last full day: Nov 11's bill is still coming in, so Nov 10."""
-    app = FastAPI()
+    app = FastAPI(dependencies=[Depends(auth.held_to_table)])
     said.install_scrubber(app)
-    admin = {"yes": True}
-    compare.register(app, lambda: admin["yes"], lambda: True)
+    compare.register(app, lambda: "dave@example.com", lambda: True)
     with db.connect(autocommit=True) as conn:
         _costs(conn)
         store.record(
@@ -203,9 +202,12 @@ def test_only_an_admin_sees_the_comparison_and_it_ends_where_the_cloud_bill_does
         for harness in ai["harnesses"]:
             assert abs(harness["more"] - (harness["total"] / 13.0 - 1)) < 0.001, "more is against Muxxy's AI alone"
         assert client.get("/v1/costs/harnesses", params={"source": "cloud"}).status_code == 422
-        admin["yes"] = False
-        refused = client.get("/v1/costs/harnesses")
-        assert refused.status_code == 403 and "only an admin" in refused.text
+        refused = client.get("/v1/costs/harnesses", headers={"X-MH-Role": "user", "X-MH-Actor": "pat@example.com"})
+        assert (
+            refused.status_code == 403
+            and refused.json()["detail"]
+            == "pat@example.com cannot see this. Only a sysadmin can see it. Ask a sysadmin."
+        )
 
 
 def test_a_task_sent_back_numbers_its_runs_again_and_each_run_keeps_its_own_tokens(clean):

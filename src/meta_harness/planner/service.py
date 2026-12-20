@@ -1557,8 +1557,12 @@ def create_app(
                 tags={"goal_id": goal_id},
             )
 
+    # Every route is held to the access table (auth.held_to_table) before it waits for the lead, so a refused change
+    # waits for nothing.
     app = FastAPI(
-        title="meta-harness planner", lifespan=lifespan, dependencies=[Depends(inbound.changes_wait_for_the_lead)]
+        title="meta-harness planner",
+        lifespan=lifespan,
+        dependencies=[Depends(auth.held_to_table), Depends(inbound.changes_wait_for_the_lead)],
     )
     said.install_scrubber(app)
 
@@ -2295,7 +2299,7 @@ def create_app(
             names = await code_hosts.of().check_names(repo)
         return {"repo": repo, "checks": names}
 
-    @app.get("/v1/repos/available", dependencies=[Depends(auth.admin_only)])
+    @app.get("/v1/repos/available")
     async def available_repos(who: str = Depends(operator)) -> dict:
         """The repos the deployment's GitHub Apps are installed on and the registry does not list yet, and where
         to install an app on more."""
@@ -3506,7 +3510,7 @@ def create_app(
         await asyncio.to_thread(tell_running, goal_id, "pause", who)
         return goal_types.as_served(goal)
 
-    @app.post("/v1/goals/{goal_id}/stop", dependencies=[Depends(auth.admin_only)])
+    @app.post("/v1/goals/{goal_id}/stop")
     async def stop(goal_id: str, body: StopIn, who: str = Depends(operator)) -> dict:
         """A sysadmin stops another user's goal that reviews, plans or runs, for the reason they write: the one change
         a sysadmin may make to a goal they may not change (goal_moves.stop). The goal pauses, its tasks are told as at
@@ -3893,10 +3897,6 @@ def create_app(
     next_steps.register(app, operator, load, next_steps.NextSteps(tasks, events, next_steps_writer, tracker))
     start_items.register(app, operator, load, start_items.Starts(tracker, tasks, events, start_goal))
 
-    def admin(who: inbound.Caller = Depends(calling)) -> bool:
-        """Whether the caller is an admin: an operator key is, and the edge names the role of who it acts for."""
-        return who.admin
-
     def goal_or_none(goal_id: str) -> dict | None:
         if not goal_id:
             return None
@@ -3913,6 +3913,6 @@ def create_app(
         with app.state.pool.connection() as conn:
             return cost_facts.task_facts(conn, found, ends)
 
-    app.state.harvest_costs = costs_api.register(app, operator, admin, events, tasks, goal_or_none, task_facts)
+    app.state.harvest_costs = costs_api.register(app, operator, events, tasks, goal_or_none, task_facts)
 
     return app

@@ -28,7 +28,7 @@ import psycopg
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
-from meta_harness import auth, errors, owners, shown
+from meta_harness import access_levels, auth, errors, owners, shown
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import membership
 from meta_harness.planner import cost_facts, goal_types, planning_spend, store, watch
@@ -113,11 +113,11 @@ def fill(body: Any) -> list[str]:
     Muxxy's own, as the registry spells it.
 
     Raises:
-        auth.NotAllowed: The person asking is not a sysadmin.
+        auth.NotAllowed: The person asking may not change the system goals (access_levels.SYSTEM_GOAL).
         errors.YoursToFix: The request sets more than the budget per month and the level.
         errors.NotNow: System health's settings name no place a goal can watch, or Muxxy's own repo is not known.
     """
-    if owners.asking() is not None and not owners.asking_admin():
+    if not owners.changes_area(access_levels.SYSTEM_GOAL):
         raise auth.NotAllowed(ONLY_A_SYSADMIN)
     extra = sorted(body.model_fields_set - SENT)
     if body.watch.repos:
@@ -205,10 +205,10 @@ def _amount(value: Any) -> str | None:
 
 
 def register(app: FastAPI, operator: Callable[..., str], tasks: Any) -> None:
-    """Adds the read the card and the Fixing row share. The edge lets only a sysadmin reach /v1/sysadmin, and
-    admin_only holds the same rule here."""
+    """Adds the read the card and the Fixing row share. Whoever reads the system goals reads it: a sysadmin and a
+    Muxxy dev (the access table holds the route to access_levels.SYSTEM_GOAL)."""
 
-    @app.get("/v1/sysadmin/self-healing", dependencies=[Depends(auth.admin_only)])
+    @app.get("/v1/sysadmin/self-healing")
     async def self_healing(who: str = Depends(operator)) -> dict:
         """What the card sets: the label, the title, System health's tracker and project, and Muxxy's own repo
         ("" while the registry lacks it). goal: the open goal that watches the label, or null."""

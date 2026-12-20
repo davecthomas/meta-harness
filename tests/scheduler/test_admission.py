@@ -848,7 +848,9 @@ def test_the_kill_switch_api_takes_a_mode(repo):
             # The edge names the role of who it acts for: a regular console user is refused here too.
             user = {**headers, "X-MH-Role": "user"}
             refused = client.post("/v1/kill-switch", json={"mode": "stop"}, headers=user)
-            assert refused.status_code == 403 and "only an admin" in refused.json()["detail"]
+            assert refused.status_code == 403 and refused.json()["detail"] == (
+                "You can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin."
+            )
             assert client.get("/v1/kill-switch", headers=user).json()["engaged"] is False
     finally:
         set_draining(False, "test", "reset")

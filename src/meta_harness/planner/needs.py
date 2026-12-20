@@ -24,7 +24,6 @@ be stuck. The planner's `watch` pass reads the whole list on a pace and tells ea
 `needs_changed` event.
 """
 
-from meta_harness import inbound
 import asyncio
 import contextvars
 import json
@@ -37,7 +36,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import access_levels, auth, db, github_user, kept, outside, owners
+from meta_harness import access_levels, db, github_user, kept, outside, owners
 from meta_harness import said as plain_words
 from meta_harness.planner import membership
 from meta_harness.planner import (
@@ -103,7 +102,8 @@ def for_reader(goal: dict, found: list[dict], tasks: list[dict] | None = None) -
     if held == access_levels.APPROVE:
         by_id = {str(task.get("id")): task for task in tasks or []}
         found = [need for need in found if actions.approves(need, by_id.get(str(need.get("task_id") or "")))]
-    if not owners.asking_admin():
+    # Choosing a pick-up status is a change of the trackers configuration.
+    if not owners.changes_area("trackers"):
         found = [need for need in found if need["action"] != actions.CHOOSE_PICKUP]
     if str(goal.get("acts_as") or "").strip().lower() == reader.strip().lower():
         return found
@@ -377,7 +377,8 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
             log.warning("could not read the services' settings reports: %s", err, extra={"problem": "outside"})
             found += [{**n, "goal": ""} for n in _unreadable("settings reports", err)]
         found += [{**need, "goal": ""} for need in unmoved_part(events)]
-    if owners.asking_admin():
+    # Filing, sending and dismissing a problem are changes of Muxxy Health, which a Muxxy dev only reads.
+    if owners.asking() is not None and owners.changes_area(access_levels.HEALTH):
         found += health_part()
     # Held work is in no need, whatever listed it: the served list is the last word.
     waits = {item["task_id"] for item in held if item["task_id"]} | {item["ref"] for item in held if item["ref"]}
@@ -419,7 +420,7 @@ def unmoved_part(events: Any) -> list[dict]:
     """The issues Muxxy filed that wait before their project's pick-up status (filings.unmoved), and that no open
     goal holds. Only a sysadmin is told: the issues are the deployment's, and the fix is in the trackers
     configuration. One an open goal holds is asked about on that goal's page, to its owner (filings.unmoved_of)."""
-    if owners.asking() is not None and not owners.asking_admin():
+    if not owners.changes_area("trackers"):
         return []
     try:
         found = filings.unmoved(events)
@@ -551,12 +552,13 @@ _informs_down = threading.Event()
 
 
 def informing(events: Any, who: str) -> list[dict]:
-    """What informs this user and asks nothing (informs.py): a sysadmin's alone, and never a need. A failed read
-    serves none: the needs are still the answer, and an item read later is still unread then.
+    """What informs this user and asks nothing (informs.py): for whoever reads it (access_levels.INFORMS), a
+    sysadmin alone, and never a need. A failed read serves none: the needs are still the answer, and an item read
+    later is still unread then.
 
     A failed read is logged at info, once until a read works again. The event service, whose outage it is, is
     where a warning would be reported, and the sysadmin's needs already say it cannot be read (check_events)."""
-    if events is None or not owners.asking_admin():
+    if events is None or owners.asking() is None or not owners.reads_area(access_levels.INFORMS):
         return []
     try:
         found = [
@@ -595,10 +597,8 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any
         )
         return {"needs": found, "count": len(found), "waiting": held, "informs": told}
 
-    @app.post("/v1/sysadmin/informs/read", dependencies=[Depends(auth.admin_only)])
+    @app.post("/v1/sysadmin/informs/read")
     def read_informs(body: Read, who: str = Depends(operator)) -> dict:
-        """Marks these informing items read for the sysadmin asking, so they leave their Inbox. Only a sysadmin,
-        whom they are served to, may: the same rule as serving them."""
-        if not owners.asking_admin():
-            raise inbound.NotAllowed("only a sysadmin may mark these read; sign in as a sysadmin to do it")
+        """Marks these informing items read for the sysadmin asking, so they leave their Inbox. Only who they are
+        served to may: the access table holds the route to access_levels.INFORMS, the rule `informing` serves by."""
         return {"read": informs.mark_read(who.strip().lower(), body.keys)}

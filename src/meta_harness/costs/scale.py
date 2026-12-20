@@ -26,7 +26,7 @@ from typing import Any, Callable
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness import capacity, db, inbound
+from meta_harness import capacity, db
 from meta_harness.costs import compare, machine
 from meta_harness.work import Work
 
@@ -211,15 +211,14 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
     }
 
 
-def register(app: FastAPI, admin: Callable[..., bool], delivered: Callable[[date, date], int | None]) -> None:
-    """Adds GET /v1/costs/scale. delivered counts the merged tasks among those with costs in some days."""
+def register(app: FastAPI, operator: Callable[..., str], delivered: Callable[[date, date], int | None]) -> None:
+    """Adds GET /v1/costs/scale, which only whoever reads Scale and cost reaches (access_levels.SCALE, held by every
+    service's app: auth.held_to_table). delivered counts the merged tasks among those with costs in some days."""
 
     @app.get("/v1/costs/scale")
-    def scale(is_admin: bool = Depends(admin)) -> dict:
+    def scale(who: str = Depends(operator)) -> dict:
         """Each machine type Muxxy may run on: its run slots, and what Muxxy would cost
-        per day, per month and per task on it, from the last 7 days' costs. Only an admin sees it, since it counts
+        per day, per month and per task on it, from the last 7 days' costs. Only a sysadmin sees it, since it counts
         every user's work and the cloud bill."""
-        if not is_admin:
-            raise inbound.NotAllowed("only an admin can see what each machine size would cost. Ask an admin")
         with Work.for_deployment("an admin's model of each machine size").run(), db.session(autocommit=True) as conn:
             return model(conn, datetime.now(UTC).date(), delivered)

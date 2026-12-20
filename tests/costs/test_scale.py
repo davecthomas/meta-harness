@@ -4,10 +4,10 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from meta_harness import db, migrations, said
+from meta_harness import auth, db, migrations, said
 from meta_harness.costs import machine, scale, store
 
 
@@ -125,12 +125,13 @@ def test_the_price_list_is_checked_entry_by_entry():
 
 
 def test_only_an_admin_sees_the_model(clean):
-    admin = {"yes": True}
-    app = FastAPI()
+    app = FastAPI(dependencies=[Depends(auth.held_to_table)])
     said.install_scrubber(app)
-    scale.register(app, lambda: admin["yes"], lambda first, last: 1)
+    scale.register(app, lambda: "dave@example.com", lambda first, last: 1)
     with TestClient(app, raise_server_exceptions=False) as client:
         assert client.get("/v1/costs/scale").status_code == 200
-        admin["yes"] = False
-        refused = client.get("/v1/costs/scale")
-    assert refused.status_code == 403 and "only an admin" in refused.text
+        refused = client.get("/v1/costs/scale", headers={"X-MH-Role": "user", "X-MH-Actor": "pat@example.com"})
+    assert (
+        refused.status_code == 403
+        and refused.json()["detail"] == "pat@example.com cannot see this. Only a sysadmin can see it. Ask a sysadmin."
+    )

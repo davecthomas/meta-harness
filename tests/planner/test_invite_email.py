@@ -73,13 +73,13 @@ def test_the_sysadmin_saves_their_own_words_and_can_go_back_to_the_ones_muxxy_sh
 
 
 @pytest.mark.db
-def test_a_text_that_cannot_be_the_email_is_refused_and_a_user_who_is_not_an_admin_reads_and_writes_none(world):
+def test_a_text_that_cannot_be_the_email_is_refused_and_a_user_who_is_not_an_admin_reads_it_and_changes_none(world):
     client, _ = world
     refused = client.put("/v1/admin/invite-email", json={"subject": "Hi", "body": "From {invitor}"}, headers=OPERATOR)
     assert refused.status_code == 422 and "{invitor} is not a name Muxxy fills in" in refused.json()["detail"]
     assert client.get("/v1/admin/invite-email", headers=OPERATOR).json()["shipped"] is True, "nothing was saved"
 
     user = {"Authorization": "Bearer svc", "X-MH-Actor": "pat@example.com", "X-MH-Role": "user"}
-    assert client.get("/v1/admin/invite-email", headers=user).status_code == 403
+    assert client.get("/v1/admin/invite-email", headers=user).status_code == 200, "every invitee gets the email"
     assert client.put("/v1/admin/invite-email", json={"subject": "x", "body": "y"}, headers=user).status_code == 403
     assert client.delete("/v1/admin/invite-email", headers=user).status_code == 403

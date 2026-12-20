@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import __version__, inbound, retrying
+from meta_harness import __version__, access_levels, inbound, retrying
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.app import create_app
 
@@ -88,7 +88,9 @@ def test_an_identity_outside_the_access_list_gets_403(tmp_path):
 
 def test_me_names_the_operator_and_with_no_admin_list_every_operator_is_an_admin(tmp_path):
     client, _ = _edge(tmp_path)
-    assert client.get("/v1/me").json() == {"identity": "dave@example.com", "roles": ["operator", "admin", "sysadmin"]}
+    me = client.get("/v1/me").json()
+    assert me["identity"] == "dave@example.com" and me["roles"] == ["operator", "admin", "sysadmin"]
+    assert me["role"] == "admin" and me["areas"] == access_levels.levels_of("admin", "dave@example.com")
 
 
 OPERATORS = ("dave@example.com", "ann@example.com")
@@ -822,7 +824,10 @@ def test_the_sysadmin_console_is_for_the_accounts_the_deployment_names_and_no_ot
     assert ann.get("/v1/me").json()["roles"] == ["operator"]
     for path in ("/v1/sysadmin/users", "/v1/admin/users"):
         refused = ann.get(path)
-        assert refused.status_code == 403 and "is not an admin" in refused.json()["detail"]
+        assert refused.status_code == 403
+        assert (
+            refused.json()["detail"] == "ann@example.com cannot see this. Only a sysadmin can see it. Ask a sysadmin."
+        )
     assert ann.put("/v1/config/repos", json={}).status_code == 403
     assert not [r for r in reached if r.url.path.startswith(("/v1/sysadmin", "/v1/admin", "/v1/config"))]
 
@@ -870,9 +875,12 @@ def test_the_invite_email_goes_to_the_planner_and_only_a_sysadmin_reaches_it(tmp
         operators=("dave@example.com", "pat@example.com"),
         admins=("dave@example.com",),
     )
-    assert user.put("/v1/admin/invite-email", json={"subject": "x", "body": "y"}).status_code == 403
-    assert user.get("/v1/admin/invite-email").status_code == 403
-    assert theirs == [], "a user who is not a sysadmin is refused at the edge: nothing reaches the planner"
+    refused = user.put("/v1/admin/invite-email", json={"subject": "x", "body": "y"})
+    assert refused.status_code == 403 and refused.json()["detail"] == (
+        "pat@example.com can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin."
+    )
+    assert theirs == [], "a user's change is refused at the edge: nothing reaches the planner"
+    assert user.get("/v1/admin/invite-email").status_code == 200, "every invitee reads the email, and so does a user"
 
 
 def test_anyone_can_read_the_privacy_policy_and_the_terms_without_signing_in(tmp_path):
@@ -924,7 +932,13 @@ def test_a_sysadmin_views_the_console_as_a_regular_user_and_switches_back(tmp_pa
     assert "HttpOnly" in switched.headers["set-cookie"] and "SameSite=strict" in switched.headers["set-cookie"]
     # Still themselves, and told so; a regular user in every other way.
     me = client.get("/v1/me").json()
-    assert me == {"identity": "dave@example.com", "roles": ["operator"], "view": "user"}
+    assert me == {
+        "identity": "dave@example.com",
+        "roles": ["operator"],
+        "role": "user",
+        "areas": access_levels.levels_of("user", "dave@example.com"),
+        "view": "user",
+    }
     # The edge refuses what only an admin may do, and tells the services this is a regular user.
     assert client.get("/v1/admin/users").status_code == 403
     assert client.get("/v1/admin/deploys").status_code == 403
@@ -980,7 +994,12 @@ def test_the_view_does_not_lengthen_a_session_and_a_regular_user_has_none_to_swi
     )  # fmt: skip
     client = TestClient(app, base_url="https://testserver")
     client.post("/auth/google", json={"credential": token("pat@example.com")}, headers={"origin": ORIGIN})
-    assert client.get("/v1/me").json() == {"identity": "pat@example.com", "roles": ["operator"]}
+    assert client.get("/v1/me").json() == {
+        "identity": "pat@example.com",
+        "roles": ["operator"],
+        "role": "user",
+        "areas": access_levels.levels_of("user", "pat@example.com"),
+    }
     refused = client.post("/auth/view", json={"as": "sysadmin"}, headers={"origin": ORIGIN})
     assert refused.status_code == 403 and "only a sysadmin has another view" in refused.json()["detail"]
 

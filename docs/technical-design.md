@@ -4672,12 +4672,12 @@ Each source file lists its routes. A new path prefix also needs an entry in `ROU
 | Service | Source | Who may call it |
 |---|---|---|
 | Task service | `tasks/service.py` | Services, Task API callers and users. Users can't submit tasks |
-| Planner | `planner/service.py` and the modules it registers | Services, operator keys and users. Admin routes refuse users who aren't admins |
-| Configuration, in the planner | `config/api.py` | Admins and operator keys. Users may read only the lists of models, images and classifiers, and `GET /v1/display` |
+| Planner | `planner/service.py` and the modules it registers | Services, operator keys and users, each user held to the access table |
+| Configuration, in the planner | `config/api.py` | Every user reads most kinds, the lists a form picks from, and `GET /v1/display`. Admins and operator keys change them |
 | Costs, in the planner | `costs/api.py` | Users see their own model costs. Admins see everything |
 | Scheduler | `scheduler/service.py` | Users may read the kill switch. Admins and operator keys may change it |
 | Event service | `events/service.py` | Services may append. Users may only read |
-| Edge | `edge/app.py` | Users, or admins for admin paths. Sign-in needs no session |
+| Edge | `edge/app.py` | Users, held to the access table. Sign-in needs no session |
 
 ## Data model
 
@@ -5342,8 +5342,7 @@ gets only what its run needs. Local development doesn't have the VM's separate L
 
 - **Sign-in:** Google must verify the email, and the planner's user list must allow it. Users need an invitation and
   an allowed domain. Removing a domain doesn't remove its users. `edge/directory.py` covers the first users.
-- **Admins:** they need the `admin` role. If `MH_SYSADMINS` isn't empty, it must also name them. The edge checks admin
-  paths, configuration changes and kill switch changes. The service checks the role again.
+- **Admins:** they need the `admin` role. If `MH_SYSADMINS` isn't empty, it must also name them.
 - **Roles:** each user is an `admin` (the sysadmin), a `muxxy_dev` or a `user` (`planner/users.py`). The edge sends
   the role as `X-MH-Role` on every request, and sends `user` for a sysadmin viewing the console as a regular user.
   A service passes the role on: `X-MH-For-Admin` for an admin, `X-MH-For-Role` for a Muxxy dev, and neither for a
@@ -5366,6 +5365,31 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   ([A sysadmin's Stop](#accounts-github-access-and-keys)), and raises no level in the table.
   Muxxy trusts no Muxxy dev yet (`access_levels.is_trusted`), so only an admin approves. To approve is to merge a
   task's pull request, push its workflow change, or decide on a held review of its pull request.
+
+  The same table gives each role a level for every other area. An admin reads each one and changes each that has
+  a change. The deployment's credentials are none to everyone: no answer holds one, and no configuration kind
+  stores one.
+
+  | Area | `muxxy_dev` | `user` |
+  |---|---|---|
+  | Configuration kinds: `ai_models` (and `/v1/config/ai-models`), `tiers`, `profiles`, `skills`, `repos`, `trackers`, `planning`, `task_policy`, `advanced`, each with its versions and notes | read | read |
+  | `system_health` | read | none |
+  | `trust`, `other_harnesses`, `machine_prices` | none | none |
+  | Muxxy Health's problems (`/v1/sysadmin/health`, its assignee and preview) and `/v1/sysadmin/self-healing` | read | none |
+  | Reviewer findings (`/v1/reviewers`), the kill switch, the version and commit (`/v1/version`) | read | read |
+  | Invite domains and invite email, privacy and terms (`/v1/admin/pages`) | read | read |
+  | Audit's configuration and kill switch changes | read | read |
+  | Logs, `/v1/admin/deploys`, Getting started, Users, User statistics and activity, the Inbox's informs | none | none |
+  | Audit's user invited, role changed and access ended | none | none |
+  | Costs, Scale and cost, the comparison with other harnesses, `/v1/repos/available` | none | none |
+
+  A request names its area by its path, and its method names the level it needs: read for a GET and change for
+  any other (`access_levels.asks`). `GET /v1/config/skills/source` is a change, since it reads any git URL the asker
+  names, and the task routes that approve ask approve (`access_levels.APPROVES`). A path under `/v1/admin`,
+  `/v1/sysadmin` or `/v1/config` that the table does not name is an admin's alone. The edge asks the table of every
+  request (`auth.table_refusal`), and every service's app asks it again of every route (`auth.held_to_table`), so
+  the two answer alike. A refused person gets 403 that says a sysadmin can do it. A service or an operator key
+  acting for itself sends no role, so the edge's own calls for the users need none.
 - **Reads and changes:** `owners.py` answers `may_read`, `may_approve` and `may_change` from the table. Each read has
   one rule, in SQL and in Python: `owners.goal_clause`, `event_clause` and the planner's row rule. A goal someone may
   not read answers 404. The row rules hold reads only, so every write that names a goal, task or issue loads it to
@@ -5380,8 +5404,12 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   (`owners.spend_events`). A reader of a system goal sees its spend, and a sysadmin sees what every goal they read
   spent. Performance, the Overview and Spent today count only the goals a person runs (`owners.held`,
   `owners.held_tasks`).
-- **Answers:** each goal and task row has `access`, the asker's level for it, and `mine`, whether that level is
-  change. Its moves come from the same level: every move for change, none for read, and for approve only the task
+- **Answers:** `GET /v1/me` answers the asker's `role` and their level for each area (`areas`,
+  `access_levels.levels_of`), beside the `roles` list older consoles read. A sysadmin viewing the console as a
+  regular user gets a user's. An area that mixes rows gives each reader theirs: Audit's configuration changes reach
+  only a reader of their kind (`owners.event_clause`), and Reviewer findings count only the tasks the asker reads,
+  with their spend (`tasks/store.py` `readable_figures`). Each goal and task row has `access`, the asker's level for
+  it, and `mine`, whether that level is change. Its moves come from the same level: every move for change, none for read, and for approve only the task
   moves that approve (`tasks/service.py` `APPROVAL_MOVES`). Needs you lists only what the viewer may change, or may
   approve for an approval. A list's access comes from one read for the whole list (`owners.judge`).
 - **Removed access:** the [edge](#edge-and-sign-in) checks the user list on every request. Removing a user also tries

@@ -594,6 +594,14 @@ def seen(conn: psycopg.Connection, task_ids: list[str]) -> set[str]:
     return owners.held_tasks(conn, task_ids)
 
 
+def readable_figures(conn: psycopg.Connection, task_ids: list[str]) -> set[str]:
+    """Which of these tasks whoever is asking reads, with what they cost: all of them for a service's own work, and for
+    a console user the tasks of the goals they read and whose spend they see (owners.held_tasks). For figures about
+    the work a person reads that carry its cost, such as Reviewer findings: a Muxxy dev counts their own tasks and the
+    system goals' tasks, and never the tasks of another dev's goal, whose spend stays its owner's."""
+    return owners.held_tasks(conn, task_ids, access_levels.READ, spend=True)
+
+
 def goals_of(conn: psycopg.Connection, task_ids: list[str]) -> tuple[dict[str, str | None], dict[str, str]]:
     """Each of these tasks' goal (None for a task of no goal) and its type, by task id. A task that is gone is
     left out of both."""

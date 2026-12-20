@@ -310,6 +310,26 @@ def may_stop(goal: dict[str, Any]) -> bool:
     return stops() and not access_levels.at_least(access_of(goal), CHANGE)
 
 
+def area_level(area: str) -> str:
+    """What whoever is asking may do with an area of the access table that holds no one goal, such as a configuration
+    kind, Muxxy Health or the costs (access_levels.py): change for a service's own work, and for a console user what
+    the table gives their role. A route's own check reads it where its answer holds more for some readers than for
+    others, such as every user's costs."""
+    user = asking()
+    return CHANGE if user is None else access_levels.level(asking_role(), area, user)
+
+
+def reads_area(area: str) -> bool:
+    """Whether whoever is asking reads this area of the access table (area_level)."""
+    return access_levels.at_least(area_level(area), READ)
+
+
+def changes_area(area: str) -> bool:
+    """Whether whoever is asking changes this area of the access table (area_level): what a need asks of a person
+    is held to it too, so no one is asked to make a change they cannot make."""
+    return access_levels.at_least(area_level(area), CHANGE)
+
+
 def access_of(goal: dict[str, Any]) -> str:
     """What whoever is asking may do with the goal (access_levels.LEVELS): the `access` its row carries (`give`), so a
     list asks nothing again, else their level read now (`level`)."""
@@ -483,10 +503,11 @@ def goal_clause(column: str = "goal_id", wanted: str = READ, spend: bool = False
     return f"{column} IN ({_my_goals(wanted, spend)})", [user]
 
 
-def held_tasks(conn: Any, task_ids: Sequence[str], wanted: str = CHANGE) -> set[str]:
+def held_tasks(conn: Any, task_ids: Sequence[str], wanted: str = CHANGE, spend: bool = False) -> set[str]:
     """Which of these tasks whoever is asking holds at the wanted level or above, by their goals: all of them for a
-    service's own work. With change, the tasks that are theirs to run, whose figures a person's own pages add up."""
-    clause = goal_clause(wanted=wanted)
+    service's own work. With change, the tasks that are theirs to run, whose figures a person's own pages add up.
+    spend: only those whose goal's spend they see, for figures that carry a cost."""
+    clause = goal_clause(wanted=wanted, spend=spend)
     if clause is None:
         return set(task_ids)
     query = f"SELECT id FROM tasks.task WHERE id = ANY(%s) AND {clause[0]}"
@@ -523,9 +544,10 @@ def event_clause(own: Sequence[str] = (), everyones: Sequence[str] = ()) -> tupl
 
     An event is a console user's when it is about one of the goals they may read (its tags or its payload name the
     goal, or it is about one of the goal's tasks), or its payload names them as its owner, as their Overview report
-    does. So a sysadmin goal's events reach whoever reads the goal. An event about no goal, such as a change of
-    configuration, is no console user's but an admin's. Of a goal whose spend stays its owner's, a reader gets every
-    event but those that carry spend (spend_events).
+    does. So a sysadmin goal's events reach whoever reads the goal. An event about no goal is no console user's but an
+    admin's, except the Audit page's changes by people that the reader's role reads (access_levels.AUDITED), such as
+    a change of a configuration kind they read. Of a goal whose spend stays its owner's, a reader gets every event but
+    those that carry spend (spend_events).
 
     A reader that is sent no payload, only that something changed, is told of more (events/store.py). own: the
     event types that are a person's own, which reach the person who did them, as a change to their settings does.
@@ -556,6 +578,21 @@ def event_clause(own: Sequence[str] = (), everyones: Sequence[str] = ()) -> tupl
         nobodys = "tags->>'goal_id' IS NULL AND payload->>'goal_id' IS NULL AND payload->>'owner' IS NULL"
         loose_tasks = "task_id IS NULL OR task_id IN (SELECT id FROM tasks.task WHERE goal_id IS NULL)"
         mine += f" OR ({nobodys} AND ({loose_tasks}))"
+    # The Audit page's changes by people that their role reads (access_levels.AUDITED): the kill switch turned on or
+    # off, and a configuration saved or rolled back of a kind they read. A sysadmin reads these as the deployment's
+    # own besides, and no one else reads a user invited, a role changed or access ended.
+    audited = [
+        kind
+        for kind, area in access_levels.AUDITED.items()
+        if kind != access_levels.CONFIG_CHANGED and reads_area(area)
+    ]
+    if audited:
+        mine += " OR event_type = ANY(%s)"
+        values.append(audited)
+    kinds = [kind for kind in access_levels.CONFIG_KINDS if reads_area(kind)]
+    if kinds and reads_area(access_levels.AUDITED[access_levels.CONFIG_CHANGED]):
+        mine += " OR (event_type = %s AND payload->>'kind' = ANY(%s))"
+        values += [access_levels.CONFIG_CHANGED, kinds]
     if own:
         mine += " OR (lower(actor) = %s AND event_type = ANY(%s))"
         values += [user, list(own)]

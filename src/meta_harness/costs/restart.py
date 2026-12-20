@@ -22,7 +22,7 @@ import psycopg
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
-from meta_harness import code_hosts, db, errors, inbound
+from meta_harness import code_hosts, db, errors
 from meta_harness.costs import machine, scale
 from meta_harness.work import Work
 
@@ -166,16 +166,15 @@ class RestartAsk(BaseModel):
     machine_type: str
 
 
-def register(app: FastAPI, operator: Callable[..., str], admin: Callable[..., bool]) -> None:
-    """Adds POST /v1/costs/scale/restart."""
+def register(app: FastAPI, operator: Callable[..., str]) -> None:
+    """Adds POST /v1/costs/scale/restart, which only whoever changes Scale and cost reaches (access_levels.SCALE,
+    held by every service's app: auth.held_to_table)."""
 
     @app.post("/v1/costs/scale/restart")
-    async def restart(body: RestartAsk, who: str = Depends(operator), is_admin: bool = Depends(admin)) -> dict:
+    async def restart(body: RestartAsk, who: str = Depends(operator)) -> dict:
         """Asks the VM to run at a machine type from the price list, and starts a deploy that brings it there.
-        Asking for the size the VM runs cancels an open ask. Only an admin may, since it stops Muxxy while the VM
+        Asking for the size the VM runs cancels an open ask. Only a sysadmin may, since it stops Muxxy while the VM
         changes size and changes what it costs."""
-        if not is_admin:
-            raise inbound.NotAllowed("only an admin can restart Muxxy at a new size. Ask an admin")
         name = body.machine_type.strip()
         if name not in {m["machine_type"] for m in scale.machines()}:
             raise errors.YoursToFix(

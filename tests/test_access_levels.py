@@ -47,7 +47,7 @@ def test_a_sysadmin_reads_another_users_goal_only_while_their_work_reads_widely(
 def test_a_role_that_reads_anyone_elses_goal_reads_every_area_and_its_spend():
     """owners.AREA_SQL reads anyone else's goal as every goal, which holds only while this does."""
     for role in access_levels.readers(access_levels.OTHERS_GOAL):
-        for area in access_levels.TABLE:
+        for area in access_levels.GOAL_AREAS:
             assert access_levels.at_least(access_levels.TABLE[area][role], READ), (role, area)
             assert access_levels.sees_spend(role, area), (role, area)
 
@@ -223,3 +223,160 @@ def test_a_stores_load_refuses_a_change_to_a_goal_its_asker_only_reads():
             store.held_to(None, "g-none", CHANGE)
     with Work.as_user(ANA, ADMIN).run():
         assert store.held_to(dict(SYSTEMS), "g-sys", CHANGE)["id"] == "g-sys"
+
+
+# Each area beyond the goals, and its level for a Muxxy dev and a user (docs/technical-design.md, "Users"). A sysadmin
+# reads each and changes each that has a change.
+AREAS = {
+    "ai_models": (READ, READ),
+    "tiers": (READ, READ),
+    "profiles": (READ, READ),
+    "skills": (READ, READ),
+    "repos": (READ, READ),
+    "trackers": (READ, READ),
+    "planning": (READ, READ),
+    "task_policy": (READ, READ),
+    "trust": (NONE, NONE),
+    "system_health": (READ, NONE),
+    "other_harnesses": (NONE, NONE),
+    "machine_prices": (NONE, NONE),
+    "advanced": (READ, READ),
+    access_levels.HEALTH: (READ, NONE),
+    access_levels.LOGS: (NONE, NONE),
+    access_levels.REVIEWERS: (READ, READ),
+    access_levels.KILL_SWITCH: (READ, READ),
+    access_levels.VERSION: (READ, READ),
+    access_levels.DEPLOYS: (NONE, NONE),
+    access_levels.GETTING_STARTED: (NONE, NONE),
+    access_levels.USERS: (NONE, NONE),
+    access_levels.USER_STATISTICS: (NONE, NONE),
+    access_levels.USER_ACTIVITY: (NONE, NONE),
+    access_levels.INFORMS: (NONE, NONE),
+    access_levels.INVITES: (READ, READ),
+    access_levels.PUBLIC_PAGES: (READ, READ),
+    access_levels.AUDIT_CHANGES: (READ, READ),
+    access_levels.AUDIT_USERS: (NONE, NONE),
+    access_levels.COSTS: (NONE, NONE),
+    access_levels.SCALE: (NONE, NONE),
+    access_levels.HARNESS_COMPARISON: (NONE, NONE),
+    access_levels.REPOS_AVAILABLE: (NONE, NONE),
+    access_levels.CREDENTIALS: (NONE, NONE),
+    access_levels.UNLISTED: (NONE, NONE),
+}
+# The areas with nothing to change: a sysadmin reads them.
+READ_ONLY_AREAS = {
+    access_levels.LOGS,
+    access_levels.REVIEWERS,
+    access_levels.VERSION,
+    access_levels.DEPLOYS,
+    access_levels.GETTING_STARTED,
+    access_levels.USER_STATISTICS,
+    access_levels.USER_ACTIVITY,
+    access_levels.AUDIT_CHANGES,
+    access_levels.AUDIT_USERS,
+    access_levels.HARNESS_COMPARISON,
+    access_levels.REPOS_AVAILABLE,
+}
+
+
+def test_each_role_has_the_level_the_spec_gives_it_for_each_area_beyond_the_goals():
+    assert set(access_levels.TABLE) == {*access_levels.GOAL_AREAS, *AREAS}, "every area has its row here"
+    for area, (dev, user) in AREAS.items():
+        assert access_levels.TABLE[area][MUXXY_DEV] == dev, area
+        assert access_levels.TABLE[area][USER] == user, area
+        if area == access_levels.CREDENTIALS:
+            assert access_levels.TABLE[area][ADMIN] == NONE, "no answer holds a credential, a sysadmin's included"
+        else:
+            assert access_levels.TABLE[area][ADMIN] == (READ if area in READ_ONLY_AREAS else CHANGE), area
+    # A role the table does not name, an old console's, reads nothing beyond its own goals.
+    assert {access_levels.level("operator", area, ANA) for area in AREAS} == {NONE}
+
+
+def test_every_configuration_kind_is_an_area_of_its_own():
+    from meta_harness.config.kinds import KINDS
+
+    assert set(KINDS) <= set(access_levels.CONFIG_KINDS) <= set(access_levels.TABLE)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "asked"),
+    [
+        ("GET", "/v1/config/tiers", ("tiers", READ)),
+        ("GET", "/v1/config/tiers/versions", ("tiers", READ)),
+        ("PUT", "/v1/config/tiers", ("tiers", CHANGE)),
+        ("POST", "/v1/config/tiers/rollback", ("tiers", CHANGE)),
+        ("GET", "/v1/config/ai-models", ("ai_models", READ)),
+        # It reads any git URL it is given, so it is a change though it is a GET.
+        ("GET", "/v1/config/skills/source", ("skills", CHANGE)),
+        ("POST", "/v1/config/skills/read", ("skills", CHANGE)),
+        ("GET", "/v1/config/nothing-yet", (access_levels.UNLISTED, READ)),
+        ("GET", "/v1/config", None),
+        ("GET", "/v1/config/models", None),
+        ("GET", "/v1/config/embedding-models", None),
+        ("GET", "/v1/config/classifiers", None),
+        ("GET", "/v1/config/images", None),
+        ("GET", "/v1/config/images/programs", None),
+        ("GET", "/v1/config/tools", None),
+        ("GET", "/v1/sysadmin/health", (access_levels.HEALTH, READ)),
+        ("GET", "/v1/sysadmin/health-preview", (access_levels.HEALTH, READ)),
+        ("POST", "/v1/sysadmin/health/abc/file", (access_levels.HEALTH, CHANGE)),
+        ("GET", "/v1/sysadmin/self-healing", (access_levels.SYSTEM_GOAL, READ)),
+        ("GET", "/v1/sysadmin/users", (access_levels.USER_STATISTICS, READ)),
+        ("GET", "/v1/sysadmin/users/activity", (access_levels.USER_ACTIVITY, READ)),
+        ("POST", "/v1/sysadmin/informs/read", (access_levels.INFORMS, CHANGE)),
+        ("GET", "/v1/sysadmin/anything-new", (access_levels.UNLISTED, READ)),
+        ("GET", "/v1/admin/users", (access_levels.USERS, READ)),
+        ("PATCH", "/v1/admin/users/ana@example.com", (access_levels.USERS, CHANGE)),
+        ("GET", "/v1/admin/invite-email", (access_levels.INVITES, READ)),
+        ("PUT", "/v1/admin/invite-domains", (access_levels.INVITES, CHANGE)),
+        ("GET", "/v1/admin/pages", (access_levels.PUBLIC_PAGES, READ)),
+        ("POST", "/v1/admin/pages/privacy/preview", (access_levels.PUBLIC_PAGES, CHANGE)),
+        ("GET", "/v1/admin/logs", (access_levels.LOGS, READ)),
+        ("GET", "/v1/admin/deploys", (access_levels.DEPLOYS, READ)),
+        ("GET", "/v1/version", (access_levels.VERSION, READ)),
+        ("GET", "/v1/kill-switch", (access_levels.KILL_SWITCH, READ)),
+        ("POST", "/v1/kill-switch", (access_levels.KILL_SWITCH, CHANGE)),
+        ("GET", "/v1/reviewers", (access_levels.REVIEWERS, READ)),
+        ("POST", "/v1/costs/harvest", (access_levels.COSTS, CHANGE)),
+        ("GET", "/v1/costs/scale", (access_levels.SCALE, READ)),
+        ("POST", "/v1/costs/scale/restart", (access_levels.SCALE, CHANGE)),
+        ("GET", "/v1/costs/harnesses", (access_levels.HARNESS_COMPARISON, READ)),
+        ("GET", "/v1/repos/available", (access_levels.REPOS_AVAILABLE, READ)),
+        # Each reader's own share of these, which their routes decide.
+        ("GET", "/v1/costs", None),
+        ("GET", "/v1/costs/goals", None),
+        ("GET", "/v1/goals/g-1", None),
+        ("POST", "/v1/tasks/t-1/merge", None),
+        ("GET", "/v1/repos", None),
+    ],
+)
+def test_each_request_names_its_area_by_its_path_and_its_level_by_its_method(method: str, path: str, asked):
+    assert access_levels.asks(method, path) == asked
+
+
+def test_the_task_routes_that_approve_ask_approve_and_every_other_write_asks_change():
+    assert access_levels.wanted("POST", "/v1/tasks/t-1/merge") == APPROVE
+    assert access_levels.wanted("POST", "/v1/tasks/t-1/workflow-change/approve") == APPROVE
+    assert access_levels.wanted("POST", "/v1/tasks/t-1/cancel") == CHANGE
+    assert access_levels.wanted("GET", "/v1/tasks/t-1/merge") == READ
+
+
+def test_each_role_is_told_who_can_do_what_the_table_refuses_it():
+    assert auth.table_refusal(ANA, ADMIN, "PUT", "/v1/config/tiers") is None
+    assert auth.table_refusal(ANA, USER, "GET", "/v1/config/tiers") is None
+    assert auth.table_refusal(ANA, USER, "GET", "/v1/goals") is None
+    refused = auth.table_refusal(ANA, USER, "PUT", "/v1/config/tiers")
+    assert refused is not None and refused.answers_with == 403
+    assert str(refused) == f"{ANA} can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin."
+    hidden = auth.table_refusal(ANA, MUXXY_DEV, "GET", "/v1/admin/users")
+    assert str(hidden) == f"{ANA} cannot see this. Only a sysadmin can see it. Ask a sysadmin."
+
+
+def test_each_persons_levels_are_served_for_their_role():
+    """GET /v1/me serves these, so the console reads access and never works it out from a role."""
+    user = access_levels.levels_of(USER, ANA)
+    assert set(user) == set(access_levels.TABLE) - {access_levels.UNLISTED}
+    assert user["tiers"] == READ and user[access_levels.HEALTH] == NONE and user[access_levels.OWN_GOAL] == CHANGE
+    assert access_levels.levels_of(MUXXY_DEV, ANA)[access_levels.HEALTH] == READ
+    admin = access_levels.levels_of(ADMIN, ANA)
+    assert admin["tiers"] == CHANGE and admin[access_levels.OTHERS_GOAL] == READ, "on a read, the Goals list's own"
