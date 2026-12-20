@@ -421,6 +421,8 @@ export interface IssueProgress {
   need_key?: string | null;
   held_by_system?: string | null;
   fixable?: boolean;
+  // Whether its box offers the X: no task yet, or a task the Task API can cancel (planner/board.py removable).
+  removable?: boolean;
   remove_effect?: { text: string; leaves_pull_request: boolean };
   set_aside_retry?: boolean;
   // What its button says: Add to plan, Run again or Run as written (planner/actions.py).

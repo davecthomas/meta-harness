@@ -20,12 +20,6 @@ const UNREAD: Effect = { text: "", leaves_pull_request: false };
 // What to do next when the close failed after this press removed the issue.
 const LEFT_OPEN = "The issue has left the goal. If it is still open in its tracker, press Close it to try again.";
 
-// Whether an issue can still leave its goal by this button: it has no task yet, or its task is queued or failed.
-// A task that runs, or ended any other way, has work the button does not stop.
-export function canRemove(taskStatus?: string | null): boolean {
-  return !taskStatus || taskStatus === "queued" || taskStatus === "failed";
-}
-
 export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { goalId: string; issueRef: string; effect?: Effect; onRemoved: () => void }) {
   const [asking, setAsking] = useState(false);
   // A failed press is said above the dialog's buttons, with what to do next (action.ts).
@@ -67,7 +61,7 @@ export function RemoveIssue({ goalId, issueRef, effect = UNREAD, onRemoved }: { 
           <IconX size={14} />
         </ActionIcon>
       </Tooltip>
-      <Modal opened={asking} onClose={dismiss} title={`Remove ${name} from the goal`}>
+      <Modal opened={asking} onClose={dismiss} title="Remove from goal">
         <Stack gap="md" data-testid="remove-issue">
           <Text size="sm">{ISSUE.remove.asks.says}</Text>
           {effect.text && <Text size="sm">{effect.text}</Text>}

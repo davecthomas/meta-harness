@@ -21,7 +21,7 @@ test("the goal's Table view shows Running time, and keeps Issue state, Waits on,
     tasks: { "t-1": task },
     open: true, changes: true, followUp: true,
     status: "met",
-    progress: null,
+    progress: [{ ref: "github:o/r#8", task_id: "t-1", state: "closed", depends_on: ["github:o/r#7"], refused_reason: null, repo: "o/r", removable: true, card: true }],
     spend: {},
     taskSteps: {},
     waiting: null,
@@ -47,7 +47,7 @@ test("the goal's Table view shows Running time, and keeps Issue state, Waits on,
   expect(table.queryByText("Remove from goal", { selector: "a, button" })).toBeNull();
 });
 
-test("a running issue's row has no Remove button", async () => {
+test("a row the planner does not mark removable has no Remove button", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
   const task = {
     id: "t-1", title: "Fix the crash", repo: "o/r", task_type: "code", status: "running", external_ref: "github:o/r#8",
@@ -55,7 +55,7 @@ test("a running issue's row has no Remove button", async () => {
   };
   const props = {
     goal: { id: "g-1", status: "active", ended: false, tracker: "github", issues: [{ ref: "github:o/r#8", task_id: "t-1", state: "open", depends_on: [], refused_reason: null }] },
-    tasks: { "t-1": task }, open: true, changes: true, followUp: true, status: "active", progress: null, spend: {}, taskSteps: {}, waiting: null, states: null,
+    tasks: { "t-1": task }, open: true, changes: true, followUp: true, status: "active", progress: [{ ref: "github:o/r#8", task_id: "t-1", state: "open", depends_on: [], refused_reason: null, repo: "o/r", removable: false, card: true }], spend: {}, taskSteps: {}, waiting: null, states: null,
     refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
   } as unknown as GoalTabProps;
   render(
@@ -65,6 +65,7 @@ test("a running issue's row has no Remove button", async () => {
       </MemoryRouter>
     </MantineProvider>,
   );
+  fireEvent.click(await screen.findByText("Table"));
   await screen.findByTestId("rows-table");
   expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
 });
