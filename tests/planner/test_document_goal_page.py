@@ -215,6 +215,16 @@ def test_the_story_says_a_fix_under_way_and_what_is_still_open():
     assert document_story.told([], []) is None, "no review yet: nothing to tell"
 
 
+def test_a_fix_told_waits_for_its_merge_and_open_problems_told_as_accepted():
+    assert said.fix_told("running", 1858, 2, 2) == "Muxxy is fixing them in pull request #1858."
+    assert said.fix_told("running", 1858, 2, 2, merge=True) == (
+        "Muxxy fixed them in pull request #1858, which waits for you to merge it."
+    )
+    assert said.still_open(2, 0) == "2 problems still block."
+    assert said.still_open(2, 0, accepted=True) == "You accepted the document with 2 problems still open."
+    assert said.still_open(1, 0, accepted=True) == "You accepted the document with 1 problem still open."
+
+
 def test_the_story_says_a_fix_that_waits_for_its_merge_and_problems_its_owner_accepted():
     found = [{"round": 1, "state": "done", "task_id": "t-1", "summary": "", "findings": [_finding("d1-1")]}]
     fix = _fix(state=document_fix.RUNNING, finding_ids=("d1-1",))
