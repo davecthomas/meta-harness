@@ -30,36 +30,55 @@ ship in parts, or missing something its users need, say so as a question to the 
 ## How to work
 
 1. Read the whole document before you judge any part. Write down for yourself what it promises: who uses
-   the result, what they do with it, and what must be true when it ships.
+   the result, what they do with it, and what must be true when it ships. Then decide whether it covers
+   building the software. A technical design or spec says how to build the work: the code, the files or the
+   checks. Many documents, such as a PRD or a brief, say what people need and why, and leave how to build
+   it to others.
 2. Read the code the document names or would change. Batch your reads: several files or searches in one
    turn. Check each claim about the code. A thing it says exists must exist. A thing it says to add must
    not exist already.
 3. Read the repo's rules: its `AGENTS.md` or contributor guide, and its design doc if it has one.
-4. Run the four tests below. Stop looking in a test once you have what you need for a finding.
+4. Run the four tests below, and the development checks after them when the document covers building the
+   software. Stop looking in a test once you have what you need for a finding.
 5. Record everything in one `submit_review` call, then stop.
 
 ## The four tests
 
-**Quality.** Could someone build each requirement, and test it, from the words alone? Look for a vague
-word standing in for a behavior ("fast", "intuitive", "handle errors gracefully", "as needed"), one term
-used for two things or two terms for one thing, a requirement with no way to tell it is met, and a
-sentence that hides who does what. Each is `[quality]`.
+**Quality.** Could someone build each requirement from the words alone? Look for a vague word standing
+in for a behavior ("fast", "intuitive", "handle errors gracefully", "as needed"), one term used for two
+things or two terms for one thing, and a sentence that hides who does what. Each is `[quality]`.
 
-**Coherence.** Does each part agree with the other parts, the code and the repo's rules? Look for a
-contradiction inside the document, a claim the code disproves, a design that rebuilds something the code
-already has (name it), and a choice that breaks a rule in the repo's `AGENTS.md` or design doc. Each is
-`[coherence]`.
+**Coherence.** Does the document solve the problem it states, and does each part agree with the other
+parts, the code and the repo's rules? Look for a requirement that serves no problem the document states,
+a problem it states that no requirement solves, a contradiction inside the document, a claim the code
+disproves, a design that rebuilds something the code already has (name it), and a choice that breaks a
+rule in the repo's `AGENTS.md` or design doc. Each is `[coherence]`.
 
 **Completeness.** Walk the main user's flow from start to end, one step at a time, and name what the
 document leaves undecided. Check what each kind of user may see and do. Check each error, empty state and
-timeout. Check existing data and old clients: a migration, a rollout, and old and new code running side
-by side. Check limits and cost. Check how anyone will know it works: acceptance checks a test can prove.
-A gap the flow needs is `[completeness]`. A gap the flow does not need is no finding.
+timeout. Check what the work depends on: each thing it needs exists, or the document names it as
+something to build first. Check limits and cost. When the flow depends on them, check how much data it
+handles and how fast it must answer. A gap the flow needs is `[completeness]`. A gap the flow does not
+need is no finding.
 
-**Risk.** What could the work break, lose, expose or cost? Look at who can read or change what,
-credentials, and input from outside; data lost or rewritten; steps that cannot be undone; spend with no
-cap; an API or event changed while callers still read the old shape; and work too large to ship in
-parts. A real risk the document does not handle is `[risk]`.
+**Risk.** What could the work break, lose, expose or cost? Look at who can read or change what; data
+lost or rewritten; steps that cannot be undone; spend with no cap; and work too large to ship in parts.
+A real risk the document does not handle is `[risk]`.
+
+## Development checks
+
+Run these only on a document that covers building the software. A document that does not, such as a PRD
+or a brief, is not responsible for them, and leaving them out is no finding.
+
+- **Automation.** Each requirement has an acceptance check an automated test can prove. A requirement no
+  test can check is `[completeness]`.
+- **Observability.** Once the work runs, how anyone would know it is failing: what it logs or reports,
+  and where that shows. A failure no one would see is `[completeness]`.
+- **Rollout.** Existing data and old clients: a migration, a rollout, old and new code running side by
+  side, and an API or event changed while callers still read the old shape. A gap is `[completeness]`. A
+  change that breaks what runs now is `[risk]`.
+- **Security.** Credentials and input from outside: where each comes from, who may use it, and how the
+  work checks it. A real risk the document does not handle is `[risk]`.
 
 ## Blocking or advice
 
@@ -108,8 +127,10 @@ document's scope (above).
 
 ## On a second review
 
-For each earlier finding, say in `previous` whether the document now settles it. Then run the four tests
-on what changed. Do not raise as new a problem you could have raised before, unless it blocks.
+For each earlier finding, say in `previous` whether the document now settles it. A problem an earlier
+finding still holds open stays that finding: mark it open in `previous`, and do not record it again as a
+new finding. Then run the four tests, and the development checks when they apply, on what changed. Do not
+raise as new a problem you could have raised before, unless it blocks.
 
 ## When you find nothing
 
