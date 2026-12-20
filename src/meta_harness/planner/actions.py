@@ -46,6 +46,8 @@ log = logging.getLogger("meta_harness.planner")
 
 # What resolves a need, so the page can offer it as a button: each need an update names comes with one.
 ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_budget", "open_issue")
+# The need of a task whose pull request waits for its owner's merge: its button merges it.
+MERGE = "merge"
 # The need of a task whose review loop ended on a pull request Muxxy closed to restart its checks and GitHub would not
 # reopen (failures.PULL_LEFT_CLOSED, whose lift it is): its button reopens it and sends the task back through its
 # checks (planner/restart_checks_api.py).

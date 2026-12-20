@@ -5,13 +5,19 @@ review found 5 problems. Muxxy fixed all 5 in pull request #1852. The second rev
 review is one round of the goal's document review (document_review.py, one row per version, a finding's id naming
 its round), and each fix is the one filed for that round (document_fix.py). GET /v1/goals/{id}/document-review serves
 it beside the review (document_flow.py), with the fix's pull requests to link.
+
+A fix whose pull request waits for its owner's merge says so, as the goal's needs ask for it (needs.py), and the
+problems a goal went on with past its review are the ones its owner accepted (`accepted`).
 """
 
+import logging
 import re
 from typing import Any
 
-from meta_harness import said
-from meta_harness.planner import document_fix, document_review, review_run
+from meta_harness import db, said
+from meta_harness.planner import actions, document_fix, document_review, goal_types, review_run, store
+
+log = logging.getLogger("meta_harness.planner")
 
 # A document finding's id: d<round>-<n> (document_review.Document.parse).
 _ROUND = re.compile(r"^d(\d+)-")
@@ -23,10 +29,17 @@ def _round_of(finding: dict[str, Any]) -> int | None:
     return int(found[1]) if found else None
 
 
-def told(found: list[dict[str, Any]], fixes: list[document_fix.Fix]) -> dict[str, Any] | None:
+def told(
+    found: list[dict[str, Any]],
+    fixes: list[document_fix.Fix],
+    accepted: bool = False,
+    merging: frozenset[str] = frozenset(),
+) -> dict[str, Any] | None:
     """What the goal's document went through: `says`, a sentence for each review and for the fix filed for it, then
     what is still open, and `pulls`, the number and address of each fix's pull request it names. found: the goal's
-    review rows, oldest first (document_review.rows). fixes: its fixes (document_fix.rows). None before any review."""
+    review rows, oldest first (document_review.rows). fixes: its fixes (document_fix.rows). accepted: its owner
+    accepted the document with what is still open (`accepted`). merging: the tasks of the fixes whose pull request
+    waits for its owner's merge (`merging`). None before any review."""
     if not found:
         return None
     rounds: dict[int, dict[str, Any]] = {}
@@ -59,17 +72,53 @@ def told(found: list[dict[str, Any]], fixes: list[document_fix.Fix]) -> dict[str
         pull = said.pull_number(fix.pr_url)
         given = len(fix.finding_ids)
         fixed = sum(1 for i in fix.finding_ids if status.get(i) in (review_run.FIXED, review_run.REVISED))
-        if line := said.fix_told(fix.state, pull, fixed, given):
+        if line := said.fix_told(fix.state, pull, fixed, given, fix.task_id in merging):
             sentences.append(line)
             if pull is not None:
                 pulls.append({"number": pull, "url": fix.pr_url})
     blocking = len(review_run.blocking(findings))
     advice = sum(1 for f in findings if f.get("status") == review_run.OPEN and f.get("severity") == review_run.ADVICE)
-    if still := said.still_open(blocking, advice):
+    if still := said.still_open(blocking, advice, accepted):
         sentences.append(still)
     return {"says": " ".join(sentences), "pulls": pulls}
 
 
-def of(goal_id: str) -> dict[str, Any] | None:
-    """What the goal's document went through (told), read from its reviews and its fixes."""
-    return told(document_review.rows(goal_id), document_fix.rows(goal_id))
+def accepted(goal: dict[str, Any]) -> bool:
+    """Whether the goal's owner accepted its document as it is: it stopped after its review or its improvement as
+    accepted, or it went on past them, which a review with a problem that blocks lets it do only by its owner's
+    Accept as it is. A goal still reviewing or fixing its document, canceled there included, accepted nothing."""
+    if goal_types.ending(goal) == goal_types.ACCEPTED:
+        return True
+    return goal_types.stage_and_ending(goal)["stage"] not in goal_types.KEPT_STAGES
+
+
+def merging(goal_id: str, fixes: list[document_fix.Fix], tasks: Any) -> frozenset[str]:
+    """The tasks of the goal's fixes whose pull request waits for its owner's merge: those the goal's needs ask to
+    merge (needs.py, the one rule). Read only while a fix with a pull request is under way. Empty when the Task API
+    does not answer: the story then says the fix is under way."""
+    under_way = {fix.task_id for fix in fixes if fix.state == document_fix.RUNNING and fix.pr_url and fix.task_id}
+    if not under_way:
+        return frozenset()
+    # needs reads the stages, whose routes tell this story: read when asked.
+    from meta_harness.planner import needs
+
+    try:
+        _, asked = needs.by_id(goal_id, tasks)
+    except Exception as err:  # noqa: BLE001 - the story is told without it
+        log.warning(
+            "could not read the needs for goal %s's document story: %s", goal_id, err, extra={"problem": "outside"}
+        )
+        return frozenset()
+    return frozenset(
+        need["task_id"] for need in asked if need["action"] == actions.MERGE and need["task_id"] in under_way
+    )
+
+
+def of(goal_id: str, tasks: Any = None) -> dict[str, Any] | None:
+    """What the goal's document went through (told), read from the goal, its reviews and its fixes. tasks: the Task
+    API client, which tells a fix whose pull request waits for its owner's merge; None tells none."""
+    with db.session(autocommit=True) as conn:
+        goal = store.get(conn, goal_id)
+    fixes = document_fix.rows(goal_id)
+    waits = merging(goal_id, fixes, tasks) if tasks is not None else frozenset()
+    return told(document_review.rows(goal_id), fixes, accepted(goal), waits)
