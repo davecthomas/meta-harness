@@ -100,6 +100,8 @@ test("a refused save's reasons go to the tier, profile, repo or field they name"
   expect(reasonTarget("repos", { repos: { "o/a": {} } }, "o/a: a repo's entry is an object")).toBe("repo:o/a");
   expect(reasonTarget("task_policy", {}, "max_parallel 12 is more than the 8 sandboxes this deployment's VM holds")).toBe("max_parallel");
   expect(reasonTarget("task_policy", {}, "reviewer x names harness profile y, which the profiles lack")).toBe("reviewers");
+  expect(reasonTarget("task_policy", {}, 'max_goal_usd must be an amount above 0 and at most 1000, such as "100.00"')).toBe("max_goal_usd");
+  expect(reasonTarget("task_policy", {}, "max_task_usd must be an amount above 0 and at most 1000")).toBe("max_task_usd");
 });
 
 // The service's words for a remedy it refuses (`check_task_policy` in config/kinds.py). remedies.retry is the start
