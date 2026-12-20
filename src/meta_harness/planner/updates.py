@@ -403,7 +403,7 @@ def document_outcome(goal: dict) -> dict[str, Any] | None:
         fix_state = "merged"
     elif fix is not None and fix.state != document_fix.ENDED:
         fix_state = "open"
-    return {
+    outcome: dict[str, Any] = {
         "round": review_run.rounds_of(document_review.rows(goal["id"])),
         "blocking": int(asked.get("blocking") or 0),
         "questions": bool(asked.get("questions")),
@@ -411,6 +411,15 @@ def document_outcome(goal: dict) -> dict[str, Any] | None:
         "why": capped(str(asked.get("why") or "")),
         "owner_can_press": [name for name in ("improve", "review", "accept") if name in (asked.get("buttons") or {})],
     }
+    if fix_state == "open":
+        # Where the owner merges and what follows, so an update does not invent either. Not in the digest.
+        outcome["merge_on"] = "goal page"
+        outcome["after_merge"] = (
+            f"Muxxy reviews the document again, then the goal goes on to {goal_types.stop_of(goal)}."
+        )
+        outcome["then_review_again"] = True
+        outcome["stops_after"] = goal_types.stop_of(goal)
+    return outcome
 
 
 def _left_out_by_plan(plan: dict | None) -> list[dict[str, Any]]:

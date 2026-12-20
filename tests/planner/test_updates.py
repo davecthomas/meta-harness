@@ -4,6 +4,7 @@ The planner's API runs against Postgres with fakes for the tracker, the Task API
 model is a fake writer, or a mock HTTP Gateway: no model is called.
 """
 
+from types import SimpleNamespace
 import logging
 import asyncio
 import time
@@ -934,3 +935,23 @@ async def test_the_update_prompt_is_told_the_reviews_outcome(monkeypatch):
 
     assert '"blocking": 3' in seen[0]["prompt"] and '"questions": true' in seen[0]["prompt"]
     assert "not done while document_review.blocking is above zero" in seen[0]["system_prompt"]
+
+
+def test_an_open_document_fix_says_where_to_merge_and_what_follows(monkeypatch):
+    goal = {"id": "g-1", "status": "reviewing", "stage": "review", "goal_type": "spec", "stops_after": "review"}
+    ask = {"action": updates.actions.REVIEW_DOCUMENT, "blocking": 1}
+    open_fix = SimpleNamespace(state="running")
+    monkeypatch.setattr(updates.stages, "asks", lambda _goal: [ask])
+    monkeypatch.setattr(updates.document_review, "rows", lambda _id: [])
+    monkeypatch.setattr(updates.document_fix, "newest", lambda _id: open_fix)
+
+    found = updates.document_outcome(goal)
+
+    assert found["fix"] == "open"
+    assert found["merge_on"] == "goal page"
+    assert found["then_review_again"] is True
+    assert found["stops_after"] == updates.goal_types.stop_of(goal)
+    assert "reviews the document again" in found["after_merge"]
+
+    monkeypatch.setattr(updates.document_fix, "newest", lambda _id: SimpleNamespace(state=updates.document_fix.LANDED))
+    assert "merge_on" not in updates.document_outcome(goal)
