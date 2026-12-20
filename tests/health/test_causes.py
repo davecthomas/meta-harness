@@ -2,7 +2,6 @@
 """One card for each cause: the lines that logged one missing permission, one setting or one system that did not
 answer share a card, with its counts added up and a title and remedy code wrote (health/causes.py)."""
 
-from datetime import timedelta
 from typing import Any
 
 import psycopg
@@ -216,8 +215,8 @@ def test_an_outage_card_says_since_when_and_what_met_it(conn: psycopg.Connection
 
     [card] = causes.grouped(rows)
 
-    since = NOW - timedelta(hours=5)
-    assert f"since {since.strftime('%B')} {since.day}, {since.strftime('%H:%M')} UTC" in card["cause"]["remedy"]
+    # Five hours before NOW, 07:00 UTC, in the display setting's time zone, named.
+    assert "since Dec 4, 2026, 1:00 AM CST" in card["cause"]["remedy"]
     assert "1 task and 1 goal met it." in card["cause"]["remedy"]
     assert card["counts"]["week"] == 3 and len(card["places"]) == 2
 

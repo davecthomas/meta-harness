@@ -10,6 +10,8 @@ from typing import Any
 
 import psycopg
 
+from meta_harness import display
+
 # The graph's steps: six hours each, across the week.
 STEP = timedelta(hours=6)
 STEPS = 28
@@ -50,7 +52,7 @@ def _day(rate: float) -> str:
         return "none"
     if rate < 1:
         return "under 1 per day"
-    return f"{rate:.0f} per day"
+    return f"{display.number(rate, 0)} per day"
 
 
 def of(points: list[int] | None, now: datetime, fixed_at: datetime | None) -> dict[str, Any]:

@@ -64,7 +64,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import charter, db, issue_text, outbound
+from meta_harness import charter, db, display, issue_text, outbound
 from meta_harness import problems, prompts
 from meta_harness.health import assess, rules, store
 from meta_harness.health import settings as health_settings
@@ -308,10 +308,10 @@ def code_around(path: str, line: int | None) -> str:
     return "\n".join(f"{n:>5}{'>' if n == at else ' '} {lines[n - 1]}" for n in range(first, last + 1))
 
 
-def _when(at: Any) -> str:
-    if isinstance(at, str):
-        at = datetime.fromisoformat(at)
-    return at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC") if isinstance(at, datetime) else "unknown"
+def when(at: Any) -> str:
+    """A time as System health's issues, notes and reasons write it: in the display setting's time zone, which it
+    names, since a tracker's reader may be in any time zone. "unknown" for none."""
+    return display.date_time(at, zone_name=True) if isinstance(at, str | datetime) and at else "unknown"
 
 
 def templates(problem: dict[str, Any], named: dict[str, str]) -> list[str]:
@@ -339,7 +339,7 @@ def facts(problem: dict[str, Any]) -> list[str]:
     lines += [
         f"- Counts: {counts['hour']} in the last hour, {counts['day']} in the last day, {counts['week']} in the last "
         "week",
-        f"- First seen {_when(problem['first_seen'])}, last seen {_when(problem['last_seen'])}",
+        f"- First seen {when(problem['first_seen'])}, last seen {when(problem['last_seen'])}",
         f"- Priority: {problem['priority']}",
         f"- Tasks and goals named: {', '.join(named) if named else 'none'}",
     ]
@@ -486,7 +486,7 @@ def update_text(problem: dict[str, Any], then: dict[str, Any] | None, what: str 
         f"- Counts: {counts['hour']} in the last hour, {counts['day']} in the last day, {counts['week']} in the last "
         "week",
         f"- Priority: {problem['priority']}",
-        f"- Last seen {_when(problem['last_seen'])}",
+        f"- Last seen {when(problem['last_seen'])}",
     ]
     if then:
         lines.append(
@@ -904,7 +904,9 @@ async def _file(
         written = await issue_builder.write(draft, writer, events)
     except (TrackerError, ValueError) as err:
         cost = (
-            f" Its check cost ${found.usd_cost} and is kept, so filing it again pays for no new check." if paid else ""
+            f" Its check cost {display.money_small(found.usd_cost)} and is kept, so filing it again pays for no new check."
+            if paid
+            else ""
         )
         if isinstance(err, issue_builder.Incomplete):
             press = "Muxxy tries again" if by == AUTOMATIC else "Press File issue again"
