@@ -107,7 +107,8 @@ def for_reader(goal: dict, found: list[dict], tasks: list[dict] | None = None) -
         found = [need for need in found if need["action"] != actions.CHOOSE_PICKUP]
     if str(goal.get("acts_as") or "").strip().lower() == reader.strip().lower():
         return found
-    return [need for need in found if need["action"] != "grant_github"]
+    # The GitHub App's permission page (a `link`) is the same for every reader.
+    return [need for need in found if need["action"] != "grant_github" or need.get("link")]
 
 
 def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:

@@ -47,8 +47,12 @@ const SHOWN = 5;
 // GitHub does (startConnect), so the person comes back to where they were, and a form they were filling in stays.
 // issues: the refs of the issues held until the person gives it (actions.for_scopes). Each is a link beside the
 // button, so the person sees which work waits on it. None for a scope that holds no issue.
-export function GrantGitHub({ issues = [] }: { issues?: string[] }) {
-  const button = <ActionButton size="xs" color="teal" doing="Opening GitHub…" leftSection={<IconCheck size={14} />} run={startConnect}>Give the permission</ActionButton>;
+// page: the GitHub App's permission page, for a goal that acts as the App: the button opens it, since no connection
+// of a person's needs to be made.
+export function GrantGitHub({ issues = [], page }: { issues?: string[]; page?: string }) {
+  const button = page ? (
+    <Button size="xs" color="teal" component="a" href={page} target="_blank" rel="noreferrer" leftSection={<IconCheck size={14} />}>Open the GitHub App</Button>
+  ) : <ActionButton size="xs" color="teal" doing="Opening GitHub…" leftSection={<IconCheck size={14} />} run={startConnect}>Give the permission</ActionButton>;
   if (!issues.length) return button;
   const links = issues.map((ref, i) => (
     <Fragment key={ref}>
@@ -330,6 +334,8 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
   const openNeed = (action: NeedAction) => () => {
     void (away ? navigate(needLink(goalId, action, need.key)) : window.dispatchEvent(new CustomEvent(OPEN_NEED, { detail: { goalId, action, key: need.key } })));
   };
+  // The goal's own page is already at its issues, so only a button shown away from it offers them.
+  const showIssues = away ? <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button> : null;
   const task = need.task_id ?? "";
   const action = need.action || (planning && !need.ref ? "approve_plan" : "");
   switch (action) {
@@ -419,7 +425,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "retry":
     case "reopen_pull_request":
     case "open_task": {
-      const own = task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} prUrl={need.pr_url} /> : <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
+      const own = task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} prUrl={need.pr_url} /> : showIssues;
       // Where the page draws the served buttons itself, the task's are all that is left, with no read of the issue.
       const buttons = need.ref && !heldShown ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={own} onDone={onDone} /> : own;
       // A stop a sysadmin's setting gives, such as Disk per run, links that field for a sysadmin beside the buttons.
@@ -433,14 +439,14 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "plan_or_run":
     case "do_step":
     case "choose_repo": {
-      const issues = <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
+      const issues = showIssues;
       return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={issues} shown={heldShown} onDone={onDone} /> : issues;
     }
     // Issues that are not in the status their project needs: which of them to move there and include.
     case "choose_issues":
       return <ChooseIssues goalId={goalId} onDone={onDone} />;
     case "grant_github":
-      return <GrantGitHub issues={onIssue ? [] : need.issues} />;
+      return <GrantGitHub issues={onIssue ? [] : need.issues} page={need.link} />;
     // No repo fit the goal: the Change goal page at its repos step.
     case "no_repo_found":
       return <Button size="xs" variant="default" onClick={() => void navigate(changeLink(goalId, 2))}>Choose the repos</Button>;
@@ -506,7 +512,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
       const open = url ? (
         <Button size="xs" variant="default" component="a" href={url} target="_blank" rel="noreferrer">Open the issue</Button>
       ) : (
-        <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>
+        showIssues
       );
       // A need about an issue reads the issue as it is now, whatever the update said when it was written: a
       // held one is split or run as one right here, one with a task gets its task's buttons.
