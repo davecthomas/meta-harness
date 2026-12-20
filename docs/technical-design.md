@@ -5327,8 +5327,21 @@ its delete checkbox only when its row lists `delete`.
   sandbox (`run_service/worker.py` `workflow_runner`), so a workflow writes from what is already loaded. The
   console reads `GET /v1/display`, which any signed-in person may, once at sign-in (`components/DisplayLocale.tsx`), and again
   after a configuration change. `moneyText` rewrites each "$<amount>" in a sentence the services wrote, with or
-  without separators. A budget hold's reason (`budget_request.py`) writes its amounts in en-US whatever the locale,
-  since Muxxy reads them back. `money.py` and `money.ts` write through the two modules.
+  without separators. `money.ts` writes through `display.ts`.
+  - Text read where the reader's time zone is unknown names the zone after each time (`zone_name`): "Dec 18, 2026,
+    3:04 PM CST", or the offset from GMT where the locale has no name for the zone. System health's issues, notes
+    and cards do, and so does the hold reason a tracker's issue gets. A sentence served with `until` names its time
+    as "21:04 UTC" (`display.utc_time`), which the console finds and shows in the reader's own time
+    (`components/Said.tsx`).
+  - A time limit in a sentence reads in words (`display.duration(..., words=True)`): "8 minutes", and "its
+    10-minute time limit" before a noun.
+  - Two kinds of text write in en-US whatever the locale. Muxxy reads a budget hold's reason back
+    (`budget_request.py`). A configuration save writes its text (`advanced.SAVE_LOCALE`) inside its transaction,
+    which on a fresh database holds an uncommitted seed of Advanced that a read of the setting would wait on for
+    good.
+  - Machine output keeps plain values and ISO times: log lines, API answers, stored values and a prompt's values.
+    `tests/test_display_copies.py` fails code that writes "$" before a value, groups thousands, sets decimal places
+    in a sentence, or writes a date by itself, outside those.
 - **Confirm** actions that spend, ship, stop work or can't be undone. Show the effect, the most it can spend, and any
   unfixed findings or unpublished work. If the kill switch can't be read, admins must still be able to stop
   everything.
