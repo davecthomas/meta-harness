@@ -258,7 +258,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
             f"create_epic, source, audience, start_after, start_after_refs, watch, goal_type, stops_after, "
             f"stage) "
             f"VALUES (%s, %s, %s, %s, %s, %s, "
-            f"'operator', %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+            f"'operator', %s, %s, %s, %s, CASE WHEN %s IN ('active', 'reviewing') THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
             f"%s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {ROW_COLUMNS}",
             (
@@ -272,7 +272,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 goal.max_usd,
                 goal.priority,
                 status,
-                False,
+                status,
                 goal.title,
                 goal.max_parallel,
                 goal.budget_mode,

@@ -86,3 +86,11 @@ def test_a_reopened_issue_stays_held_for_its_repo_and_loses_any_other_hold(conn,
     assert store.place_link(conn, goal["id"], by_repo, "o/s", None), "a real repo lifts it"
     placed = store.link(conn, by_repo)
     assert (placed["repo"], placed["held_kind"], placed["held_reason"]) == ("o/s", None, None)
+
+
+@pytest.mark.db
+def test_a_goal_created_started_in_review_has_its_started_at_set(conn, real_plans) -> None:
+    started = store.create(conn, "ana", _new(start=True, goal_type="spec", stops_after="review", stage="review"))
+    saved = store.create(conn, "ana", _new(start=False))
+    assert (started["status"], started["started_at"] is not None) == ("reviewing", True)
+    assert saved["started_at"] is None
