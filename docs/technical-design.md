@@ -754,7 +754,8 @@ too. The answer is kept by who may see it (`kept.py`) and dropped when an event 
 opens with the pull requests Muxxy has merged, in every repo and all time (`GET /v1/activity/merged?tz=`,
 `activity.merged`). It shows the total and a chart of the merges in each bucket from the first merge to today, dated
 in the viewer's zone. The bucket follows the span: a day up to 90 days, a week up to two years and a month after that
-(`series.bucket_for`). The buckets are the Performance page's (`series.buckets`). The count comes from the tasks'
+(`series.bucket_for`). The buckets are the Performance page's (`series.buckets`), and `series.span_of` picks them and
+sums each day's count into its bucket, as for the sysadmin's User activity. The count comes from the tasks'
 `pull_request_merged` events, through `activity.merged_by_day`. The year's days count merges with the same function.
 So the read asks for merge events alone and never calls the code host. The planner keeps its answer by zone, day and
 who may see it until a `task` change. All repos draws one series, their sum. By repo draws one series per repo, whose
@@ -4849,7 +4850,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   Its owner and creator are `system`, a name the users' store and the edge refuse to any person. Its source is
   `system_health` and the problem's signature, and its page shows that problem's row above the board
   (`health_problem` on the goal's read). The deployment's keys pay for it. Its spend records the operator `system`,
-  so it counts toward no user, and User statistics shows it on its own line, System. It takes its repo
+  so it counts toward no user, and User statistics and User activity show it on its own line, System. It takes its repo
   (`settings.own_repo`) and its budget (the task policy's `max_goal_usd`, mode `block`) from the system, and its
   level, tracker, project and assignee from the System health settings, and is refused while they are off. Its level
   is the setting `level` (`ask`, `standard`, `full` or `yolo`), and it merges by itself at the levels any goal does
@@ -4973,6 +4974,22 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   applies the open ask (The VM's size, under Deployment). The planner settles the ask as it starts: done on the asked
   size, failed when three deploys tried it and the VM runs another. Asking for the size the VM runs cancels the open
   ask. A deploy GitHub would not start leaves the ask for the next deploy, and the page says why.
+- **User activity:** the sysadmin's Users page has a User activity tab beside Users and Invite email
+  (`console/src/features/admin/UserActivity.tsx`). It reads `GET /v1/sysadmin/users/activity?tz=` (`planner/sysadmin.py`
+  and `planner/user_activity.py`, admin only) as `Work.for_deployment`. The answer gives the buckets from the first
+  record to today in the viewer's zone, the figures with their labels and units, the goal types, and each user's count
+  of each figure in each bucket. The buckets come from `series.span_of`, as the Repos page's merges do. The figures are
+  pull requests merged (`activity.merged_by_day`), goals started (by `started_at`, and by goal type), documents
+  reviewed (each `document_review_finished` event of a review that did not fail or stop, `review_run.NOT_READ`), goals met (`goal_met`
+  events), tasks run (by `created_at`) and spend (`costs.daily_cost` by its day). The last is active users: a user with
+  any of the others in the bucket. Whose a goal's work is comes from one SQL expression, `sysadmin.WHOSE`, which User
+  statistics reads too: a sysadmin goal's work is System's, and any other goal's is its owner's, or its creator's when
+  it names no owner. System is never an active user. The answer names users and counts only, never a goal, a task or a
+  document. The planner keeps it by zone and day until a `goal`, `task`, `users` or `spend` change, and for a minute at
+  most, since a cost harvest sends no event. The tab draws the picked figure with `SeriesChart`. All users, the
+  default, draws one series, their sum. By user draws one series per user and one for System, and a chip hides its
+  series from the tiles, the total and the trend. Goals started also draws By goal type. A tile for each figure gives
+  its total over the span for the users shown. Trend only leaves the trend, the average and the median.
 
 ### Goal page tabs
 
@@ -5084,13 +5101,15 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   identical ones one at a time (`client.ts`). A standing older than its task's last status change
   offers no ranked move and asks nothing until the Task Manager's next pass (`moves.behind`).
 - **Charts:** a chart of figures over time is `SeriesChart` (`components/SeriesChart.tsx`). The Performance page
-  draws its cost chart and its figures over time with it, and the Repos page its merged pull requests. A page gives
+  draws its cost chart and its figures over time with it, the Repos page its merged pull requests and the sysadmin's
+  User activity tab each user's figures. A page gives
   it the buckets and the series, each with a key and a label. It draws them as stacked areas, stacked columns or
   lines. Over them go the guides the page asks for: the trend line through the totals, and their average and median.
   The chart works each out from the series shown, unless the page gives its own figure. A legend chip hides a
   series, and the totals and guides leave it out. The legend area holds a picker of what the series are and a Trend only switch, which leaves only
   the guides. A bucket's popup and a table give the figures as text. Every other chart takes its axis steps, bucket
-  labels and series colors from the same file.
+  labels and series colors from the same file. A chart of a count per bucket takes its sum of the series shown
+  (`summed`), its guides' names (`perBucket`) and its count and day text (`countText`, `longDay`) from it too.
 - **Text:** a page draws server text about the state of work through `Said` (`components/Said.tsx`), at the reader's
   voice, with the text as written in one `Details` fold. The task read and its standing carry that text as `said`.
   `saidRules.test.ts` lists today's raw fields, unlinked names, time promises and error messages by file and code.

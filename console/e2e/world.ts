@@ -451,6 +451,31 @@ export function answer(world: World, url: URL): unknown {
       ? { total: 0, bucket: "day", from: today, to: today, buckets: [], repos: [] }
       : { total: 3, bucket: "day", from: days[0], to: today, buckets: days, repos: [{ repo: "o/r", total: 3, merged: [1, 0, 2] }] };
   }
+  if (path === "/v1/sysadmin/users/activity") {
+    const today = NOW.slice(0, 10);
+    const days = [2, 1, 0].map((back) => new Date(Date.parse(NOW) - back * 86_400_000).toISOString().slice(0, 10));
+    const figures = [
+      { key: "merged", label: "Pull requests merged", unit: "count", by_type: false },
+      { key: "goals_started", label: "Goals started", unit: "count", by_type: true },
+      { key: "documents_reviewed", label: "Documents reviewed", unit: "count", by_type: false },
+      { key: "goals_met", label: "Goals met", unit: "count", by_type: false },
+      { key: "tasks_run", label: "Tasks run", unit: "count", by_type: false },
+      { key: "spend", label: "Spend", unit: "usd", by_type: false },
+      { key: "active_users", label: "Active users", unit: "users", by_type: false },
+    ];
+    const goalTypes = [{ key: "issues", label: "Issues that already exist" }, { key: "spec", label: "A document" }];
+    const zeros = [0, 0, 0];
+    const values = (own: Record<string, number[]>) => ({ merged: zeros, goals_started: zeros, documents_reviewed: zeros, goals_met: zeros, tasks_run: zeros, spend: zeros, active_users: zeros, ...own });
+    return world === "empty"
+      ? { bucket: "day", from: today, to: today, buckets: [], figures, goal_types: goalTypes, users: [] }
+      : {
+          bucket: "day", from: days[0], to: today, buckets: days, figures, goal_types: goalTypes,
+          users: [
+            { user: USERS[1].email, values: values({ merged: [1, 0, 2], goals_started: [1, 0, 0], tasks_run: [2, 1, 3], spend: [4.5, 1.2, 6], active_users: [1, 1, 1] }), by_type: { goals_started: { spec: [1, 0, 0] } } },
+            { user: "system", values: values({ merged: [0, 1, 0], tasks_run: [0, 1, 0], spend: [0, 0.8, 0] }), by_type: { goals_started: {} } },
+          ],
+        };
+  }
   if (path === "/v1/supervisor") return { every_seconds: 60, last_pass: { at: new Date().toISOString(), looked_at: 2, errors: [] } };
   if (path === "/v1/overview/spend-today") {
     return world === "empty" ? { day: NOW.slice(0, 10), spent_usd: "0", top: [] } : { day: NOW.slice(0, 10), spent_usd: "6.50", top: [{ task_id: "t-1", spent_usd: "4.00" }, { task_id: "t-2", spent_usd: "2.50" }] };

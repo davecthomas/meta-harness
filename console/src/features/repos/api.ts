@@ -1,5 +1,6 @@
 import type { GoalShown } from "../../api";
 import { ApiError, query, read } from "../../client";
+import { viewerZone } from "../../clock";
 
 // One repo's health, from GET /v1/repos/health: how its base stands, how long its checks usually take and which
 // were re-run for failing by chance, the work there, what went live last, and its settings.
@@ -93,12 +94,9 @@ export interface MergedPullRequests {
   repos: { repo: string; total: number; merged: number[] }[];
 }
 
-// The viewer's time zone, which dates a day of activity and a merge.
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-
 export const reposApi = {
   pullRequests: (year: number) =>
-    read<PullRequests>("/v1/activity" + query({ year, tz: zone() }), { on: ["task", "repo", "goal"] }, (found: PullRequests) => {
+    read<PullRequests>("/v1/activity" + query({ year, tz: viewerZone() }), { on: ["task", "repo", "goal"] }, (found: PullRequests) => {
       // During a deploy, a planner from before this tab answers with no repos, or with the last days and no year.
       // Shown as it is, that would say there are no pull requests, or show another year's, so it is a failed read.
       if (!Array.isArray(found?.repos) || found.repos.some((r) => !r.days) || found.year !== year) throw new ApiError(502, "Muxxy is being updated");
@@ -106,7 +104,7 @@ export const reposApi = {
     }),
   // A merge is a task's event, so a change of a task reads it again.
   merged: () =>
-    read<MergedPullRequests>("/v1/activity/merged" + query({ tz: zone() }), { on: ["task"] }, (found: MergedPullRequests) => {
+    read<MergedPullRequests>("/v1/activity/merged" + query({ tz: viewerZone() }), { on: ["task"] }, (found: MergedPullRequests) => {
       // During a deploy, a planner from before this read answers with something else: a failed read, not a chart of nothing.
       if (!Array.isArray(found?.repos) || !Array.isArray(found?.buckets)) throw new ApiError(502, "Muxxy is being updated");
       return found;
