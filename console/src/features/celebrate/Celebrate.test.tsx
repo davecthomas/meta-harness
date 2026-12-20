@@ -50,6 +50,15 @@ function planner(due: Notice[]) {
   return marked;
 }
 
+// The end of one of the drop's animations, as the browser sends it.
+function ends(node: Element, animationName: string) {
+  const event = new Event("animationend", { bubbles: true });
+  Object.defineProperty(event, "animationName", { value: animationName });
+  act(() => {
+    node.dispatchEvent(event);
+  });
+}
+
 function page() {
   return render(
     <MantineProvider theme={theme} env="test">
@@ -69,7 +78,7 @@ test("a due milestone is celebrated with the octopus, confetti and a line that l
   expect(shown.getAttribute("data-kind")).toBe("first_merge");
   expect(within(shown).getByRole("img", { name: "Muxxy octopus" }).querySelector("svg path")).toBeTruthy();
   expect(within(shown).getByTestId("celebrate-confetti").querySelectorAll(".celebrate-piece")).toHaveLength(CONFETTI.length);
-  expect(within(shown).getByRole("status").textContent).toContain("Your first pull request on Muxxy merged:");
+  expect(within(shown).getByRole("status").textContent).toMatch(/^Congratulations!Your first pull request on Muxxy merged:/);
   const link = within(shown).getByRole("link", { name: "Add the CSV export" });
   expect(link.getAttribute("href")).toBe("https://github.com/acme/app/pull/7");
   await waitFor(() => expect(marked).toEqual(["first_merge"]));
@@ -98,6 +107,20 @@ test("two due milestones show one after the other, and Escape closes one", async
   // A goal is a page of the console: its link opens it here.
   expect(screen.getByRole("link", { name: "CSV export" }).getAttribute("href")).toBe("/goals/g-1");
   await waitFor(() => expect(marked).toEqual(["first_merge", "first_goal_met"]));
+});
+
+test("it leaves when its flight back up ends, and the next due one shows; its landing and the confetti end nothing", async () => {
+  motion(false);
+  planner([merged, met]);
+  page();
+  const drop = await screen.findByTestId("celebrate-drop");
+  expect(drop.style.getPropertyValue("--leaves")).toBe("8.9s");
+  ends(drop, "celebrate-drop");
+  ends(screen.getByTestId("celebrate-confetti").querySelector(".celebrate-piece")!, "celebrate-throw");
+  ends(screen.getByRole("status"), "celebrate-leave");
+  expect(screen.getByTestId("celebrate").getAttribute("data-kind")).toBe("first_merge");
+  ends(drop, "celebrate-leave");
+  await waitFor(() => expect(screen.getByTestId("celebrate").getAttribute("data-kind")).toBe("first_goal_met"));
 });
 
 test("a milestone that comes due while the page is open is celebrated when its person's console is told", async () => {
@@ -129,6 +152,9 @@ test("with reduced motion the octopus and the line show still, with no confetti"
   expect(within(shown).getByRole("img", { name: "Muxxy octopus" }).querySelector("svg path")).toBeTruthy();
   expect(within(shown).getByRole("link", { name: "Add the CSV export" })).toBeTruthy();
   expect(frames).not.toHaveBeenCalled();
+  // It fades out when it leaves.
+  ends(screen.getByTestId("celebrate-drop"), "celebrate-fade");
+  expect(screen.queryByTestId("celebrate")).toBeNull();
 });
 
 test("a notice that is not celebrated draws no celebration", async () => {
