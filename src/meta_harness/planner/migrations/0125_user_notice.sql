@@ -36,25 +36,25 @@ BEGIN
     ON CONFLICT DO NOTHING;
 
     INSERT INTO planner.user_notice (owner, key, kind, seen_at)
-    SELECT DISTINCT lower(COALESCE(g.owner, g.created_by)), 'first_goal_met', 'first_goal_met', now()
+    SELECT DISTINCT lower(trim(COALESCE(NULLIF(g.owner, ''), g.created_by))), 'first_goal_met', 'first_goal_met', now()
     FROM events.event e
     JOIN planner.goal g ON g.id = COALESCE(NULLIF(e.payload ->> 'goal_id', ''), e.tags ->> 'goal_id')
     WHERE e.event_type = 'goal_met'
       AND e.position <= (SELECT position FROM planner.milestone_read)
       AND g.audience IS DISTINCT FROM 'sysadmin'
-      AND COALESCE(g.owner, g.created_by, '') <> ''
+      AND trim(COALESCE(NULLIF(g.owner, ''), g.created_by, '')) <> ''
     ON CONFLICT DO NOTHING;
 
     IF to_regclass('tasks.task') IS NOT NULL AND has_table_privilege('tasks.task', 'SELECT') THEN
         INSERT INTO planner.user_notice (owner, key, kind, seen_at)
-        SELECT DISTINCT lower(COALESCE(g.owner, g.created_by)), 'first_merge', 'first_merge', now()
+        SELECT DISTINCT lower(trim(COALESCE(NULLIF(g.owner, ''), g.created_by))), 'first_merge', 'first_merge', now()
         FROM events.event e
         LEFT JOIN tasks.task t ON t.id = e.task_id
         JOIN planner.goal g ON g.id = COALESCE(NULLIF(e.tags ->> 'goal_id', ''), t.goal_id)
         WHERE e.event_type = 'pull_request_merged'
           AND e.position <= (SELECT position FROM planner.milestone_read)
           AND g.audience IS DISTINCT FROM 'sysadmin'
-          AND COALESCE(g.owner, g.created_by, '') <> ''
+          AND trim(COALESCE(NULLIF(g.owner, ''), g.created_by, '')) <> ''
         ON CONFLICT DO NOTHING;
     END IF;
 END
