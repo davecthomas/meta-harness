@@ -178,6 +178,15 @@ first versions.
   picked, issues go to the sysadmin's own tracker account, matched by email (`settings.match_assignee`). An empty
   project or issue type, no match for the assignee, or a deployment whose own repo is not registered keeps it off
   until set.
+- `advanced` holds the settings a sysadmin tunes that had no field before, each with its default, on Configuration's
+  Advanced tab (`config/advanced.py`). One list declares each setting's key, type, range and where its default comes
+  from. The check, the readers and the defaults and ranges `GET /v1/config` serves (`advanced`) all read it. A reader
+  asks `advanced.value(key)` on each use: the active document's value, else the default. Its first version copies
+  each value that moved from another kind when its check takes it, read with `store.settled_document`, and logs and
+  leaves out any other. In file mode each read builds it from the files. The planner and the worker read every
+  setting at startup. A stored value the check refuses falls back to its default through `fallback.py`, and Needs you
+  lists it until a sysadmin saves one the check takes, with no restart. It never stops a service, since a stop would
+  lock the sysadmin out of the page that fixes it. A setting's field opens from `/config?kind=advanced&field=<key>`.
 - `other_harnesses` holds the coding harnesses the Costs page compares Muxxy with (`costs/compare.py`), up to eight:
   each one's name, plan, the model it runs as `<engine>:<model>`, its seat's monthly price and the fewest seats its
   plan sells. Its first version is `config/other_harnesses.json`: Claude Code, Codex and Gemini CLI at their published
@@ -2446,7 +2455,8 @@ one task, and a closed task is never made over.
 ### Making tasks
 
 Each issue has one task. `planner/sweep.py` sets its fields from the issue, plan, size and settings. Its spend limit
-is the issue's `Spend limit: $N`, else the owner's limit for that size, else `max_usd_by_size`.
+is the issue's `Spend limit: $N`, else the owner's limit for that size, else Task spend limit by size on the Advanced
+tab (`max_usd_by_size`).
 
 A task's kind says what it is for beside its type, set once when it is made and served on its row (`tasks/kinds.py`,
 `tasks.task.kind`): `plan_review` and `document_review` for a review `review_run.start` makes, `document_fix` for the
@@ -3117,10 +3127,16 @@ These control spending and base repair:
 - **Ceilings:** `max_task_usd` is the highest limit a task can have. `max_goal_usd` is the highest budget a goal can
   have. Each is $100 by default and at most $1,000. A goal with no budget has no total cap. A sysadmin sets both on
   Configuration's Task policy tab, where `GET /v1/config` supplies each default and highest amount (`spend_ceilings`).
-- **Task limits:** an issue's `Spend limit: $N` comes before `max_usd_by_size`. A task with neither gets $10. A size
-  limit must be above 0. A save refuses one above `max_task_usd`, and a saved one above it is ignored. The shipped
-  limits are $10, $25 and $50. At its next start the planner raises a stored one that still equals the earlier
-  shipped $3, $8 or $20, once (`config_store.raise_shipped_size_limits`).
+- **Task limits:** these are on Configuration's Advanced tab, the `advanced` kind (`config/advanced.py`): Task spend
+  limit by size (`max_usd_by_size`) and Task spend limit with no size (`default_task_usd`, $10 by default). An
+  issue's `Spend limit: $N` comes before the size's limit. A task with neither gets the limit with no size, held to
+  `max_task_usd`, which no save refuses it for. A size limit must be above 0. A save of Advanced refuses one above
+  `max_task_usd`, and a save of the task policy refuses a `max_task_usd` below one, naming it. Readers skip a stored
+  one above it. The shipped limits are $10, $25 and $50, in `config/task_policy.json`, which seeds Advanced
+  (`advanced.seed`) and adds a shipped size Advanced never held (`config_store.add_shipped`). The task policy keeps
+  its old `max_usd_by_size` with only a type check, and no limit comes from it. At its next start the planner raises a
+  stored one there that still equals the earlier shipped $3, $8 or $20, once
+  (`config_store.raise_shipped_size_limits`).
 - **`budget_policy`:** `block`, the default, enforces goal budgets and task limits. Under `track`, goal budgets stop
   nothing, and each task's limit is `max_task_usd`. If the policy can't be read, Muxxy uses `block` and the default
   ceilings.

@@ -70,6 +70,7 @@ from meta_harness import said as plain_words
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import acting, auth, db, github_user, outside, overrides, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
+from meta_harness.config import advanced
 from meta_harness.config import api as config_api
 from meta_harness.config import programs as config_programs
 from meta_harness.config import kinds
@@ -1657,6 +1658,7 @@ def create_app(
     prompts.check_settings()
     health_settings.check_settings()
     themes.check_settings()
+    advanced.check_settings()
     jira_tracker.check_allowed_hosts()
     draft = drafter or drafting.draft_goal
 
@@ -2215,7 +2217,8 @@ def create_app(
         policy = config_store.current_document("task_policy")
         return {
             "voice": planner_voice.of(planning_document),
-            "budgets": {size: str(v) for size, v in (policy.get("max_usd_by_size") or {}).items()},
+            # Task spend limit by size, which the Advanced settings hold.
+            "budgets": {size: str(v) for size, v in advanced.value("max_usd_by_size").items()},
             "planning": {
                 **({"max_usd": str(planning_document["max_usd"])} if "max_usd" in planning_document else {}),
                 # The limit in force: a configuration that names none still has one (planning_spend.limit).

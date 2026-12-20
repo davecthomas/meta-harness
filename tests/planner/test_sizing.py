@@ -122,14 +122,13 @@ def test_the_task_policy_gives_a_positive_limit_for_each_size_it_names():
     assert kinds.check_task_policy({**policy, "max_usd_by_size": ["5"]})
 
 
-def test_a_size_limit_above_the_task_ceiling_or_infinite_is_refused():
+def test_the_task_policy_keeps_only_the_type_check_of_its_old_size_limits():
+    """The spend limits by size moved to the Advanced settings, whose check holds each to the most one task may
+    spend (tests/config/test_advanced.py). The task policy's old key keeps its type check alone."""
     policy = json.loads((sizing.REPO_ROOT / "config" / "task_policy.json").read_text())
     policy.pop("max_task_usd", None)
-    over_default = kinds.check_task_policy({**policy, "max_usd_by_size": {"large": "150"}})
-    assert any("max_usd_by_size.large" in r and "above 100.00" in r for r in over_default)
-    over_own = kinds.check_task_policy({**policy, "max_task_usd": "30", "max_usd_by_size": {"large": "40"}})
-    assert any("above 30.00" in r for r in over_own)
-    assert kinds.check_task_policy({**policy, "max_task_usd": "500", "max_usd_by_size": {"large": "150"}}) == []
+    assert kinds.check_task_policy({**policy, "max_usd_by_size": {"large": "150"}}) == []
+    assert kinds.check_task_policy({**policy, "max_task_usd": "30", "max_usd_by_size": {"large": "40"}}) == []
     for infinite in ("Infinity", float("inf"), "NaN"):
         reasons = kinds.check_task_policy({**policy, "max_usd_by_size": {"small": infinite}})
         assert any("max_usd_by_size.small" in r for r in reasons), infinite

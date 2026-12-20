@@ -25,6 +25,8 @@ interface Base {
   readOnly?: boolean;
   // Shows "Saved" beside the value for a moment after a commit is taken.
   showSaved?: boolean;
+  // Opens the field for editing when it is first shown, as a link to the setting asks. A read-only field stays shut.
+  opened?: boolean;
   monospace?: boolean;
   placeholder?: string;
 }
@@ -128,6 +130,13 @@ export function InlineField(props: InlineFieldProps) {
   useEffect(() => {
     if (editing && custom) box.current?.querySelector<HTMLElement>("input, textarea")?.focus();
   }, [editing, custom]);
+
+  // A link to the setting opens it once, when the field is first shown.
+  const openedOnShow = useRef(props.opened);
+  useEffect(() => {
+    if (openedOnShow.current) start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the first showing opens it.
+  }, []);
 
   function start() {
     if (props.readOnly || editingRef.current) return;

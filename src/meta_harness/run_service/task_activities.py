@@ -23,7 +23,6 @@ from temporalio.exceptions import ApplicationError
 from meta_harness import db, outside
 from meta_harness.run_service import events, goal_grants
 from meta_harness.run_service.shared import (
-    DEFAULT_SPEND_LIMIT_USD,
     AttemptRecord,
     PublishedRecord,
     RouteRecord,
@@ -99,18 +98,19 @@ def _task_api_error(err: TaskApiError) -> ApplicationError:
 
 
 def _spend_limit(task: dict) -> str:
-    """The task's spend limit as its workflow starts: its own, else the default, and never more than the
-    task policy's ceiling for one task. Under the budget policy `track` a task's own limit does not stop it,
-    so it gets the ceiling: no task runs without a spend limit."""
-    from decimal import Decimal
-
+    """The task's spend limit as its workflow starts: its own, else Task spend limit with no size on the Advanced
+    settings, and never more than the task policy's ceiling for one task. Under the budget policy `track` a task's
+    own limit does not stop it, so it gets the ceiling: no task runs without a spend limit."""
+    from meta_harness.config import advanced
     from meta_harness.config import store as config_store
 
     ceiling = config_store.task_spend_ceiling()
     if config_store.budget_policy(fresh=True) == "track":
         return f"{ceiling:.2f}"
-    own = Decimal(str(task["max_usd"] or DEFAULT_SPEND_LIMIT_USD))
-    return f"{min(own, ceiling):.2f}" if own > ceiling else str(task["max_usd"] or DEFAULT_SPEND_LIMIT_USD)
+    if not task["max_usd"]:
+        return f"{advanced.no_size_limit():.2f}"
+    own = Decimal(str(task["max_usd"]))
+    return f"{min(own, ceiling):.2f}" if own > ceiling else str(task["max_usd"])
 
 
 def _less_carried(limit: str, task: dict) -> str:
