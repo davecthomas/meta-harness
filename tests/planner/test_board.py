@@ -603,3 +603,13 @@ def test_a_task_the_goals_cancel_ended_is_not_done_even_when_cancel_closed_its_i
     assert _column(_merged(pr_url=None, pr_state=None, **ended)) == "stopped"
     elsewhere = {"task_status": "canceled", "state": "closed", "task_status_reason": "its issue #5 was closed"}
     assert _column(_merged(pr_url=None, pr_state=None, **elsewhere)) == "done"
+
+
+def test_a_box_is_removable_when_it_has_no_task_or_its_task_can_be_canceled():
+    removable = lambda **f: _place([_row(**f)])["github:o/r#1"]["removable"]  # noqa: E731
+    assert removable()
+    for status in shown.CANCELABLE:
+        assert removable(task_id="t", task_status=status), f"a {status} task can be canceled"
+    for status in shown.OVER:
+        if status not in shown.CANCELABLE:
+            assert not removable(task_id="t", task_status=status), f"a {status} task has ended"
