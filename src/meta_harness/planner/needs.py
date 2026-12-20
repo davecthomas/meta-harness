@@ -169,9 +169,14 @@ def asks_of(goal: dict) -> bool:
     )
 
 
-def plan_waits(found: list[dict]) -> bool:
-    """Whether a goal's plan is what waits on the operator: its approval, its fix, or the planner's fix to it."""
-    return any(need["action"] in ("approve_plan", "fix_plan", "accept_fix", "answer_plan") for need in found)
+# The needs that ask about a goal's plan: its approval, its fix, the planner's fix to it, and its question.
+PLAN_ACTIONS = ("approve_plan", "fix_plan", "accept_fix", "answer_plan")
+
+
+def plan_need(found: list[dict]) -> dict | None:
+    """The need that asks the operator about a goal's plan, or None while its plan waits on nobody. The line at the
+    top of the goal's page names it and draws its button (goal_standing.of)."""
+    return next((need for need in found if need["action"] in PLAN_ACTIONS), None)
 
 
 # How many of the newest settings reports are read: each service starts often enough that its newest is among them.

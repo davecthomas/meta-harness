@@ -378,9 +378,14 @@ export interface GoalStanding {
   said?: Served;
   // The outside system the goal waits on while it is down (GET /v1/outside names it); null when none.
   outside?: string | null;
-  // The stage the standing speaks for: the stage of its document the goal works, or the one it stopped after. The
-  // goal's page draws such a standing at its top at every stage. Null for any other, and absent from an older planner.
+  // The stage the standing speaks for: the stage of its document the goal works, the plan of a planning goal, or the
+  // stage it stopped after. The goal's page draws such a standing at its top at every stage. Null for any other, and
+  // absent from an older planner.
   stage?: Stage | null;
+  // The one need the standing names, by its action and its key in the needs list: the line at the top of the goal's
+  // page draws its button, and no other part of the page does (needOwners.ts). Null when it names none, and absent
+  // from an older planner.
+  need?: { action: string; key: string } | null;
 }
 
 // Who has an open task, from the supervisor's last pass: its workflow, the scheduler, the planner's sweep,

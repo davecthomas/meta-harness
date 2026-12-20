@@ -1258,7 +1258,7 @@ def test_a_closed_fix_task_merged_exactly_when_its_tracker_is_told_its_pull_requ
     assert (told is not None and told.key == tracker_progress.TOLD_DONE and bool(pr_url)) is merged
 
 
-def test_the_banner_says_what_the_fix_task_needs_as_the_list_does(world, host):  # noqa: F811
+def test_the_banner_names_the_merge_the_fix_task_needs_as_the_list_does(world, host):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
     _in_a_file(goal, host)
@@ -1273,7 +1273,10 @@ def test_the_banner_says_what_the_fix_task_needs_as_the_list_does(world, host): 
     [need] = _needs(client, goal)
     ready = _read(client, goal)["standing"]
     assert need["task_id"] == fix["id"], "at Standard its owner merges the fix"
-    assert (ready["state"], ready["reason"]) == ("needs_you", need["what"])
+    assert (ready["state"], ready["reason"]) == ("needs_you", said.stage("improve", "merge", 7)[0]), (
+        "it names the merge"
+    )
+    assert ready["need"] == {"action": "merge", "key": need["key"]}, "and draws the button of the need the list serves"
 
     fix["standing"] = {
         "owner": "operator",
@@ -1285,7 +1288,8 @@ def test_the_banner_says_what_the_fix_task_needs_as_the_list_does(world, host): 
     [held] = _needs(client, goal)
     standing = _read(client, goal)["standing"]
     assert held["task_id"] == fix["id"]
-    assert (standing["state"], standing["reason"]) == ("needs_you", held["what"])
+    assert (standing["state"], standing["reason"]) == ("needs_you", said.stage("improve", "merge", 7)[0])
+    assert standing["need"] == {"action": "merge", "key": held["key"]}
 
 
 def test_improve_again_runs_the_same_fix_issue_again(world, host):  # noqa: F811

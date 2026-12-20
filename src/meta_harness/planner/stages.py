@@ -11,14 +11,15 @@ of a stage is document_flow.py's.
 A stage a goal can stop before is offered by a button once the stage before it ends (goal_types.STAGE_BUTTONS): each
 such stage says what its button's need holds (Follows.button, read by `asks`), with every later stop the goal may go
 on to (goal_types.later_stops), a button each. The plan is one, though its own work is the plan pass's (plan_pass.py,
-actions.plan_decision), so `Plan` is only that button here. A goal that stopped after a stage says how it ended and
-what comes next (`stopped`), so its page never calls it paused.
+actions.plan_decision), so `Plan` is that button here and what a planning goal says of where it stands
+(`standing`), so the line at the top of its page says what Muxxy does with the plan and what comes next. A goal that
+stopped after a stage says how it ended and what comes next (`stopped`), so its page never calls it paused.
 """
 
 from collections.abc import Sequence
 from typing import Any, Protocol
 
-from meta_harness import said
+from meta_harness import db, said
 from meta_harness.planner import (
     actions,
     document_fix,
@@ -26,8 +27,11 @@ from meta_harness.planner import (
     document_improve,
     document_review,
     goal_types,
+    plan_review,
+    plans,
     specs,
     store,
+    yolo,
 )
 from meta_harness.planner.goal_standing import OfStage, Stopped
 from meta_harness.planner.stage_deps import Deps
@@ -98,6 +102,10 @@ class Review:
         asked = document_review.asks(goal)
         if asked is None:
             return None
+        # A review that blocks and leaves a fix Muxxy starts by itself asks its owner nothing: the planner's next
+        # turn moves the goal on to improve and files the fix (document_flow.review_ended).
+        if "questions" in asked and document_improve.due(goal, True):
+            return None
         blocking = int(asked.get("blocking") or 0)
         stop = goal_types.stop_of(goal)
         improves = "questions" in asked and stop == goal_types.REVIEW and document_improve.improvable(goal)
@@ -165,8 +173,14 @@ class Improve:
         works = "pull" if number is not None else "works"
         if fix is not None and (fix.state == document_fix.LANDED or _closed(fix, tasks)):
             works = "merged"
+        # While its pull request waits for its owner's merge, the line says so and draws the merge's button.
+        merge = said.stage(self.name, "merge", number) if number is not None else None
         return OfStage(
-            actions.IMPROVE_AGAIN, said.stage(self.name, "waits"), said.stage(self.name, works, number), self.name
+            actions.IMPROVE_AGAIN,
+            said.stage(self.name, "waits"),
+            said.stage(self.name, works, number),
+            self.name,
+            merge,
         )
 
     def awaited(self, goal: dict) -> str:
@@ -178,13 +192,27 @@ class Improve:
 
 
 class Plan:
-    """The plan of a goal's document, as the stages of its document reach it: Plan this document, the button that
-    offers it to a goal stopped after its review or its improvement."""
+    """The plan of a goal, as the stages reach it: Plan this document, the button that offers it to a goal stopped
+    after its review or its improvement, and what a goal being planned says of where it stands."""
 
     name = goal_types.PLAN
 
     def button(self, goal: dict) -> dict[str, Any]:
         return _offers(self.name, goal)
+
+    def standing(self, goal: dict, tasks: Sequence[dict] | None = None) -> OfStage:
+        """What a planning goal says while Muxxy works on its plan: it creates the plan's tasks while an approval
+        runs, a second model checks the plan while its review runs, else Muxxy writes it, and approves it itself at
+        YOLO. A plan that waits for its owner says what its need says (goal_standing.of)."""
+        with db.session(autocommit=True) as conn:
+            latest = plans.latest(conn, goal["id"])
+        plan = plan_review.marked(goal["id"], latest, goal) if latest is not None else None
+        works = "yolo" if goal.get("autonomy") == yolo.YOLO and yolo.allowed() else "works"
+        if plan is not None and plan.get("approving"):
+            works = "approving"
+        elif plan is not None and plan.get("reviewing") and not goal.get("plan_task_id"):
+            works = "reviewing"
+        return OfStage("approve_plan", said.stage(self.name, works), said.stage(self.name, works), self.name)
 
 
 def _closed(fix: document_fix.Fix, tasks: Sequence[dict] | None) -> bool:
@@ -199,9 +227,11 @@ def _closed(fix: document_fix.Fix, tasks: Sequence[dict] | None) -> bool:
 
 # The stages of a goal's document, by name.
 STAGES: dict[str, Stage] = {stage.name: stage for stage in (Review(), Improve())}
+# The plan, as the stages reach it.
+PLAN = Plan()
 # The stages a goal can stop before that a button of the stages offers, by name. Build this plan is the plan's
 # (actions.for_goal).
-FOLLOWS: dict[str, Follows] = {stage.name: stage for stage in (Improve(), Plan())}
+FOLLOWS: dict[str, Follows] = {stage.name: stage for stage in (Improve(), PLAN)}
 
 
 def of(goal: dict) -> Stage | None:
@@ -224,10 +254,14 @@ def asks(goal: dict) -> list[dict[str, Any]]:
 
 
 def standing(goal: dict, tasks: Sequence[dict] | None = None) -> OfStage | None:
-    """What the goal says of where it stands in the stage it works, or None when it works none. tasks: its open
-    tasks, when read (Stage.standing)."""
+    """What the goal says of where it stands in the stage of its document it works, or of its plan while it is
+    planned (Plan.standing), or None when it works neither. tasks: its open tasks, when read (Stage.standing)."""
     stage = of(goal)
-    return stage.standing(goal, tasks) if stage is not None else None
+    if stage is not None:
+        return stage.standing(goal, tasks)
+    if goal.get("status") == goal_types.STAGE_STATUS[goal_types.PLAN]:
+        return PLAN.standing(goal, tasks)
+    return None
 
 
 def stopped(goal: dict) -> Stopped | None:

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -6,7 +6,7 @@ import { forget } from "../../data";
 import { theme } from "../../theme";
 import { forgetNeeds, type ServerNeed } from "../overview/needsYou";
 import { GoalPage } from "./GoalPage";
-import { drawnBy, headerMoves } from "./needOwners";
+import { drawnBy, headerMoves, ownerOf } from "./needOwners";
 
 afterEach(() => {
   cleanup();
@@ -75,8 +75,9 @@ const STORY = {
   pulls: [{ number: 1852, url: "https://github.com/o/r/pull/1852" }],
 };
 
-function showPage(needs: ReturnType<typeof need>[]) {
+function showPage(needs: ReturnType<typeof need>[], goal: Record<string, unknown> = STOPPED, more: Record<string, unknown> = {}) {
   vi.stubGlobal("fetch", (url: string) => {
+    if (url in more) return respond(more[url]);
     if (url.startsWith("/v1/needs")) return respond({ needs, waiting: [], informs: [], tasks: [], goals: [], total: needs.length });
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
     if (url === "/v1/goals/g-1/document-review") return respond({ review: REVIEW, story: STORY });
@@ -85,7 +86,7 @@ function showPage(needs: ReturnType<typeof need>[]) {
       return respond({ updates: [update], enabled: true, error: null, needs, paused: true, says: {} });
     }
     if (url === "/v1/goals/g-1/issues") return respond({ issues: [] });
-    return respond(STOPPED);
+    return respond(goal);
   });
   render(
     <MantineProvider theme={theme}>
@@ -128,6 +129,75 @@ test("the Document review section heads the Overview and tells what each review 
   // It comes before About this goal.
   const about = screen.getByText("About this goal");
   expect(part.compareDocumentPosition(about) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+// The goal at a stage, its standing as the planner serves it (planner/goal_standing.py).
+const atStage = (status: string, stage: string, standing: Record<string, unknown>) => ({
+  ...STOPPED,
+  status,
+  stage,
+  stop: "build",
+  ending: null,
+  moves: ["cancel"],
+  planning: status === "planning",
+  standing: { yours: [], moving: 0, outside: null, stage, need: null, ...standing },
+});
+
+test("a fix that waits for its merge names the merge at the top of the page, and only there draws its button", async () => {
+  // 2026-12-20: the line said the pull request "passed checks and review" with no button, and the one Merge button
+  // was on the planner's card at the bottom of Overview.
+  const reason = "Muxxy's fix of the document waits for you to merge pull request #1858";
+  const ask = "Once it merges, Muxxy reviews the document again.";
+  const goal = atStage("reviewing", "improve", { state: "needs_you", reason, ask, need: { action: "merge", key: "merge:t-1" }, said: said(`${reason}. ${ask}`) });
+  const merge = need("merge", { key: "merge:t-1", task_id: "t-1", pr_url: "https://github.com/o/r/pull/1858", what: "Improve docs/exports.md: PR #1858 passed checks and review." });
+
+  showPage([merge], goal, { "/v1/tasks/t-1": { id: "t-1", status: "ready", pr_url: merge.pr_url } });
+
+  const line = await screen.findByTestId("goal-standing");
+  expect(line.textContent).toContain(`${reason}. ${ask}`);
+  expect(await within(screen.getByTestId("goal-standing-buttons")).findByRole("button", { name: "Merge pull request #1858" })).toBeTruthy();
+  await screen.findByTestId("planner-updates");
+  expect(screen.getAllByRole("button", { name: /^Merge/ })).toHaveLength(1);
+  expect(screen.queryByTestId("planner-needs-you")).toBeNull();
+});
+
+test("a goal being planned says at the top that Muxxy writes its plan, and what comes next", async () => {
+  const goal = atStage("planning", "plan", {
+    state: "held",
+    reason: "Muxxy is writing the plan",
+    ask: "It shows on the Plan tab when it is ready, for you to approve.",
+    said: said("Muxxy is writing the plan. It shows on the Plan tab when it is ready, for you to approve."),
+  });
+
+  showPage([], goal);
+
+  const line = await screen.findByTestId("goal-standing");
+  expect(line.textContent).toContain("Muxxy is writing the plan. It shows on the Plan tab when it is ready, for you to approve.");
+  expect(screen.getByText("Planning")).toBeTruthy();
+});
+
+test("a plan that waits for its owner says so in the badge and at the top, whose one button opens the Plan tab", async () => {
+  const what = "The plan is ready, with 2 new tasks. None of its tasks start until you approve it.";
+  const goal = atStage("planning", "plan", { state: "needs_you", reason: what, ask: "", need: { action: "approve_plan", key: "approve_plan:g-1" }, said: said(what) });
+
+  showPage([need("approve_plan", { what })], goal);
+
+  const line = await screen.findByTestId("goal-standing");
+  expect(line.textContent).toContain(what);
+  expect(screen.getByText("Plan waits for you")).toBeTruthy();
+  expect(screen.queryByText("Planning")).toBeNull();
+  const open = await within(screen.getByTestId("goal-standing-buttons")).findByRole("button", { name: "Open the plan" });
+  expect(screen.getAllByRole("button", { name: /Open the plan|Approve the plan/ })).toHaveLength(1);
+  fireEvent.click(open);
+  await waitFor(() => expect(screen.getByRole("tab", { name: /Plan/ }).getAttribute("aria-selected")).toBe("true"));
+});
+
+test("the need a goal's standing names is drawn at the top of its page, and every other by its action", () => {
+  const standing = { need: { action: "merge", key: "merge:t-1" } };
+  expect(ownerOf({ action: "merge", key: "merge:t-1" }, standing)).toBe("standing");
+  expect(ownerOf({ action: "merge", key: "merge:t-2" }, standing)).toBe("planner");
+  expect(ownerOf({ action: "review_document", key: "review_document:g-1" }, standing)).toBe("document");
+  expect(ownerOf({ action: "merge", key: "merge:t-1" }, null)).toBe("planner");
 });
 
 test("each need has one part of the goal's page that draws it", () => {

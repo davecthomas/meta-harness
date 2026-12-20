@@ -4,25 +4,27 @@ import { IconFlag, IconHandStop, IconProgress } from "@tabler/icons-react";
 import type { GoalStanding as Standing } from "../../api";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { GOAL_BUDGET_NEEDS, NeedButton, type Need } from "./needActions";
-import { drawnBy } from "./needOwners";
+import { ownerOf } from "./needOwners";
 
 // Where the goal stands, at the top of its page, in the one sentence the planner serves for its standing
 // (planner/goal_standing.py). The planner reads that standing from the goal's needs, the one list, so it waits on you
-// exactly when the list asks for something. A goal working a stage of its document says what Muxxy does now and
-// what comes next at every stage, and one that stopped after a stage says how it ended, with a button for each later
-// stop (needOwners.ts: this line draws those needs, and no other part of the page does). Any other goal that is
-// moving, held or done shows nothing here. One an outside system holds says that, calmly.
+// exactly when the list asks for something. A goal working a stage of its document, or being planned, says what
+// Muxxy does now and what comes next at every stage, and one that stopped after a stage says how it ended, with a
+// button for each later stop. When the standing names one need (the merge of the pull request that fixes the
+// document, a plan that waits for its owner), this line draws its button (needOwners.ts: no other part of the page
+// draws the needs this line draws). Any other goal that is moving, held or done shows nothing here. One an outside
+// system holds says that, calmly.
 
-// The needs another part of the page says in full: the plan's, in the planner's panel, and the budget's, in
-// the budget alert.
-const SAID_ELSEWHERE: string[] = ["approve_plan", "fix_plan", "answer_plan", "accept_fix", ...GOAL_BUDGET_NEEDS];
+// The needs another part of the page says in full: the budget's, in the budget alert.
+const SAID_ELSEWHERE: string[] = [...GOAL_BUDGET_NEEDS];
 
 export function GoalStanding({ standing, needs = [], goalId = "", label = null }: { standing: Standing | null | undefined; needs?: Need[]; goalId?: string; label?: string | null }) {
   const system = heldBy({ standing });
   if (system) return <Alert color="gray" variant="light" mb="md" data-testid="goal-waits-outside"><WaitsOnOutside system={system} /></Alert>;
   // The buttons this line draws: the needs no other part of the page draws (needOwners.ts).
-  const mine = needs.filter((need) => drawnBy(need.action) === "standing");
-  // A goal that speaks for a stage of its document, or stopped after one, says where it stands at every stage.
+  const mine = needs.filter((need) => ownerOf(need, standing) === "standing");
+  // A goal that speaks for a stage of its document or its plan, or stopped after one, says where it stands at every
+  // stage.
   const atStage = !!standing?.stage || standing?.state === "stopped";
   if (!standing && !mine.length) return null;
   // The standing's sentence, or, from a planner that serves no standing for the goal, what its needs say.

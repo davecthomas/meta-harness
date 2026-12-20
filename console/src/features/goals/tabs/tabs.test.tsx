@@ -1,7 +1,8 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { changed } from "../../../data";
+import { changed, readNow } from "../../../data";
+import { api } from "../../../api";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { useEffect } from "react";
@@ -208,6 +209,27 @@ test("an active goal whose planning flag is true opens on its plan, which asks, 
   await screen.findByTestId("part-PlanBody");
   fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
   expect(screen.queryByTestId("part-Narrative")).toBeNull();
+});
+
+test("the goal is read again once the plan its Plan tab shows moves from planning to approved", async () => {
+  // 2026-12-20: after Approve and start the page kept saying Planning, with Plan in bold, until a reload. The approval
+  // outlasted its send's wait, and the part that followed it went as the plan read approved, before it read the goal.
+  const shown = goal("planning");
+  renderPage(shown);
+  await screen.findByTestId("part-PlanBody");
+  const served = globalThis.fetch;
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    reads.push(url.split("?")[0]);
+    return served(url, init);
+  });
+
+  // The approval ended: the plan, read on its pace while tasks are created, now says so.
+  Object.assign(shown, { status: "active", planning: false, plan_approved_at: "2026-11-08T21:00:00Z" });
+  await act(() => readNow(api.goalPlan("g-1")));
+
+  await screen.findByTestId("part-ApprovedPlan");
+  await waitFor(() => expect(reads).toEqual(expect.arrayContaining(["/v1/goals/g-1", "/v1/tasks"])));
 });
 
 test("a goal not started lists its label's waiting issues once, in the Work tab", async () => {

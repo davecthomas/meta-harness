@@ -125,7 +125,9 @@ def test_a_budget_hold_need_names_only_the_one_budget_that_lifts_it():
 def test_a_goal_being_planned_is_held_until_its_plan_waits_on_the_operator():
     assert goal_standing.of("planning", [], list)["state"] == "held"
     waiting = goal_standing.of("planning", [], lambda: [{"what": "Approve the plan.", "action": "approve_plan"}])
-    assert (waiting["state"], waiting["ask"]) == ("needs_you", "Approve its plan, or ask for a new one, on its page.")
+    assert (waiting["state"], waiting["reason"]) == ("needs_you", "Approve the plan."), "in the need's words"
+    unsaid = goal_standing.of("planning", [], lambda: [{"what": "", "action": "approve_plan"}])
+    assert unsaid["ask"] == "Approve its plan, or ask for a new one, on its page."
     active = goal_standing.of("active", [], lambda: [{"what": "Approve the plan.", "action": "approve_plan"}])
     assert active["reason"] != "its plan waits for you", "only a goal being planned"
 

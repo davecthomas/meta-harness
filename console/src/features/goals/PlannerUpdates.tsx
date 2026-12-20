@@ -7,12 +7,12 @@ import type { Served } from "../../said";
 import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text, Timeline } from "@mantine/core";
 import { IconRefresh } from "@tabler/icons-react";
 import { VoiceMark } from "../../components/Voice";
-import { api } from "../../api";
+import { api, type GoalStanding } from "../../api";
 import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
 import { SubTitle, when } from "../../components/ui";
 import { NeedButton, type Need } from "./needActions";
-import { drawnBy } from "./needOwners";
+import { ownerOf } from "./needOwners";
 import { useWaitingNeeds } from "../overview/needsYou";
 import { WaitsOnOutside } from "../../components/Outside";
 import { AiTyping } from "../../components/AiWriting";
@@ -130,7 +130,8 @@ const NEED = "need";
 // language (where the goal stands, what changed, what needs the operator, what happens next), the ones before
 // it, and a way to ask for one now. open: the goal is not closed, so its updates are reread as it moves.
 // Nothing is shown when updates are off, or for a goal that never had one and will not get one.
-export function PlannerUpdates({ goalId, open, planning = false, label = null }: { goalId: string; open: boolean; planning?: boolean; label?: string | null }) {
+// standing: where the goal stands, whose named need the line at the top of the goal's page draws (needOwners.ts).
+export function PlannerUpdates({ goalId, open, planning = false, label = null, standing: where = null }: { goalId: string; open: boolean; planning?: boolean; label?: string | null; standing?: GoalStanding | null }) {
   const read: PlannerUpdatesRead | null = useData(api.goalUpdates(goalId)).data;
   const [earlier, setEarlier] = useState(false);
   // The store reads the updates again when the goal changes, a new update included (goal_update_written). The
@@ -167,7 +168,7 @@ export function PlannerUpdates({ goalId, open, planning = false, label = null }:
   // its model wrote when it was written, kept for a planner that does not serve the list. A need another part of
   // the goal's page draws is drawn there, once (needOwners.ts).
   const listed = read.needs ?? latest?.needs_you ?? [];
-  const asked = listed.filter((need) => drawnBy(need.action) === "planner");
+  const asked = listed.filter((need) => ownerOf(need, where) === "planner");
   // What an outside system holds asks nothing until it is back: said once, calmly, with no button.
   const waiting = asked.map((need) => waitsOn(need, goalId)).filter((system): system is string => !!system);
   const needs = (standing?.replanning ? asked.filter((need) => !ofPlan(need)) : asked).filter((need) => !waitsOn(need, goalId));

@@ -1,12 +1,19 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import type { GoalStanding as Standing, Stage } from "../../api";
-import type { Need, NeedAction } from "./needActions";
+import { forget } from "../../data";
+import { OPEN_NEED, type Need, type NeedAction } from "./needActions";
 import { saysOnce } from "../../saysOnce";
 import { theme } from "../../theme";
 import { GoalStanding } from "./GoalStanding";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  forget();
+});
 
 const waiting: Standing = {
   state: "needs_you",
@@ -46,7 +53,7 @@ test("a goal with nothing moving says, in the planner's one sentence, that it ne
 });
 
 test("needs another part of the page says in full leave the banner to that part", () => {
-  for (const action of ["raise_budget", "raise_or_stop_watching", "approve_plan"] as const) {
+  for (const action of ["raise_budget", "raise_or_stop_watching"] as const) {
     const elsewhere = show(waiting, [{ action }]);
     expect(screen.queryByTestId("goal-standing")).toBeNull();
     elsewhere.unmount();
@@ -109,4 +116,43 @@ test("a goal that is moving, held or done shows nothing", () => {
   }
   show(null);
   expect(screen.queryByTestId("goal-standing")).toBeNull();
+});
+
+test("a fix that waits for its merge says so at the top, with the one button that merges it", async () => {
+  // 2026-12-20: the line said the pull request "passed checks and review", never "merge", and had no button.
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ id: "t-1", status: "ready" }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const reason = "Muxxy's fix of the document waits for you to merge pull request #1858";
+  const standing = { ...standingOf("needs_you", reason, "Once it merges, Muxxy reviews the document again.", "improve"), need: { action: "merge", key: "merge:t-1" } };
+
+  show(standing, [{ action: "merge", key: "merge:t-1", task_id: "t-1", pr_url: "https://github.com/o/r/pull/1858", what: "PR #1858 passed checks and review." }]);
+
+  const line = screen.getByTestId("goal-standing");
+  expect(line.textContent).toContain("This goal needs you");
+  expect(line.textContent).toContain(`${reason}. Once it merges, Muxxy reviews the document again.`);
+  const buttons = within(screen.getByTestId("goal-standing-buttons"));
+  expect(await buttons.findByRole("button", { name: "Merge pull request #1858" })).toBeTruthy();
+});
+
+test("a goal being planned says Muxxy writes its plan and what comes next, with nothing to press", () => {
+  show(standingOf("held", "Muxxy is writing the plan", "It shows on the Plan tab when it is ready, for you to approve.", "plan"));
+
+  const line = screen.getByTestId("goal-standing");
+  expect(line.textContent).toContain("Muxxy is writing the plan. It shows on the Plan tab when it is ready, for you to approve.");
+  expect(line.textContent).not.toContain("This goal needs you");
+  expect(screen.queryByTestId("goal-standing-buttons")).toBeNull();
+});
+
+test("a plan that waits for its owner says so at the top, with a button that opens the Plan tab", () => {
+  const what = "The plan is ready, with 2 new tasks. None of its tasks start until you approve it.";
+  const standing: Standing = { ...standingOf("needs_you", what, "", "plan"), said: { text: what, raw: what, raw_by: "muxxy", kind: "goal_standing", wordings: {} }, need: { action: "approve_plan", key: "approve_plan:g-1" } };
+  const opened: string[] = [];
+  const open = (event: Event) => opened.push((event as CustomEvent<{ action: string }>).detail.action);
+  window.addEventListener(OPEN_NEED, open);
+
+  show(standing, [{ action: "approve_plan", key: "approve_plan:g-1", what }]);
+
+  expect(screen.getByTestId("goal-standing").textContent).toContain(what);
+  fireEvent.click(within(screen.getByTestId("goal-standing-buttons")).getByRole("button", { name: "Open the plan" }));
+  expect(opened).toEqual(["approve_plan"]);
+  window.removeEventListener(OPEN_NEED, open);
 });
