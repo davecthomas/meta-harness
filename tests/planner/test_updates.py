@@ -883,3 +883,53 @@ def test_a_goals_last_update_carries_what_its_plan_left_out(world, at_once, monk
     assert [(i["title"], i["why"]) for i in last_facts["left_out_of_plan"]] == [
         ("Polish the docs", "The docs are another goal.")
     ]
+
+
+def _blocked(**more):
+    """The outcome of a document review that blocks, as `document_outcome` reads it."""
+    return {
+        "round": 2,
+        "blocking": 3,
+        "questions": True,
+        "fix": None,
+        "why": "",
+        "owner_can_press": ["review", "accept"],
+        **more,
+    }
+
+
+def test_facts_of_a_document_goal_hold_the_reviews_outcome():
+    goal = {"status": "reviewing", "stage": "review", "goal_type": "spec", "stops_after": "review"}
+    found = updates.facts(goal, [], [], None, document=_blocked())
+
+    assert found["goal"]["open_issues"] == 0
+    assert found["document_review"]["blocking"] == 3 and found["document_review"]["questions"] is True
+    assert "document_review" not in updates.facts(goal, [], [], None)
+
+
+def test_the_digest_changes_with_the_reviews_outcome():
+    base = {**_found(), "document_review": _blocked()}
+    before = updates.digest(base)
+
+    assert updates.digest(_found()) != before
+    assert updates.digest({**base, "document_review": _blocked(blocking=2)}) != before
+    assert updates.digest({**base, "document_review": _blocked(questions=False)}) != before
+    assert updates.digest({**base, "document_review": _blocked(fix="merged")}) != before
+    assert updates.digest({**base, "document_review": _blocked()}) == before
+
+
+async def test_the_update_prompt_is_told_the_reviews_outcome(monkeypatch):
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "k")
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        data = {"headline": "h", "body": "b", "needs_you": [], "next": ""}
+        return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_cost": "0.001"})
+
+    found = {**_found(), "document_review": _blocked()}
+    await updates.write_update(found, None, httpx.MockTransport(handler))
+
+    assert '"blocking": 3' in seen[0]["prompt"] and '"questions": true' in seen[0]["prompt"]
+    assert "not done while document_review.blocking is above zero" in seen[0]["system_prompt"]

@@ -37,6 +37,8 @@ from meta_harness.planner import (
     actions,
     assignees,
     board,
+    document_fix,
+    document_review,
     drafting,
     filings,
     goal_moves,
@@ -46,7 +48,9 @@ from meta_harness.planner import (
     planning,
     plans,
     ready,
+    review_run,
     splits,
+    stages,
     store,
 )
 from meta_harness.planner import membership, voice, yolo
@@ -276,11 +280,13 @@ def facts(
     applied: dict | None = None,
     review: dict | None = None,
     acting: str = "",
+    document: dict | None = None,
 ) -> dict[str, Any]:
     """What the planner's records say of the goal now, for an update to be written from. unstuck: what the
     supervisor and the planner did to unstick its work since the last update (supervisor/ledger.py). applied:
     the fix the planner applied itself to make the plan's latest version (suggestions.applied). acting: the
-    plan's step Muxxy is taking itself at YOLO (yolo.acting), "" when none."""
+    plan's step Muxxy is taking itself at YOLO (yolo.acting), "" when none. document: the outcome of the goal's
+    document review while it waits on its owner (`document_outcome`), None otherwise."""
     by_id = {task["id"]: task for task in tasks}
     by_ref = {link["ref"]: link for link in links}
     set_out = _left_out_by_plan(plan)
@@ -314,7 +320,7 @@ def facts(
             "statement": (goal.get("statement") or "")[:1500],
             "status": goal["status"],
             # The stage the goal is in and the one it stops after, so an update says nothing of a plan for a goal
-            # that stops before it (config/prompts/goal-update-v2.txt).
+            # that stops before it (config/prompts/goal-update-v3.txt).
             "stage": goal_types.stage_from(goal, goal_types.kept_in(goal)),
             "stops_after": goal_types.stop_of(goal),
             # Whether the goal is done, and how many of its issues are not: an update says done only when it is.
@@ -374,6 +380,33 @@ def facts(
         ],
         # The issues the plan's own decisions leave out, with why (left_out.of_plan). Only when there are some.
         **({"left_out_of_plan": set_out} if set_out else {}),
+        # Where the document's review stands while the goal waits on it: a goal with no issues yet is not done.
+        **({"document_review": document} if document else {}),
+    }
+
+
+def document_outcome(goal: dict) -> dict[str, Any] | None:
+    """The outcome of the goal's document review, for an update's facts while the goal is in Review or Improve:
+    the round, how many findings block, whether they are questions for the author, whether a fix is open or
+    merged, why the review did not finish, and what the owner can press. None when the review asks nothing."""
+    if goal_types.stage_of(goal) not in (goal_types.REVIEW, goal_types.IMPROVE):
+        return None
+    asked = next((a for a in stages.asks(goal) if a.get("action") == actions.REVIEW_DOCUMENT), None)
+    if asked is None:
+        return None
+    fix = document_fix.newest(goal["id"])
+    fix_state = None
+    if fix is not None and fix.state == document_fix.LANDED:
+        fix_state = "merged"
+    elif fix is not None and fix.state != document_fix.ENDED:
+        fix_state = "open"
+    return {
+        "round": review_run.rounds_of(document_review.rows(goal["id"])),
+        "blocking": int(asked.get("blocking") or 0),
+        "questions": bool(asked.get("questions")),
+        "fix": fix_state,
+        "why": capped(str(asked.get("why") or "")),
+        "owner_can_press": [name for name in ("improve", "review", "accept") if name in (asked.get("buttons") or {})],
     }
 
 
@@ -437,6 +470,15 @@ def digest(found: dict[str, Any]) -> str:
         # A goal's next steps (next_steps._left_for_later): a follow-up filed, or added to from another pull
         # request. Never its title or status, which a failed tracker read empties.
         key["follow_ups"] = sorted([i["ref"], sorted(i["pull_requests"])] for i in found["follow_ups"])
+    if review := found.get("document_review"):
+        # Only while a document review waits on its owner, so other goals keep the digest they had.
+        key["document_review"] = [
+            review.get("round"),
+            review.get("blocking"),
+            bool(review.get("questions")),
+            review.get("fix"),
+            bool(review.get("why")),
+        ]
     if found.get("left_issues"):
         key["left_issues"] = sorted(i["ref"] for i in found["left_issues"])
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
@@ -455,7 +497,7 @@ async def write_update(
         last=json.dumps(last, indent=1) if last else prompts.render("no-last-update"),
     )
     system = prompts.render(
-        "goal-update-v2",
+        "goal-update-v3",
         accept_fix=prompts.one_of("accept_fix", actions.ACTIONS),
         approve_plan=prompts.one_of("approve_plan", actions.ACTIONS),
         stage=str(found["goal"]["stage"]),
@@ -630,7 +672,8 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
     remedies = await asyncio.to_thread(ledger.read, None, goal["id"], 20)
     done = [r for r in remedies if r["created_at"] > since][:10]
     acting = await asyncio.to_thread(yolo.acting, goal) if planning_now else ""
-    found = facts(goal, links, tasks_of_goal, plan, suggestion, done, applied, reviewed, acting)
+    outcome = await asyncio.to_thread(document_outcome, goal)
+    found = facts(goal, links, tasks_of_goal, plan, suggestion, done, applied, reviewed, acting, outcome)
     # The issues the tracker would not assign to the person the goal names (assignees.py).
     if unassigned := await asyncio.to_thread(assignees.not_assigned, events, goal["id"], links):
         found["not_assigned"] = unassigned
