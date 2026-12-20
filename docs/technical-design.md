@@ -2555,7 +2555,7 @@ past goals, and links to the Goals page for the rest. That page opens on Met whe
 ### What's left
 
 A goal's Overview shows what it leaves for later, and starts a goal from any of it (`WhatsLeft.tsx`).
-The planner's update (`goal-update-v3`) and the next steps (`next-steps-v2`) are told the goal's stage and the stage
+The planner's update (`goal-update-v4`) and the next steps (`next-steps-v2`) are told the goal's stage and the stage
 it stops after. A Document goal that stops before its plan makes no plan and no issues, so both prompts tell the
 model to speak of no plan, issues or approval. While the goal is in Review or Improve, the update's facts also hold the document review's outcome
 (`document_review`: the round, how many findings block, whether they are questions for the author, whether a fix is

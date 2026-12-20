@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import logging
 import asyncio
 import time
+import inspect
 import json
 
 import httpx
@@ -955,3 +956,26 @@ def test_an_open_document_fix_says_where_to_merge_and_what_follows(monkeypatch):
 
     monkeypatch.setattr(updates.document_fix, "newest", lambda _id: SimpleNamespace(state=updates.document_fix.LANDED))
     assert "merge_on" not in updates.document_outcome(goal)
+
+
+async def test_the_update_prompt_names_a_page_and_a_finish_only_from_a_fact(monkeypatch):
+    """write_update renders goal-update-v4, which forbids an invented page and an invented finish."""
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "k")
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        data = {"headline": "h", "body": "b", "needs_you": [], "next": ""}
+        return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_cost": "0.001"})
+
+    goal = {"id": "g-1", "status": "paused", "goal_type": "spec", "stops_after": "review", "stage": "review"}
+    await updates.write_update(updates.facts(goal, [], [], None), None, httpx.MockTransport(handler))
+
+    told = seen[0]["system_prompt"]
+    assert "never name a page that no fact names" in told
+    assert "only when goal.done is true: this holds for the body and for next" in told
+    assert "the owner merges it on the goal's page" in told
+    assert "$" not in told
+    assert prompts.source("goal-update-v3") != prompts.source("goal-update-v4")
+    assert "goal-update-v4" in inspect.getsource(updates.write_update)
