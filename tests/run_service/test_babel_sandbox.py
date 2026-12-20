@@ -8,8 +8,12 @@ through its sandbox and display.py loads the default locale's data as it is impo
 from what is already loaded.
 """
 
+import json
+import subprocess
+import sys
 import uuid
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from temporalio import workflow
@@ -101,3 +105,41 @@ async def test_every_kind_of_value_writes_inside_the_sandbox(env):
     assert written[:6] == ["$1,234.50", "$0.0123", "$1,235", "1,234.57", "2.0", "42%"]
     assert written[7:] == ["Today", "1 h 6 min"]
     assert await _task_failures(env, workflow_id) == []
+
+
+def test_a_fresh_worker_writes_every_value_a_workflow_writes_from_what_display_loaded_at_import():
+    """A fresh process, as a worker starts, writes its first values inside a workflow: every kind workflow code
+    writes, by its own paths (run_service/display_cold_start.py). Each comes from what display.py loaded at import,
+    and the workflow loads no locale, time zone or Babel data of its own. Other tests have loaded that data in this
+    process already, so only a process of its own shows a value whose data loads too late."""
+    from .display_cold_start import SKIP
+
+    done = subprocess.run(
+        [sys.executable, "-c", "import asyncio, run_service.display_cold_start as m; asyncio.run(m.main())"],
+        # The folder run_service.display_cold_start is imported from. Found here, not as the module loads: the
+        # sandbox loads this module again for its workflow, and refuses a path resolved there.
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    if done.stdout.startswith(SKIP):
+        pytest.skip(done.stdout.strip())
+    assert done.returncode == 0, done.stdout + done.stderr
+    shown = json.loads(done.stdout.strip().splitlines()[-1])
+
+    assert shown["written"] == [
+        "$1,234.50",
+        "$0.0123",
+        "$1,235",
+        "1 h 6 min",
+        "10 minutes",
+        "10-minute",
+        "21:04 UTC",
+        "3:04 PM CST",
+        "Dec 18, 2026, 3:04 PM CST",
+        "a run needs about $2.00, and the task has $1.00 left of its $10.00 spend limit. Raise the task's spend "
+        "limit, or end the task",
+        "Build stopped at its 10-minute time limit, and it usually takes 8 minutes, so the limit is too low.",
+    ], done.stderr
+    assert shown["after"] == shown["before"], "the workflow loaded data display.py did not load at import"

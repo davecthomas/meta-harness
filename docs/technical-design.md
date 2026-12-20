@@ -5324,9 +5324,11 @@ its delete checkbox only when its row lists `delete`.
   "Today" or "5 minutes ago", stay English. `display.py` reads the two settings through `advanced.value` at most
   once every five seconds. It reads them settled (`store.settled_document`), with no seed and no lock, so text a
   configuration save writes inside its transaction never waits on it. A workflow writes with the defaults, since
-  workflow code does no I/O. `display.py` loads Babel's data for the defaults as it is imported, and the run
-  service's worker passes babel through its workflow sandbox (`run_service/worker.py` `workflow_runner`), so a
-  workflow writes from what is already loaded. The console reads `GET /v1/display`, which any signed-in person may,
+  workflow code does no I/O. `display.py` loads Babel's data for the defaults as it is imported, zone names and UTC
+  included, and the run service's worker passes babel through its workflow sandbox (`run_service/worker.py`
+  `workflow_runner`), so a workflow writes from what is already loaded. A test starts a fresh worker process and
+  writes its first values inside a workflow, each kind workflow code writes. It fails on a value whose data loads
+  there (`tests/run_service/test_babel_sandbox.py`). The console reads `GET /v1/display`, which any signed-in person may,
   once at sign-in (`components/DisplayLocale.tsx`), and again
   after a configuration change. `moneyText` rewrites each "$<amount>" in a sentence the services wrote, with or
   without separators. `money.ts` writes through `display.ts`.
