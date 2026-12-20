@@ -459,3 +459,12 @@ test("without a goal to act on, no card or node has the button", () => {
   renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />);
   expect(screen.queryAllByRole("button", { name: /from the goal/ })).toHaveLength(0);
 });
+
+test("a queued own task has no Remove from goal button on its card or node, since it has no issue to remove", () => {
+  const own = issue(9, { ref: "task:t-9", task_id: "t-9", task_status: "queued", column: "queued", says: "Queued", stage: "Plan" } as Partial<IssueProgress>);
+  const { unmount } = renderIn(<GoalBoard issues={[own]} tasks={{}} spend={{}} needs={[]} goalId="g-1" />);
+  expect(removable(screen.getAllByTestId("issue-card")[0])).toBeNull();
+  unmount();
+  renderIn(<GoalGraph issues={[own]} tasks={{}} needs={[]} goalId="g-1" />);
+  expect(removable(screen.getByTestId("node-task:t-9"))).toBeNull();
+});

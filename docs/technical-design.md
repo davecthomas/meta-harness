@@ -730,6 +730,13 @@ with no task, with `why` (the card's own line) and `waits_for` (the open issues 
 for an issue whose `card` is false, so no column and no "N of M tasks done" counts it. Its parts keep their "Split from"
 line. The Graph draws it as a node marked split into its parts, in no column, and the Table lists it as split into its parts.
 
+**The goal's own tasks.** A task of the goal that no issue holds (a document's review, a planning run, a plan's review)
+has no issue, so it would have no card. `GET /v1/goals/{id}/issues` serves these beside the issues as `own_tasks`: the
+goal's tasks, less those an issue's card shows and those whose issue left the goal (`membership.current`). Each is
+placed by the same rules as an issue (`board.own_link`, then `place`), with `ref` `task:<id>` and a `stage`: Review,
+Improve or Plan (`board.own_stage`). The Work tab draws each on the Board, the Graph and the Table, opening its task. It
+lists the same tasks as the Spend tab, less those whose issue left, and says "No issues yet" only when the goal has no task of any kind.
+
 **The Repos page** (`console/src/features/repos`) lists each repo with a running goal or a registry entry, a failing
 base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
 checked commit passes on the code host and in the sandbox, the fix task for a failing base, how long the checks

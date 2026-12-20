@@ -207,3 +207,36 @@ test("a split issue that carries its part's need counts once: the panel, Needs a
   expect(row.queryByText("Done")).toBeNull();
   expect(row.queryByRole("button", { name: /Remove/ })).toBeNull();
 });
+
+test("a goal's own task, which no issue holds, is drawn on the Board, the Graph and the Table with its stage", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const task = {
+    id: "t-9", title: "Review the document: exports.md", repo: "o/r", task_type: "plan", kind: "document_review", status: "running", external_ref: "",
+    created_at: "2026-11-08T20:00:00Z", updated_at: "2026-11-08T20:50:00Z", run_seconds: 60, pr_url: null,
+  };
+  const row = {
+    ref: "task:t-9", stage: "Review", title: task.title, task_id: "t-9", task_status: "running", shown: "running", column: "running",
+    says: "Running now", says_shown: false, card: true, depends_on: [], opens: { kind: "task", task_id: "t-9" },
+  };
+  const props = {
+    goal: { id: "g-1", status: "active", ended: false, tracker: "github", issues: [] },
+    tasks: { "t-9": task }, open: true, status: "active", progress: [], ownTasks: [row], spend: {}, taskSteps: {}, waiting: null, states: null,
+    refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
+  } as unknown as GoalTabProps;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WorkTab {...props} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect((await screen.findByTestId("card-stage")).textContent).toBe("Review");
+  expect(screen.getAllByText("Review the document: exports.md").length).toBeGreaterThan(0);
+  expect(screen.queryByText(/No issues yet/)).toBeNull();
+  fireEvent.click(screen.getByText("Graph"));
+  expect(await screen.findByTestId("node-task:t-9")).toBeTruthy();
+  fireEvent.click(screen.getByText("Table"));
+  const table = within(await screen.findByTestId("rows-table"));
+  expect(table.getByText("Review the document: exports.md")).toBeTruthy();
+  expect(table.getByTestId("row-stage").textContent).toBe("Review");
+});

@@ -304,6 +304,8 @@ export interface BudgetResume {
 
 export interface IssueProgress {
   ref: string;
+  // Set on one of the goal's own tasks, which no issue holds (GoalIssues.own_tasks): the stage it is for.
+  stage?: string;
   // The issue's title, once a sweep has read it: what a card with no task yet shows.
   title?: string | null;
   repo: string;
@@ -488,6 +490,8 @@ export interface GoalIssues {
   states_checked_at?: string | null;
   states_complete?: boolean;
   issues: IssueProgress[];
+  // The goal's own tasks, which no issue holds (a document's review, a planning run), placed as the issues are.
+  own_tasks?: IssueProgress[];
 }
 
 // What a goal proposal is made from: the statement, and what is known about the goal. With goal_id, what is
