@@ -1,11 +1,16 @@
 """Where each of a goal's issues stands on its Board, and what a person may do about it, decided by the planner."""
 
+from datetime import datetime
+
 import pytest
 
 from meta_harness import shown
 from meta_harness.planner import board, needs
 from meta_harness.planner.store import AUTONOMY
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
+
+from .test_planner import OPERATOR, _number, migrated, registry  # noqa: F401
+from .test_sizing import CHECKS, REPO, _goal, _sweep, world  # noqa: F401
 
 PR = "https://github.com/o/r/pull/7"
 
@@ -613,3 +618,29 @@ def test_a_box_is_removable_when_it_has_no_task_or_its_task_can_be_canceled():
     for status in shown.OVER:
         if status not in shown.CANCELABLE:
             assert not removable(task_id="t", task_status=status), f"a {status} task has ended"
+
+
+def test_a_card_changed_at_is_its_tasks_last_status_change_else_the_links_own():
+    with_task = _row("github:o/r#1", task_id="t-1", changed_at="link-time")
+    without = _row("github:o/r#2", changed_at="link-time")
+    placed = _place([with_task, without], [_task("t-1", "running", status_changed_at="task-time")])
+    assert placed["github:o/r#1"]["changed_at"] == "task-time"
+    assert placed["github:o/r#2"]["changed_at"] == "link-time"
+
+
+def test_the_issues_route_serves_changed_at(world):  # noqa: F811
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    started = tracker.add(REPO, _number(), body=f"Fix it.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
+    waiting = tracker.add(REPO, _number(), body="Fix it.\n\nPaths: docs", labels=[goal["label"]])
+    _sweep(client, goal)
+    [task] = [t for t in tasks.tasks.values() if t.get("external_ref") == started]
+    task["status_changed_at"] = "2024-05-06T07:08:09+00:00"
+    with client.app.state.pool.connection() as conn:
+        [seen] = conn.execute(
+            "UPDATE planner.issue_link SET task_id = NULL WHERE ref = %s RETURNING last_seen_at", (waiting,)
+        ).fetchone()
+    again = {i["ref"]: i for i in client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]}
+    assert again[waiting]["task_id"] is None
+    assert datetime.fromisoformat(again[waiting]["changed_at"]) == seen
+    assert again[started]["changed_at"] == "2024-05-06T07:08:09+00:00"
