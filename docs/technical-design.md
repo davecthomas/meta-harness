@@ -2719,6 +2719,9 @@ accept a new key before it replaces an old one.
 `planner/needs.py` alone decides what needs a person. A model can word a need, but can't decide whether one exists or
 choose its button. Every page reads its answer:
 
+- Each goal row has `active_at` (`planner/goal_activity.py`, set in `standings`): the latest of the goal's `updated_at`
+  and the `status_changed_at` of its current open tasks, or its `updated_at` when the tasks could not be read. The left
+  pane lists open goals by it, latest first, and ties go to the goal created later. Other lists keep their order.
 - The goal's standing (`planner/goal_standing.py`) waits on a person exactly when nothing in the goal moves
   (`actions.moving`, the one rule for whether a task moves) and its needs ask for something. The banner shows that
   standing's one sentence, and the needs list below says what each thing is. A reviewing goal waits on a person

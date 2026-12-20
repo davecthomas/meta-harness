@@ -110,3 +110,10 @@ def test_turning_a_goals_watch_off_answers_the_goals_own_read(world):  # noqa: F
     _same_as_its_read(client, goal["id"], off, "a watch turned off")
     again = client.post(f"/v1/goals/{goal['id']}/watch", json={"on": False}, headers=OPERATOR)
     _same_as_its_read(client, goal["id"], again, "a watch that was off already")
+
+
+def test_the_goal_list_serves_active_at_on_each_open_goal(world):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client, tracker)
+    row = _listed(client, goal["id"])
+    assert row["active_at"] >= row["updated_at"]
