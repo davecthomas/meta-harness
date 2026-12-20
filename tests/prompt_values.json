@@ -55,6 +55,7 @@
  "fix-v5": ["base", "branch", "checks", "description", "earlier", "own_checks", "paths", "repo", "requested", "round_no", "tests", "title", "writing_rules"],
  "goal-facts": ["facts"],
  "goal-update-input": ["facts", "last"],
+"goal-update-v4": ["accept_fix", "approve_plan", "stage", "stop", "voice"],
 "goal-update-v3": ["accept_fix", "approve_plan", "stage", "stop", "voice"],
 "goal-update-v2": ["accept_fix", "approve_plan", "stage", "stop", "voice"],
  "goal-update": ["accept_fix", "approve_plan", "voice"],

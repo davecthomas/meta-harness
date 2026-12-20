@@ -323,7 +323,7 @@ def facts(
             "statement": (goal.get("statement") or "")[:1500],
             "status": goal["status"],
             # The stage the goal is in and the one it stops after, so an update says nothing of a plan for a goal
-            # that stops before it (config/prompts/goal-update-v3.txt).
+            # that stops before it (config/prompts/goal-update-v4.txt).
             "stage": goal_types.stage_from(goal, goal_types.kept_in(goal)),
             "stops_after": goal_types.stop_of(goal),
             # Whether the goal is done, and how many of its issues are not: an update says done only when it is.
@@ -509,7 +509,7 @@ async def write_update(
         last=json.dumps(last, indent=1) if last else prompts.render("no-last-update"),
     )
     system = prompts.render(
-        "goal-update-v3",
+        "goal-update-v4",
         accept_fix=prompts.one_of("accept_fix", actions.ACTIONS),
         approve_plan=prompts.one_of("approve_plan", actions.ACTIONS),
         stage=str(found["goal"]["stage"]),
