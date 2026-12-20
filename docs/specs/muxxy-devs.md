@@ -92,19 +92,33 @@ they earn trust.
      (`services.sh`).
    - A document goal's fix counts as a change, though today it merges by itself when it changes only the
      document. `AGENTS.md` steers every agent on the repo.
-   - **Where it lives.** One table, `planner.trust_record`, holds each entry: the dev, the task, approved or
-     not, why, and when. A record started over gets a start entry. The users' row rules leave the table out,
-     so only the sysadmin and the services read it. One planner function, `trust.level`, answers New, Reviewed
-     or Trusted, and `merge_pr` asks it through `clients.planner()`.
+   - **Where it lives.** One table, `planner.trust_record`, holds each entry: the dev, the task, approved or not, why,
+     whether Muxxy picked it, who made the entry, and when. A record started over gets a start entry. A reverted
+     change gets one revert entry, whether Muxxy found it or the sysadmin marked it. The users' row rules leave the
+     table out, so only the sysadmin and the services read it. One planner function, `trust.level`, answers New,
+     Reviewed or Trusted, and `merge_pr` asks it through `clients.planner()`.
    - **What people see.** A dev sees their level in Settings as an icon and a label: New until they have a
      score, Reviewed below the bar and Trusted at or above it. Each label says what it means for their
      changes. They see each decision on their own changes, as now, but never the share, the count or the
      numbers. A picked change's hold says only that Muxxy picked it.
    - **The sysadmin's view.** The Users table (`admin/UsersPage.tsx`) gains a Trust column after Role, and its
-     phone card gains the same field. It shows a Muxxy dev's level as the same icon and label, and is empty
-     for everyone else. Pressing the level opens the dev's record: each counted change, what happened to it
-     (approved, sent back, withdrawn, reverted or picked) and when, and the dev's share against the bar. The
-     record holds Start over, and Mark as reverted on each merged change.
+     phone card gains the same field (`parts` builds both). It shows a Muxxy dev's level as the same icon and
+     label, and is empty for everyone else. Pressing the level opens the dev's record:
+     - Each entry, with its outcome (approved, sent back, withdrawn or reverted), a Picked tag when Muxxy
+       picked it, who made it and when, and the dev's share against the bar.
+     - The dev's merged changes that no one reviewed, which are most of a trusted dev's.
+     - Start over, and Mark as reverted on any merged change, reviewed or not. Each is a `ConfirmButton`. A
+       mark can be removed, and the removal is an entry too.
+   - **Its API**, all under `/v1/admin`, so the edge's sysadmin check covers it:
+     - `GET /v1/admin/users` adds each Muxxy dev's level.
+     - `GET /v1/admin/users/{email}/trust` answers the record and the share.
+     - `POST /v1/admin/users/{email}/trust/start-over`, and `POST` and `DELETE`
+       `/v1/admin/users/{email}/trust/reverts/{task}` for a mark.
+     - `admin/api.ts` describes each once with `read` or `send`. The sends run through `useAction`.
+   - **Its events.** Each new entry emits an event that names no goal, task or owner, so only sysadmins receive
+     it (`owners.event_clause`). `changes.ts` maps it to `users`, so the column moves at once. The dev's level
+     in Settings reads again on an event of its own, which names only the dev. A mark, its removal and a
+     start over show in the sysadmin's Audit, beside a role change.
    - **The numbers** live in a new configuration kind, `trust` (`config/kinds.py`), which only the sysadmin
      reads. Its defaults are 3 to start, the last 10, 80% and one in five. The repo is public, so the rule and
      the defaults are public too. Only the numbers a sysadmin sets stay hidden.
@@ -166,8 +180,10 @@ This builds after `docs/specs/read-only-access.md`. It needs that spec's approve
 - Held: a trusted dev's YOLO change to `planner/muxxy_devs.py` waits for the sysadmin.
 - Level: a dev's Settings shows New, Reviewed or Trusted, and no answer to a dev holds the share, the count or
   the `trust` numbers. A dev's read of the `trust` kind answers 404.
-- Users page: the Trust column shows each Muxxy dev's level and is empty for others. The record lists each
-  counted change with its outcome, and Start over and Mark as reverted each add their entry.
+- Users page: the Trust column shows each Muxxy dev's level and is empty for others, and moves when Muxxy
+  adds an entry. The record lists the unreviewed merges too. Marking one as reverted adds one entry, a second mark
+  adds none, and removing the mark adds a removal entry. A user and a Muxxy dev get 403 on every trust route,
+  and no event a dev receives holds a share or an entry.
 - Authors: a change from an untrusted dev's issue in the sysadmin's YOLO goal waits. A dev who edited a Jira
   issue's words is its author and cannot approve the change.
 - Updates: an approval holds while Muxxy brings in main and fixes failed checks inside the files the approver
@@ -191,5 +207,5 @@ src/meta_harness/run_service/workflows.py, src/meta_harness/run_service/provenan
 src/meta_harness/said.py, src/meta_harness/supervisor/failures.py, src/meta_harness/acting.py,
 src/meta_harness/health/checks.py, src/meta_harness/owners.py, src/meta_harness/scheduler,
 src/meta_harness/config/kinds.py, tests, console/src/features/settings, console/src/features/config,
-console/src/features/admin, console/src/features/goals, console/src/features/tasks,
+console/src/features/admin, console/src/changes.ts, console/src/features/goals, console/src/features/tasks,
 console/src/features/overview, docs/technical-design.md
