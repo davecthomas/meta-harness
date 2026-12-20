@@ -2853,7 +2853,10 @@ The console celebrates a due milestone (`features/celebrate/Celebrate.tsx`, moun
 The octopus comes down from the top of the screen and throws confetti, over one line that names the milestone and
 links to the pull request or the goal. The console marks it seen the moment it shows, and it stays until the person
 closes it. A mark that fails leaves it due, so the next page shows it. With reduced motion on, the octopus and the
-line show still, with no confetti.
+line show still, with no confetti. A sysadmin who views the console as a regular user can play either celebration
+from the strip's Show celebration menu (`components/ViewAs.tsx`). It is the same component with a sample line that
+links nowhere, and it sends nothing, so it marks no notice seen. The samples copy the planner's lines, and
+`tests/planner/test_notice_lines.py` holds the two to the same words.
 
 ### Talk with Muxxy
 

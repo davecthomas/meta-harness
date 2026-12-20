@@ -31,3 +31,53 @@ test("Back to sysadmin view is busy from the press, and a refusal says why in th
   expect(strip.textContent).toContain("Press the button again, or sign out and sign in.");
   expect(back.getAttribute("aria-busy")).toBeNull();
 });
+
+test("Show celebration plays each milestone's celebration with a sample line, and sends nothing", async () => {
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    sent.push(url);
+    return Promise.resolve(new Response("{}", { status: 404 }));
+  });
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  render(
+    <MantineProvider theme={theme} env="test">
+      <MemoryRouter>
+        <ViewAsBanner />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Show celebration" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "First pull request merged" }));
+  const merged = await screen.findByTestId("celebrate");
+  expect(merged.getAttribute("data-kind")).toBe("first_merge");
+  expect(merged.textContent).toContain("Your first pull request on Muxxy merged: Sample pull request");
+  expect(merged.querySelector(".celebrate-piece")).toBeTruthy();
+  expect(merged.querySelector("a"), "the sample links nowhere").toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByTestId("celebrate")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Show celebration" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "First goal met" }));
+  const met = await screen.findByTestId("celebrate");
+  expect(met.getAttribute("data-kind")).toBe("first_goal_met");
+  expect(met.textContent).toContain("You met your first goal on Muxxy: Sample goal");
+  expect(sent, "a preview sends nothing and marks no notice seen").toEqual([]);
+});
+
+test("with reduced motion the preview shows still, with no confetti", async () => {
+  vi.stubGlobal("fetch", () => Promise.reject(new Error("a preview sends nothing")));
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  render(
+    <MantineProvider theme={theme} env="test">
+      <MemoryRouter>
+        <ViewAsBanner />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Show celebration" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "First goal met" }));
+  const shown = await screen.findByTestId("celebrate");
+  expect(shown.hasAttribute("data-still")).toBe(true);
+  expect(shown.querySelector(".celebrate-piece")).toBeNull();
+});

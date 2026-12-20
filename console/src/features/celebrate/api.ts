@@ -17,6 +17,20 @@ export interface Notices {
   notices: Notice[];
 }
 
+// A sample of each milestone, for a sysadmin's preview from the View as strip: the line the planner serves for it
+// (planner/notices.py KINDS, which tests/planner/test_notice_lines.py holds these to), with a sample label and no
+// link. A preview sends nothing, so no notice is marked seen.
+export const SAMPLES: { name: string; notice: Notice }[] = [
+  {
+    name: "First pull request merged",
+    notice: { key: "sample:first_merge", kind: "first_merge", says: "Your first pull request on Muxxy merged:", label: "Sample pull request", link: "", celebrate: true, due_at: "" },
+  },
+  {
+    name: "First goal met",
+    notice: { key: "sample:first_goal_met", kind: "first_goal_met", says: "You met your first goal on Muxxy:", label: "Sample goal", link: "", celebrate: true, due_at: "" },
+  },
+];
+
 // Read again when one comes due: the event that says so reaches its person alone.
 const NOTICES = read<Notices>("/v1/me/notices", { on: ["notices"] }, (r: unknown) => ({ notices: listed<Notice>(r, "notices") }));
 

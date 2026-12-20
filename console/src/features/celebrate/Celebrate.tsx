@@ -59,7 +59,10 @@ export function Celebrate() {
   return <Celebration key={showing.key} notice={showing} busy={busy} close={close} />;
 }
 
-function Celebration({ notice, busy, close }: { notice: Notice; busy: boolean; close: () => void }) {
+// One celebration on the screen, for the milestone it is given: the live one above, or a sysadmin's preview from
+// the View as strip (components/ViewAs.tsx). It sends nothing itself. A notice with no link names its milestone with
+// no link, as a preview's sample does.
+export function Celebration({ notice, busy = false, close }: { notice: Notice; busy?: boolean; close: () => void }) {
   const [still] = useState(reducedMotion);
   const host = useRef<HTMLDivElement>(null);
 
@@ -111,7 +114,9 @@ function Celebration({ notice, busy, close }: { notice: Notice; busy: boolean; c
           <Group gap="xs" wrap="nowrap">
             <Text size="sm">
               {notice.says}{" "}
-              {outside ? (
+              {!notice.link ? (
+                <Text span size="sm" fw={500}>{label}</Text>
+              ) : outside ? (
                 <Anchor href={notice.link} target="_blank" rel="noopener noreferrer" fw={500}>{label}</Anchor>
               ) : (
                 <Anchor component={Link} to={notice.link} fw={500} onClick={close}>{label}</Anchor>
