@@ -80,7 +80,11 @@ def settings() -> tuple[str, str]:
     try:
         locale, zone = str(advanced.value("locale", settled=True)), str(advanced.value("time_zone", settled=True))
     except Exception as err:  # noqa: BLE001 - a value is written whether or not its settings could be read
-        log.warning("The display settings could not be read, so values use the default locale and time zone: %r", err)
+        log.warning(
+            "The display settings could not be read, so values use the default locale and time zone: %r",
+            err,
+            extra={"problem": "defect"},
+        )
         return DEFAULT_LOCALE, DEFAULT_TIME_ZONE
     finally:
         _reading.on = False
