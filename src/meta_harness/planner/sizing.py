@@ -74,8 +74,10 @@ REASON_CHARS = 300
 # The most split titles kept, and the longest of each.
 MAX_SPLIT = 8
 SPLIT_TITLE_CHARS = 200
-# "Spend limit: $5" or "Spend limit: 5.00" in an issue body: the task's own spend limit.
-SPEND_LINE = re.compile(r"^\s*spend limit:\s*\$?\s*(\d+(?:\.\d+)?)\s*$", re.IGNORECASE | re.MULTILINE)
+# "Spend limit: $5", "Spend limit: 5.00" or "Spend limit: $1,500" in an issue body: the task's own spend limit.
+SPEND_LINE = re.compile(
+    r"^\s*spend limit:\s*\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*$", re.IGNORECASE | re.MULTILINE
+)
 
 # How much more room a sizing answer cut short by its token limit gets, once.
 LENGTH_RETRY_FACTOR = 4
@@ -390,8 +392,10 @@ async def _written(sized: Sized) -> Sized:
 
 
 def issue_limit(body: str) -> str | None:
-    """The spend limit an issue names on a `Spend limit:` line, as a dollar string; None when it names none."""
-    for amount in SPEND_LINE.findall(body or ""):
+    """The spend limit an issue names on a `Spend limit:` line, as a dollar string with no separators; None when it
+    names none."""
+    for written in SPEND_LINE.findall(body or ""):
+        amount = written.replace(",", "")
         try:
             if Decimal(amount) > 0:
                 return amount

@@ -15,9 +15,10 @@ import re
 from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
-from meta_harness.money import usd
+from meta_harness import display
 
-_AMOUNT = r"\$(-?\d+(?:\.\d+)?)"
+# An amount as `usd` writes it: "$1,234.50", "-$5.00", or as older reasons wrote it, "$1234.50" or "$-5.00".
+_AMOUNT = r"(-?\$-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
 # The last sentence of a hold before a task's parallel first runs. Each run's share is an equal part of the
 # task's spend limit, so a higher limit makes each share bigger and asks more of the goal.
 SHARES_GROW = (
@@ -43,6 +44,17 @@ _GOAL_LEFT_WHY = re.compile(
 )
 # The least a request asks for: a raise of cents would hold the task again at its next run.
 LEAST_ADD_USD = Decimal(1)
+
+
+def usd(amount: Any) -> str:
+    """An amount as a hold's reason writes it, in en-US whatever the Advanced setting locale says, since `parse`
+    reads the reason back. The console writes each amount in it in the viewer's locale (display.ts moneyText)."""
+    return display.money(amount, locale=display.DEFAULT_LOCALE)
+
+
+def _amount(written: str) -> Decimal:
+    """An amount `_AMOUNT` matched, as a number."""
+    return Decimal(written.replace("$", "").replace(",", ""))
 
 
 def task_why(left: Any, limit: Any) -> str:
@@ -105,10 +117,10 @@ def parse(reason: str | None) -> dict[str, Any] | None:
     held = _HOLD.match((reason or "").strip())
     if not held:
         return None
-    what, need, why = held["what"], Decimal(held[2]), held["why"]
+    what, need, why = held["what"], _amount(held[2]), held["why"]
     request: dict[str, Any] = {"what": what, "needs_usd": str(need)}
     if task := _TASK_WHY.match(why):
-        left, limit = Decimal(task[1]), Decimal(task[2])
+        left, limit = _amount(task[1]), _amount(task[2])
         add = max((need - left).to_integral_value(rounding=ROUND_CEILING), LEAST_ADD_USD)
         return request | {
             "for": "task",
@@ -118,9 +130,14 @@ def parse(reason: str | None) -> dict[str, Any] | None:
             "to_usd": str(limit + add),
         }
     if goal := _GOAL_LEFT_WHY.match(why):
-        return request | {"for": "goal", "goal_id": goal["goal"], "goal_left_usd": goal[2]}
+        return request | {"for": "goal", "goal_id": goal["goal"], "goal_left_usd": str(_amount(goal[2]))}
     if goal := _GOAL_WHY.match(why):
         if held["parallel"]:
-            return request | {"for": "goal", "goal_id": goal["goal"], "goal_left_usd": goal[4]}
-        return request | {"for": "goal", "goal_id": goal["goal"], "share_usd": goal[4], "running": int(goal["running"])}
+            return request | {"for": "goal", "goal_id": goal["goal"], "goal_left_usd": str(_amount(goal[4]))}
+        return request | {
+            "for": "goal",
+            "goal_id": goal["goal"],
+            "share_usd": str(_amount(goal[4])),
+            "running": int(goal["running"]),
+        }
     return None
