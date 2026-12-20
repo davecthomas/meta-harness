@@ -17,7 +17,7 @@ const ROUTES = [
   "/", "/goals", "/goals/new", "/goals/g-1", "/goals/g-1?tab=overview", "/goals/g-1?tab=plan", "/goals/g-1?tab=spend",
   "/goals/g-1?tab=settings", "/goals/g-1/plan", "/goals/g-1/change", "/tasks", "/tasks?show=all", "/tasks/t-1", "/tasks/t-2?tab=checks",
   "/repos", "/repos?tab=activity", "/performance", "/config", "/settings", "/setup", "/help",
-  "/sysadmin", "/sysadmin/users", "/sysadmin/pages", "/sysadmin/deploys", "/sysadmin/health", "/sysadmin/logs",
+  "/sysadmin", "/sysadmin/users", "/sysadmin/users?tab=activity", "/sysadmin/pages", "/sysadmin/deploys", "/sysadmin/health", "/sysadmin/logs",
   "/sysadmin/audit", "/sysadmin/cloud", "/sysadmin/costs", "/sysadmin/scale", "/sysadmin/reviewers", "/github/connected",
 ];
 // Views a route shows only once a control on it is picked: the route, and the label of the control to pick.

@@ -3753,7 +3753,7 @@ def create_app(
     users.register(app, operator, events)
     invite_email.register(app, operator, events)
     public_pages.register(app, operator, events)
-    sysadmin.register(app, operator)
+    sysadmin.register(app, operator, events)
 
     health_api.register(app, operator, tracker, events, tasks, apps=apps)
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the

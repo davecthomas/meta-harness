@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { InviteDialog, InviteEmailEditor } from "./InviteEmail";
+import { UserActivity } from "./UserActivity";
 import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
@@ -40,7 +41,8 @@ export function UsersPage() {
   const [changing, setChanging] = useState<{ email: string; role: string; was: string } | null>(null);
   const asking = changing && roleChange(changing.email, changing.was, changing.role, me);
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "email" ? "email" : "users";
+  const asked = params.get("tab");
+  const tab = asked === "email" || asked === "activity" ? asked : "users";
 
   // The domains an invite may go to, as the admin types them, or null to show them as they were last saved.
   const [typed, setTyped] = useState<string | null>(null);
@@ -112,14 +114,17 @@ export function UsersPage() {
   return (
     <>
       <PageHeader title="Users" actions={tab === "users" && <Refreshing on={refreshing} />} />
-      {/* The people, and the email an invite sends them: its words are the sysadmin's to write, here. */}
-      <Tabs value={tab} onChange={(value) => setParams(value === "email" ? { tab: "email" } : {})} keepMounted={false} mb="md">
+      {/* The people, the email an invite sends them, whose words are the sysadmin's to write here, and how each one
+          uses Muxxy over time. */}
+      <Tabs value={tab} onChange={(value) => setParams(value && value !== "users" ? { tab: value } : {})} keepMounted={false} mb="md">
         <Tabs.List>
           <Tabs.Tab value="users">Users</Tabs.Tab>
           <Tabs.Tab value="email">Invite email</Tabs.Tab>
+          <Tabs.Tab value="activity">User activity</Tabs.Tab>
         </Tabs.List>
       </Tabs>
       {tab === "email" && <InviteEmailEditor />}
+      {tab === "activity" && <UserActivity />}
       {tab === "users" && <ErrorAlert error={error} />}
       {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} byName={(users ?? []).find((u) => u.email === inviting.invited_by)?.first_name} onClose={() => setInviting(null)} />}
       <Modal opened={changing !== null} onClose={() => !change.busy && setChanging(null)} title={asking?.title} centered>

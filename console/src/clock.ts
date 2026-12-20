@@ -12,3 +12,8 @@ export function useNow(going = true, every = 1000): number {
   }, [going, every]);
   return now;
 }
+
+// The viewer's time zone, which a read sends so the service dates each day as the viewer's clock does.
+export function viewerZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
