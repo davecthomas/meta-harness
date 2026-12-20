@@ -1473,6 +1473,54 @@ def test_activity_refuses_a_year_out_of_range_and_keeps_each_years_answer(api, p
     assert built == [this, this, this - 1], "an earlier year's answer names no kind"
 
 
+def test_merged_pull_requests_count_each_repos_merges_and_are_kept_until_a_task_changes(api, parts, monkeypatch):
+    from datetime import datetime, timezone
+
+    from meta_harness.planner import activity as activity_module
+
+    events, _, tasks = parts
+    goal = api.post(
+        "/v1/goals",
+        json={"title": "Saves", "statement": "Fix saves.", "repos": [REPO], "label": _label(), "start": False},
+        headers=OPERATOR,
+    ).json()
+    now = datetime.now(timezone.utc).isoformat()
+    for task_id, repo in (("t-a", REPO), ("t-b", REPO), ("t-c", "someone/unlisted")):
+        tasks.tasks[task_id] = {
+            "id": task_id, "repo": repo, "title": task_id, "status": "closed", "created_at": now, "updated_at": now,
+            "goal_id": goal["id"], "pr_url": f"https://github.com/{repo}/pull/{task_id[-1]}",
+        }  # fmt: skip
+    # t-b's pull request never merged: it counts nothing.
+    for task_id in ("t-a", "t-c"):
+        events.emit("pull_request_merged", {"pr_url": tasks.tasks[task_id]["pr_url"]}, task_id=task_id, time_utc=now)
+
+    monkeypatch.setattr(kept, "_heard", time.monotonic())
+    built = []
+    real = activity_module.merged
+
+    def counting(*args, **kwargs):
+        built.append(kwargs.get("tz"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(activity_module, "merged", counting)
+    params = {"tz": "UTC"}
+    shown = api.get("/v1/activity/merged", params=params, headers=OPERATOR).json()
+
+    today = datetime.now(timezone.utc).date().isoformat()
+    assert (shown["total"], shown["bucket"], shown["buckets"], shown["to"]) == (2, "day", [today], today)
+    assert sorted((r["repo"], r["total"], r["merged"]) for r in shown["repos"]) == [
+        (REPO, 1, [1]),
+        ("someone/unlisted", 1, [1]),
+    ]
+    assert api.get("/v1/activity/merged", params=params, headers=OPERATOR).json() == shown
+    assert built == ["UTC"], "two reads in the same zone build the answer once"
+    kept.drop("task")
+    api.get("/v1/activity/merged", params=params, headers=OPERATOR)
+    assert built == ["UTC", "UTC"], "a task change drops it"
+    bad = api.get("/v1/activity/merged", params={"tz": "Mars/Olympus"}, headers=OPERATOR)
+    assert bad.status_code == 422 and "Mars/Olympus" in bad.text and "Reload the page" in bad.text
+
+
 def test_a_tasks_cost_facts_are_its_issues_labels_as_each_sweep_sees_them_and_its_pull_requests_outcome(api, parts):
     from meta_harness.planner import cost_facts
 

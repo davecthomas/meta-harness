@@ -7,7 +7,7 @@ import { useData } from "../../data";
 import { ChartTable } from "../../components/ChartTable";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { Empty, ErrorAlert, FoldSection } from "../../components/ui";
-import { axisTicks, bucketLabel } from "../performance/CostChart";
+import { axisTicks, bucketLabel } from "../../components/SeriesChart";
 import { usd, usdAsSet, usdTick } from "../../money";
 import { SizeMarks, markPlace } from "../performance/SizeMarks";
 import type { SizeMark } from "../performance/api";

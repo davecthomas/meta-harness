@@ -81,12 +81,34 @@ export interface PullRequests {
   repos: RepoActivity[];
 }
 
+// GET /v1/activity/merged: the pull requests Muxxy has merged, in every repo and all time. The buckets run from the
+// day the first one merged (from) to today (to), a day, a week or a month each by how long that is. Each repo has
+// its count in each bucket, the repos most merged first.
+export interface MergedPullRequests {
+  total: number;
+  bucket: "day" | "week" | "month";
+  from: string;
+  to: string;
+  buckets: string[];
+  repos: { repo: string; total: number; merged: number[] }[];
+}
+
+// The viewer's time zone, which dates a day of activity and a merge.
+const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 export const reposApi = {
   pullRequests: (year: number) =>
-    read<PullRequests>("/v1/activity" + query({ year, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }), { on: ["task", "repo", "goal"] }, (found: PullRequests) => {
+    read<PullRequests>("/v1/activity" + query({ year, tz: zone() }), { on: ["task", "repo", "goal"] }, (found: PullRequests) => {
       // During a deploy, a planner from before this tab answers with no repos, or with the last days and no year.
       // Shown as it is, that would say there are no pull requests, or show another year's, so it is a failed read.
       if (!Array.isArray(found?.repos) || found.repos.some((r) => !r.days) || found.year !== year) throw new ApiError(502, "Muxxy is being updated");
+      return found;
+    }),
+  // A merge is a task's event, so a change of a task reads it again.
+  merged: () =>
+    read<MergedPullRequests>("/v1/activity/merged" + query({ tz: zone() }), { on: ["task"] }, (found: MergedPullRequests) => {
+      // During a deploy, a planner from before this read answers with something else: a failed read, not a chart of nothing.
+      if (!Array.isArray(found?.repos) || !Array.isArray(found?.buckets)) throw new ApiError(502, "Muxxy is being updated");
       return found;
     }),
   reposHealth: () => read<ReposHealth>("/v1/repos/health", { on: ["repo"] }),

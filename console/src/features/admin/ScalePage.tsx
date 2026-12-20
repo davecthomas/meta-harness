@@ -7,7 +7,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { ErrorAlert, PageHeader, usePageTitle, when } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
 import { StatGrid, StatTile } from "../../components/StatTile";
-import { bucketLabel } from "../performance/CostChart";
+import { bucketLabel } from "../../components/SeriesChart";
 import { usd, usdWhole } from "../../money";
 
 // Scale and cost: what Muxxy would cost per month and per task on each machine type its VM can run on, and how many
