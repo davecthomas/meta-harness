@@ -4,7 +4,7 @@ import { adminApi } from "../admin/api";
 import { useData } from "../../data";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { IconArrowRight, IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
 import { api, type CostFilter, type Costs } from "../../api";
@@ -17,8 +17,8 @@ import { Refreshing } from "../../components/Refreshing";
 import { Said } from "../../components/Said";
 import { KeyNumbers } from "./KeyNumbers";
 import { RecordsStart } from "./RecordsStart";
-import { CostChart, seriesColor } from "./CostChart";
-import { withoutSeries } from "./hideSeries";
+import { CostChart } from "./CostChart";
+import { seriesColor } from "../../components/SeriesChart";
 import { usd } from "../../money";
 import { StatGrid, StatTile } from "../../components/StatTile";
 
@@ -212,8 +212,10 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   // breakdown in view, so a new breakdown or category clears them.
   // The empty key (Other, No label) is written as "-" in the URL, since an empty entry would not survive the split.
   const hidden = (params.get("hide") ?? "").split(",").filter(Boolean).map((k) => (k === EMPTY_KEY ? "" : k));
-  const shownCosts = costs ? withoutSeries(costs, hidden) : costs;
-  const toggle = (key: string) => set({ hide: (hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key]).map((k) => (k === "" ? EMPTY_KEY : k)).join(",") || null });
+  const hide = { hidden, onChange: (keys: string[]) => set({ hide: keys.map((k) => (k === "" ? EMPTY_KEY : k)).join(",") || null }) };
+  // The series the list beside the chart shows, and their total: the chart leaves out the same ones.
+  const shownSeries = costs ? costs.series.filter((s) => !hidden.includes(s.key)) : [];
+  const shownTotal = shownSeries.reduce((all, s) => all + s.total, 0);
   // An outside system that is down now: the page says so, since its numbers take in the time it was down.
   const down = useOutside();
 
@@ -407,41 +409,14 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
 
           <FoldSection id="cost-chart" title={`${category === "cloud" ? "Cloud cost" : category === "ai" ? "AI cost" : "Cost"} per ${per}, by ${breakdown.label.toLowerCase()}${byUser && !own && category === "ai" ? `, for ${whose(users, people.data ?? undefined)}` : ""}`}>
           <Paper p="md" mb="lg" withBorder>
-            <Group justify="flex-end" mb="xs" wrap="wrap">
-              <Group gap="md" wrap="wrap" data-testid="cost-legend">
-                {costs.series.map((s) => {
-                  const off = hidden.includes(s.key);
-                  return (
-                    <UnstyledButton
-                      key={s.key}
-                      type="button"
-                      aria-pressed={!off}
-                      title={off ? "Show this series" : "Hide this series"}
-                      onClick={() => toggle(s.key)}
-                      style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 10px", borderRadius: 999, border: "1px solid var(--mantine-color-default-border)", opacity: off ? 0.5 : 1 }}
-                    >
-                      <span style={{ width: 10, height: 10, borderRadius: 2, background: off ? "transparent" : seriesColor(s.key, order), border: off ? "1px solid var(--mantine-color-dimmed)" : "none" }} />
-                      <Text size="xs" td={off ? "line-through" : undefined}>{label(s.key)}</Text>
-                    </UnstyledButton>
-                  );
-                })}
-                {hidden.length > 0 && <Button size="compact-xs" variant="subtle" onClick={() => set({ hide: null })}>Show all</Button>}
-                {shownCosts?.trend && (
-                  <Group gap={6} wrap="nowrap">
-                    <span style={{ width: 18, borderTop: "2px dashed var(--mantine-color-text)" }} />
-                    <Text size="xs">Trend</Text>
-                  </Group>
-                )}
-              </Group>
-            </Group>
-            {shownCosts && hidden.length > 0 && shownCosts.series.length === 0 ? <Empty>Every series is hidden. Press Show all to see them.</Empty> : costs.total > 0 && shownCosts ? <CostChart costs={shownCosts} order={order} label={label} /> : <Empty>Nothing was spent in this range{Object.keys(filters).length ? " with these filters" : ""}.</Empty>}
+            {costs.total > 0 ? <CostChart costs={costs} order={order} label={label} hide={hide} /> : <Empty>Nothing was spent in this range{Object.keys(filters).length ? " with these filters" : ""}.</Empty>}
           </Paper>
           </FoldSection>
 
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg" mb="lg">
             <FoldSection id="cost-breakdown" title="Where the money went">
               <Stack gap="xs" data-testid="cost-breakdown">
-                {shownCosts?.series.map((s) => (
+                {shownSeries.map((s) => (
                   <div key={s.key}>
                     <Group justify="space-between" gap="sm" wrap="nowrap">
                       {breakdown.group_by === "goal" && s.key.startsWith("g-") ? (
@@ -450,19 +425,19 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
                         <Text size="sm" lineClamp={1}>{label(s.key)}</Text>
                       )}
                       <Text size="sm" fw={600} style={{ whiteSpace: "nowrap" }}>
-                        {usd(s.total)} <Text span size="xs" c="dimmed" fw={400}>{shownCosts!.total ? Math.round((100 * s.total) / shownCosts!.total) : 0}%</Text>
+                        {usd(s.total)} <Text span size="xs" c="dimmed" fw={400}>{shownTotal ? Math.round((100 * s.total) / shownTotal) : 0}%</Text>
                       </Text>
                     </Group>
                     <div style={{ height: 6, borderRadius: 3, background: "var(--mantine-color-default-border)", marginTop: 4 }}>
-                      <div style={{ height: 6, borderRadius: 3, width: `${shownCosts!.total ? (100 * s.total) / shownCosts!.total : 0}%`, background: seriesColor(s.key, order) }} />
+                      <div style={{ height: 6, borderRadius: 3, width: `${shownTotal ? (100 * s.total) / shownTotal : 0}%`, background: seriesColor(s.key, order) }} />
                     </div>
                   </div>
                 ))}
-                {shownCosts?.series.length === 0 && <Text size="sm" c="dimmed">{hidden.length > 0 && costs.series.length > 0 ? "Every series is hidden." : "Nothing was spent in this range."}</Text>}
-                {shownCosts && shownCosts.series.length > 0 && (
+                {shownSeries.length === 0 && <Text size="sm" c="dimmed">{hidden.length > 0 && costs.series.length > 0 ? "Every series is hidden." : "Nothing was spent in this range."}</Text>}
+                {shownSeries.length > 0 && (
                   <Group justify="space-between" pt={6} style={{ borderTop: "1px solid var(--mantine-color-default-border)" }} data-testid="cost-breakdown-total">
                     <Text size="sm" fw={650}>Total</Text>
-                    <Text size="sm" fw={650}>{usd(shownCosts.total)}</Text>
+                    <Text size="sm" fw={650}>{usd(shownTotal)}</Text>
                   </Group>
                 )}
               </Stack>

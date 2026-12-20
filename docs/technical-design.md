@@ -751,7 +751,15 @@ The last deploy is running, passed, failed or stopped. A stopped deploy ended be
 of the change. A check's usual time is its newest passing run's, as the wait for a pull request's checks reads it
 (`CodeHost.usual_seconds`). The check names it shows are `CodeHost.check_names`, which a run's and a plan's prompts read
 too. The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. A repeating pass, every 30 seconds, reads the checks from the code host, so a page never waits on it once a repo has been read, and an unreachable code host leaves the last answer in place. The Activity tab
-shows one calendar year at a time (the `year` in its address, the current one by default, with arrows to step back and forward) and draws each repo with activity in that year from `GET /v1/activity?year=&tz=` as a grid of January 1 to December 31 (a column for each week from Sunday, up to 53, and days after today left empty), shaded in four greens by
+opens with the pull requests Muxxy has merged, in every repo and all time (`GET /v1/activity/merged?tz=`,
+`activity.merged`). It shows the total and a chart of the merges in each bucket from the first merge to today, dated
+in the viewer's zone. The bucket follows the span: a day up to 90 days, a week up to two years and a month after that
+(`series.bucket_for`). The buckets are the Performance page's (`series.buckets`). The count comes from the tasks'
+`pull_request_merged` events, through `activity.merged_by_day`. The year's days count merges with the same function.
+So the read asks for merge events alone and never calls the code host. The planner keeps its answer by zone, day and
+who may see it until a `task` change. All repos draws one series, their sum. By repo draws one series per repo, whose
+legend chip hides it, and the total and the trend count only the repos shown. Trend only leaves the trend line, the
+average and the median. Under it the tab shows one calendar year at a time (the `year` in its address, the current one by default, with arrows to step back and forward) and draws each repo with activity in that year from `GET /v1/activity?year=&tz=` as a grid of January 1 to December 31 (a column for each week from Sunday, up to 53, and days after today left empty), shaded in four greens by
 the day's count against the repo's busiest day. A popup lists the day's pushes, pull requests opened, merged and closed,
 code reviews and goals met, from Muxxy's own task and event records; days follow the `tz` the console sends (UTC without
 it, 422 for an unknown zone or a year before 2000 or after this one). An event counts in the year it is dated in, from any task with a pull request created by that year's end, and a repo shows in a year with any of the six counts, whether or not it is in the registry: tasks are read as the request's work, so a user sees their own. With no `year` the planner answers the current one in the viewer's zone, so a console from before the year still draws a grid from its `days`, the days of the year so far. The answer gives `year` and `first_year`, the year of the oldest task with a pull request, which ends the arrows. It is kept (`kept.py`) by year, zone and who may see it: this year's until a `task` or `goal` change, an earlier year's for an hour. Each repo carries the `total` of its pull requests with activity in the year and its `days`, and the Settings tab holds the repositories' configuration.
@@ -5058,6 +5066,14 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   read is in flight is followed by one more read, since the first may hold the old state (`data.ts`). Reads skip the browser's cache, which would send
   identical ones one at a time (`client.ts`). A standing older than its task's last status change
   offers no ranked move and asks nothing until the Task Manager's next pass (`moves.behind`).
+- **Charts:** a chart of figures over time is `SeriesChart` (`components/SeriesChart.tsx`). The Performance page
+  draws its cost chart and its figures over time with it, and the Repos page its merged pull requests. A page gives
+  it the buckets and the series, each with a key and a label. It draws them as stacked areas, stacked columns or
+  lines. Over them go the guides the page asks for: the trend line through the totals, and their average and median.
+  The chart works each out from the series shown, unless the page gives its own figure. A legend chip hides a
+  series, and the totals and guides leave it out. The legend area holds a picker of what the series are and a Trend only switch, which leaves only
+  the guides. A bucket's popup and a table give the figures as text. Every other chart takes its axis steps, bucket
+  labels and series colors from the same file.
 - **Text:** a page draws server text about the state of work through `Said` (`components/Said.tsx`), at the reader's
   voice, with the text as written in one `Details` fold. The task read and its standing carry that text as `said`.
   `saidRules.test.ts` lists today's raw fields, unlinked names, time promises and error messages by file and code.

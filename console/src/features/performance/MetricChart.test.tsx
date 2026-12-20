@@ -41,13 +41,13 @@ test("pressing a big figure shows it over the days in view, with its median, the
   const dialog = await screen.findByTestId("metric-dialog");
   expect(asked).toContain("/v1/performance/series?from=2026-11-21&to=2026-11-24&bucket=day");
   const chart = await within(dialog).findByTestId("metric-chart");
-  expect(chart.querySelector('[data-testid="line-value"]')).toBeTruthy();
-  expect(chart.querySelector('[data-testid="line-median"]')).toBeTruthy();
-  expect(chart.querySelector('[data-testid="line-average"]')).toBeTruthy();
-  expect(chart.querySelector('[data-testid="line-rangeMedian"]')).toBeTruthy();
-  expect(chart.querySelector('[data-testid="line-trend"]')).toBeTruthy();
+  expect(chart.querySelector('path[data-series="value"]')).toBeTruthy();
+  expect(chart.querySelector('path[data-series="median"]')).toBeTruthy();
+  expect(chart.querySelector('[data-guide="average"]')).toBeTruthy();
+  expect(chart.querySelector('[data-guide="median"]')).toBeTruthy();
+  expect(chart.querySelector('[data-guide="trend"]')).toBeTruthy();
   // A day with no task is a gap: the value line is two separate points, not a line through zero.
-  expect(chart.querySelector('[data-testid="line-value"]')!.getAttribute("d")!.match(/M/g)).toHaveLength(2);
+  expect(chart.querySelector('path[data-series="value"]')!.getAttribute("d")!.match(/M/g)).toHaveLength(2);
   expect(within(dialog).getByTestId("metric-legend").textContent).toBe("Each dayMedian each dayAverage over the rangeMedian over the rangeTrend");
 });
 
@@ -57,7 +57,7 @@ test("a share is charted as a share, with no median, and a figure opens from the
   fireEvent.keyDown(card, { key: "Enter" });
   const dialog = await screen.findByTestId("metric-dialog");
   const chart = await within(dialog).findByTestId("metric-chart");
-  expect(chart.querySelector('[data-testid="line-median"]')).toBeNull();
+  expect(chart.querySelector('path[data-series="median"]')).toBeNull();
   expect(chart.textContent).toContain("%");
 });
 

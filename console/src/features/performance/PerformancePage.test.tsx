@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Costs } from "../../api";
 import { theme } from "../../theme";
-import { axisTicks, bucketLabel, hourMark, seriesColor } from "./CostChart";
+import { axisTicks, bucketLabel, hourMark, seriesColor } from "../../components/SeriesChart";
 import { composition } from "./GoalCosts";
 import { CostExplorer, PerformancePage, Rate, costLabel, rangeDays } from "./PerformancePage";
 
@@ -123,7 +123,7 @@ test("an admin sees the AI costs' totals, the chart with its trend, where the mo
   const chart = screen.getByTestId("cost-chart");
   expect(chart.getAttribute("data-view")).toBe("area");
   expect(chart.querySelectorAll("path[data-series]").length).toBe(2);
-  expect(screen.getByTestId("trend-line")).toBeTruthy();
+  expect(chart.querySelector('[data-guide="trend"]')).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: "Bars" }));
   expect(screen.getByTestId("cost-chart").getAttribute("data-view")).toBe("bar");
   expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(3);

@@ -7,6 +7,7 @@ import { when } from "../../components/ui";
 import type { RepoActivity } from "./api";
 import { ReadFailed } from "../../components/ReadFailed";
 import { DayGrid } from "./DayGrid";
+import { Merged } from "./Merged";
 
 // One repo's days of activity as a grid shaded by how much Muxxy did.
 function RepoPullRequests({ repo, today, year }: { repo: RepoActivity; today: Date; year: number }) {
@@ -29,10 +30,20 @@ function yearOf(asked: string | null, current: number): number {
   return asked !== null && Number.isInteger(year) ? year : current;
 }
 
+// The pull requests Muxxy has merged over all time, then each repo's days of one calendar year.
+export function Activity() {
+  return (
+    <>
+      <Merged />
+      <Years />
+    </>
+  );
+}
+
 // Each repo's days of one calendar year, the repos in the planner's order: the most recent contribution first.
 // The year is in the address, so the browser's back and forward buttons step between years. A failed read keeps
 // what the last one found, and so does a new year's read until it lands.
-export function Activity() {
+function Years() {
   const now = useNow(true, 60_000);
   const today = new Date(now);
   const current = today.getFullYear();
