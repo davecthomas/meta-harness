@@ -20,6 +20,7 @@ import { ActionMenu } from "../../components/ActionMenu";
 import { usd } from "../../money";
 import { HEALTH } from "./healthCommands";
 import { SELF_HEALING_START } from "../goals/steps/sources";
+import { useAccess } from "../../access";
 
 // One problem on the Health page, as a card: where it stands and its buttons on top, what was logged, how often
 // and when, and what it names.
@@ -400,6 +401,9 @@ function Names({ ids }: { ids: string[] }) {
 export function HealthCard(props: { problem: HealthProblem; list: HealthList; commit: string | null }) {
   const { problem, list, commit } = props;
   const [detail, setDetail] = useState(false);
+  // The logs are a sysadmin's (the access table's logs area): a Muxxy dev who reads the problem is offered no link
+  // to a page they cannot open.
+  const readsLogs = useAccess().reads("logs");
   const { summary, next } = told(problem);
   // A cause's card says what is wrong and what to do in words code wrote, as a summary does in a model's.
   const cause = problem.cause;
@@ -463,7 +467,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         )}
         {(!said || detail) &&
           places.map((place) => (
-            <Place key={place.signature} place={place} list={list} commit={commit} logs={problem.buttons.includes("open_logs")} dimmed={said} counted={places.length > 1} />
+            <Place key={place.signature} place={place} list={list} commit={commit} logs={readsLogs && problem.buttons.includes("open_logs")} dimmed={said} counted={places.length > 1} />
           ))}
         {problem.trend && <HealthTrend trend={problem.trend} />}
         <Seen problem={problem} />

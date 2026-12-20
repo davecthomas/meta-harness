@@ -14,12 +14,12 @@ import { PAGE } from "./goalsToWaitFor";
 import { useRowKeys } from "../../components/rowKeys";
 import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
-import { budgetLine, costOf, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";
+import { budgetLine, costOf, sortGoals, spendHidden, totals, usedPercent, type SortKey } from "./goalCost";
 import { usd } from "../../money";
 import { RowCards } from "../../components/RowCards";
-import { useData } from "../../data";
 import { may } from "./moves";
 import { type Head, DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
+import { useAccess } from "../../access";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
   open: { label: "Open", statuses: OPEN_GOAL_STATUSES },
@@ -58,14 +58,15 @@ function goalCells(g: Goal) {
       </Tooltip>
     ),
     status: <StatusBadge status={goalBadge(g)} label={goalLabel(g, goalBadge(g))} />,
-    cost: costOf(g) === null ? (
+    // A teammate's goal whose spend is its owner's alone (spendHidden) shows nothing in its cost and budget.
+    cost: spendHidden(g) ? null : costOf(g) === null ? (
       <Tooltip label={`The cost could not be read: ${g.cost_unknown ?? "no answer"}. Reload to try again.`} multiline w={280}>
         <Text size="sm" c="dimmed" td="underline">unknown</Text>
       </Tooltip>
     ) : (
       <Text size="sm" ff="monospace">{usd(costOf(g)!)}</Text>
     ),
-    budget: g.max_usd ? (
+    budget: spendHidden(g) ? null : g.max_usd ? (
       <Stack gap={3}>
         <Text size="sm" ff="monospace">{usd(g.max_usd)}</Text>
         {usedPercent(g) !== null && (
@@ -100,12 +101,16 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
   const [params, setParams] = useSearchParams();
   const asked = params.get("show");
   const show = FILTERS[asked ?? "open"] ? (asked ?? "open") : "open";
-  // A sysadmin's list holds every user's goals, with whose each is, unless they pick Only mine, which the address
-  // keeps. Anyone else's holds their own goals, as the planner serves them.
-  const sysadmin = (useData(api.me()).data?.roles ?? []).includes("admin") && !system;
+  // The list holds the goals of others whom the person reads (the access table's others_goal and team_goal areas),
+  // with whose each is, unless they pick Only mine, which the address keeps: a sysadmin's holds every user's, and a
+  // Muxxy dev's the goals the devs share. Anyone else's holds their own goals, as the planner serves them. System
+  // Health Goals lists the goals Muxxy runs on itself: those its reader changes, or for a Muxxy dev, who reads them,
+  // the ones they read.
+  const access = useAccess();
+  const others = !system && (access.reads("others_goal") || access.reads("team_goal"));
   const onlyMine = params.get("mine") === "1";
-  const mine = !sysadmin || onlyMine;
-  const columns = COLUMNS.filter(([name]) => sysadmin || name !== "User");
+  const mine = system ? access.changes("system_goal") : !others || onlyMine;
+  const columns = COLUMNS.filter(([name]) => others || name !== "User");
   const choose = (name: string, value: string | null) => setParams((was) => withParam(was, name, value));
   // Read through the store: a goal that changes shows in place, and one that leaves the filter leaves the list.
   const goals = useReadPages((offset, limit) => api.goals(FILTERS[show].statuses, offset, limit, mine), 50, `goals:${show}:${mine}`, PAGE);
@@ -158,7 +163,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
           data={Object.entries(FILTERS).map(([value, f]) => ({ value, label: f.label }))}
         />
         <Group gap="sm">
-          {sysadmin && <Checkbox label="Only mine" checked={onlyMine} onChange={(e) => choose("mine", e.currentTarget.checked ? "1" : null)} />}
+          {others && <Checkbox label="Only mine" checked={onlyMine} onChange={(e) => choose("mine", e.currentTarget.checked ? "1" : null)} />}
           <Select
             size="xs"
             w={200}
@@ -221,6 +226,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
           {shown.length} goal{shown.length === 1 ? "" : "s"} listed: {usd(sum.cost)} spent
           {sum.budget !== null ? ` of ${usd(sum.budget)} budgeted` : ""}.
           {sum.unknown ? ` The cost of ${sum.unknown} could not be read. Reload to try again.` : ""}
+          {sum.hidden === 1 ? " This leaves out a teammate's goal, whose spend only its owner sees." : sum.hidden ? ` This leaves out ${sum.hidden} teammates' goals, whose spend only their owners see.` : ""}
         </Text>
         </>
       ) : (

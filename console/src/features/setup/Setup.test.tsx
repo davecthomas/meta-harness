@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { AdminProvider } from "../../components/Role";
+import { AccessProvider, accessOf } from "../../access";
 import { theme } from "../../theme";
 import { GettingStarted } from "../overview/GettingStarted";
 import { SetupPage, STARTS } from "./Setup";
@@ -72,14 +72,14 @@ function open(address: string, admin = false) {
   return render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={[address]}>
-        <AdminProvider value={admin}>
+        <AccessProvider value={accessOf({ roles: admin ? ["admin"] : [] })}>
           <Where />
           <Routes>
             <Route path="/setup" element={<SetupPage />} />
             <Route path="/" element={<GettingStarted />} />
             <Route path="*" element={null} />
           </Routes>
-        </AdminProvider>
+        </AccessProvider>
       </MemoryRouter>
     </MantineProvider>,
   );

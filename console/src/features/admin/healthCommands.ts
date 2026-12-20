@@ -9,12 +9,12 @@ const problem = (given: Given) => taken(given, "problem");
 export const HEALTH = {
   file_issue: {
     ...sending("health.file_issue", { label: "File an issue for the System health problem", short: "File issue" }, "Files the System health problem as an issue in its tracker.", ["problem"], sends("fileProblem", (given) => [problem(given)])),
-    admin: true,
+    area: "health",
   },
   // On a filed problem that waits for a sysadmin: its issue gets System health's label, so the self-healing goal fixes
   // it. With no goal watching the label, the page that pressed it opens New goal with the Self-healing system card.
   send: {
     ...sending("health.send", { label: "Send the System health problem to the self-healing goal", short: "Send to the self-healing goal" }, "Gives the System health problem's issue its label, so the self-healing goal fixes it.", ["problem"], sends("sendProblem", (given) => [problem(given)])),
-    admin: true,
+    area: "health",
   },
 };

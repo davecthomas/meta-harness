@@ -19,6 +19,7 @@ import { CommandPalette } from "./CommandPalette";
 import { Inbox } from "./Inbox";
 import { KillSwitchBanner } from "./KillSwitch";
 import { errorText, ReadFailed, retriesOf, UNREACHED } from "./ReadFailed";
+import { AccessProvider, accessOf } from "../access";
 
 // A section that could not read what it lists says so. It never shows nothing, or its empty state, in place of
 // a failure: "none" must mean there are none.
@@ -135,7 +136,7 @@ test.each<[string, () => Promise<HTMLElement>]>([
     "the goals and tasks that match a search",
     async () => {
       failReads();
-      draw(<CommandPalette admin={false} />);
+      draw(<AccessProvider value={accessOf({ roles: [] })}><CommandPalette /></AccessProvider>);
       fireEvent.keyDown(window, { key: "k", ctrlKey: true });
       fireEvent.change(await screen.findByLabelText("Search the console"), { target: { value: "save" } });
       return screen.findByTestId("read-failed");
@@ -151,7 +152,7 @@ test.each<[string, () => Promise<HTMLElement>]>([
       return screen.findByTestId("read-failed");
     },
   ],
-  ["the kill switch", () => (failReads(), draw(<KillSwitchBanner admin />), alertSaying(/^Could not read the kill switch$/))],
+  ["the kill switch", () => (failReads(), draw(<KillSwitchBanner />), alertSaying(/^Could not read the kill switch$/))],
 ])("a failed read of %s keeps what its error said under Details", async (_, shown) => {
   const failed = await shown();
   expect((await within(failed).findByTestId("said-details")).textContent).toContain(MORE);
@@ -170,7 +171,7 @@ test("a task's checks and the kill switch say when they are read again, from the
   draw(
     <>
       <ChecksShown />
-      <KillSwitchBanner admin />
+      <KillSwitchBanner />
     </>,
   );
   expect((await screen.findByTestId("read-failed")).textContent).toContain("The page tries again in 5 seconds.");

@@ -4,6 +4,7 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { forget, KillSwitchBanner, KillSwitchButton, read } from "./KillSwitch";
 import { theme } from "../theme";
+import { AccessProvider, accessOf } from "../access";
 
 // The kill switch is on every page: an admin can stop everything from the header, and while it is on a
 // banner says so, with who did it and why, and the way back.
@@ -37,8 +38,10 @@ function show(admin: boolean) {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        {admin && <KillSwitchButton />}
-        <KillSwitchBanner admin={admin} />
+        <AccessProvider value={accessOf({ roles: admin ? ["admin"] : [] })}>
+          {admin && <KillSwitchButton />}
+          <KillSwitchBanner />
+        </AccessProvider>
       </MemoryRouter>
     </MantineProvider>,
   );

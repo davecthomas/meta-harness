@@ -144,42 +144,6 @@ test("each change to a user reads plainly in the audit", () => {
   expect(describeAudit(event("user_deprovisioned", { email: "pat@example.com" }))).toBe("Ended pat@example.com's access");
 });
 
-test("an admin sets the domains an invite may go to, and Save waits for a change", async () => {
-  const asked = show();
-  const field = (await screen.findByLabelText("Only allow invites to these email domains")) as HTMLInputElement;
-  await waitFor(() => expect(field.value).toBe("example.com"));
-  const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
-  expect(save.disabled).toBe(true);
-  fireEvent.change(field, { target: { value: "example.com, @Partner.org" } });
-  expect(save.disabled).toBe(false);
-  fireEvent.click(save);
-  await waitFor(() => expect(asked).toContainEqual({ method: "PUT", url: "/v1/admin/invite-domains", body: { domains: ["example.com", "partner.org"] } }));
-  await waitFor(() => expect(field.value).toBe("example.com, partner.org"));
-});
-
-test("the domains a save answers stay in the field, though a read of them after the save fails", async () => {
-  let reads = 0;
-  const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
-  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-    const method = init?.method ?? "GET";
-    if (url === "/v1/admin/invite-domains" && method === "PUT") return json({ domains: (JSON.parse(String(init?.body)) as { domains: string[] }).domains });
-    if (url === "/v1/admin/invite-domains") return reads++ ? json({ detail: "The planner did not answer." }, 400) : json({ domains: ["example.com"] });
-    if (url === "/v1/me") return json({ identity: "dave@example.com", roles: ["operator", "admin"] });
-    return json({ users: USERS });
-  });
-  render(<MantineProvider theme={theme}><MemoryRouter><UsersPage /></MemoryRouter></MantineProvider>);
-  const field = (await screen.findByLabelText("Only allow invites to these email domains")) as HTMLInputElement;
-  await waitFor(() => expect(field.value).toBe("example.com"));
-  fireEvent.change(field, { target: { value: "example.com, partner.org" } });
-  const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
-  fireEvent.click(save);
-  expect(save.getAttribute("aria-busy")).toBe("true");
-  await waitFor(() => expect(save.getAttribute("aria-busy")).toBeNull());
-  expect(field.value).toBe("example.com, partner.org");
-  expect(save.disabled).toBe(true);
-  expect(screen.queryByText(/did not answer/)).toBeNull();
-});
-
 test("each user also shows as a card with every column and every row button", async () => {
   show();
   const pat = await screen.findByTestId("card-user-pat@example.com");
@@ -225,12 +189,6 @@ const CONTROLS: [string, () => Promise<HTMLElement>][] = [
   ["Invite", async () => {
     fireEvent.change(screen.getByLabelText("Invite a user"), { target: { value: "new@example.com" } });
     const button = screen.getByRole("button", { name: "Invite" });
-    fireEvent.click(button);
-    return button;
-  }],
-  ["Save of the domains", async () => {
-    fireEvent.change(await screen.findByLabelText("Only allow invites to these email domains"), { target: { value: "example.com, partner.org" } });
-    const button = screen.getByRole("button", { name: "Save" });
     fireEvent.click(button);
     return button;
   }],

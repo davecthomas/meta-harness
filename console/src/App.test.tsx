@@ -110,7 +110,9 @@ test("without a session the console shows Google sign-in, and signing in opens t
 test.each([
   [["operator", "admin"], true],
   [["operator"], false],
-])("roles %j: the Sysadmin menu shows only to a sysadmin", async (roles, shown) => {
+// A /v1/me from an edge from before areas says only roles, and the console keeps the rule it had while old and new
+// code run side by side during a deploy: the menu is an admin's alone.
+])("roles %j, with no areas: the Sysadmin menu shows only to a sysadmin", async (roles, shown) => {
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/me") return respond({ identity: "operator@example.com", roles });
     if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
@@ -133,6 +135,34 @@ test.each([
   }
   // One place for each thing: repositories are under Configuration, and the kill switch is in the header.
   expect(items.includes("Repositories") || items.includes("Kill switch")).toBe(false);
+});
+
+// The levels GET /v1/me serves a user and a Muxxy dev (access_levels.TABLE): each reads most configuration kinds,
+// invites, the public pages and the audit of changes; a Muxxy dev also reads Muxxy Health and the system goals.
+const READS = { ai_models: "read", tiers: "read", profiles: "read", skills: "read", repos: "read", trackers: "read", planning: "read", task_policy: "read", advanced: "read", reviewers: "read", kill_switch: "read", version: "read", invites: "read", public_pages: "read", audit_changes: "read" };
+const USER_AREAS = { own_goal: "change", ...READS };
+const DEV_AREAS = { ...USER_AREAS, system_goal: "read", team_goal: "read", system_health: "read", health: "read" };
+
+test.each([
+  ["user", USER_AREAS, ["Configuration", "Invites", "Privacy and terms", "Audit", "Reviewer findings"]],
+  ["muxxy_dev", DEV_AREAS, ["Configuration", "Invites", "Privacy and terms", "Muxxy Health", "Audit", "Reviewer findings"]],
+])("a %s's Sysadmin menu lists the areas they read, and no other", async (role, areas, listed) => {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me") return respond({ identity: "operator@example.com", roles: ["operator"], role, areas });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+
+  renderAt("/goals");
+
+  expect(await screen.findByRole("heading", { name: "Goals" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Sysadmin" }));
+  await screen.findAllByRole("menuitem");
+  expect(screen.queryAllByRole("menuitem", { hidden: true }).map((item) => item.textContent)).toEqual(listed);
+  // The goals Muxxy runs on itself are in the pane for one who reads them.
+  expect(!!screen.queryByRole("link", { name: "System Health Goals" })).toBe(role === "muxxy_dev");
+  // No one but a sysadmin is offered the kill switch.
+  expect(screen.queryByRole("button", { name: /Stop everything/ })).toBeNull();
 });
 
 test.each([

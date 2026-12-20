@@ -1,4 +1,4 @@
-import { useAdmin } from "../../components/Role";
+import { useAccess } from "../../access";
 import { SideScroll } from "../../components/SideScroll";
 import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
@@ -91,7 +91,8 @@ function Base({ repo }: { repo: RepoHealth }) {
 }
 
 function RepoBox({ repo }: { repo: RepoHealth }) {
-  const admin = useAdmin();
+  // Whoever changes the repos configuration edits a repo's settings; anyone else sets their own checks.
+  const edits = useAccess().changes("repos");
   // The outside system that held its base, when one did: the box then raises no alarm and offers no fix.
   const held = !!heldBy(repo);
   const failing = !held && repo.base?.state === "failing";
@@ -106,7 +107,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
             {repo.base && <BaseBadge repo={repo} link={false} />}
           </Group>
           <Group gap="md">
-            <Anchor component={Link} to={admin ? settingsOf(repo.repo) : "/settings"} size="sm">{!admin ? "Set your own checks" : repo.registered ? "Edit settings" : "Add its settings"}</Anchor>
+            <Anchor component={Link} to={edits ? settingsOf(repo.repo) : "/settings"} size="sm">{!edits ? "Set your own checks" : repo.registered ? "Edit settings" : "Add its settings"}</Anchor>
             <FixAction repo={repo} />
           </Group>
         </Group>
@@ -144,7 +145,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
               // change is live, and the person who knows the repo names it.
               <>
                 <Text size="sm" c="dimmed">No GitHub job in this repo has a name that says it deploys, so Muxxy cannot tell when a change goes live.</Text>
-                <div><Button component={Link} to={admin ? settingsOf(repo.repo) : "/settings"} size="compact-xs" variant="light">Name the deploy job</Button></div>
+                <div><Button component={Link} to={edits ? settingsOf(repo.repo) : "/settings"} size="compact-xs" variant="light">Name the deploy job</Button></div>
               </>
             )}
           </Stack>
@@ -211,14 +212,14 @@ function Settings() {
 export function ReposPage() {
   usePageTitle("Repos");
   const navigate = useNavigate();
-  const admin = useAdmin();
+  const access = useAccess();
   const { tabs, tab: { value: tab } } = useRepoTabs();
   return (
     <>
       <PageHeader
         title="Repos"
         // The Settings tab has its own Add repository, beside the list it adds to: one button, not two.
-        actions={admin && tab === "health" ? <Button component={Link} to="/repos?tab=settings&add=1" variant="default" leftSection={<IconPlus size={16} />}>Add repository</Button> : undefined}
+        actions={access.changes("repos") && tab === "health" ? <Button component={Link} to="/repos?tab=settings&add=1" variant="default" leftSection={<IconPlus size={16} />}>Add repository</Button> : undefined}
       />
       <Tabs value={tab} onChange={(value) => navigate(tabs.find((t) => t.value === value)?.to ?? "/repos")} keepMounted={false}>
         <SideScroll chosen={tab}>
@@ -231,7 +232,7 @@ export function ReposPage() {
           <Health />
         </Tabs.Panel>
         <Tabs.Panel value="activity"><Activity /></Tabs.Panel>
-        {admin && <Tabs.Panel value="settings"><Settings /></Tabs.Panel>}
+        {tabs.some((t) => t.value === "settings") && <Tabs.Panel value="settings"><Settings /></Tabs.Panel>}
       </Tabs>
     </>
   );

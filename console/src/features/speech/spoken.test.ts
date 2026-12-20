@@ -2,25 +2,35 @@ import { expect, test } from "vitest";
 import { does, opens, sending, sends, type Command } from "../../commands";
 import { COMMANDS } from "../index";
 import { AT_ONCE, commandFrame, givenIn, missing, spoken } from "./spoken";
+import { accessOf } from "../../access";
+
+// A user and a sysadmin, by the areas the server serves each (access_levels.TABLE).
+const USER = accessOf({ roles: ["operator"], areas: { own_goal: "change", repos: "read" } });
+const ADMIN = accessOf({ roles: ["operator", "admin"] });
 
 const ids = (commands: readonly Command[]) => commands.map((command) => command.id);
 
 test("a person can have run what takes a goal, a task, an amount, words or nothing, and never a press of Talk itself", () => {
-  const mine = ids(spoken(COMMANDS, false));
+  const mine = ids(spoken(COMMANDS, USER));
   expect(mine).toEqual(expect.arrayContaining(["pages.tasks", "goals.new", "goals.pause", "goals.approve", "goals.change", "tasks.merge", "tasks.raise_limit", "tasks.tell"]));
   // One takes an issue's row, one an attempt, one an item of the needs list, and Talk would end the conversation.
   for (const id of ["goals.remove_issue", "tasks.pick_attempt", "needs.approve_plan", "speech.talk"]) {
     expect(ids(COMMANDS)).toContain(id);
     expect(mine).not.toContain(id);
   }
-  expect(spoken([{ id: "t", label: "T", says: "Does it.", takes: [], changes: false, runs: does(() => undefined) }], true)).toEqual([]);
+  expect(spoken([{ id: "t", label: "T", says: "Does it.", takes: [], changes: false, runs: does(() => undefined) }], ADMIN)).toEqual([]);
 });
 
-test("an admin's command is told of only for an admin", () => {
-  const admins = COMMANDS.filter((command) => command.admin && !command.takes.length).map((command) => command.id);
-  expect(admins.length).toBeGreaterThan(5);
-  expect(ids(spoken(COMMANDS, true))).toEqual(expect.arrayContaining(admins));
-  expect(ids(spoken(COMMANDS, false)).filter((id) => admins.includes(id))).toEqual([]);
+test("a command of an area is told of only to whoever reads the area", () => {
+  const areas = COMMANDS.filter((command) => command.area && !command.takes.length);
+  expect(areas.length).toBeGreaterThan(5);
+  expect(ids(spoken(COMMANDS, ADMIN))).toEqual(expect.arrayContaining(ids(areas)));
+  // A user reads the repositories' settings and not Muxxy Health or the users.
+  const told = ids(spoken(COMMANDS, USER));
+  expect(areas.filter((command) => command.area === "repos").map((command) => command.id).every((id) => told.includes(id))).toBe(true);
+  expect(areas.filter((command) => command.area === "health" || command.area === "users").map((command) => command.id).filter((id) => told.includes(id))).toEqual([]);
+  // A server from before areas: anyone but an admin is told of none.
+  expect(ids(spoken(COMMANDS, accessOf({ roles: ["operator"] }))).filter((id) => ids(areas).includes(id))).toEqual([]);
 });
 
 test("a command is told by its id, label, sentence and what it takes, with only what a person can say of what it may take", () => {
@@ -31,7 +41,7 @@ test("a command is told by its id, label, sentence and what it takes, with only 
 });
 
 test("Muxxy asks before every command that changes something, but for the few a word puts back or that lose nothing", () => {
-  const told = spoken(COMMANDS, true).map(commandFrame);
+  const told = spoken(COMMANDS, ADMIN).map(commandFrame);
   // Each one that runs at once is a command a person can say whose button does not ask either.
   expect(told.filter((command) => command.changes && !command.asks).map((command) => command.id).sort()).toEqual([...AT_ONCE].sort());
   // Their buttons run at once, and a word misheard could do them.
@@ -46,7 +56,7 @@ test("Muxxy asks before every command that changes something, but for the few a 
 // The planner leaves out a command past these and cuts a label or a sentence at them (talk_commands.py MOST,
 // ID_MOST, LABEL_MOST, SAYS_MOST).
 test("every command told of is one the planner keeps whole", () => {
-  const told = spoken(COMMANDS, true);
+  const told = spoken(COMMANDS, ADMIN);
   expect(told.length).toBeLessThanOrEqual(300);
   expect(ids(told.filter((command) => command.id.length > 64 || command.label.length > 80 || command.says.length > 300))).toEqual([]);
 });

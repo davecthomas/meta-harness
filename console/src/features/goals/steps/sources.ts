@@ -37,8 +37,9 @@ export function cardsOf(types: readonly GoalTypeShown[] | null | undefined): Car
 }
 // New goal with the Self-healing system card picked, for a page that offers to start its goal.
 export const SELF_HEALING_START = "/goals/new?from=self_healing&step=4";
-// The cards a person may start from: a sysadmin's cards only for a sysadmin.
-export const cardsFor = (cards: readonly Card[], sysadmin: boolean): Card[] => cards.filter((c) => sysadmin || !c.sysadmin);
+// The cards a person may start from: a sysadmin's cards only for one who changes the goals Muxxy runs on itself (the
+// access table's system_goal area), which is a sysadmin.
+export const cardsFor = (cards: readonly Card[], startsSystemGoals: boolean): Card[] => cards.filter((c) => startsSystemGoals || !c.sysadmin);
 
 // The choices a start shows besides what the goal is made of. The form shows each one only where its start offers
 // it, and the goal sends it only then: what the person cannot see is never sent. The person's choice stays in the

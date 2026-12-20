@@ -45,14 +45,15 @@ export const GOAL = {
   resume: asMove("resume", sending("goals.resume", { label: "Resume the goal", short: "Resume" }, "Makes the goal active again, so its tasks start.", ["goal"], move("resume"))),
   pause: asMove("pause", sending("goals.pause", { label: "Pause the goal", short: "Pause" }, "Pauses the goal, so no new task starts until it is resumed.", ["goal"], move("pause"))),
   // A sysadmin's Stop of another user's goal: words is the reason, which its owner reads. The goal's row lists the
-  // move only for a sysadmin reading another user's running goal (planner/goal_moves.py stoppable).
+  // move only for a sysadmin reading another user's running goal (planner/goal_moves.py stoppable). The area says who
+  // reads other users' goals, so no one else is offered it where no row is given, as in a spoken conversation.
   stop: {
     ...asMove("stop", sending("goals.stop", { label: "Stop the goal", short: "Stop" }, "Pauses another user's goal and tells its owner your reason.", ["goal", "words"], sends("stopGoal", (given) => [goal(given), taken(given, "words")]), {
       title: "Stop this goal?",
       says: "The goal pauses as when its owner pauses it, and no new task starts. Its owner gets a notice with your reason and can resume the goal.",
       confirm: "Stop the goal",
     })),
-    admin: true,
+    area: "others_goal",
   },
   reopen: asMove("reopen", sending("goals.reopen", { label: "Reopen the goal", short: "Reopen goal" }, "Reopens the goal, which makes new tasks for its open issues.", ["goal"], move("reopen"))),
   sweep: asMove("sweep", sending("goals.sweep", "Check for new issues now", "Reads the goal's issues from its tracker now, without waiting for its next regular read.", ["goal"], move("sweep"))),

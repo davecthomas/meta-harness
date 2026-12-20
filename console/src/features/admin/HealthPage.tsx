@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Anchor, Button, Group, Stack, Text, Title } from "@mantine/core";
 import { Link, useSearchParams } from "react-router-dom";
+import { Holds, useAccess } from "../../access";
 import { api } from "../../api";
 import { Refreshing } from "../../components/Refreshing";
 import { Said } from "../../components/Said";
@@ -18,6 +19,7 @@ import { useData } from "../../data";
 
 export function HealthPage() {
   usePageTitle("Muxxy Health");
+  const access = useAccess();
   const { data: list, error, refreshing } = useData(api.health());
   // The deployed commit, for a link to the line that logged a problem.
   const commit = useData(api.version()).data?.commit ?? null;
@@ -55,28 +57,29 @@ export function HealthPage() {
   const calm = filters.view === "attention" && isDefault({ ...filters, view: DEFAULTS.view }) && !showing.length;
   const card = (problem: HealthProblem) => <HealthCard key={problem.signature} problem={problem} list={list!} commit={commit} />;
 
+  // A Muxxy dev reads every problem, and the cards draw none of the buttons that change one (access.ts Holds).
   return (
-    <>
+    <Holds level={access.level("health")}>
       <PageHeader title="Muxxy Health" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} />
       {list && !list.suggestions && (
         <Group gap="sm" mb="sm" data-testid="health-suggestions-off">
           <Text size="sm">Suggestions are off, so Muxxy suggests no fixes.</Text>
-          <Button size="xs" variant="default" component={Link} to="/config?kind=system_health">Turn them on</Button>
+          {access.changes("system_health") && <Button size="xs" variant="default" component={Link} to="/config?kind=system_health">Turn them on</Button>}
         </Group>
       )}
       {list && list.suggestions && list.filing?.mode === "off" && (
         <Group gap="sm" mb="sm" data-testid="health-filing-off">
           {/* The planner's one short sentence for this banner (settings.stopped), drawn whole. */}
           <Text size="sm">{list.filing.off_because}</Text>
-          <Button size="xs" variant="default" component={Link} to="/config?kind=system_health">Fix the settings</Button>
+          {access.changes("system_health") && <Button size="xs" variant="default" component={Link} to="/config?kind=system_health">Fix the settings</Button>}
         </Group>
       )}
       {list?.summaries_wait?.why && (
         <Group gap="sm" mb="sm" data-testid="health-summaries-wait">
           {/* The planner's sentence for why summaries wait (health/summary.py), drawn whole. */}
           <Text size="sm" component="div" style={{ overflowWrap: "anywhere" }}>Summaries wait: <Said raw={list.summaries_wait.why} inline /></Text>
-          {list.summaries_wait.config && (
+          {list.summaries_wait.config && access.changes(list.summaries_wait.config) && (
             <Button size="xs" variant="default" component={Link} to={`/config?kind=${list.summaries_wait.config}`}>Open the settings</Button>
           )}
         </Group>
@@ -131,6 +134,6 @@ export function HealthPage() {
           {showQuiet && quietShowing.map(card)}
         </Stack>
       )}
-    </>
+    </Holds>
   );
 }

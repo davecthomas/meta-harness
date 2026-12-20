@@ -4,7 +4,7 @@ import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import { AdminProvider } from "../../components/Role";
+import { AccessProvider, accessOf } from "../../access";
 import { SettingsPage } from "./SettingsPage";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -301,11 +301,11 @@ async function sysadminsRows(admin: boolean) {
   });
   render(
     <MantineProvider theme={theme}>
-      <AdminProvider value={admin}>
+      <AccessProvider value={accessOf({ roles: admin ? ["admin"] : [] })}>
         <MemoryRouter>
           <SettingsPage />
         </MemoryRouter>
-      </AdminProvider>
+      </AccessProvider>
     </MantineProvider>,
   );
   const section = await screen.findByTestId("my-overrides");

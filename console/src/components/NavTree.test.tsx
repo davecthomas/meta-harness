@@ -4,7 +4,7 @@ import { MantineProvider } from "@mantine/core";
 import { IconUsers } from "@tabler/icons-react";
 import { afterEach, expect, test, vi } from "vitest";
 import { GoalHistory, SystemHealthGoals } from "../features/goals/GoalHistory";
-import { AdminProvider } from "./Role";
+import { AccessProvider, accessOf } from "../access";
 import { feature as tasks } from "../features/tasks";
 import { forgetNeeds } from "../features/overview/needsYou";
 import { AdminMenu } from "./AdminMenu";
@@ -195,7 +195,7 @@ test("System health's goals and their tasks are in a section of their own, drawn
   expect(screen.queryByRole("link", { name: /Fix the sweep/ })).toBeNull();
   goals.unmount();
 
-  const system = show(<AdminProvider value><SystemHealthGoals /></AdminProvider>, "/goals/g-fix");
+  const system = show(<AccessProvider value={accessOf({ roles: ["admin"] })}><SystemHealthGoals /></AccessProvider>, "/goals/g-fix");
   expect((await screen.findByRole("link", { name: /Fix the sweep/ })).getAttribute("href")).toBe("/goals/g-fix");
   expect(screen.queryByRole("link", { name: /Console UX/ })).toBeNull();
   // Its tasks are under it, as under any goal.

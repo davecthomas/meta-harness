@@ -1,6 +1,11 @@
 import { expect, test, vi } from "vitest";
 import { bind, buttonLabel, described, does, givenBy, heldKey, keysShown, offered, opens, sending, sends, taken, type Command, type Given } from "./commands";
 import { COMMANDS, FEATURES } from "./features";
+import { accessOf } from "./access";
+
+// A user and a sysadmin, by the areas the server serves each (access_levels.TABLE).
+const USER = accessOf({ roles: ["operator"], areas: { own_goal: "change", repos: "read", kill_switch: "read" } });
+const ADMIN = accessOf({ roles: ["operator", "admin"] });
 
 // The registry of commands (commands.ts, features/index.ts COMMANDS): every page and every described send is
 // in it, so the palette, the shortcuts and any later caller run one list.
@@ -28,7 +33,7 @@ const named = [...new Set([...run, ...COMMANDS.flatMap((command) => command.name
 
 test("every navigation entry has a command under its label", () => {
   const missing = FEATURES.flatMap((feature) => feature.nav)
-    .filter((entry) => !COMMANDS.some((c) => c.label === entry.label && "page" in c.runs && c.runs.page({}) === entry.to && Boolean(c.admin) === Boolean(entry.admin)))
+    .filter((entry) => !COMMANDS.some((c) => c.label === entry.label && "page" in c.runs && c.runs.page({}) === entry.to && c.area === entry.area))
     .map((entry) => entry.label);
   expect(missing, "commandsOf (commands.ts) makes a command for each navigation entry").toEqual([]);
 });
@@ -139,7 +144,7 @@ test("a command reads what it may also be given, and runs without it", () => {
   ]);
   expect(may.filter((command) => command.may?.some((argument) => command.takes.includes(argument))).map((command) => command.id), "an argument is taken or may be given, not both").toEqual([]);
   // A caller that gives none is offered the command all the same.
-  expect(offered(may, { task: "t-1" }, false).map((command) => command.id).sort()).toEqual(["tasks.restart", "tasks.retry", "tasks.retry_stronger"]);
+  expect(offered(may, { task: "t-1" }, USER).map((command) => command.id).sort()).toEqual(["tasks.restart", "tasks.retry", "tasks.retry_stronger"]);
   expect(bodyOf(find("tasks.retry"), { task: "t-1" })).toEqual({});
   expect(bodyOf(find("tasks.retry"), { task: "t-1", amount: 20 })).toEqual({ max_usd: 20 });
   expect(bodyOf(find("tasks.retry_stronger"), { task: "t-1", amount: 20 })).toEqual({ max_usd: 20, complexity: "high" });
@@ -165,7 +170,8 @@ test("each answer to a task held for budget, and each way to steer it, is a comm
 });
 
 const approve: Command = { id: "test.approve", label: "Approve the plan", says: "Approves the plan.", takes: ["goal"], changes: true, runs: sends("approvePlan", (given) => [given.goal ?? ""]) };
-const users: Command = { id: "test.users", label: "Users", says: "Opens the Users page.", takes: [], changes: false, admin: true, runs: opens(() => "/sysadmin/users") };
+const users: Command = { id: "test.users", label: "Users", says: "Opens the Users page.", takes: [], changes: false, area: "users", runs: opens(() => "/sysadmin/users") };
+const lift: Command = { id: "test.lift", label: "Lift the kill switch", says: "Lets work start again.", takes: [], changes: true, area: "kill_switch", runs: opens(() => "/") };
 const raise: Command = { id: "test.raise", label: "Raise the budget", says: "Raises the budget.", takes: ["goal", "amount"], changes: true, runs: opens(() => "/") };
 
 test("the open page gives a command its goal or its task, by the features' routes", () => {
@@ -175,12 +181,24 @@ test("the open page gives a command its goal or its task, by the features' route
   for (const fixed of ["/", "/goals", "/goals/new", "/tasks", "/nowhere"]) expect(givenBy(FEATURES, fixed)).toEqual({ goal: undefined, task: undefined });
 });
 
-test("a command is offered only when all it takes is given, and an admin's only to an admin", () => {
+test("a command is offered only when all it takes is given, and one with an area only to whoever reads it", () => {
   const all = [approve, users, raise];
-  expect(offered(all, givenBy(FEATURES, "/goals/g-1"), false)).toEqual([approve]);
-  expect(offered(all, givenBy(FEATURES, "/goals"), false)).toEqual([]);
-  expect(offered(all, givenBy(FEATURES, "/goals"), true)).toEqual([users]);
-  expect(offered(all, { goal: "g-1", amount: 20 }, true)).toEqual(all);
+  expect(offered(all, givenBy(FEATURES, "/goals/g-1"), USER)).toEqual([approve]);
+  expect(offered(all, givenBy(FEATURES, "/goals"), USER)).toEqual([]);
+  expect(offered(all, givenBy(FEATURES, "/goals"), ADMIN)).toEqual([users]);
+  expect(offered(all, { goal: "g-1", amount: 20 }, ADMIN)).toEqual(all);
+  // A command that changes its area is offered to whoever changes it: one who only reads the area is not offered it.
+  const reader = accessOf({ areas: { users: "read", kill_switch: "read" } });
+  expect(offered([users, lift], {}, reader)).toEqual([users]);
+  expect(offered([users, lift], {}, accessOf({ areas: { kill_switch: "change" } }))).toEqual([lift]);
+});
+
+// A /v1/me from an edge from before areas says only roles: the console keeps the rule it had, an admin reads and
+// changes every area and anyone else none.
+test("with no areas from the server, an admin is offered every area's command and anyone else none", () => {
+  expect(offered([users, lift], {}, accessOf({ roles: ["operator", "admin"] }))).toEqual([users, lift]);
+  expect(offered([users, lift], {}, accessOf({ roles: ["operator"] }))).toEqual([]);
+  expect(offered([users, lift], {}, accessOf(undefined))).toEqual([]);
 });
 
 // The goal's row lists the moves its viewer may make now (planner/goal_moves.py), so a caller offers Resume to a
@@ -191,13 +209,13 @@ test("a command that is one of a goal's moves is offered only for a goal whose r
   const pause = COMMANDS.find((command) => command.id === "goals.pause")!;
   const resume = COMMANDS.find((command) => command.id === "goals.resume")!;
   const review = COMMANDS.find((command) => command.id === "goals.review_plan")!;
-  expect(offered([pause, resume, review], { goal: "g-1" }, false, ["resume", "cancel", "change"])).toEqual([resume, review]);
-  expect(offered([pause, resume, review], { goal: "g-1" }, false)).toEqual([]);
+  expect(offered([pause, resume, review], { goal: "g-1" }, USER, ["resume", "cancel", "change"])).toEqual([resume, review]);
+  expect(offered([pause, resume, review], { goal: "g-1" }, USER)).toEqual([]);
   // Every command that takes a goal and changes something is offered only under one of the goal's moves, so a row
   // with none offers nothing that changes it.
   const changing = COMMANDS.filter((command) => command.changes && command.takes.includes("goal") && command.takes.length === 1);
   expect(changing.length).toBeGreaterThan(10);
-  expect(offered(changing, { goal: "g-1" }, true, [])).toEqual([]);
+  expect(offered(changing, { goal: "g-1" }, ADMIN, [])).toEqual([]);
   // Every move the goal's page draws a button for is a command's.
   const moves = COMMANDS.flatMap((command) => command.move ?? []);
   for (const move of ["build", "start", "resume", "raise_budget", "reopen", "sweep", "pause", "cancel"]) expect(moves, move).toContain(move);

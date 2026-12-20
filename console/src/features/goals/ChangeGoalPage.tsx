@@ -29,6 +29,7 @@ import { Refused, WhatHappens, useWhatHappens } from "./WhatHappens";
 import type { IssueSource } from "../../api";
 import type { GoalChange, GoalSave } from "./api";
 import { may } from "./moves";
+import { whoChanges } from "./GoalReadOnly";
 
 // What a goal keeps once it is made: its source, its tracker and its settings, and these values. Its stop shows as
 // Stop after, as New goal shows it, and no save sends it.
@@ -49,7 +50,8 @@ export function ChangeGoalPage() {
     return read.error ? <><PageHeader title="Change goal" /><ErrorAlert error={read.error} next="Check your connection, then reload the page." /></> : <Center h={240}><Loader /></Center>;
   }
   if (goal.ended) return <Unchangeable goal={goal} says="This goal has ended. Reopen it on its page to change it." testId="goal-ended" />;
-  if (!may(goal, "change")) return <Unchangeable goal={goal} says="Only the goal's owner can change it. You can read it on its page." testId="goal-not-yours" />;
+  // Who can change it, in the words the goal's page says it with (GoalReadOnly.tsx).
+  if (!may(goal, "change")) return <Unchangeable goal={goal} says={whoChanges(goal)} testId="goal-not-yours" />;
   return <ChangeForm goal={goal} />;
 }
 

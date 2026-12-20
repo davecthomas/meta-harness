@@ -23,8 +23,8 @@ export function SourceStep(props: {
   // Whether the trackers have been read, and whether any real one is set up: Issues needs one.
   trackersRead: boolean;
   hasTracker: boolean;
-  // Whether the person is a sysadmin, who alone sees the Self-healing system card.
-  sysadmin?: boolean;
+  // Whether the person changes the goals Muxxy runs on itself (a sysadmin), who alone sees the Self-healing system card.
+  startsSystemGoals?: boolean;
   // The open goal that already watches System health's label: its card links to it and starts no other.
   running?: { id: string; title: string } | null;
 }) {
@@ -32,7 +32,7 @@ export function SourceStep(props: {
   const locked = props.locked.has("source");
   const types = useData(api.goalTypes());
   const all = cardsOf(types.data?.types);
-  const cards = cardsFor(all, Boolean(props.sysadmin));
+  const cards = cardsFor(all, Boolean(props.startsSystemGoals));
   const reading = !types.data && !types.error;
   // The answer names the start the goal has, which Change goal shows whoever opens it.
   const answer = all.find((s) => s.value === form.source)?.label ?? "";

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, type ButtonProps } from "@mantine/core";
+import { useMayChange } from "../access";
 import { useAction, type Run } from "../action";
 import { Details } from "./Said";
 
@@ -55,6 +56,7 @@ export function ConfirmDialog(props: {
 }
 
 // A button that asks first (ConfirmDialog). For an action that cannot be taken back, or that stops or ships work.
+// On a thing the viewer can only read (access.ts Holds), it is not drawn.
 export function ConfirmButton(props: ButtonProps & {
   // The button's words, and the dialog's own button when `confirm` is not given.
   label: string;
@@ -71,6 +73,8 @@ export function ConfirmButton(props: ButtonProps & {
 }) {
   const { label, title, says, confirm, cancel, onConfirm, ...button } = props;
   const [asking, setAsking] = useState(false);
+  const drawn = useMayChange();
+  if (!drawn) return null;
   return (
     <>
       <Button {...button} onClick={() => setAsking(true)}>{label}</Button>

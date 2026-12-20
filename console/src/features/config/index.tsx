@@ -1,10 +1,12 @@
 import { IconAdjustments } from "@tabler/icons-react";
 import { ConfigPage } from "./ConfigPage";
+import { CONFIG_KINDS } from "./api";
 import { commands } from "./commands";
 import type { Feature } from "../types";
 
+// Each kind is its own area of the access table: the page opens for anyone who reads one of them, and shows those.
 export const feature: Feature = {
-  routes: [{ path: "/config", element: <ConfigPage />, admin: true }],
-  nav: [{ section: "Admin", label: "Configuration", to: "/config", icon: IconAdjustments, admin: true, names: ["saveConfig", "rollbackConfig", "readSkill"] }],
+  routes: [{ path: "/config", element: <ConfigPage />, area: CONFIG_KINDS }],
+  nav: [{ section: "Admin", label: "Configuration", to: "/config", icon: IconAdjustments, area: CONFIG_KINDS, names: ["saveConfig", "rollbackConfig", "readSkill"] }],
   commands,
 };
