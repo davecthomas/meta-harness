@@ -1,4 +1,5 @@
 The specification was reviewed before this plan, and the findings below are still open. Plan from the
-specification as it is written. Where the plan needs a finding settled, add a gap that names the
-finding's id and says what the plan assumed.
+specification as it is written. Where the plan needs a finding settled, add a gap that says, in plain
+words, what the finding says and what the plan assumed. A reader of the plan never sees the finding's id, so
+leave it out of the gap.
 $findings

@@ -367,6 +367,25 @@ def plan_block(goal_id: str) -> prompts.Prompt | None:
     return prompts.render("plan-goal-review-findings", findings=listed)
 
 
+def in_words(goal_id: str, gaps: list[str], choices: dict[str, list[str]]) -> tuple[list[str], dict[str, list[str]]]:
+    """The plan's gaps, and each gap's answers kept under its new text, with each open finding's id the planner left
+    in one replaced by the finding's own words: a reader of the plan never sees the review's ids."""
+    found = open_findings(rows(goal_id))
+    if not found or not any(f.get("id") for f in found):
+        return gaps, choices
+    says = {str(f["id"]): str(f["says"]).strip() for f in found if f.get("id") and str(f.get("says") or "").strip()}
+    if not says:
+        return gaps, choices
+    ids = re.compile(
+        r"(?<![\w-])(" + "|".join(re.escape(i) for i in sorted(says, key=len, reverse=True)) + r")(?![\w-])"
+    )
+
+    def worded(gap: str) -> str:
+        return ids.sub(lambda m: says[m.group(1)], gap)
+
+    return [worded(g) for g in gaps], {worded(g): answers for g, answers in choices.items()}
+
+
 def findings_text(collected: dict) -> str:
     """The review's findings in one text, as an epic or issue gets them: the reviewer's summary, then each finding
     with its fix or question. A model's words, which outbound.prepare passes through the writing pass."""

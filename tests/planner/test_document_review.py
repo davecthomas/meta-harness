@@ -360,6 +360,8 @@ def test_an_accepted_document_is_planned_with_its_open_findings_in_the_plan_prom
     assert (moved["status"], moved["stage"], moved["stop"]) == ("planning", "plan", "build")
     [plan] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"] and t["status"] == "queued"]
     assert "the findings below are still open" in plan["description"]
+    assert "names the finding's id" not in plan["description"]
+    assert "never sees the finding's id" in plan["description"]
     assert "- d1-1 (blocking): It never says who may export. Who may export it?" in plan["description"]
 
 
@@ -703,3 +705,17 @@ def test_the_findings_an_epic_or_issue_gets_mark_advice_as_a_suggestion_as_the_g
         "- d1-1, Blocks: No owner. Fix: Name one.",
         "- d1-2, Suggestion (Roles, line 4): Vague. Question: Which roles?",
     ]
+
+
+def test_a_gap_that_names_a_finding_id_says_the_findings_words_instead(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+    document_reviews.ends(client, events, tasks, goal, ASKS)
+
+    gaps, choices = document_review.in_words(
+        goal["id"], ["Review finding d1-1: assumed anyone may export", "Other d1-10"], {"See d1-1": ["a", "b"]}
+    )
+
+    words = "It never says who may export."
+    assert gaps == [f"Review finding {words}: assumed anyone may export", "Other d1-10"]
+    assert choices == {f"See {words}": ["a", "b"]}

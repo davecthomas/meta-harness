@@ -641,6 +641,14 @@ async def collect(
         _steps.pop(goal["id"], None)
 
 
+def _in_words(goal_id: str, gaps: list[str], choices: dict[str, list[str]]) -> tuple[list[str], dict[str, list[str]]]:
+    """The gaps with each review finding's id replaced by the finding's words."""
+    # document_review reads the planning configuration for its spend limit, so it is imported here.
+    from meta_harness.planner import document_review
+
+    return document_review.in_words(goal_id, gaps, choices)
+
+
 async def plain_plan(
     goal_id: str,
     drafts: list[dict[str, Any]],
@@ -796,6 +804,8 @@ async def _collect(
     invalid = [*invalid, *draft_sizes.reasons(oversized)]
     invalid_facts.update(draft_sizes.facts(oversized))
     _steps[goal["id"]].update(step="writing")
+    # A gap that names a review finding's id says its words instead (document_review.in_words).
+    gaps, gap_choices = await asyncio.to_thread(_in_words, goal["id"], gaps, gap_choices)
     drafts, summary, gaps, gap_choices, items = await plain_plan(
         goal["id"], drafts, summary, gaps, gap_choices, events, task_id, items
     )
