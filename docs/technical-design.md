@@ -3182,7 +3182,7 @@ The button is in the console's header beside Needs you, for every signed-in pers
   would open a page outside the console (the browser blocks a new tab that no press opened), and one still waiting
   when the person ends the conversation are answered the same way and do not run.
 - **A question.** On an `ask` frame the panel shows what will happen: the command's label, the goal or the task it
-  is for, the amount (`money.ts`) or the words, and what the command's own question says. Its two buttons are the
+  is for, the amount (`display.ts`) or the words, and what the command's own question says. Its two buttons are the
   words the command's button asks with, or the button's own label, and "No". They send "Yes" and "No" as `text`
   frames, and wait after one press until the question goes. It goes on `answered` and when the conversation ends.
   While it shows, the planner's Yes and No are not offered among what to say.
@@ -3201,7 +3201,7 @@ The button is in the console's header beside Needs you, for every signed-in pers
   right after the commands and whenever either changes.
 - **Ending.** A second press gives the microphone back at once, sends `end` and waits up to eight seconds for
   the planner's `ended` frame. The panel then shows that frame's sentence and what the conversation cost, written
-  as every amount is (`money.ts`). Signing out and closing the page end the conversation too. A connection lost
+  as every amount is (`display.ts`). Signing out and closing the page end the conversation too. A connection lost
   while talking ends it and says so. Every failure shows under the button with what to do next.
 
 ## Routing
@@ -5368,7 +5368,7 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   there (`tests/run_service/test_babel_sandbox.py`). The console reads `GET /v1/display`, which any signed-in person may,
   once at sign-in (`components/DisplayLocale.tsx`), and again
   after a configuration change. `moneyText` rewrites each "$<amount>" in a sentence the services wrote, with or
-  without separators. `money.ts` writes through `display.ts`.
+  without separators.
   - Text read where the reader's time zone is unknown names the zone after each time (`zone_name`): "Dec 18, 2026,
     3:04 PM CST", or the offset from GMT where the locale has no name for the zone. System health's issues, notes
     and cards do, and so does the hold reason a tracker's issue gets. A sentence served with `until` names its time
@@ -5380,6 +5380,12 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   - Machine output keeps plain values and ISO times: log lines, API answers, stored values and a prompt's values.
     `tests/test_display_copies.py` fails code that writes "$" before a value, groups thousands, sets decimal places
     in a sentence, or writes a date by itself, outside those.
+  - No other console file writes a value. `console/src/display.copies.test.ts` fails one that calls `toFixed`, a
+    `toLocale...` method or `Intl`, or that writes a "$" before a value or a "%" after one. A value sent to the API
+    or drawn by the browser goes through `decimal` or `cssPercent`, which ignore the locale. A dollar or a percent
+    input takes `dollarInput()` or `percentInput()`: its sign and separators, for Mantine's `NumberInput`.
+    `InlineField` takes `unit` for the same. A page dates what happened with `dateTimeWithZone`, which names the
+    viewer's time zone.
 - **Confirm** actions that spend, ship, stop work or can't be undone. Show the effect, the most it can spend, and any
   unfixed findings or unpublished work. If the kill switch can't be read, admins must still be able to stop
   everything.
