@@ -22,6 +22,7 @@
     GET        /v1/sysadmin/self-healing      the goal that fixes System health's issues, and what its card sets (self_healing.py)
     GET        /v1/costs                      costs over time, by source, goal, model and more (costs/api.py)
     GET, PUT   /v1/me/settings                the signed-in user's own settings
+    GET, POST  /v1/me/notices                 the signed-in user's notices due, and marking one seen (notices.py)
     GET        /v1/activity                   one year's activity on Muxxy's pull requests, by repo, for the Activity tab
     GET        /v1/activity/merged            the pull requests Muxxy has merged, per bucket and repo, for the Activity tab
     GET        /v1/overview/report            the planner's report on all running goals (overview.py)
@@ -189,6 +190,7 @@ from meta_harness.planner import (
     filings,
 )
 from meta_harness.planner import muxxy_devs
+from meta_harness.planner import milestones, notices
 from meta_harness.planner import refs as ref_rule
 from meta_harness.planner import pickup_api
 from meta_harness.planner.watch import WatchIn
@@ -1465,6 +1467,12 @@ def create_app(
             started.append(
                 passes.every(
                     "repo lessons", lessons.EVERY_SECONDS, lambda: lessons.turn(events, tasks, code_hosts.of())
+                )
+            )
+            # Each person's first merged pull request and first goal met, from the events since the last turn.
+            started.append(
+                passes.every(
+                    "milestones", milestones.EVERY_SECONDS, lambda: asyncio.to_thread(milestones.turn, events, tasks)
                 )
             )
             started.append(passes.once("check of System health's lists", health_settings.check_lists(tracker)))
@@ -3751,6 +3759,7 @@ def create_app(
 
     spec_draft.register(app, operator, spec_issue, spec_drafter)
     users.register(app, operator, events)
+    notices.register(app, operator)
     invite_email.register(app, operator, events)
     public_pages.register(app, operator, events)
     sysadmin.register(app, operator, events)

@@ -74,7 +74,7 @@ BY_TASK = (
     "tasks.workflow_change",
 )
 # The tables whose rows belong to one person, by their owner: no other reads them, an admin included.
-BY_OWNER = ("planner.talk_line",)
+BY_OWNER = ("planner.talk_line", "planner.user_notice")
 # Read only through their store, which applies the owner's rule itself.
 BY_STORE = ("events.event",)
 

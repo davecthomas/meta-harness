@@ -72,6 +72,32 @@ def test_an_invited_user_is_active_from_their_first_sign_in(world):
     assert ("user_invited", {"email": name, "role": "user"}) in events.events
 
 
+def test_a_first_sign_in_records_its_event_once_and_a_later_sign_in_records_none(world):
+    client, events = world
+    client.post(
+        "/v1/admin/users/seed", json={"users": [{"email": "dave@example.com", "role": "admin"}]}, headers=OPERATOR
+    )
+    name = f"new-{uuid.uuid4().hex[:6]}@example.com"
+    client.post("/v1/admin/users", json={"email": name, "role": "user"}, headers=OPERATOR)
+
+    client.post(f"/v1/admin/users/{name}/signed-in", json={"first_name": "Pat"}, headers=OPERATOR)
+    client.post(f"/v1/admin/users/{name}/signed-in", json={"first_name": "Pat"}, headers=OPERATOR)
+
+    firsts = [e for e in events.stored.values() if e["event_type"] == "user_first_sign_in"]
+    assert [e["payload"] for e in firsts] == [{"email": name, "first_name": "Pat"}]
+    # It names no goal and no owner, so only a sysadmin is told of it (owners.event_clause).
+    assert not firsts[0].get("tags") and "owner" not in firsts[0]["payload"]
+
+    # Invited again after their access ended, their next sign-in is a first one again: it is told once more.
+    client.delete(f"/v1/admin/users/{name}", headers=OPERATOR)
+    client.post("/v1/admin/users", json={"email": name, "role": "user"}, headers=OPERATOR)
+    client.post(f"/v1/admin/users/{name}/signed-in", headers=OPERATOR)
+    assert [e["payload"]["first_name"] for e in events.stored.values() if e["event_type"] == "user_first_sign_in"] == [
+        "Pat",
+        "Pat",
+    ]
+
+
 def test_roles_change_and_a_deprovisioned_user_can_be_invited_again(world):
     client, events = world
     client.post(

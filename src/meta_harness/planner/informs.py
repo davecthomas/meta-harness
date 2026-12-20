@@ -1,22 +1,23 @@
-"""The Inbox's items that inform: what Muxxy did on its own that a sysadmin should know, asking nothing.
+"""The Inbox's items that inform: what happened that a sysadmin should know, asking nothing, such as an issue
+System health filed on its own or a user's first sign-in.
 
     POST /v1/sysadmin/informs/read    marks items read for the sysadmin asking, so they leave their Inbox
 
 GET /v1/needs serves them in `informs`, beside the needs and never counted with them (needs.py). Each is decided
 here, from the events that record what happened, and the console draws what it is served: a link, no button
-(docs/technical-design.md, Notifications). Only a sysadmin is served any: what they tell is the deployment's.
+(docs/technical-design.md, "Needs and reports"). An item marked `notify` also shows as a notification on every
+open console the moment it arrives. Only a sysadmin is served any: what they tell is the deployment's.
 
 Each kind of item is one entry in BUILDERS, by the event that records it.
 """
 
 import logging
-import threading
-import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from meta_harness import db
+from meta_harness import db, kept
+from meta_harness.events.types import CHANGES
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -28,8 +29,11 @@ NEWEST = 200
 FILED_ON_ITS_OWN = "automatic"
 # The Health page, where an item goes when its own link is not known.
 HEALTH_PAGE = "/sysadmin/health"
+# The Users page, where a user's first sign-in goes.
+USERS_PAGE = "/sysadmin/users"
 TITLE_CHARS = 120
-# How long the items worked out from the events serve every sysadmin's poll before they are worked out again.
+# How long the items worked out from the events serve every sysadmin's poll at most. An event of a kind they are
+# made from drops them before that (KINDS).
 CACHED_SECONDS = 30.0
 
 
@@ -48,10 +52,30 @@ def _issue_filed(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, 
     return {"kind": "issue_filed", "what": what, "href": url, "to": "" if url else HEALTH_PAGE}
 
 
+def _first_sign_in(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any] | None:
+    """A user signed in for the first time: named by their first name and email, or their email alone when Google
+    gave no name. It links to the Users page, and shows as a notification on every open console."""
+    email = str(payload.get("email") or "")
+    if not email:
+        return None
+    name = str(payload.get("first_name") or "").strip()
+    who = f"{name} ({email})" if name else email
+    return {
+        "kind": "first_sign_in",
+        "title": f"{who} signed in to Muxxy for the first time.",
+        "what": "",
+        "to": USERS_PAGE,
+        "notify": True,
+    }
+
+
 # Each kind of item, by the event that records what happened.
 BUILDERS: dict[str, Callable[[dict[str, Any], dict[str, Any]], dict[str, Any] | None]] = {
     "health_issue_filed": _issue_filed,
+    "user_first_sign_in": _first_sign_in,
 }
+# The kinds of change that drop the items worked out: those of the events they are made from (events/types.py).
+KINDS = tuple(sorted({kind for event_type in BUILDERS for kind in CHANGES[event_type]}))
 
 
 def _at(event: dict[str, Any]) -> datetime | None:
@@ -113,16 +137,13 @@ def _read(who: str, keys: list[str]) -> set[str]:
     return {row[0] for row in rows}
 
 
-# The items as last worked out, and when: (monotonic time, items). Read and written under _lock.
-_cached: tuple[float, list[dict[str, Any]]] | None = None
-_lock = threading.Lock()
+# The items as last worked out, the same for every sysadmin (kept.py).
+_answers = kept.Answers()
 
 
 def forget() -> None:
     """Forgets the items worked out, so the next read works them out again: for tests."""
-    global _cached
-    with _lock:
-        _cached = None
+    _answers.forget()
 
 
 def _items(events: Any, now: datetime) -> list[dict[str, Any]]:
@@ -143,25 +164,24 @@ def _items(events: Any, now: datetime) -> list[dict[str, Any]]:
             continue
         title = (problem.get("message") or f"Problem {signature[:12]}")[:TITLE_CHARS]
         key = f"{event['event_type']}:{event['position']}"
-        found.append({"key": key, "title": title, "href": "", "to": "", **built, "at": at.isoformat()})
+        found.append({"key": key, "title": title, "href": "", "to": "", "notify": False, **built, "at": at.isoformat()})
     return found
 
 
 def gather(events: Any, who: str, now: datetime | None = None) -> list[dict[str, Any]]:
     """The items that inform this user, newest first, less those they read. events: the event client.
 
-    Each item: key, kind, title (the problem), what (one sentence on what happened), to (a console path) or href
-    (a page outside the console), and at (when it happened). The items are worked out at most once in
-    CACHED_SECONDS for every sysadmin, so each open console's poll does not read the events again."""
-    global _cached
-    with _lock:
-        cached = _cached
-    if cached is not None and time.monotonic() - cached[0] < CACHED_SECONDS:
-        found = cached[1]
-    else:
-        found = _items(events, now or datetime.now(UTC))
-        with _lock:
-            _cached = (time.monotonic(), found)
+    Each item: key, kind, title (what it is about), what (one sentence on what happened, or none), to (a console
+    path) or href (a page outside the console), notify (shown as a notification the moment it arrives), and at (when
+    it happened). The items are worked out once for every sysadmin and kept until an event of a kind they are made
+    from (KINDS), or CACHED_SECONDS at most, so each open console's read does not read the events again."""
+    found = _answers.answer(
+        ("items",),
+        kept.audience(True, ""),
+        lambda: (_items(events, now or datetime.now(UTC)), True),
+        kinds=KINDS,
+        seconds=CACHED_SECONDS,
+    )
     seen = _read(who, [item["key"] for item in found])
     return [item for item in found if item["key"] not in seen]
 
