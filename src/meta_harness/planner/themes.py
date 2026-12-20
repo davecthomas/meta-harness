@@ -149,6 +149,13 @@ def of(repo: str, path: str) -> str:
     return _of(_entry(repo), path)
 
 
+def each_of(repo: str, paths: list[str]) -> dict[str, str]:
+    """The label of the theme that covers each path most closely, "" for a path none covers, reading the repo's
+    themes once for all of them."""
+    entry = _entry(repo)
+    return {path: _of(entry, path) for path in paths}
+
+
 def label_for(repo: str, paths: list[str]) -> str:
     """The label of the theme that covers the most of the paths, the first listed on a tie. With none covered,
     the repo's default; "" for a repo with no themes."""

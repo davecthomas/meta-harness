@@ -77,9 +77,20 @@ def _document() -> dict[str, Any]:
     return store.active_document("repos")[1] if store.from_database() else _file_document()
 
 
+def _listed() -> dict[str, Any]:
+    """The repos the document lists, by name, for reading a repo's own settings: {} when the document cannot be read,
+    so the deployment's settings apply, as they do for a setting left out. Never raises."""
+    try:
+        listed = _document().get("repos") or {}
+    except Exception:  # noqa: BLE001 - an unreadable document reads as no repo setting of its own
+        return {}
+    return listed if isinstance(listed, dict) else {}
+
+
 def entry(name: str) -> dict[str, Any]:
-    """A registered repo's entry in the repos document, as stored; {} for a repo it does not list."""
-    listed = _document().get("repos") or {}
+    """A registered repo's entry in the repos document, as stored; {} for a repo it does not list, or when the
+    document cannot be read."""
+    listed = _listed()
     found = next((spec for key, spec in listed.items() if key.lower() == name.lower()), {})
     return found if isinstance(found, dict) else {}
 
@@ -189,7 +200,7 @@ def as_deployment(advanced_document: dict[str, Any], names: Iterable[str]) -> di
 def check_settings() -> None:
     """Reads every registered repo's own settings once, as the planner starts, so a stored value Muxxy cannot use is
     logged and listed in what needs the operator from the start. Never raises: the deployment's settings apply."""
-    for name in _document().get("repos") or {}:
+    for name in _listed():
         own_file_headers(name)
         own_themes(name)
 
