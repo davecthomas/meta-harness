@@ -636,3 +636,35 @@ def test_a_deploys_problem_whose_step_failed_still_needs_a_sysadmin():
 
     assert not store.attention(cut)
     assert store.attention({**cut, "filing_error": "the tracker refused it"})
+
+
+def test_a_problem_kept_under_a_signature_made_from_a_message_with_its_values_keeps_its_sightings_and_issue(conn, goal):
+    """Two rows of one Temporal line (one per workflow) move to the one signature made from the message with its
+    values replaced, merged, each keeping its sightings and the issue."""
+    logger, path = "temporalio.worker", "src/a.py"
+    first = "Failed activation on workflow W with ID wf-1 and run ID 7d1c0c1e"
+    second = "Failed activation on workflow W with ID wf-2 and run ID 9a9a9a9a"
+    olds = [problems.with_path(problems.hashed(logger, text), path) for text in (first, second)]
+    new = problems.with_path(problems.hashed(logger, problems.masked(first)), path)
+    assert olds[0] != olds[1] and problems.masked(first) == problems.masked(second)
+    _old_row(conn, olds[0], path, logger=logger, message=first, samples=[first], issue_ref="jira:VL-9")
+    _old_row(conn, olds[1], path, logger=logger, message=second, samples=[second])
+    # A row whose log call had values of its own: its signature is not its message's, so it stays.
+    other = problems.with_path(problems.hashed(logger, "could not read %s"), path)
+    _old_row(conn, other, path, logger=logger, message="could not read 7", samples=["could not read 7"])
+    for position, signature in enumerate(olds, 1):
+        conn.execute(
+            "INSERT INTO planner.health_sighting (signature, position, at, service, level, count) "
+            "VALUES (%s, %s, %s, 'planner', 'ERROR', 3)",
+            (signature, position, NOW - timedelta(hours=1)),
+        )
+    assert store.resign(conn) == 2
+    assert store.resign(conn) == 0, "a moved row is never moved again"
+    kept = {r[0] for r in conn.execute("SELECT signature FROM planner.health_problem").fetchall()}
+    assert kept == {new, other}
+    row = store.one(conn, new, NOW)["row"]
+    assert row["issue_ref"] == "jira:VL-9" and row["split_from"] in olds
+    assert conn.execute("SELECT sum(count) FROM planner.health_sighting WHERE signature = %s", (new,)).fetchone() == (
+        6,
+    )
+    assert store.current(conn, olds[0]) == new or store.current(conn, olds[1]) == new

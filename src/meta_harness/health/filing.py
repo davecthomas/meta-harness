@@ -66,7 +66,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import charter, db, issue_text, outbound
 from meta_harness import problems, prompts
-from meta_harness.health import assess, rules, store
+from meta_harness.health import assess, deploys, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
 from meta_harness.outbound import rules as writing_rules
@@ -147,17 +147,9 @@ NEXT_FILED = (
 )
 
 # Where code may link to: the code host's own pages. Every other address in a message is taken out.
-CODE_HOST = ("https://github.com/",)
+CODE_HOST = problems.CODE_HOST
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 ADDRESS = re.compile(r"\b(?:https?|wss?|ftp)://[^\s'\"<>]+")
-QUOTED = re.compile(r"'[^'\n]{1,300}'|\"[^\"\n]{1,300}\"|“[^”\n]{1,300}”")
-# A word holding a digit: an id, a count, a time, an address. Masked in a quoted message, which keeps its shape.
-DIGITS = re.compile(r"\S*\d\S*")
-# A route (/v1/overview) or a file's path, with its line or none (src/meta_harness/edge/slow.py:57): a quoted
-# message keeps it, digits and all, since it names code and holds nothing private.
-KEPT_WORD = re.compile(
-    r"(?:/[\w.{}-]+)+/?|[\w.-]+(?:/[\w.-]+)*\.(?:py|ts|tsx|js|json|sql|txt|md|toml|yaml|yml)(?::\d+)?"
-)
 # A bare host name, with no scheme before it: a name ending in a common top-level domain. A file name (`a.py`) or a
 # logger (`meta_harness.planner`) ends in none of them.
 HOST = re.compile(
@@ -280,18 +272,10 @@ def scrub(text: str, named: dict[str, str] | None = None) -> str:
 
 def template(text: str, named: dict[str, str] | None = None) -> str:
     """A message as its template, scrubbed: quoted text and every word holding a digit masked, but a route or a
-    file's path (KEPT_WORD), cut to SAMPLE_CHARS. It says what the line logs and which code it names, and nothing of
-    whom or what it named."""
-    text = QUOTED.sub("'…'", scrub(text, named))
-    text = DIGITS.sub(lambda m: m.group(0) if _kept(m.group(0)) else "#", text)
-    text = " ".join(text.split())
+    file's path (problems.KEPT_WORD), cut to SAMPLE_CHARS. It says what the line logs and which code it names, and
+    nothing of whom or what it named. A problem's signature is made from the same masking (problems.masked)."""
+    text = problems.masked(scrub(text, named))
     return text if len(text) <= SAMPLE_CHARS else text[: SAMPLE_CHARS - 1].rstrip() + "…"
-
-
-def _kept(word: str) -> bool:
-    """Whether a word holding a digit stays in a template: an address on the code host, a route or a file's path,
-    before the punctuation that ends a clause."""
-    return word.startswith(CODE_HOST) or KEPT_WORD.fullmatch(word.rstrip(".,;:)")) is not None
 
 
 def code_around(path: str, line: int | None) -> str:
@@ -966,20 +950,30 @@ async def _reopen(writer: Any, problem: dict[str, Any], by: str, now: datetime) 
     return {"ref": ref, "url": url, "linked": True, "model": "", "usd_cost": "0"}
 
 
+def _deployed(conn: psycopg.Connection, now: datetime) -> datetime:
+    """When the newest deploy's window ended: a problem last seen before it came from code the deploy replaced,
+    so it waits until it shows up again. The epoch when no deploy is kept, so nothing waits."""
+    ends = [w.end for w in deploys.windows(conn, now - store.WEEK)]
+    return max(ends, default=datetime(1970, 1, 1, tzinfo=UTC))
+
+
 def _due(now: datetime) -> list[str]:
     """The suggested high defects a sweep files on its own, newest first, past any automatic try that failed
     within the hour, at most MOST_PER_PASS of them. One whose kept check found no fault, or could not tell, waits
     until it is due for another check (assess.waits): a pass claims nothing for it."""
     with db.session(autocommit=True) as conn:
+        deployed = _deployed(conn, now)
         with conn.cursor(row_factory=dict_row) as cur:
             rows = cur.execute(
                 "SELECT signature, assessment, plan_left_out FROM planner.health_problem WHERE state = %s "
                 "AND kind = %s AND priority = %s "
                 # One that no longer applies is filed by nobody (rules.applies).
                 "AND applies AND (filing_tried_at IS NULL OR filing_tried_at < %s) "
+                # One last seen before the newest deploy ended came from the code it replaced.
+                "AND last_seen >= %s "
                 # A pattern across tasks (store.pattern) is never filed.
                 "AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) ORDER BY last_seen DESC",
-                (rules.SUGGESTED, rules.DEFECT, rules.HIGH, now - RETRY_AFTER),
+                (rules.SUGGESTED, rules.DEFECT, rules.HIGH, now - RETRY_AFTER, deployed),
             ).fetchall()
         week = store.week_counts(conn, now) if any(row["assessment"] for row in rows) else {}
     due = [str(row["signature"]) for row in rows if not assess.waits(row, week.get(str(row["signature"]), 0))]
@@ -992,11 +986,11 @@ def _left(now: datetime) -> list[str]:
     with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "UPDATE planner.health_problem SET auto_seen_at = %s WHERE state = %s AND kind = %s AND priority = %s "
-            "AND applies AND auto_seen_at IS NULL AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) "
+            "AND applies AND auto_seen_at IS NULL AND last_seen >= %s AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) "
             # One its check found no fault in, or could not tell, was left on purpose: its card says why, and an
             # unsure one is asked about as such (planner/actions.for_health).
             "AND (assessment IS NULL OR assessment->>'verdict' = %s) RETURNING signature",
-            (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH, rules.BUG),
+            (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH, _deployed(conn, now), rules.BUG),
         ).fetchall()
     return [str(row[0]) for row in rows]
 

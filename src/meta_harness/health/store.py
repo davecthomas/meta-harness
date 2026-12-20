@@ -257,7 +257,7 @@ def resign(conn: psycopg.Connection) -> int:
     It runs before each ingest, since the planner still running the old code keys rows by the old signature until
     the deploy restarts it, so a one-time migration could leave rows it wrote after."""
     try:
-        return _resign(conn)
+        return _resign(conn) + _resign_messages(conn)
     except Exception as err:  # noqa: BLE001 - the ingest goes on; each event finds or makes its row all the same
         log.error(
             "system health could not move the problems kept before signatures included their file: %s: %s. The next "
@@ -265,6 +265,33 @@ def resign(conn: psycopg.Connection) -> int:
             type(err).__name__, err, extra={"problem": "defect"},
         )  # fmt: skip
         return 0
+
+
+def _move(conn: psycopg.Connection, cur: psycopg.Cursor, old: dict[str, Any], new: str, **named: Any) -> None:
+    """Moves a row whole to the signature `new`, merged into the row already there, with its sightings, what names
+    it by signature and its System health goal's source. `named` are the columns the moved row takes."""
+    signature = str(old["signature"])
+    kept = cur.execute("SELECT * FROM planner.health_problem WHERE signature = %s FOR UPDATE", (new,)).fetchone()
+    row = _merged(old, kept) if kept else dict(old)
+    row.update(signature=new, **named)
+    _write(conn, row, insert=kept is None)
+    cur.execute(
+        "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named, shape) "
+        "SELECT %s, position, at, service, level, count, named, shape FROM planner.health_sighting "
+        "WHERE signature = %s ON CONFLICT DO NOTHING",
+        (new, signature),
+    )
+    for table in NAMED_BY_SIGNATURE:
+        cur.execute(
+            sql.SQL("UPDATE {} SET signature = %s WHERE signature = %s").format(sql.Identifier(*table.split("."))),
+            (new, signature),
+        )
+    cur.execute(
+        "UPDATE planner.goal SET source = ARRAY[%s, %s]::text[] WHERE source = ARRAY[%s, %s]::text[]",
+        (SOURCE, new, SOURCE, signature),
+    )
+    # Its sightings go with it: they were copied to the new signature above.
+    cur.execute("DELETE FROM planner.health_problem WHERE signature = %s", (signature,))
 
 
 def _resign(conn: psycopg.Connection) -> int:
@@ -284,34 +311,46 @@ def _resign(conn: psycopg.Connection) -> int:
                 )
                 continue
             new = problems.with_path(signature, str(old["path"]))
-            kept = cur.execute(
-                "SELECT * FROM planner.health_problem WHERE signature = %s FOR UPDATE", (new,)
-            ).fetchone()
-            row = _merged(old, kept) if kept else dict(old)
-            row.update(signature=new, template_signature=signature, split_from=signature)
-            _write(conn, row, insert=kept is None)
-            cur.execute(
-                "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named, shape) "
-                "SELECT %s, position, at, service, level, count, named, shape FROM planner.health_sighting "
-                "WHERE signature = %s ON CONFLICT DO NOTHING",
-                (new, signature),
-            )
-            for table in NAMED_BY_SIGNATURE:
-                cur.execute(
-                    sql.SQL("UPDATE {} SET signature = %s WHERE signature = %s").format(
-                        sql.Identifier(*table.split("."))
-                    ),
-                    (new, signature),
-                )
-            cur.execute(
-                "UPDATE planner.goal SET source = ARRAY[%s, %s]::text[] WHERE source = ARRAY[%s, %s]::text[]",
-                (SOURCE, new, SOURCE, signature),
-            )
-            # Its sightings go with it: they were copied to the new signature above.
-            cur.execute("DELETE FROM planner.health_problem WHERE signature = %s", (signature,))
+            _move(conn, cur, old, new, template_signature=signature, split_from=signature)
             moved += 1
     if moved:
         log.info("system health moved %s problems to signatures that include their file", moved)
+    return moved
+
+
+def _resign_messages(conn: psycopg.Connection) -> int:
+    """Moves each row whose signature was made from a message that held its values (a library's f-string, as
+    Temporal's) to the signature made from the message with its values replaced, so one log line is one row. A row
+    is moved only when a message it kept, hashed as before, gives its signature: that proves the log call had no
+    values of its own, so the kept message is the template. Rows of one line merge, and each keeps its sightings
+    and its issue. A moved row's old signature is kept as split_from, unless it holds one."""
+    moved = 0
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        rows = cur.execute(
+            "SELECT signature, logger, path, message, samples FROM planner.health_problem "
+            "WHERE path <> '' AND logger <> '' ORDER BY signature"
+        ).fetchall()
+        for row in rows:
+            signature, path = str(row["signature"]), str(row["path"])
+            for text in [row["message"], *(row["samples"] or [])]:
+                if (
+                    not isinstance(text, str)
+                    or problems.with_path(problems.hashed(row["logger"], text), path) != signature
+                ):
+                    continue
+                new = problems.with_path(problems.hashed(row["logger"], problems.masked(text)), path)
+                if new != signature:
+                    old = cur.execute(
+                        "SELECT * FROM planner.health_problem WHERE signature = %s FOR UPDATE", (signature,)
+                    ).fetchone()
+                    if old is not None:
+                        _move(conn, cur, old, new, split_from=old["split_from"] or signature)
+                        moved += 1
+                break
+    if moved:
+        log.info(
+            "system health moved %s problems to signatures made from their message with its values replaced", moved
+        )
     return moved
 
 
