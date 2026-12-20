@@ -4,11 +4,12 @@ Every goal has one owner: the user who created it. Everything made for a goal (i
 events, costs) is its owner's. A console user reads and acts on their own goals only, and a goal they do not
 own answers as if it did not exist (docs/technical-design.md, "Users").
 
-A sysadmin also reads every other user's goal, with its tasks, events and costs, while their work only reads: a
-request whose method changes nothing (`reading`, which `work.Work.from_request` sets from the method). Any other
-request, Talk with Muxxy included, is a change, and a change is held to the goals its user may change
-(`may_change`): their own, and for a sysadmin the sysadmin goals. So no route that changes a goal can reach
-another user's, whatever it reads first.
+A sysadmin also reads every other user's goal, with its tasks, events and costs, while their work reads widely: a
+request whose method changes nothing and that is about one goal or task, or lists every goal (`reading`, which
+`work.Work.from_request` sets from `inbound.reads_every_goal`). Any other request, Talk with Muxxy included, is a
+change, and a change, like every other list, is held to the goals its user may change (`may_change`): their own,
+and for a sysadmin the sysadmin goals. So no route that changes a goal can reach another user's, whatever it
+reads first, and a list outside one goal's page shows a sysadmin their own work.
 
 The check is held in one place. A service's request handling names who is asking (`work.Work.from_request`),
 once, where it reads the caller's identity. The stores read it (`asking`) and leave out what that user may not see. So a new
@@ -30,15 +31,17 @@ from contextvars import ContextVar
 from collections.abc import Sequence
 from typing import Any
 
+from psycopg.rows import tuple_row
+
 _asking: ContextVar[str | None] = ContextVar("mh_asking", default=None)
-# Whether the console user asking is an admin. An admin sees no more of another user's work than anyone does.
-# They also see what belongs to no goal: the deployment's own tasks and events, such as a deploy's smoke task
-# or a change of configuration.
+# Whether the console user asking is an admin. An admin reads another user's work only while their work reads
+# widely (_reading). They also see what belongs to no goal: the deployment's own tasks and events, such as a
+# deploy's smoke task or a change of configuration.
 _admin: ContextVar[bool] = ContextVar("mh_asking_admin", default=False)
 # Whether this work named who it is for (meta_harness.work), nobody included. Work that never named anyone, such
 # as a loop a service starts, is told apart by it from a service's own request.
 _named: ContextVar[bool] = ContextVar("mh_asking_named", default=False)
-# Whether this work only reads: a request whose method changes nothing. A sysadmin's reading work reads every goal.
+# Whether this work reads widely (work.Work.reading). A sysadmin's such work reads every goal.
 _reading: ContextVar[bool] = ContextVar("mh_asking_reading", default=False)
 
 # The owner of a sysadmin goal. No console user can have it: a user signs in with an email, and the users' store
@@ -63,8 +66,9 @@ def for_sysadmin(goal: dict[str, Any]) -> bool:
 # request sent neither, so the second answered as for a service's own work, with every user's rows: the
 # planner's search, activity and pull request routes read the task service that way and showed any user's
 # tasks. So every service-to-service client adds these (for_headers) and every service reads them (work.py).
-# FOR_READING says the user's request only reads, so a sysadmin's read of another user's goal reads its tasks and
-# events from the next service too. A change sends none, and the next service holds it to the user's own goals.
+# FOR_READING says the user's request reads widely (inbound.reads_every_goal), so a sysadmin's read of another user's
+# goal reads its tasks and events from the next service too. Any other request sends none, and the next service
+# holds it to the user's own goals.
 FOR_USER, FOR_ADMIN, FOR_READING = "X-MH-For", "X-MH-For-Admin", "X-MH-For-Reading"
 
 
@@ -97,13 +101,13 @@ def named() -> bool:
 
 
 def reading() -> bool:
-    """Whether this work only reads: a request whose method changes nothing. Talk with Muxxy and every other
-    method change things."""
+    """Whether this work reads widely: a read about one goal or task, or of the list of every goal
+    (inbound.reads_every_goal). A change, Talk with Muxxy included, never does."""
     return _reading.get()
 
 
 def reads_every_goal() -> bool:
-    """Whether whoever is asking reads every goal now: a sysadmin whose work only reads (may_see)."""
+    """Whether whoever is asking reads every goal now: a sysadmin whose work reads widely (may_see)."""
     return _admin.get() and _reading.get()
 
 
@@ -141,8 +145,8 @@ def may_change(user: str, goal: dict[str, Any], admin: bool = False) -> bool:
 
 
 def may_see(user: str, goal: dict[str, Any], admin: bool = False, reading: bool = False) -> bool:
-    """Whether this user may read this goal: whoever may change it, and a sysadmin whose work only reads, who reads
-    every goal. A change stays with whoever may_change says."""
+    """Whether this user may read this goal: whoever may change it, and a sysadmin whose work reads widely, who
+    reads every goal. A change stays with whoever may_change says."""
     return (admin and reading) or may_change(user, goal, admin)
 
 
@@ -242,7 +246,7 @@ def named_goal(goal: dict[str, Any]) -> str:
 
 def allowed(goal: dict[str, Any]) -> bool:
     """Whether whoever is asking may see this goal: its owner, a sysadmin for a sysadmin goal and for every goal
-    while their work only reads, or a service's own work."""
+    while their work reads widely, or a service's own work."""
     user = asking()
     return user is None or may_see(user, goal, _admin.get(), _reading.get())
 
@@ -253,3 +257,16 @@ def changeable(goal: dict[str, Any]) -> bool:
     follow from this."""
     user = asking()
     return user is None or may_change(user, goal, _admin.get())
+
+
+def changeable_goals(conn: Any, goal_ids: Sequence[str]) -> set[str]:
+    """Which of these goals whoever is asking may change (changeable), in one read: for each task row, which says
+    whether its reader may change it (`mine`)."""
+    ids = sorted({str(i) for i in goal_ids if i})
+    clause = goal_row_clause(changes=True)
+    if not ids or clause is None:
+        return set(ids)
+    where, params = clause
+    with conn.cursor(row_factory=tuple_row) as cur:
+        found = cur.execute(f"SELECT id FROM planner.goal WHERE id = ANY(%s) AND {where}", [ids, *params]).fetchall()
+    return {str(row[0]) for row in found}

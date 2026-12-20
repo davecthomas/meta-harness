@@ -452,7 +452,7 @@ stores events in Postgres. Current state is in separate tables and is not rebuil
 - **History and a live view, in one place.** Every event has a position, and a stream can resume from one.
 - **The spending record.** Admission and budget checks add up `attempt_finished` events.
 - **Access rules.** A console user sees events about their own goals. Admins also see some that belong to nobody,
-  and a sysadmin's read sees the events of every user's goal.
+  and a sysadmin's read of one goal or task sees its events, whoever's it is.
 
 **Connections.** The planner, task service, scheduler and worker send and read events. The worker also forwards
 selected harness events. The console reads history and the live stream through the edge.
@@ -4554,7 +4554,7 @@ forwards the request with its service key. The receiving service checks the key 
   role is for its `X-MH-For` user. With neither, a service acting under its own name (`owners.SERVICE_ACTORS`, such
   as `supervisor`) reads every user's rows, and any other actor is held to their own goals. The
   service sends `X-MH-For-Admin` only if it knows the user is an admin, and `X-MH-For-Reading` only while the user's
-  own request only reads (`GET`, `HEAD` or `OPTIONS`). Use `owners.py` to build the headers. The
+  own request reads widely (`inbound.reads_every_goal`). Use `owners.py` to build the headers. The
   task service refuses a retry, start-over or merge from a service under its own name: those are a person's, and a
   service has `/drive`. The
   planner reads `X-MH-Role` with `X-MH-Actor` on every edge request, so an admin's Needs you lists the services'
@@ -4563,14 +4563,19 @@ forwards the request with its service key. The receiving service checks the key 
   user's goal returns 404. Through the task and event services, admins also see tasks and events that belong to no
   goal or user. A sysadmin goal (`audience` `sysadmin`) is seen only by an admin, the sysadmin: `may_see`,
   `goal_clause` and `event_clause` in `owners.py` say so, and every list follows from them.
-- **What a sysadmin reads:** every user's goal, with its tasks, events and spend, while their request only reads: its
-  method is `GET`, `HEAD` or `OPTIONS` (`inbound.only_reads`, `Work.reading`). Any other request, and Talk with Muxxy,
-  is a change, held to the goals the sysadmin may change (`owners.may_change`): their own and the sysadmin goals. So
-  every route that changes a goal reads it as before, and another user's goal answers 404. What is one person's own
-  stays theirs: their keys, settings, GitHub connection, Talk lines and Overview report. What needs the sysadmin
-  (`GET /v1/needs`) and their Overview read as their own work (`Work.own`), so neither holds another user's goal. A
-  goal's needs are its owner's (`needs.for_reader`), and a read writes nothing on the sysadmin's keys for a goal they
-  may not change: no update, narrative, next step or plan collecting.
+- **What a sysadmin reads:** every user's goal, with its tasks, events and spend, while their request reads widely
+  (`inbound.reads_every_goal`, `Work.reading`). It does when it only reads (`GET`, `HEAD` or `OPTIONS`) and is about
+  one goal, task or run (its path or query names `goal_id`, `task_id` or `run_id`), or lists every goal
+  (`@inbound.lists_every_goal`, only `GET /v1/goals`). A service's request reads widely when the user's request it
+  serves did (`X-MH-For-Reading`). Every other list holds their own work: the Tasks page, Activity, Search, costs,
+  needs, the Overview and the console's stream of changes. So a goal's page, its Work tab and a task's page read any
+  user's, and nothing else lists another user's work. Any other request, and Talk with Muxxy, is a change, held to
+  the goals the sysadmin may change (`owners.may_change`): their own and the sysadmin goals. So every route that
+  changes a goal reads it as before, and another user's goal answers 404. What is one person's own stays theirs:
+  their keys, settings, GitHub connection, Talk lines and Overview report. A goal's needs are its owner's
+  (`needs.for_reader`), and a read writes nothing on the sysadmin's keys for a goal they may not change: no update,
+  narrative, next step or plan collecting. Another user's goal page gets no live updates, since the stream is the
+  sysadmin's own; it shows what it read when opened.
 - **Duplicates:** `(caller, external_ref)` is unique, so submitting a task again doesn't create another. If a service
   resubmits a canceled or failed task, the task is renewed. A coding task the kill switch stopped is never renewed for
   the same goal.
@@ -4624,10 +4629,10 @@ Migrations describe the columns: `src/meta_harness/<package>/migrations/NNNN_<wh
 
 **Connections and row rules.** Every connection comes from `db.session(work)` or a service's `db.pool` (`db.py`).
 Each says who is asking in three session settings, `muxxy.for_user`, `muxxy.admin` and `muxxy.reading` (the
-work only reads), and works as the role `muxxy_app`. The tables' owner is a superuser in production, and Postgres applies no row rule to one. `mh migrate`
+work reads widely), and works as the role `muxxy_app`. The tables' owner is a superuser in production, and Postgres applies no row rule to one. `mh migrate`
 works as the owner (`db.as_owner`). After each run it makes the role, grants it every schema's tables and sets the
 row rules (`row_rules.py`). The rules mirror `owners.py`: a user reads their own goals, and an admin also reads the
-sysadmin goals, and every goal while their work only reads. A table that names a goal or a task shows the rows of the goals and tasks its reader may see. A
+sysadmin goals, and every goal while their work reads widely. A table that names a goal or a task shows the rows of the goals and tasks its reader may see. A
 table whose rows belong to one person (`BY_OWNER`), such as what Muxxy understood in their conversations or their
 notices, shows each person only their own, an admin included. Work that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
 System health or an admin's costs, reads as `Work.for_deployment`. A person's save that must look at every user's
@@ -5078,7 +5083,14 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   goal. Each control on the page and its tabs draws only when the row lists its move: the header's buttons by their own
   move, every field, pencil, plan control and issue control by `change`, and What's left's buttons by `follow_up`.
   Change goal tells a reader without `change` that only the goal's owner can change it. The server holds each
-  change to the same rule (`owners.may_change`), so the page and the server agree.
+  change to the same rule (`owners.may_change`), so the page and the server agree. A goal from a planner from
+  before, with no `mine`, keeps the old rule for the page's own moves during a deploy: `change` while it is open,
+  `follow_up` always, `delete` once it has ended, as only Canceled offers it (`moves.ts`).
+- **A task's page:** each task row says whether its reader may change it (`mine`: whoever may change its goal,
+  `owners.changeable_goals`). For a reader who may not, the task serves no move (`tasks/service.py` `_for_reader`), so
+  the page draws none of its move buttons: Cancel, Retry, Merge, the hold's and the review's answers. The controls
+  that are no move read `mine` too: the Steer and question box, the attempts to set and pick, line comments, and
+  the palette's task commands. The task service holds each change to the same rule.
 
 ### Goals page
 

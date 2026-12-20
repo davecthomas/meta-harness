@@ -37,7 +37,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import auth, db, github_user, kept, outside, owners, work
+from meta_harness import auth, db, github_user, kept, outside, owners
 from meta_harness import said as plain_words
 from meta_harness.planner import membership
 from meta_harness.planner import (
@@ -571,14 +571,11 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any
         inbox and its counts are drawn from. `waiting` is apart from it: the work a system outside Muxxy holds,
         each item in a need's shape with `held_by`, the system's id. Nothing in it is asked of anyone, and it
         is not counted. `informs` is apart too: for a sysadmin, what happened that they should know, each with a
-        link and no action, until they read it. It is not counted either.
-
-        It reads as the person's own work (Work.own), though it only reads: what needs them is about the goals they
-        may change, so a sysadmin's list holds no other user's goal."""
-        with work.current().own().run():
-            (found, held), told = await asyncio.gather(
-                asyncio.to_thread(gather_both, tasks, events), asyncio.to_thread(informing, events, who)
-            )
+        link and no action, until they read it. It is not counted either. Like every list, it holds the person's
+        own work (inbound.reads_every_goal), so a sysadmin's holds no other user's goal."""
+        (found, held), told = await asyncio.gather(
+            asyncio.to_thread(gather_both, tasks, events), asyncio.to_thread(informing, events, who)
+        )
         return {"needs": found, "count": len(found), "waiting": held, "informs": told}
 
     @app.post("/v1/sysadmin/informs/read", dependencies=[Depends(auth.admin_only)])

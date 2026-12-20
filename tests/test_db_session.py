@@ -123,9 +123,10 @@ def test_a_user_reads_only_their_own_goals_and_what_was_made_for_them(conn, migr
 
 
 @pytest.mark.db
-def test_a_sysadmin_reads_every_goal_and_its_tasks_only_while_their_work_only_reads(conn, migrated) -> None:
-    """A sysadmin reads every user's goal, and what was made for it, in a request whose method changes nothing
-    (owners.may_see). A change reads and writes only the goals they may change, and a user reads as before."""
+def test_a_sysadmin_reads_every_goal_and_its_tasks_only_while_their_work_reads_widely(conn, migrated) -> None:
+    """A sysadmin reads every user's goal, and what was made for it, in a read about one goal or task or of the
+    list of every goal (owners.may_see, inbound.reads_every_goal). A change and every other list read and write only
+    the goals they may change, and a user reads as before."""
     root, ana = f"root-{uuid.uuid4().hex[:6]}@example.com", f"ana-{uuid.uuid4().hex[:6]}@example.com"
     mine, hers, system = _goal(conn, root), _goal(conn, ana), _goal(conn, "system", "sysadmin")
     my_task, her_task = _task(conn, mine), _task(conn, hers)
@@ -152,8 +153,9 @@ def test_a_sysadmin_reads_every_goal_and_its_tasks_only_while_their_work_only_re
     assert seen(Work.from_request(root, "admin", reading=True)) == (set(ids), set(tasks), {her_task}, 0), (
         "every goal, its tasks and what was said to them; never what belongs to one person alone"
     )
-    assert seen(Work.from_request(root, "admin")) == ({mine, system}, {my_task}, set(), 0), "a change: as before"
-    assert seen(Work.from_request(root, "admin", reading=True).own()) == ({mine, system}, {my_task}, set(), 0)
+    assert seen(Work.from_request(root, "admin")) == ({mine, system}, {my_task}, set(), 0), (
+        "a change, or any other list: as before"
+    )
     assert seen(Work.from_request(ana, "user", reading=True)) == ({hers}, {her_task}, {her_task}, 1), (
         "a user reads only their own, as before"
     )

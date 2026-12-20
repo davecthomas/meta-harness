@@ -117,7 +117,7 @@ function Where() {
   return <p data-testid="where">{pathname + search}</p>;
 }
 
-function renderPalette({ admin = false, needs = [] as object[], refuse = 0, at = "/", moves = ["sweep", "pause", "cancel", "change", "follow_up"] } = {}) {
+function renderPalette({ admin = false, needs = [] as object[], refuse = 0, at = "/", moves = ["sweep", "pause", "cancel", "change", "follow_up"], task = null as object | null } = {}) {
   const sent: { url: string; method: string }[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const respond = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -126,6 +126,7 @@ function renderPalette({ admin = false, needs = [] as object[], refuse = 0, at =
       return refuse ? respond({ detail: "The goal has no approved plan." }, refuse) : respond({ id: "t-1", title: "CSV export", status: "running" });
     }
     if (url === "/v1/needs") return respond({ needs, waiting: [], informs: [] });
+    if (url === "/v1/tasks/t-1" && task) return respond(task);
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
     if (url === "/v1/goals/g-1") return respond({ id: "g-1", title: "Fix saves", status: "active", moves, issues: [] });
     if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
@@ -256,6 +257,13 @@ test("a task's page offers the task's commands, and one runs through useAction f
   fireEvent.click(screen.getByText("Retry the task"));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/tasks/t-1/retry", method: "POST" }]));
   await waitFor(() => expect(screen.queryByLabelText("Search the console")).toBeNull());
+});
+
+test("a task its reader may not change offers none of its commands, as its page draws none", async () => {
+  // A sysadmin reads another user's task: its row says they may not change it (tasks/service.py).
+  renderPalette({ at: "/tasks/t-1", task: { id: "t-1", title: "CSV export", status: "running", mine: false } });
+  await waitFor(async () => expect((await labels()).some((label) => label.includes("the task"))).toBe(false));
+  expect(await labels()).not.toContain("Retry the taskActions");
 });
 
 test("a task's command whose button asks first asks in the palette, with its own way out, and sends only on the answer", async () => {

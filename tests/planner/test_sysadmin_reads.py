@@ -94,6 +94,17 @@ def test_a_sysadmins_list_holds_every_users_goal_with_its_owner_and_only_mine_th
     assert set(_listed(edge, _as(bo, "muxxy_dev"))) == {his["id"]}, "a Muxxy dev reads as a user does"
 
 
+def test_a_sysadmins_search_like_every_list_outside_one_goal_holds_their_own_work(edge):
+    """Only the Goals page lists every user's goal for a sysadmin (inbound.lists_every_goal): Search, Activity and
+    the Tasks page hold their own work."""
+    ana, root = _user("ana"), _user("root")
+    word = f"walrus{uuid.uuid4().hex[:8]}"
+    hers = _goal(edge, _as(ana), f"Count every {word}.")
+    assert edge.get(f"/v1/search?q={word}", headers=_as(root, "admin")).json()["goals"] == []
+    assert [g["id"] for g in edge.get(f"/v1/search?q={word}", headers=_as(ana)).json()["goals"]] == [hers["id"]]
+    assert hers["id"] in _listed(edge, _as(root, "admin")), "the Goals page lists it"
+
+
 def test_a_sysadmin_reads_another_users_goal_its_spend_and_its_issues_and_is_offered_no_move(edge):
     ana, root = _user("ana"), _user("root")
     goal = _goal(edge, _as(ana))

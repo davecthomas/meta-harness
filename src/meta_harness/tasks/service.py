@@ -379,6 +379,14 @@ def _choosable(task: dict, number: int) -> None:
         raise errors.YoursToFix(f"the task waits on attempts {listed}. Pick one of those")
 
 
+def _for_reader(standing: dict | None, task: dict) -> dict | None:
+    """The task's standing with the moves its reader may make. A reader who may not change it (`mine`) gets none,
+    such as a sysadmin reading another user's task, so its page draws none of its buttons. What it says stays."""
+    if standing is None or task["mine"]:
+        return standing
+    return {**standing, "moves": [], "recommended": None, "labels": {}}
+
+
 def create_app(
     events: Events,
     database_url: str | None = None,
@@ -570,6 +578,9 @@ def create_app(
             held = holds.for_tasks(conn, [t["id"] for t in tasks if t["status"] == "queued"])
             levels = shown.goal_autonomies(conn, [str(t.get("goal_id") or "") for t in tasks])
             level = {t["id"]: levels.get(str(t.get("goal_id") or "")) for t in tasks}
+            # Whether the reader may change each task: whoever may change its goal (owners.changeable). A task with
+            # no goal is the deployment's, and only an admin or a service reads it.
+            changeable = owners.changeable_goals(conn, [str(t.get("goal_id") or "") for t in tasks])
             # Who has each task, from the supervisor's own record of it. A closed task is nobody's.
             standings = standing.for_tasks(
                 conn, [t["id"] for t in tasks if t["status"] != "closed"], {k: v for k, v in level.items() if v}
@@ -581,7 +592,8 @@ def create_app(
                 # What the Task Manager says it is about to do comes first. Once such a step is 2 minutes late, the
                 # moves read these same answers and give the step back to the person (moves.claim_passed).
                 with_claims(task, standings.get(task["id"]))
-                task["standing"] = moves.served(standings.get(task["id"]), task, level[task["id"]])
+                task["mine"] = not task.get("goal_id") or str(task["goal_id"]) in changeable
+                task["standing"] = _for_reader(moves.served(standings.get(task["id"]), task, level[task["id"]]), task)
                 # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
                 task["clearable"] = task["status"] in CLEARABLE
             # The one status each shows on every page (shown.py), from the fields above and its goal's status.

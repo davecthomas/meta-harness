@@ -95,7 +95,7 @@ $$ SELECT COALESCE(current_setting('{db.READING}', true), '') = '1' $$;
 EVERYTHING = f"{READER} = ''"
 RULES: dict[str, str] = {
     # owners.may_see: a goal's owner, for a sysadmin goal a sysadmin and nobody else, and every goal for a sysadmin
-    # whose work only reads.
+    # whose work reads widely (inbound.reads_every_goal).
     GOAL: (
         f"{EVERYTHING} OR (audience IS DISTINCT FROM '{owners.SYSADMIN}' AND lower(COALESCE(owner, created_by)) = "
         f"{READER}) OR (audience = '{owners.SYSADMIN}' AND {ADMIN}) OR ({ADMIN} AND {READING})"

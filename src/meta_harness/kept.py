@@ -50,7 +50,7 @@ EVENT_KINDS = frozenset(kind for kinds in CHANGES.values() for kind in kinds)
 
 
 def audience(is_admin: bool, who: str) -> str:
-    """Who may see an answer: every user's work for an admin whose work only reads (owners.reads_every_goal), and
+    """Who may see an answer: every user's work for an admin whose work reads widely (owners.reads_every_goal), and
     for anyone else only what they see themselves. An admin's change sees only the goals they may change, so an
     answer built for one is theirs alone, and never the one their reads are served."""
     return "admin" if is_admin and owners.reading() else f"own:{who}"

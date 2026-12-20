@@ -313,7 +313,7 @@ def get(conn: psycopg.Connection, goal_id: str) -> dict:
 def _seen(where: str, params: list, mine: bool = False) -> tuple[str, list]:
     """A goal query's condition and its values, held to the goals whoever is asking may see: all of them for
     a service's own work, a console user's own for that user, and sysadmin goals for a sysadmin, with every goal
-    while their work only reads (owners.py). mine: only the goals they may change."""
+    while their work reads widely (owners.py). mine: only the goals they may change."""
     found = owners.goal_row_clause(changes=mine)
     if found is None:
         return where, params

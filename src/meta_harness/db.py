@@ -112,8 +112,8 @@ def connect(url: str | None = None, *, autocommit: bool = False) -> psycopg.Conn
 # The session settings that say who a connection reads as: the user ("" for work that names nobody, which reads
 # everything), and whether they are an admin. The row rules of the users' tables read them (row_rules.py).
 ASKING = ("muxxy.for_user", "muxxy.admin")
-# Whether the connection's work only reads ("1"): a sysadmin's reading work reads every goal (owners.may_see). A
-# change is held to the goals its user may change.
+# Whether the connection's work reads widely ("1", inbound.reads_every_goal): a sysadmin's such work reads every
+# goal (owners.may_see). A change, and any other list, is held to the goals its user may change.
 READING = "muxxy.reading"
 # The role a connection works as, so the row rules hold: the owner of the tables, who migrates them, is a superuser
 # in production, and Postgres applies no row rule to one. Until `mh migrate` has made it, a connection works as

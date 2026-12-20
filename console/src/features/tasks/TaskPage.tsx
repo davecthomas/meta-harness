@@ -275,6 +275,10 @@ export function TaskPage() {
   // Whether a person may stop it is the server's (moves.served). Cancel shows once: up here when no move is
   // recommended, or else among the panel's moves (cancelOnTop).
   const cancellable = cancelOnTop(task);
+  // Whether the reader may change the task, as the server serves it (`mine`): a sysadmin reading another user's
+  // task may not. Its served moves are then empty, so every move's button is gone, and the controls that are no
+  // move (steering, attempts, line comments) read this.
+  const changes = task.mine !== false;
   // The outside system the task waits on, when one holds it: its failure and its checks then ask nothing.
   const system = heldBy(task);
   // What stopping it does, by where it is: said before it is stopped.
@@ -396,9 +400,9 @@ export function TaskPage() {
           <Text size="sm">The task is at this step: {newestStep.title}</Text>
         </Paper>
       )}
-      {status === "running" && <SteerBox taskId={task.id} events={events} />}
+      {status === "running" && changes && <SteerBox taskId={task.id} events={events} />}
       {/* Several attempts at once is a choice made before a task's first run, not one it can take with a pull request open. */}
-      {["queued", "blocked"].includes(status) && !task.pr_url && (
+      {["queued", "blocked"].includes(status) && !task.pr_url && changes && (
         <RunAttempts taskId={task.id} attempts={task.attempts ?? 1} />
       )}
       <Plan events={events} running={status === "running"} />
@@ -434,11 +438,11 @@ export function TaskPage() {
       ) : tab === "spend" ? (
         <SpendReport taskId={task.id} />
       ) : tab === "attempts" ? (
-        <CompareAttempts taskId={task.id} />
+        <CompareAttempts taskId={task.id} picks={changes} />
       ) : tab === "changes" && task.pr_url ? (
         <>
           <PullSummaries events={events} />
-          <Changes taskId={task.id} />
+          <Changes taskId={task.id} comments={changes} />
         </>
       ) : tab === "timeline" ? (
         <TaskPath

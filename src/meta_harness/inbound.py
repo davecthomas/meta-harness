@@ -95,7 +95,10 @@ def identify(
             return Caller(label, service=False, actor=label)
         if label := auth.label_for(key, services):
             auth.not_system(actor)
-            reads = only_reads(connection)
+            # The edge's request, which names a role, reads every goal for a sysadmin only when it is about one goal
+            # or task, or lists every goal. A service's request reads so when the user's request it serves did
+            # (for_reading), whatever it names.
+            reads = reads_every_goal(connection) if role is not None else only_reads(connection)
             if always_a_user:
                 Work.from_request(actor, role if role is not None else "", reading=reads).begin()
             else:
@@ -112,6 +115,28 @@ def only_reads(connection: HTTPConnection) -> bool:
     method's alone, as for a deploy's lead (changes_wait_for_the_lead). A WebSocket is no read: Talk with Muxxy
     changes goals over one."""
     return connection.scope["type"] == "http" and connection.scope.get("method") in READS
+
+
+# What a request names when it is about one goal or task, in its path or its query.
+NAMES_ONE = ("goal_id", "task_id", "run_id")
+
+
+def lists_every_goal(route: Callable[..., Any]) -> Callable[..., Any]:
+    """Marks a route that lists every goal a sysadmin may read, as the Goals page does: it reads every user's goal
+    for them (reads_every_goal), where any other list holds their own."""
+    route.lists_every_goal = True  # type: ignore[attr-defined]
+    return route
+
+
+def reads_every_goal(connection: HTTPConnection) -> bool:
+    """Whether a sysadmin's request reads every user's goal: it only reads, and it is about one goal or task (its
+    path or query names one, NAMES_ONE) or its route lists every goal (lists_every_goal). Every other read holds
+    to their own work, so a list outside one goal's page, such as the Tasks page, Activity or Search, shows what
+    is theirs (Work.reading)."""
+    if not only_reads(connection):
+        return False
+    named = any(connection.path_params.get(name) or connection.query_params.get(name) for name in NAMES_ONE)
+    return named or bool(getattr(connection.scope.get("endpoint"), "lists_every_goal", False))
 
 
 class Socket:

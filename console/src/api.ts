@@ -340,6 +340,9 @@ export interface Task {
   working?: boolean;
   // Its run ended at its pull request, so Clear takes it off the lists.
   clearable?: boolean;
+  // Whether its reader may change it: whoever may change its goal. False for a sysadmin reading another user's
+  // task, whose page draws none of its controls (ReadOnly). Not served by a Task API from before.
+  mine?: boolean;
   // What a task held for budget asks for, as numbers; null for any other task and for a hold with no amounts.
   budget_request?: BudgetRequest | null;
   // The operator who took the task's review over; the round waits for their verdict. Null: no one has.

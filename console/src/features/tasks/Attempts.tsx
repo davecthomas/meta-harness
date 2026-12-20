@@ -67,8 +67,9 @@ function PatchView({ patch }: { patch: string }) {
 
 // A task's attempts side by side: each one's candidate, how it ended, cost, files and lines changed, and its diff.
 // While the task waits, Pick this one sends the operator's choice; its changes become the pull request. The store
-// reads the attempts again when the task changes, and a failed read keeps them shown with the reason.
-export function CompareAttempts({ taskId }: { taskId: string }) {
+// reads the attempts again when the task changes, and a failed read keeps them shown with the reason. picks: the
+// reader may change the task (its `mine`); anyone else reads the attempts with no Pick.
+export function CompareAttempts({ taskId, picks = true }: { taskId: string; picks?: boolean }) {
   const read = useData(api.attempts(taskId));
   const compare: AttemptsCompare | null = read.data;
   const [picked, setPicked] = useState<number | null>(null);
@@ -79,7 +80,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
   return (
     <Stack gap="sm">
       <ErrorAlert error={read.error} />
-      {compare.waiting && <Text size="sm">The task is waiting for you. Pick the attempt whose changes should become the pull request.</Text>}
+      {compare.waiting && picks && <Text size="sm">The task is waiting for you. Pick the attempt whose changes should become the pull request.</Text>}
       <SimpleGrid cols={{ base: 1, md: Math.min(compare.attempts.length, 4) }}>
         {compare.attempts.map((a) => {
           const added = a.files.reduce((s, f) => s + f.additions, 0);
@@ -97,7 +98,7 @@ export function CompareAttempts({ taskId }: { taskId: string }) {
                 </Text>
                 {a.decision !== "finished" && a.detail && <WhyNot detail={a.detail} why={a.why} />}
                 {a.patch && <PatchView patch={a.patch} />}
-                {compare.waiting && (a.pickable ?? a.decision === "finished") && (
+                {compare.waiting && picks && (a.pickable ?? a.decision === "finished") && (
                   <ActionButton
                     size="xs"
                     leftSection={<IconCheck size={14} />}

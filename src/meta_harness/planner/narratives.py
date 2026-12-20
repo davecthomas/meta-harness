@@ -492,10 +492,8 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
 
     @app.get("/v1/overview/narrative")
     async def overview_narrative(persona: str = Query(min_length=1), who: str = Depends(operator)) -> dict:
-        """One summary of the running goals' narratives for that reader, kept until one of them changes. It covers
-        the goals the reader may change, as their Overview does (overview.register), written on their keys."""
+        """One summary of the running goals' narratives for that reader, kept until one of them changes."""
         try:
-            with work.current().own().run():
-                return await narratives.for_overview(persona)
+            return await narratives.for_overview(persona)
         except NarrativeError as err:
             raise refused(err) from err

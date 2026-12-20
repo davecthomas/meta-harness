@@ -8,8 +8,8 @@ hidden values stay as the carriers the stores and the model calls still read, un
 Made by:
 
 - `Work.from_request` in a service's request handling: the signed-in user the edge names, or the user a calling
-  service names, or a service's own work. A request whose method changes nothing only reads (`reading`), and a
-  sysadmin's reading work reads every goal (owners.may_see).
+  service names, or a service's own work. A read about one goal or task, or of the list of every goal, reads
+  widely (`reading`, inbound.reads_every_goal), and a sysadmin's such work reads every goal (owners.may_see).
 - `Work.for_goal` in a service's own work for one goal: it reads everything, the goal's owner's keys pay, and it
   acts on the code host as the goal's operator.
 - `Work.for_task` in an activity, which holds a task's id and no goal.
@@ -17,8 +17,8 @@ Made by:
 - `Work.for_deployment` for the deployment's own work, by name: it reads everything, the deployment's keys pay,
   and it acts as the GitHub App.
 
-`current()` is the work in effect, and `paid_by`, `acting`, `seen_by` and `own` make the next from it where one
-fact changes for a step. A workflow carries ids and never a `Work`.
+`current()` is the work in effect, and `paid_by`, `acting` and `seen_by` make the next from it where one fact
+changes for a step. A workflow carries ids and never a `Work`.
 """
 
 from __future__ import annotations
@@ -62,8 +62,9 @@ class Work:
     # The repo the work is about, which its model calls name to the gateway for its cost and log records (with the
     # payer as the user: user_keys.stamp). Empty: none, or several.
     repo: str = ""
-    # Whether the work only reads: a request whose method changes nothing. A sysadmin's reading work reads every
-    # goal; any other work is held to the goals its user may change (owners.may_change).
+    # Whether the work reads widely: a read about one goal or task, or of the list of every goal
+    # (inbound.reads_every_goal). A sysadmin's such work reads every goal; any other work, a change and every
+    # other list included, is held to the goals its user may change (owners.may_change).
     reading: bool = False
 
     @classmethod
@@ -84,8 +85,9 @@ class Work:
         own name (owners.SERVICE_ACTORS) and a request naming nobody read everything. Any other actor is held to
         their own goals. The user's keys pay, and the deployment's when there is no user.
 
-        reading: the request's method changes nothing. A service's request for a user only reads when the user's
-        own request did too (for_reading), so a change never reads more through the service it calls."""
+        reading: the request reads widely (inbound.reads_every_goal). A service's request for a user reads so only
+        when the user's own request did too (for_reading), so a change never reads more through the service it
+        calls."""
         named_actor = bool(actor and actor.strip())
         if named_actor and role is not None:
             user, admin = _name(actor), role == "admin"
@@ -136,11 +138,6 @@ class Work:
     def seen_by(self, user: str | None, admin: bool = False) -> Work:
         """This work reading as another user. None: everything."""
         return dataclasses.replace(self, for_user=_name(user), is_admin=admin, named=True)
-
-    def own(self) -> Work:
-        """This work held to the goals its user may change, as a change is, though it only reads: for what asks a
-        person to act, and for their own Overview, which is written on their keys."""
-        return dataclasses.replace(self, reading=False)
 
     def _set(self) -> list[tuple[Any, Any]]:
         return [

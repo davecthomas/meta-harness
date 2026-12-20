@@ -6,6 +6,8 @@ import uuid
 import pytest
 
 from meta_harness import db, owners
+from meta_harness.supervisor import standing
+from meta_harness.supervisor.rules import Decision
 
 from .test_task_service import SERVICE_KEY, _as, _task, api, events, migrated  # noqa: F401
 from meta_harness import work
@@ -221,3 +223,31 @@ def test_a_service_under_its_own_name_makes_no_move_that_is_a_persons(api, move)
 
     refused = api.post(f"/v1/tasks/{task['id']}/{move}", headers=own)
     assert refused.status_code == 403 and "/drive" in refused.json()["detail"]
+
+
+def test_a_sysadmin_lists_their_own_tasks_and_reads_another_users_task_with_nothing_to_change(api):  # noqa: F811
+    """A sysadmin's Tasks page holds their own work, a goal's Work tab and a task's page read any user's
+    (inbound.reads_every_goal), and each task says whether its reader may change it (`mine`)."""
+    ana, root = _user("ana"), _user("root")
+    hers, mine = _made(api, ana), _made(api, root)
+    sysadmin = {**_as(SERVICE_KEY), "X-MH-Actor": root, "X-MH-Role": "admin"}
+    with db.connect(autocommit=True) as conn:
+        # The Task Manager's record of her task, which serves a person its moves (moves.served).
+        standing.save(
+            conn, hers["id"], Decision("supervisor", "budget_hold_raise", "it may be raised", action="raise_limit")
+        )
+
+    listed = [t["id"] for t in api.get("/v1/tasks?limit=1000", headers=sysadmin).json()["tasks"]]
+    assert mine["id"] in listed and hers["id"] not in listed, "the Tasks page: their own work"
+    of_goal = api.get(f"/v1/tasks?goal_id={hers['goal_id']}", headers=sysadmin).json()["tasks"]
+    assert [t["id"] for t in of_goal] == [hers["id"]], "her goal's Work tab"
+    assert [t["mine"] for t in of_goal] == [False]
+
+    read = api.get(f"/v1/tasks/{hers['id']}", headers=sysadmin)
+    assert read.status_code == 200 and read.json()["mine"] is False, "her task's page, with no control"
+    assert read.json()["standing"]["moves"] == [], "no move: no button"
+    own = api.get(f"/v1/tasks/{hers['id']}", headers=_for(ana)).json()
+    assert own["mine"] is True and "cancel" in own["standing"]["moves"], "her own page: every move"
+    assert api.get(f"/v1/tasks/{mine['id']}", headers=sysadmin).json()["mine"] is True
+    assert api.post(f"/v1/tasks/{hers['id']}/cancel", json={}, headers=sysadmin).status_code == 404
+    assert api.get(f"/v1/tasks/{hers['id']}", headers=_for(ana)).json()["status"] == hers["status"]

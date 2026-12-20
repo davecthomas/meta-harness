@@ -43,8 +43,9 @@ function Num({ n }: { n: number | null }) {
 }
 
 // The files a task's pull request changes, a side-by-side or unified diff of the one picked, and comments on
-// the lines picked: a click picks a line, a shift-click a range. [ and ] move between files.
-export function Changes({ taskId }: { taskId: string }) {
+// the lines picked: a click picks a line, a shift-click a range. [ and ] move between files. comments: the reader
+// may change the task (its `mine`); anyone else reads the diff with no line to pick.
+export function Changes({ taskId, comments = true }: { taskId: string; comments?: boolean }) {
   // Read again when the task changes, as a push to its pull request does. A failed read keeps the diff shown.
   const read = useData(api.pullDiff(taskId));
   const diff: PullDiff | null = read.data;
@@ -103,7 +104,7 @@ export function Changes({ taskId }: { taskId: string }) {
       </>
     );
     // A line on the new side takes a comment: a click, Enter or Space picks it, and with Shift grows the pick to it.
-    if (side !== "old" && l.new !== null) {
+    if (comments && side !== "old" && l.new !== null) {
       const line = l.new;
       return (
         <div

@@ -88,7 +88,7 @@ def test_the_live_stream_reads_for_the_user_it_was_opened_by(anas):
 
 
 def test_an_admin_reads_every_goals_events_and_the_deployments_own_and_none_of_a_users_own(anas):
-    """A sysadmin reads every user's goal while their work only reads (owners.may_see): its events and its tasks'.
+    """A sysadmin reads every user's goal while their work reads widely (owners.may_see): its events and its tasks'.
     An event that is one person's own, such as their Overview report, stays theirs."""
     ana, run, _ = anas
     admin = _user("admin")

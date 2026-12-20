@@ -2813,6 +2813,7 @@ def create_app(
         return {**goal_types.as_served(goal), "said": [*(said or []), *unmoved]}
 
     @app.get("/v1/goals")
+    @inbound.lists_every_goal
     def list_goals(
         status: str | None = None,
         limit: int = Query(100, ge=1, le=1000),
@@ -2820,8 +2821,9 @@ def create_app(
         mine: bool = False,
         who: str = Depends(operator),
     ) -> dict:
-        """One page of the goals the asker may see, newest first: their own, and for a sysadmin every user's.
-        mine: only the goals the asker may change (Only mine on the Goals page)."""
+        """One page of the goals the asker may see, newest first: their own, and for a sysadmin every user's, the
+        one list that reads so (inbound.lists_every_goal). mine: only the goals the asker may change (Only mine on
+        the Goals page, and every other list of goals in the console)."""
         with app.state.pool.connection() as conn:
             goals, total = store.page_goals(conn, status.split(",") if status else None, limit, offset, mine=mine)
         return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
