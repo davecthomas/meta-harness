@@ -44,6 +44,16 @@ export const GOAL = {
   start: asMove("start", sending("goals.start", { label: "Start the goal", short: "Start" }, "Starts the goal, which reads its issues or plans them, then starts their tasks.", ["goal"], move("resume"))),
   resume: asMove("resume", sending("goals.resume", { label: "Resume the goal", short: "Resume" }, "Makes the goal active again, so its tasks start.", ["goal"], move("resume"))),
   pause: asMove("pause", sending("goals.pause", { label: "Pause the goal", short: "Pause" }, "Pauses the goal, so no new task starts until it is resumed.", ["goal"], move("pause"))),
+  // A sysadmin's Stop of another user's goal: words is the reason, which its owner reads. The goal's row lists the
+  // move only for a sysadmin reading another user's running goal (planner/goal_moves.py stoppable).
+  stop: {
+    ...asMove("stop", sending("goals.stop", { label: "Stop the goal", short: "Stop" }, "Pauses another user's goal and tells its owner your reason.", ["goal", "words"], sends("stopGoal", (given) => [goal(given), taken(given, "words")]), {
+      title: "Stop this goal?",
+      says: "The goal pauses as when its owner pauses it, and no new task starts. Its owner gets a notice with your reason and can resume the goal.",
+      confirm: "Stop the goal",
+    })),
+    admin: true,
+  },
   reopen: asMove("reopen", sending("goals.reopen", { label: "Reopen the goal", short: "Reopen goal" }, "Reopens the goal, which makes new tasks for its open issues.", ["goal"], move("reopen"))),
   sweep: asMove("sweep", sending("goals.sweep", "Check for new issues now", "Reads the goal's issues from its tracker now, without waiting for its next regular read.", ["goal"], move("sweep"))),
   // amount: the new budget. Left out, the planner works the budget out again and records how.

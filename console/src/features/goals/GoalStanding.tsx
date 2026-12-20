@@ -12,8 +12,8 @@ import { ownerOf } from "./needOwners";
 // Muxxy does now and what comes next at every stage, and one that stopped after a stage says how it ended, with a
 // button for each later stop. When the standing names one need (the merge of the pull request that fixes the
 // document, a plan that waits for its owner), this line draws its button (needOwners.ts: no other part of the page
-// draws the needs this line draws). Any other goal that is moving, held or done shows nothing here. One an outside
-// system holds says that, calmly.
+// draws the needs this line draws). A goal a sysadmin stopped says why, in their words, until its owner resumes it.
+// Any other goal that is moving, held or done shows nothing here. One an outside system holds says that, calmly.
 
 // The needs another part of the page says in full: the budget's, in the budget alert.
 const SAID_ELSEWHERE: string[] = [...GOAL_BUDGET_NEEDS];
@@ -45,6 +45,14 @@ export function GoalStanding({ standing, needs = [], goalId = "", label = null }
       )}
     </Stack>
   );
+  if (standing?.state === "sysadmin_stopped") {
+    // The header's Resume is the owner's way on: the line names no need of its own.
+    return (
+      <Alert color="orange" variant="light" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
+        {body}
+      </Alert>
+    );
+  }
   if (standing?.state === "needs_you") {
     // Every need is one another part of the page says in full: that part is the one to read.
     if (!atStage && !mine.length && needs.length > 0 && needs.every((need) => SAID_ELSEWHERE.includes(need.action ?? ""))) return null;

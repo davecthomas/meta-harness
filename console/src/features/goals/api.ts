@@ -777,6 +777,10 @@ export const goalsApi = {
     }),
   goalAction: (id: string, action: "pause" | "resume" | "cancel" | "complete" | "reopen" | "sweep") =>
     send<unknown>(`/v1/goals/${id}/${action}`, { method: "POST" }, { changes: [{ kinds: ["goal", "task", "plan", "needs"], goal: id }] }),
+  // A sysadmin's Stop of another user's goal, for the reason they write (planner/goal_moves.py stop): it pauses as
+  // the owner's pause does.
+  stopGoal: (id: string, reason: string) =>
+    send<unknown>(`/v1/goals/${id}/stop`, { method: "POST", body: JSON.stringify({ reason }) }, { changes: [{ kinds: ["goal", "task", "plan", "needs"], goal: id }] }),
   // A goal that stopped after a stage goes on to the later stop its owner picked (planner/goal_types.py later_stops):
   // Improve, Plan, or Plan and build, which is the stop after build.
   nextStage: (id: string, stop: Stage) =>

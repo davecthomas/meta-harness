@@ -3,7 +3,7 @@ import { READS_AGAIN, readNow, useData, useDataEach } from "../../data";
 import { Refreshing } from "../../components/Refreshing";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ActionIcon, Button, Center, Group, Loader, Menu, Stack, Tabs, Text } from "@mantine/core";
-import { IconArrowBackUp, IconDownload, IconDots, IconListCheck, IconPlayerPause, IconPlayerPlay, IconX } from "@tabler/icons-react";
+import { IconArrowBackUp, IconDownload, IconDots, IconHandStop, IconListCheck, IconPlayerPause, IconPlayerPlay, IconX } from "@tabler/icons-react";
 import { GoalChanges } from "./GoalChanges";
 import { GOAL_TABS, openingTab, type GoalTabProps } from "./tabs";
 import { NeedMark, needTab, useTabNeeds } from "./tabs/needMarks";
@@ -14,6 +14,7 @@ import { RunningTimer } from "./RunningTimer";
 import { WatchLine } from "./WatchLine";
 import { planningOf } from "./watch";
 import { CancelGoal } from "./CancelGoal";
+import { StopGoal } from "./StopGoal";
 import { NoSuchRecord, readNotFound } from "../../components/NoSuchRecord";
 import { WaitsFor } from "./WaitsFor";
 import { GoalStanding } from "./GoalStanding";
@@ -39,8 +40,8 @@ import { may } from "./moves";
 // How the note of a refresh that failed starts, so the next one that works can take it away.
 const REFRESH_FAILED = "The goal could not be refreshed";
 
-// The command each served goal move's button runs (goalCommands.ts), under the command's label; raise_budget and
-// cancel have dialogs of their own. doing: what the button says from the click until the service answers.
+// The command each served goal move's button runs (goalCommands.ts), under the command's label; raise_budget, stop
+// and cancel have dialogs of their own. doing: what the button says from the click until the service answers.
 const MOVE_BUTTONS: Partial<Record<GoalMove, { command: Sends<"goalAction"> | Sends<"nextStage">; doing: string; icon: ReactNode; variant?: string }>> = {
   build: { command: GOAL.build, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
   improve_document: { command: GOAL.improve_document, doing: "Starting…", icon: <IconPlayerPlay size={16} /> },
@@ -267,6 +268,7 @@ export function GoalPage() {
   for (const move of headerMoves(goal.moves ?? [], goalNeeds)) {
     const button = MOVE_BUTTONS[move];
     if (move === "raise_budget") buttons.push({ key: move, label: buttonLabel(GOAL.raise_budget), icon: <IconPlayerPlay size={16} />, own: true, node: <ResumeBudget key={move} goalId={goal.id} goal={goal} /> });
+    else if (move === "stop") buttons.push({ key: move, label: buttonLabel(GOAL.stop), icon: <IconHandStop size={16} />, own: true, node: <StopGoal key={move} goalId={goal.id} /> });
     else if (button) {
       // The send says what it changes: the store reads the goal, its issues and the rest again before the control
       // lets go. A failure reaches the control's own useAction, which says it under the control.

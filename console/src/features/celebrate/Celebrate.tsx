@@ -8,6 +8,7 @@ import { seeded } from "../../brand/ink";
 import { reducedMotion } from "../../brand/motion";
 import { NAME } from "../../brand/Splash";
 import { celebrateApi, type Notice } from "./api";
+import { Notices } from "./Notices";
 import "./celebrate.css";
 
 // The brand's colors, for the confetti.
@@ -33,11 +34,13 @@ export const CONFETTI = (() => {
   }));
 })();
 
-// A milestone the person reached, such as their first merged pull request, celebrated once: the octopus comes
-// down from the top of the screen and throws confetti, over one line that names the milestone and links to it.
-// It is marked seen the moment it shows, so no other page or device shows it again. A mark that fails leaves it
-// due, and the next page the person opens shows it then. It stays until the person closes it. With the system's
-// reduced-motion setting on, the octopus and the line show still, with no confetti. Each due one shows in turn.
+// What the console tells the person once, from the one read of their notices. A milestone they reached, such as
+// their first merged pull request, is celebrated once: the octopus comes down from the top of the screen and throws
+// confetti, over one line that names the milestone and links to it. It is marked seen the moment it shows, so no
+// other page or device shows it again. A mark that fails leaves it due, and the next page the person opens shows it
+// then. It stays until the person closes it. With the system's reduced-motion setting on, the octopus and the line
+// show still, with no confetti. Each due one shows in turn. A notice that is not celebrated, such as a sysadmin's
+// stop of one of their goals, shows plainly at the top of every page until they close it (Notices.tsx).
 export function Celebrate() {
   const { data } = useData(celebrateApi.notices());
   const { act, busy } = useAction();
@@ -55,8 +58,13 @@ export function Celebrate() {
     void act((run) => run(celebrateApi.markNoticeSeen(next.key)));
   }, [data, showing, act]);
 
-  if (!showing) return null;
-  return <Celebration key={showing.key} notice={showing} busy={busy} close={close} />;
+  const plain = (data?.notices ?? []).filter((notice) => !notice.celebrate);
+  return (
+    <>
+      {showing && <Celebration key={showing.key} notice={showing} busy={busy} close={close} />}
+      <Notices notices={plain} />
+    </>
+  );
 }
 
 // One celebration on the screen, for the milestone it is given: the live one above, or a sysadmin's preview from
