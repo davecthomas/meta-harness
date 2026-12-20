@@ -580,6 +580,11 @@ def test_the_task_policy_is_a_kind_whose_parallel_limit_the_vm_caps(client, monk
     policy = client.get("/v1/config/task_policy").json()["document"]
     assert policy["max_parallel"] == 10
     assert client.get("/v1/config").json()["max_sandboxes"] == 12
+    # The spend ceilings' defaults and highest amounts, which the Task policy page's fields show.
+    assert client.get("/v1/config").json()["spend_ceilings"] == {
+        "max_goal_usd": {"default": "100.00", "most": "1000.00"},
+        "max_task_usd": {"default": "100.00", "most": "1000.00"},
+    }
     # No slots are kept for System health's goals: their tasks run in max_parallel's, as every task does.
     assert "default_system_parallel" not in client.get("/v1/config").json() and "system_parallel" not in policy
 

@@ -194,3 +194,80 @@ test("a refused save's reason about a remedy shows in that remedy's row", () => 
   const row = screen.getByText("remedies.retry must be a whole number from 0 to 3").closest("tr");
   expect(row?.querySelector("th")?.textContent).toContain("Retry a failed task");
 });
+
+const CEILINGS = { max_goal_usd: { default: "100.00", most: "1000.00" }, max_task_usd: { default: "100.00", most: "1000.00" } };
+
+// The staged document's spend ceilings, shown beside the view so a test reads what a field staged.
+function StagedCeilings({ start = POLICY }: { start?: Record<string, any> }) {
+  const [document, setDocument] = useState<Record<string, any>>(start);
+  const staging: Staging = { document, original: start, stage: (path, value) => setDocument(setIn(document, path, value)), reasons: () => [] };
+  return (
+    <>
+      <TaskPolicyView policy={document} maxSandboxes={8} staging={staging} ceilings={CEILINGS} />
+      <span data-testid="ceilings">{JSON.stringify({ goal: document.max_goal_usd ?? null, task: document.max_task_usd ?? null })}</span>
+    </>
+  );
+}
+
+const stagedCeilings = () => JSON.parse(screen.getByTestId("ceilings").textContent ?? "{}");
+
+test("the spend ceilings show their defaults when the policy leaves them out", () => {
+  render(
+    <MantineProvider theme={theme}>
+      <TaskPolicyView policy={POLICY} maxSandboxes={8} ceilings={CEILINGS} />
+    </MantineProvider>,
+  );
+  expect(screen.getByText("$100.00 per goal, the default")).toBeTruthy();
+  expect(screen.getByText("$100.00 per task, the default")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "What Most one goal may spend is" })).toBeTruthy();
+});
+
+test("the most one goal may spend edits in place: refused above the highest amount, staged to the cent, and emptied back to the default", async () => {
+  render(
+    <MantineProvider theme={theme}>
+      <StagedCeilings />
+    </MantineProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Edit Most one goal may spend" }));
+  fireEvent.change(screen.getByLabelText("Most one goal may spend"), { target: { value: "1200" } });
+  fireEvent.keyDown(screen.getByLabelText("Most one goal may spend"), { key: "Enter" });
+  expect(await screen.findByText("At most $1,000")).toBeTruthy();
+  expect(stagedCeilings().goal).toBeNull();
+
+  fireEvent.change(screen.getByLabelText("Most one goal may spend"), { target: { value: "300" } });
+  fireEvent.keyDown(screen.getByLabelText("Most one goal may spend"), { key: "Enter" });
+  expect(await screen.findByText("$300.00 per goal")).toBeTruthy();
+  expect(stagedCeilings()).toEqual({ goal: "300.00", task: null });
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit Most one goal may spend" }));
+  fireEvent.change(screen.getByLabelText("Most one goal may spend"), { target: { value: "" } });
+  fireEvent.keyDown(screen.getByLabelText("Most one goal may spend"), { key: "Enter" });
+  expect(await screen.findByText("$100.00 per goal, the default")).toBeTruthy();
+  expect(stagedCeilings().goal).toBeNull();
+});
+
+test("the most one task may spend shows a saved amount and takes a new one", async () => {
+  render(
+    <MantineProvider theme={theme}>
+      <StagedCeilings start={{ ...POLICY, max_task_usd: "150.00" }} />
+    </MantineProvider>,
+  );
+  expect(screen.getByText("$150.00 per task")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit Most one task may spend" }));
+  fireEvent.change(screen.getByLabelText("Most one task may spend"), { target: { value: "0" } });
+  fireEvent.keyDown(screen.getByLabelText("Most one task may spend"), { key: "Enter" });
+  expect(await screen.findByText("Set an amount above $0")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Most one task may spend"), { target: { value: "250.5" } });
+  fireEvent.keyDown(screen.getByLabelText("Most one task may spend"), { key: "Enter" });
+  expect(await screen.findByText("$250.50 per task")).toBeTruthy();
+  expect(stagedCeilings().task).toBe("250.50");
+});
+
+test("a service that serves no spend ceilings still offers the fields, naming no amount", () => {
+  render(
+    <MantineProvider theme={theme}>
+      <TaskPolicyView policy={POLICY} maxSandboxes={8} />
+    </MantineProvider>,
+  );
+  expect(screen.getAllByText("The default").length).toBe(2);
+});

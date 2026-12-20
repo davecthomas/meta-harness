@@ -3087,7 +3087,8 @@ The task policy holds limits for the whole deployment. `check_task_policy` in `c
 These control spending and base repair:
 
 - **Ceilings:** `max_task_usd` is the highest limit a task can have. `max_goal_usd` is the highest budget a goal can
-  have. Each is $100 by default and at most $1,000. A goal with no budget has no total cap.
+  have. Each is $100 by default and at most $1,000. A goal with no budget has no total cap. A sysadmin sets both on
+  Configuration's Task policy tab, where `GET /v1/config` supplies each default and highest amount (`spend_ceilings`).
 - **Task limits:** an issue's `Spend limit: $N` comes before `max_usd_by_size`. A task with neither gets $10. A size
   limit must be above 0. A save refuses one above `max_task_usd`, and a saved one above it is ignored. The shipped
   limits are $10, $25 and $50. At its next start the planner raises a stored one that still equals the earlier

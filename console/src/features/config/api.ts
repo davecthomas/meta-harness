@@ -69,11 +69,16 @@ export interface AiModelsPage {
   embedding: string;
 }
 
+// The task policy's spend ceilings, by key, as GET /v1/config serves them: each one's amount when the policy leaves
+// it out, and the highest a save takes. A service from before them serves none, and the fields then name no amount.
+export type SpendCeilings = Record<"max_goal_usd" | "max_task_usd", { default: string; most: string }>;
+
 // The config feature's calls; src/api.ts spreads them into `api`.
 export const configApi = {
   // max_sandboxes: the most sandboxes the deployment's VM holds, the ceiling on max_parallel; null when unset.
+  // spend_ceilings: the task policy's spend ceilings, each one's default and highest amount.
   configKinds: () =>
-    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null }>("/v1/config", { on: ["config"] }),
+    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; spend_ceilings?: SpendCeilings }>("/v1/config", { on: ["config"] }),
   configModels: () =>
     read<{ name: string; engine: string; model: string; status: string }[]>("/v1/config/models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
   // The harness images the deployment builds, which a profile's image is picked from; default: the image a
