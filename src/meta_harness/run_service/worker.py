@@ -136,9 +136,9 @@ async def main() -> None:
     except RuntimeError as err:
         print(f"[worker] the local repo settings are not usable: {err}", flush=True)
         sys.exit(1)
-    # The Advanced settings it reads, such as the spend limit of a task with no size: a stored value their check
-    # refuses falls back to its default, and the worker still starts.
-    advanced.check_settings()
+    # The Advanced settings it reads, the spend limit of a task with no size: a stored value their check refuses
+    # falls back to its default, and the worker still starts. Each task it loads reads the setting again.
+    advanced.check_settings(("default_task_usd",))
     # Which settings fell back to their default (fallback.py), for what needs the operator. A report that cannot
     # be recorded is printed; the worker still starts. It is sent again when a setting read while the worker runs
     # falls back or is fixed, so a sysadmin's save clears it with no restart.

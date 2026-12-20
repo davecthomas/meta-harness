@@ -94,16 +94,16 @@ def test_the_seed_copies_the_stored_task_policys_limits_by_size():
     }
 
 
-def test_the_seed_leaves_out_and_logs_a_stored_limit_its_check_refuses(caplog):
+def test_the_seed_leaves_out_and_logs_a_stored_size_its_check_refuses(caplog):
     with db.connect(autocommit=True) as conn:
         policy = {**POLICY, "max_task_usd": "30", "max_usd_by_size": {"small": "4.00", "large": "40.00"}}
         store._insert(conn, "task_policy", policy, "op@example.com", "an old limit above the ceiling", "edit", None)
         with caplog.at_level("WARNING", logger="meta_harness.settings"):
             seeded = store.active(conn, "advanced")
-    assert seeded["document"] == {}
+    # The size the check takes is copied; the one above the ceiling is left out and takes the limit with no size.
+    assert seeded["document"] == {"max_usd_by_size": {"small": "4.00"}}
     assert "left out" in caplog.text and "max_usd_by_size" in caplog.text
-    # The setting starts at its default: each size takes the limit with no size.
-    assert advanced.value("max_usd_by_size") == {}
+    assert advanced.value("max_usd_by_size") == {"small": Decimal("4.00")}
 
 
 def test_a_save_refuses_a_size_limit_above_the_most_one_task_may_spend_and_the_reverse(client):

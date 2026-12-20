@@ -177,7 +177,7 @@ def test_a_size_the_check_refuses_reads_as_left_out_and_the_others_are_kept(monk
     _documents(monkeypatch, {"advanced": {"max_usd_by_size": {"small": "5", "large": "150"}}, "task_policy": {}})
     assert advanced.value("max_usd_by_size") == {"small": Decimal("5")}
     entry = fallback.DEFAULTED["advanced.max_usd_by_size"]
-    assert entry["default"] == "each size takes the task spend limit with no size"
+    assert entry["default"] == "the task spend limit with no size for each size it cannot use"
     assert "Task spend limit by size" in entry["fix"]
 
 
@@ -202,18 +202,22 @@ def test_startup_reads_every_setting_and_never_stops_for_a_bad_one(monkeypatch):
     assert fallback.DEFAULTED == {}
 
 
-def test_the_seed_copies_a_value_the_check_takes_and_leaves_out_and_logs_one_it_refuses(monkeypatch, caplog):
+def test_the_seed_copies_each_size_the_check_takes_and_leaves_out_and_logs_one_it_refuses(monkeypatch, caplog):
     settled = {"task_policy": {**POLICY, "max_usd_by_size": {"small": "4.00", "medium": "9.00"}}}
     monkeypatch.setattr(store, "settled_document", lambda kind: settled[kind])
     assert advanced.seed() == {"max_usd_by_size": {"small": "4.00", "medium": "9.00"}}
 
     settled["task_policy"] = {**POLICY, "max_task_usd": "30", "max_usd_by_size": {"small": "4.00", "large": "40"}}
     with caplog.at_level("WARNING", logger="meta_harness.settings"):
-        assert advanced.seed() == {}
-        assert advanced.seed() == {}
+        assert advanced.seed() == {"max_usd_by_size": {"small": "4.00"}}
+        assert advanced.seed() == {"max_usd_by_size": {"small": "4.00"}}
     [logged] = [r for r in caplog.records if "left out" in r.getMessage()]
     assert "max_usd_by_size" in logged.getMessage() and "Task spend limit by size" in logged.getMessage()
+    assert '"large": "40"' in logged.getMessage() and '"small"' not in logged.getMessage()
     assert logged.levelno == logging.WARNING and logged.fix_at == "config:advanced"
+
+    settled["task_policy"] = {**POLICY, "max_task_usd": "30", "max_usd_by_size": {"large": "40"}}
+    assert advanced.seed() == {}
 
     settled["task_policy"] = {k: v for k, v in POLICY.items() if k != "max_usd_by_size"}
     assert advanced.seed() == {}
@@ -363,3 +367,22 @@ def test_a_plans_figures_take_the_spend_limit_of_each_size_from_the_advanced_set
         {"advanced": {"max_usd_by_size": {"small": "4.00", "large": "30.00"}}, "task_policy": {"max_parallel": 3}},
     )
     assert plan_api._limits({"id": "g-1"}) == ({"small": "2.00", "large": "30.00"}, 3)
+
+
+def test_a_service_checks_only_the_settings_it_names(monkeypatch):
+    _documents(monkeypatch, {"advanced": {"max_usd_by_size": {"small": "-1"}}, "task_policy": {}})
+    advanced.check_settings(("default_task_usd",))
+    assert fallback.DEFAULTED == {}
+
+
+def test_a_save_of_a_kind_the_settings_read_checks_them_again(monkeypatch):
+    documents = {"advanced": {"max_usd_by_size": {"small": "-1"}}, "task_policy": {}}
+    _documents(monkeypatch, documents)
+    advanced.check_settings()
+    assert "advanced.max_usd_by_size" in fallback.DEFAULTED
+
+    documents["advanced"] = {"max_usd_by_size": {"small": "4.00"}}
+    advanced.saved("trackers")
+    assert "advanced.max_usd_by_size" in fallback.DEFAULTED
+    advanced.saved("advanced")
+    assert fallback.DEFAULTED == {}

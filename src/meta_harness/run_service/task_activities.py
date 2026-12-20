@@ -105,10 +105,12 @@ def _spend_limit(task: dict) -> str:
     from meta_harness.config import store as config_store
 
     ceiling = config_store.task_spend_ceiling()
+    # Read for every task, so a fallback the worker listed clears at the next task it loads after a fix.
+    no_size = advanced.no_size_limit()
     if config_store.budget_policy(fresh=True) == "track":
         return f"{ceiling:.2f}"
     if not task["max_usd"]:
-        return f"{advanced.no_size_limit():.2f}"
+        return f"{no_size:.2f}"
     own = Decimal(str(task["max_usd"]))
     return f"{min(own, ceiling):.2f}" if own > ceiling else str(task["max_usd"])
 

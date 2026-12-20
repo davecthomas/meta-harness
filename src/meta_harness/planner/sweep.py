@@ -862,7 +862,7 @@ async def _take_in_one(
         )
         result.refused.append(issue.ref)
         return
-    # The issue's own limit, else the task policy's for its size; neither: the task has none, as before sizing.
+    # The issue's own limit, else the Advanced settings' for its size; neither: the task has none, as before sizing.
     max_usd = sizing.issue_limit(issue.body) or await asyncio.to_thread(config_store.max_usd_for_size, size)
     # What it waits on: what its own text names, and what its goal's plan says.
     waits = list(dict.fromkeys([*issue.depends_on, *((existing or {}).get("plan_depends_on") or [])]))

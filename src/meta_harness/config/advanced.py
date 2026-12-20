@@ -133,7 +133,7 @@ SETTINGS: dict[str, Setting] = {
             ),
             reads=("task_policy",),
             falls_to="default_task_usd",
-            said_default="each size takes the task spend limit with no size",
+            said_default="the task spend limit with no size for each size it cannot use",
         ),
         Setting(
             key="default_task_usd",
@@ -385,12 +385,20 @@ def no_size_limit() -> Decimal:
     return min(value("default_task_usd"), store.task_spend_ceiling())
 
 
-def check_settings() -> None:
-    """Reads every Advanced setting once, as a service that reads them starts, so a stored value the check refuses
-    is logged and listed in what needs the operator from the start. Never raises: the service starts on the
-    defaults."""
-    for key in SETTINGS:
+def check_settings(keys: tuple[str, ...] | None = None) -> None:
+    """Reads the Advanced settings a service uses once, as it starts, so a stored value the check refuses is logged
+    and listed in what needs the operator from the start. keys: the settings it reads, every one when None. A
+    service checks only what it reads again, or a setting it lists would stay listed after a sysadmin fixes it.
+    Never raises: the service starts on the defaults."""
+    for key in SETTINGS if keys is None else keys:
         value(key)
+
+
+def saved(kind: str) -> None:
+    """Reads every Advanced setting again after a save or rollback of a kind they read, so a fixed value leaves what
+    needs the operator at the save, not at its next use. The planner's configuration API calls it."""
+    if kind == KIND or kind in READS:
+        check_settings()
 
 
 def _wire(kind: str, number: Any) -> Any:
@@ -435,7 +443,8 @@ def served(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> dict[
 
 def seed() -> dict[str, Any]:
     """The kind's first version: each value that moved here (MOVED), copied from the kind it was in when this kind's
-    check takes it. One it refuses is logged and left out, so that setting starts at its default. Read with
+    check takes it, or for a size setting each size it takes. What it refuses is logged and left out, so the
+    setting uses its default there. Read with
     store.settled_document, which takes no lock: the seed may run inside the save that seeds those kinds on a fresh
     database. Where services read files, it is built from the files on each read."""
     from meta_harness.config import store
@@ -447,11 +456,24 @@ def seed() -> dict[str, Any]:
         source = others.get(kind) or {}
         if old not in source:
             continue
-        reasons = problems(SETTINGS[key], source[old], others)
-        if reasons:
-            _left_out(key, kind, old, source[old], reasons)
+        setting, given = SETTINGS[key], source[old]
+        reasons = problems(setting, given, others)
+        if reasons and setting.type == SIZES and isinstance(given, dict):
+            # Each size the check takes is copied, as a reader keeps the good sizes of a stored value.
+            most = setting.most(others)
+            kept = {
+                size: each
+                for size, each in given.items()
+                if size in ISSUE_SIZES and not _one(setting, setting.each, f"{key}.{size}", each, most)
+            }
+            _left_out(key, kind, old, {size: each for size, each in given.items() if size not in kept}, reasons)
+            if kept:
+                document[key] = kept
             continue
-        document[key] = source[old]
+        if reasons:
+            _left_out(key, kind, old, given, reasons)
+            continue
+        document[key] = given
     return document
 
 
@@ -465,7 +487,7 @@ def _left_out(key: str, kind: str, old: str, given: Any, reasons: list[str]) -> 
         return
     _LEFT_OUT.add((key, raw))
     log.warning(
-        "the Advanced settings left out %s's %s, %s, which their check refuses (%s): %s starts at its default. %s",
+        "the Advanced settings left out %s's %s, %s, which their check refuses (%s): %s uses its default there. %s",
         kind,
         old,
         raw,

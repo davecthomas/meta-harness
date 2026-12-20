@@ -2656,7 +2656,7 @@ don't count. The task policy's `max_goal_usd` caps the budget plus overage: $100
 **A task's limit** covers all its runs, including reviews and fixes. Spending starts again at zero when an operator
 sends the task back or starts it over, or when `renew` remakes it.
 
-- Under `block`, the limit is the task's own, or $10. It can't pass the task policy's `max_task_usd`: $100 by default,
+- Under `block`, the limit is the task's own, or Task spend limit with no size on the Advanced tab ($10 by default). It can't pass the task policy's `max_task_usd`: $100 by default,
   at most $1,000. The Task API refuses a higher limit (422).
 - At the ceiling, a task waits until someone raises the ceiling, then its limit. Its hold can also end with `end_hold`
   or after 24 hours. A running task keeps the limit it started with.

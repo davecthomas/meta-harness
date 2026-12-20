@@ -56,6 +56,12 @@ test("each setting shows its value, or the served default, in its section", () =
   expect(screen.getByRole("button", { name: "What Task spend limit with no size is" })).toBeTruthy();
 });
 
+test("an empty size shows the limit with no size held to the most one task may spend, as a task runs at it", () => {
+  show(<Staged start={{ max_usd_by_size: { small: "10.00" }, default_task_usd: "500.00" }} />);
+  expect(screen.getByText("Medium: $100.00 per task, the default")).toBeTruthy();
+  expect(screen.getByText("$500.00 per task")).toBeTruthy();
+});
+
 test("a service that serves no defaults still offers every field, naming no amount", () => {
   show(<Staged start={{}} served={null} />);
   expect(screen.getByText("The default")).toBeTruthy();

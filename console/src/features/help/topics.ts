@@ -772,7 +772,7 @@ export const TOPICS: Topic[] = [
       },
       { kind: "text", text: "To use an earlier version, find it in the history and press Make active. Then press Make active again to confirm. Running tasks keep most of the settings they started with. A new limit on parallel tasks applies when Muxxy next starts tasks." },
       { kind: "text", text: "Most one goal may spend and Most one task may spend are $100 unless you set them. You can set each up to $1,000. For a goal that watches a label, Most one goal may spend caps its budget per month." },
-      { kind: "text", text: "Each Advanced field shows its default until you set a value. Empty a field to use the default again. No size limit may pass Most one task may spend, and Muxxy holds Task spend limit with no size to it. A new limit applies to tasks that start after you save." },
+      { kind: "text", text: "Each Advanced field shows its default until you set a value. Empty a field to use the default again. No size limit may pass Most one task may spend, and Muxxy holds Task spend limit with no size to it. A new size limit applies to tasks Muxxy makes after you save. Task spend limit with no size applies to tasks that start after you save." },
       { kind: "text", text: "This Task policy setting is under Edit JSON:" },
       {
         kind: "terms",

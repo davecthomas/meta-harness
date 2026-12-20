@@ -475,6 +475,14 @@ def _deploy_state(run: code_hosts.CheckRun) -> str:
     return "stopped"
 
 
+def _config_saved(kind: str, document: dict[str, Any]) -> None:
+    """What the planner does after each configuration save or rollback: drops the tracker moves the save gave a
+    pick-up status, and reads the Advanced settings again when the save touched them, so a fixed value leaves what
+    needs the operator at once."""
+    filings.pickup_saved(kind, document)
+    advanced.saved(kind)
+
+
 def create_app(
     events: Events,
     tracker: Tracker,
@@ -1865,7 +1873,7 @@ def create_app(
         return reasons
 
     app.include_router(pickup_api.router(operator, bound_tracker))
-    app.include_router(config_api.router(lambda: app.state.pool, operator, events, in_use, filings.pickup_saved))
+    app.include_router(config_api.router(lambda: app.state.pool, operator, events, in_use, _config_saved))
 
     @app.get("/health")
     def health() -> dict[str, Any]:

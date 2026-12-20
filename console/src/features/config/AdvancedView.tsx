@@ -130,7 +130,9 @@ function sizesField(s: Staging, setting: AdvancedSetting, type: AdvancedType, kn
       {sizes.map((size, i) => {
         const set = each[size];
         const value = isSet(set) ? Number(set) : null;
-        const fallen = falls && isSet(s.document[falls]) ? s.document[falls] : defaults[size];
+        // A task runs at the limit falls_to names held to the setting's highest amount, so the default shows held.
+        const taken = falls && isSet(s.document[falls]) ? s.document[falls] : defaults[size];
+        const fallen = isSet(taken) && isSet(known?.most) && Number(taken) > Number(known?.most) ? known?.most : taken;
         const name = size.charAt(0).toUpperCase() + size.slice(1);
         const shown = value !== null ? `${name}: ${formatted(type, value)}${per}` : isSet(fallen) ? `${name}: ${formatted(type, fallen)}${per}, the default` : `${name}: the default`;
         return (
