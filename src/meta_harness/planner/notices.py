@@ -45,8 +45,8 @@ class Kind:
 
 
 KINDS: dict[str, Kind] = {
-    FIRST_MERGE: Kind("Your first pull request on Muxxy is merged:", True),
-    FIRST_GOAL_MET: Kind("Your first goal on Muxxy is met:", True),
+    FIRST_MERGE: Kind("Your first pull request on Muxxy merged:", True),
+    FIRST_GOAL_MET: Kind("You met your first goal on Muxxy:", True),
 }
 
 

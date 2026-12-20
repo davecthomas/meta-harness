@@ -122,8 +122,8 @@ def turn(events: Any, tasks: Any) -> int:
         found = conn.execute("SELECT position FROM planner.milestone_read").fetchone()
     if found is None:
         log.error(
-            "the milestones pass has no place in the event log to read from, so no milestone is celebrated. "
-            "Run mh migrate, which records it",
+            "the milestones pass has no place in the event log to start from, so Muxxy celebrates no one's "
+            "milestones. Run mh migrate, which records that place",
             extra={"problem": "setup"},
         )
         return 0

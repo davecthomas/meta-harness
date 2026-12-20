@@ -1,8 +1,9 @@
 import { NEEDS_YOU_ADDRESS } from "../features/overview/address";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { READS_AGAIN, useData } from "../data";
 import { Link, useNavigate } from "react-router-dom";
 import { ActionIcon, Anchor, Button, Divider, Group, Indicator, Loader, Popover, Stack, Text, Tooltip } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { IconInbox } from "@tabler/icons-react";
 import { api, goalTitle, type Task } from "../api";
 import { useAction } from "../action";
@@ -18,8 +19,10 @@ import { reviewLink, useReviewsInProgress, type ReviewRun } from "../features/ta
 
 // The header's inbox: the count of what needs the operator and the first few, from the same list the
 // Overview shows in full (features/overview/needsYou.ts), so the two never disagree. Below it, and not
-// counted: for a sysadmin, what Muxxy did on its own, each gone once opened; and the reviews agents have in
-// progress, which the operator may join, and need not.
+// counted: for a sysadmin, what happened that they should know, such as an issue Muxxy filed on its own or a
+// user's first sign-in, each gone once opened; and the reviews agents have in progress, which the operator may
+// join, and need not. An item the planner marks `notify` also shows as a notification on the page the moment it
+// arrives, until it is opened or closed.
 
 // How many of the list the popover shows before it sends the reader to all of it.
 const SHOWN = 6;
@@ -76,13 +79,21 @@ export function Inbox() {
     seen.current = new Set(items.map((i) => i.key));
   }, [items]);
 
-  // The same for each new item that informs, which the planner serves to a sysadmin alone.
+  // The same for each new item that informs, which the planner serves to a sysadmin alone. One it marks
+  // `notify` also shows on the page, whether or not browser notifications are on.
   useEffect(() => {
     if (items === null) return;
-    if (told.current && mayNotify(notify.current)) {
-      for (const item of informs) if (!told.current.has(item.key)) showNotice(item.title, item.key, open, item.href || item.to);
+    for (const item of told.current ? informs : []) {
+      if (told.current?.has(item.key)) continue;
+      if (mayNotify(notify.current)) showNotice(item.title, item.key, open, item.href || item.to);
+      if (item.notify) {
+        const id = `inform-${item.key}`;
+        notifications.show({ id, autoClose: false, message: <Inform item={item} open={openLatest} opened={() => notifications.hide(id)} /> });
+      }
     }
     told.current = new Set([...(told.current ?? []), ...informs.map((i) => i.key)]);
+    // One opened in the Inbox, or on another device, leaves the page too.
+    for (const key of told.current) if (!informs.some((i) => i.key === key)) notifications.hide(`inform-${key}`);
   }, [items, informs]);
 
   const count = items?.length ?? 0;
@@ -112,7 +123,7 @@ export function Inbox() {
           )}
           {informs.length > 0 && (
             <>
-              <Divider label="What Muxxy did, nothing needed from you" labelPosition="left" />
+              <Divider label="What happened, nothing needed from you" labelPosition="left" />
               {(allInforms ? informs : informs.slice(0, SHOWN)).map((item) => <Inform key={item.key} item={item} />)}
               <Group gap="sm">
                 {informs.length > SHOWN && !allInforms && (
@@ -175,21 +186,35 @@ function Item({ item }: { item: NeedsYouItem }) {
 
 // An item that informs: a link to what it is about, and no button. Opening it, in this tab or another (a middle
 // click), marks it read. It shows that it is being marked until the list drops it, and a mark that failed says
-// why under it.
-function Inform({ item }: { item: InformItem }) {
+// why under it. In a notification, which the page draws outside its router, an in-app link opens through `open`,
+// and `opened` closes the notification.
+function Inform({ item, open, opened: after }: { item: InformItem; open?: (to: string) => void; opened?: () => void }) {
   const marking = useAction();
-  const opened = () => void marking.act((run) => run(api.markInformsRead([item.key])));
+  const opened = () => {
+    void marking.act((run) => run(api.markInformsRead([item.key])));
+    after?.();
+  };
+  // A plain click opens it here; a click with a key held, or a middle click, is the browser's, as for any link.
+  const openHere = (event: MouseEvent) => {
+    if (open && event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) {
+      event.preventDefault();
+      open(item.to);
+    }
+    opened();
+  };
   return (
-    <Stack gap={2} data-testid={`inbox-informs-${item.key}`} aria-busy={marking.busy || undefined}>
+    <Stack gap={2} data-testid={`${open ? "notice" : "inbox"}-informs-${item.key}`} aria-busy={marking.busy || undefined}>
       <Group gap={6} wrap="nowrap">
         {item.href ? (
           <Anchor href={item.href} target="_blank" rel="noopener noreferrer" size="sm" onClick={opened} onAuxClick={opened}>{item.title}</Anchor>
+        ) : open ? (
+          <Anchor href={item.to} size="sm" onClick={openHere} onAuxClick={opened}>{item.title}</Anchor>
         ) : (
           <Anchor component={Link} to={item.to} size="sm" onClick={opened} onAuxClick={opened}>{item.title}</Anchor>
         )}
         {marking.busy && <Loader size={12} aria-label="Marking it read" />}
       </Group>
-      <Text size="sm" c="dimmed"><Said served={item.said} raw={item.what} /></Text>
+      {item.what && <Text size="sm" c="dimmed"><Said served={item.said} raw={item.what} /></Text>}
       {marking.failed && <Failed failure={marking.failed} />}
     </Stack>
   );

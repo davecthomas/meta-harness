@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
+import { Notifications } from "@mantine/notifications";
 import { afterEach, expect, test, vi } from "vitest";
 import { forgetNeeds } from "../features/overview/needsYou";
 import { changed } from "../data";
@@ -9,7 +10,8 @@ import { theme } from "../theme";
 import { saysOnce } from "../saysOnce";
 import { fakeTime, pass } from "../testClock";
 
-// The Inbox lists what Muxxy did on its own below the needs: a link, no button, not counted, gone once opened.
+// The Inbox lists what happened that a sysadmin should know below the needs: a link, no button, not counted, gone
+// once opened. One the planner marks `notify` also shows as a notification the moment it arrives.
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -262,6 +264,80 @@ test("a new item that informs shows a browser notification, as a new need does",
   await waitFor(() => expect(shown).toEqual(["could not write the update"]));
   // Still nothing counted.
   expect(screen.getByRole("button", { name: "Needs you, 0 items" })).toBeTruthy();
+});
+
+test("a user's first sign-in shows a sysadmin a notification that links to the Users page, once, and leaves once opened", async () => {
+  let informs: (typeof filed & { notify?: boolean })[] = [];
+  const marked: string[][] = [];
+  const signedIn = { key: "user_first_sign_in:9", kind: "first_sign_in", title: "Pat (pat@example.com) signed in to Muxxy for the first time.", what: "", to: "/sysadmin/users", href: "", notify: true, at: "2026-12-04T12:00:00Z" };
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/needs") return respond({ needs: [], count: 0, waiting: [], informs });
+    if (url === "/v1/sysadmin/informs/read") {
+      const keys: string[] = JSON.parse(String(init?.body)).keys;
+      marked.push(keys);
+      informs = informs.filter((i) => !keys.includes(i.key));
+      return respond({ read: keys.length });
+    }
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    if (url.startsWith("/v1/events")) return respond({ events: [] });
+    if (url.startsWith("/v1/me")) return respond({ notifications: false });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  function Where() {
+    return <span data-testid="where">{useLocation().pathname}</span>;
+  }
+  render(
+    <MantineProvider theme={theme} env="test">
+      <Notifications />
+      <MemoryRouter>
+        <Inbox />
+        <Where />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await screen.findByRole("button", { name: "Needs you, 0 items" });
+  expect(screen.queryByTestId("notice-informs-user_first_sign_in:9")).toBeNull();
+
+  // It arrives while the console is open: a notification shows, though browser notifications are off.
+  informs = [signedIn];
+  await act(() => changed({ kinds: ["needs"] }));
+  const notice = await screen.findByTestId("notice-informs-user_first_sign_in:9");
+  const link = within(notice).getByRole("link", { name: signedIn.title });
+  expect(link.getAttribute("href")).toBe("/sysadmin/users");
+  expect(screen.getByRole("button", { name: "Needs you, 0 items" })).toBeTruthy();
+
+  // A second read of the same list shows it no second time.
+  await act(() => changed({ kinds: ["needs"] }));
+  expect(screen.getAllByTestId("notice-informs-user_first_sign_in:9")).toHaveLength(1);
+
+  // Opening it goes to the Users page, marks it read and closes the notification.
+  fireEvent.click(link);
+  expect(screen.getByTestId("where").textContent).toBe("/sysadmin/users");
+  await waitFor(() => expect(marked).toEqual([["user_first_sign_in:9"]]));
+  await waitFor(() => expect(screen.queryByTestId("notice-informs-user_first_sign_in:9")).toBeNull());
+});
+
+test("a user who is not a sysadmin, served no item that informs, never gets the notification", async () => {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/needs") return respond({ needs: [], count: 0, waiting: [] });
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    if (url.startsWith("/v1/events")) return respond({ events: [] });
+    if (url.startsWith("/v1/me")) return respond({ notifications: true });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  render(
+    <MantineProvider theme={theme} env="test">
+      <Notifications />
+      <MemoryRouter>
+        <Inbox />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await screen.findByRole("button", { name: "Needs you, 0 items" });
+  await act(() => changed({ kinds: ["needs", "users"] }));
+  expect(document.querySelector("[data-testid^='notice-informs-']")).toBeNull();
 });
 
 test("a need to send a health problem to the self-healing goal carries its button, and a press sends it and reads the list again", async () => {

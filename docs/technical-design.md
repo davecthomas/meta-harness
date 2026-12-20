@@ -677,7 +677,9 @@ Open Meta-Harness for Converting Ideas to Deployed Code, at Scale", is the one p
 motion moves every point of the paths along each arm's centerline, so the color layers stay in register and the
 drawing at rest is the symbol. Its eyes follow the pointer, and a click near it swipes an arm or makes it ink. It
 plays each time its screen opens, and draws only while it is on screen and its tab is showing. With reduced motion on,
-nothing moves. The sign-in card works from the first paint.
+nothing moves. The sign-in card works from the first paint. The living octopus is one module, `brand/alive.ts`, which
+the splash and a [celebration](#milestones-and-notices) share, and every moving part of the brand asks
+`brand/motion.ts` whether the system wants reduced motion.
 
 **Where a task stands.** One table in `src/meta_harness/shown.py` gives each task a stage from its status and
 whether it has a pull request. Queued is `queued` or `blocked` with no pull request. Running is `running` or
@@ -2813,11 +2815,45 @@ For an admin, `GET /v1/needs` keeps System health's part in `kept.py`, dropped b
 id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the held tasks. Repo health gives each
 repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base.
 
-`GET /v1/needs` also serves `informs` to a sysadmin: what System health did on its own, such as an issue it filed
-or a goal it started. `planner/informs.py` decides each item from the event that records it. An item has a link
-and no action, is not counted, and leaves that sysadmin's Inbox once they open it or mark all read
-(`POST /v1/sysadmin/informs/read`, kept in `planner.inbox_read` for a week). The planner reads the last week's
-events by time (`GET /v1/events?since=`) at most once in 30 seconds for every sysadmin's poll.
+`GET /v1/needs` also serves `informs` to a sysadmin: what happened that they should know, such as an issue System
+health filed or a goal it started on its own, or a user's first sign-in. `planner/informs.py` decides each item from
+the event that records it. An item has a link and no action, is not counted, and leaves that sysadmin's Inbox once
+they open it or mark all read (`POST /v1/sysadmin/informs/read`, kept in `planner.inbox_read` for a week). The
+planner reads the last week's events by time (`GET /v1/events?since=`) once for every sysadmin and keeps the items
+in `kept.py` until an event of a kind they come from drops them, or 30 seconds at most.
+
+A user's first sign-in is one such item. When the edge reports a sign-in, `planner/users.py` `signed_in` sees that
+the user's last sign-in was empty before it and records `user_first_sign_in`, with their email and first name. The
+event names no goal and no owner, so its store tells it to sysadmins alone (`owners.event_clause`). The item reads
+"<name> (<email>) signed in to Muxxy for the first time." and links to the Users page. The planner marks it `notify`,
+so every sysadmin's open console shows it as a notification the moment it arrives, whatever their browser
+notification setting (`components/Inbox.tsx`). Opening it marks it read, as any item.
+
+### Milestones and notices
+
+What the console tells one person once is a notice: a row of `planner.user_notice` (`planner/notices.py`), with
+the person, a key that makes it once for them, its kind, what it links to, when it came due and when the console
+showed it. Its row rule (`row_rules.BY_OWNER`) lets each person read only their own. `GET /v1/me/notices` serves
+the caller's notices that are due, and `POST /v1/me/notices/seen` marks one seen and answers the rest, so a notice
+shows on the first page the person opens, on whichever device, and on no page after. Each kind in `notices.KINDS` holds the line
+that names it and whether the console celebrates it. Every notice for one person uses this store: the code that
+finds it calls `notices.add` with a kind of its own. `add` records `user_notice_due`, whose `owner` is the person,
+so only that person's console reads its notices again.
+
+The first two kinds are milestones (`planner/milestones.py`): a person's first merged pull request on Muxxy and
+their first goal met. Muxxy's own events decide them: `pull_request_merged`, which the Activity tab counts merges
+from, and `goal_met`. A goal's milestones are its owner's, and a sysadmin goal is nobody's. A pass (`milestones`,
+every 15 seconds, on the leader) reads those events after where it last read, kept in `planner.milestone_read`.
+It reads again the last 1,000 positions, as the event service's tail does, for an event that commits late. A
+person's first of each kind adds their notice; a later one adds nothing. So the pass acts on each event once, and
+no page reads the event log for it. The migration that made the store kept every milestone reached before it as already
+seen, and started the pass at the newest event then, so the console celebrates no merge from before the release.
+
+The console celebrates a due milestone (`features/celebrate/Celebrate.tsx`, mounted for every signed-in person).
+The octopus comes down from the top of the screen and throws confetti, over one line that names the milestone and
+links to the pull request or the goal. The console marks it seen the moment it shows, and it stays until the person
+closes it. A mark that fails leaves it due, so the next page shows it. With reduced motion on, the octopus and the
+line show still, with no confetti.
 
 ### Talk with Muxxy
 
@@ -4559,8 +4595,8 @@ Each says who is asking in two session settings, `muxxy.for_user` and `muxxy.adm
 works as the owner (`db.as_owner`). After each run it makes the role, grants it every schema's tables and sets the
 row rules (`row_rules.py`). The rules mirror `owners.py`: a user reads their own goals, and an admin also reads the
 sysadmin goals. A table that names a goal or a task shows the rows of the goals and tasks its reader may see. A
-table whose rows belong to one person (`BY_OWNER`), such as what Muxxy understood in their conversations, shows
-each person only their own, an admin included. Work that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
+table whose rows belong to one person (`BY_OWNER`), such as what Muxxy understood in their conversations or their
+notices, shows each person only their own, an admin included. Work that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
 System health or an admin's costs, reads as `Work.for_deployment`. A person's save that must look at every user's
 rows does so in one step of its own transaction (`db.step_as`), then reads as that person again. The rules hold reads only, because a rule on
 writes would refuse an insert that reads back a row its writer may not read. A write that returns its row is
@@ -5089,7 +5125,7 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   nothing changed. A send that got no answer reads again all it would change, then says to check the page
   before trying again. `data.test.tsx` fails a file that runs a described send any other way. Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
   the kinds in `CHANGED`): a task, an issue, a goal, the plan, the needs, spend, a report, a repo, an account, the
-  configuration, an outside system, the users, System health, or nothing. A type names a kind when a route a page
+  configuration, an outside system, the users, System health, a person's notices, or nothing. A type names a kind when a route a page
   reads answers differently once the event is recorded. `GET /v1/events/tail?shown=true` sends only the events
   that change something. Each line is the event's position, type, time, task and goal with `changes`, and it
   carries no payload, so a console can be told of a change it may not read. A person's own account events reach
@@ -5575,6 +5611,7 @@ name used more than once in the code has its module beside it.
 | `Turns` | none (dataclass) | Follows the model's replies in a conversation and says whether a turn that ended was its whole answer to what the person last said. |
 | `Took` | none (dataclass) | Holds what the planner made of one call in a conversation, and nothing the call was given. It names what the call was about (`Found`), the command, which of an amount and words it carried, and why it did not run. |
 | `Line` | none (dataclass) | One thing Muxxy understood in a conversation, with none of the words. It is both the `understood` frame and a row of `planner.talk_line`, and holds its sentence for the person (`says`). |
+| `Kind` (`planner/notices.py`) | none (dataclass) | One kind of notice for one person: the line that names it and whether the console celebrates it. |
 | `Sized` | none (dataclass) | Reports an issue's size, missing parts and suggested split. |
 | `Sound` | none (dataclass) | Separates a plan's sound part from what is left out. |
 | `SpecDraft` | none (dataclass) | Returns a goal title and statement drafted from a specification. |

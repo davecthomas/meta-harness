@@ -2,7 +2,8 @@
 
     GET /v1/needs    everything that waits on the operator now, most urgent first, and apart from it
                      (`waiting`) the work a system outside Muxxy holds, which waits on nobody, and
-                     (`informs`) for a sysadmin what Muxxy did on its own, which asks nothing (informs.py)
+                     (`informs`) for a sysadmin what happened that they should know, which asks nothing
+                     (informs.py)
     POST /v1/sysadmin/informs/read    marks informing items read, so they leave the sysadmin's Inbox
 
 The console once worked this out in seven places, each by its own rules: the browser for the Overview's list
@@ -565,8 +566,8 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any
         """Everything that needs the operator now, and how many: the one list the console's Needs you, its
         inbox and its counts are drawn from. `waiting` is apart from it: the work a system outside Muxxy holds,
         each item in a need's shape with `held_by`, the system's id. Nothing in it is asked of anyone, and it
-        is not counted. `informs` is apart too: for a sysadmin, what Muxxy did on its own, each with a link and
-        no action, until they read it. It is not counted either."""
+        is not counted. `informs` is apart too: for a sysadmin, what happened that they should know, each with a
+        link and no action, until they read it. It is not counted either."""
         (found, held), told = await asyncio.gather(
             asyncio.to_thread(gather_both, tasks, events), asyncio.to_thread(informing, events, who)
         )

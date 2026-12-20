@@ -5,6 +5,8 @@
 // for; the name stays on top (splash.css).
 // It is a joke, not a control: it never takes a click, and one cloud runs at a time.
 
+import { reducedMotion } from "./motion";
+
 // How long a cloud lasts from the first puff to the last trace, in seconds.
 export const INK_SECONDS = 18;
 // How long the octopus goes on letting ink out.
@@ -129,10 +131,6 @@ export function onBox(box: { left: number; top: number; width: number; height: n
 // Where the ink comes out, for an octopus in this box: under the middle of its body, between its arms.
 export function siphon(box: { left: number; top: number; width: number; height: number }): { x: number; y: number } {
   return { x: box.left + box.width / 2, y: box.top + box.height * 0.6 };
-}
-
-function reducedMotion(): boolean {
-  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 // Lets a cloud of ink out from (x, y), on screen coordinates. Returns false when a cloud is already out, or
