@@ -2817,16 +2817,20 @@ def create_app(
         status: str | None = None,
         limit: int = Query(100, ge=1, le=1000),
         offset: int = Query(0, ge=0),
+        mine: bool = False,
         who: str = Depends(operator),
     ) -> dict:
+        """One page of the goals the asker may see, newest first: their own, and for a sysadmin every user's.
+        mine: only the goals the asker may change (Only mine on the Goals page)."""
         with app.state.pool.connection() as conn:
-            goals, total = store.page_goals(conn, status.split(",") if status else None, limit, offset)
+            goals, total = store.page_goals(conn, status.split(",") if status else None, limit, offset, mine=mine)
         return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
 
     def rows(goals: list[dict]) -> list[dict]:
         """Each goal as every page shows it, from its stored row. The goal list and a goal's own read both serve
         this and nothing else builds it, so a page that reads one goal can put its row into every list that
         holds the goal."""
+        owner_names(goals)
         standings(goals)
         # What each goal has cost, the same total as its Spend section; unknown, with why, when unreadable.
         goal_costs.give(goals, *app.state.goal_costs.get())
@@ -2838,6 +2842,18 @@ def create_app(
         # (goal_types.give). Last, as the type columns go.
         goal_types.give(goals)
         return goals
+
+    def owner_names(goals: list[dict]) -> None:
+        """Give each goal its owner's name, `owner_name`, which a sysadmin's Goals page shows in its User column with
+        the owner's email (`owner`): the first name they signed in with, else their email. A goal no person owns
+        is named as its costs name it, such as Sysadmin (costs_api.payer_of)."""
+        people = [owners.owner_of(goal) for goal in goals if "@" in owners.owner_of(goal)]
+        with app.state.pool.connection() as conn:
+            names = users.first_names(conn, people) if people else {}
+        for goal in goals:
+            owner = owners.owner_of(goal)
+            payer = costs_api.payer_of(owner)
+            goal["owner_name"] = (names.get(owner) or owner) if "@" in payer else costs_api.PAYER_NAMES[payer]
 
     def standings(goals: list[dict]) -> None:
         """Give each goal its `standing` (goal_standing.of): whether it moves, is held, or waits on a person, from
@@ -3004,8 +3020,11 @@ def create_app(
         )
         # A goal that has had all the updates the configuration allows gets no more: trying again on every read
         # of the page only logged the same refusal every 15 seconds (2026-12-02). A raised limit lets it write.
-        # Only the copy that leads writes: while a deploy runs two, the other's facts may be gone by then.
-        if moved and passes.leads() and goal_id not in app.state.updates_writing and not capped:
+        # Only the copy that leads writes: while a deploy runs two, the other's facts may be gone by then. A reader
+        # who may not change the goal, such as a sysadmin reading another user's, writes nothing: the model is paid by
+        # whoever asks.
+        writes = passes.leads() and owners.changeable(goal)
+        if moved and writes and goal_id not in app.state.updates_writing and not capped:
             app.state.updates_writing.add(goal_id)
 
             async def rewrite() -> None:

@@ -264,7 +264,8 @@ def test_a_user_reads_a_repo_with_their_own_github_access_and_the_registry_alone
 
 def test_activity_reads_tasks_as_an_admin_for_a_sysadmin_and_as_the_user_for_anyone_else():
     """The task service lets an admin see tasks that belong to no goal, and only when the planner says the reader
-    is one (X-MH-For-Admin): the edge's role reaches the planner's own reads of tasks."""
+    is one (X-MH-For-Admin): the edge's role reaches the planner's own reads of tasks. A read says it only reads
+    (X-MH-For-Reading), so a sysadmin's read of every goal reaches the task service too."""
     seen: list[dict] = []
 
     class Spy(FakeTasks):
@@ -291,5 +292,7 @@ def test_activity_reads_tasks_as_an_admin_for_a_sysadmin_and_as_the_user_for_any
             ).status_code
             == 200
         )
-    assert admin_seen and all(h == {"X-MH-For": "root@example.com", "X-MH-For-Admin": "1"} for h in admin_seen)
-    assert seen and all(h == {"X-MH-For": "ana@example.com"} for h in seen)
+    assert admin_seen and all(
+        h == {"X-MH-For": "root@example.com", "X-MH-For-Admin": "1", "X-MH-For-Reading": "1"} for h in admin_seen
+    )
+    assert seen and all(h == {"X-MH-For": "ana@example.com", "X-MH-For-Reading": "1"} for h in seen)

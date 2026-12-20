@@ -1,8 +1,14 @@
-"""Who owns a goal, and who may see it.
+"""Who owns a goal, who may see it and who may change it.
 
 Every goal has one owner: the user who created it. Everything made for a goal (its plans, tasks, runs,
 events, costs) is its owner's. A console user reads and acts on their own goals only, and a goal they do not
 own answers as if it did not exist (docs/technical-design.md, "Users").
+
+A sysadmin also reads every other user's goal, with its tasks, events and costs, while their work only reads: a
+request whose method changes nothing (`reading`, which `work.Work.from_request` sets from the method). Any other
+request, Talk with Muxxy included, is a change, and a change is held to the goals its user may change
+(`may_change`): their own, and for a sysadmin the sysadmin goals. So no route that changes a goal can reach
+another user's, whatever it reads first.
 
 The check is held in one place. A service's request handling names who is asking (`work.Work.from_request`),
 once, where it reads the caller's identity. The stores read it (`asking`) and leave out what that user may not see. So a new
@@ -32,6 +38,8 @@ _admin: ContextVar[bool] = ContextVar("mh_asking_admin", default=False)
 # Whether this work named who it is for (meta_harness.work), nobody included. Work that never named anyone, such
 # as a loop a service starts, is told apart by it from a service's own request.
 _named: ContextVar[bool] = ContextVar("mh_asking_named", default=False)
+# Whether this work only reads: a request whose method changes nothing. A sysadmin's reading work reads every goal.
+_reading: ContextVar[bool] = ContextVar("mh_asking_reading", default=False)
 
 # The owner of a sysadmin goal. No console user can have it: a user signs in with an email, and the users' store
 # and the edge refuse it besides (planner/users.py, edge/directory.py).
@@ -55,7 +63,9 @@ def for_sysadmin(goal: dict[str, Any]) -> bool:
 # request sent neither, so the second answered as for a service's own work, with every user's rows: the
 # planner's search, activity and pull request routes read the task service that way and showed any user's
 # tasks. So every service-to-service client adds these (for_headers) and every service reads them (work.py).
-FOR_USER, FOR_ADMIN = "X-MH-For", "X-MH-For-Admin"
+# FOR_READING says the user's request only reads, so a sysadmin's read of another user's goal reads its tasks and
+# events from the next service too. A change sends none, and the next service holds it to the user's own goals.
+FOR_USER, FOR_ADMIN, FOR_READING = "X-MH-For", "X-MH-For-Admin", "X-MH-For-Reading"
 
 
 def for_headers() -> dict[str, str]:
@@ -63,7 +73,7 @@ def for_headers() -> dict[str, str]:
     who = asking()
     if who is None:
         return {}
-    return {FOR_USER: who, **({FOR_ADMIN: "1"} if asking_admin() else {})}
+    return {FOR_USER: who, **({FOR_ADMIN: "1"} if asking_admin() else {}), **({FOR_READING: "1"} if reading() else {})}
 
 
 # The names Muxxy's own services act under when they act for themselves: the Task Manager raising a held task's
@@ -84,6 +94,17 @@ def asking_admin() -> bool:
 def named() -> bool:
     """Whether this work named who it is for: a request, or a service's work for one owner. Nobody counts."""
     return _named.get()
+
+
+def reading() -> bool:
+    """Whether this work only reads: a request whose method changes nothing. Talk with Muxxy and every other
+    method change things."""
+    return _reading.get()
+
+
+def reads_every_goal() -> bool:
+    """Whether whoever is asking reads every goal now: a sysadmin whose work only reads (may_see)."""
+    return _admin.get() and _reading.get()
 
 
 def asking() -> str | None:
@@ -111,28 +132,38 @@ def owner_of_goal(goal_id: str | None) -> str:
     return str(row[0] or "") if row else ""
 
 
-def may_see(user: str, goal: dict[str, Any], admin: bool = False) -> bool:
-    """Whether this user may read or act on this goal: its owner, and for a sysadmin goal a sysadmin and
+def may_change(user: str, goal: dict[str, Any], admin: bool = False) -> bool:
+    """Whether this user may change this goal or act on it: its owner, and for a sysadmin goal a sysadmin and
     nobody else, its owner's name included."""
     if for_sysadmin(goal):
         return admin
     return owner_of(goal) == user.strip().lower()
 
 
-def _visible() -> str:
-    """What may_see says, as a SQL condition on planner.goal's own columns that takes the asking user once."""
-    mine = "lower(COALESCE(owner, created_by)) = %s"
-    if _admin.get():
-        return f"(({mine} AND audience IS DISTINCT FROM '{SYSADMIN}') OR audience = '{SYSADMIN}')"
-    return f"({mine} AND audience IS DISTINCT FROM '{SYSADMIN}')"
+def may_see(user: str, goal: dict[str, Any], admin: bool = False, reading: bool = False) -> bool:
+    """Whether this user may read this goal: whoever may change it, and a sysadmin whose work only reads, who reads
+    every goal. A change stays with whoever may_change says."""
+    return (admin and reading) or may_change(user, goal, admin)
 
 
-def goal_row_clause() -> tuple[str, list[str]] | None:
+def _visible(changes: bool = False) -> str:
+    """What may_see says, or with changes what may_change says, as a SQL condition on planner.goal's own columns
+    that takes the asking user once."""
+    mine = f"(lower(COALESCE(owner, created_by)) = %s AND audience IS DISTINCT FROM '{SYSADMIN}')"
+    if not _admin.get():
+        return mine
+    if reads_every_goal() and not changes:
+        # Every goal. The condition still takes the user once, as every caller passes it.
+        return f"({mine} OR TRUE)"
+    return f"({mine} OR audience = '{SYSADMIN}')"
+
+
+def goal_row_clause(changes: bool = False) -> tuple[str, list[str]] | None:
     """A SQL condition on planner.goal's own columns and its values, holding goals to those whoever is asking
-    may see. None for a service's own work, which reads every goal. Sharing later widens this as it widens
-    may_see."""
+    may see, or with changes to those they may change. None for a service's own work, which reads every goal.
+    Sharing later widens this as it widens may_see."""
     user = asking()
-    return None if user is None else (_visible(), [user])
+    return None if user is None else (_visible(changes), [user])
 
 
 def _my_goals() -> str:
@@ -210,7 +241,15 @@ def named_goal(goal: dict[str, Any]) -> str:
 
 
 def allowed(goal: dict[str, Any]) -> bool:
-    """Whether whoever is asking may see this goal: its owner, a sysadmin for a sysadmin goal, or a service's
-    own work."""
+    """Whether whoever is asking may see this goal: its owner, a sysadmin for a sysadmin goal and for every goal
+    while their work only reads, or a service's own work."""
     user = asking()
-    return user is None or may_see(user, goal, _admin.get())
+    return user is None or may_see(user, goal, _admin.get(), _reading.get())
+
+
+def changeable(goal: dict[str, Any]) -> bool:
+    """Whether whoever is asking may change this goal: its owner, a sysadmin for a sysadmin goal, or a service's
+    own work. What a person may do with a goal (goal_moves.moves) and what it asks of them (needs.for_reader)
+    follow from this."""
+    user = asking()
+    return user is None or may_change(user, goal, _admin.get())

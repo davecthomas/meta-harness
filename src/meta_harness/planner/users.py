@@ -101,6 +101,15 @@ def list_users(conn: psycopg.Connection) -> list[dict]:
         return [_user(row) for row in cur.fetchall()]
 
 
+def first_names(conn: psycopg.Connection, emails: list[str]) -> dict[str, str]:
+    """The first name each of these users signed in with, by email. One with none known, or no user, is left out."""
+    rows = conn.execute(
+        "SELECT email, first_name FROM planner.console_user WHERE email = ANY(%s) AND first_name IS NOT NULL",
+        (sorted(set(emails)),),
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
 def _other_admins(cur: psycopg.Cursor, email: str) -> int:
     cur.execute(
         "SELECT count(*) AS n FROM planner.console_user WHERE role = 'admin' AND status <> 'deprovisioned' "

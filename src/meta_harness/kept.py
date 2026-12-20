@@ -31,6 +31,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
+from meta_harness import owners
 from meta_harness.events.types import CHANGES
 
 log = logging.getLogger(__name__)
@@ -49,8 +50,10 @@ EVENT_KINDS = frozenset(kind for kinds in CHANGES.values() for kind in kinds)
 
 
 def audience(is_admin: bool, who: str) -> str:
-    """Who may see an answer: every user's work for an admin, and only their own for anyone else."""
-    return "admin" if is_admin else f"own:{who}"
+    """Who may see an answer: every user's work for an admin whose work only reads (owners.reads_every_goal), and
+    for anyone else only what they see themselves. An admin's change sees only the goals they may change, so an
+    answer built for one is theirs alone, and never the one their reads are served."""
+    return "admin" if is_admin and owners.reading() else f"own:{who}"
 
 
 @dataclass

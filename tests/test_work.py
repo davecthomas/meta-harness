@@ -7,7 +7,7 @@ from meta_harness import owners, user_keys, work
 from meta_harness.work import Work
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
-SETS = re.compile(r"\b_(asking|admin|named|payer|acts_as)\.(set|reset)\(")
+SETS = re.compile(r"\b_(asking|admin|named|reading|payer|acts_as)\.(set|reset)\(")
 
 
 def _state() -> tuple:
@@ -98,3 +98,34 @@ def test_only_work_sets_the_hidden_values():
         if path.name != "work.py" and SETS.search(path.read_text(encoding="utf-8"))
     )
     assert not found, f"say who the work is with meta_harness.work.Work, which alone sets these: {found}"
+
+
+def test_a_request_only_reads_by_its_method_and_a_service_reads_as_widely_only_when_the_user_did():
+    """A sysadmin reads every goal only while their work only reads (owners.reads_every_goal)."""
+    with Work.from_request("root@example.com", "admin", reading=True).run():
+        assert owners.reading() and owners.reads_every_goal()
+        assert owners.for_headers() == {"X-MH-For": "root@example.com", "X-MH-For-Admin": "1", "X-MH-For-Reading": "1"}
+        with work.current().own().run():
+            assert not owners.reading() and owners.asking_admin(), "their own work: the goals they may change"
+        assert work.current().reading
+    with Work.from_request("root@example.com", "admin").run():
+        assert not owners.reads_every_goal()
+    with Work.from_request("ana@example.com", "user", reading=True).run():
+        assert owners.reading() and not owners.reads_every_goal(), "only a sysadmin reads every goal"
+    # A service's request for the sysadmin: it reads as widely only when the sysadmin's own request only read.
+    assert Work.from_request("planner", None, "root@example.com", "1", reading=True, for_reading="1").reading
+    assert not Work.from_request("planner", None, "root@example.com", "1", reading=True).reading
+    assert not Work.from_request("planner", None, "root@example.com", "1", reading=False, for_reading="1").reading
+    assert not Work.from_request(None, reading=True).reading, "work for nobody reads everything already"
+
+
+def test_only_an_http_request_whose_method_changes_nothing_reads():
+    from meta_harness import inbound
+
+    class Connection:
+        def __init__(self, kind: str, method: str | None = None) -> None:
+            self.scope = {"type": kind, **({"method": method} if method else {})}
+
+    assert [inbound.only_reads(Connection("http", m)) for m in ("GET", "HEAD", "OPTIONS")] == [True] * 3  # type: ignore[arg-type]
+    assert not any(inbound.only_reads(Connection("http", m)) for m in ("POST", "PUT", "PATCH", "DELETE"))  # type: ignore[arg-type]
+    assert not inbound.only_reads(Connection("websocket")), "Talk with Muxxy changes goals over one"  # type: ignore[arg-type]

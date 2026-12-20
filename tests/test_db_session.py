@@ -50,10 +50,17 @@ def test_a_session_says_who_is_asking_and_a_connection_given_back_forgets_it(mig
         with db.session(autocommit=True) as conn:
             assert _said(conn) == (db.APP_ROLE, "ana@example.com", "")
     with db.session(Work.from_request("root@example.com", "admin"), autocommit=True) as conn:
-        assert _said(conn)[1:] == ("root@example.com", "1")
+        assert _said(conn)[1:] == ("root@example.com", "1") and _reading(conn) == ""
+    with db.session(Work.from_request("root@example.com", "admin", reading=True), autocommit=True) as conn:
+        assert _reading(conn) == "1", "a request whose method changes nothing says it only reads"
     with db.connect(autocommit=True) as conn:
         assert _said(conn)[1:] == ("", ""), "a connection given back reads as nobody named"
+        assert _reading(conn) == "", "and as no reader"
         assert _said(conn)[0] != db.APP_ROLE, "and works as the owner"
+
+
+def _reading(conn) -> str:
+    return conn.execute("SELECT current_setting(%s, true)", (db.READING,)).fetchone()[0] or ""
 
 
 @pytest.mark.db
@@ -113,6 +120,54 @@ def test_a_user_reads_only_their_own_goals_and_what_was_made_for_them(conn, migr
         "an admin also sees the sysadmin's goals and the deployment's own tasks, and no other user's"
     )
     assert seen(Work.for_deployment("a test")) == (set(ids), set(tasks), {my_task, their_task})
+
+
+@pytest.mark.db
+def test_a_sysadmin_reads_every_goal_and_its_tasks_only_while_their_work_only_reads(conn, migrated) -> None:
+    """A sysadmin reads every user's goal, and what was made for it, in a request whose method changes nothing
+    (owners.may_see). A change reads and writes only the goals they may change, and a user reads as before."""
+    root, ana = f"root-{uuid.uuid4().hex[:6]}@example.com", f"ana-{uuid.uuid4().hex[:6]}@example.com"
+    mine, hers, system = _goal(conn, root), _goal(conn, ana), _goal(conn, "system", "sysadmin")
+    my_task, her_task = _task(conn, mine), _task(conn, hers)
+    conn.execute(
+        "INSERT INTO tasks.task_message (task_id, actor, body, deliver) VALUES (%s, 'planner', 'hi', 'next')",
+        (her_task,),
+    )
+    conn.execute(
+        "INSERT INTO planner.talk_line (owner, conversation, ended, says) VALUES (%s, gen_random_uuid(), 'done', 'x')",
+        (ana,),
+    )
+    ids, tasks = [mine, hers, system], [my_task, her_task]
+
+    def seen(work: Work) -> tuple[set, set, set, int]:
+        with db.session(work, autocommit=True) as held:
+            goals = {r[0] for r in held.execute("SELECT id FROM planner.goal WHERE id = ANY(%s)", (ids,))}
+            found = {r[0] for r in held.execute("SELECT id FROM tasks.task WHERE id = ANY(%s)", (tasks,))}
+            said = {
+                r[0] for r in held.execute("SELECT task_id FROM tasks.task_message WHERE task_id = ANY(%s)", (tasks,))
+            }
+            talk = held.execute("SELECT count(*) FROM planner.talk_line WHERE owner = %s", (ana,)).fetchone()[0]
+        return goals, found, said, talk
+
+    assert seen(Work.from_request(root, "admin", reading=True)) == (set(ids), set(tasks), {her_task}, 0), (
+        "every goal, its tasks and what was said to them; never what belongs to one person alone"
+    )
+    assert seen(Work.from_request(root, "admin")) == ({mine, system}, {my_task}, set(), 0), "a change: as before"
+    assert seen(Work.from_request(root, "admin", reading=True).own()) == ({mine, system}, {my_task}, set(), 0)
+    assert seen(Work.from_request(ana, "user", reading=True)) == ({hers}, {her_task}, {her_task}, 1), (
+        "a user reads only their own, as before"
+    )
+    # A service that reads for the sysadmin reads as widely only when the sysadmin's own request only read.
+    passed = Work.from_request("planner", None, root, "1", reading=True, for_reading="1")
+    assert seen(passed)[0] == set(ids)
+    assert seen(Work.from_request("planner", None, root, "1", reading=True))[0] == {mine, system}
+
+    # A change by the sysadmin finds no row of another user's goal, so it changes nothing.
+    with db.session(Work.from_request(root, "admin"), autocommit=True) as held:
+        changed = held.execute("UPDATE planner.goal SET statement = 'changed' WHERE id = %s", (hers,)).rowcount
+        gone = held.execute("DELETE FROM tasks.task_message WHERE task_id = %s", (her_task,)).rowcount
+    assert (changed, gone) == (0, 0)
+    assert conn.execute("SELECT statement FROM planner.goal WHERE id = %s", (hers,)).fetchone()[0] != "changed"
 
 
 @pytest.mark.db

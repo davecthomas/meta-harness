@@ -82,26 +82,36 @@ def identify(
     """
 
     async def caller(
+        connection: HTTPConnection,
         key: str = Depends(auth.bearer),
         actor: str | None = Header(default=None, alias="X-MH-Actor"),
         role: str | None = Header(default=None, alias="X-MH-Role"),
         for_user: str | None = Header(default=None, alias=owners.FOR_USER),
         for_admin: str | None = Header(default=None, alias=owners.FOR_ADMIN),
+        for_reading: str | None = Header(default=None, alias=owners.FOR_READING),
     ) -> Caller:
         if own and (label := auth.label_for(key, own)):
             Work.from_request(None).begin()
             return Caller(label, service=False, actor=label)
         if label := auth.label_for(key, services):
             auth.not_system(actor)
+            reads = only_reads(connection)
             if always_a_user:
-                Work.from_request(actor, role if role is not None else "").begin()
+                Work.from_request(actor, role if role is not None else "", reading=reads).begin()
             else:
                 auth.not_system(for_user)
-                Work.from_request(actor, role, for_user, for_admin).begin()
+                Work.from_request(actor, role, for_user, for_admin, reading=reads, for_reading=for_reading).begin()
             return Caller(label, service=True, actor=actor or label, role=role)
         raise UnknownKey(unknown)
 
     return caller
+
+
+def only_reads(connection: HTTPConnection) -> bool:
+    """Whether a request only reads: an HTTP request whose method changes nothing (READS). What counts is the
+    method's alone, as for a deploy's lead (changes_wait_for_the_lead). A WebSocket is no read: Talk with Muxxy
+    changes goals over one."""
+    return connection.scope["type"] == "http" and connection.scope.get("method") in READS
 
 
 class Socket:
@@ -197,6 +207,7 @@ class NotReady(errors.MuxxyError):
 # lead go once its work has ended, within its unit's fifteen-second stop (deploy/vm/units), and the new copy takes
 # over what it left in a few seconds more.
 LEAD_WAIT_SECONDS = 30.0
+# The methods that change nothing: a request with one only reads (only_reads).
 READS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
@@ -214,7 +225,7 @@ async def changes_wait_for_the_lead(connection: HTTPConnection) -> AsyncIterator
     lead go only once none runs (passes.resign). A read and a WebSocket go on at once. What counts as a change is
     the method's alone: a header the caller sends never lets one through, so no client's mistake can run a change
     on both copies. Past LEAD_WAIT_SECONDS the caller is told to send it again."""
-    if connection.scope["type"] != "http" or connection.scope.get("method") in READS:
+    if connection.scope["type"] != "http" or only_reads(connection):
         yield
         return
     try:

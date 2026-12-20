@@ -8,7 +8,8 @@ hidden values stay as the carriers the stores and the model calls still read, un
 Made by:
 
 - `Work.from_request` in a service's request handling: the signed-in user the edge names, or the user a calling
-  service names, or a service's own work.
+  service names, or a service's own work. A request whose method changes nothing only reads (`reading`), and a
+  sysadmin's reading work reads every goal (owners.may_see).
 - `Work.for_goal` in a service's own work for one goal: it reads everything, the goal's owner's keys pay, and it
   acts on the code host as the goal's operator.
 - `Work.for_task` in an activity, which holds a task's id and no goal.
@@ -16,8 +17,8 @@ Made by:
 - `Work.for_deployment` for the deployment's own work, by name: it reads everything, the deployment's keys pay,
   and it acts as the GitHub App.
 
-`current()` is the work in effect, and `paid_by`, `acting` and `seen_by` make the next from it where one fact
-changes for a step. A workflow carries ids and never a `Work`.
+`current()` is the work in effect, and `paid_by`, `acting`, `seen_by` and `own` make the next from it where one
+fact changes for a step. A workflow carries ids and never a `Work`.
 """
 
 from __future__ import annotations
@@ -61,10 +62,19 @@ class Work:
     # The repo the work is about, which its model calls name to the gateway for its cost and log records (with the
     # payer as the user: user_keys.stamp). Empty: none, or several.
     repo: str = ""
+    # Whether the work only reads: a request whose method changes nothing. A sysadmin's reading work reads every
+    # goal; any other work is held to the goals its user may change (owners.may_change).
+    reading: bool = False
 
     @classmethod
     def from_request(
-        cls, actor: str | None, role: str | None = None, for_user: str | None = None, for_admin: str | None = None
+        cls,
+        actor: str | None,
+        role: str | None = None,
+        for_user: str | None = None,
+        for_admin: str | None = None,
+        reading: bool = False,
+        for_reading: str | None = None,
     ) -> Work:
         """A request's work.
 
@@ -72,17 +82,21 @@ class Work:
         on everything it forwards, and no service does. One with no role is a service's. It is for the user that
         service called for (for_user, for_admin) when it names one. With no such user, a service acting under its
         own name (owners.SERVICE_ACTORS) and a request naming nobody read everything. Any other actor is held to
-        their own goals. The user's keys pay, and the deployment's when there is no user."""
+        their own goals. The user's keys pay, and the deployment's when there is no user.
+
+        reading: the request's method changes nothing. A service's request for a user only reads when the user's
+        own request did too (for_reading), so a change never reads more through the service it calls."""
         named_actor = bool(actor and actor.strip())
         if named_actor and role is not None:
             user, admin = _name(actor), role == "admin"
         elif for_user and for_user.strip():
             user, admin = _name(for_user), for_admin == "1"
+            reading = reading and for_reading == "1"
         elif named_actor and not owners.is_service_actor(actor):
             user, admin = _name(actor), False
         else:
             user, admin = None, False
-        return cls(for_user=user, is_admin=admin, payer=user, payer_named=False)
+        return cls(for_user=user, is_admin=admin, payer=user, payer_named=False, reading=bool(user) and reading)
 
     @classmethod
     def for_goal(cls, goal: dict[str, Any]) -> Work:
@@ -123,11 +137,17 @@ class Work:
         """This work reading as another user. None: everything."""
         return dataclasses.replace(self, for_user=_name(user), is_admin=admin, named=True)
 
+    def own(self) -> Work:
+        """This work held to the goals its user may change, as a change is, though it only reads: for what asks a
+        person to act, and for their own Overview, which is written on their keys."""
+        return dataclasses.replace(self, reading=False)
+
     def _set(self) -> list[tuple[Any, Any]]:
         return [
             (owners._asking, owners._asking.set(self.for_user)),
             (owners._admin, owners._admin.set(self.is_admin)),
             (owners._named, owners._named.set(self.named)),
+            (owners._reading, owners._reading.set(self.reading)),
             (user_keys._payer, user_keys._payer.set(self.payer if self.payer_named else user_keys.UNNAMED)),
             (_acts_as, _acts_as.set(self.acts_as)),
             (user_keys._repo, user_keys._repo.set(self.repo)),
@@ -166,4 +186,5 @@ def current() -> Work:
         named=owners.named(),
         payer_named=payer_named,
         repo=user_keys._repo.get(),
+        reading=owners.reading(),
     )

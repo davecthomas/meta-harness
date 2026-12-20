@@ -31,13 +31,13 @@ def _goal(status: str = "active", autonomy: str = "standard", **fields) -> dict:
 @pytest.mark.parametrize("autonomy", AUTONOMY)
 def test_each_status_offers_its_owner_the_goals_controls_best_first_at_every_autonomy(autonomy):
     # Nothing here is a step Muxxy takes by itself at any level: each autonomy is offered the same.
-    assert goal_moves.for_goal(_goal("active", autonomy)) == ["pause", "cancel"]
-    assert goal_moves.for_goal(_goal("paused", autonomy, started_at=None)) == ["start", "cancel"]
-    assert goal_moves.for_goal(_goal("paused", autonomy)) == ["resume", "cancel"]
-    assert goal_moves.for_goal(_goal("stalled", autonomy)) == ["resume", "cancel"]
-    assert goal_moves.for_goal(_goal("planning", autonomy)) == ["cancel"]
-    assert goal_moves.for_goal(_goal("met", autonomy)) == ["reopen"]
-    assert goal_moves.for_goal(_goal("canceled", autonomy)) == ["reopen"]
+    assert goal_moves.for_goal(_goal("active", autonomy)) == ["pause", "cancel", "change", "follow_up"]
+    assert goal_moves.for_goal(_goal("paused", autonomy, started_at=None)) == ["start", "cancel", "change", "follow_up"]
+    assert goal_moves.for_goal(_goal("paused", autonomy)) == ["resume", "cancel", "change", "follow_up"]
+    assert goal_moves.for_goal(_goal("stalled", autonomy)) == ["resume", "cancel", "change", "follow_up"]
+    assert goal_moves.for_goal(_goal("planning", autonomy)) == ["cancel", "change", "follow_up"]
+    assert goal_moves.for_goal(_goal("met", autonomy)) == ["reopen", "follow_up"]
+    assert goal_moves.for_goal(_goal("canceled", autonomy)) == ["reopen", "follow_up", "delete"]
 
 
 @pytest.mark.parametrize("autonomy", AUTONOMY)
@@ -45,11 +45,21 @@ def test_a_goal_that_only_planned_offers_build_this_plan_once_its_plan_is_approv
     planned = _goal(
         "paused", autonomy, started_at=None, stops_after="plan", plan_approved_at="2026-12-04T15:00:00+00:00"
     )
-    assert goal_moves.for_goal(planned) == ["build", "cancel"]
+    assert goal_moves.for_goal(planned) == ["build", "cancel", "change", "follow_up"]
     # Paused while it still plans: its plan is not approved, so there is nothing to build yet.
-    assert goal_moves.for_goal(_goal("paused", autonomy, started_at=None, stops_after="plan")) == ["start", "cancel"]
+    assert goal_moves.for_goal(_goal("paused", autonomy, started_at=None, stops_after="plan")) == [
+        "start",
+        "cancel",
+        "change",
+        "follow_up",
+    ]
     # Once it builds, it is a goal like any other.
-    assert goal_moves.for_goal(_goal("active", autonomy, stops_after="build")) == ["pause", "cancel"]
+    assert goal_moves.for_goal(_goal("active", autonomy, stops_after="build")) == [
+        "pause",
+        "cancel",
+        "change",
+        "follow_up",
+    ]
 
 
 def test_a_goal_at_work_under_its_approved_plan_or_that_only_planned_may_plan_again():
@@ -67,9 +77,9 @@ def test_a_goal_at_work_under_its_approved_plan_or_that_only_planned_may_plan_ag
 @pytest.mark.parametrize("autonomy", AUTONOMY)
 def test_raising_the_budget_is_always_the_owners_and_comes_first_once_the_budget_stops_the_goal(autonomy):
     over = _goal("active", autonomy, max_usd="10", budget_block_at="11", cost_usd="10.50")
-    assert goal_moves.for_goal(over) == ["raise_budget", "pause", "cancel"]
+    assert goal_moves.for_goal(over) == ["raise_budget", "pause", "cancel", "change", "follow_up"]
     stopped = _goal("budget_exhausted", autonomy, max_usd="10", budget_block_at="11", cost_usd="11")
-    assert goal_moves.for_goal(stopped) == ["raise_budget", "cancel"]
+    assert goal_moves.for_goal(stopped) == ["raise_budget", "cancel", "change", "follow_up"]
     # A budget the deployment's policy only tracks stops nothing, so raising it is not asked.
     tracked = _goal("active", autonomy, max_usd="10", budget_policy="track", cost_usd="12")
     assert "raise_budget" not in goal_moves.for_goal(tracked)
@@ -78,7 +88,7 @@ def test_raising_the_budget_is_always_the_owners_and_comes_first_once_the_budget
 
 def test_a_goal_whose_work_an_outside_system_holds_still_offers_its_owner_only_the_goal_controls():
     held = _goal("active", standing={"state": "outside", "outside": "github_actions"})
-    assert goal_moves.for_goal(held) == ["pause", "cancel"]
+    assert goal_moves.for_goal(held) == ["pause", "cancel", "change", "follow_up"]
 
 
 def test_the_budget_alert_reads_the_spend_now_and_says_whether_the_budget_stops_the_goal():
@@ -103,7 +113,7 @@ def test_give_serves_the_moves_alert_and_phase_on_each_goal():
     goal_moves.give(goals)
     plan_pass.give(goals)
     assert goals[0]["planning"] and not goals[0]["ended"] and goals[1]["ended"] and not goals[1]["planning"]
-    assert goals[1]["moves"] == ["reopen"] and goals[0]["budget_alert"]["state"] == "ok"
+    assert goals[1]["moves"] == ["reopen", "follow_up"] and goals[0]["budget_alert"]["state"] == "ok"
     assert intake["planning"], "a watching goal's open intake shows its plan while the goal works"
 
 
@@ -194,7 +204,7 @@ def test_a_change_records_any_other_value_as_its_text_and_an_empty_one_as_null()
 
 def test_check_for_new_issues_is_offered_only_for_a_goal_that_watches_a_label():
     watch = {"repos": ["a/b"], "since": "2026-12-01T00:00:00+00:00", "stopped_at": None}
-    assert goal_moves.for_goal(_goal("active", watch=watch)) == ["sweep", "pause", "cancel"]
+    assert goal_moves.for_goal(_goal("active", watch=watch)) == ["sweep", "pause", "cancel", "change", "follow_up"]
     stopped = {**watch, "stopped_at": "2026-12-02T00:00:00+00:00"}
-    assert goal_moves.for_goal(_goal("active", watch=stopped)) == ["pause", "cancel"]
-    assert goal_moves.for_goal(_goal("paused", watch=watch)) == ["resume", "cancel"]
+    assert goal_moves.for_goal(_goal("active", watch=stopped)) == ["pause", "cancel", "change", "follow_up"]
+    assert goal_moves.for_goal(_goal("paused", watch=watch)) == ["resume", "cancel", "change", "follow_up"]

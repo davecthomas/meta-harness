@@ -310,14 +310,15 @@ def get(conn: psycopg.Connection, goal_id: str) -> dict:
     return _goal(row)
 
 
-def _seen(where: str, params: list) -> tuple[str, list]:
+def _seen(where: str, params: list, mine: bool = False) -> tuple[str, list]:
     """A goal query's condition and its values, held to the goals whoever is asking may see: all of them for
-    a service's own work, a console user's own for that user, and sysadmin goals for a sysadmin (owners.py)."""
-    found = owners.goal_row_clause()
+    a service's own work, a console user's own for that user, and sysadmin goals for a sysadmin, with every goal
+    while their work only reads (owners.py). mine: only the goals they may change."""
+    found = owners.goal_row_clause(changes=mine)
     if found is None:
         return where, params
-    mine, values = found
-    return (f"{where} AND {mine}" if where else f"WHERE {mine}"), [*params, *values]
+    held, values = found
+    return (f"{where} AND {held}" if where else f"WHERE {held}"), [*params, *values]
 
 
 def delete_canceled(conn: psycopg.Connection, owner: str, goal_ids: list[str]) -> tuple[list[str], dict[str, str]]:
@@ -366,12 +367,20 @@ def list_goals(conn: psycopg.Connection, statuses: list[str] | None = None) -> l
 
 
 def page_goals(
-    conn: psycopg.Connection, statuses: list[str] | None, limit: int, offset: int, deleted: bool = False
+    conn: psycopg.Connection,
+    statuses: list[str] | None,
+    limit: int,
+    offset: int,
+    deleted: bool = False,
+    mine: bool = False,
 ) -> tuple[list[dict], int]:
     """One page of goals, newest first, and how many match in all. A goal its owner deleted (goal_cleanup.py) is
-    left out unless deleted is set."""
+    left out unless deleted is set. mine: only the goals whoever is asking may change (owners.may_change), as the
+    Goals page's Only mine lists them; a sysadmin's list holds every user's goal without it."""
     conditions = (["status = ANY(%s)"] if statuses else []) + ([] if deleted else ["deleted_at IS NULL"])
-    where, params = _seen(f"WHERE {' AND '.join(conditions)}" if conditions else "", [statuses] if statuses else [])
+    where, params = _seen(
+        f"WHERE {' AND '.join(conditions)}" if conditions else "", [statuses] if statuses else [], mine
+    )
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"SELECT {ROW_COLUMNS} FROM planner.goal {where} ORDER BY created_at DESC, id LIMIT %s OFFSET %s",
@@ -454,7 +463,8 @@ def update(
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {ROW_COLUMNS} FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
         row = cur.fetchone()
-        if row is None or not owners.allowed(row):
+        # Only whoever may change the goal changes it: a sysadmin who reads every goal changes only their own.
+        if row is None or not owners.changeable(row):
             raise NotFound(goal_id)
         if only_if is not None and row["status"] != only_if:
             return _goal(row), {}

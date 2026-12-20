@@ -227,7 +227,8 @@ def test_an_unreadable_event_service_is_said_to_a_sysadmin_only():
         assert client.get("/v1/needs", headers=_as("ana@example.com", "user")).json()["needs"] == []
 
 
-def test_a_sysadmin_does_not_see_another_users_goals(edge):
+def test_a_sysadmin_reads_another_users_goal_and_is_asked_nothing_about_it(edge):
+    """A sysadmin reads every user's goal (owners.may_see), and what needs them is about the goals they may change."""
     from .test_planning import REPO
 
     body = {"statement": "Add exports", "repos": [REPO], "modality": "feature"}
@@ -235,8 +236,10 @@ def test_a_sysadmin_does_not_see_another_users_goals(edge):
     assert made.status_code == 201, made.text
     root = _as("root@example.com", "admin")
 
-    assert edge.get(f"/v1/goals/{made.json()['id']}", headers=root).status_code == 404
+    read = edge.get(f"/v1/goals/{made.json()['id']}", headers=root)
+    assert read.status_code == 200 and read.json()["moves"] == []
     assert all(n["goal_id"] != made.json()["id"] for n in edge.get("/v1/needs", headers=root).json()["needs"])
+    assert edge.get(f"/v1/goals/{made.json()['id']}", headers=_as("bo@example.com", "user")).status_code == 404
 
 
 def _grants(client, who: str, role: str, acts_as: str) -> list[dict]:

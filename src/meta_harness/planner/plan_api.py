@@ -357,9 +357,10 @@ def register(
         for it and then says the planner is still working: the collecting goes on, and the page asks again."""
         goal = load(goal_id)
         # Only the copy that leads collects: while a deploy runs two, the other shows the plan as it stands, and the
-        # page asks again (passes.lead).
+        # page asks again (passes.lead). A reader who may not change the goal, such as a sysadmin reading another
+        # user's, collects nothing either: the planner's sweep collects it.
         planning_ended = (plan_pass.planning(goal) or goal["status"] == "paused") and goal.get("plan_task_id")
-        if planning_ended and passes.leads():
+        if planning_ended and passes.leads() and owners.changeable(goal):
             collecting = passes.awaited(
                 "plan collecting",
                 planning.collect(goal, tasks, events, sizer=sizer, issues_of=issues_of, complete_of=complete_of),

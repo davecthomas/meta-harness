@@ -343,7 +343,8 @@ def test_a_goal_is_served_with_its_moves_and_its_issues_with_where_each_stands(a
     _sweep(api, goal)
 
     read = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
-    assert read["moves"][-1] == "cancel" and read["budget_alert"]["state"] == "ok" and read["ended"] is False
+    assert read["moves"][-3:] == ["cancel", "change", "follow_up"] and read["budget_alert"]["state"] == "ok"
+    assert read["ended"] is False
     listed = api.get("/v1/goals", headers=OPERATOR).json()["goals"]
     assert all("moves" in g and "budget_alert" in g for g in listed)
 

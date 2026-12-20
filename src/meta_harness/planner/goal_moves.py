@@ -3,7 +3,12 @@
 The goal's page once chose its own buttons from the goal's status in the browser (Pause for an active goal,
 Resume for a paused one, Raise budget by its own sum of spend), and the budget alert added up what was spent
 and decided whether the budget stops the goal. Those are the services' decisions, made once here and served
-with the goal: `moves` (best first), `budget_alert`, and the cancel dialog's counts (`cancel_effect`). What
+with the goal: `moves` (best first), `budget_alert`, and the cancel dialog's counts (`cancel_effect`).
+
+The moves are the viewer's. Whoever may change the goal (owners.changeable) gets every move its state allows
+(`for_goal`); anyone else gets none, such as a sysadmin reading another user's goal. The goal's page draws each of
+its controls only when that control's move is served, the header's buttons and the rest (`change` for its fields,
+issues, plan and settings), and the server holds every change to the same rule (owners.may_change). What
 canceling does to each task is one rule, `on_cancel`, which the cancel itself applies (sweep.cancel_goal_tasks),
 so the dialog counts what the cancel does.
 
@@ -24,7 +29,7 @@ import json
 from decimal import Decimal
 from typing import Any
 
-from meta_harness import shown
+from meta_harness import owners, shown
 from meta_harness.events.client import Events
 from meta_harness.planner import goal_types
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
@@ -43,6 +48,9 @@ MOVES = {
     "sweep": "Read the goal's issues from its tracker now, without waiting for its next regular read.",
     "pause": "Pause the goal: no new task starts until it is resumed.",
     "cancel": "Cancel the goal and end the work it has not finished.",
+    "change": "Change the goal until it is met or canceled: its title, description, issues, plan and settings.",
+    "follow_up": "Start a goal from what this goal leaves, or close the issues it left.",
+    "delete": "Delete the canceled goal from the Goals page.",
 }
 ENDED = ("met", "canceled")
 # A task in one of these has not started: canceling its goal cancels it, unless it holds a pull request.
@@ -166,10 +174,13 @@ def watching(goal: dict) -> bool:
 
 
 def for_goal(goal: dict) -> list[str]:
-    """The moves a person is offered for the goal now, best first: what moves it on, then the rest."""
+    """The moves the goal's state allows now, best first: what moves it on, then the rest, then the page's own:
+    change until it ends, follow_up in every state, and delete once it is canceled. A sysadmin goal is never
+    deleted: only its owner's canceled goals are (store.delete_canceled)."""
     status = goal.get("status") or ""
     if status in ENDED:
-        return ["reopen"]
+        deletes = status == "canceled" and not owners.for_sysadmin(goal)
+        return ["reopen", "follow_up", *(["delete"] if deletes else [])]
     first: list[str] = []
     # A goal that stopped after a stage offers a button for each later stop (goal_types.later_stops, stop_button),
     # and no Start or Resume. A goal that only planned and stops after build still offers its next stage's.
@@ -185,15 +196,21 @@ def for_goal(goal: dict) -> list[str]:
     rest = ["pause"] if status == "active" else []
     if status == "active" and watching(goal):
         rest.insert(0, "sweep")
-    return [*first, *rest, "cancel"]
+    return [*first, *rest, "cancel", "change", "follow_up"]
+
+
+def moves(goal: dict) -> list[str]:
+    """The moves whoever is asking may make with the goal now, best first: every move its state allows for
+    whoever may change it (owners.changeable), and none for anyone else."""
+    return for_goal(goal) if owners.changeable(goal) else []
 
 
 def give(goals: list[dict]) -> None:
-    """Put on each goal what the console draws of it without deciding: `moves`, `budget_alert`, and `ended`,
-    which says the page shows an ended goal. Called after the goal's cost is on it (goal_costs). The planning
-    phase is plan_pass.give's."""
+    """Put on each goal what the console draws of it without deciding: `moves` (the viewer's), `budget_alert`,
+    and `ended`, which says the page shows an ended goal. Called after the goal's cost is on it (goal_costs). The
+    planning phase is plan_pass.give's."""
     for goal in goals:
-        goal["moves"] = for_goal(goal)
+        goal["moves"] = moves(goal)
         goal["budget_alert"] = budget_alert(goal)
         goal["ended"] = goal.get("status") in ENDED
 

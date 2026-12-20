@@ -1317,11 +1317,16 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
     POST /v1/overview/ask {question, since?}
     """
 
+    # The Overview is the person's own: its report covers the goals they may change, as its refresh reads them
+    # (Overviews.refresh), and is written on their keys. So each route reads as their own work (Work.own), and a
+    # sysadmin's report holds no other user's goal though their reads do.
+
     @app.get("/v1/overview/spend-today")
     async def overview_spend_today(who: str = Depends(operator)) -> dict:
         """What every task the asker can see spent today (UTC), and the TOP_TASKS that cost the most: the figure
         the report's facts carry, from the same function, so the page and the report agree."""
-        return (await asyncio.to_thread(tasks_spent_today, overview.events)).served()
+        with work.current().own().run():
+            return (await asyncio.to_thread(tasks_spent_today, overview.events)).served()
 
     @app.get("/v1/overview/report")
     async def overview_report(
@@ -1333,14 +1338,15 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
             looked = _when(since) if since else None
         except ValueError as err:
             raise errors.YoursToFix("since must be a date and time, as ISO 8601") from err
-        try:
-            shown = await overview.report(looked)
-        except OverviewError as err:
-            raise errors.OutsideError(
-                f"the Overview report could not be read: {err}. Reload the page to try again"
-            ) from err
-        # What each goal in the report needs now, for the buttons on its rows.
-        return {**shown, "actions": await asyncio.to_thread(overview.actions, shown.get("report"))}
+        with work.current().own().run():
+            try:
+                shown = await overview.report(looked)
+            except OverviewError as err:
+                raise errors.OutsideError(
+                    f"the Overview report could not be read: {err}. Reload the page to try again"
+                ) from err
+            # What each goal in the report needs now, for the buttons on its rows.
+            return {**shown, "actions": await asyncio.to_thread(overview.actions, shown.get("report"))}
 
     @app.post("/v1/overview/ask")
     async def overview_ask(body: Question, who: str = Depends(operator)) -> dict:
