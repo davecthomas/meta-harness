@@ -801,7 +801,7 @@ export function NewGoal() {
                 {watching
                   ? "Start watching makes the goal active at once. Muxxy plans each issue as it comes in. Stop watching on the goal's page lets the goal finish what it holds and end."
                   : stopsBeforePlan
-                  ? `${startLabel} starts Muxxy's review of the document. ${improves ? "When a finding blocks, Muxxy fixes the document in a pull request and reviews it again. " : ""}The findings show on the goal's page. Muxxy plans nothing until you press Plan this document.`
+                  ? `${startLabel} starts Muxxy's review of the document. ${improves ? "When a finding blocks, Muxxy fixes the document in a pull request and reviews it again. " : ""}The findings show on the goal's page. Muxxy plans nothing until you press Plan or Plan and build there.`
                   : approvesItself(autonomy)
                   ? `${startLabel} starts ${startsFirst}. At ${AUTONOMY[autonomy].label} Muxxy approves the plan itself${untracked ? "" : `, creates its issues in ${trackerTitle}`}${plansOnly ? " and stops there" : " and starts the tasks"}. Choose another level to approve the plan yourself.`
                   : `${startLabel} starts ${startsFirst}. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`}

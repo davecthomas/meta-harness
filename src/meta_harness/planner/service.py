@@ -309,6 +309,13 @@ class CancelIn(BaseModel):
     close_issues: bool = False
 
 
+class NextIn(BaseModel):
+    """The stop a goal that stopped after a stage goes on to (goal_types.later_stops), as its owner picked it. None
+    for its next stage, as a page from before the pick sends it."""
+
+    stop: goal_types.Stop | None = None
+
+
 class LineCommentIn(BaseModel):
     path: str = Field(min_length=1)
     line: int = Field(ge=1)
@@ -2837,7 +2844,8 @@ def create_app(
                 goal["status"],
                 of_goal,
                 functools.partial(needs.of_goal, goal, of_goal),
-                stages.standing(goal),
+                stages.standing(goal, of_goal),
+                stages.stopped(goal),
             )
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
@@ -3012,6 +3020,9 @@ def create_app(
         if planned:
             # The panel's note under an update from before the approval names the step that is left.
             says["paused"] = says["planned"]
+        elif goal_types.ending(goal) is not None:
+            # A goal that stopped after a stage of its document is not paused: the note says it stopped there.
+            says["paused"] = says["stopped"]
         return {
             # True: the goal has moved since the latest update, which is shown as the one before, not as now.
             "stale": moved,
@@ -3377,14 +3388,18 @@ def create_app(
         return goal_types.as_served(goal)
 
     @app.post("/v1/goals/{goal_id}/resume")
-    async def resume(goal_id: str, who: str = Depends(operator)) -> dict:
+    async def resume(goal_id: str, body: NextIn | None = None, who: str = Depends(operator)) -> dict:
         """Make the goal active, but not a met or canceled one: that is reopen. Its first start, for a goal
         saved without starting, sweeps it at once. A goal that plans its own issues, with no approved plan
         yet, goes to planning instead, and its planning task starts. Build this plan never builds an older plan
         while a newer one waits: a goal that only planned with a newer plan goes to planning instead, for its
-        owner to approve that plan (goal_changes_apply.newer_plan)."""
+        owner to approve that plan (goal_changes_apply.newer_plan). A goal that stopped after a stage goes on to
+        the later stop the body names (goal_types.later_stops), else its next stage."""
         current = await asyncio.to_thread(load, goal_id)
-        if (moved := await document_flow.next_stage(current, who, flow)) is not None:
+        stop = body.stop if body is not None else None
+        if stop is not None and stop not in goal_types.later_stops(current):
+            raise errors.NotNow(plain_words.MOVED_ON)
+        if (moved := await document_flow.next_stage(current, who, flow, stop)) is not None:
             return moved
         if await asyncio.to_thread(has_newer_plan, current):
             goal = await plan_again(goal_id, who)

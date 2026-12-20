@@ -1,29 +1,62 @@
 import { Said } from "../../components/Said";
-import { Alert } from "@mantine/core";
-import { IconHandStop } from "@tabler/icons-react";
+import { Alert, Group, Stack, Text } from "@mantine/core";
+import { IconFlag, IconHandStop, IconProgress } from "@tabler/icons-react";
 import type { GoalStanding as Standing } from "../../api";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
-import { GOAL_BUDGET_NEEDS, type Need } from "./needActions";
+import { GOAL_BUDGET_NEEDS, NeedButton, type Need } from "./needActions";
+import { drawnBy } from "./needOwners";
 
-// A goal that is going nowhere says so at the top of its page, in the one sentence the planner serves for its
-// standing (planner/goal_standing.py). The planner reads that standing from the goal's needs, the one list, so it
-// waits on you exactly when the list below asks for something: each item there says what to do. A goal that is
-// moving, held (its status already says that) or done shows nothing here. One an outside system holds says that,
-// calmly.
+// Where the goal stands, at the top of its page, in the one sentence the planner serves for its standing
+// (planner/goal_standing.py). The planner reads that standing from the goal's needs, the one list, so it waits on you
+// exactly when the list asks for something. A goal working a stage of its document says what Muxxy does now and
+// what comes next at every stage, and one that stopped after a stage says how it ended, with a button for each later
+// stop (needOwners.ts: this line draws those needs, and no other part of the page does). Any other goal that is
+// moving, held or done shows nothing here. One an outside system holds says that, calmly.
 
 // The needs another part of the page says in full: the plan's, in the planner's panel, and the budget's, in
 // the budget alert.
 const SAID_ELSEWHERE: string[] = ["approve_plan", "fix_plan", "answer_plan", "accept_fix", ...GOAL_BUDGET_NEEDS];
 
-export function GoalStanding({ standing, needs = [] }: { standing: Standing | null | undefined; needs?: Pick<Need, "action">[] }) {
+export function GoalStanding({ standing, needs = [], goalId = "", label = null }: { standing: Standing | null | undefined; needs?: Need[]; goalId?: string; label?: string | null }) {
   const system = heldBy({ standing });
   if (system) return <Alert color="gray" variant="light" mb="md" data-testid="goal-waits-outside"><WaitsOnOutside system={system} /></Alert>;
-  if (!standing || standing.state !== "needs_you") return null;
-  // Every need is one another part of the page says in full: that part is the one to read.
-  if (needs.length > 0 && needs.every((need) => SAID_ELSEWHERE.includes(need.action ?? ""))) return null;
+  // The buttons this line draws: the needs no other part of the page draws (needOwners.ts).
+  const mine = needs.filter((need) => drawnBy(need.action) === "standing");
+  // A goal that speaks for a stage of its document, or stopped after one, says where it stands at every stage.
+  const atStage = !!standing?.stage || standing?.state === "stopped";
+  if (!standing && !mine.length) return null;
+  // The standing's sentence, or, from a planner that serves no standing for the goal, what its needs say.
+  const said = !standing ? (
+    mine.map((need) => <Text key={need.key ?? need.action} size="sm">{need.what}</Text>)
+  ) : standing.said ? (
+    <Said served={standing.said} />
+  ) : (
+    <><Said raw={standing.reason} inline /> <Said raw={standing.ask} inline /></>
+  );
+  const body = (
+    <Stack gap="xs" align="flex-start">
+      <div>{said}</div>
+      {mine.length > 0 && (
+        <Group gap="xs" wrap="wrap" data-testid="goal-standing-buttons">
+          {mine.map((need) => <NeedButton key={need.key ?? need.action} need={need} planning={false} goalId={goalId} label={label} onDone={() => undefined} />)}
+        </Group>
+      )}
+    </Stack>
+  );
+  if (standing?.state === "needs_you") {
+    // Every need is one another part of the page says in full: that part is the one to read.
+    if (!atStage && !mine.length && needs.length > 0 && needs.every((need) => SAID_ELSEWHERE.includes(need.action ?? ""))) return null;
+    return (
+      <Alert color="orange" title="This goal needs you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
+        {body}
+      </Alert>
+    );
+  }
+  if (!atStage && !mine.length) return null;
+  const stopped = standing?.state === "stopped" || !standing;
   return (
-    <Alert color="orange" title="This goal needs you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing">
-      {standing.said ? <Said served={standing.said} /> : <><Said raw={standing.reason} inline /> <Said raw={standing.ask} inline /></>}
+    <Alert color={stopped ? "cyan" : "blue"} variant="light" icon={stopped ? <IconFlag size={18} /> : <IconProgress size={18} />} mb="md" data-testid="goal-standing" data-state={standing?.state ?? "stopped"}>
+      {body}
     </Alert>
   );
 }

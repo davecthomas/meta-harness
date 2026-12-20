@@ -118,11 +118,11 @@ test("an action taken from the panel says the new update is on its way until the
   let release: () => void = () => undefined;
   const held = new Promise<void>((done) => (release = done));
   let sends = 0;
-  show([{ updates: [{ ...LATEST, needs_you: [{ what: "Build the plan.", ref: "", action: "build_plan" }] }], enabled: true, error: null }], true, () =>
+  show([{ updates: [{ ...LATEST, needs_you: [{ what: "Start the goal now.", ref: "", action: "resume" }] }], enabled: true, error: null }], true, () =>
     sends++ === 0 ? respond({}) : held.then(() => respond({ update: LATEST })),
   );
 
-  fireEvent.click(await screen.findByRole("button", { name: "Build this plan" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Start now" }));
   expect(await screen.findByTestId("planner-acted")).toBeTruthy();
   // The panel's own button waits, and does not say it is the one asking.
   const ask = screen.getByRole("button", { name: "Ask for an update" }) as HTMLButtonElement;

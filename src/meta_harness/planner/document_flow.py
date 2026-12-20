@@ -1,6 +1,6 @@
 """What follows the end of a stage of a goal's document, and the routes that end one.
 
-    GET  /v1/goals/{id}/document-review          the document's review as the goal's page shows it
+    GET  /v1/goals/{id}/document-review          the document's review as the goal's page shows it, with its story
     POST /v1/goals/{id}/document-review          Review again: Muxxy reads the document where it lives and reviews it
     POST /v1/goals/{id}/document-review/accept   Accept as it is: the goal goes on with the findings left open
     POST /v1/goals/{id}/document-improve         Improve the document, or Improve again: Muxxy fixes the document in a
@@ -13,8 +13,8 @@ goal_types.advance. When a stage ends, the goal
 - moves to improve, when its review leaves a fix and it stops after a stage past review (`review_ended`);
 - goes back to review once its fix merged (`improve_turn`), or on its owner's Review again (`back_to_review`);
 - stops at the stage it stops after, keeping how that stage ended, or moves on to its plan (`ended`);
-- runs its next stage on that stage's button, once it stopped after one: Improve this document, Plan this document
-  (`next_stage`).
+- runs on to the later stop its owner picks, once it stopped after one: Improve this document, Plan this document,
+  Plan and build this document (`next_stage`).
 
 The turns and these routes take what they need from the planner as one record (stage_deps.Deps). Every read of the
 document is told to the improve stage once the routes are added (`register`, document_improve.was_read).
@@ -27,7 +27,7 @@ from fastapi import Depends, FastAPI
 
 from meta_harness import errors, said
 from meta_harness.planner import document_fix, document_improve, document_lives, document_review, goal_types
-from meta_harness.planner import review_run
+from meta_harness.planner import document_story, review_run
 from meta_harness.planner.stage_deps import Deps
 
 
@@ -116,16 +116,26 @@ async def back_to_review(goal: dict, who: str, deps: Deps) -> dict:
     return moved
 
 
-async def next_stage(goal: dict, who: str, deps: Deps) -> dict | None:
-    """The next stage's button of a goal that stopped after a stage of its document (goal_types.next_stage), from
-    Resume: Improve this document moves its stop and its stage on to improve and fixes the document (`improve`), and it
-    stops again once the document is improved. Plan this document moves them on to plan and starts its planning run,
-    and approving its plan stops it again, "Planned", until Build this plan. Returns the goal as served, or None for a
-    goal whose next stage is no document's: Build this plan is the plan's."""
-    to = goal_types.next_stage(goal)
-    if to not in (goal_types.IMPROVE, goal_types.PLAN):
+async def next_stage(goal: dict, who: str, deps: Deps, stop: str | None = None) -> dict | None:
+    """The button of a later stop of a goal that stopped after a stage of its document (goal_types.later_stops), from
+    Resume. stop: the stop its owner picked, else its next stage (goal_types.next_stage). Improve this document moves
+    its stop and its stage on to improve and fixes the document (`improve`), and it stops again once the document is
+    improved. Plan this document moves them on to plan and starts its planning run, and approving its plan stops it
+    again, "Planned", until Build this plan. Plan and build this document moves its stage to plan and its stop to
+    build, so approving its plan builds it. Returns the goal as served, or None for a goal whose next stage is no
+    document's: Build this plan is the plan's.
+
+    Raises:
+        errors.NotNow: The stop is not one the goal offers now: another person or pass moved it first.
+    """
+    after = goal_types.next_stage(goal)
+    if after not in (goal_types.IMPROVE, goal_types.PLAN):
         return None
-    moved = await asyncio.to_thread(goal_types.advance, goal, to, who, deps.events)
+    stop = stop or after
+    if stop not in goal_types.later_stops(goal):
+        raise errors.NotNow(said.MOVED_ON)
+    to = goal_types.IMPROVE if stop == goal_types.IMPROVE else goal_types.PLAN
+    moved = await asyncio.to_thread(goal_types.advance, goal, to, who, deps.events, stop=stop)
     if moved is None:
         raise errors.NotNow(said.MOVED_ON)
     if to == goal_types.IMPROVE:
@@ -148,9 +158,10 @@ def register(app: FastAPI, operator: Callable[..., str], deps: Deps) -> None:
 
     @app.get("/v1/goals/{goal_id}/document-review")
     def document_review_read(goal_id: str, who: str = Depends(operator)) -> dict:
-        """The goal's document review, with every finding, as its page shows it."""
+        """The goal's document review, with every finding, as its page shows it, and what the document went through:
+        each review, what it found and what Muxxy did about it (document_story.of)."""
         deps.load(goal_id)
-        return {"review": document_review.current(goal_id)}
+        return {"review": document_review.current(goal_id), "story": document_story.of(goal_id)}
 
     @app.post("/v1/goals/{goal_id}/document-review")
     async def review_again(goal_id: str, who: str = Depends(operator)) -> dict:
