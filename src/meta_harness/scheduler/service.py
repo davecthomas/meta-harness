@@ -87,7 +87,9 @@ def create_app(
             await passes.resign()
 
     app = FastAPI(
-        title="meta-harness scheduler", lifespan=lifespan, dependencies=[Depends(inbound.changes_wait_for_the_lead)]
+        title="meta-harness scheduler",
+        lifespan=lifespan,
+        dependencies=[Depends(auth.held_to_table), Depends(inbound.changes_wait_for_the_lead)],
     )
     said.install_scrubber(app)
 
@@ -103,7 +105,7 @@ def create_app(
     def read_kill_switch(who: str = Depends(operator)) -> dict:
         return admission_module.kill_switch()
 
-    @app.post("/v1/kill-switch", dependencies=[Depends(auth.admin_only)])
+    @app.post("/v1/kill-switch")
     def change_kill_switch(body: KillSwitchIn, who: str = Depends(operator)) -> dict:
         if body.mode is None and body.engaged is None:
             raise errors.YoursToFix("give engaged, or a mode: stop, drain or off")

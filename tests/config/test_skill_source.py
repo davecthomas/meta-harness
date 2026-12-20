@@ -5,9 +5,10 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from meta_harness import auth
 from meta_harness import said as plain_words
 from meta_harness.config import api as config_api
 from meta_harness.config import skills
@@ -67,8 +68,9 @@ def origin(tmp_path: Path, monkeypatch) -> Path:
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    """The configuration API with no database: listing a repository reads none."""
-    app = FastAPI()
+    """The configuration API with no database: listing a repository reads none. It is held to the access table,
+    as every service's app is."""
+    app = FastAPI(dependencies=[Depends(auth.held_to_table)])
     plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     app.include_router(config_api.router(lambda: None, lambda: "op@example.com", Events()))
     with TestClient(app) as test_client:
@@ -145,8 +147,17 @@ def test_only_an_https_url_on_a_public_host_is_listed_and_git_is_never_run_for_a
 
 
 def test_only_an_admin_lists_a_repository(monkeypatch, client):
+    """Listing runs `git ls-remote` on any URL the asker names, so a GET asks change: a user and a Muxxy dev, who
+    read the skills, are refused it."""
     monkeypatch.setattr(skills, "git_source", lambda url, ref: pytest.fail("listed for a non-admin"))
 
-    response = client.get("/v1/config/skills/source", params={"url": URL}, headers={"X-MH-Role": "operator"})
-
-    assert response.status_code == 403
+    for role in ("user", "muxxy_dev"):
+        response = client.get(
+            "/v1/config/skills/source",
+            params={"url": URL},
+            headers={"X-MH-Role": role, "X-MH-Actor": "pat@example.com"},
+        )
+        assert response.status_code == 403, role
+        assert response.json()["detail"] == (
+            "pat@example.com can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin."
+        )

@@ -7,10 +7,10 @@ from datetime import UTC, date, datetime
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from meta_harness import db, migrations, said
+from meta_harness import auth, db, migrations, said
 from meta_harness.costs import api as costs_api
 from meta_harness.costs import compare, machine
 
@@ -124,15 +124,18 @@ def test_the_marks_are_the_changes_in_the_days_asked_for(clean):
     assert len(events.emitted) == 3, "each change is announced, and the first size is no change"
 
 
-def _app(admin: dict) -> FastAPI:
-    app = FastAPI()
+# A regular user, as the edge names one: the access table refuses them every area of these routes.
+USER = {"X-MH-Role": "user", "X-MH-Actor": "pat@example.com"}
+
+
+def _app() -> FastAPI:
+    app = FastAPI(dependencies=[Depends(auth.held_to_table)])
     said.install_scrubber(app)
-    costs_api.register(app, lambda: "dave@example.com", lambda: admin["yes"], Events(), object(), lambda goal_id: None)
+    costs_api.register(app, lambda: "dave@example.com", Events(), object(), lambda goal_id: None)
     return app
 
 
 def test_an_admin_records_an_earlier_change_and_both_charts_get_its_mark(clean):
-    admin = {"yes": True}
     change = {
         "changed_at": "2026-12-04T17:37:49Z",
         "machine_type": "n2-standard-48",
@@ -140,7 +143,7 @@ def test_an_admin_records_an_earlier_change_and_both_charts_get_its_mark(clean):
         "from_machine_type": "e2-standard-32",
         "from_slots": 12,
     }
-    with TestClient(_app(admin), raise_server_exceptions=False) as client:
+    with TestClient(_app(), raise_server_exceptions=False) as client:
         recorded = client.post("/v1/costs/sizes", json=change)
         assert recorded.status_code == 200, recorded.text
         assert recorded.json()["recorded"] is True
@@ -154,12 +157,11 @@ def test_an_admin_records_an_earlier_change_and_both_charts_get_its_mark(clean):
         assert client.post("/v1/costs/sizes", json={**change, "changed_at": "2099-01-01T00:00:00Z"}).status_code == 422
         assert client.post("/v1/costs/sizes", json={**change, "machine_type": "big one"}).status_code == 422
         assert client.post("/v1/costs/sizes", json={**change, "slots": 0}).status_code == 422
-        admin["yes"] = False
-        assert client.post("/v1/costs/sizes", json=change).status_code == 403
+        assert client.post("/v1/costs/sizes", json=change, headers=USER).status_code == 403
 
     app = FastAPI()
     said.install_scrubber(app)
-    compare.register(app, lambda: True, lambda: False)
+    compare.register(app, lambda: "dave@example.com", lambda: False)
     with TestClient(app) as client:
         compared = client.get("/v1/costs/harnesses", params=span).json()
     assert [m["machine_type"] for m in compared["marks"]] == ["n2-standard-48"]

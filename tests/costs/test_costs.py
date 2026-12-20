@@ -590,9 +590,7 @@ def test_a_restart_keeps_the_pace_of_the_cloud_warning(clean, monkeypatch, caplo
 
     def planner_turn() -> list[str]:
         """One harvest by a planner just started: a new app, with nothing kept from the one before."""
-        turn = costs_api.register(
-            FastAPI(), lambda: "dave@example.com", lambda: True, Events(), Tasks(TASKS), GOALS.get
-        )
+        turn = costs_api.register(FastAPI(), lambda: "dave@example.com", Events(), Tasks(TASKS), GOALS.get)
         caplog.clear()
         with caplog.at_level(logging.WARNING, logger="meta_harness.costs"):
             asyncio.run(turn())
@@ -944,7 +942,7 @@ def by_facts(clean, monkeypatch):
         )  # fmt: skip
     app = FastAPI()
     plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
-    costs_api.register(app, lambda: "dave@example.com", lambda: True, Events(), Tasks(TASKS), GOALS.get, lambda: FACTS)
+    costs_api.register(app, lambda: "dave@example.com", Events(), Tasks(TASKS), GOALS.get, lambda: FACTS)
     with TestClient(app) as client:
         yield client
 
@@ -1003,7 +1001,7 @@ def counted(clean, monkeypatch):
     monkeypatch.setattr(costs_api, "harvest_all", lambda *args, **kwargs: {})
     app = FastAPI()
     plain_words.install_scrubber(app)
-    costs_api.register(app, lambda: "dave@example.com", lambda: True, Events(), Tasks(TASKS), GOALS.get, facts)
+    costs_api.register(app, lambda: "dave@example.com", Events(), Tasks(TASKS), GOALS.get, facts)
     with TestClient(app) as client:
         yield client, gathered
 
@@ -1039,7 +1037,7 @@ def test_an_answer_without_the_tasks_facts_is_not_kept(clean, monkeypatch):
 
     app = FastAPI()
     plain_words.install_scrubber(app)
-    costs_api.register(app, lambda: "dave@example.com", lambda: True, Events(), Tasks(TASKS), GOALS.get, facts)
+    costs_api.register(app, lambda: "dave@example.com", Events(), Tasks(TASKS), GOALS.get, facts)
     with TestClient(app) as client:
         without = client.get("/v1/costs", params=SPAN).json()
         assert without["delivered"] is None
@@ -1074,7 +1072,7 @@ def hourly(clean, monkeypatch):
         model_source.harvest(conn, events, TASKS.get, GOALS.get, hourly=True)
     app = FastAPI()
     plain_words.install_scrubber(app)
-    costs_api.register(app, lambda: "dave@example.com", lambda: True, Events(), Tasks(TASKS), GOALS.get, lambda: FACTS)
+    costs_api.register(app, lambda: "dave@example.com", Events(), Tasks(TASKS), GOALS.get, lambda: FACTS)
     with TestClient(app) as client:
         yield client
 
@@ -1187,7 +1185,7 @@ def test_a_cost_no_person_named_is_the_sysadmins_for_a_system_health_goal_and_ot
         model_source.harvest(conn, events, tasks.get, goals.get)
     app = FastAPI()
     plain_words.install_scrubber(app)
-    costs_api.register(app, lambda: "dave@example.com", lambda: True, Events(), Tasks(tasks), goals.get, lambda: FACTS)
+    costs_api.register(app, lambda: "dave@example.com", Events(), Tasks(tasks), goals.get, lambda: FACTS)
     with TestClient(app) as client:
         found = client.get("/v1/costs", params={**SPAN, "source": "model", "group_by": "operator"}).json()
         assert {s["key"]: s["total"] for s in found["series"]} == {

@@ -24,14 +24,14 @@ Every figure changes only when a harvest writes rows, so each answer is kept unt
 the tasks' labels and outcomes, slow to gather from the Task API and the event service, are gathered once a
 harvest rather than on every request.
 
-Who sees what is decided here, from the role the edge names, not by the console: an admin sees every source
-and every goal; anyone else sees only the model cost of their own work, the tasks of the goals they created.
+Who sees what is the access table's (access_levels.py), from the role the edge names, not the console's: a role that
+reads COSTS, the sysadmin's, sees every source and every goal; anyone else sees only the model cost of their own work,
+the tasks of the goals they created. The routes marked (admins) above are their areas' alone.
 
 The routes are registered on the planner's app and the loop runs in its process, as the configuration API
 does, until the cost service has a process of its own.
 """
 
-from meta_harness import inbound
 from meta_harness import access_levels, kept
 from meta_harness import owners
 from meta_harness import errors
@@ -317,33 +317,40 @@ def record_size(events: Any) -> None:
             restart.settle(conn, runs.machine_type, now)
 
 
-def _reading(is_admin: bool) -> AbstractContextManager[Any]:
-    """An admin's costs are every goal's, read as the deployment past each user's row rules (row_rules.py);
-    anyone else's are read as themselves."""
-    return Work.for_deployment("an admin's costs of every goal").run() if is_admin else nullcontext()
+def _everyones() -> bool:
+    """Whether whoever is asking reads every user's costs and the cloud bill (access_levels.COSTS): a sysadmin, and
+    an operator's key. Anyone else reads the model cost of their own work, as Performance shows it."""
+    return owners.reads_area(access_levels.COSTS)
 
 
-def _audience(is_admin: bool, who: str) -> str:
-    """Who may see a cost answer (kept.audience): an admin, or an operator's key, sees every goal's; anyone else, by
+def _reading(everyones: bool) -> AbstractContextManager[Any]:
+    """Every user's costs are every goal's, read as the deployment past each user's row rules (row_rules.py); a
+    person's own are read as themselves."""
+    return Work.for_deployment("an admin's costs of every goal").run() if everyones else nullcontext()
+
+
+def _audience(everyones: bool, who: str) -> str:
+    """Who may see a cost answer (kept.audience): one for whoever reads every user's costs, and anyone else's by
     their role."""
-    return kept.audience(access_levels.ADMIN if is_admin else owners.asking_role(), who)
+    return kept.audience(access_levels.ADMIN if everyones else owners.asking_role(), who)
 
 
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    admin: Callable[..., bool],
     events: Any,
     tasks: Any,
     goal: Callable[[str], dict | None],
     facts: Callable[[], dict[str, dict]] = dict,
 ) -> Callable[[], Any]:
-    """Adds the cost routes. admin answers whether the caller is one. facts gives each task's issue labels and
-    pull request outcome, {task id: {"labels": [...], "outcome": ...}}. Returns one turn of the harvest, for the service to repeat."""
+    """Adds the cost routes. The access table holds who reaches each (access_levels.COSTS, SCALE and
+    HARNESS_COMPARISON, through every service's app: auth.held_to_table), and the costs over time hold every user's
+    costs to whoever reads COSTS. facts gives each task's issue labels and pull request outcome, {task id: {"labels":
+    [...], "outcome": ...}}. Returns one turn of the harvest, for the service to repeat."""
 
     answers = kept.Answers()
     known_facts = Facts(facts)
-    compare.register(app, admin, lambda: bool(environment.MH_BILLING_EXPORT_TABLE().strip()))
+    compare.register(app, operator, lambda: bool(environment.MH_BILLING_EXPORT_TABLE().strip()))
 
     def delivered(first: date, last: date) -> int | None:
         """The tasks with costs from first to last whose pull request merged; None when the tasks' outcomes
@@ -357,8 +364,8 @@ def register(
             in_view = store.tasks(conn, first, last, {})
         return sum(1 for task_id in in_view if (known.get(task_id) or {}).get("outcome") == "merged")
 
-    scale.register(app, admin, delivered)
-    restart.register(app, operator, admin)
+    scale.register(app, operator, delivered)
+    restart.register(app, operator)
 
     def harvest_now(force: bool = False) -> dict[str, Any]:
         """Harvest every source as the deployment's own work, an admin's harvest too: it reads every task and
@@ -373,21 +380,13 @@ def register(
         await asyncio.to_thread(harvest_now)
 
     @app.post("/v1/costs/harvest")
-    def harvest(who: str = Depends(operator), is_admin: bool = Depends(admin)) -> dict:
-        if not is_admin:
-            raise inbound.NotAllowed(
-                f"{who} is not an admin, and only an admin may refresh the costs. Ask an admin to do it"
-            )
+    def harvest(who: str = Depends(operator)) -> dict:
         return {"harvested": harvest_now(force=True)}
 
     @app.post("/v1/costs/sizes")
-    def add_size(body: SizeChange, who: str = Depends(operator), is_admin: bool = Depends(admin)) -> dict:
+    def add_size(body: SizeChange, who: str = Depends(operator)) -> dict:
         """Records a change of the VM's size that took effect before the planner recorded sizes, as Google
         Cloud's audit log shows it, so the cost charts draw its line. Returns the change as a chart's mark."""
-        if not is_admin:
-            raise inbound.NotAllowed(
-                f"{who} is not an admin, and only an admin may record a change of the VM's size. Ask an admin"
-            )
         at = body.changed_at if body.changed_at.tzinfo else body.changed_at.replace(tzinfo=UTC)
         if at > datetime.now(UTC):
             raise errors.YoursToFix(
@@ -414,24 +413,24 @@ def register(
         start: date | None = Query(default=None, alias="from"),
         end: date | None = Query(default=None, alias="to"),
         who: str = Depends(operator),
-        is_admin: bool = Depends(admin),
     ) -> dict:
         """What each goal's model cost is made of over the days, most expensive goal first: its task runs,
-        reviews, fixes, planning, narratives and writing pass (`parts`, by kind) and their `total`. An admin
-        sees every goal; anyone else, the goals their own work was for."""
+        reviews, fixes, planning, narratives and writing pass (`parts`, by kind) and their `total`. Whoever reads
+        every user's costs sees every goal; anyone else, the goals their own work was for."""
+        everyones = _everyones()
         last = end or datetime.now(UTC).date()
         first = start or last - timedelta(days=29)
         if first > last or (last - first).days > MAX_DAYS:
             raise errors.YoursToFix(f"give a span of 1 to {MAX_DAYS} days")
         return answers.answer(
             _asked("goals", first=first, last=last),
-            _audience(is_admin, who),
-            lambda: (_goal_costs(first, last, who, is_admin), True),
+            _audience(everyones, who),
+            lambda: (_goal_costs(first, last, who, everyones), True),
         )
 
-    def _goal_costs(first: date, last: date, who: str, is_admin: bool) -> dict:
-        with _reading(is_admin), db.session(autocommit=True) as conn:
-            rows = store.by_goal(conn, first, last, None if is_admin else who)
+    def _goal_costs(first: date, last: date, who: str, everyones: bool) -> dict:
+        with _reading(everyones), db.session(autocommit=True) as conn:
+            rows = store.by_goal(conn, first, last, None if everyones else who)
         found: dict[str, dict] = {}
         for goal_id, item, usd in rows:
             entry = found.setdefault(goal_id, {"goal_id": goal_id, "parts": {}, "total": 0.0})
@@ -469,12 +468,11 @@ def register(
         label: str | None = None,
         outcome: str | None = None,
         who: str = Depends(operator),
-        is_admin: bool = Depends(admin),
     ) -> dict:
         """Costs from one day to another, in buckets, as one series per value of group_by, within the filters:
         the buckets, the series most expensive first, the totals, the change from the same number of days
         before (none when too little was spent then to compare), the linear trend, the most expensive tasks,
-        and what each source is. An admin sees everything; anyone else, the
+        and what each source is. Whoever reads every user's costs sees everything; anyone else, the
         model cost of their own work. label and outcome keep the costs of the tasks whose issue carries one
         of the labels, or whose pull request has one of the outcomes."""
         last = end or datetime.now(UTC).date()
@@ -493,7 +491,8 @@ def register(
             "activity": activity_is,
         }
         filters = {name: [v for v in value.split(",") if v] for name, value in given.items() if value}
-        if not is_admin:
+        everyones = _everyones()
+        if not everyones:
             # Their own AI work, and nothing of the deployment's other costs.
             filters["source"] = ["model"]
             filters["operator"] = [who]
@@ -517,8 +516,8 @@ def register(
         )  # fmt: skip
         return answers.answer(
             asked,
-            _audience(is_admin, who),
-            lambda: _costs(first, last, bucket, group_by, filters, wanted, is_admin),
+            _audience(everyones, who),
+            lambda: _costs(first, last, bucket, group_by, filters, wanted, everyones),
         )
 
     def _costs(
@@ -528,7 +527,7 @@ def register(
         group_by: str,
         filters: dict[str, list[str]],
         wanted: dict[str, list[str]],
-        is_admin: bool,
+        everyones: bool,
     ) -> tuple[dict, bool]:
         """The costs answer, and whether it may be kept: one built without the tasks' facts is not, so the next
         request tries them again."""
@@ -565,8 +564,8 @@ def register(
             rows = store.by_hour(conn, since, end, dimension, within)
             return by_payer(rows) if dimension == "operator" else rows
 
-        with _reading(is_admin), db.session(autocommit=True) as conn:
-            if is_admin and "operator" in filters:
+        with _reading(everyones), db.session(autocommit=True) as conn:
+            if everyones and "operator" in filters:
                 filters["operator"] = recorded_as(filters["operator"], store.values(conn, "operator", {}))
             if bucket == "hour":
                 built = series.build(by_hour(conn, start, group_by, filters), start, end, bucket)
@@ -596,7 +595,7 @@ def register(
                 for name in ("source", "kind", "goal", "repo", "model", "activity")
             }
             # The users whose work cost something, for an admin only: anyone else sees their own work alone.
-            users = store.values(conn, "operator", filters) if is_admin else []
+            users = store.values(conn, "operator", filters) if everyones else []
             choices["operator"] = sorted({payer_of(u) for u in users})
             spent = [known[t] for t in store.values(conn, "task", filters) if t in known] if known else []
             # The cost source and kind leave the tasks counted alone: the cloud bill names no task, and a day's
@@ -609,7 +608,7 @@ def register(
                 task_days = by_hour(conn, start, "task", task_filters)
             else:
                 task_days = store.by_day(conn, first, last, "task", task_filters)
-            described = sources(conn) if is_admin else {"model": sources(conn)["model"]}
+            described = sources(conn) if everyones else {"model": sources(conn)["model"]}
             marks = machine.marks(conn, first, last)
         # Within the source and operator in view, never narrowed by their own filter, as the others are.
         choices["label"] = sorted({name for fact in spent for name in fact.get("labels") or []})
@@ -673,7 +672,7 @@ def register(
             "labels": labels,
             "choices": choices,
             "sources": described,
-            "scope": "all" if is_admin else "own",
+            "scope": "all" if everyones else "own",
             "marks": marks,
             # The Day view's line at hourly points, for AI costs over a month at most; none otherwise.
             "hourly": hourly,

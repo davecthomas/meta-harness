@@ -1,8 +1,9 @@
 """Every model Muxxy uses, by job: the document the AI models page shows."""
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from meta_harness import auth
 from meta_harness import said as plain_words
 from meta_harness.config import ai_models
 from meta_harness.config import api as config_api
@@ -108,12 +109,12 @@ def test_services_that_read_files_keep_their_files_model(monkeypatch):
 
 
 def test_the_page_lists_each_job_once_and_every_model_the_library_knows():
-    app = FastAPI()
+    app = FastAPI(dependencies=[Depends(auth.held_to_table)])
     plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     app.include_router(config_api.router(lambda: None, lambda: "op@example.com", events=None))
     client = TestClient(app)
 
-    assert client.get("/v1/config/ai-models", headers={"X-MH-Role": "user"}).status_code == 403
+    assert client.get("/v1/config/ai-models", headers={"X-MH-Role": "user"}).status_code == 200, "every user reads it"
     body = client.get("/v1/config/ai-models").json()
     assert [j["key"] for j in body["jobs"]] == list(ai_models.JOB_KEYS)
     assert {"claude:claude-opus-5-5", "openai-decisions", "jev:jev-latest", "openai:text-embedding-3-small"} <= set(

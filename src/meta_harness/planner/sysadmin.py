@@ -22,7 +22,7 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
 from meta_harness.work import Work
-from meta_harness import access_levels, auth, inbound, kept, owners, shown
+from meta_harness import access_levels, inbound, kept, owners, shown
 from meta_harness.config import kinds
 from meta_harness.planner import activity, goal_types, store, user_activity
 from meta_harness.planner.progress import EventReader
@@ -184,9 +184,9 @@ ACTIVITY_SECONDS = 60.0
 
 
 def register(app: FastAPI, operator: Callable[..., str], events: EventReader) -> None:
-    """Adds the sysadmin routes. The edge lets only a sysadmin reach them; admin_only holds the rule here too."""
+    """Adds the sysadmin routes, which only a sysadmin reaches (access_levels.USER_STATISTICS, USER_ACTIVITY)."""
 
-    @app.get("/v1/sysadmin/users", dependencies=[Depends(auth.admin_only)])
+    @app.get("/v1/sysadmin/users")
     def user_statistics(who: str = Depends(operator)) -> dict:
         """Each user with their last sign-in, how many goals and tasks they have, what their work has spent,
         which providers they have a key for and their GitHub login. Counts only: nothing of a user's work. Read as
@@ -215,7 +215,7 @@ def register(app: FastAPI, operator: Callable[..., str], events: EventReader) ->
 
     answers = kept.Answers()
 
-    @app.get("/v1/sysadmin/users/activity", dependencies=[Depends(auth.admin_only)])
+    @app.get("/v1/sysadmin/users/activity")
     def users_over_time(tz: str | None = None, who: str = Depends(operator)) -> dict:
         """Each user's use of Muxxy over time, and System's, for the User activity tab: each figure per bucket from
         the first record to today, dated in the time zone tz names (user_activity.answer). Counts and sums only:

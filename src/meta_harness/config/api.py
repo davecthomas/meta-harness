@@ -37,7 +37,7 @@ from fastapi import APIRouter, Depends, Query
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
-from meta_harness import auth
+from meta_harness import owners
 from meta_harness.config import advanced, ai_models, images, programs, skills, store
 from meta_harness.config.classifiers import classifier_engines
 from meta_harness.config.kinds import (
@@ -124,14 +124,16 @@ def router(
         if on_change:
             on_change(kind, saved["document"])
 
-    # Reading configuration is a sysadmin's, as changing it is: it names every repo, the trackers' site and
-    # projects, and who saved each version. A user reads what they need from /v1/me/defaults, /v1/trackers
-    # and /v1/limits.
-    @api.get("/v1/config", dependencies=[Depends(auth.admin_only)])
+    # Who reads and changes each kind is the access table's (access_levels.py): every service's app holds each route
+    # to it by its path (auth.held_to_table). Every user reads most kinds and only a sysadmin changes one. This list
+    # holds the kinds the asker reads.
+    @api.get("/v1/config")
     def kinds(who: str = Depends(operator)) -> dict:
         with pool().connection() as conn:
             items = []
             for name, kind in KINDS.items():
+                if not owners.reads_area(name):
+                    continue
                 current = store.active(conn, name)
                 items.append(
                     {
@@ -204,7 +206,7 @@ def router(
         """The tools a harness profile may name: the ones the save takes (kinds.KNOWN_TOOLS)."""
         return {"tools": sorted(KNOWN_TOOLS)}
 
-    @api.get("/v1/config/ai-models", dependencies=[Depends(auth.admin_only)])
+    @api.get("/v1/config/ai-models")
     def every_model(who: str = Depends(operator)) -> dict:
         """Every model Muxxy uses, by job, as the services read them now (ai_models.py)."""
         return ai_models.page()
@@ -214,7 +216,7 @@ def router(
         """Every engine the router's classifier can name, with the models each offers."""
         return {"engines": classifier_engines()}
 
-    @api.post("/v1/config/skills/read", dependencies=[Depends(auth.admin_only)])
+    @api.post("/v1/config/skills/read")
     def read_skill(body: SkillIn, who: str = Depends(operator)) -> dict:
         """A skill as an import would take it, for an admin to read before saving: its name, description,
         source and every file. Saving is a new version of the skills kind (PUT /v1/config/skills)."""
@@ -232,7 +234,7 @@ def router(
             )
         return {"name": name, "skill": skill}
 
-    @api.get("/v1/config/skills/source", dependencies=[Depends(auth.admin_only)])
+    @api.get("/v1/config/skills/source")
     def skill_source(
         url: str = Query(max_length=500),
         ref: str | None = Query(default=None, max_length=200),
@@ -242,18 +244,18 @@ def router(
         (the default branch when empty), for the import form to offer. Reads the repository as it is now."""
         return skills.git_source(url.strip(), (ref or "").strip() or None)
 
-    @api.get("/v1/config/{kind}", dependencies=[Depends(auth.admin_only)])
+    @api.get("/v1/config/{kind}")
     def read(kind: str, who: str = Depends(operator)) -> dict:
         with pool().connection() as conn:
             return store.active(conn, kind_or_404(kind))
 
-    @api.get("/v1/config/{kind}/versions", dependencies=[Depends(auth.admin_only)])
+    @api.get("/v1/config/{kind}/versions")
     def history(kind: str, who: str = Depends(operator)) -> dict:
         with pool().connection() as conn:
             store.active(conn, kind_or_404(kind))
             return {"versions": store.versions(conn, kind)}
 
-    @api.put("/v1/config/{kind}", dependencies=[Depends(auth.admin_only)])
+    @api.put("/v1/config/{kind}")
     def save(kind: str, body: SaveIn, who: str = Depends(operator)) -> dict:
         refuse_extra(kind_or_404(kind), body.document)
         try:
@@ -264,7 +266,7 @@ def router(
         changed(kind, saved, who)
         return saved
 
-    @api.post("/v1/config/{kind}/rollback", dependencies=[Depends(auth.admin_only)])
+    @api.post("/v1/config/{kind}/rollback")
     def rollback(kind: str, body: RollbackIn, who: str = Depends(operator)) -> dict:
         try:
             with pool().connection() as conn:

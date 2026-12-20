@@ -26,7 +26,6 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
-from meta_harness import auth
 
 PRIVACY = """# Privacy policy
 
@@ -221,15 +220,16 @@ def current(conn: psycopg.Connection, name: str) -> dict[str, Any]:
 
 
 def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
-    """Adds the routes. Those under /v1/admin are an admin's: the edge holds them to admins, and so does each."""
+    """Adds the routes. Every user reads the pages' text under /v1/admin, and only a sysadmin changes it or
+    previews a change (access_levels.PUBLIC_PAGES)."""
 
-    @app.get("/v1/admin/pages", dependencies=[Depends(auth.admin_only)])
+    @app.get("/v1/admin/pages")
     def read(who: str = Depends(operator)) -> dict:
         """Both pages' text."""
         with app.state.pool.connection() as conn:
             return {"pages": [current(conn, name) for name in PAGES], "max_chars": MAX_CHARS}
 
-    @app.put("/v1/admin/pages/{name}", dependencies=[Depends(auth.admin_only)])
+    @app.put("/v1/admin/pages/{name}")
     def save(name: str, body: PageIn, who: str = Depends(operator)) -> dict:
         """Save a page's text. Visitors see it from the next time they open the page."""
         _known(name)
@@ -246,7 +246,7 @@ def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
         events.emit("public_page_changed", {"name": name, "shipped": False}, actor=who)
         return saved
 
-    @app.delete("/v1/admin/pages/{name}", dependencies=[Depends(auth.admin_only)])
+    @app.delete("/v1/admin/pages/{name}")
     def reset(name: str, who: str = Depends(operator)) -> dict:
         """Go back to the text Muxxy ships with. With none saved, nothing changes."""
         _known(name)
@@ -257,7 +257,7 @@ def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
             events.emit("public_page_changed", {"name": name, "shipped": True}, actor=who)
         return now
 
-    @app.post("/v1/admin/pages/{name}/preview", dependencies=[Depends(auth.admin_only)])
+    @app.post("/v1/admin/pages/{name}/preview")
     def preview(name: str, body: PageIn, who: str = Depends(operator)) -> dict:
         """The page as a visitor would see it with this text, which is not saved."""
         return {"html": document(_known(name), body.body)}
