@@ -368,7 +368,7 @@ test("a goal planned from an uploaded spec sends the file, with the title and de
   expect(await screen.findByRole("heading", { name: "Data export" })).toBeTruthy();
   await next(3);
   // A document is reviewed before it is planned.
-  fireEvent.click(await screen.findByRole("button", { name: "Save, review, and plan" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save, review, improve, and plan" }));
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
   expect(created[0].spec).toEqual({ name: "exports-prd.md", text: "# Exports\n\n- An export button.\n", source: "upload" });
@@ -378,8 +378,8 @@ test("a goal planned from an uploaded spec sends the file, with the title and de
 
 // Which document? asks where a goal from a document stops, with Build picked.
 test.each([
-  ["Build", "build", "Save, review, and plan"],
-  ["Plan", "plan", "Save, review, and plan"],
+  ["Build", "build", "Save, review, improve, and plan"],
+  ["Plan", "plan", "Save, review, improve, and plan"],
   ["Improve", "improve", "Save, review, and improve"],
   ["Review", "review", "Save and review"],
 ])("a goal from a document stops after the stage picked: %s", async (stage, sent, label) => {
@@ -400,8 +400,8 @@ test.each([
   fireEvent.click(stops.getByRole("radio", { name: stage }));
   await next(3);
   const button = await screen.findByRole("button", { name: label });
-  // A stop after Improve says the document is fixed in a pull request.
-  expect(screen.getByTestId("plan-note").textContent?.includes("Muxxy fixes the document in a pull request")).toBe(sent === "improve");
+  // A goal that runs Improve says the document is fixed in a pull request.
+  expect(screen.getByTestId("plan-note").textContent?.includes("Muxxy fixes the document in a pull request")).toBe(sent !== "review");
   fireEvent.click(button);
 
   expect(await screen.findByText("Goal page")).toBeTruthy();
@@ -687,12 +687,12 @@ test.each([["Review", true], ["Improve", true], ["Plan", false]])("a goal from a
   await pick("spec");
   await screen.findByRole("checkbox", { name: "o/a", checked: true });
   await next(2);
-  expect(await screen.findByRole("button", { name: "Plan and build from a document" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Review, improve, plan, and build from a document" })).toBeTruthy();
   expect((screen.getByRole("checkbox", { name: EPIC }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(within(await screen.findByTestId("stop-after")).getByRole("radio", { name: stage }));
   const box = screen.getByRole("checkbox", { name: EPIC }) as HTMLInputElement;
   expect(box.checked).toBe(!unticked);
-  const title = { Review: "Review a document", Improve: "Review and improve a document", Plan: "Plan from a document" }[stage as string]!;
+  const title = { Review: "Review a document", Improve: "Review and improve a document", Plan: "Review, improve, and plan from a document" }[stage as string]!;
   expect(screen.getByRole("button", { name: title })).toBeTruthy();
 });
 
@@ -753,7 +753,7 @@ test("when the list of goal types cannot be read, a document still says Muxxy re
   await screen.findByTestId("spec-loaded");
   await next(3);
 
-  expect(await screen.findByRole("button", { name: "Save, review, and plan" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Save, review, improve, and plan" })).toBeTruthy();
   expect(screen.getByTestId("plan-note").textContent).toContain("starts Muxxy's review of the document");
 });
 

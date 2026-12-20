@@ -38,7 +38,7 @@ function show(props: Omit<Parameters<typeof Held>[0], "seen">, answers: (url: st
     return answers(url) ?? respond({ detail: "not stubbed" }, 404);
   });
   render(<MantineProvider theme={theme}><Held {...props} seen={seen} /></MantineProvider>);
-  fireEvent.click(screen.getByRole("button", { name: "Plan and build from a document" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review, improve, plan, and build from a document" }));
   return { asked, seen };
 }
 
@@ -124,4 +124,10 @@ test("an epic is picked in the panel from the tracker's list: it is the specific
   // Another source lets go of it.
   fireEvent.click(screen.getByRole("radio", { name: "Upload a file" }));
   await waitFor(() => expect(seen.parent).toBe(""));
+});
+
+test("documentTitle names Review and Improve for a Plan stop and a Build stop", async () => {
+  const { documentTitle } = await import("./SpecField");
+  expect(documentTitle("plan")).toBe("Review, improve, and plan from a document");
+  expect(documentTitle(null)).toBe("Review, improve, plan, and build from a document");
 });

@@ -294,10 +294,10 @@ export function NewGoal() {
     : stopsBeforePlan
       ? improves ? "Save, review, and improve" : "Save and review"
       : reviewsFirst
-        ? builds ? "Save, review, plan, and build" : "Save, review, and plan"
+        ? builds ? "Save, review, improve, plan, and build" : "Save, review, improve, and plan"
         : builds ? "Save, plan, and build" : "Save and plan";
   // What the main button starts first: a document's review, or the planner.
-  const startsFirst = reviewsFirst ? "Muxxy's review of the document. Once nothing in it blocks, Muxxy starts the planner" : "the planner";
+  const startsFirst = reviewsFirst ? "Muxxy's review of the document. When a finding blocks, Muxxy fixes the document in a pull request. Once nothing in it blocks, Muxxy starts the planner" : "the planner";
 
   // Issues write the title and description as soon as they are chosen, here in the step that chooses them, and
   // again when the choice changes. What the operator wrote is kept, even when they write it while a draft runs.
