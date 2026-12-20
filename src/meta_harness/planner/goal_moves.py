@@ -6,15 +6,21 @@ and decided whether the budget stops the goal. Those are the services' decisions
 with the goal: `moves` (best first), `budget_alert`, and the cancel dialog's counts (`cancel_effect`).
 
 The moves are the viewer's. Whoever may change the goal (owners.changeable) gets every move its state allows
-(`for_goal`); anyone else gets none, such as a sysadmin reading another user's goal. The goal's page draws each of
-its controls only when that control's move is served, the header's buttons and the rest (`change` for its fields,
-issues, plan and settings), and the server holds every change to the same rule (owners.may_change). What
-canceling does to each task is one rule, `on_cancel`, which the cancel itself applies (sweep.cancel_goal_tasks),
-so the dialog counts what the cancel does.
+(`for_goal`). Anyone else gets none, but for one: a sysadmin reading another user's goal that reviews, plans or runs
+gets Stop (`stoppable`). The goal's page draws each of its controls only when that control's move is served, the
+header's buttons and the rest (`change` for its fields, issues, plan and settings), and the server holds every
+change to the same rule (owners.may_change), Stop to `stoppable`. What canceling does to each task is one rule,
+`on_cancel`, which the cancel itself applies (sweep.cancel_goal_tasks), so the dialog counts what the cancel does.
 
-This module imports one other planner module, goal_types, which says where a goal stands. goal_types imports only
-the store of the planner's modules, and through it budget and voice, and none of them imports this one. Most of the
-planner records goal changes through this module, so any other planner module it imported would import it back.
+A sysadmin's Stop (`stop`) is the only change a sysadmin may make to another user's goal. It asks for a reason and
+pauses the goal for its owner (`pause_for`, which pauses a deprovisioned user's goals too), and the owner gets a
+notice that names the reason (notices.GOAL_STOPPED), which the top of the goal's page says while it stays paused
+(goal_standing.py). The owner resumes it as any paused goal.
+
+This module imports three other planner modules: goal_types, which says where a goal stands, the store, and the
+store of notices. goal_types imports only the store of the planner's modules, and through it budget and voice, and
+none of them imports this one. Most of the planner records goal changes through this module, so any other planner
+module it imported would import it back.
 
 No step here is one Muxxy takes by itself at any level of autonomy: pausing, starting, resuming, reopening and
 canceling a goal are its owner's, and so is its budget, which is a hard cap that only the owner raises (yolo.py
@@ -22,17 +28,18 @@ stops at it). So the moves do not change with autonomy. An outside system that h
 goal control: the owner can still pause or cancel it.
 
 Every change to a goal is recorded the same way, by `record_change`, whoever makes it: a person, the sweep, the
-budget, a deprovisioned owner's pause or the plan review setting.
+budget, a deprovisioned owner's pause, a sysadmin's Stop or the plan review setting.
 """
 
 import json
 from decimal import Decimal
 from typing import Any
 
-from meta_harness import owners, shown
+from meta_harness import auth, db, errors, owners, shown
 from meta_harness.events.client import Events
-from meta_harness.planner import goal_types
+from meta_harness.planner import goal_types, notices, store
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
+from meta_harness.work import Work
 
 # Every move a goal can offer, with what its button does. The console holds each one's label.
 MOVES = {
@@ -51,8 +58,17 @@ MOVES = {
     "change": "Change the goal until it is met or canceled: its title, description, issues, plan and settings.",
     "follow_up": "Start a goal from what this goal leaves, or close the issues it left.",
     "delete": "Delete the canceled goal from the Goals page.",
+    "stop": "Stop another user's goal, for a reason its owner reads: it pauses until they resume it.",
 }
 ENDED = ("met", "canceled")
+# The statuses a goal may be paused from (store.GOAL_MOVES): it reviews, plans or runs. A pause of another person's
+# goal pauses one of these: a sysadmin's Stop, and a deprovisioned user's goals (users.end_work).
+PAUSABLE = tuple(status for status, moves in store.GOAL_MOVES.items() if "paused" in moves)
+# Another person's goal is read and paused as the deployment's own work, since whoever asks may not change it, and
+# the row rules hold their change to what they may (owners.may_change). Each caller checks first that they may.
+FOR_OWNER = Work.for_deployment("pause another person's goal for them")
+# The longest reason a sysadmin may give for a stop (service.py StopIn).
+MAX_STOP_REASON = 1000
 # A task in one of these has not started: canceling its goal cancels it, unless it holds a pull request.
 NOT_STARTED = ("queued", "blocked")
 
@@ -199,10 +215,80 @@ def for_goal(goal: dict) -> list[str]:
     return [*first, *rest, "cancel", "change", "follow_up"]
 
 
+def stoppable(goal: dict) -> bool:
+    """Whether whoever is asking may stop this goal: a sysadmin, on another user's goal that reviews, plans or runs.
+    The one change a sysadmin may make to a goal they may not change (owners.changeable), offered as Stop (moves) and
+    held by its route (stop)."""
+    return (
+        owners.asking() is not None
+        and owners.asking_admin()
+        and not owners.changeable(goal)
+        and goal.get("status") in PAUSABLE
+    )
+
+
 def moves(goal: dict) -> list[str]:
     """The moves whoever is asking may make with the goal now, best first: every move its state allows for
-    whoever may change it (owners.changeable), and none for anyone else."""
-    return for_goal(goal) if owners.changeable(goal) else []
+    whoever may change it (owners.changeable), Stop for a sysadmin who may stop it (stoppable), and none for anyone
+    else."""
+    if owners.changeable(goal):
+        return for_goal(goal)
+    return ["stop"] if stoppable(goal) else []
+
+
+def pause_for(
+    events: Events, goal_id: str, who: str, only_if: str | None = None, sets: dict | None = None, **why: Any
+) -> tuple[dict, dict]:
+    """Pauses another person's goal for them, as the deployment's own work, and records the pause with who asked
+    and why (record_change): a sysadmin's Stop, and the pause of a deprovisioned user's goals (users.end_work).
+    Returns (goal, the fields that changed with their old values), as store.update does. The caller checks first that
+    who may pause it.
+
+    only_if: pause it only from this status (store.update). sets: the goal's fields the pause changes with its status,
+    such as the reason of a sysadmin's stop. why: what the record says besides. Raises store.GoalError for a status
+    that cannot become paused, and store.NotFound for no such goal."""
+    with FOR_OWNER.run(), db.session(autocommit=True) as conn:
+        goal, changed = store.update(conn, goal_id, only_if=only_if, status="paused", **(sets or {}))
+    record_change(events, goal, changed, who, **why)
+    return goal, changed
+
+
+class StopRefused(errors.NotNow):
+    """The goal cannot be stopped now: it is the sysadmin's own, or it does not review, plan or run."""
+
+
+def stop(events: Events, goal_id: str, who: str, reason: str) -> dict:
+    """A sysadmin's Stop: pauses another user's goal that reviews, plans or runs (stoppable), records who stopped it
+    and why, keeps the reason on the goal while it stays paused (goal_standing.py), and tells its owner in a notice
+    they close (notices.GOAL_STOPPED). Returns the goal paused. Its running tasks are told by the route, as at its
+    owner's pause (service.py tell_running). A reason is needed: the owner reads it."""
+    if owners.asking() is None or not owners.asking_admin():
+        raise auth.NotAllowed("only a sysadmin can stop another user's goal. Its owner can pause it on its page")
+    reason = " ".join(reason.split())
+    if not reason:
+        raise errors.YoursToFix("write why you are stopping the goal, then stop it again: its owner reads the reason")
+    with FOR_OWNER.run(), db.session(autocommit=True) as conn:
+        goal = store.get(conn, goal_id)
+    if not stoppable(goal):
+        raise StopRefused(
+            "this goal is yours to change: pause it instead"
+            if owners.changeable(goal)
+            else "the goal is not running now, so there is nothing to stop. Reload the page to see where it stands"
+        )
+    paused, changed = pause_for(events, goal_id, who, goal["status"], {"sysadmin_stop_reason": reason})
+    if "status" not in changed:
+        raise StopRefused("the goal changed while you stopped it. Reload the page to see where it stands")
+    title = store.goal_title(paused.get("title"), paused.get("statement") or "")
+    key = f"{notices.GOAL_STOPPED}:{goal_id}:{paused['updated_at']}"
+    notices.add(
+        events,
+        owners.owner_of(paused),
+        key,
+        notices.GOAL_STOPPED,
+        f"/goals/{goal_id}",
+        {"reason": reason, "label": title},
+    )
+    return paused
 
 
 def give(goals: list[dict]) -> None:

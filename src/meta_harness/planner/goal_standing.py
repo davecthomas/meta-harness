@@ -20,9 +20,10 @@ from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 #   outside     nothing in it moves, and what is left waits on a system outside Muxxy that is down
 #   held        the goal itself is not running: paused, reviewing, planning, stalled or stopped by its budget
 #   stopped     it stopped after the stage its owner set it to stop after, and goes on to the later stop they pick
+#   sysadmin_stopped  a sysadmin stopped it, for the reason they wrote, and it stays paused until its owner resumes it
 #   idle        it is active with nothing moving and nothing asked: its next sweep decides
 #   done        it is met or canceled
-STATES = ("moving", "needs_you", "outside", "held", "stopped", "idle", "done")
+STATES = ("moving", "needs_you", "outside", "held", "stopped", "sysadmin_stopped", "idle", "done")
 
 HELD = {
     "paused": ("it is paused", "Resume the goal to let its tasks start."),
@@ -66,6 +67,7 @@ def of(
     needs: Callable[[], list[dict]],
     stage: OfStage | None = None,
     stopped: Stopped | None = None,
+    sysadmin_stop: str | None = None,
 ) -> dict[str, Any]:
     """The goal's standing: {state, reason, ask, moving, outside, stage, need, said}, from its status, its current
     tasks (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
@@ -75,12 +77,16 @@ def of(
     The served `stage` names the stage either speaks for, so the goal's page draws that standing at its top at every
     stage; None for any other standing. The served `need` is the one need the standing names, whose button the line
     at the top of the goal's page draws (its action and its key in the needs list, needs.key_of): the merge of the
-    pull request that fixes the document, or the plan that waits for its owner. None when it names none."""
+    pull request that fixes the document, or the plan that waits for its owner. None when it names none.
+    sysadmin_stop: the reason a sysadmin gave when they stopped the goal (goal_moves.stop), which it keeps while it
+    stays paused: the line says it in the sentence the owner's notice says too (said.sysadmin_stopped)."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")
     system = waits_on(tasks)
     # A task that waits on a system outside Muxxy moves no one's work on: the goal says what it waits on.
     moving = sum(1 for task in tasks if actions.moving(task) and not _waits_outside(task))
+    if status == "paused" and sysadmin_stop:
+        return _standing("sysadmin_stopped", said.sysadmin_stopped(sysadmin_stop), HELD["paused"][1], moving)
     if status == "paused" and stopped is not None:
         return _standing("stopped", stopped.reason, stopped.step, moving, system, stopped.name)
     if status == "planning":

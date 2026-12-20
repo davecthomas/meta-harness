@@ -203,18 +203,16 @@ def end_work(email: str, events: Any, who: str) -> dict:
 
     email = email.strip().lower()
     paused: list[str] = []
-    # Its goals that may be paused (store.GOAL_MOVES): the ones that review, plan or run.
-    pausable = [status for status, moves in store.GOAL_MOVES.items() if "paused" in moves]
     # The sysadmin asked for this, and the goals are another user's: it is the deployment's own work.
     with work.current().seen_by(None).run(), db.session(autocommit=True) as conn:
+        # Its goals that may be paused: the ones that review, plan or run.
         rows = conn.execute(
             "SELECT id FROM planner.goal WHERE lower(COALESCE(owner, created_by)) = %s AND status = ANY(%s)",
-            (email, pausable),
+            (email, list(goal_moves.PAUSABLE)),
         ).fetchall()
         for (goal_id,) in rows:
             try:
-                goal, changed = store.update(conn, goal_id, status="paused")
-                goal_moves.record_change(events, goal, changed, who, owner_deprovisioned=True)
+                goal_moves.pause_for(events, goal_id, who, owner_deprovisioned=True)
                 paused.append(goal_id)
             except (store.GoalError, store.NotFound) as err:
                 log.error(

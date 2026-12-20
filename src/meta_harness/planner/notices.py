@@ -6,11 +6,13 @@
 Each notice is a row of `planner.user_notice`, kept under its person, whose row rule lets each person read only
 their own (row_rules.py). It is due from when it is added until a console marks it seen, on whichever device the
 person opens a page first, so it shows once. `milestones.py` adds a person's milestones: their first merged pull
-request and their first goal met. Every other notice for one person is added the same way (`add`), with its kind
-in KINDS, and the console reads it with the same read and marks it with the same send.
+request and their first goal met. A sysadmin's Stop of one of their goals adds a notice that names the reason
+(goal_moves.stop). Every other notice for one person is added the same way (`add`), with its kind in KINDS, and the
+console reads it with the same read and marks it with the same send.
 
 Each kind says the line that names it and whether the console celebrates it, with the octopus and confetti
-(console/src/features/celebrate). The console draws what it is served and decides nothing.
+(console/src/features/celebrate). A celebrated notice is marked seen as it shows; any other stays until the person
+closes it. The console draws what it is served and decides nothing.
 """
 
 import asyncio
@@ -24,13 +26,15 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from meta_harness import db
+from meta_harness import db, said
 from meta_harness import work as works
 from meta_harness.work import Work
 
 # The milestones, each a kind of notice and its key: a person has one of each.
 FIRST_MERGE = "first_merge"
 FIRST_GOAL_MET = "first_goal_met"
+# A sysadmin stopped one of the person's goals: its key names the goal and the stop, so each stop is told.
+GOAL_STOPPED = "goal_stopped"
 # A notice is added for its person by whatever finds it, such as a pass that acts for nobody or a sysadmin's
 # request. A write that returns its row is held to the read rule, so it is written as the deployment's own work.
 ADDS = Work.for_deployment("notices: add one for a person")
@@ -38,15 +42,21 @@ ADDS = Work.for_deployment("notices: add one for a person")
 
 @dataclass(frozen=True)
 class Kind:
-    """One kind of notice: the line that names it, before the label it links, and whether it is celebrated."""
+    """One kind of notice: the line that names it, before the label it links, and whether it is celebrated. says: the
+    line, or what makes it from the notice's facts, for a line that names them."""
 
-    says: str
+    says: str | Callable[[dict[str, Any]], str]
     celebrate: bool
+
+    def line(self, facts: dict[str, Any]) -> str:
+        """The line of one notice of this kind, from its facts."""
+        return self.says(facts) if callable(self.says) else self.says
 
 
 KINDS: dict[str, Kind] = {
     FIRST_MERGE: Kind("Your first pull request on Muxxy merged:", True),
     FIRST_GOAL_MET: Kind("You met your first goal on Muxxy:", True),
+    GOAL_STOPPED: Kind(lambda facts: said.sysadmin_stopped(str(facts.get("reason") or "")), False),
 }
 
 
@@ -99,7 +109,7 @@ def _served(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "key": row["key"],
         "kind": row["kind"],
-        "says": kind.says,
+        "says": kind.line(row["facts"] or {}),
         "label": str((row["facts"] or {}).get("label") or ""),
         "link": row["link"],
         "celebrate": kind.celebrate,

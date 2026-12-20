@@ -9,7 +9,9 @@ request whose method changes nothing and that is about one goal or task, or list
 `work.Work.from_request` sets from `inbound.reads_every_goal`). Any other request, Talk with Muxxy included, is a
 change, and a change, like every other list, is held to the goals its user may change (`may_change`): their own,
 and for a sysadmin the sysadmin goals. So no route that changes a goal can reach another user's, whatever it
-reads first, and a list outside one goal's page shows a sysadmin their own work.
+reads first, and a list outside one goal's page shows a sysadmin their own work. The one exception is a sysadmin's
+Stop of another user's goal, which pauses it as the deployment's own work once its route has checked who asks
+(planner/goal_moves.py stop).
 
 The check is held in one place. A service's request handling names who is asking (`work.Work.from_request`),
 once, where it reads the caller's identity. The stores read it (`asking`) and leave out what that user may not see. So a new

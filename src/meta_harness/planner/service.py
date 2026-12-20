@@ -5,6 +5,7 @@
     GET        /v1/goals/{id}/issues          each issue with its task status, pull request, PR state and checks
     POST       /v1/goals/{id}/pause, /resume, /cancel   resume also starts a goal saved without starting
                                               cancel also ends the goal's tasks that have not started
+    POST       /v1/goals/{id}/stop            a sysadmin stops another user's goal, for a reason (goal_moves.stop)
     POST       /v1/goals/{id}/resume-budget   raise the budget of a goal over it or stopped by it (budget_api.py)
     POST       /v1/goals/{id}/complete, /reopen  set a goal met by hand, or make a met or canceled goal active again
     POST       /v1/goals/{id}/sweep           take in the goal's labeled issues now
@@ -312,6 +313,11 @@ class GoalIn(BaseModel):
 class CancelIn(BaseModel):
     # True: also close, as not planned, the open issues the goal's plans created in its tracker.
     close_issues: bool = False
+
+
+class StopIn(BaseModel):
+    # Why a sysadmin stops another user's goal, in their own words: its owner reads it (goal_moves.stop).
+    reason: str = Field(default="", max_length=goal_moves.MAX_STOP_REASON)
 
 
 class NextIn(BaseModel):
@@ -2889,6 +2895,7 @@ def create_app(
                 functools.partial(needs.of_goal, goal, of_goal),
                 stages.standing(goal, of_goal),
                 stages.stopped(goal),
+                goal.get("sysadmin_stop_reason"),
             )
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
@@ -3456,6 +3463,17 @@ def create_app(
         turn, keeping its work, until it resumes. Reviews, checks and merges in progress go on."""
         goal = await asyncio.to_thread(change, goal_id, who, status="paused")
         await asyncio.to_thread(tell_running, goal_id, "pause", who)
+        return goal_types.as_served(goal)
+
+    @app.post("/v1/goals/{goal_id}/stop", dependencies=[Depends(auth.admin_only)])
+    async def stop(goal_id: str, body: StopIn, who: str = Depends(operator)) -> dict:
+        """A sysadmin stops another user's goal that reviews, plans or runs, for the reason they write: the one change
+        a sysadmin may make to a goal they may not change (goal_moves.stop). The goal pauses, its tasks are told as at
+        its owner's pause, and its owner gets a notice that names the reason."""
+        goal = await asyncio.to_thread(goal_moves.stop, events, goal_id, who, body.reason)
+        # Another user's tasks: read and told as the deployment's own work, as the goal was paused.
+        with goal_moves.FOR_OWNER.run():
+            await asyncio.to_thread(tell_running, goal_id, "pause", who)
         return goal_types.as_served(goal)
 
     @app.post("/v1/goals/{goal_id}/resume")
