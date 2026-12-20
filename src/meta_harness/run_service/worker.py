@@ -20,6 +20,7 @@ from datetime import timedelta
 from temporalio import activity, workflow
 from temporalio.client import Client
 from temporalio.worker import Worker
+from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
 from meta_harness import charter, clients, fallback, local_repos, prompts
 from meta_harness.config import advanced
@@ -119,6 +120,17 @@ WORKER_READS = (
 )
 
 
+def workflow_runner() -> SandboxedWorkflowRunner:
+    """The sandbox RunTask runs in: the SDK's default, with babel passed through.
+
+    A workflow writes money and dates with display.py, which uses babel. Babel imports its own modules inside its
+    functions, as localedata.load does with babel.core. In the sandbox that import loads a second copy of babel,
+    which stops on its module-level threading.RLock and fails every workflow task the same way. Passed through,
+    babel is the worker's one copy, whose data display.py loads as it is imported, before any workflow runs.
+    """
+    return SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("babel"))
+
+
 async def main() -> None:
     _configure_logging()
     try:
@@ -169,6 +181,7 @@ async def main() -> None:
         client,
         task_queue=TASK_QUEUE,
         workflows=[RunTask],
+        workflow_runner=workflow_runner(),
         interceptors=[ActingInterceptor(), ErrorsInterceptor()],
         activities=[
             prepare,
