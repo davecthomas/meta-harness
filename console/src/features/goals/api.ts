@@ -113,6 +113,19 @@ export interface PlanAsk {
   quiet?: boolean;
   // When the plan's first stage starts, for the line beside it.
   starts?: string;
+  // A goal not yet at its Plan stage has no plan: its stages up to its stop, each with where it stands
+  // (planner/plan_steps.py).
+  steps?: PlanStep[];
+}
+
+export interface PlanStep {
+  stage: "review" | "improve" | "plan" | "build";
+  label: string;
+  state: "done" | "working" | "waiting" | "next" | "not_reached";
+  // The goal stops after this step.
+  stop: boolean;
+  task_id: string | null;
+  pr_url: string | null;
 }
 
 // A change to a goal as the Change goal page holds it: the repos and label after it, the issues it adds, and

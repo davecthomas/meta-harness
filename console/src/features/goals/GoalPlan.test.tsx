@@ -324,6 +324,19 @@ test("Approve says what it will create, creates the issues and tells the page", 
   expect(asked.filter((a) => a.method === "POST").at(-1)).toMatchObject({ url: "/v1/goals/g-1/approve", method: "POST", body: { track: true } });
 });
 
+test("a goal not yet at its Plan stage draws its steps up to its stop in place of a plan", async () => {
+  const steps = [
+    { stage: "review" as const, label: "Read and review the document", state: "working" as const, stop: false, task_id: null, pr_url: null },
+    { stage: "improve" as const, label: "Improve the document in a pull request", state: "next" as const, stop: true, task_id: null, pr_url: null },
+    { stage: "plan" as const, label: "Plan the work", state: "not_reached" as const, stop: false, task_id: null, pr_url: null },
+  ];
+  show({ ...planned(), plan: null, status: "reviewing", decision: { state: "none", says: "Review is under way.", buttons: [], steps } });
+  const drawn = await screen.findByTestId("plan-steps");
+  expect(within(drawn).getByTestId("plan-step-review").textContent).toContain("Working");
+  expect(within(drawn).getByTestId("plan-step-improve").textContent).toContain("The goal stops after this");
+  expect(within(drawn).getByTestId("plan-step-plan").textContent).toContain("Not reached");
+});
+
 test("asked to approve while the planner is still planning, the page says so and offers nothing to press", async () => {
   const { asked } = show({ ...planned(), plan: null, planning_task_id: "t-plan" });
   await screen.findByText("The planner task is writing the plan.");

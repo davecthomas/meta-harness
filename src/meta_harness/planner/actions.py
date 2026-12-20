@@ -394,6 +394,22 @@ def _collecting(step: dict | None, written: str) -> str | None:
     return f"{written} Muxxy is reading its tasks."
 
 
+def _steps_said(steps: list[dict]) -> str:
+    """The sentence for a goal whose plan is its steps (plan_steps.of): the step it is at, and the stage it stops after."""
+    name = {step["stage"]: str(step["stage"]).capitalize() for step in steps}
+    stop = next((step for step in steps if step["stop"]), steps[-1])
+    stopping = f"The goal stops after {name[stop['stage']]}."
+    for step in steps:
+        if step["state"] in ("working", "waiting"):
+            return (
+                f"{name[step['stage']]} {'is under way' if step['state'] == 'working' else 'waits on you'}. {stopping}"
+            )
+    done = [step for step in steps if step["state"] == "done"]
+    if done:
+        return f"{name[done[-1]['stage']]} is done. {stopping}"
+    return stopping
+
+
 def plan_decision(
     goal: dict,
     plan: dict | None,
@@ -406,6 +422,7 @@ def plan_decision(
     yolo_stop: str | None = None,
     step: dict | None = None,
     pickup: bool = False,
+    steps: list[dict] | None = None,
 ) -> dict:
     """The plan's decision (_decision), with what a page draws around it, so no page works any of it out from
     the goal's status, its autonomy or the review's findings:
@@ -424,7 +441,7 @@ def plan_decision(
     (goal_moves.replannable, the rule its route checks): Muxxy plans again by itself only while a goal is planning
     (yolo.py), so that step is always the owner's."""
     decision = _decision(
-        goal, plan, glance, suggestion, planning_usd, review, review_usd, choosing, yolo_stop, step, pickup
+        goal, plan, glance, suggestion, planning_usd, review, review_usd, choosing, yolo_stop, step, pickup, steps
     )
     return {**decision, **_around(goal, plan, review, review_usd, planning_usd, decision)}
 
@@ -523,6 +540,7 @@ def _decision(
     yolo_stop: str | None = None,
     step: dict | None = None,
     pickup: bool = False,
+    steps: list[dict] | None = None,
 ) -> dict:
     """The plan's state and the one thing it asks of the operator now, from the goal's records: what the Plan
     page's decision bar says, in two sentences at most, and its buttons, the recommended one first.
@@ -541,6 +559,9 @@ def _decision(
     until then (ready.unchosen_of).
 
     step: what Muxxy is doing with the planning run once it ended, before the plan is saved (planning.step).
+
+    steps: a goal not yet at its Plan stage has no plan: its stages up to its stop, each with where it stands
+    (plan_steps.of). With no plan the decision serves them, and says where the goal is.
 
     yolo_stop: why the planner may start no planning run of its own on a yolo goal now (planning_spend.refusal).
     A plan that needs one is `stopped`: it waits for its owner, and nothing is at work on it. `waiting` is only a
@@ -585,6 +606,8 @@ def _decision(
                 "says": "The planner task is waiting its turn to run. The plan appears here once it is written.",
                 "buttons": [],
             }
+        if steps:
+            return {"state": "none", "says": _steps_said(steps), "buttons": [], "steps": steps}
         return {"state": "none", "says": "This goal has no plan.", "buttons": []}
     if intake.starting(goal, plan):
         # The newest plan is the one approved before the intake opened: nothing about it is asked again.

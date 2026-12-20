@@ -2110,6 +2110,13 @@ ref and started event (`planning_spend.REVIEWS`).
 - At YOLO, a plan that holds nothing for its owner serves `quiet`, and the Plan page draws no decision box: no
   sentence about the review, no Approve now and no review button. The box returns for a question about a task that
   loosens a guard, the budget, or a step Muxxy stopped at.
+- A goal that has not reached its Plan stage has no planner's plan. Its plan is its stages up to its stop, from the
+  goal type list (`goal_types`): for a document goal, review, improve, plan and build. `plan_steps.of` gives each step
+  with where it stands (done, working, waiting on you, next, or not reached past the stop), the stop's mark, and the
+  task and pull request of the improve step. `plan_api` passes them to `actions.plan_decision`, which serves them as
+  the decision's `steps` with a sentence. The Plan tab draws them (`PlanSteps.tsx`) and Talk with Muxxy's plan tool
+  reads the same decision. Once the goal reaches its Plan stage the planner's plan shows as before. "This goal has no
+  plan" stays for a goal with no stage before its plan and no plan yet.
 - While a review runs, the plan's decision has no button and links Approve now (`actions.plan_decision`). Approving
   the plan or saving an edit cancels the running review (`plan_review.cancel`, called from `plan_api.stop_review`).
   The review keeps the findings it recorded, and its state reads `canceled`. Those findings do not block approving an
