@@ -5,6 +5,8 @@ import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
 import { MOST_TRIES, REMEDIES, remedySays, remedyTries } from "./remedies";
 import { isChanged, setIn, type Path } from "./staging";
+import { usd, usdWhole } from "../../money";
+import type { SpendCeilings } from "./api";
 
 // A kind's view edits in place against a staged copy of its document. Every commit stages; nothing saves
 // until the operator reviews the changes and saves them as one version.
@@ -92,8 +94,52 @@ function remedyRows(s: Staging): [string, ReactNode, string][] {
   });
 }
 
+// A ceiling's amount in a document: what it sets, else the default when known, else none.
+function ceilingIn(document: Record<string, any>, key: keyof SpendCeilings, known?: { default: string }): number | null {
+  const set = document[key];
+  if (set !== undefined && set !== null && set !== "") return Number(set);
+  return known ? Number(known.default) : null;
+}
+
+// A spend ceiling's row: a dollar amount staged as text to the cent, as the service's examples write it. Emptied,
+// the key goes, and the default applies. lowered: what a staged amount below the saved one also does, said under
+// the field before the save.
+function ceilingRow(s: Staging, key: keyof SpendCeilings, label: string, per: string, tip: string, ceilings?: SpendCeilings | null, lowered?: string): [string, ReactNode, string] {
+  const known = ceilings?.[key];
+  const set = s.document[key];
+  const amount = set === undefined || set === null || set === "" ? null : Number(set);
+  const shown = amount !== null ? `${usd(amount)} ${per}` : known ? `${usd(known.default)} ${per}, the default` : "The default";
+  const now = ceilingIn(s.document, key, known);
+  const saved = ceilingIn(s.original, key, known);
+  const lower = lowered && now !== null && saved !== null && now < saved;
+  return [
+    label,
+    <Stack gap={2}>
+      <InlineField
+        kind="number"
+        label={label}
+        value={amount}
+        decimalScale={2}
+        prefix="$"
+        allowEmpty
+        display={<Text size="sm" fw={600}>{shown}</Text>}
+        changed={changed(s, [key])}
+        reasons={s.reasons(key)}
+        readOnly={s.readOnly}
+        onCommit={(v) => {
+          if (v !== null && v <= 0) return "Set an amount above $0";
+          if (v !== null && known && v > Number(known.most)) return `At most ${usdWhole(known.most)}`;
+          s.stage([key], v === null ? undefined : v.toFixed(2));
+        }}
+      />
+      {lower && <Text size="sm" c="orange">{lowered}</Text>}
+    </Stack>,
+    known ? `${tip} Up to ${usdWhole(known.most)}.` : tip,
+  ];
+}
+
 // The reviewers are under AI models.
-export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging }) {
+export function TaskPolicyView({ policy, maxSandboxes, staging, ceilings }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging; ceilings?: SpendCeilings | null }) {
   const s = droppingRemoved(staging ?? viewOnly(policy), TASK_POLICY_REMOVED);
   const doc = s.document;
   return (
@@ -158,6 +204,16 @@ export function TaskPolicyView({ policy, maxSandboxes, staging }: { policy: Reco
           </Stack>,
           "Whether Muxxy stops work at budgets and spend limits or only records spend.",
         ],
+        ceilingRow(
+          s,
+          "max_goal_usd",
+          "Most one goal may spend",
+          "per goal",
+          "The highest budget any goal may have. For a goal that watches a label, it caps the budget per month.",
+          ceilings,
+          "A lower amount also cuts the budget of every goal above it, including goals that are running now.",
+        ),
+        ceilingRow(s, "max_task_usd", "Most one task may spend", "per task", "The highest spend limit any task may have, whatever its issue or its size sets.", ceilings),
         [
           "Writing pass",
           <Stack gap={2}>

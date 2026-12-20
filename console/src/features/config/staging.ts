@@ -167,6 +167,8 @@ const TASK_POLICY_FIELDS: Record<string, string> = {
   budget_policy: "budget_policy",
   writing_pass: "writing_pass",
   credential_redaction: "credential_redaction",
+  max_goal_usd: "max_goal_usd",
+  max_task_usd: "max_task_usd",
   ...Object.fromEntries(REMEDIES.map(({ name }) => [`remedies.${name}`, name])),
 };
 

@@ -1,6 +1,7 @@
 """The configuration part of the REST API.
 
-    GET  /v1/config                       every kind: its title, description and active version; max_sandboxes
+    GET  /v1/config                       every kind: its title, description and active version; max_sandboxes;
+                                          spend_ceilings, each task policy ceiling's default and highest amount
     GET  /v1/config/models                the models a tier candidate can name, for the tier form
     GET  /v1/config/classifiers           the router classifier's engines, each with its models, for the tier form
     GET  /v1/config/images                the harness images the deployment builds, for a profile's image; 422
@@ -33,7 +34,16 @@ from pydantic import BaseModel, Field
 from meta_harness import auth
 from meta_harness.config import ai_models, images, programs, skills, store
 from meta_harness.config.classifiers import classifier_engines
-from meta_harness.config.kinds import KINDS, KNOWN_TOOLS, ConfigError, sandbox_ceiling
+from meta_harness.config.kinds import (
+    GOAL_SPEND_CEILING_USD,
+    KINDS,
+    KNOWN_TOOLS,
+    MAX_GOAL_USD,
+    MAX_TASK_USD,
+    ConfigError,
+    default_task_ceiling,
+    sandbox_ceiling,
+)
 from meta_harness.config.models import catalog, embedding_catalog
 from meta_harness import inbound
 
@@ -56,6 +66,15 @@ class SkillIn(BaseModel):
 class RollbackIn(BaseModel):
     version: int = Field(ge=1)
     note: str | None = Field(default=None, max_length=500)
+
+
+def spend_ceilings() -> dict[str, dict[str, str]]:
+    """Each spend ceiling the task policy sets, by its key: what it is when the policy leaves it out, and the
+    highest amount a save takes (kinds.check_task_policy). The console's fields show these rather than copy them."""
+    return {
+        "max_goal_usd": {"default": f"{GOAL_SPEND_CEILING_USD:.2f}", "most": f"{MAX_GOAL_USD:.2f}"},
+        "max_task_usd": {"default": f"{default_task_ceiling():.2f}", "most": f"{MAX_TASK_USD:.2f}"},
+    }
 
 
 def router(
@@ -125,6 +144,7 @@ def router(
             "kinds": items,
             "source": "db" if store.from_database() else "file",
             "max_sandboxes": ceiling,
+            "spend_ceilings": spend_ceilings(),
         }
 
     @api.get("/v1/config/models")
