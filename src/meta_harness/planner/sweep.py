@@ -114,6 +114,7 @@ from meta_harness.health import store as health_store
 from meta_harness.planner import (
     person_steps,
     aside,
+    board,
     budget_api,
     copies,
     cost_facts,
@@ -406,7 +407,7 @@ async def _closed(link: dict, events: Events) -> bool:
 # definition, with how a merge ends a task (supervisor/pulls.py end_of).
 PULL_REQUEST_CLOSED_REASON = pulls.CLOSED_REASON
 # Why a task ended when its goal was canceled: each task's task_status_changed carries it.
-GOAL_CANCELED_REASON = "its goal was canceled"
+GOAL_CANCELED_REASON = board.GOAL_CANCELED_REASON
 # A task that ended with its pull request possibly still open: its end is recorded when a person merges or
 # closes it. A task parked with one (admission.AT_PULL_REQUEST) is watched by an active goal's sweep, and by the
 # follow-up of a goal no sweep covers.
