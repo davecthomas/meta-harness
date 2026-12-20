@@ -99,8 +99,12 @@ they earn trust.
    - **What people see.** A dev sees their level in Settings as an icon and a label: New until they have a
      score, Reviewed below the bar and Trusted at or above it. Each label says what it means for their
      changes. They see each decision on their own changes, as now, but never the share, the count or the
-     numbers. A picked change's hold says only that Muxxy picked it. On the Users page the sysadmin sees each dev's
-     level and record, starts a record over and marks a revert.
+     numbers. A picked change's hold says only that Muxxy picked it.
+   - **The sysadmin's view.** The Users table (`admin/UsersPage.tsx`) gains a Trust column after Role, and its
+     phone card gains the same field. It shows a Muxxy dev's level as the same icon and label, and is empty
+     for everyone else. Pressing the level opens the dev's record: each counted change, what happened to it
+     (approved, sent back, withdrawn, reverted or picked) and when, and the dev's share against the bar. The
+     record holds Start over, and Mark as reverted on each merged change.
    - **The numbers** live in a new configuration kind, `trust` (`config/kinds.py`), which only the sysadmin
      reads. Its defaults are 3 to start, the last 10, 80% and one in five. The repo is public, so the rule and
      the defaults are public too. Only the numbers a sysadmin sets stay hidden.
@@ -162,6 +166,8 @@ This builds after `docs/specs/read-only-access.md`. It needs that spec's approve
 - Held: a trusted dev's YOLO change to `planner/muxxy_devs.py` waits for the sysadmin.
 - Level: a dev's Settings shows New, Reviewed or Trusted, and no answer to a dev holds the share, the count or
   the `trust` numbers. A dev's read of the `trust` kind answers 404.
+- Users page: the Trust column shows each Muxxy dev's level and is empty for others. The record lists each
+  counted change with its outcome, and Start over and Mark as reverted each add their entry.
 - Authors: a change from an untrusted dev's issue in the sysadmin's YOLO goal waits. A dev who edited a Jira
   issue's words is its author and cannot approve the change.
 - Updates: an approval holds while Muxxy brings in main and fixes failed checks inside the files the approver
