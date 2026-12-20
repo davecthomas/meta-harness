@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-470050facff9:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
@@ -70,41 +70,17 @@ test("a screen reader gets a label, and the ticking text is not live", () => {
   expect(container.querySelector("[aria-live]")).toBeNull();
 });
 
-// The plan as the planner serves it for a goal being planned: drafting while it names a planning task.
-function servePlan(plan: { planning_task_id: string | null; planning_asked_at: string }) {
-  const asked: string[] = [];
-  vi.stubGlobal("fetch", (url: string) => {
-    asked.push(url);
-    const body = url === "/v1/goals/g1/plan" ? { goal_id: "g1", status: "planning", plan: null, ...plan } : { detail: "not stubbed" };
-    return Promise.resolve(new Response(JSON.stringify(body), { status: url === "/v1/goals/g1/plan" ? 200 : 404, headers: { "Content-Type": "application/json" } }));
-  });
-  return asked;
-}
-
-test("a goal being planned counts from when the planner was asked, from the plan the store holds", async () => {
+// While the planner drafts, the header shows the goal's total and counts on from the read.
+// It never counts from when the plan was asked for.
+test("a goal being planned shows its total, not the time since planning was asked", () => {
   vi.setSystemTime(new Date("2026-11-22T10:01:05Z"));
-  const asked = servePlan({ planning_task_id: "t-plan", planning_asked_at: "2026-11-22T10:00:00Z" });
+  const fetched = vi.fn();
+  vi.stubGlobal("fetch", fetched);
   show({ status: "planning" });
-  await waitFor(() => expect(screen.getByRole("group", { name: "Time the goal has been planning" }).textContent).toBe("1m 05s"));
+  expect(text()).toBe("1h 42m 08s");
   act(() => { vi.advanceTimersByTime(3000); });
-  expect(text()).toBe("1m 08s");
-  expect(asked).toEqual(["/v1/goals/g1/plan"]);
-});
-
-test("a drafted plan that waits for approval shows no planning count", async () => {
-  vi.setSystemTime(new Date("2026-11-22T10:01:05Z"));
-  const asked = servePlan({ planning_task_id: null, planning_asked_at: "2026-11-22T10:00:00Z" });
-  show({ status: "planning" });
-  await waitFor(() => expect(asked).toEqual(["/v1/goals/g1/plan"]));
-  await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-  expect(screen.queryByRole("group", { name: "Time the goal has been planning" })).toBeNull();
-  expect(screen.getByRole("group", { name: "Time the goal has been running" })).toBeTruthy();
-});
-
-test("a goal not being planned reads no plan", () => {
-  const asked = servePlan({ planning_task_id: "t-plan", planning_asked_at: "2026-11-22T10:00:00Z" });
-  show({});
-  expect(asked).toEqual([]);
+  expect(text()).toBe("1h 42m 11s");
+  expect(fetched).not.toHaveBeenCalled();
 });
 
 test("at phone width the timer may shrink and fixes no width", () => {
