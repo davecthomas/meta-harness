@@ -19,7 +19,6 @@ from temporalio.worker import Worker
 
 with workflow.unsafe.imports_passed_through():
     from meta_harness import display
-    from meta_harness.money import usd
     from meta_harness.run_service.shared import RunTaskInput
     from meta_harness.run_service.worker import workflow_runner
     from meta_harness.run_service.workflows import RunTask
@@ -69,7 +68,8 @@ async def _task_failures(env: WorkflowEnvironment, workflow_id: str) -> list[str
 
 
 async def test_runnable_task_formats_with_babel(env):
-    """A smoke task's finished run writes what it spent with usd, which formats with babel, and the task ends."""
+    """A smoke task's finished run writes what it spent with display.money, which formats with babel, and the task
+    ends."""
     script = Script(ends={TIERS["standard"][0].label: ("FINISHED", "completed")})
     workflow_id = f"run-task-babel-{uuid.uuid4().hex[:8]}"
 
@@ -87,7 +87,7 @@ async def test_runnable_task_formats_with_babel(env):
             task_queue=QUEUE,
         )
 
-    assert result.outcome_reason == f"the smoke run finished in 3 turns for {usd(Decimal('1.00'))}"
+    assert result.outcome_reason == f"the smoke run finished in 3 turns for {display.money(Decimal('1.00'))}"
     assert "$1.00" in result.outcome_reason
     assert await _task_failures(env, workflow_id) == []
 
