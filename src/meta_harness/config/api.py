@@ -2,7 +2,10 @@
 
     GET  /v1/config                       every kind: its title, description and active version; max_sandboxes;
                                           spend_ceilings, each task policy ceiling's default and highest amount;
-                                          advanced, each Advanced setting's default and range, by key
+                                          advanced, each Advanced setting's default and range, by key;
+                                          as_deployment, what a harness profile or a repo that leaves its own
+                                          setting out gets: Database beside every run, and each repo's File
+                                          headers and theme labels
     GET  /v1/config/models                the models a tier candidate can name, for the tier form
     GET  /v1/config/classifiers           the router classifier's engines, each with its models, for the tier form
     GET  /v1/config/images                the harness images the deployment builds, for a profile's image; 422
@@ -46,6 +49,7 @@ from meta_harness.config.kinds import (
     sandbox_ceiling,
 )
 from meta_harness.config.models import catalog, embedding_catalog
+from meta_harness.planner import repos
 from meta_harness import inbound
 
 
@@ -139,10 +143,14 @@ def router(
                 )
             # What the Advanced tab shows beside each field: the default a save of the active documents leaves
             # in force, and the range their check holds a value to.
-            settings = advanced.served(
-                store.active(conn, advanced.KIND)["document"],
-                {kind: store.active(conn, kind)["document"] for kind in advanced.READS},
-            )
+            tuned = store.active(conn, advanced.KIND)["document"]
+            settings = advanced.served(tuned, {kind: store.active(conn, kind)["document"] for kind in advanced.READS})
+            # What a profile or a repo whose entry leaves its own setting out gets: "as the deployment".
+            listed = (store.active(conn, "repos")["document"].get("repos") or {}).keys()
+            deployment = {
+                "sandbox_services": bool(advanced.resolved(advanced.SETTINGS["sandbox_services"], tuned, {})[0]),
+                "repos": repos.as_deployment(tuned, listed),
+            }
         try:
             ceiling = sandbox_ceiling()
         except ConfigError:
@@ -153,6 +161,7 @@ def router(
             "max_sandboxes": ceiling,
             "spend_ceilings": spend_ceilings(),
             "advanced": settings,
+            "as_deployment": deployment,
         }
 
     @api.get("/v1/config/models")

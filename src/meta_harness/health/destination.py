@@ -25,6 +25,8 @@ APP = "github_app"
 ENVIRONMENT = "environment:"
 # The console's Users page, where a sysadmin adds a person or raises their role.
 USERS = "/sysadmin/users"
+# The one kind whose page opens at a field (`/config?kind=advanced&field=<key>`).
+ADVANCED = "advanced"
 # How long the Apps' pages are kept: an App's owner and name rarely change, and a read that failed is not
 # repeated at every load of the Health page.
 PAGES_SECONDS = 3600.0
@@ -57,22 +59,38 @@ def app_page(pages: dict[str, str], message: str) -> str:
     return next(iter(pages.values())) if len(pages) == 1 else ""
 
 
-def button(fix_at: str | None, app: str = "") -> dict[str, str] | None:
+def button(fix_at: str | None, app: str = "", field: str = "") -> dict[str, str] | None:
     """The button for a destination: its `label`, and `to` (a console path) or `href` (a page outside Muxxy).
     None when there is no destination, it is not one of problems.FIX_AT's, or it has no page to open. app: the
-    GitHub App's own permissions page, when it is known."""
+    GitHub App's own permissions page, when it is known. field: the Advanced setting the problem names, which the
+    Advanced tab scrolls to and opens (`&field=`)."""
     if not fix_at or not problems.FIX_AT.match(fix_at):
         return None
     if fix_at.startswith(ENVIRONMENT):
         return None
     if fix_at.startswith(CONFIG):
         # A place that names its setting (`config:system_health.assignee`) opens its kind's page.
-        return {"label": "Open the settings", "to": f"/config?kind={fix_at[len(CONFIG) :].split('.', 1)[0]}"}
+        kind = fix_at[len(CONFIG) :].split(".", 1)[0]
+        to = f"/config?kind={kind}" + (f"&field={field}" if field and kind == ADVANCED else "")
+        return {"label": "Open the settings", "to": to}
     if fix_at == "users":
         return {"label": "Open Users", "to": USERS}
     if fix_at.startswith(APP):
         return {"label": "Open the GitHub App", "href": app or GITHUB_APP}
     return {"label": "Open the page", "href": fix_at}
+
+
+def field_of(fix_at: str | None, message: str) -> str:
+    """The Advanced setting a problem names, for its button to open: the key its place names
+    (`config:advanced.<key>`, a stored value that fell back), else the field its message says a sysadmin can change
+    (advanced.named), as a reached cap says it under `config:advanced`. "" for a problem of another kind's page."""
+    page = f"{CONFIG}{ADVANCED}"
+    if fix_at != page and not str(fix_at or "").startswith(f"{page}."):
+        return ""
+    from meta_harness.config import advanced
+
+    key = str(fix_at)[len(page) + 1 :]
+    return key if key in advanced.SETTINGS else advanced.named(message)
 
 
 def apply(problem: dict[str, Any], fix_at: str | None, pages: dict[str, str] | None = None) -> None:
@@ -82,7 +100,8 @@ def apply(problem: dict[str, Any], fix_at: str | None, pages: dict[str, str] | N
     if problem.get("kind") != rules.SETUP or problem.get("applies") is False:
         # One that no longer applies has no buttons: nothing is left to fix.
         return
-    found = button(fix_at, app_page(pages or {}, str(problem.get("message") or "")))
+    message = str(problem.get("message") or "")
+    found = button(fix_at, app_page(pages or {}, message), field_of(fix_at, message))
     if not found:
         return
     problem["open_fix"] = found

@@ -44,6 +44,9 @@ class MuxxyError(Exception):
     activity_type: ClassVar[str | None] = None
     # Whether an API answers with the error's `reasons` as a list, in place of its text.
     lists_reasons: ClassVar[bool] = False
+    # The Advanced setting the error names, by its key, such as a daily cap that was reached: the console links its
+    # field beside the error for a sysadmin (`/config?kind=advanced&field=<key>`). None for an error that names none.
+    fix_field: str | None = None
 
     def __init__(self, what: object = "", do: str = "", *rest: Any) -> None:
         text = f"{what} {do}".strip() if do else str(what)
@@ -120,12 +123,21 @@ class Fault(MuxxyError):
 
 def body(err: MuxxyError, detail: str) -> dict[str, Any]:
     """What an API answers for an error. `detail` stays the text a caller reads, as before this family, so old
-    and new code read the same body while a deploy runs both."""
+    and new code read the same body while a deploy runs both. An error that names where it is fixed adds `fix_at`
+    (a setting error's place) and `fix_field` (an Advanced setting's key), which the console's ErrorAlert links
+    for a sysadmin."""
     if err.lists_reasons:
         # A refusal that lists its reasons (inbound.Refused) answers with the list, as such a refusal always has.
         reasons = [str(reason) for reason in getattr(err, "reasons", [])]
-        return {"detail": {"reasons": reasons}, "kind": err.kind, "error": err.code()}
-    return {"detail": detail, "kind": err.kind, "error": err.code()}
+        found: dict[str, Any] = {"detail": {"reasons": reasons}, "kind": err.kind, "error": err.code()}
+    else:
+        found = {"detail": detail, "kind": err.kind, "error": err.code()}
+    place, field = getattr(err, "fix_at", None), getattr(err, "fix_field", None)
+    if place:
+        found["fix_at"] = place
+    if field:
+        found["fix_field"] = field
+    return found
 
 
 def deciding(err: BaseException) -> BaseException:

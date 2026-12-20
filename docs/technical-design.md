@@ -190,6 +190,16 @@ first versions.
   setting at startup. A stored value the check refuses falls back to its default through `fallback.py`, and Needs you
   lists it until a sysadmin saves one the check takes, with no restart. It never stops a service, since a stop would
   lock the sysadmin out of the page that fixes it. A setting's field opens from `/config?kind=advanced&field=<key>`.
+  A message about a setting says "A sysadmin can raise <field>" or "A sysadmin can turn on <field>" with its label,
+  and serves the key as `fix_field`. A reached cap's error carries it from its `spend.Limit` through `errors.body`.
+  The narratives' and What's left's `why`, the Overview's note and a disk stop's need (`planner/actions.py`
+  `STOP_FIELDS`) serve it too. The console draws a link to the field beside the message for a sysadmin only
+  (`console/src/components/SettingLink.tsx`). Muxxy Health's button adds `&field=` for a problem whose place is
+  `config:advanced.<key>` (a stored value fell back) or whose message names a field (`advanced.named`). A reached cap
+  names `config:advanced` with no key, so it never counts as a fallen-back setting. A first version, of any kind,
+  shows as "first version": some kinds start from a file and Advanced starts from the task policy.
+  `GET /v1/config` also serves `as_deployment`: Database beside every run, and each registered repo's File headers
+  and theme labels where its entry sets none, for the Harness profiles and Repos fields to show.
 - `other_harnesses` holds the coding harnesses the Costs page compares Muxxy with (`costs/compare.py`), up to eight:
   each one's name, plan, the model it runs as `<engine>:<model>`, its seat's monthly price and the fewest seats its
   plan sells. Its first version is `config/other_harnesses.json`: Claude Code, Codex and Gemini CLI at their published
@@ -398,7 +408,8 @@ could try to mislead it. Neither can be trusted with credentials or the host.
   connection, it cannot tell reading from writing. In production, a host firewall stops sandboxes from reaching the
   gateway and API ports directly.
 - **A test database, when turned on.** It is a temporary Postgres for one run, separate from Muxxy's. A profile's
-  `services` turns it on; a profile that leaves them out takes Database beside every run, on Configuration's Advanced
+  `services` turns it on (`["postgres"]`) or off (`[]`), from its Database field on Harness profiles; a profile that
+  leaves them out, As the deployment there, takes Database beside every run, on Configuration's Advanced
   tab (`sandbox_services`), whose default is the machine's `MH_SANDBOX_SERVICES`. A run reads it once, as it takes
   its lease, and keeps it (`sandbox.services_for`).
 
@@ -3945,7 +3956,16 @@ closes the task. Closing it without a merge cancels the task.
   control-plane data (`run_service/provenance.py`, `run_service/run_provenance.py`). File headers, on Configuration's
   Advanced tab (`file_headers`), turns the header line on a run's new files on or off, and File header text
   (`file_header_text`) is its words, with `$run_id` and `$candidate`. Their defaults are `config/provenance.json`'s
-  `enabled` and `text`, and a repo's entry there comes first (`run_service/provenance_headers.py`).
+  `enabled` and `text`. A goal's own choice comes first, then the repo's `file_headers` in its entry of the repos
+  kind, set on the Repos page's Settings tab, then the repo's entry in `config/provenance.json`
+  (`run_service/provenance_headers.py`).
+- **Theme labels:** the planner labels a new issue by the paths it changes (`planner/themes.py`): each theme is a
+  label and the paths it covers, the longest path holding a file decides, and `default_theme` labels work no theme
+  covers. A repo's own `themes` and `default_theme`, in its entry of the repos kind, come first; else its entry in
+  `config/theme_labels.json`. The repos check refuses a list `themes.problems` would, such as a path in two themes,
+  and a `file_headers` that is not true or false. Reading them copies nothing into the repos kind, whose keys
+  register a repo. A stored value Muxxy cannot use falls back to the deployment's through `fallback.py` and is
+  listed until a save fixes it (`repos.check_settings`, at planner startup and on each save); it stops no service.
 - **Security alerts:** once a day the planner reads each registered repo's open code scanning and dependency
   alerts. The database keeps the day (`passes.when_due`), so a deploy's restart reads nothing again. It files the
   new high or critical ones as issues in the repo's tracker, with no goal's label, one issue for what one change

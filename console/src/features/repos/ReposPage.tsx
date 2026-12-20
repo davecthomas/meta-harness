@@ -201,7 +201,7 @@ function Settings() {
   const summary = data?.kinds.find((k) => k.kind === "repos") ?? null;
   if (error && !data) return <ErrorAlert error={error} next={READS_AGAIN} />;
   if (!summary) return <Center h={200}><Loader /></Center>;
-  return <KindPanel summary={summary} maxSandboxes={null} />;
+  return <KindPanel summary={summary} maxSandboxes={null} asDeployment={data?.as_deployment ?? null} />;
 }
 
 export function ReposPage() {

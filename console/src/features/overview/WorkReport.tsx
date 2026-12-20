@@ -11,6 +11,7 @@ import { useGoalNeeds, useWaitingGoals } from "./needsYou";
 import { WaitsOnOutside } from "../../components/Outside";
 import { AiTyping } from "../../components/AiWriting";
 import { Said } from "../../components/Said";
+import { SettingLink } from "../../components/SettingLink";
 import { ActionButton } from "../../components/ActionButton";
 import { useAction, type Run } from "../../action";
 import type { GoalAction, ReportItem, SuggestedAction, WorkAnswer } from "./api";
@@ -162,7 +163,7 @@ export function WorkReport() {
           </>
         )}
         {found?.error && (found.said ? <div><Said served={found.said} /></div> : <div><Text size="xs" c="dimmed" span>Muxxy could not write a new report: </Text><Said raw={found.error} /></div>)}
-        {found?.note && <Text size="xs" c="dimmed">{found.note}</Text>}
+        {found?.note && <Text size="xs" c="dimmed">{found.note} <SettingLink field={found.fix_field} /></Text>}
         <form onSubmit={(e) => { e.preventDefault(); if (question.trim()) void asking.act(ask); }}>
           <Group gap="xs" align="flex-start" wrap="nowrap">
             <TextInput style={{ flex: 1 }} aria-label="Ask a question about the goals and tasks" placeholder="Ask a question about the goals and tasks" value={question}

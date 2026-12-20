@@ -23,6 +23,9 @@ export interface Data<T> {
   // The status the service answered the last failed read with, when it answered: a page that tells a refusal
   // (403) from a service that is down says so by it.
   status?: number;
+  // The Advanced setting the last failed read's error names, by key, for a sysadmin's link to its field beside the
+  // error (ErrorAlert's `field`).
+  fixField?: string;
   // Whether nothing has been read yet.
   loading: boolean;
   // When the data shown was read, so a reading that could not be refreshed can say how old it is.
@@ -235,7 +238,7 @@ function read(found: Kept, changed = false): Promise<void> {
       if (found.ends.aborted) return;
       if (!(err instanceof ApiError)) console.error(`${found.read.path}: ${String(err)}`);
       found.failure = err;
-      found.shown = { ...found.shown, error: errorText(err), more: errorMore(err), status: err instanceof ApiError ? err.status : undefined, loading: false, refreshing: false };
+      found.shown = { ...found.shown, error: errorText(err), more: errorMore(err), status: err instanceof ApiError ? err.status : undefined, fixField: err instanceof ApiError ? err.fixField || undefined : undefined, loading: false, refreshing: false };
       clearTimeout(found.again);
       found.again = setTimeout(() => {
         found.again = undefined;
@@ -554,7 +557,7 @@ export function useData<T>(described: Read<T> | null, { keep = false }: Showing 
   if (keep && shows.now !== found) setShows({ now: found, before });
   const last = keep && now.data === null ? (before?.shown as Data<T> | undefined) : undefined;
   return useMemo(
-    () => (last && last.data !== null ? { ...last, error: now.error, more: now.more, status: now.status, loading: false, refreshing: now.loading } : now),
+    () => (last && last.data !== null ? { ...last, error: now.error, more: now.more, status: now.status, fixField: now.fixField, loading: false, refreshing: now.loading } : now),
     [last, now],
   );
 }

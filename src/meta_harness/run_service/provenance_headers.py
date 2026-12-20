@@ -18,7 +18,9 @@ the header says and which files take one:
 - `skip` lists glob patterns of files that never take one, such as minified
   or generated files.
 - `enabled` is the default; `repos` turns it on or off for one repo, and a
-  goal's own `provenance` setting, when set, outranks both (`wanted`).
+  goal's own `provenance` setting, when set, outranks both (`wanted`). A
+  registered repo's own File headers, set on the Repos page's Settings tab
+  (`file_headers` in its entry of the repos document), outranks the file.
 
 A header goes after what must stay first: a `#!` line, a Python coding line,
 an XML declaration, an HTML doctype, a Markdown file's front matter, or a
@@ -136,11 +138,17 @@ def check_settings(config: dict[str, Any] | None = None) -> None:
 
 
 def wanted(repo: str, goal_choice: bool | None = None, config: dict[str, Any] | None = None) -> bool:
-    """Whether a run's new files in repo take a header: the goal's choice when it made one, else the repo's
-    in `repos`, else File headers on the Advanced settings, whose default is the file's `enabled`. config: a
-    configuration to read in place of the file and the Advanced settings, `enabled` included."""
+    """Whether a run's new files in repo take a header: the goal's choice when it made one, else the repo's own
+    File headers on the Repos page (its entry's `file_headers`), else the repo's in the file's `repos`, else File
+    headers on the Advanced settings, whose default is the file's `enabled`. config: a configuration to read in
+    place of the file and the Advanced settings, `enabled` included."""
     if goal_choice is not None:
         return goal_choice
+    from meta_harness.planner import repos as registry
+
+    own = registry.own_file_headers(repo)
+    if own is not None:
+        return own
     repos = (settings() if config is None else config).get("repos") or {}
     if repo in repos:
         return bool(repos[repo])

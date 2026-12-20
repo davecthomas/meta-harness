@@ -123,6 +123,15 @@ SCHEMA = {
 }
 
 
+# Why no suggestions are written, when a sysadmin's setting stops them: suggestions are off with narratives, or the
+# day's cap they share with narratives is spent. Each is served with that setting's key (narratives.SWITCH, CAP).
+OFF_SAID = "suggestions are off. A sysadmin can turn on Narratives and What's left suggestions"
+CAP_SAID = (
+    "narratives and the suggestions in What's left have used today's {usd} limit. Look again tomorrow. A sysadmin "
+    "can raise Daily cap on narratives and What's left suggestions"
+)
+
+
 class NextStepsError(errors.OutsideError, RuntimeError):
     """The next steps could not be written: the model call failed. A read says why in its answer (`why`)."""
 
@@ -407,14 +416,11 @@ class NextSteps:
             self._failed.clear(goal_id)
             return shown
         config = narratives.settings()
+        field = ""
         if not config["enabled"]:
-            why = "suggestions are turned off. Turn on narratives in Configuration, Planning"
+            why, field = OFF_SAID, narratives.SWITCH
         elif await asyncio.to_thread(narratives.over_limit):
-            why = (
-                "narratives and the suggestions in What's left have used today's "
-                f"${Decimal(str(config['max_usd'])):.2f} limit. Raise it in Configuration, Planning, or look again "
-                "tomorrow"
-            )
+            why, field = CAP_SAID.format(usd=f"${Decimal(str(config['max_usd'])):.2f}"), narratives.CAP
         elif failed := self._failed.why(goal_id, digest):
             why = failed
         else:
@@ -426,8 +432,9 @@ class NextSteps:
                 lambda: self._write(goal_id, digest, prompt, repos, system(stage, stop)),
             )
             return shown | {"stale": bool(kept), "writing": True}
-        # Stored steps show as from before the goal's latest changes; with none, the read still has the rest.
-        return shown | {"stale": bool(kept), "why": why}
+        # Stored steps show as from before the goal's latest changes; with none, the read still has the rest. A reason
+        # a sysadmin's setting gives comes with that setting's key, which the console links for a sysadmin.
+        return shown | {"stale": bool(kept), "why": why} | ({"fix_field": field} if field else {})
 
 
 def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], next_steps: NextSteps) -> None:

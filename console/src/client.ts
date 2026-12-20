@@ -18,7 +18,9 @@ function plainDetail(detail: unknown): string {
 export class ApiError extends Error {
   // `reasons`: every reason a configuration save was refused, when the service listed them.
   // `code`: the error's name for code to read (src/meta_harness/errors.py, `code`), or "" when the answer names none.
-  constructor(public status: number, public detail: string, public reasons: string[] = [], public code = "") {
+  // `fixField`: the Advanced setting the error names, by key (errors.py `fix_field`), such as a daily cap that was
+  // reached: a sysadmin sees a link to its field beside the error (components/SettingLink.tsx). "" for none.
+  constructor(public status: number, public detail: string, public reasons: string[] = [], public code = "", public fixField = "") {
     super(detail);
   }
 }
@@ -122,7 +124,8 @@ export async function call<T>(path: string, init?: RequestInit, ends?: AbortSign
     const reasons: string[] = Array.isArray(body?.detail?.reasons) ? body.detail.reasons : [];
     const detail = body && typeof body.detail === "string" ? body.detail : reasons.join("; ") || plainDetail(body?.detail ?? body);
     const code = typeof body?.error === "string" ? body.error : "";
-    const error = new ApiError(response.status, detail || response.statusText || "The request failed. Try again.", reasons, code);
+    const fixField = typeof body?.fix_field === "string" ? body.fix_field : "";
+    const error = new ApiError(response.status, detail || response.statusText || "The request failed. Try again.", reasons, code, fixField);
     // A sign-in that failed is the sign-in screen's to say, not a sign-out.
     if (sessionEnded(error) && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SIGNED_OUT));
     throw error;

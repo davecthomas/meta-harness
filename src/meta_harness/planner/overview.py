@@ -209,16 +209,25 @@ class OverviewError(errors.OutsideError, RuntimeError):
     """A report could not be written. The message says why."""
 
 
+# The Advanced setting a reached Overview cap names, served beside it as `fix_field` so the console links the field
+# for a sysadmin, and how its sentence ends.
+CAP = "overview_max_usd"
+RAISE_CAP = "A sysadmin can raise Daily cap on each person's Overview."
+
+
 class OverLimit(errors.SettingError, RuntimeError):
     """Today's reports and answers have spent the Overview's daily cap, one for each person's Overview. The message
     says when that resets. A setting's error, since a sysadmin raises the cap (Daily cap on each person's Overview,
     on the Advanced settings)."""
 
+    fix_at = "config:advanced"
+    fix_field = CAP
+
     def __init__(self, spent: Decimal, limit: Decimal) -> None:
         self.resets_at = datetime.combine(datetime.now(UTC).date() + timedelta(days=1), time(), UTC)
         super().__init__(
             f"Today's Overview reports and answers have spent ${spent} of their ${limit} limit, so no question is "
-            f"answered until the limit resets at {self.resets_at.isoformat()} (midnight UTC)."
+            f"answered until the limit resets at {self.resets_at.isoformat()} (midnight UTC). {RAISE_CAP}"
         )
 
     def retry_after(self) -> int:
@@ -983,16 +992,20 @@ class Overview:
         stale: bool = False,
         coming: bool = False,
         error_said: str = "",
+        fix_field: str | None = None,
     ) -> dict[str, Any]:
         """error_said: the sentence a page draws for `error`, which it keeps under Details, marked as an outside
         system's.
 
         stale: the goals have moved since the report was written and no new one could be written yet. Its
-        words are then about how things were, and a page must not show them as how things stand."""
+        words are then about how things were, and a page must not show them as how things stand.
+
+        fix_field: the Advanced setting the note names, which the console links for a sysadmin."""
         return {
             "report": self.latest,
             "written": written,
             "note": note,
+            "fix_field": fix_field,
             "error": error,
             "said": plain_words.fixed(error_said, error, "overview_failed", "outside")
             if error and error_said
@@ -1125,8 +1138,9 @@ class Overview:
         if self.spent_today() >= limit:
             return self.view(
                 note=f"Today's reports have spent ${self.spent_today()} of their ${limit} limit, so no new one "
-                f"is written until tomorrow (UTC).",
+                f"is written until tomorrow (UTC). {RAISE_CAP}",
                 stale=before is not None,
+                fix_field=CAP,
             )
         try:
             if found["goals"] or found["finished_since_operator_looked"]:

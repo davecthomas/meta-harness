@@ -582,12 +582,12 @@ spend.limit(
         name="writing pass",
         says="the writing pass",
         window_says="today (UTC)",
-        raise_it=(
-            "It frees up tomorrow (UTC). A sysadmin raises it with writing_pass.daily_max_usd in config/planner.json."
-        ),
+        raise_it="It frees up tomorrow (UTC). A sysadmin can raise Daily cap on the writing pass.",
         purposes=(SPEND,),
         since=spend.day,
         most=_daily_most,
+        fix_at="config:advanced",
+        fix_field="writing_pass_day_usd",
     )
 )
 

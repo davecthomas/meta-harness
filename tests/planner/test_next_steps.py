@@ -201,7 +201,10 @@ def test_steps_that_cannot_be_written_say_why_and_what_to_do(world, monkeypatch)
     # Past the day's limit, which narratives and next steps share, the reason names the setting.
     spend.record(work.Work.for_deployment("a test"), "narratives", "5")
     over = client.get(f"/v1/goals/{goal['id']}/next-steps", headers=OPERATOR)
-    assert over.status_code == 200 and "Raise it in Configuration, Planning" in over.json()["why"]
+    assert over.status_code == 200
+    assert "A sysadmin can raise Daily cap on narratives and What's left suggestions" in over.json()["why"]
+    # The console links the field for a sysadmin.
+    assert over.json()["fix_field"] == "narratives_max_usd"
     assert writer.calls == []
 
 

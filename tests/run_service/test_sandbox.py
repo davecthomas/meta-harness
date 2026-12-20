@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from meta_harness import environment
-from meta_harness.run_service import sandbox
+from meta_harness.run_service import routing, sandbox
 
 
 def _args(tmp_path: Path, git_dir: Path) -> list[str]:
@@ -82,6 +82,20 @@ def test_a_profile_names_its_services_and_the_machine_sets_them_for_one_that_doe
     monkeypatch.setenv("MH_SANDBOX_SERVICES", "postgres, nonsense")
     assert sandbox.services_for({}) == ("postgres",), "the machine's default, without what is no service"
     assert sandbox.services_for({"services": []}) == (), "a profile that says none gets none"
+
+
+def test_a_profiles_database_is_on_off_or_as_the_deployment(monkeypatch):
+    """Database beside this profile's runs, on Harness profiles: on stores ["postgres"], off stores [], and as the
+    deployment leaves `services` out, so Database beside every run on Advanced decides."""
+    on, off, as_deployment = {"services": ["postgres"]}, {"services": []}, {}
+    for every_run in (True, False):
+        assert sandbox.services_for(on, every_run) == ("postgres",)
+        assert sandbox.services_for(off, every_run) == ()
+        assert sandbox.services_for(as_deployment, every_run) == (("postgres",) if every_run else ())
+    for profile in (on, off, as_deployment):
+        assert routing.profile_errors("lean", {"tools": ["read"], "max_turns": 1, "max_minutes": 1, **profile}) == []
+    refused = routing.profile_errors("lean", {"tools": ["read"], "max_turns": 1, "max_minutes": 1, "services": "on"})
+    assert refused == ["lean: services must be a list of postgres, or left out"]
 
 
 def test_a_run_with_a_database_is_given_its_url_and_reaches_it_without_the_proxy(tmp_path: Path, monkeypatch):

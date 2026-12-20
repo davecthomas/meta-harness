@@ -7,6 +7,7 @@ import { api, type IssueProgress } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText } from "../../components/ReadFailed";
 import { Details } from "../../components/Said";
+import { SettingLink } from "../../components/SettingLink";
 import { IssueLink } from "../../components/ui";
 import { HEALTH } from "../admin/healthCommands";
 import { startConnect } from "../github/GitHubConnect";
@@ -278,7 +279,9 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // key: the need's name in GET /v1/needs (planner/needs.py key_of). A link to the need and its Board card name it
 // by this key, so two needs with one action each open at their own card. None for a need read another way.
 // improve: a document review's need offers Improve the document too (planner/actions.py REVIEW_DOCUMENT).
-export type Need = { key?: string; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string };
+// fix_field: the Advanced setting a task's stop names (planner/actions.py STOP_FIELDS), such as Disk per run: a
+// sysadmin sees a link to its field beside the task's button.
+export type Need = { key?: string; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; fix_field?: string; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -418,7 +421,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "open_task": {
       const own = task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} prUrl={need.pr_url} /> : <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
       // Where the page draws the served buttons itself, the task's are all that is left, with no read of the issue.
-      return need.ref && !heldShown ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={own} onDone={onDone} /> : own;
+      const buttons = need.ref && !heldShown ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={own} onDone={onDone} /> : own;
+      // A stop a sysadmin's setting gives, such as Disk per run, links that field for a sysadmin beside the buttons.
+      return need.fix_field ? <Group gap="xs" wrap="wrap" align="center">{buttons}<SettingLink field={need.fix_field} /></Group> : buttons;
     }
     // An issue held for something a person lifts: the buttons its hold allows, read from the issue as it is now.
     case "split_or_run":

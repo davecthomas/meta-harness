@@ -657,6 +657,10 @@ def check_repos(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
             reasons.append(f"{name}: default_checks must be a list of commands")
         if not isinstance(spec.get("deploy_check", ""), str):
             reasons.append(f"{name}: deploy_check must be the name of one check, or left out")
+        # The settings of this repo alone: its File headers and its theme labels (planner/repos.py).
+        from meta_harness.planner import repos as registry
+
+        reasons += registry.own_problems(name, spec)
     return reasons
 
 

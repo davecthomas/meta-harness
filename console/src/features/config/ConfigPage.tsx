@@ -10,7 +10,7 @@ import { SideScroll } from "../../components/SideScroll";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { DataTable, ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
 import { TaskPolicyView, type Staging } from "./ConfigViews";
-import type { AdvancedServed, SpendCeilings } from "./api";
+import type { AdvancedServed, AsDeployment, SpendCeilings } from "./api";
 import { AdvancedView } from "./AdvancedView";
 import { PlanningView } from "./PlanningView";
 import { SystemHealthView } from "./SystemHealthView";
@@ -28,6 +28,10 @@ import type { Run } from "../../action";
 import { useData } from "../../data";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
+// What the first version of a kind is called. Muxxy writes it, from a file under config/ for some kinds and from
+// other settings for others (the Advanced settings start from the task policy), so the label names neither, and the
+// note stored with it is not shown.
+export const FIRST_VERSION = "first version";
 
 // Configuration: router tiers, harness profiles, the repo registry and the task policy. Each kind shows its active
 // version laid out for reading, with every value edited in place. An edit stages; the staged changes are
@@ -76,7 +80,7 @@ export function ConfigPage() {
         </SideScroll>
         {kinds.filter(tabbed).map((k) => (
           <Tabs.Panel key={k.kind} value={k.kind}>
-            <KindPanel summary={k} maxSandboxes={maxSandboxes} ceilings={ceilings} advanced={advanced} field={k.kind === shown ? field : null} />
+            <KindPanel summary={k} maxSandboxes={maxSandboxes} ceilings={ceilings} advanced={advanced} field={k.kind === shown ? field : null} asDeployment={config?.as_deployment ?? null} />
           </Tabs.Panel>
         ))}
       </Tabs>
@@ -84,7 +88,8 @@ export function ConfigPage() {
   );
 }
 
-export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field }: { summary: ConfigSummary; maxSandboxes: number | null; ceilings?: SpendCeilings | null; advanced?: Record<string, AdvancedServed> | null; field?: string | null }) {
+// asDeployment: what a profile or a repo that leaves its own setting out gets (GET /v1/config `as_deployment`).
+export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, asDeployment }: { summary: ConfigSummary; maxSandboxes: number | null; ceilings?: SpendCeilings | null; advanced?: Record<string, AdvancedServed> | null; field?: string | null; asDeployment?: AsDeployment | null }) {
   const { data: current, error: currentError } = useData(api.config(summary.kind));
   const { data: versions, error: versionsError } = useData(api.configVersions(summary.kind));
   // The document with the staged changes, or null while nothing is staged.
@@ -210,7 +215,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field }: 
         <Group justify="space-between" wrap="wrap" gap="md">
           <Stack gap={2} style={{ flex: "1 1 360px" }}>
             <Text size="sm" data-testid="config-version-line">
-              Version {current.version} · {current.origin === "seed" ? "from the deployment's file" : `saved by ${current.edited_by}`} · {when(current.created_at)}
+              Version {current.version} · {current.origin === "seed" ? FIRST_VERSION : `saved by ${current.edited_by}`} · {when(current.created_at)}
               {current.note && current.origin !== "seed" ? ` · ${current.note}` : ""}
             </Text>
           </Stack>
@@ -239,9 +244,9 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field }: 
           classifiers={classifiers}
         />
       )}
-      {summary.kind === "profiles" && <ProfilesView staging={staging} skills={skillNames} />}
+      {summary.kind === "profiles" && <ProfilesView staging={staging} skills={skillNames} sandboxServices={asDeployment?.sandbox_services ?? null} />}
       {summary.kind === "skills" && <SkillsView staging={staging} profiles={profileDocs} />}
-      {summary.kind === "repos" && <ReposView staging={staging} />}
+      {summary.kind === "repos" && <ReposView staging={staging} asDeployment={asDeployment?.repos ?? null} />}
       {summary.kind === "trackers" && <TrackersView staging={staging} />}
       {summary.kind === "planning" && <PlanningView staging={staging} />}
       {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} staging={staging} ceilings={ceilings} overage={typeof overage === "number" ? overage : null} />}
@@ -262,12 +267,12 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field }: 
             </Table.Td>
             <Table.Td>
               <Badge size="sm" variant="light" color={ORIGIN_COLORS[v.origin]} tt="none">
-                {v.origin === "rollback" ? `rollback to v${v.rolled_back_from}` : v.origin === "seed" ? "from the deployment's file" : v.origin}
+                {v.origin === "rollback" ? `rollback to v${v.rolled_back_from}` : v.origin === "seed" ? FIRST_VERSION : v.origin}
               </Badge>
             </Table.Td>
             <Table.Td><Text size="sm">{v.edited_by}</Text></Table.Td>
             <Table.Td><Text size="sm" c="dimmed">{when(v.created_at)}</Text></Table.Td>
-            <Table.Td><Text size="sm">{v.note}</Text></Table.Td>
+            <Table.Td><Text size="sm">{v.origin === "seed" ? "" : v.note}</Text></Table.Td>
             <Table.Td>
               <Group gap="xs" justify="flex-end" wrap="nowrap">
                 <Button size="compact-sm" variant="subtle" onClick={() => setViewing(v)}>View</Button>

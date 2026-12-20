@@ -96,7 +96,9 @@ async def test_a_call_over_a_spend_limit_is_not_made_and_says_how_to_raise_it(mo
         await _ask(_answers({}, seen))
     assert not seen
     assert isinstance(raised.value, errors.SettingError)
-    assert spend.DAY_SETTING in str(raised.value)
+    assert "A sysadmin can raise Cap on Muxxy's model calls in 24 hours" in str(raised.value)
+    # Muxxy Health's button and the console's link open the field (spend.Limit fix_at, fix_field).
+    assert (raised.value.fix_at, raised.value.fix_field) == ("config:advanced", "model_calls_day_usd")
 
 
 async def test_a_limit_covers_only_its_own_purposes(monkeypatch):

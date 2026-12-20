@@ -9,6 +9,7 @@ import { CommandButton } from "../../components/CommandButton";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ReadFailed } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
+import { SettingLink } from "../../components/SettingLink";
 import { IssueLink, PrLink, StatusBadge } from "../../components/ui";
 import { VoiceMark } from "../../components/Voice";
 import { useData } from "../../data";
@@ -483,8 +484,8 @@ export function WhatsLeft({ goalId, ended, followUp, planning = false, autonomy 
                 <Text size="sm">I'm writing suggestions from this goal's records.</Text>
               </Group>
             )}
-            {read.stale && read.why && <div data-testid="suggestions-stale"><Text size="sm" c="dimmed" span>These are from before the goal's latest changes: </Text><Said raw={read.why} /></div>}
-            {none && <div data-testid="suggestions-why"><Text size="sm" c="dimmed" span>No suggestions to show yet: </Text><Said raw={none} /></div>}
+            {read.stale && read.why && <div data-testid="suggestions-stale"><Text size="sm" c="dimmed" span>These are from before the goal's latest changes: </Text><Said raw={read.why} /><SettingLink field={read.fix_field} /></div>}
+            {none && <div data-testid="suggestions-why"><Text size="sm" c="dimmed" span>No suggestions to show yet: </Text><Said raw={none} /><SettingLink field={read.fix_field} /></div>}
             {steps.map((step) => <Suggestion key={step.id} step={step} starts={starts} />)}
             {!steps.length && !writing && !none && (written || !ended) && (
               <Text size="sm" data-testid="suggestions-none">

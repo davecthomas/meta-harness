@@ -279,7 +279,7 @@ function textField(s: Staging, setting: AdvancedSetting, known: AdvancedServed |
 }
 
 // The choice that stores "" for a label: no label at all. A label holds no space, so no label can be named this.
-const NO_LABEL = "None (no label)";
+export const NO_LABEL = "None (no label)";
 
 // A label, picked from the labels on the open issues Muxxy lists, or typed, since a label may be on no issue yet.
 // None stores "", and shows as None. Emptied, the value goes, and the default applies.
@@ -312,8 +312,9 @@ const EVERY_REPO: string[] = [];
 
 // The label's input: the labels Muxxy lists (GET /v1/labels), read while it is open, with None first. A label no open
 // issue has is still taken, and the field says so, so a typo shows. When the labels cannot be read, it says why and
-// still takes what is typed.
-function LabelInput({ label, value, onChange, invalid }: DraftProps<string> & { label: string }) {
+// still takes what is typed. none: whether None is offered (a repo's theme labels use it too, where a theme needs a
+// label and only the label of other work may be none).
+export function LabelInput({ label, value, onChange, invalid, none = true, w = 320 }: DraftProps<string> & { label: string; none?: boolean; w?: number }) {
   const { options, byName, error, loaded, loading } = useLabelSuggestions(EVERY_REPO, undefined);
   const typed = (value ?? "").trim();
   const hint = error ? `Labels could not be loaded, so type it exactly: ${error}` : loaded && typed && typed !== NO_LABEL && !byName.has(typed) ? "No open issue has this label yet." : null;
@@ -322,11 +323,11 @@ function LabelInput({ label, value, onChange, invalid }: DraftProps<string> & { 
       <Autocomplete
         aria-label={label}
         size="xs"
-        w={320}
+        w={w}
         placeholder="Pick or type a label"
         value={value ?? ""}
         onChange={onChange}
-        data={[NO_LABEL, ...options.map((o) => o.label)]}
+        data={[...(none ? [NO_LABEL] : []), ...options.map((o) => o.label)]}
         error={invalid}
         maxDropdownHeight={280}
         rightSection={loading ? <Loader size="xs" aria-label="Loading labels" /> : undefined}

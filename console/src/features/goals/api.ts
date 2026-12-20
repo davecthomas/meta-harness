@@ -633,6 +633,8 @@ export interface NextStepsRead {
   stale: boolean;
   // Why there are no suggestions, or why the ones shown are old, and what to do.
   why: string;
+  // The Advanced setting `why` names, when a sysadmin's setting stopped them: a sysadmin sees a link to its field.
+  fix_field?: string;
   writing: boolean;
   follow_ups: FollowUp[];
   left: LeftIssue[];
