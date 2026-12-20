@@ -5320,8 +5320,10 @@ its delete checkbox only when its row lists `delete`.
   duration. Both read the Advanced setting `locale`. The services also read `time_zone`, and the console writes
   dates and times in the viewer's own time zone. The currency is always US dollars, and Muxxy's own words, such as
   "Today" or "5 minutes ago", stay English. `display.py` reads the two settings through `advanced.value` at most
-  once every five seconds. A workflow writes with the defaults, since workflow code does no I/O. The console reads
-  `GET /v1/display`, which any signed-in person may, once at sign-in (`components/DisplayLocale.tsx`), and again
+  once every five seconds. A workflow writes with the defaults, since workflow code does no I/O. `display.py` loads
+  Babel's data for the defaults as it is imported, and the run service's worker passes babel through its workflow
+  sandbox (`run_service/worker.py` `workflow_runner`), so a workflow writes from what is already loaded. The
+  console reads `GET /v1/display`, which any signed-in person may, once at sign-in (`components/DisplayLocale.tsx`), and again
   after a configuration change. `moneyText` rewrites each "$<amount>" in a sentence the services wrote, with or
   without separators. A budget hold's reason (`budget_request.py`) writes its amounts in en-US whatever the locale,
   since Muxxy reads them back. `money.py` and `money.ts` write through the two modules.

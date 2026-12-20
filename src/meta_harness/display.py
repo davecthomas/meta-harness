@@ -107,10 +107,6 @@ def _zone(zone: str | None) -> dt.tzinfo:
     return _tz(zone or settings()[1])
 
 
-# Babel loads the default locale now, outside any workflow, so a workflow never opens a locale file.
-_babel(DEFAULT_LOCALE)
-
-
 def _decimal(value: Any) -> Decimal:
     """A value as a Decimal: nothing is 0. What is not a number raises, as a mistake to see."""
     return Decimal(str(value if value is not None and value != "" else 0))
@@ -294,3 +290,21 @@ def duration(length: float | dt.timedelta, *, locale: str | None = None) -> str:
         return two(hours, "h", minutes, "min")
     days, hours = divmod(hours, 24)
     return two(days, "d", hours, "h")
+
+
+def _load_defaults() -> None:
+    """Writes each kind of value once in the default locale and time zone, so Babel and zoneinfo read their files
+    now, outside any workflow. A workflow writes only in the defaults, and the Temporal sandbox refuses a file
+    opened while a workflow runs, so a value it writes comes from what is loaded here. The worker passes babel
+    through the sandbox (run_service/worker.py), so a workflow uses this copy of it."""
+    moment = dt.datetime(2000, 1, 2, 3, 4, tzinfo=dt.timezone.utc)
+    for places in (0, 2, 4):
+        money(1234.5, places, locale=DEFAULT_LOCALE)
+        number(1234.5, places, locale=DEFAULT_LOCALE)
+    number(1234.5, locale=DEFAULT_LOCALE)
+    percent(42, locale=DEFAULT_LOCALE)
+    date_time(moment, locale=DEFAULT_LOCALE, zone=DEFAULT_TIME_ZONE)
+    day(moment, now=moment + dt.timedelta(days=3), locale=DEFAULT_LOCALE, zone=DEFAULT_TIME_ZONE)
+
+
+_load_defaults()
