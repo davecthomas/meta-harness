@@ -1,5 +1,44 @@
-import { afterEach, expect, test } from "vitest";
-import { ago, currentLocale, date, dateTime, day, duration, money, moneySmall, moneyText, moneyWhole, number, percent, setLocale, time } from "./display";
+import { afterEach, expect, test, vi } from "vitest";
+import {
+  ago,
+  callDuration,
+  cssPercent,
+  currentLocale,
+  date,
+  dateTime,
+  dateTimeWithZone,
+  day,
+  dayHour,
+  decimal,
+  dollarHours,
+  dollarInput,
+  duration,
+  durationWords,
+  hour,
+  longDate,
+  money,
+  moneyAsSet,
+  moneyShort,
+  moneySmall,
+  moneyText,
+  moneyTick,
+  moneyWhole,
+  month,
+  monthDay,
+  number,
+  numberInput,
+  numberShort,
+  percent,
+  percentChange,
+  percentInput,
+  setLocale,
+  share,
+  stopwatch,
+  time,
+  timeOrDay,
+  timeWithZone,
+  viewerZone,
+} from "./display";
 
 const NBSP = "\u00a0";
 
@@ -39,6 +78,10 @@ test.each([
 ])("dates and times read in the locale %s and the viewer's time zone", (locale, shown) => {
   setLocale(locale);
   expect([date(MOMENT), time(MOMENT), dateTime(MOMENT)]).toEqual(shown);
+});
+
+test("a moment that cannot be read is written as nothing", () => {
+  expect([date("not a date"), dateTimeWithZone(""), time(Number.NaN), day("soon"), ago("never")]).toEqual(["", "", "", "", ""]);
 });
 
 test("a day alone is that day wherever the viewer is", () => {
@@ -101,4 +144,121 @@ test("a locale Intl cannot read leaves en-US", () => {
   expect(setLocale("not a locale!")).toBe("en-US");
   expect(setLocale(undefined)).toBe("en-US");
   expect(currentLocale()).toBe("en-US");
+});
+
+test("money reads as dollars and cents, alone and inside a sentence the services wrote", () => {
+  expect(money("30.0000")).toBe("$30.00");
+  expect(money(0.8271)).toBe("$0.83");
+  expect(money(2512.5)).toBe("$2,512.50");
+  expect(
+    moneyText("run 2 needs about $3.1140076, and goal g-7bd41fcd41c3 has spent $31.3457854 of its $30.0000 budget, which leaves $0.8271 for each of its 2 running tasks"),
+  ).toBe("run 2 needs about $3.11, and goal g-7bd41fcd41c3 has spent $31.35 of its $30.00 budget, which leaves $0.83 for each of its 2 running tasks");
+});
+
+test("a budget drops the cents of a whole amount, and an admin's price keeps its digits up to four", () => {
+  expect(moneyShort("4")).toBe("$4");
+  expect(moneyShort("4.5")).toBe("$4.50");
+  expect(moneyShort(4.999)).toBe("$5");
+  expect(moneyShort("")).toBe("$0");
+  expect(moneyShort("1250")).toBe("$1,250");
+  expect(moneyAsSet("0.7231")).toBe("$0.7231");
+  expect(moneyAsSet("1250.5")).toBe("$1,250.5");
+  expect(moneyAsSet("30")).toBe("$30");
+  expect(moneyAsSet("0.123456")).toBe("$0.1235");
+});
+
+test("a chart's dollar axis drops the cents once it reaches $10, and dollar-hours keep two or three figures", () => {
+  expect(moneyTick(20, 40)).toBe("$20");
+  expect(moneyTick(0.5, 2)).toBe("$0.50");
+  expect(dollarHours(1234.5)).toBe("1,235");
+  expect(dollarHours(123.4)).toBe("123");
+  expect(dollarHours(12.34)).toBe("12.3");
+  expect(dollarHours(1.234)).toBe("1.23");
+});
+
+test.each([
+  ["en-US", ["900", "1.2K", "74K", "550K", "8.1M"]],
+  ["de-DE", ["900", "1234", "74.498", "550.000", `8,1${NBSP}Mio.`]],
+])("a count kept short reads in %s", (locale, shown) => {
+  setLocale(locale);
+  expect([numberShort(900), numberShort(1234), numberShort(74_498), numberShort(550_000), numberShort(8_123_456)]).toEqual(shown);
+});
+
+test.each([
+  ["en-US", ["42%", "13%", "+117.8%", "-3%", "+0.4%", "0%"]],
+  ["de-DE", [`42${NBSP}%`, `13${NBSP}%`, `+117,8${NBSP}%`, `-3${NBSP}%`, `+0,4${NBSP}%`, `0${NBSP}%`]],
+])("a share and a change read as percents in %s", (locale, shown) => {
+  setLocale(locale);
+  expect([share(0.42), share(0.125), percentChange(117.8), percentChange(-3), percentChange(0.4), percentChange(0)]).toEqual(shown);
+});
+
+test.each([
+  ["en-US", { decimalSeparator: ".", thousandSeparator: "," }, { prefix: "$" }, { suffix: "%" }],
+  ["de-DE", { decimalSeparator: ",", thousandSeparator: "." }, { suffix: `${NBSP}$` }, { suffix: `${NBSP}%` }],
+])("a number, a dollar and a percent input read and write in %s", (locale, separators, dollars, percents) => {
+  setLocale(locale);
+  expect(numberInput()).toEqual(separators);
+  expect(dollarInput()).toEqual({ ...separators, ...dollars });
+  expect(percentInput()).toEqual({ ...separators, ...percents });
+  expect(percentInput(" similar or more").suffix).toBe(`${percents.suffix} similar or more`);
+});
+
+test.each([
+  ["en-US", ["Friday, December 18, 2026", "Dec 18", "Dec 2026", "3 PM", "Dec 18, 3 PM"]],
+  ["de-DE", ["Freitag, 18. Dezember 2026", "18. Dez.", "Dez. 2026", "15 Uhr", "18. Dez., 15 Uhr"]],
+])("a chart's days, months and hours read in %s", (locale, shown) => {
+  setLocale(locale);
+  expect([longDate(MOMENT), monthDay(MOMENT), month(MOMENT), hour(MOMENT), dayHour(MOMENT)]).toEqual(shown);
+});
+
+test("a time can name the viewer's time zone, which a read sends by name", () => {
+  expect(timeWithZone(MOMENT)).toMatch(/^3:04 PM \S+$/);
+  expect(dateTimeWithZone(MOMENT)).toMatch(/^Dec 18, 2026, 3:04 PM \S+$/);
+  expect(viewerZone()).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+});
+
+const proc = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process;
+
+// A format holds the time zone in force when it was made, so the test reads a fresh copy of display.ts.
+test("a time zone reads EST or EDT in America/New_York", async () => {
+  const old = proc.env.TZ;
+  proc.env.TZ = "America/New_York";
+  try {
+    vi.resetModules();
+    const fresh = await import("./display");
+    expect(fresh.dateTimeWithZone("2026-12-03T20:56:00Z")).toBe("Dec 3, 2026, 3:56 PM EST");
+    expect(fresh.timeWithZone("2026-07-03T20:56:00Z")).toBe("4:56 PM EDT");
+  } finally {
+    if (old === undefined) delete proc.env.TZ;
+    else proc.env.TZ = old;
+  }
+});
+
+test("a moment for one line is its time today, else its day", () => {
+  expect(timeOrDay(MOMENT, later(HOUR))).toBe("3:04 PM");
+  expect(timeOrDay(MOMENT, later(DAY))).toBe("Dec 18");
+  expect(timeOrDay(MOMENT, later(30 * DAY))).toBe("Dec 18, 2026");
+});
+
+test("a duration in words, a call's duration and a count that ticks", () => {
+  expect(durationWords(45_000)).toBe("45 seconds");
+  expect(durationWords(MINUTE)).toBe("1 minute");
+  expect(durationWords(MINUTE + 5_000)).toBe("1 minute");
+  expect(durationWords(59_400)).toBe("59 seconds");
+  expect(durationWords(5 * MINUTE)).toBe("5 minutes");
+  expect(durationWords(2 * HOUR + 5 * MINUTE)).toBe("2 hours 5 minutes");
+  expect(durationWords(2 * DAY + 4 * HOUR)).toBe("2 days 4 hours");
+  expect(callDuration(300)).toBe("<1 s");
+  expect(callDuration(2_400)).toBe("2 s");
+  expect(stopwatch(6128_000)).toBe("1 h 42 min 08 s");
+  expect(stopwatch(65_000)).toBe("1 min 05 s");
+  expect(stopwatch(2 * HOUR)).toBe("2 h 00 min 00 s");
+  expect(stopwatch(-5)).toBe("0 min 00 s");
+});
+
+test("machine forms keep a dot and no grouping, whatever the locale", () => {
+  setLocale("de-DE");
+  expect(decimal(1234.5, 2)).toBe("1234.50");
+  expect(decimal(12.345, 1)).toBe("12.3");
+  expect(cssPercent(42.5)).toBe("42.5%");
 });
