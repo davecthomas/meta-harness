@@ -44,6 +44,7 @@ import { TreeItem } from "./components/NavTree";
 import { NewVersion } from "./components/NewVersion";
 import { switchView, ViewAsBanner, VIEW_BANNER_HEIGHT, type View } from "./components/ViewAs";
 import { Announcer } from "./components/Announcer";
+import { Celebrate } from "./features/celebrate/Celebrate";
 import { Footer } from "./components/Footer";
 import { SkipLink, MAIN_ID } from "./components/SkipLink";
 import { RouteFocus } from "./components/RouteFocus";
@@ -313,6 +314,7 @@ export function App() {
         )}
         </Box>
         {who !== null && <Announcer />}
+        {who !== null && <Celebrate />}
         <Footer version={who !== null} />
       </AppShell.Main>
     </AppShell>

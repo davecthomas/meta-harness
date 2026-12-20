@@ -4662,5 +4662,43 @@
       "why"
     ],
     "type": "object"
+  },
+  "user_first_sign_in v1": {
+    "type": "object",
+    "properties": {
+      "email": {
+        "type": "string"
+      },
+      "first_name": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "email"
+    ],
+    "additionalProperties": true
+  },
+  "user_notice_due v1": {
+    "type": "object",
+    "properties": {
+      "owner": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "key": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "owner",
+      "kind",
+      "key"
+    ],
+    "additionalProperties": true
   }
 }
