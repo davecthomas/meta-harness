@@ -36,6 +36,11 @@ NARRATIVES = "narratives"
 NARRATIVE_EVENTS = ("narrative_written", "next_steps_written")
 # The events whose own writing pass rides on them, as `writing`.
 CARRIES_WRITING = ("goal_update_written", "overview_report_written", "overview_question_answered")
+# The router's classifier call, on `task_routed`. It is read by harvests of its own, ROUTES and ROUTE_HOURS, that began
+# at the first event, so the classifier costs from before the event was counted are there too.
+ROUTED = "task_routed"
+ROUTES = "model_routes"
+ROUTE_HOURS = "model_route_hours"
 PAGE = 2000
 # The kind of cost a writing pass's rewrite is.
 WRITING = "writing"
@@ -76,11 +81,15 @@ def harvest(
     hourly: bool = False,
 ) -> int:
     """Harvest every model cost recorded since the last harvest. task and goal read one by id, or None when
-    it is gone. hourly: into the hourly table, as the HOURS harvest. Returns how many events were counted."""
-    name = HOURS if hourly else SOURCE
-    with conn.transaction():
-        store.lock(conn, name)
-        return _harvest(conn, events, task, goal, name)
+    it is gone. hourly: into the hourly table, as the HOURS harvest. Returns how many events were counted,
+    those of the router's classifier calls included."""
+    name, routes = (HOURS, ROUTE_HOURS) if hourly else (SOURCE, ROUTES)
+    counted = 0
+    for source, types in ((name, EVENT_TYPES), (routes, ROUTED)):
+        with conn.transaction():
+            store.lock(conn, source)
+            counted += _harvest(conn, events, task, goal, source, types, hourly)
+    return counted
 
 
 def _harvest(
@@ -88,7 +97,9 @@ def _harvest(
     events: Any,
     task: Callable[[str], dict | None],
     goal: Callable[[str], dict | None],
-    name: str = SOURCE,
+    name: str,
+    types: str,
+    hourly: bool,
 ) -> int:
     counted = 0
     # The position is read under the source's lock, in the transaction that adds. Reading starts a margin
@@ -99,7 +110,7 @@ def _harvest(
     if store.has_counted(conn, name):
         position = max(0, position - store.MARGIN)
     while True:
-        page = events.read(from_position=position, limit=PAGE, event_type=EVENT_TYPES)
+        page = events.read(from_position=position, limit=PAGE, event_type=types)
         seen = page["events"]
         if not seen:
             return counted
@@ -127,6 +138,25 @@ def _harvest(
                     model=model,
                     engine=engine,
                     # Who the work was for: the operator who created the goal, else whoever submitted the task.
+                    operator=owner.get("created_by") or spec.get("caller") or "",
+                )
+            elif event["event_type"] == ROUTED:
+                usd = Decimal(str(payload.get("classifier_usd") or 0))
+                spec = task(event.get("task_id") or "") or {}
+                owner = goal(spec.get("goal_id") or "") or {}
+                engine, model = model_of(str(payload.get("classifier") or ""))
+                cost = Cost(
+                    day=_day(event),
+                    at=_at(event),
+                    source=SOURCE,
+                    item=kind_of(spec, None),
+                    activity=activity.CLASSIFY,
+                    usd=usd,
+                    goal_id=spec.get("goal_id") or "",
+                    task_id=event.get("task_id") or "",
+                    repo=code_host_repo(spec.get("repo")),
+                    model=model,
+                    engine=engine,
                     operator=owner.get("created_by") or spec.get("caller") or "",
                 )
             elif event["event_type"] == "writing_checked" and event.get("task_id"):
@@ -193,7 +223,7 @@ def _harvest(
                     )
                 )
         position = max(int(event["position"]) for event in seen)
-        store.add(conn, name, costs, position, hourly=name == HOURS)
+        store.add(conn, name, costs, position, hourly=hourly)
         counted += len(found)
         if len(seen) < PAGE:
             return counted
