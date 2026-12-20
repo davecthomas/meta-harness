@@ -271,3 +271,24 @@ test("a service that serves no spend ceilings still offers the fields, naming no
   );
   expect(screen.getAllByText("The default").length).toBe(2);
 });
+
+test("lowering the most one goal may spend says it also cuts the budgets of goals above it", async () => {
+  render(
+    <MantineProvider theme={theme}>
+      <StagedCeilings start={{ ...POLICY, max_goal_usd: "300.00" }} />
+    </MantineProvider>,
+  );
+  const warning = /also cuts the budget of every goal above it/;
+  expect(screen.queryByText(warning)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Edit Most one goal may spend" }));
+  fireEvent.change(screen.getByLabelText("Most one goal may spend"), { target: { value: "400" } });
+  fireEvent.keyDown(screen.getByLabelText("Most one goal may spend"), { key: "Enter" });
+  expect(await screen.findByText("$400.00 per goal")).toBeTruthy();
+  expect(screen.queryByText(warning)).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit Most one goal may spend" }));
+  fireEvent.change(screen.getByLabelText("Most one goal may spend"), { target: { value: "" } });
+  fireEvent.keyDown(screen.getByLabelText("Most one goal may spend"), { key: "Enter" });
+  expect(await screen.findByText("$100.00 per goal, the default")).toBeTruthy();
+  expect(screen.getByText(warning)).toBeTruthy();
+});
