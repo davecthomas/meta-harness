@@ -59,12 +59,13 @@ TEXT = "text"
 LABEL = "label"  # an issue label on one line, or "" for none
 SIZES = "sizes"  # an object with one value for each issue size, each of the setting's `each` type
 READERS = "readers"  # an object of readers by id, each with a label and the text that says who reads it
-TYPES = (AMOUNT, WHOLE_DOLLARS, WHOLE_NUMBER, DAYS, PERCENT, SECONDS, SWITCH, TEXT, LABEL, SIZES, READERS)
+CHOICE = "choice"  # one value from the list the setting's `choices` gives, which the Advanced tab offers
+TYPES = (AMOUNT, WHOLE_DOLLARS, WHOLE_NUMBER, DAYS, PERCENT, SECONDS, SWITCH, TEXT, LABEL, SIZES, READERS, CHOICE)
 NUMBERS = (AMOUNT, WHOLE_DOLLARS, WHOLE_NUMBER, DAYS, PERCENT, SECONDS)
 WHOLE = (WHOLE_DOLLARS, WHOLE_NUMBER, PERCENT, SECONDS)
 
 # The sections of the Advanced tab, in order.
-SECTIONS = ("spending", "planning", "runs", "pull_requests", "timing")
+SECTIONS = ("spending", "planning", "runs", "pull_requests", "timing", "display")
 
 # Where a setting's default comes from.
 SOURCES = ("constant", "environment", "file", "kind")
@@ -75,6 +76,10 @@ LABEL_CHARS = 255
 
 def _nothing(others: dict[str, dict[str, Any]]) -> Decimal | None:
     return None
+
+
+def _no_choices() -> list[str]:
+    return []
 
 
 @dataclass(frozen=True)
@@ -115,6 +120,8 @@ class Setting:
     read_from: str = ""
     # For a whole number the Advanced tab shows as a switch: the value it stores when turned on. Off stores 0.
     switch_on: int | None = None
+    # For CHOICE: every value a save takes, which `GET /v1/config` serves for the field to offer.
+    choices: Callable[[], list[str]] = _no_choices
 
 
 def _no_size_default() -> Decimal:
@@ -245,6 +252,18 @@ def _planning_limit() -> Decimal:
 
 def _constant(found: Any) -> Callable[[], Any]:
     return lambda: found
+
+
+def _locales() -> list[str]:
+    from meta_harness import display
+
+    return display.locales()
+
+
+def _time_zones() -> list[str]:
+    from meta_harness import display
+
+    return display.time_zones()
 
 
 # What a cap of a day or of one review says after its highest value.
@@ -534,6 +553,24 @@ SETTINGS: dict[str, Setting] = {
             least=Decimal(0),
             above=True,
         ),
+        Setting(
+            key="locale",
+            section="display",
+            type=CHOICE,
+            label="Number and date format",
+            default=_constant("en-US"),
+            source="constant",
+            choices=_locales,
+        ),
+        Setting(
+            key="time_zone",
+            section="display",
+            type=CHOICE,
+            label="Time zone",
+            default=_constant("America/Chicago"),
+            source="constant",
+            choices=_time_zones,
+        ),
     )
 }
 
@@ -615,6 +652,8 @@ _OTHER_WORDS = {
 
 def _rule_words(setting: Setting, kind: str, most: Decimal | None) -> str:
     """What a value of a type and the setting's range must be, in words."""
+    if kind == CHOICE:
+        return f'a value from its list on the Advanced tab, such as "{setting.default()}"'
     if kind not in NUMBERS:
         return _OTHER_WORDS[kind]
     words = _NUMBER_WORDS[kind]
@@ -654,6 +693,8 @@ def _one(setting: Setting, kind: str, name: str, given: Any, most: Decimal | Non
     ):
         return [f"{name} must be {_rule_words(setting, kind, most)}"]
     if kind == READERS and not _readers(given):
+        return [f"{name} must be {_rule_words(setting, kind, most)}"]
+    if kind == CHOICE and (not isinstance(given, str) or given not in setting.choices()):
         return [f"{name} must be {_rule_words(setting, kind, most)}"]
     return setting.rule(given)
 
@@ -901,8 +942,8 @@ def _wire(kind: str, number: Any) -> Any:
 def served(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Each setting's default and range, by key, for the Advanced tab to show rather than copy: its type, its
     default, and least, above and most where its type has them, with or_zero when 0 is taken too and switch_on for a
-    number the tab shows as a switch. A size setting serves the default of each size, and the setting a size left
-    out takes (falls_to). document: the active Advanced document, which a size's
+    number the tab shows as a switch. A choice setting serves every value a save takes (choices). A size setting
+    serves the default of each size, and the setting a size left out takes (falls_to). document: the active Advanced document, which a size's
     default reads; others: the other kinds' active documents, which a range reads."""
     found: dict[str, dict[str, Any]] = {}
     for setting in SETTINGS.values():
@@ -932,6 +973,8 @@ def served(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> dict[
             entry["or_zero"] = True
         if setting.switch_on is not None:
             entry["switch_on"] = setting.switch_on
+        if setting.type == CHOICE:
+            entry["choices"] = setting.choices()
         found[setting.key] = entry
     return found
 

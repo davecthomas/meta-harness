@@ -15,7 +15,8 @@ export type AdvancedType =
   | "text"
   | "label"
   | "sizes"
-  | "readers";
+  | "readers"
+  | "choice";
 
 export interface AdvancedSetting {
   key: string;
@@ -30,6 +31,8 @@ export interface AdvancedSetting {
   per?: string;
   // For a number that takes 0 below its range: what 0 does, said in the range ("0, which stops every watch, or ...").
   zero?: string;
+  // For a choice: what one value is, which a name off the list is said to be no such of ("time zone").
+  what?: string;
 }
 
 export interface AdvancedSection {
@@ -89,6 +92,13 @@ export const ADVANCED_SECTIONS: AdvancedSection[] = [
       { key: "label_watch_seconds", label: "How often label-watching goals look for new issues", type: "seconds", zero: "stops every watch", tip: "How long goals that watch a label wait between looks for new issues." },
       { key: "updates_min_seconds", label: "Least time between two planner updates on a goal", type: "seconds", tip: "The shortest time between two updates the planner writes on one goal." },
       { key: "overview_min_seconds", label: "Least time between two Overview reports", type: "seconds", tip: "The shortest time between two Overview reports for one person." },
+    ],
+  },
+  {
+    key: "display", title: "Numbers and dates",
+    settings: [
+      { key: "locale", label: "Number and date format", type: "choice", what: "locale", tip: "How Muxxy writes numbers, money and dates, by language and region. en-US writes $1,234.50 and Dec 18, 2026. de-DE writes 1.234,50 $ and 18.12.2026. Amounts stay in US dollars." },
+      { key: "time_zone", label: "Time zone", type: "choice", what: "time zone", tip: "The time zone of the dates and times Muxxy writes in issues, pull requests and messages. The console shows each person their own time zone." },
     ],
   },
 ];
