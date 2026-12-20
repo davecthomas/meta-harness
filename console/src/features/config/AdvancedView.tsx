@@ -5,6 +5,10 @@ import { InlineField, type DraftProps } from "../../components/InlineField";
 import { Facts, SectionTitle } from "../../components/ui";
 import { usd, usdWhole } from "../../money";
 import { LabelOption, useLabelSuggestions } from "../goals/LabelField";
+import { api } from "../../api";
+import { Details } from "../../components/Said";
+import { useData } from "../../data";
+import type { IssueSource } from "../trackers/api";
 import { ADVANCED_SECTIONS, ISSUE_SIZES, advancedRowId, type AdvancedSetting, type AdvancedType } from "./advanced";
 import type { AdvancedServed } from "./api";
 import { changed, type Staging } from "./ConfigViews";
@@ -310,14 +314,31 @@ function labelField(s: Staging, setting: AdvancedSetting, known: AdvancedServed 
 // Labels from every registered repo.
 const EVERY_REPO: string[] = [];
 
+// The tracker the labels are read from, with what it asks of a goal, as New goal asks it: the default settings its
+// setup gives a new goal, such as Jira's default project, without which Jira lists no labels. tracker: whose labels;
+// the default tracker's when empty. The source is null until the trackers are read, so nothing is read before, and
+// `unread` says why when they cannot be.
+function useLabelSource(tracker?: string): { source: IssueSource | null; unread: string | null } {
+  const listed = useData(api.trackers());
+  if (!listed.data) return { source: null, unread: listed.error };
+  const scheme = tracker || listed.data.default;
+  return { source: { tracker: scheme, settings: { ...((listed.data.trackers ?? []).find((t) => t.scheme === scheme)?.goal_defaults ?? {}) } }, unread: null };
+}
+
+// What the field says when the labels cannot be listed. The label is still taken, so it says to type it, and the
+// service's reason, which speaks of a goal's settings, sits under Details.
+export const LABELS_UNLISTED = "Muxxy could not list the labels, so type the label exactly.";
+
 // The label's input: the labels Muxxy lists (GET /v1/labels), read while it is open, with None first. A label no open
-// issue has is still taken, and the field says so, so a typo shows. When the labels cannot be read, it says why and
+// issue has is still taken, and the field says so, so a typo shows. When the labels cannot be read, it says so and
 // still takes what is typed. none: whether None is offered (a repo's theme labels use it too, where a theme needs a
-// label and only the label of other work may be none).
-export function LabelInput({ label, value, onChange, invalid, none = true, w = 320 }: DraftProps<string> & { label: string; none?: boolean; w?: number }) {
-  const { options, byName, error, loaded, loading } = useLabelSuggestions(EVERY_REPO, undefined);
+// label and only the label of other work may be none). tracker: whose labels; the default tracker's when empty.
+export function LabelInput({ label, value, onChange, invalid, none = true, w = 320, tracker }: DraftProps<string> & { label: string; none?: boolean; w?: number; tracker?: string }) {
+  const { source, unread } = useLabelSource(tracker);
+  const { options, byName, error, loaded, loading } = useLabelSuggestions(EVERY_REPO, source);
   const typed = (value ?? "").trim();
-  const hint = error ? `Labels could not be loaded, so type it exactly: ${error}` : loaded && typed && typed !== NO_LABEL && !byName.has(typed) ? "No open issue has this label yet." : null;
+  const why = error ?? unread;
+  const hint = why ? LABELS_UNLISTED : loaded && typed && typed !== NO_LABEL && !byName.has(typed) ? "No open issue has this label yet." : null;
   return (
     <Stack gap={4}>
       <Autocomplete
@@ -337,7 +358,8 @@ export function LabelInput({ label, value, onChange, invalid, none = true, w = 3
         }}
       />
       {/* Advice, not an error: the label is still taken. */}
-      {hint && <Text size="xs" c={error ? "red" : "orange"}>{hint}</Text>}
+      {hint && <Text size="xs" c="orange">{hint}</Text>}
+      {why && <Details>{why}</Details>}
     </Stack>
   );
 }

@@ -115,9 +115,18 @@ test("on a phone each repository is a card with its values and its Remove button
 // A repo's own File headers and theme labels, in its entry. One left out gets the deployment's, which the field shows.
 const DEPLOYMENT = { "o/a": { file_headers: true, themes: [{ label: "console", paths: ["console/src"] }], default_theme: "backend" } };
 
+// What the last showOwn read, by address.
+let asked: string[] = [];
+
 function showOwn(entry: Record<string, unknown>) {
   const staged: [string[], unknown][] = [];
-  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ labels: [] }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  asked = [];
+  const trackers = { default: "jira", trackers: [{ scheme: "github", goal_defaults: {} }, { scheme: "jira", goal_defaults: { project: "VL" } }] };
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    const body = url === "/v1/trackers" ? trackers : { labels: [] };
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
   const repos = { "o/a": { default_checks: ["pytest"], ...entry } };
   render(
     <MantineProvider theme={theme}>
@@ -193,4 +202,19 @@ test("a theme with no label or no paths is not staged, and the editor says what 
   leave(row);
   expect(await row.findByText("Give each theme a label and at least one path, or remove it.")).toBeTruthy();
   expect(staged).toEqual([]);
+});
+
+test("the theme label fields read the labels of the repo's own tracker, else the default one with its project", async () => {
+  showOwn({ tracker: "github" });
+  await editThemes();
+  await waitFor(() => expect(asked.some((url) => url.startsWith("/v1/labels"))).toBe(true));
+  expect(asked.filter((url) => url.startsWith("/v1/labels")).every((url) => new URLSearchParams(url.split("?")[1]).get("tracker") === "github")).toBe(true);
+  cleanup();
+
+  showOwn({});
+  await editThemes();
+  await waitFor(() => expect(asked.some((url) => url.startsWith("/v1/labels"))).toBe(true));
+  const query = new URLSearchParams(asked.find((url) => url.startsWith("/v1/labels"))!.split("?")[1]);
+  expect(query.get("tracker")).toBe("jira");
+  expect(JSON.parse(query.get("settings") ?? "{}")).toEqual({ project: "VL" });
 });

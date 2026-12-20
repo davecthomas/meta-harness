@@ -2,7 +2,7 @@ import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { AdvancedView } from "./AdvancedView";
+import { AdvancedView, LABELS_UNLISTED } from "./AdvancedView";
 import { viewOnly, type Staging } from "./ConfigViews";
 import type { AdvancedServed } from "./api";
 import { setIn } from "./staging";
@@ -263,8 +263,13 @@ const LABELS: LabelCount[] = [
   { label: "bug", total: 2, repos: { "o/a": 2 }, held: 0, held_by: [] },
 ];
 
+// The trackers, as GET /v1/trackers serves them: GitHub the default, which asks nothing of a goal.
+const GITHUB_DEFAULT = { default: "github", trackers: [{ scheme: "github", goal_defaults: {} }] };
+
 function serveLabels() {
-  vi.stubGlobal("fetch", (url: string) => (url.startsWith("/v1/labels") ? respond({ repos: ["o/a"], labels: LABELS }) : respond({ detail: "not stubbed" }, 404)));
+  vi.stubGlobal("fetch", (url: string) =>
+    url.startsWith("/v1/labels") ? respond({ repos: ["o/a"], labels: LABELS }) : url === "/v1/trackers" ? respond(GITHUB_DEFAULT) : respond({ detail: "not stubbed" }, 404),
+  );
 }
 
 const ALERT_LABEL = "Theme label of a security alert";
@@ -317,12 +322,38 @@ test("None stores no label, and emptying the field goes back to the default", as
   expect("security_alert_label" in staged()).toBe(false);
 });
 
-test("when the labels cannot be read, the field says why and still takes a typed label", async () => {
-  vi.stubGlobal("fetch", (url: string) => (url.startsWith("/v1/labels") ? respond({ detail: "GitHub did not answer." }, 422) : respond({ detail: "not stubbed" }, 404)));
+test("the labels are read from the default tracker with what its setup gives a new goal, such as Jira's project", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    if (url === "/v1/trackers") return respond({ default: "jira", trackers: [{ scheme: "github", goal_defaults: {} }, { scheme: "jira", goal_defaults: { project: "VL" } }] });
+    return url.startsWith("/v1/labels") ? respond({ repos: ["o/a"], labels: LABELS }) : respond({ detail: "not stubbed" }, 404);
+  });
   show(<Staged start={{}} />);
   fireEvent.click(screen.getByRole("button", { name: `Edit ${ALERT_LABEL}` }));
   const input = screen.getByRole("combobox", { name: ALERT_LABEL });
-  expect(await screen.findByText(/Labels could not be loaded, so type it exactly: .*GitHub did not answer/)).toBeTruthy();
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: "sec" } });
+  expect(await screen.findByText("security")).toBeTruthy();
+  const labels = asked.filter((url) => url.startsWith("/v1/labels"));
+  expect(labels).toHaveLength(1);
+  const query = new URLSearchParams(labels[0].split("?")[1]);
+  expect(query.get("tracker")).toBe("jira");
+  expect(JSON.parse(query.get("settings") ?? "{}")).toEqual({ project: "VL" });
+  expect(screen.queryByText(LABELS_UNLISTED)).toBeNull();
+});
+
+test("when the labels cannot be read, the field says to type the label and still takes a typed one", async () => {
+  const reason = "Jira names its project by its key, the capitals before an issue's number. Set the goal's project.";
+  vi.stubGlobal("fetch", (url: string) =>
+    url.startsWith("/v1/labels") ? respond({ detail: reason }, 422) : url === "/v1/trackers" ? respond(GITHUB_DEFAULT) : respond({ detail: "not stubbed" }, 404),
+  );
+  show(<Staged start={{}} />);
+  fireEvent.click(screen.getByRole("button", { name: `Edit ${ALERT_LABEL}` }));
+  const input = screen.getByRole("combobox", { name: ALERT_LABEL });
+  // The hint is one a sysadmin can act on, with the service's reason, about a goal, only under Details.
+  expect(await screen.findByText(LABELS_UNLISTED)).toBeTruthy();
+  expect(screen.queryByText(/Labels could not be loaded/)).toBeNull();
   fireEvent.change(input, { target: { value: "typed-label" } });
   fireEvent.keyDown(input, { key: "Enter" });
   expect(await rowOf("security_alert_label").findByText("typed-label")).toBeTruthy();

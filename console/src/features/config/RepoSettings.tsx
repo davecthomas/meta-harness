@@ -74,7 +74,7 @@ export function ThemesField({ s, name, entry, deployment }: { s: Staging; name: 
       changed={changed(s, ["repos", name, "themes"]) || changed(s, ["repos", name, "default_theme"])}
       reasons={[...s.reasons(`repo:${name}:themes`), ...s.reasons(`repo:${name}:default_theme`)]}
       readOnly={s.readOnly}
-      input={(draft) => <ThemesInput name={name} deployment={deployment} {...draft} />}
+      input={(draft) => <ThemesInput name={name} deployment={deployment} tracker={typeof entry.tracker === "string" ? entry.tracker : undefined} {...draft} />}
       onCommit={(v: Themes) =>
         stageEntry(s, name, v.deployment ? { themes: undefined, default_theme: undefined } : { themes: v.themes, default_theme: v.default_theme || undefined })
       }
@@ -113,7 +113,9 @@ function PathsInput({ label, value, onChange }: { label: string; value: string[]
   );
 }
 
-function ThemesInput({ name, deployment, value, onChange }: DraftProps<Themes> & { name: string; deployment?: RepoAsDeployment }) {
+// tracker: the tracker the repo's entry names, whose labels the label fields offer; the default tracker's when it
+// names none.
+function ThemesInput({ name, deployment, tracker, value, onChange }: DraftProps<Themes> & { name: string; deployment?: RepoAsDeployment; tracker?: string }) {
   // Any edit makes the themes the repo's own.
   const edit = (changes: Partial<Themes>) => onChange({ ...value, ...changes, deployment: false });
   const setTheme = (at: number, changes: Partial<Theme>) => edit({ themes: value.themes.map((t, i) => (i === at ? { ...t, ...changes } : t)) });
@@ -121,7 +123,7 @@ function ThemesInput({ name, deployment, value, onChange }: DraftProps<Themes> &
     <Stack gap="xs">
       {value.themes.map((t, i) => (
         <Group key={i} gap="xs" align="flex-start" wrap="nowrap">
-          <LabelInput label={`Label of theme ${i + 1} of ${name}`} value={t.label} onChange={(label) => setTheme(i, { label: label.trim() })} invalid={false} none={false} w={200} />
+          <LabelInput label={`Label of theme ${i + 1} of ${name}`} value={t.label} onChange={(label) => setTheme(i, { label: label.trim() })} invalid={false} none={false} w={200} tracker={tracker} />
           <PathsInput label={`Paths of theme ${i + 1} of ${name}`} value={t.paths} onChange={(paths) => setTheme(i, { paths })} />
           <ActionIcon variant="subtle" color="red" aria-label={`Remove theme ${i + 1} of ${name}`} onClick={() => edit({ themes: value.themes.filter((_, at) => at !== i) })}>
             <IconTrash size={16} />
@@ -146,6 +148,7 @@ function ThemesInput({ name, deployment, value, onChange }: DraftProps<Themes> &
           onChange={(label) => edit({ default_theme: label.trim() === NO_LABEL ? "" : label.trim() })}
           invalid={false}
           w={200}
+          tracker={tracker}
         />
       </Stack>
     </Stack>
