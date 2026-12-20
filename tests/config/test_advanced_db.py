@@ -181,6 +181,32 @@ def test_a_saved_value_reaches_the_readers_on_their_next_use(client):
     assert store.max_usd_for_size("large") is None, "the size left out takes the limit with no size"
 
 
+def test_the_locale_and_time_zone_a_sysadmin_saves_are_what_everyone_reads_and_writes_in(client, monkeypatch):
+    from meta_harness import display
+
+    monkeypatch.setattr(display, "_held", None)
+    assert client.get("/v1/display", headers={"X-MH-Role": "operator"}).json() == {
+        "locale": "en-US",
+        "time_zone": "America/Chicago",
+    }
+    served = client.get("/v1/config").json()["advanced"]
+    assert "de-DE" in served["locale"]["choices"] and "Europe/Berlin" in served["time_zone"]["choices"]
+    refused = client.put("/v1/config/advanced", json={"document": {"locale": "de_DE"}})
+    assert refused.status_code == 422 and "locale must be a value from its list" in refused.text
+
+    document = client.get("/v1/config/advanced").json()["document"]
+    saved = client.put(
+        "/v1/config/advanced", json={"document": {**document, "locale": "de-DE", "time_zone": "Europe/Berlin"}}
+    )
+    assert saved.status_code == 200, saved.text
+    assert client.get("/v1/display", headers={"X-MH-Role": "operator"}).json() == {
+        "locale": "de-DE",
+        "time_zone": "Europe/Berlin",
+    }
+    monkeypatch.setattr(display, "_held", None)
+    assert display.money(1234.5) == "1.234,50\xa0$"
+
+
 def test_a_stored_value_the_check_refuses_falls_back_until_a_save_fixes_it(client):
     with db.connect(autocommit=True) as conn:
         store.active(conn, "advanced")
