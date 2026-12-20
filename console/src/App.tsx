@@ -46,6 +46,7 @@ import { switchView, ViewAsBanner, VIEW_BANNER_HEIGHT, type View } from "./compo
 import { Announcer } from "./components/Announcer";
 import { Celebrate } from "./features/celebrate/Celebrate";
 import { Footer } from "./components/Footer";
+import { DisplayLocale } from "./components/DisplayLocale";
 import { SkipLink, MAIN_ID } from "./components/SkipLink";
 import { RouteFocus } from "./components/RouteFocus";
 import { NoSuchRecord } from "./components/NoSuchRecord";
@@ -153,7 +154,11 @@ export function App() {
   useEffect(() => {
     if (identity) void loadTrackers().then(() => setTrackersRead(true));
   }, [identity]);
-  const who = trackersRead ? identity : null;
+  // And the locale the pages write numbers and dates in (DisplayLocale), so the first page drawn is in it. A read
+  // that fails leaves en-US.
+  const display = useData(identity ? api.display() : null);
+  const displaySettled = display.data !== null || display.error !== null;
+  const who = trackersRead && displaySettled ? identity : null;
 
   // A signed-in user's saved appearance applies wherever they sign in, and again when they save another.
   // setColorScheme is not a dependency: Mantine makes a new one each time the theme changes, so the effect
@@ -202,6 +207,7 @@ export function App() {
   if (signIn) return <SignIn onSignedIn={signedIn} expired={expired} />;
 
   return (
+    <DisplayLocale signedIn={identity !== null}>
     <AppShell header={{ height: HEADER_HEIGHT + (view === "user" ? VIEW_BANNER_HEIGHT : 0) }} navbar={{ width: navWidth, breakpoint: "sm", collapsed: { mobile: !opened, desktop: hidden } }} padding="lg">
       <SkipLink />
       <RouteFocus />
@@ -318,6 +324,7 @@ export function App() {
         <Footer version={who !== null} />
       </AppShell.Main>
     </AppShell>
+    </DisplayLocale>
   );
 }
 
