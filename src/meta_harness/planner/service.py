@@ -2896,6 +2896,7 @@ def create_app(
                 stages.standing(goal, of_goal),
                 stages.stopped(goal),
                 goal.get("sysadmin_stop_reason"),
+                owners.changeable(goal),
             )
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether

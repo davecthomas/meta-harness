@@ -68,6 +68,7 @@ def of(
     stage: OfStage | None = None,
     stopped: Stopped | None = None,
     sysadmin_stop: str | None = None,
+    resumes: bool = True,
 ) -> dict[str, Any]:
     """The goal's standing: {state, reason, ask, moving, outside, stage, need, said}, from its status, its current
     tasks (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
@@ -79,14 +80,17 @@ def of(
     at the top of the goal's page draws (its action and its key in the needs list, needs.key_of): the merge of the
     pull request that fixes the document, or the plan that waits for its owner. None when it names none.
     sysadmin_stop: the reason a sysadmin gave when they stopped the goal (goal_moves.stop), which it keeps while it
-    stays paused: the line says it in the sentence the owner's notice says too (said.sysadmin_stopped)."""
+    stays paused: the line says it in the sentence the owner's notice says too (said.sysadmin_stopped). resumes:
+    whether the reader may resume the goal; the line offers that step only to one who may (owners.changeable), so a
+    sysadmin reading another user's goal is told no step they cannot take."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")
     system = waits_on(tasks)
     # A task that waits on a system outside Muxxy moves no one's work on: the goal says what it waits on.
     moving = sum(1 for task in tasks if actions.moving(task) and not _waits_outside(task))
     if status == "paused" and sysadmin_stop:
-        return _standing("sysadmin_stopped", said.sysadmin_stopped(sysadmin_stop), HELD["paused"][1], moving)
+        step = HELD["paused"][1] if resumes else ""
+        return _standing("sysadmin_stopped", said.sysadmin_stopped(sysadmin_stop), step, moving)
     if status == "paused" and stopped is not None:
         return _standing("stopped", stopped.reason, stopped.step, moving, system, stopped.name)
     if status == "planning":

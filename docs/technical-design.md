@@ -2690,8 +2690,8 @@ work (`goal_moves.pause_for`, which also pauses a deprovisioned user's goals), s
 change to their own goals. The goal's running tasks are told as at its owner's pause. `goal_changed` records the
 sysadmin as its actor, with the status change and the reason (`sysadmin_stop_reason`). The goal keeps that reason
 while it stays paused, and any move of its status clears it (`store.update`). The top of the goal's page then says,
-for every reader, `The Muxxy sysadmin stopped this goal for this reason: "<reason>"`, with a Resume step (standing
-`sysadmin_stopped`, `said.sysadmin_stopped`). The owner gets a notice with the same sentence that links to the goal
+for every reader, `The Muxxy sysadmin stopped this goal for this reason: "<reason>"` (standing `sysadmin_stopped`,
+`said.sysadmin_stopped`). Only a reader who may resume the goal gets the Resume step after it (`owners.changeable`). The owner gets a notice with the same sentence that links to the goal
 ([Milestones and notices](#milestones-and-notices)). The owner resumes the goal as any paused goal.
 
 **Connecting GitHub.** OAuth asks for `repo` and `workflow`. Each sign-in has a one-time state for that operator, and

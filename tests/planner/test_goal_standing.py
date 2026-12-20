@@ -79,6 +79,9 @@ def test_a_goal_a_sysadmin_stopped_says_their_reason_in_the_notices_sentence_whi
     assert found["state"] == "sysadmin_stopped" and found["state"] in STATES
     assert found["reason"] == said.sysadmin_stopped(reason)
     assert found["said"]["text"] == f"{text} Resume the goal to let its tasks start.", "one stop, the quote's own"
+    # The sysadmin who reads another user's goal may not resume it: the line tells them no step to take.
+    theirs = goal_standing.of("paused", [], _never, sysadmin_stop=reason, resumes=False)
+    assert theirs["said"]["text"] == text and theirs["ask"] == ""
     assert goal_standing.of("active", [], list, sysadmin_stop=reason)["state"] != "sysadmin_stopped"
 
 
