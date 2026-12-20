@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Alert, Anchor, Group, Stack, Text } from "@mantine/core";
 import { api, type DocumentFixShown, type Goal, type ReviewShown } from "../../api";
-import { drawnBy } from "./needOwners";
+import { ownerOf } from "./needOwners";
 import { useData } from "../../data";
 import { SectionTitle } from "../../components/ui";
 import { AsWritten, Details } from "../../components/Said";
@@ -43,7 +43,7 @@ export function DocumentReview({ goal }: { goal: Goal }) {
   const { items } = useNeedsYou();
   // The needs this part draws (needOwners.ts): a review that found something that blocks, and a fix of the document
   // that ended without landing. A goal that stopped after a stage has its buttons at the top of the page.
-  const needs = useMemo(() => needsOfGoal(items, goal.id).filter((need) => drawnBy(need.action) === "document"), [items, goal.id]);
+  const needs = useMemo(() => needsOfGoal(items, goal.id).filter((need) => ownerOf(need, goal.standing) === "document"), [items, goal.id, goal.standing]);
   const review = data?.review ?? null;
   // What each review found and what Muxxy did about it, with the fix's pull requests (document_story.py); absent
   // from an older planner, whose review line and fix line say it instead.
