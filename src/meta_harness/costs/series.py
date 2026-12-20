@@ -1,9 +1,10 @@
 """A time series of costs, as the Performance page draws it: buckets, one series per value, and the trend.
 
-Nothing here reads anything: it turns each day's cost per value into buckets of a day, a week or a month, or each
-hour's into hours, keeps the most expensive values as series and folds the rest into "other", and fits a straight
-line through the buckets' totals, so every client draws the same trend. For the Day view's line it also gives, at
-every hour, what the 24 hours up to its end cost (trailing): still a day's cost, at 24 points a day.
+Nothing here reads anything: it picks the bucket a span is drawn in, turns each day's cost per value into buckets of
+a day, a week or a month, or each hour's into hours, keeps the most expensive values as series and folds the rest
+into "other", and fits a straight line through the buckets' totals, so every client draws the same trend. For the
+Day view's line it also gives, at every hour, what the 24 hours up to its end cost (trailing): still a day's cost,
+at 24 points a day. The Repos page's chart of merged pull requests takes its buckets from here too.
 """
 
 from datetime import date, datetime, timedelta
@@ -26,6 +27,18 @@ def bucket_start(day: date, bucket: str) -> date:
     if bucket == "month":
         return day.replace(day=1)
     return day
+
+
+# The longest span, in days, each bucket is picked for: a day up to 90 days and a week up to two years. A longer span
+# is drawn a month at a time.
+SPAN_BUCKETS = (("day", 90), ("week", 730))
+
+
+def bucket_for(first: date, last: date) -> str:
+    """The bucket a chart from first to last is drawn in: a day up to 90 days, a week up to two years and a month
+    after that, so a long span still has few enough buckets to read."""
+    days = (last - first).days + 1
+    return next((bucket for bucket, most in SPAN_BUCKETS if days <= most), "month")
 
 
 def buckets(first: date, last: date, bucket: str) -> list[date]:
