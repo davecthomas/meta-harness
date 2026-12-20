@@ -252,6 +252,20 @@ def test_model_cost_is_harvested_once_from_the_events_that_record_it(clean):
     ]
 
 
+def test_a_routes_classifier_cost_is_counted_once_in_both_tables(clean):
+    events = Events()
+    routed = {"route_no": 1, "classifier_usd": "0.002", "classifier": "claude:claude-haiku-5"}
+    events.add("task_routed", routed, task_id="t-1")
+    events.add("task_routed", {**routed, "classifier_usd": "0", "route_no": 2}, task_id="t-1")
+    with db.connect(autocommit=True) as conn:
+        for hourly in (False, True):
+            model_source.harvest(conn, events, TASKS.get, GOALS.get, hourly=hourly)
+            assert model_source.harvest(conn, events, TASKS.get, GOALS.get, hourly=hourly) == 0
+        for table in ("daily_cost", "hourly_cost"):
+            rows = conn.execute(f"SELECT goal_id, model, engine, activity, usd FROM costs.{table}").fetchall()
+            assert rows == [("g-a", "claude-haiku-5", "claude", "classify", Decimal("0.002"))]
+
+
 def test_the_hourly_harvest_puts_each_cost_in_its_hour_and_fills_the_hours_of_costs_counted_before(clean):
     events = _events()
     events.add(

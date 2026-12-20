@@ -4830,7 +4830,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   it is ready, as any goal's. No API key and no caller may be
   named `system`. A list that names the goal holding an issue names a sysadmin goal as `system` to anyone but a
   sysadmin, and the console says "a System health goal" there.
-- **Costs:** each model cost event is counted once (`costs/model_source.py`). Run spend comes from the
+- **Costs:** each model cost event is counted once (`costs/model_source.py`). That includes the router's classifier:
+  each `task_routed` event's `classifier_usd` is a cost of the task's goal, under the classifier's model, read by
+  harvests of their own (`ROUTES`, `ROUTE_HOURS`) from the first event. Run spend comes from the
   [grant counter](#spend), not the gateway's cost log.
 - **Cloud costs** come from the billing account's usage cost export in BigQuery (`costs/cloud_source.py`), by billed
   service. The export holds every project on the billing account, so the query keeps the rows whose `project.id` is
