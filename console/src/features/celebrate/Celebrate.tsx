@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type AnimationEvent, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
-import { Anchor, CloseButton, Group, Paper, Text } from "@mantine/core";
+import { Anchor, CloseButton, Group, Paper, Stack, Text } from "@mantine/core";
 import { useAction } from "../../action";
 import { useData } from "../../data";
 import { bringToLife } from "../../brand/alive";
@@ -15,6 +15,11 @@ import "./celebrate.css";
 const COLORS = ["#670fdc", "#08e7f5", "#fb5b52", "#c402f5"];
 // When the octopus has come down and starts to throw, in seconds (celebrate.css, celebrate-drop).
 export const LANDS_SECONDS = 0.9;
+// How long it stays once it has landed, in seconds, before it flies back up with its line. The confetti is gone by
+// then. While the pointer is over the line or the keyboard is in it, it waits (celebrate.css).
+export const STAYS_SECONDS = 8;
+// The animations that end a celebration: flying back up, or fading out with reduced motion (celebrate.css).
+const LEAVES = new Set(["celebrate-leave", "celebrate-fade"]);
 
 // The confetti the octopus throws once it has come down: how far across each piece flies and how high it goes
 // first (pixels), how far down the screen it falls (percent of the screen's height), how much it spins (degrees),
@@ -38,8 +43,9 @@ export const CONFETTI = (() => {
 // their first merged pull request, is celebrated once: the octopus comes down from the top of the screen and throws
 // confetti, over one line that names the milestone and links to it. It is marked seen the moment it shows, so no
 // other page or device shows it again. A mark that fails leaves it due, and the next page the person opens shows it
-// then. It stays until the person closes it. With the system's reduced-motion setting on, the octopus and the line
-// show still, with no confetti. Each due one shows in turn. A notice that is not celebrated, such as a sysadmin's
+// then. It leaves STAYS_SECONDS after the octopus lands, or sooner when the person closes it. With the system's
+// reduced-motion setting on, the octopus and the line show still, with no confetti, and fade out. Each due one shows
+// in turn. A notice that is not celebrated, such as a sysadmin's
 // stop of one of their goals, shows plainly at the top of every page until they close it (Notices.tsx).
 export function Celebrate() {
   const { data } = useData(celebrateApi.notices());
@@ -69,7 +75,7 @@ export function Celebrate() {
 
 // One celebration on the screen, for the milestone it is given: the live one above, or a sysadmin's preview from
 // the View as strip (components/ViewAs.tsx). It sends nothing itself. A notice with no link names its milestone with
-// no link, as a preview's sample does.
+// no link, as a preview's sample does. When its leave ends, it calls close, as the X and Escape do.
 export function Celebration({ notice, busy = false, close }: { notice: Notice; busy?: boolean; close: () => void }) {
   const [still] = useState(reducedMotion);
   const host = useRef<HTMLDivElement>(null);
@@ -88,6 +94,11 @@ export function Celebration({ notice, busy = false, close }: { notice: Notice; b
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [close]);
+
+  // Only the drop's own leave ends it: the confetti's and the drop's arrival end too.
+  const ended = (event: AnimationEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget && LEAVES.has(event.animationName)) close();
+  };
 
   const label = notice.label || notice.link;
   const outside = /^https?:/.test(notice.link);
@@ -115,21 +126,24 @@ export function Celebration({ notice, busy = false, close }: { notice: Notice; b
           ))}
         </div>
       )}
-      <div className="celebrate-drop">
+      <div className="celebrate-drop" data-testid="celebrate-drop" onAnimationEnd={ended} style={{ "--leaves": `${LANDS_SECONDS + STAYS_SECONDS}s` } as CSSProperties}>
         {/* Empty to React: the effect above draws the octopus into it and moves its paths. */}
         <div ref={host} className="celebrate-octopus" role="img" aria-label={`${NAME} octopus`} />
         <Paper className="celebrate-card" withBorder shadow="md" radius="md" px="md" py="xs" role="status">
-          <Group gap="xs" wrap="nowrap">
-            <Text size="sm">
-              {notice.says}{" "}
-              {!notice.link ? (
-                <Text span size="sm" fw={500}>{label}</Text>
-              ) : outside ? (
-                <Anchor href={notice.link} target="_blank" rel="noopener noreferrer" fw={500}>{label}</Anchor>
-              ) : (
-                <Anchor component={Link} to={notice.link} fw={500} onClick={close}>{label}</Anchor>
-              )}
-            </Text>
+          <Group gap="xs" wrap="nowrap" align="flex-start">
+            <Stack gap={2}>
+              <Text size="sm" fw={700}>Congratulations!</Text>
+              <Text size="sm">
+                {notice.says}{" "}
+                {!notice.link ? (
+                  <Text span size="sm" fw={500}>{label}</Text>
+                ) : outside ? (
+                  <Anchor href={notice.link} target="_blank" rel="noopener noreferrer" fw={500}>{label}</Anchor>
+                ) : (
+                  <Anchor component={Link} to={notice.link} fw={500} onClick={close}>{label}</Anchor>
+                )}
+              </Text>
+            </Stack>
             <CloseButton size="sm" aria-label="Close" onClick={close} />
           </Group>
         </Paper>
