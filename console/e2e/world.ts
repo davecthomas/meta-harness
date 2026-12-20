@@ -364,6 +364,8 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/repos/reachable") return { repos: [], owners: [], chosen: [], stale: false, why: null };
   if (/^\/v1\/tasks\/t-\d\/spend$/.test(path)) return { task_id: "t-1", max_usd: "10.00", runs: [], totals: { usd: "0.00", by_kind: {}, runs: 0, turns: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 } };
   if (path === "/v1/trackers") return { trackers: [] };
+  // The locale every page writes numbers, money and dates in (components/DisplayLocale.tsx).
+  if (path === "/v1/display") return { locale: "en-US", time_zone: "America/Chicago" };
   if (path === "/v1/tasks") {
     const statuses = (q.get("status") ?? "").split(",").filter(Boolean);
     const has = q.get("has_it");
