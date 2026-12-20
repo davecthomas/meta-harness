@@ -408,7 +408,10 @@ def test_issues_held_for_the_missing_permission_are_tried_again_at_the_next_swee
         links = store.links(conn, goal["id"])
     assert {link["held_kind"] for link in links} == {"access"}
     found = actions.for_goal(
-        {"id": goal["id"], "status": "active", **{"label": goal["label"]}}, links, [], missing=["workflow"]
+        {"id": goal["id"], "status": "active", "label": goal["label"], "acts_as": "dave@example.com"},
+        links,
+        [],
+        missing=["workflow"],
     )
     assert [(a["action"], sorted(a["issues"])) for a in found] == [("grant_github", sorted(refs))]
 

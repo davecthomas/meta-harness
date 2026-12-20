@@ -167,6 +167,12 @@ OUTGROWN_BUTTONS = ("split",)
 LIFTED_BY_MUXXY = ("gaps",)
 
 
+def self_filed(link: dict | None) -> bool:
+    """Whether Muxxy filed the issue for itself (a filing of the issue builder, or a base fix): the goal's issue
+    list marks it (store.links)."""
+    return bool((link or {}).get("self_filed"))
+
+
 def lifted_by(link: dict) -> str:
     """What lifts the issue's hold (LIFTS): empty when nothing holds it, or when no person's answer lifts it. An
     issue a plan found in another repo is lifted by a change of the goal's repos (issue_repo.ruled_out)."""
@@ -186,8 +192,9 @@ def own_lift(link: dict, shared: Collection[str] | None = None) -> str:
     is taken as asked there."""
     lift = lifted_by(link)
     if lift in SHARED_LIFTS:
-        return "" if shared is None or link.get("ref") in shared else SHARED_LIFTS[lift]
-    return lift
+        lift = "" if shared is None or link.get("ref") in shared else SHARED_LIFTS[lift]
+    # An issue Muxxy filed for itself has no page of a person's to edit or open.
+    return "" if self_filed(link) and lift in ("edit_issue", UNKNOWN_LIFT) else lift
 
 
 # What a set-aside issue's button says, by what set it aside: what pressing it does, never "Try again", since most
@@ -222,6 +229,8 @@ def held_view(link: dict, outgrown: bool = False, muxxy_lifts: bool = False) -> 
     kind = failures.hold_of(link) if held else ""
     lift = lifted_by(link)
     buttons = LIFT_BUTTONS.get(lift, ()) if lift else (OUTGROWN_BUTTONS if outgrown else ())
+    if self_filed(link):
+        buttons = tuple(button for button in buttons if button != "open_issue")
     if muxxy_lifts and held:
         buttons = ()
     return {
@@ -343,6 +352,8 @@ def actionable(
             action = of_plan
         else:
             action = "raise_budget" if goal["status"] == "budget_exhausted" else "open_issue"
+        if action in ("edit_issue", "open_issue") and self_filed(link):
+            continue
         # Stop watching is offered only while the goal watches: once it stopped, raising is the one step left.
         if action == "raise_budget" and goal["status"] == "budget_exhausted" and watch.watching(goal):
             action = WATCH_BUDGET
@@ -796,6 +807,7 @@ def for_goal(
     now: datetime | None = None,
     limits: list[dict] | None = None,
     stage: list[dict] | None = None,
+    app_page: str | None = None,
 ) -> list[dict]:
     """What the goal needs from the operator now, from its records alone, each as the action a page offers:
     most urgent first, `MAX_FOR_GOAL` at most. No model has a say, so a page that lists goals (the Overview)
@@ -818,6 +830,10 @@ def for_goal(
     (REVIEW_DOCUMENT, IMPROVE_AGAIN), or the next stage's button of a goal that stopped after one (IMPROVE_DOCUMENT,
     PLAN_DOCUMENT). They wait on its owner whatever the goal's autonomy.
 
+    app_page: the GitHub App's permission page, for a goal that acts as the App and holds an issue for workflow
+    access (None: the general GitHub App page). That goal has no connection to reconnect, so its one need opens
+    that page.
+
     Each is what `actionable` answers, with the goal it is about (`goal_id`) and that goal's label, which
     splitting a held issue needs."""
     wanted: list[dict] = []
@@ -834,7 +850,7 @@ def for_goal(
     for_scope = [
         link["ref"]
         for link in links
-        if github_user.WORKFLOW_SCOPE in (missing or [])
+        if (github_user.WORKFLOW_SCOPE in (missing or []) or acts_as_app(goal))
         and link.get("state") == "open"
         and not link.get("task_id")
         and link.get("held_kind") == "access"
@@ -905,6 +921,8 @@ def for_goal(
         found.insert(0, {**choose, "task_id": "", "pr_url": ""})
     # A connection lacking a scope Muxxy asks for: one need for each, whatever the goal's autonomy.
     found = for_scopes(missing or [], for_scope, goal) + found
+    if for_scope and acts_as_app(goal):
+        found.insert(0, for_app(for_scope, app_page if app_page is not None else destination.GITHUB_APP))
     # A base branch that fails its checks, which this goal's operator is asked to have fixed (base_fix.py).
     found += for_bases(bases or [])
     # A repo's time limit that is too low for a check, listed once for the repo (check_limits.py).
@@ -1133,6 +1151,27 @@ def for_scopes(missing: list[str], held: list[str], goal: dict) -> list[dict]:
             }
         )
     return found
+
+
+def acts_as_app(goal: dict) -> bool:
+    """Whether the goal acts as the GitHub App: no person's connection is named, so none can be reconnected."""
+    return not str(goal.get("acts_as") or "").strip()
+
+
+def for_app(held: list[str], page: str) -> dict:
+    """The one need of a goal that acts as the GitHub App, for the issues it holds for workflow access: its button
+    opens the App's permission page on GitHub. `signature` is the App's, so goals share one need."""
+    return {
+        "what": plain_words.held_text("access"),
+        "ref": "",
+        "action": "grant_github",
+        "task_id": "",
+        "pr_url": "",
+        "scope": github_user.WORKFLOW_SCOPE,
+        "issues": list(held),
+        "link": page or destination.GITHUB_APP,
+        "signature": "github_app:workflow",
+    }
 
 
 def for_new_goal(paths: dict[str, list[str]], missing: list[str], who: str) -> list[dict]:
