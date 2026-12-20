@@ -4808,6 +4808,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   3 sends for it; a row another file makes for the same template takes the moved row's lasting choices; a call
   naming an older signature acts on the row moved from it (`store.current`). Rolling back past this change files
   duplicates, since the older code keys rows and finds issues by the template signature again: fix forward.
+  A call with no values of its own (a library's f-string, as Temporal's) has them in its message, so the signature
+  is made from the message with its values replaced (`problems.masked`), the text a filed issue shows. A row
+  kept under the signature of the unmasked message moves the same way (`store.resign`). The filing pass leaves a
+  high defect last seen before the newest deploy window ended unfiled and unasked about, until it is seen again.
   Each planner pass reads new events once into `planner.health_problem` and `health_sighting`, kept a week, and works
   out each problem's kind (outage, setup, work, defect, deploy) and a defect's priority (`health/rules.py`).
   A problem seen only while a deploy restarted the services is `deploy` (`health/deploys.py`). The VM's update sends

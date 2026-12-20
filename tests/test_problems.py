@@ -411,3 +411,26 @@ def test_a_frame_names_muxxys_files_from_src_and_a_librarys_from_its_package():
     # The innermost frame in Muxxy's own code is where a fault in Muxxy most likely is.
     assert problems.own_frame(raised) == ("src/meta_harness/db.py", 88)
     assert problems.own_frame(["psycopg/x.py:5 in f"]) is None and problems.own_frame([]) is None
+
+
+def _temporal(workflow: str, run: str, path: str = "/srv/mh/src/meta_harness/run_service/a.py", line: int = 7):
+    message = f"Failed activation on workflow Workflow with ID {workflow} and run ID {run}"
+    return logging.LogRecord("temporalio.worker._workflow_instance", logging.ERROR, path, line, message, (), None)
+
+
+def test_one_log_line_with_its_values_in_the_message_is_one_problem():
+    """Temporal builds its message with an f-string, so each workflow and run gave a signature of its own."""
+    one = _temporal("wf-1", "7d1c0c1e-2f4a-4a58-9a7b-0f6d3b1a2c3d")
+    two = _temporal("wf-2", "11111111-2222-3333-4444-555555555555")
+    assert problems.signature(one) == problems.signature(two)
+    assert problems.masked(one.msg) == "Failed activation on workflow Workflow with ID # and run ID #"
+
+
+def test_two_log_lines_in_one_file_are_two_problems():
+    one = _temporal("wf-1", "r1")
+    other = _record(logging.ERROR, "Failed to start the worker", name=one.name)
+    other.pathname = one.pathname
+    assert problems.signature(one) != problems.signature(other)
+    again = _record(logging.ERROR, "Failed to stop the worker", name=one.name)
+    again.pathname = one.pathname
+    assert problems.signature(other) != problems.signature(again)
