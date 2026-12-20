@@ -7,7 +7,7 @@ from meta_harness import owners, user_keys, work
 from meta_harness.work import Work
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
-SETS = re.compile(r"\b_(asking|admin|named|payer|acts_as)\.(set|reset)\(")
+SETS = re.compile(r"\b_(asking|admin|named|reading|payer|acts_as)\.(set|reset)\(")
 
 
 def _state() -> tuple:
@@ -98,3 +98,68 @@ def test_only_work_sets_the_hidden_values():
         if path.name != "work.py" and SETS.search(path.read_text(encoding="utf-8"))
     )
     assert not found, f"say who the work is with meta_harness.work.Work, which alone sets these: {found}"
+
+
+def test_a_sysadmin_reads_widely_only_in_such_a_request_and_a_service_only_when_the_user_did():
+    """A sysadmin reads every goal only while their work reads widely (owners.reads_every_goal)."""
+    with Work.from_request("root@example.com", "admin", reading=True).run():
+        assert owners.reading() and owners.reads_every_goal()
+        assert owners.for_headers() == {"X-MH-For": "root@example.com", "X-MH-For-Admin": "1", "X-MH-For-Reading": "1"}
+        assert work.current().reading
+    with Work.from_request("root@example.com", "admin").run():
+        assert not owners.reads_every_goal()
+    with Work.from_request("ana@example.com", "user", reading=True).run():
+        assert owners.reading() and not owners.reads_every_goal(), "only a sysadmin reads every goal"
+    # A service's request for the sysadmin: it reads as widely only when the sysadmin's own request only read.
+    assert Work.from_request("planner", None, "root@example.com", "1", reading=True, for_reading="1").reading
+    assert not Work.from_request("planner", None, "root@example.com", "1", reading=True).reading
+    assert not Work.from_request("planner", None, "root@example.com", "1", reading=False, for_reading="1").reading
+    assert not Work.from_request(None, reading=True).reading, "work for nobody reads everything already"
+
+
+class _Connection:
+    """What inbound reads of a request: its kind and method, the route's own params, its query and its route."""
+
+    def __init__(
+        self,
+        kind: str,
+        method: str | None = None,
+        path: dict | None = None,
+        query: dict | None = None,
+        endpoint: object = None,
+    ) -> None:
+        self.scope = {"type": kind, **({"method": method} if method else {}), "endpoint": endpoint}
+        self.path_params = path or {}
+        self.query_params = query or {}
+
+
+def test_only_an_http_request_whose_method_changes_nothing_reads():
+    from meta_harness import inbound
+
+    assert [inbound.only_reads(_Connection("http", m)) for m in ("GET", "HEAD", "OPTIONS")] == [True] * 3  # type: ignore[arg-type]
+    assert not any(inbound.only_reads(_Connection("http", m)) for m in ("POST", "PUT", "PATCH", "DELETE"))  # type: ignore[arg-type]
+    assert not inbound.only_reads(_Connection("websocket")), "Talk with Muxxy changes goals over one"  # type: ignore[arg-type]
+
+
+def test_a_read_reads_every_goal_only_about_one_goal_or_task_or_as_the_list_of_every_goal():
+    """A sysadmin's Tasks page, Activity and Search hold their own work. A goal's page, a task's page and the
+    Goals page read every user's (inbound.reads_every_goal)."""
+    from meta_harness import inbound
+
+    @inbound.lists_every_goal
+    def list_goals() -> None: ...
+
+    def other_list() -> None: ...
+
+    def reads(method: str, **given: object) -> bool:
+        return inbound.reads_every_goal(_Connection("http", method, **given))  # type: ignore[arg-type]
+
+    assert reads("GET", path={"goal_id": "g-1"}) and reads("GET", path={"task_id": "t-1"})
+    assert reads("GET", query={"goal_id": "g-1"}) and reads("GET", query={"task_id": "t-1,t-2"})
+    assert reads("GET", query={"run_id": "t-1:run-1"}), "a run is one task's"
+    assert reads("GET", endpoint=list_goals), "the Goals page"
+    assert not reads("GET"), "a list of every task, the Activity or Search: their own"
+    assert not reads("GET", endpoint=other_list, query={"status": "running"})
+    assert not reads("POST", path={"goal_id": "g-1"}), "a change"
+    assert not reads("POST", endpoint=list_goals)
+    assert not inbound.reads_every_goal(_Connection("websocket", path={"goal_id": "g-1"}))  # type: ignore[arg-type]

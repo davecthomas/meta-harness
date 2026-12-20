@@ -8,8 +8,13 @@ import type { NeedAction } from "../needActions";
 export type GoalTabProps = {
   goal: Goal & { issues: Issue[] };
   tasks: Record<string, Task>;
-  // Whether the goal can still change: false once it is met or canceled.
+  // Whether the goal is still open: false once it is met or canceled.
   open: boolean;
+  // Whether the person viewing it may change it now (moves.ts `change`): its fields, issues, plan and settings. False
+  // once it has ended, and on another user's goal a sysadmin reads. Every control that changes the goal draws only then.
+  changes: boolean;
+  // Whether they may act on what it leaves (moves.ts `follow_up`): What's left's buttons.
+  followUp: boolean;
   // The goal's status as the operator sees it, which tells a goal not started from one paused.
   status: string;
   // Each issue's progress, and what each task spent; null until the first read.

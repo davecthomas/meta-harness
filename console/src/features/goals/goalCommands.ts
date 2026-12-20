@@ -1,4 +1,5 @@
 import { opens, sending, sends, taken, type Asks, type Command, type Given } from "../../commands";
+import type { GoalMove } from "../../api";
 
 // What a person does with a goal, each as a command: the send its button runs, under the button's label. The
 // goal's pages draw these (components/CommandButton.tsx) or run `described(command, given)` from a dialog of
@@ -16,8 +17,11 @@ const goal = (given: Given) => taken(given, "goal");
 const move = (action: "pause" | "resume" | "reopen" | "sweep") => sends("goalAction", (given) => [goal(given), action]);
 
 // A command that is one of the goal's moves, under the move's name: a caller offers it only for a goal whose
-// row lists the move (commands.ts offered), so a paused goal is offered Resume and never Pause.
-const asMove = <C extends Command>(move: string, command: C): C => ({ ...command, move });
+// row lists the move (commands.ts offered), so a paused goal is offered Resume and never Pause. A command that
+// changes the goal otherwise goes under `change` (its fields, issues, plan and settings, while it is open) or
+// `follow_up` (What's left), so a person whose row lists neither, such as a sysadmin reading another user's goal,
+// is offered none of them.
+export const asMove = <C extends Command>(move: GoalMove, command: C): C => ({ ...command, move });
 
 const CANCEL_SAYS = "The goal stops picking up new issues. Its tasks that have not started are canceled, and its running tasks are stopped. A task with a pull request open is left as it is.";
 const cancelAsks = (says: string): Asks => ({ title: "Cancel the goal", says, confirm: "Cancel goal" });
@@ -31,12 +35,12 @@ export const GOAL = {
   plan_document: asMove("plan_document", sending("goals.plan_document", { label: "Plan this document", short: "Plan" }, "Plans the reviewed document, then stops once the plan has its approval.", ["goal"], sends("nextStage", (given) => [goal(given), "plan"]))),
   plan_build_document: asMove("plan_build_document", sending("goals.plan_build_document", { label: "Plan and build this document", short: "Plan and build" }, "Plans the reviewed document, then builds it once the plan has its approval.", ["goal"], sends("nextStage", (given) => [goal(given), "build"]))),
   // A document's review that found something that blocks: review the document again, or go on with the findings open.
-  review_document: sending("goals.review_document", "Review again", "Reads the document where it lives and reviews it again.", ["goal"], sends("reviewDocument", (given) => [goal(given)])),
-  accept_document: sending("goals.accept_document", "Accept as it is", "Leaves the review's open findings open and moves the goal on.", ["goal"], sends("acceptDocument", (given) => [goal(given)])),
+  review_document: asMove("change", sending("goals.review_document", "Review again", "Reads the document where it lives and reviews it again.", ["goal"], sends("reviewDocument", (given) => [goal(given)]))),
+  accept_document: asMove("change", sending("goals.accept_document", "Accept as it is", "Leaves the review's open findings open and moves the goal on.", ["goal"], sends("acceptDocument", (given) => [goal(given)]))),
   // A review that left a fix, on a goal that stops after its review: fix the document in a pull request, then stop.
-  fix_document: sending("goals.fix_document", "Improve the document", "Fixes the document in a pull request as its review asks, then stops.", ["goal"], sends("improveDocument", (given) => [goal(given)])),
+  fix_document: asMove("change", sending("goals.fix_document", "Improve the document", "Fixes the document in a pull request as its review asks, then stops.", ["goal"], sends("improveDocument", (given) => [goal(given)]))),
   // A fix of the document that ended without landing: run it again on the same issue.
-  improve_again: sending("goals.improve_again", "Improve again", "Runs the document's fix again, on the same issue.", ["goal"], sends("improveDocument", (given) => [goal(given)])),
+  improve_again: asMove("change", sending("goals.improve_again", "Improve again", "Runs the document's fix again, on the same issue.", ["goal"], sends("improveDocument", (given) => [goal(given)]))),
   start: asMove("start", sending("goals.start", { label: "Start the goal", short: "Start" }, "Starts the goal, which reads its issues or plans them, then starts their tasks.", ["goal"], move("resume"))),
   resume: asMove("resume", sending("goals.resume", { label: "Resume the goal", short: "Resume" }, "Makes the goal active again, so its tasks start.", ["goal"], move("resume"))),
   pause: asMove("pause", sending("goals.pause", { label: "Pause the goal", short: "Pause" }, "Pauses the goal, so no new task starts until it is resumed.", ["goal"], move("pause"))),
@@ -48,33 +52,33 @@ export const GOAL = {
     says: "Raising the budget lets the goal's tasks start and continue. With no amount named, the new budget is what the goal has spent plus the likely cost of its unfinished issues.",
     confirm: "Raise the goal's budget and carry on",
   })),
-  change: sending("goals.change", { label: "Change the goal", short: "Change goal" }, "Saves what should change about the goal and plans the change.", ["goal", "words"], sends("changeGoal", (given) => [goal(given), taken(given, "words")])),
-  ask_update: sending("goals.ask_update", "Ask for an update", "Has the planner write an update on the goal now.", ["goal"], sends("askForGoalUpdate", (given) => [goal(given)])),
-  watch: sending("goals.watch", { label: "Watch the goal's label again", short: "Watch again" }, "Starts the goal's watch again, so it takes in new issues with its label.", ["goal"], sends("setWatch", (given) => [goal(given), true])),
-  stop_watching: sending("goals.stop_watching", { label: "Stop watching the goal's label", short: "Stop watching" }, "Stops the goal's watch, so it takes in no new issue and ends once the issues it holds are done.", ["goal"], sends("setWatch", (given) => [goal(given), false])),
-  unstick: sending("goals.unstick", { label: "Get the goal's tasks moving", short: "Get tasks moving" }, "Takes the recommended step for each of the goal's tasks that waits on a person.", ["goal"], sends("unstick", (given) => [goal(given)]), {
+  change: asMove("change", sending("goals.change", { label: "Change the goal", short: "Change goal" }, "Saves what should change about the goal and plans the change.", ["goal", "words"], sends("changeGoal", (given) => [goal(given), taken(given, "words")]))),
+  ask_update: asMove("change", sending("goals.ask_update", "Ask for an update", "Has the planner write an update on the goal now.", ["goal"], sends("askForGoalUpdate", (given) => [goal(given)]))),
+  watch: asMove("change", sending("goals.watch", { label: "Watch the goal's label again", short: "Watch again" }, "Starts the goal's watch again, so it takes in new issues with its label.", ["goal"], sends("setWatch", (given) => [goal(given), true]))),
+  stop_watching: asMove("change", sending("goals.stop_watching", { label: "Stop watching the goal's label", short: "Stop watching" }, "Stops the goal's watch, so it takes in no new issue and ends once the issues it holds are done.", ["goal"], sends("setWatch", (given) => [goal(given), false]))),
+  unstick: asMove("change", sending("goals.unstick", { label: "Get the goal's tasks moving", short: "Get tasks moving" }, "Takes the recommended step for each of the goal's tasks that waits on a person.", ["goal"], sends("unstick", (given) => [goal(given)]), {
     title: "Get the goal's tasks moving?",
     says: "Each task that waits on a person takes the step recommended for it. A task that runs again can spend up to its own spend limit.",
     confirm: "Get tasks moving",
-  }),
-  fix_base: sending("goals.fix_base", { label: "Fix the default branch", short: "Fix it" }, "Starts a task that fixes the default branch.", ["goal"], sends("fixBase", (given) => [goal(given)])),
-  raise_check_limit: sending("goals.raise_check_limit", { label: "Raise the time limit", short: "Raise the limit" }, "Starts a task that raises a check's time limit in the repo's workflow file.", ["goal"], sends("raiseCheckLimit", (given) => [goal(given)])),
-  rerun_base: sending("goals.rerun_base", { label: "Rerun the default branch's checks", short: "Rerun checks" }, "Runs the default branch's failed checks again.", ["goal"], sends("rerunBase", (given) => [goal(given)])),
+  })),
+  fix_base: asMove("change", sending("goals.fix_base", { label: "Fix the default branch", short: "Fix it" }, "Starts a task that fixes the default branch.", ["goal"], sends("fixBase", (given) => [goal(given)]))),
+  raise_check_limit: asMove("change", sending("goals.raise_check_limit", { label: "Raise the time limit", short: "Raise the limit" }, "Starts a task that raises a check's time limit in the repo's workflow file.", ["goal"], sends("raiseCheckLimit", (given) => [goal(given)]))),
+  rerun_base: asMove("change", sending("goals.rerun_base", { label: "Rerun the default branch's checks", short: "Rerun checks" }, "Runs the default branch's failed checks again.", ["goal"], sends("rerunBase", (given) => [goal(given)]))),
   // items: the keys of the follow-ups, left issues and suggestions it starts from. stops_after: plan for "Plan it
   // first", build for "Plan and build".
-  start_from_whats_left: sending(
+  start_from_whats_left: asMove("follow_up", sending(
     "goals.start_from_whats_left",
     { label: "Start a goal from What's left", short: "Start a goal from this" },
     "Starts one new goal from items in the goal's What's left.",
     ["goal", "items", "stops_after"],
     sends("startFromItems", (given) => [goal(given), taken(given, "items"), taken(given, "stops_after")]),
-  ),
-  act_as_me: sending("goals.act_as_me", { label: "Act as me on the goal", short: "Act as me" }, "Makes the goal use your GitHub connection from now on.", ["goal"], sends("goalActAsMe", (given) => [goal(given)])),
-  close_left_open: sending("goals.close_left_open", "Close the goal's open issues as not planned", "Closes each open issue the ended goal created, as not planned.", ["goal"], sends("closeLeftOpen", (given) => [goal(given)]), {
+  )),
+  act_as_me: asMove("change", sending("goals.act_as_me", { label: "Act as me on the goal", short: "Act as me" }, "Makes the goal use your GitHub connection from now on.", ["goal"], sends("goalActAsMe", (given) => [goal(given)]))),
+  close_left_open: asMove("follow_up", sending("goals.close_left_open", "Close the goal's open issues as not planned", "Closes each open issue the ended goal created, as not planned.", ["goal"], sends("closeLeftOpen", (given) => [goal(given)]), {
     title: "Close the goal's open issues?",
     says: "Each is closed in its tracker as work that will not be done, with a note that its goal ended. An issue with a pull request still open is left as it is. You can reopen any of them in the tracker.",
     confirm: "Close them",
-  }),
+  })),
   // Two commands, since a cancel either closes the issues the goal's plan created or leaves them open.
   cancel: asMove("cancel", sending("goals.cancel", { label: "Cancel the goal", short: "Cancel goal" }, "Cancels the goal and ends the work it has not finished.", ["goal"], sends("cancelGoal", (given) => [goal(given), false]), cancelAsks(CANCEL_SAYS))),
   cancel_closing: asMove("cancel", sending(

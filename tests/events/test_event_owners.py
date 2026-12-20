@@ -87,12 +87,19 @@ def test_the_live_stream_reads_for_the_user_it_was_opened_by(anas):
     assert len(hers) == 3 and his == []
 
 
-def test_an_admin_also_reads_the_deployments_own_events_and_still_none_of_another_users(anas):
+def test_an_admin_reads_every_goals_events_and_the_deployments_own_and_none_of_a_users_own(anas):
+    """A sysadmin reads every user's goal while their work reads widely (owners.may_see): its events and its tasks'.
+    An event that is one person's own, such as their Overview report, stays theirs."""
     ana, run, _ = anas
-    admin = {**AUTH, "X-MH-Actor": _user("admin"), "X-MH-Role": "admin"}
+    admin = _user("admin")
     with TestClient(create_app(service_keys=KEYS)) as http:
-        assert _seen(http, run, admin) == [4], "the event about no goal, and nothing of Ana's"
+        assert _seen(http, run, {**AUTH, "X-MH-Actor": admin, "X-MH-Role": "admin"}) == [1, 2, 4], (
+            "Ana's goal's and its task's, and the event about no goal: not her own report"
+        )
         assert _seen(http, run, {**_for(ana), "X-MH-Role": "admin"}) == [1, 2, 3, 4]
+    # Work that changes something reads only the goals the admin may change: nothing of Ana's.
+    with db.connect(autocommit=True) as conn, work.Work.as_user(admin, admin=True).run():
+        assert sorted(e["payload"]["n"] for e in store.read(conn, {"run_id": run}, 0, 100)) == [4]
 
 
 def test_a_health_goal_started_event_is_a_sysadmins_alone():

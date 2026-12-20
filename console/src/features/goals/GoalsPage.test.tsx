@@ -1,5 +1,5 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { changed } from "../../data";
@@ -16,7 +16,7 @@ test("the Goals page reads its list through the store: a goal that changes shows
   const goals = [goal("g-1", "First work", "active"), goal("g-2", "Second work", "planning")];
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
-    asked.push(url);
+    if (url.startsWith("/v1/goals")) asked.push(url);
     const statuses = (new URL(url, "http://x").searchParams.get("status") ?? "").split(",").filter(Boolean);
     const found = goals.filter((g) => !statuses.length || statuses.includes(g.status));
     return Promise.resolve(new Response(JSON.stringify({ goals: found, total: found.length }), { status: 200, headers: { "Content-Type": "application/json" } }));
@@ -38,4 +38,101 @@ test("the Goals page reads its list through the store: a goal that changes shows
   await act(() => changed({ kinds: ["goal"] }));
   await waitFor(() => expect(screen.getAllByText("First work, renamed").length).toBeGreaterThan(0));
   expect(screen.queryAllByText("Second work")).toHaveLength(0);
+});
+
+// Whose goals the planner serves: the owner's address and first name, whether the reader may change it, and the
+// moves the reader may make (planner/goal_moves.py).
+const owned = (id: string, title: string, status: string, owner: string, ownerName: string, mine: boolean, moves: string[]) => ({
+  ...goal(id, title, status), owner, owner_name: ownerName, mine, moves,
+});
+
+// The page over a fake planner. roles: what /v1/me says the reader is. Each goals read is recorded with its query.
+function showGoals(roles: string[], goals: ReturnType<typeof owned>[], at = "/goals") {
+  const asked: URLSearchParams[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    const body = (() => {
+      if (url.startsWith("/v1/me")) return { identity: "admin@example.com", roles };
+      const query = new URL(url, "http://x").searchParams;
+      asked.push(query);
+      const statuses = (query.get("status") ?? "").split(",").filter(Boolean);
+      const found = goals.filter((g) => (!statuses.length || statuses.includes(g.status)) && (query.get("mine") !== "true" || g.mine));
+      return { goals: found, total: found.length };
+    })();
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  const Address = () => <span data-testid="address">{useLocation().search}</span>;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[at]}>
+        <Routes>
+          <Route path="/goals" element={<><GoalsPage /><Address /></>} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  return asked;
+}
+
+const MINE = owned("g-1", "My export", "active", "admin@example.com", "Admin", true, ["sweep", "pause", "cancel", "change", "follow_up"]);
+const THEIRS = owned("g-2", "Their import", "active", "ana@example.com", "Ana", false, []);
+
+test("a sysadmin's Goals page lists every user's goals with a User column, and Only mine keeps the address and lists their own", async () => {
+  const asked = showGoals(["admin"], [MINE, THEIRS]);
+  const table = within(await screen.findByTestId("rows-table"));
+  expect((await table.findAllByText("Their import")).length).toBeGreaterThan(0);
+  expect(table.getByText("User")).toBeTruthy();
+  expect(within(screen.getByTestId("user-g-2")).getByText("Ana")).toBeTruthy();
+  expect(within(screen.getByTestId("user-g-1")).getByText("Admin")).toBeTruthy();
+  // Every user's goals: the read asks for no Only mine.
+  await waitFor(() => expect(asked.at(-1)?.get("mine")).toBeNull());
+
+  fireEvent.click(screen.getByLabelText("Only mine"));
+  await waitFor(() => expect(screen.getByTestId("address").textContent).toBe("?mine=1"));
+  await waitFor(() => expect(asked.at(-1)?.get("mine")).toBe("true"));
+  await waitFor(() => expect(table.queryAllByText("Their import")).toHaveLength(0));
+  expect(table.getAllByText("My export").length).toBeGreaterThan(0);
+
+  // Another filter keeps Only mine.
+  fireEvent.click(screen.getByText("All"));
+  await waitFor(() => expect(new URLSearchParams(screen.getByTestId("address").textContent ?? "").get("mine")).toBe("1"));
+});
+
+test("Only mine in the address opens a sysadmin's page on their own goals", async () => {
+  const asked = showGoals(["admin"], [MINE, THEIRS], "/goals?mine=1");
+  expect((await screen.findAllByText("My export")).length).toBeGreaterThan(0);
+  expect((screen.getByLabelText("Only mine") as HTMLInputElement).checked).toBe(true);
+  expect(screen.queryAllByText("Their import")).toHaveLength(0);
+  expect(asked.every((query) => query.get("mine") === "true")).toBe(true);
+});
+
+test("a user's Goals page has no User column and no Only mine, and reads their own goals", async () => {
+  const asked = showGoals([], [MINE]);
+  const table = within(await screen.findByTestId("rows-table"));
+  expect((await table.findAllByText("My export")).length).toBeGreaterThan(0);
+  expect(table.queryByText("User")).toBeNull();
+  expect(screen.queryByLabelText("Only mine")).toBeNull();
+  expect(screen.queryByTestId("user-g-1")).toBeNull();
+  expect(asked.every((query) => query.get("mine") === "true")).toBe(true);
+});
+
+test("under Canceled, only a goal whose row offers delete can be checked: a sysadmin deletes none of another user's", async () => {
+  const mine = owned("g-1", "My export", "canceled", "admin@example.com", "Admin", true, ["reopen", "follow_up", "delete"]);
+  const theirs = owned("g-2", "Their import", "canceled", "ana@example.com", "Ana", false, []);
+  showGoals(["admin"], [mine, theirs], "/goals?show=canceled");
+  const table = within(await screen.findByTestId("rows-table"));
+  expect((await table.findAllByText("Their import")).length).toBeGreaterThan(0);
+  expect(table.getByLabelText("Select My export")).toBeTruthy();
+  expect(table.queryByLabelText("Select Their import")).toBeNull();
+  fireEvent.click(table.getByLabelText("Select all"));
+  expect((table.getByLabelText("Select My export") as HTMLInputElement).checked).toBe(true);
+});
+
+test("a sysadmin's Canceled list with none of their own draws no checkbox, and Delete has nothing to delete", async () => {
+  const theirs = owned("g-2", "Their import", "canceled", "ana@example.com", "Ana", false, []);
+  showGoals(["admin"], [theirs], "/goals?show=canceled");
+  const table = within(await screen.findByTestId("rows-table"));
+  expect((await table.findAllByText("Their import")).length).toBeGreaterThan(0);
+  expect(table.queryByLabelText("Select all")).toBeNull();
+  expect(table.queryByLabelText("Select Their import")).toBeNull();
+  expect((screen.getByRole("button", { name: "Delete 0 goals" }) as HTMLButtonElement).disabled).toBe(true);
 });

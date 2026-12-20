@@ -79,14 +79,18 @@ def missing_scopes(goal: dict) -> list[str]:
 
 
 def for_reader(goal: dict, found: list[dict]) -> list[dict]:
-    """The goal's needs that the person reading them can answer. A need for a GitHub permission is theirs only
-    when the goal acts as their connection (`acts_as`). Its button connects the GitHub account of whoever presses
-    it. For anyone else that changes nothing, and the need stays (First principles 6). A project's pick-up status
-    is chosen only by a sysadmin, in Issue trackers: the goal's plan tells anyone else why it waits
-    (actions.PICKUP_SAID). Work that names nobody, such as the planner's watch, reads every need."""
+    """The goal's needs that the person reading them can answer. None for a goal they may not change
+    (owners.changeable), such as another user's goal a sysadmin reads: its needs are its owner's. A need for a
+    GitHub permission is theirs only when the goal acts as their connection (`acts_as`). Its button connects the
+    GitHub account of whoever presses it. For anyone else that changes nothing, and the need stays (First
+    principles 6). A project's pick-up status is chosen only by a sysadmin, in Issue trackers: the goal's plan
+    tells anyone else why it waits (actions.PICKUP_SAID). Work that names nobody, such as the planner's watch,
+    reads every need."""
     reader = owners.asking()
     if reader is None:
         return found
+    if not owners.changeable(goal):
+        return []
     if not owners.asking_admin():
         found = [need for need in found if need["action"] != actions.CHOOSE_PICKUP]
     if str(goal.get("acts_as") or "").strip().lower() == reader.strip().lower():
@@ -567,7 +571,8 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any
         inbox and its counts are drawn from. `waiting` is apart from it: the work a system outside Muxxy holds,
         each item in a need's shape with `held_by`, the system's id. Nothing in it is asked of anyone, and it
         is not counted. `informs` is apart too: for a sysadmin, what happened that they should know, each with a
-        link and no action, until they read it. It is not counted either."""
+        link and no action, until they read it. It is not counted either. Like every list, it holds the person's
+        own work (inbound.reads_every_goal), so a sysadmin's holds no other user's goal."""
         (found, held), told = await asyncio.gather(
             asyncio.to_thread(gather_both, tasks, events), asyncio.to_thread(informing, events, who)
         )

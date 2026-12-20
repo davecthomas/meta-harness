@@ -28,6 +28,7 @@ import { useGoalForm, valuesOf } from "./steps/useGoalForm";
 import { Refused, WhatHappens, useWhatHappens } from "./WhatHappens";
 import type { IssueSource } from "../../api";
 import type { GoalChange, GoalSave } from "./api";
+import { may } from "./moves";
 
 // What a goal keeps once it is made: its source, its tracker and its settings, and these values. Its stop shows as
 // Stop after, as New goal shows it, and no save sends it.
@@ -37,7 +38,8 @@ const noop = () => undefined;
 const sameSet = (a: string[], b: string[]): boolean => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 
 // The Change goal page: the four steps of New goal, filled from the goal and folded to their answers. The open step
-// is in the address, as on New goal, so Back closes it. A goal that has ended shows no steps.
+// is in the address, as on New goal, so Back closes it. A goal that has ended shows no steps, and nor does one whose
+// row offers its reader no change (moves.ts), such as another user's goal a sysadmin reads.
 export function ChangeGoalPage() {
   const { goalId = "" } = useParams();
   const read = useData(api.goal(goalId));
@@ -46,7 +48,9 @@ export function ChangeGoalPage() {
   if (!goal) {
     return read.error ? <><PageHeader title="Change goal" /><ErrorAlert error={read.error} next="Check your connection, then reload the page." /></> : <Center h={240}><Loader /></Center>;
   }
-  return goal.ended ? <Ended goal={goal} /> : <ChangeForm goal={goal} />;
+  if (goal.ended) return <Unchangeable goal={goal} says="This goal has ended. Reopen it on its page to change it." testId="goal-ended" />;
+  if (!may(goal, "change")) return <Unchangeable goal={goal} says="Only the goal's owner can change it. You can read it on its page." testId="goal-not-yours" />;
+  return <ChangeForm goal={goal} />;
 }
 
 function Trail({ goal }: { goal: Goal }) {
@@ -59,13 +63,14 @@ function Trail({ goal }: { goal: Goal }) {
   );
 }
 
-function Ended({ goal }: { goal: Goal }) {
+// A goal this page does not change, with why and the way to its page.
+function Unchangeable({ goal, says, testId }: { goal: Goal; says: string; testId: string }) {
   return (
     <>
       <Trail goal={goal} />
       <Title order={1} size="h2" mb="lg">{goalTitle(goal)}</Title>
-      <Alert color="gray" data-testid="goal-ended">
-        <Text size="sm" mb={6}>This goal has ended. Reopen it on its page to change it.</Text>
+      <Alert color="gray" data-testid={testId}>
+        <Text size="sm" mb={6}>{says}</Text>
         <Anchor component={Link} to={`/goals/${goal.id}`} size="sm">Open the goal's page</Anchor>
       </Alert>
     </>

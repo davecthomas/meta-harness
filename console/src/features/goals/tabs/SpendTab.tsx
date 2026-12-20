@@ -9,7 +9,7 @@ import type { GoalTabProps } from "./types";
 
 // The goal's budget and what its runs have spent, with the breakdown of where the money went. A need about
 // the budget opens here (goal-budget), where the budget is raised.
-export function SpendTab({ goal, open, spentNow }: GoalTabProps) {
+export function SpendTab({ goal, changes, spentNow }: GoalTabProps) {
   const spent = perMonth(goal) ? spentOf(goal) : (spentNow ?? spentOf(goal));
   const words = budgetOf(goal).words;
   return (
@@ -19,7 +19,7 @@ export function SpendTab({ goal, open, spentNow }: GoalTabProps) {
           {usd(spent)} spent{perMonth(goal) ? " this month" : ""}{goal.max_usd ? ` of a ${usd(goal.max_usd)} budget${budgetUnit(goal)}` : ", no budget"}
           {words && `: ${words}`}
         </Text>
-        <BudgetRow goal={goal} readOnly={!open} />
+        <BudgetRow goal={goal} readOnly={!changes} />
       </Stack>
       <GoalSpend goalId={goal.id} unit={budgetUnit(goal)} />
     </Stack>

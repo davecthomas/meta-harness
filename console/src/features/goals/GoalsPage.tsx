@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { TIPS } from "../help/tips";
 import { DeleteCanceled } from "./DeleteCanceled";
 import { forSystemHealth } from "./GoalHistory";
@@ -17,6 +17,8 @@ import { budgetColor, budgetOf } from "./budget";
 import { budgetLine, costOf, sortGoals, totals, usedPercent, type SortKey } from "./goalCost";
 import { usd } from "../../money";
 import { RowCards } from "../../components/RowCards";
+import { useData } from "../../data";
+import { may } from "./moves";
 import { type Head, DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
@@ -27,15 +29,34 @@ const FILTERS: Record<string, { label: string; statuses: string[] }> = {
   all: { label: "All", statuses: [] },
 };
 
-const HEAD = ["Goal", "Status", "Cost", "Budget", "Issues come from", "Label", "Repos", "Created"];
+// Each column by its heading and the cell it draws (goalCells). User shows only to a sysadmin, whose list holds
+// every user's goals.
+const COLUMNS = [
+  ["Goal", "name"],
+  ["User", "user"],
+  ["Status", "status"],
+  ["Cost", "cost"],
+  ["Budget", "budget"],
+  ["Issues come from", "source"],
+  ["Label", "label"],
+  ["Repos", "repos"],
+  ["Created", "created"],
+] as const;
+type Column = (typeof COLUMNS)[number];
 // The columns whose names a new user may not know, each with its "i".
 const COLUMN_TIPS: Record<string, string> = { Cost: TIPS.cost, Budget: TIPS.budget, "Issues come from": TIPS.issuesFrom, Label: TIPS.label, Repos: TIPS.repos };
-const HEADS: Head[] = HEAD.map((name) => (COLUMN_TIPS[name] ? [name, COLUMN_TIPS[name]] as const : name));
+const headOf = ([name]: Column): Head => (COLUMN_TIPS[name] ? [name, COLUMN_TIPS[name]] as const : name);
 
 // What each column shows for a goal, for the table's cells and the phone's cards alike.
 function goalCells(g: Goal) {
   return {
     name: <TitleLink to={`/goals/${g.id}`} title={goalTitle(g)} id={g.id} />,
+    // The goal's owner by name, as the planner serves it, with the address on hover.
+    user: (
+      <Tooltip label={g.owner ?? ""} disabled={!g.owner}>
+        <Text size="sm">{g.owner_name ?? g.owner ?? ""}</Text>
+      </Tooltip>
+    ),
     status: <StatusBadge status={goalBadge(g)} label={goalLabel(g, goalBadge(g))} />,
     cost: costOf(g) === null ? (
       <Tooltip label={`The cost could not be read: ${g.cost_unknown ?? "no answer"}. Reload to try again.`} multiline w={280}>
@@ -64,6 +85,14 @@ function goalCells(g: Goal) {
   };
 }
 
+// The address with one part set, or dropped for null, and the rest kept: the filter and Only mine stay as they were.
+function withParam(was: URLSearchParams, name: string, value: string | null): URLSearchParams {
+  const next = new URLSearchParams(was);
+  if (value === null) next.delete(name);
+  else next.set(name, value);
+  return next;
+}
+
 // system: the goals System health started, which the sysadmin's own section of the left pane opens. The same
 // page as every goal's, so the two never differ.
 export function GoalsPage({ system = false }: { system?: boolean }) {
@@ -71,11 +100,18 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
   const [params, setParams] = useSearchParams();
   const asked = params.get("show");
   const show = FILTERS[asked ?? "open"] ? (asked ?? "open") : "open";
+  // A sysadmin's list holds every user's goals, with whose each is, unless they pick Only mine, which the address
+  // keeps. Anyone else's holds their own goals, as the planner serves them.
+  const sysadmin = (useData(api.me()).data?.roles ?? []).includes("admin") && !system;
+  const onlyMine = params.get("mine") === "1";
+  const mine = !sysadmin || onlyMine;
+  const columns = COLUMNS.filter(([name]) => sysadmin || name !== "User");
+  const choose = (name: string, value: string | null) => setParams((was) => withParam(was, name, value));
   // Read through the store: a goal that changes shows in place, and one that leaves the filter leaves the list.
-  const goals = useReadPages((offset, limit) => api.goals(FILTERS[show].statuses, offset, limit), 50, `goals:${show}`, PAGE);
+  const goals = useReadPages((offset, limit) => api.goals(FILTERS[show].statuses, offset, limit, mine), 50, `goals:${show}:${mine}`, PAGE);
   // With nothing open, the page opens on the goals that were met, so it shows something useful.
   useEffect(() => {
-    if (!asked && goals.total === 0) setParams({ show: "met" }, { replace: true });
+    if (!asked && goals.total === 0) setParams((was) => withParam(was, "show", "met"), { replace: true });
   }, [asked, goals.total, setParams]);
 
   // j and k move through the goals, Enter opens the one picked.
@@ -85,22 +121,29 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
   const picked = useRowKeys(shown.length, (i) => navigate(`/goals/${shown[i].id}`));
   const sum = totals(shown);
   // Under Canceled, the goals the person checked to delete. A goal that left the list is dropped from the picks.
+  // Only a goal whose row offers the delete move (planner/goal_moves.py) can be checked: a sysadmin reads
+  // another user's canceled goal and deletes only their own.
   const [checked, setChecked] = useState<string[]>([]);
-  const pickable = show === "canceled" && !system;
-  const ids = shown.filter((g) => checked.includes(g.id)).map((g) => g.id);
+  const deleting = show === "canceled" && !system;
+  const deletable = deleting ? shown.filter((g) => may(g, "delete")) : [];
+  const pickable = deletable.length > 0;
+  const ids = deletable.filter((g) => checked.includes(g.id)).map((g) => g.id);
   const toggle = (id: string, on: boolean) => setChecked((was) => (on ? [...was, id] : was.filter((x) => x !== id)));
+  const pick = (g: Goal) =>
+    may(g, "delete") ? <Checkbox aria-label={`Select ${goalTitle(g)}`} checked={checked.includes(g.id)} onChange={(e) => toggle(g.id, e.currentTarget.checked)} /> : null;
+  const heads = columns.map(headOf);
   const head = pickable
     ? [
         <Checkbox
           key="all"
           aria-label="Select all"
-          checked={!!shown.length && ids.length === shown.length}
-          indeterminate={!!ids.length && ids.length < shown.length}
-          onChange={(e) => setChecked(e.currentTarget.checked ? shown.map((g) => g.id) : [])}
+          checked={ids.length === deletable.length}
+          indeterminate={!!ids.length && ids.length < deletable.length}
+          onChange={(e) => setChecked(e.currentTarget.checked ? deletable.map((g) => g.id) : [])}
         />,
-        ...HEADS,
+        ...heads,
       ]
-    : HEADS;
+    : heads;
 
   return (
     <>
@@ -111,10 +154,11 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
       <Group mb="md" justify="space-between">
         <SegmentedControl
           value={show}
-          onChange={(value) => setParams({ show: value })}
+          onChange={(value) => choose("show", value)}
           data={Object.entries(FILTERS).map(([value, f]) => ({ value, label: f.label }))}
         />
         <Group gap="sm">
+          {sysadmin && <Checkbox label="Only mine" checked={onlyMine} onChange={(e) => choose("mine", e.currentTarget.checked ? "1" : null)} />}
           <Select
             size="xs"
             w={200}
@@ -128,7 +172,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
             ]}
             allowDeselect={false}
           />
-          {pickable && goals.total !== null && <DeleteCanceled ids={ids} titles={Object.fromEntries(shown.map((g) => [g.id, goalTitle(g)]))} onChanged={() => setChecked([])} />}
+          {deleting && goals.total !== null && <DeleteCanceled ids={ids} titles={Object.fromEntries(shown.map((g) => [g.id, goalTitle(g)]))} onChanged={() => setChecked([])} />}
           <Refreshing on={goals.refreshing} />
           {goals.total !== null && !system && <Text size="sm" c="dimmed">{shown.length} of {goals.total - (goals.items.length - shown.length)}</Text>}
         </Group>
@@ -143,19 +187,16 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
                 const c = goalCells(g);
                 return (
                   <Table.Tr key={g.id} data-picked={picked === i || undefined} bg={picked === i ? "var(--mantine-color-default-hover)" : undefined}>
-                    {pickable && (
-                      <Table.Td>
-                        <Checkbox aria-label={`Select ${goalTitle(g)}`} checked={checked.includes(g.id)} onChange={(e) => toggle(g.id, e.currentTarget.checked)} />
-                      </Table.Td>
+                    {pickable && <Table.Td>{pick(g)}</Table.Td>}
+                    {columns.map(([, cell]) =>
+                      cell === "name" ? (
+                        <NameCell key={cell}>{c.name}</NameCell>
+                      ) : (
+                        <Table.Td key={cell} miw={cell === "budget" ? 150 : undefined} data-testid={cell === "cost" || cell === "budget" || cell === "user" ? `${cell}-${g.id}` : undefined}>
+                          {c[cell]}
+                        </Table.Td>
+                      ),
                     )}
-                    <NameCell>{c.name}</NameCell>
-                    <Table.Td>{c.status}</Table.Td>
-                    <Table.Td data-testid={`cost-${g.id}`}>{c.cost}</Table.Td>
-                    <Table.Td miw={150} data-testid={`budget-${g.id}`}>{c.budget}</Table.Td>
-                    <Table.Td>{c.source}</Table.Td>
-                    <Table.Td>{c.label}</Table.Td>
-                    <Table.Td>{c.repos}</Table.Td>
-                    <Table.Td>{c.created}</Table.Td>
                   </Table.Tr>
                 );
               })}
@@ -165,17 +206,14 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
             const c = goalCells(g);
             return {
               key: g.id,
-              name: pickable ? (
+              name: pickable && may(g, "delete") ? (
                 <Group gap="xs" wrap="nowrap">
-                  <Checkbox aria-label={`Select ${goalTitle(g)}`} checked={checked.includes(g.id)} onChange={(e) => toggle(g.id, e.currentTarget.checked)} />
+                  {pick(g)}
                   {c.name}
                 </Group>
               ) : c.name,
               picked: picked === i,
-              fields: [
-                [HEAD[1], c.status], [HEAD[2], c.cost], [HEAD[3], c.budget], [HEAD[4], c.source],
-                [HEAD[5], c.label], [HEAD[6], c.repos], [HEAD[7], c.created],
-              ],
+              fields: columns.filter(([, cell]) => cell !== "name").map(([name, cell]) => [name, c[cell]] as [string, ReactNode]),
             };
           })}
         />

@@ -88,6 +88,7 @@ function goal(status: string, more: Record<string, unknown> = {}) {
     // What the planner serves with the goal (planner/goal_moves.py): whether it is over or being planned.
     ended: ["met", "canceled"].includes(status),
     planning: status === "planning",
+    moves: ["met", "canceled"].includes(status) ? ["reopen", "follow_up"] : ["cancel", "change", "follow_up"],
     ...more,
   };
 }

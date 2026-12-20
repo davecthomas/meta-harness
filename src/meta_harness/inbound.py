@@ -82,26 +82,61 @@ def identify(
     """
 
     async def caller(
+        connection: HTTPConnection,
         key: str = Depends(auth.bearer),
         actor: str | None = Header(default=None, alias="X-MH-Actor"),
         role: str | None = Header(default=None, alias="X-MH-Role"),
         for_user: str | None = Header(default=None, alias=owners.FOR_USER),
         for_admin: str | None = Header(default=None, alias=owners.FOR_ADMIN),
+        for_reading: str | None = Header(default=None, alias=owners.FOR_READING),
     ) -> Caller:
         if own and (label := auth.label_for(key, own)):
             Work.from_request(None).begin()
             return Caller(label, service=False, actor=label)
         if label := auth.label_for(key, services):
             auth.not_system(actor)
+            # The edge's request, which names a role, reads every goal for a sysadmin only when it is about one goal
+            # or task, or lists every goal. A service's request reads so when the user's request it serves did
+            # (for_reading), whatever it names.
+            reads = reads_every_goal(connection) if role is not None else only_reads(connection)
             if always_a_user:
-                Work.from_request(actor, role if role is not None else "").begin()
+                Work.from_request(actor, role if role is not None else "", reading=reads).begin()
             else:
                 auth.not_system(for_user)
-                Work.from_request(actor, role, for_user, for_admin).begin()
+                Work.from_request(actor, role, for_user, for_admin, reading=reads, for_reading=for_reading).begin()
             return Caller(label, service=True, actor=actor or label, role=role)
         raise UnknownKey(unknown)
 
     return caller
+
+
+def only_reads(connection: HTTPConnection) -> bool:
+    """Whether a request only reads: an HTTP request whose method changes nothing (READS). What counts is the
+    method's alone, as for a deploy's lead (changes_wait_for_the_lead). A WebSocket is no read: Talk with Muxxy
+    changes goals over one."""
+    return connection.scope["type"] == "http" and connection.scope.get("method") in READS
+
+
+# What a request names when it is about one goal or task, in its path or its query.
+NAMES_ONE = ("goal_id", "task_id", "run_id")
+
+
+def lists_every_goal(route: Callable[..., Any]) -> Callable[..., Any]:
+    """Marks a route that lists every goal a sysadmin may read, as the Goals page does: it reads every user's goal
+    for them (reads_every_goal), where any other list holds their own."""
+    route.lists_every_goal = True  # type: ignore[attr-defined]
+    return route
+
+
+def reads_every_goal(connection: HTTPConnection) -> bool:
+    """Whether a sysadmin's request reads every user's goal: it only reads, and it is about one goal or task (its
+    path or query names one, NAMES_ONE) or its route lists every goal (lists_every_goal). Every other read holds
+    to their own work, so a list outside one goal's page, such as the Tasks page, Activity or Search, shows what
+    is theirs (Work.reading)."""
+    if not only_reads(connection):
+        return False
+    named = any(connection.path_params.get(name) or connection.query_params.get(name) for name in NAMES_ONE)
+    return named or bool(getattr(connection.scope.get("endpoint"), "lists_every_goal", False))
 
 
 class Socket:
@@ -197,6 +232,7 @@ class NotReady(errors.MuxxyError):
 # lead go once its work has ended, within its unit's fifteen-second stop (deploy/vm/units), and the new copy takes
 # over what it left in a few seconds more.
 LEAD_WAIT_SECONDS = 30.0
+# The methods that change nothing: a request with one only reads (only_reads).
 READS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
@@ -214,7 +250,7 @@ async def changes_wait_for_the_lead(connection: HTTPConnection) -> AsyncIterator
     lead go only once none runs (passes.resign). A read and a WebSocket go on at once. What counts as a change is
     the method's alone: a header the caller sends never lets one through, so no client's mistake can run a change
     on both copies. Past LEAD_WAIT_SECONDS the caller is told to send it again."""
-    if connection.scope["type"] != "http" or connection.scope.get("method") in READS:
+    if connection.scope["type"] != "http" or only_reads(connection):
         yield
         return
     try:

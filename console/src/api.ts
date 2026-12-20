@@ -120,8 +120,14 @@ export interface Goal {
   budget_block_at?: string | null;
   budget_state?: "ok" | "over" | "blocked";
   budget_resume_to?: string | null;
-  // What a person may do to the goal now, best first (planner/goal_moves.py): the page draws a button for each.
+  // What the person viewing the goal may do to it now, best first (planner/goal_moves.py moves): every move its state
+  // allows for whoever may change it, and none for anyone else, such as a sysadmin reading another user's goal. The
+  // header draws a button for each of its moves, and every other control on the goal's page draws only when its own
+  // move is listed (goals/moves.ts).
   moves?: GoalMove[];
+  // Whether the person viewing the goal may change it (owners.changeable): the lists of their own goals hold only
+  // these. False on another user's goal a sysadmin reads.
+  mine?: boolean;
   // How the goal stands against its budget now, with the alert's heading and sentence (goal_moves.budget_alert).
   budget_alert?: BudgetAlertServed;
   // Whether the goal is over (met or canceled), and whether it is being planned: which phase its page shows.
@@ -138,6 +144,10 @@ export interface Goal {
   max_parallel?: number | null;
   priority: number;
   created_by: string;
+  // Who owns the goal, by email, and by the name the Goals page's User column shows: their first name, else their
+  // email, or Sysadmin for a goal no person owns.
+  owner?: string;
+  owner_name?: string;
   created_at: string;
   updated_at?: string;
   // The latest of the goal's own update and the last status change of its open tasks. Absent from an older planner.
@@ -172,8 +182,9 @@ export interface HealthProblem {
   week_count: number;
 }
 
-// A goal's moves (planner/goal_moves.MOVES).
-export type GoalMove = "build" | "improve_document" | "plan_document" | "plan_build_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel";
+// A goal's moves (planner/goal_moves.MOVES). change: its fields, issues, plan and settings, while it is open.
+// follow_up: What's left's buttons. delete: a canceled goal's delete on the Goals page.
+export type GoalMove = "build" | "improve_document" | "plan_document" | "plan_build_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel" | "change" | "follow_up" | "delete";
 
 // A goal's stages, in the order a goal from a document goes through them (planner/goal_types.py), and their names.
 export type Stage = "review" | "improve" | "plan" | "build";
@@ -329,6 +340,9 @@ export interface Task {
   working?: boolean;
   // Its run ended at its pull request, so Clear takes it off the lists.
   clearable?: boolean;
+  // Whether its reader may change it: whoever may change its goal. False for a sysadmin reading another user's
+  // task, whose page draws none of its controls (ReadOnly). Not served by a Task API from before.
+  mine?: boolean;
   // What a task held for budget asks for, as numbers; null for any other task and for a hold with no amounts.
   budget_request?: BudgetRequest | null;
   // The operator who took the task's review over; the round waits for their verdict. Null: no one has.

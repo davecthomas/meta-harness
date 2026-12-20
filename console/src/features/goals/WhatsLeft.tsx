@@ -66,7 +66,8 @@ const SLOT = { base: "100%", xs: 260 } as const;
 
 // What every start button and checkbox in the panel shares: the goal, how a goal starts, the one action they all
 // run through (one start at a time, and a refusal beside the control pressed), the items checked, and where a
-// start goes next. any: some item can start a goal, so every item keeps the checkbox's room and titles line up.
+// start goes next. any: some item can start a goal for this person, so every item keeps the checkbox's room and
+// titles line up. None can for a person who may not act on what the goal leaves (followUp).
 interface Starts {
   goalId: string;
   stopsAfter: Stage;
@@ -148,8 +149,10 @@ function CannotStart({ goal, why }: { goal?: StartedGoal; why: string }) {
 }
 
 // One item of What's left, drawn the same in every group: its checkbox, what it says, and its button that starts
-// a goal from it alone. Only an item the read says can start a goal (can) has the two.
-function Item({ testId, itemKey, name, can, starts, children }: { testId: string; itemKey: string; name: string; can: boolean; starts: Starts; children: ReactNode }) {
+// a goal from it alone. Only an item the read says can start a goal (can) has the two, and only for a person who may
+// start one from this goal (starts.any).
+function Item({ testId, itemKey, name, can: startsOne, starts, children }: { testId: string; itemKey: string; name: string; can: boolean; starts: Starts; children: ReactNode }) {
+  const can = startsOne && starts.any;
   return (
     <Paper withBorder p="sm" radius="md" data-testid={testId}>
       <Group align="flex-start" wrap="nowrap" gap="sm">
@@ -257,10 +260,11 @@ function LeftItem({ issue, starts }: { issue: LeftIssue; starts: Starts }) {
 
 // The issues an ended goal left open, each with why, and the button that closes, as not planned, those it created
 // with no pull request open (can_close).
-function LeftIssues({ goalId, issues, tracker, starts }: { goalId: string; issues: LeftIssue[]; tracker: string; starts: Starts }) {
+// follow: the person may act on what the goal leaves (moves.ts follow_up); anyone else reads the issues alone.
+function LeftIssues({ goalId, issues, tracker, starts, follow }: { goalId: string; issues: LeftIssue[]; tracker: string; starts: Starts; follow: boolean }) {
   // Each issue the last close could not close, with why, as the close answered.
   const [kept, setKept] = useState<string[]>([]);
-  const closable = issues.filter((issue) => issue.can_close);
+  const closable = follow ? issues.filter((issue) => issue.can_close) : [];
   const count = closable.length;
   const many = count !== 1;
   const them = issues.length === 1 ? "it" : "them";
@@ -269,7 +273,7 @@ function LeftIssues({ goalId, issues, tracker, starts }: { goalId: string; issue
   const which = every ? them : many ? `the ${count} it created` : "the one it created";
   const label = every ? (many ? `all ${count}` : "it") : which;
   // What a person can do with them: start a goal from those that can start one, close those it created.
-  const starting = issues.filter((issue) => issue.can_start).length;
+  const starting = follow ? issues.filter((issue) => issue.can_start).length : 0;
   const choices = [
     starting > 0 && `start a goal from ${starting === issues.length ? them : `${starting === 1 ? "one" : starting} of them`}`,
     count > 0 && `close ${which} as not planned`,
@@ -367,15 +371,17 @@ function StartBar({ read, autonomy, how, onHow, starts, chosen }: { read: NextSt
 // which a goal started here takes with its other settings. tracker: the goal's tracker, by name.
 //
 // A person starts one goal from any item the read says can start one, or from every item checked, in any mix of
-// the three groups. How it starts is chosen once, above them all.
-export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standard", tracker }: { goalId: string; ended: boolean; planning?: boolean; autonomy?: Autonomy; tracker: string }) {
+// the three groups. How it starts is chosen once, above them all. followUp: the person may act on what the goal
+// leaves (moves.ts follow_up). Anyone else, such as a sysadmin reading another user's goal, reads what is stored,
+// with no button, and has nothing written: the model is paid by whoever asks.
+export function WhatsLeft({ goalId, ended, followUp, planning = false, autonomy = "standard", tracker }: { goalId: string; ended: boolean; followUp: boolean; planning?: boolean; autonomy?: Autonomy; tracker: string }) {
   const [asked, setAsked] = useState(false);
   const [how, setHow] = useState<How>("first");
   const [checked, setChecked] = useState<string[]>([]);
   // Every start goes through this one action: while one runs, no other control starts a second.
   const action = useAction();
   const navigate = useNavigate();
-  const writes = ended || asked;
+  const writes = followUp && (ended || asked);
   // Read through the store, again whenever the goal changes, its suggestions' writing and its follow-ups included.
   const stored = useData(api.nextSteps(goalId, writes));
   // A writing that fails sends no change of the goal: suggestions being written are read on a pace until they are there.
@@ -383,7 +389,7 @@ export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standar
   useData(writing ? api.nextSteps(goalId, writes, true) : null);
   const read = stored.data;
   // An item checked that a later read says can no longer start a goal leaves the picks, and is not sent.
-  const open = startable(read, planning);
+  const open = followUp ? startable(read, planning) : new Set<string>();
   const chosen = checked.filter((key) => open.has(key));
   useEffect(() => {
     if (chosen.length < checked.length) setChecked(chosen);
@@ -420,7 +426,7 @@ export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standar
   );
   if (planning && !recorded) return continues ? <Paper withBorder p="sm" mb="md" data-testid="whats-left">{continues}</Paper> : null;
   // The operator may ask a running goal for suggestions, once per page.
-  const ask = !ended && !asked && !!read?.enabled && (
+  const ask = followUp && !ended && !asked && !!read?.enabled && (
     <Button size="xs" variant="default" color="teal" style={{ flexShrink: 0, alignSelf: "flex-start" }} leftSection={<IconBulb size={14} />} onClick={() => setAsked(true)}>
       {written ? "Suggest again" : "Get suggestions now"}
     </Button>
@@ -452,7 +458,7 @@ export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standar
             <Text size="lg" fw={650} lh={1.3}>The work this goal leaves, and what I would do next.</Text>
           </Stack>
         </Group>
-        {ended && (
+        {ended && followUp && (
           <Button component={Link} to={followOnAddress(goalId)} size="xs" variant="default" color="teal" style={{ flexShrink: 0 }} leftSection={<IconPlus size={14} />}>
             Add follow-on goal
           </Button>
@@ -464,7 +470,7 @@ export function WhatsLeft({ goalId, ended, planning = false, autonomy = "standar
         {error && <ReadFailed what="what this goal leaves" error={error} more={stored.more} />}
         {read && starts.any && <StartBar read={read} autonomy={autonomy} how={how} onHow={setHow} starts={starts} chosen={chosen} />}
         {read && <FollowUps items={followUps} unread={unread} starts={starts} />}
-        {left.length > 0 && <LeftIssues goalId={goalId} issues={left} tracker={tracker} starts={starts} />}
+        {left.length > 0 && <LeftIssues goalId={goalId} issues={left} tracker={tracker} starts={starts} follow={followUp} />}
         {read && suggests && (
           <Stack gap="xs" data-testid="whats-left-suggestions">
             <Group justify="space-between" wrap="wrap" gap="sm">

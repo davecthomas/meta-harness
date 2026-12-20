@@ -264,7 +264,9 @@ def test_a_user_reads_a_repo_with_their_own_github_access_and_the_registry_alone
 
 def test_activity_reads_tasks_as_an_admin_for_a_sysadmin_and_as_the_user_for_anyone_else():
     """The task service lets an admin see tasks that belong to no goal, and only when the planner says the reader
-    is one (X-MH-For-Admin): the edge's role reaches the planner's own reads of tasks."""
+    is one (X-MH-For-Admin): the edge's role reaches the planner's own reads of tasks. Activity is no one goal's
+    page, so it holds the reader's own work and says nothing of reading widely (X-MH-For-Reading,
+    inbound.reads_every_goal)."""
     seen: list[dict] = []
 
     class Spy(FakeTasks):

@@ -63,7 +63,11 @@ export function CommandPalette({ admin }: { admin: boolean }) {
 
   // What this person may run on this page, each with its arguments given. On a goal's page the goal's row says
   // which of its moves it offers now: the page shows the same row, so the store reads it once.
-  const given = useMemo(() => givenBy(FEATURES, pathname), [pathname]);
+  // A task its reader may not change (its row's `mine`, as a sysadmin reads another user's) offers none of its
+  // commands, as its page draws none of its buttons.
+  const named = useMemo(() => givenBy(FEATURES, pathname), [pathname]);
+  const held = useData(named.task ? api.task(named.task) : null).data?.mine === false;
+  const given = useMemo(() => (held ? { ...named, task: undefined } : named), [named, held]);
   const moves = useData(given.goal ? api.goal(given.goal) : null).data?.moves;
   const mine = useMemo(() => offered(COMMANDS, given, admin, moves).map((command) => bind(command, given)), [given, admin, moves]);
   const asked = useMemo(() => (needs ?? []).flatMap((item) => needCommand(item) ?? []), [needs]);

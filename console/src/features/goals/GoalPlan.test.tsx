@@ -18,7 +18,7 @@ afterEach(() => {
 // What the planner says beside its answer to Plan again, when the run did not start (planner/plan_api.py replan).
 let replanSaid: string[] | undefined;
 
-const GOAL = { id: "g-1", title: "Add exports", statement: "Let users export.", repos: ["o/a"], label: "meta-harness:goal-g-1", status: "planning" } as Goal;
+const GOAL = { id: "g-1", title: "Add exports", statement: "Let users export.", repos: ["o/a"], label: "meta-harness:goal-g-1", status: "planning", moves: ["cancel", "change", "follow_up"] } as Goal;
 
 function draft(draft_id: string, depends_on: string[] = [], body = `Build ${draft_id}.\n\n## Acceptance checks\n\n- make test`): PlanDraft {
   return { draft_id, repo: "o/a", title: `Build ${draft_id}`, body, labels: [], depends_on };

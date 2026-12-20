@@ -61,7 +61,7 @@ function show(reads: unknown[], open = true, ask: () => Promise<Response> = () =
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <PlannerUpdates goalId="g-1" open={open} planning={planning} />
+        <PlannerUpdates goalId="g-1" open={open} changes={open} planning={planning} />
         <Where />
       </MemoryRouter>
     </MantineProvider>,

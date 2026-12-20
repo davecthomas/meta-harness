@@ -323,7 +323,11 @@ def test_plan_it_first_stops_once_its_plan_is_approved_and_starts_no_task_until_
     assert approved.status_code == 200, approved.text
     after = client.get(f"/v1/goals/{new['id']}", headers=OPERATOR).json()
     [made] = tracker.created
-    assert after["status"] == "paused" and after["plan_approved_at"] and after["moves"] == ["build", "cancel"]
+    assert (
+        after["status"] == "paused"
+        and after["plan_approved_at"]
+        and after["moves"] == ["build", "cancel", "change", "follow_up"]
+    )
     assert {issue["ref"] for issue in after["issues"]} == {ref, made.ref}
 
     def built() -> set[str]:

@@ -9,8 +9,10 @@ import { theme } from "../../theme";
 
 afterEach(() => vi.unstubAllGlobals());
 
+// The person's own goal, with the moves the planner serves its owner (planner/goal_moves.py): a canceled one offers delete.
 const goal = (id: string, title: string, status: string) => ({
   id, title, statement: title, status, repos: ["o/r"], label: null, modality: "fix", created_at: "2026-12-01T00:00:00Z", max_usd: null, cost_usd: "0", cost_unknown: false,
+  mine: true, moves: status === "canceled" ? ["reopen", "follow_up", "delete"] : status === "met" ? ["reopen", "follow_up"] : ["cancel", "change", "follow_up"],
 });
 
 function respond(body: unknown, status = 200) {

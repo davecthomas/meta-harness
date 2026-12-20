@@ -23,7 +23,7 @@ export function SetAsideWhy({ issue }: { issue: IssueProgress }) {
   return <Text size="sm" component="div">{issue.held_said ? <Said served={issue.held_said} raw={issue.set_aside!} inline /> : sentence(issue.set_aside!)}</Text>;
 }
 
-function Item({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgress; onChanged: () => void }) {
+function Item({ goalId, issue, readOnly, onChanged }: { goalId: string; issue: IssueProgress; readOnly: boolean; onChanged: () => void }) {
   const name = issue.title || refLabel(issue.ref);
   return (
     <Group justify="space-between" wrap="nowrap" align="flex-start">
@@ -35,15 +35,15 @@ function Item({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgre
         <SetAsideWhy issue={issue} />
       </div>
       {/* The row says why it was set aside, so the press does the whole job and asks nothing more. */}
-      <SetAsideButton goalId={goalId} issue={issue} onDone={onChanged} />
+      {!readOnly && <SetAsideButton goalId={goalId} issue={issue} onDone={onChanged} />}
     </Group>
   );
 }
 
 // On the goal's page: what the goal goes on without, or ended without. Which issues those are is the planner's
 // to decide (planner/aside.py). It sits below the Board, Graph and Table, which matter more, folded
-// under its count, and opens with a click.
-export function SetAsideIssues({ goalId, issues, onChanged }: { goalId: string; issues: IssueProgress[]; onChanged: () => void }) {
+// under its count, and opens with a click. readOnly: the viewer may not change the goal, so no row has a button.
+export function SetAsideIssues({ goalId, issues, readOnly, onChanged }: { goalId: string; issues: IssueProgress[]; readOnly: boolean; onChanged: () => void }) {
   const aside = issues.filter((i) => i.set_aside);
   // Read through the store, again whenever the goal, its plan or its issues change.
   const read = useData(api.leftOut(goalId));
@@ -68,7 +68,7 @@ export function SetAsideIssues({ goalId, issues, onChanged }: { goalId: string; 
           {bases.map((base) => (
             <Group key={base.what} justify="space-between" wrap="nowrap" align="flex-start">
               <Text size="sm">{base.what}</Text>
-              <NeedButton need={base} planning={false} goalId={goalId} label={null} onDone={onChanged} />
+              {!readOnly && <NeedButton need={base} planning={false} goalId={goalId} label={null} onDone={onChanged} />}
             </Group>
           ))}
           {plan.map((part) => (
@@ -78,7 +78,7 @@ export function SetAsideIssues({ goalId, issues, onChanged }: { goalId: string; 
             </div>
           ))}
           {aside.map((issue) => (
-            <Item key={issue.ref} goalId={goalId} issue={issue} onChanged={onChanged} />
+            <Item key={issue.ref} goalId={goalId} issue={issue} readOnly={readOnly} onChanged={onChanged} />
           ))}
         </Stack>
       )}

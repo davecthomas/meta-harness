@@ -1,14 +1,17 @@
 """Which rows of the users' tables a piece of work may read, held by the database (AGENTS.md).
 
 A console user reads their own goals only, and everything made for them: a goal's tasks, plans, runs, costs and
-the rest (owners.py says who may see a goal). Each connection says who is asking (db.session), and works as the
-role `muxxy_app`, to which the row rules below apply, so a query that names no owner is held to them all the same.
-Work that names nobody, such as a service's own loop, reads every row, as before.
+the rest (owners.py says who may see a goal). A sysadmin also reads every other user's goal while their work only
+reads (`muxxy.reading`, a request whose method changes nothing). Each connection says who is asking (db.session),
+and works as the role `muxxy_app`, to which the row rules below apply, so a query that names no owner is held to
+them all the same. Work that names nobody, such as a service's own loop, reads every row, as before.
 
 The rules hold reads only. A write in a user's request is theirs already, and a rule on writes would refuse an
 insert that reads back a row the writer may not read, such as an event about no goal. Postgres still holds an upsert
 (`ON CONFLICT DO UPDATE`) and a write that returns its row (`RETURNING`) to the read rule. So a write of a row its
-writer may not read, such as a cost of no goal, opens its session as `Work.for_deployment`.
+writer may not read, such as a cost of no goal, opens its session as `Work.for_deployment`. Postgres holds an update
+or delete that names its rows (`WHERE`) to the read rule too, so a change, which never only reads, finds no row of
+another user's goal, a sysadmin's included.
 
 `planner.goal` holds the rule itself. A table that names a goal shows the rows of the goals its reader may see,
 and one that names only a task shows the rows of the tasks they may see: the rule is said once. A table whose rows
@@ -80,18 +83,22 @@ BY_STORE = ("events.event",)
 
 READER = "planner.muxxy_user()"
 ADMIN = "planner.muxxy_admin()"
+READING = "planner.muxxy_reading()"
 FUNCTIONS = f"""
 CREATE OR REPLACE FUNCTION {READER} RETURNS text LANGUAGE sql STABLE AS
 $$ SELECT COALESCE(current_setting('{db.ASKING[0]}', true), '') $$;
 CREATE OR REPLACE FUNCTION {ADMIN} RETURNS boolean LANGUAGE sql STABLE AS
 $$ SELECT COALESCE(current_setting('{db.ASKING[1]}', true), '') = '1' $$;
+CREATE OR REPLACE FUNCTION {READING} RETURNS boolean LANGUAGE sql STABLE AS
+$$ SELECT COALESCE(current_setting('{db.READING}', true), '') = '1' $$;
 """
 EVERYTHING = f"{READER} = ''"
 RULES: dict[str, str] = {
-    # owners.may_see: a goal's owner, and for a sysadmin goal a sysadmin and nobody else.
+    # owners.may_see: a goal's owner, for a sysadmin goal a sysadmin and nobody else, and every goal for a sysadmin
+    # whose work reads widely (inbound.reads_every_goal).
     GOAL: (
         f"{EVERYTHING} OR (audience IS DISTINCT FROM '{owners.SYSADMIN}' AND lower(COALESCE(owner, created_by)) = "
-        f"{READER}) OR (audience = '{owners.SYSADMIN}' AND {ADMIN})"
+        f"{READER}) OR (audience = '{owners.SYSADMIN}' AND {ADMIN}) OR ({ADMIN} AND {READING})"
     ),
     # owners.goal_clause: a task of no goal is an admin's, as the deployment's own.
     TASK: f"{EVERYTHING} OR goal_id IN (SELECT id FROM {GOAL}) OR (goal_id IS NULL AND {ADMIN})",

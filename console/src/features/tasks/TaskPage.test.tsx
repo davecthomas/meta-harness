@@ -169,3 +169,37 @@ test("Cancel task is busy from the press, and a refusal shows in its dialog", as
   expect(failed.textContent).toContain("The task has already started.");
   expect(failed.textContent).toContain("Nothing changed.");
 });
+
+// The server serves another user's task to a sysadmin with `mine` false and no move (tasks/service.py).
+const working = { owner: "workflow", situation: "working", recommended: null };
+const running = { ...BASE, status: "running", status_reason: null };
+
+test("the owner's running task draws its Cancel and its question box", async () => {
+  open({ ...running, mine: true, standing: standing({ ...working, moves: ["cancel"] }) });
+  await screen.findByTestId("task-manager-panel");
+  expect(cancels().map((button) => button.textContent)).toEqual(["Cancel task"]);
+  expect(screen.getByLabelText("Question about the task")).toBeTruthy();
+});
+
+test("a running task its reader may not change draws none of its controls", async () => {
+  open({ ...running, mine: false, standing: standing({ ...working, moves: [] }) });
+  await screen.findByTestId("task-manager-panel");
+  expect(cancels()).toHaveLength(0);
+  expect(retries()).toHaveLength(0);
+  expect(screen.queryByLabelText("Question about the task")).toBeNull();
+  expect(screen.queryByLabelText("Message to the agent")).toBeNull();
+});
+
+const queued = { ...BASE, status: "queued", status_reason: null };
+
+test("the owner's queued task offers its attempts to set", async () => {
+  open({ ...queued, mine: true, standing: standing({ situation: "queued", moves: ["cancel"], recommended: null }) });
+  expect((await screen.findAllByLabelText("Attempts at once")).length).toBeGreaterThan(0);
+});
+
+test("a queued task its reader may not change offers no attempts to set", async () => {
+  open({ ...queued, mine: false, standing: standing({ situation: "queued", moves: [], recommended: null }) });
+  await screen.findByTestId("task-manager-panel");
+  expect(screen.queryAllByLabelText("Attempts at once")).toHaveLength(0);
+  expect(cancels()).toHaveLength(0);
+});

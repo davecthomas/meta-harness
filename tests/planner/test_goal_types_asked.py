@@ -259,7 +259,7 @@ def test_a_goal_only_planned_and_may_be_planned_again_when_goal_types_says_it_en
 
     assert goal_moves.planned_only(goal)
     assert goal_moves.replannable(goal)
-    assert goal_moves.for_goal(goal) == ["build", "cancel"]
+    assert goal_moves.for_goal(goal) == ["build", "cancel", "change", "follow_up"]
 
 
 def test_later_work_asks_goal_types_where_the_goal_stops_and_how_its_issues_come_in(monkeypatch):

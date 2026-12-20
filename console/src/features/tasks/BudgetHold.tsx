@@ -54,9 +54,10 @@ export function BudgetHold({ task }: { task: Task }) {
   useData(raising ? api.taskClaimed(task.id) : null);
   // Shown while the served moves offer an answer to the hold (moves.served), or while the Task Manager is about to
   // raise it (its words are shown then): none where Muxxy raises the limit or ends the hold itself at the goal's
-  // autonomy. Which budget it is is served too: the request's own `for`.
+  // autonomy. Which budget it is is served too: the request's own `for`. The page asks nothing of a reader who may
+  // not change the task (`mine`), such as a sysadmin reading another user's: its status says why it waits.
   const raises = offers(task, "raise_task_budget");
-  if (!raises && !offers(task, "end_task") && !raising) return null;
+  if (task.mine === false || (!raises && !offers(task, "end_task") && !raising)) return null;
   const forGoal = task.budget_request?.for === "goal" && task.goal_id !== null;
 
   if (sent) {

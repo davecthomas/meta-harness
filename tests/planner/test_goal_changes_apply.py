@@ -117,7 +117,7 @@ def test_a_change_to_a_goal_that_only_planned_sends_it_back_to_planning_and_buil
     approved = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
     assert approved.status_code == 200, approved.text
     after = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
-    assert after["status"] == "paused" and after["moves"] == ["build", "cancel"]
+    assert after["status"] == "paused" and after["moves"] == ["build", "cancel", "change", "follow_up"]
     [docs] = [i for i in tracker.created if i.title == "Build docs"]
 
     assert client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR).status_code == 200
@@ -133,7 +133,12 @@ def test_a_change_to_a_goal_that_only_planned_whose_run_cannot_start_leaves_it_w
     answer = _ask(client, goal["id"], "Add docs too.")
 
     assert answer["status"] == "paused"
-    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["moves"] == ["build", "cancel"]
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["moves"] == [
+        "build",
+        "cancel",
+        "change",
+        "follow_up",
+    ]
     assert answer["said"] == [goal_changes_apply.unstarted("too many planning runs")]
     assert [c["text"] for c in answer["changes"]] == ["Add docs too."]
     assert len(_plans(tasks, goal["id"])) == 1
@@ -155,7 +160,7 @@ def test_plan_again_on_a_goal_that_only_planned_sends_it_back_to_planning_and_bu
     _planned(client, events, tasks, goal, [draft("docs")])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     after = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
-    assert after["status"] == "paused" and after["moves"] == ["build", "cancel"]
+    assert after["status"] == "paused" and after["moves"] == ["build", "cancel", "change", "follow_up"]
     assert "Build docs" in [i.title for i in tracker.created]
 
 

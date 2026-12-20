@@ -33,7 +33,7 @@ function show(g: Goal, open = true) {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <GoalSummary goal={g} open={open} />
+        <GoalSummary goal={g} changes={open} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -75,7 +75,7 @@ test("a label with no watch says what it does; a watching goal and no label do n
   const { unmount } = render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <GoalSummary goal={goal()} open />
+        <GoalSummary goal={goal()} changes />
       </MemoryRouter>
     </MantineProvider>,
   );

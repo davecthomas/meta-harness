@@ -375,11 +375,19 @@ class Narratives:
             self._failed.keep(key, digest, "it couldn't be written just now. Open this again in a minute")
 
     async def _fresh(
-        self, scope: str, name: str, digest: str, system: prompts.Prompt, prompt: prompts.Prompt, persona: dict
+        self,
+        scope: str,
+        name: str,
+        digest: str,
+        system: prompts.Prompt,
+        prompt: prompts.Prompt,
+        persona: dict,
+        writes: bool = True,
     ) -> dict[str, Any]:
         """The stored narrative when it was written from these facts. Else what is stored, marked `writing`,
         with a new one started in the background. One that cannot be written is served as stored, marked older
-        than the facts, with why."""
+        than the facts, with why. writes: whether this reader may have it written, on their keys; one who may not
+        gets what is stored."""
         key = (scope, name)
         seen = self._writing.seen(key)
         kept = await asyncio.to_thread(stored, scope, name)
@@ -389,7 +397,9 @@ class Narratives:
             return shown | kept | {"stale": False, "why": ""}
         config = settings()
         why = ""
-        if not config["enabled"]:
+        if not writes:
+            why = "Muxxy writes it again when the goal's owner opens the goal"
+        elif not config["enabled"]:
             why = "narratives are turned off. Turn them on in Configuration, Planning"
         elif await asyncio.to_thread(over_limit):
             why = (
@@ -414,7 +424,8 @@ class Narratives:
         digest = _key(updates.digest(found), name, persona["reader"], goal["statement"])
         system = prompts.render("narrative-goal", voice=voiced())
         prompt = prompts.render("goal-facts", facts=json.dumps(found, indent=1, default=str))
-        return await self._fresh(goal["id"], name, digest, system, prompt, persona)
+        # Only whoever may change the goal has it written: the model is paid by whoever asks.
+        return await self._fresh(goal["id"], name, digest, system, prompt, persona, owners.changeable(goal))
 
     async def for_overview(self, name: str) -> dict[str, Any]:
         persona = _persona(name)

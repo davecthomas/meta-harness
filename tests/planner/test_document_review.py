@@ -51,7 +51,7 @@ def test_a_goal_from_a_document_starts_in_review_with_one_review_run_of_its_text
         "build",
         None,
     )
-    assert read["moves"] == ["cancel"], "a reviewing goal offers only Cancel"
+    assert read["moves"] == ["cancel", "change", "follow_up"], "a reviewing goal offers only Cancel of its own moves"
     assert read["awaited"]["tasks"]["kind"] == "goal_review_awaited"
     [row] = document_review.rows(goal["id"])
     assert (row["version"], row["state"], row["read_from"], row["asked_by"]) == (
@@ -148,6 +148,8 @@ def test_stop_after_review_ends_reviewed_ready_to_build_with_no_blocking_finding
         "plan_document",
         "plan_build_document",
         "cancel",
+        "change",
+        "follow_up",
     ], "a button for each later stop and Cancel: no Start or Resume"
     [need] = _needs(client, goal)
     assert need["action"] == "improve_document"
@@ -211,7 +213,14 @@ def test_a_blocking_finding_waits_with_review_again_and_accept_as_it_is(world): 
         "accepted",
         "Accepted with 1 open finding",
     )
-    assert ended["moves"] == ["improve_document", "plan_document", "plan_build_document", "cancel"]
+    assert ended["moves"] == [
+        "improve_document",
+        "plan_document",
+        "plan_build_document",
+        "cancel",
+        "change",
+        "follow_up",
+    ]
     assert ("document_review_accepted", {"goal_id": goal["id"], "open": 1}) in events.events
     assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code == 409
 
@@ -328,7 +337,7 @@ def test_plan_this_document_plans_it_and_stops_after_its_plan(world):  # noqa: F
         "improve",
         "reviewed",
     )
-    assert stopped["moves"] == ["plan_document", "plan_build_document", "cancel"]
+    assert stopped["moves"] == ["plan_document", "plan_build_document", "cancel", "change", "follow_up"]
 
     planned = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
 
@@ -387,7 +396,11 @@ def test_stop_after_plan_reviews_then_stops_after_its_plan(world):  # noqa: F811
         _planned(client, events, tasks, goal, [draft("csv")])
         assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
         stopped = _read(client, goal)
-        assert (stopped["status"], stopped["ending"], stopped["moves"]) == ("paused", "planned", ["build", "cancel"])
+        assert (stopped["status"], stopped["ending"], stopped["moves"]) == (
+            "paused",
+            "planned",
+            ["build", "cancel", "change", "follow_up"],
+        )
 
 
 def test_a_stop_the_type_does_not_offer_is_refused(world):  # noqa: F811
@@ -478,7 +491,14 @@ def test_accepting_a_document_whose_review_never_ran_ends_accepted_without_a_rev
         "unreviewed",
         "Accepted without a review",
     ), "never 'Accepted with 0 open findings': no review looked at the document"
-    assert ended["moves"] == ["improve_document", "plan_document", "plan_build_document", "cancel"]
+    assert ended["moves"] == [
+        "improve_document",
+        "plan_document",
+        "plan_build_document",
+        "cancel",
+        "change",
+        "follow_up",
+    ]
     [need] = _needs(client, goal)
     assert need["what"] == said.stopped_said("unreviewed", fixes=False), "no review, so nothing to fix"
     assert "nothing in it to fix" in need["what"]

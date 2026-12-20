@@ -52,7 +52,7 @@ def test_a_goal_stopped_after_improve_says_how_it_ended_and_offers_plan_and_plan
     assert (standing["state"], standing["stage"]) == ("stopped", "improve")
     assert (standing["reason"], standing["ask"]) == said.stopped_after("improved")
     assert not any(word in standing["said"] for word in PAUSED), "it stopped where its owner set it to stop"
-    assert ended["moves"] == ["plan_document", "plan_build_document", "cancel"]
+    assert ended["moves"] == ["plan_document", "plan_build_document", "cancel", "change", "follow_up"]
     [need] = _needs(client, goal)
     assert (need["action"], need["stops"]) == ("plan_document", ["plan", "build"]), "one need, a button for each stop"
     assert "Plan this document" not in need["what"], "the sentence names no button"
@@ -68,7 +68,14 @@ def test_a_goal_stopped_after_a_clean_review_offers_plan_and_plan_and_build(worl
 
     ended = document_reviews.ends(client, events, tasks, goal, document_reviews.CLEAN)
 
-    assert ended["moves"] == ["improve_document", "plan_document", "plan_build_document", "cancel"]
+    assert ended["moves"] == [
+        "improve_document",
+        "plan_document",
+        "plan_build_document",
+        "cancel",
+        "change",
+        "follow_up",
+    ]
     assert ended["standing"]["state"] == "stopped" and ended["standing"]["stage"] == "review"
     [need] = _needs(client, goal)
     assert need["stops"] == ["plan", "build"], "a clean review leaves nothing to fix, so Improve is not offered"

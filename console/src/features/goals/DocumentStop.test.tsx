@@ -55,7 +55,7 @@ const wrap = (node: React.ReactNode) => render(<MantineProvider theme={theme}><M
 
 test("the summary of a document goal that stops after its review has no label line and shows when it started", async () => {
   serve();
-  wrap(<GoalSummary goal={reviewed} open />);
+  wrap(<GoalSummary goal={reviewed} changes />);
   await waitFor(() => expect(screen.getByTestId("goal-summary")).toBeTruthy());
   await new Promise((r) => setTimeout(r, 50));
   const text = screen.getByTestId("goal-summary").textContent ?? "";
@@ -65,7 +65,7 @@ test("the summary of a document goal that stops after its review has no label li
 
 test("a label goal keeps its label line", async () => {
   serve();
-  wrap(<GoalSummary goal={{ ...reviewed, spec: null, stages: ["plan", "build"], stage: "plan", stop: "build", status: "active", watch: undefined, tracker: "github" } as unknown as Goal} open />);
+  wrap(<GoalSummary goal={{ ...reviewed, spec: null, stages: ["plan", "build"], stage: "plan", stop: "build", status: "active", watch: undefined, tracker: "github" } as unknown as Goal} changes />);
   expect(await screen.findByText(/join it until the goal is met/)).toBeTruthy();
 });
 

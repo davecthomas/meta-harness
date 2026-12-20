@@ -27,7 +27,7 @@ function show(goal: Goal, open = true) {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <WatchLine goal={goal} open={open} onChanged={changed} />
+        <WatchLine goal={goal} changes={open} onChanged={changed} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -89,7 +89,7 @@ test("Stop watching is busy in the frame of the press", () => {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <WatchLine goal={watched()} open />
+        <WatchLine goal={watched()} changes />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -104,7 +104,7 @@ test("a failure of Stop watching shows beside the button", async () => {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <WatchLine goal={watched()} open />
+        <WatchLine goal={watched()} changes />
       </MemoryRouter>
     </MantineProvider>,
   );

@@ -52,7 +52,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import spend
-from meta_harness import db, goal_repos, outbound
+from meta_harness import db, goal_repos, outbound, owners
 from meta_harness.events.client import stable_event_id
 from meta_harness.planner import goal_types, narratives, overview, plan_api, specs, started_items, store, updates
 from meta_harness.planner import whats_left
@@ -436,6 +436,8 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     @app.get("/v1/goals/{goal_id}/next-steps")
     async def read(goal_id: str, write: bool = Query(True), who: str = Depends(operator)) -> dict:
         """The goal's next steps, from storage, written again only when the goal has changed, with its follow-ups
-        and the issues it left. write=false reads what is stored and writes nothing."""
+        and the issues it left. write=false reads what is stored and writes nothing, and so does a reader who may
+        not change the goal (owners.changeable), such as a sysadmin reading another user's goal: the model is paid
+        by whoever asks."""
         goal = await asyncio.to_thread(load, goal_id)
-        return await next_steps.for_goal(goal, write)
+        return await next_steps.for_goal(goal, write and owners.changeable(goal))

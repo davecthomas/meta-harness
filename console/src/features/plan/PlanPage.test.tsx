@@ -64,7 +64,7 @@ test("no ask is more than two sentences and 280 characters, or a list, before it
 });
 
 test("the review button is the one the plan's decision serves, with its label as given, and none when it serves none", () => {
-  const goal = { id: "g-1", status: "planning" } as unknown as Goal;
+  const goal = { id: "g-1", status: "planning", moves: ["cancel", "change", "follow_up"] } as unknown as Goal;
   const offered = (review_button: PlanAsk["review_button"]) =>
     ({ goal_id: "g-1", status: "planning", plan: { version: 2 }, decision: { ...READY, review_button } }) as unknown as Plan;
   const { unmount } = shown(<ReviewPart plan={offered({ action: "review_plan", label: "Review this plan (up to $4)" })} goal={goal} onChanged={() => undefined} />);
@@ -116,7 +116,7 @@ test("the work a plan leaves for later is listed under its heading, and a plan t
 });
 
 test("what changed leads with why, then counts each kind, and lists a kind's tasks only when its count is opened", () => {
-  shown(<WhatChanged plan={PLAN} />);
+  shown(<WhatChanged plan={PLAN} undoes />);
 
   const part = screen.getByTestId("plan-what-changed");
   expect(part.textContent).toContain("What changed since version 1");
@@ -136,7 +136,7 @@ test("a plan with tasks not sized yet names no figure it would have to guess", (
 
 test("a fix that waits is shown by what accepting it would change, apart from older changes", () => {
   const waiting = { ...PLAN, applied_fix: null, suggestion: { for_version: 3, fixes: [{ gap: "Gap.", change: "Fix." }], changes: ["2 tasks added"], diff: { added: [{ id: "a", title: "Task a" }, { id: "b", title: "Task b" }] } } } as unknown as Plan;
-  shown(<WhatChanged plan={waiting} />);
+  shown(<WhatChanged plan={waiting} undoes />);
   const part = screen.getByTestId("plan-what-changed");
   expect(part.textContent).toContain("What the fix would change");
   expect(part.textContent).toContain("The planner's fix would solve");
@@ -145,7 +145,7 @@ test("a fix that waits is shown by what accepting it would change, apart from ol
 });
 
 test("a plan that changed nothing shows no such part", () => {
-  shown(<WhatChanged plan={{ ...PLAN, applied_fix: null, changes: null } as unknown as Plan} />);
+  shown(<WhatChanged plan={{ ...PLAN, applied_fix: null, changes: null } as unknown as Plan} undoes />);
   expect(screen.queryByTestId("plan-what-changed")).toBeNull();
 });
 
@@ -171,7 +171,7 @@ test("the history lists the plan's versions, newest first, and is left out for a
   expect(screen.queryByTestId("plan-history")).toBeNull();
 });
 
-const GOAL = { id: "g-1", status: "planning", adversarial_review: true } as unknown as import("../../api").Goal;
+const GOAL = { id: "g-1", status: "planning", adversarial_review: true, moves: ["cancel", "change", "follow_up"] } as unknown as import("../../api").Goal;
 const finding = (id: string, more: Partial<import("../../api").Finding> = {}) => ({ id, kind: "order", severity: "blocking", says: `Problem ${id}.`, change: `Change ${id}.`, tasks: ["api"], status: "open", ...more }) as import("../../api").Finding;
 // A reviewed plan as the planner serves it: its review says what it found and groups the findings
 // (planner/review_run.py current), and its decision offers the review's own button when the review of this version
@@ -369,7 +369,7 @@ async function openPlan(gaps: string[], choices: Record<string, string[]> = {}) 
     const needs = useGoalNeeds();
     return <div data-testid="needs">{needs("g-1").map((n) => n.action).join(",")}</div>;
   };
-  const goal = { id: "g-1", status: "planning", tracker: "none" } as unknown as Goal;
+  const goal = { id: "g-1", status: "planning", tracker: "none", moves: ["cancel", "change", "follow_up"] } as unknown as Goal;
   shown(<><PlanBody goal={goal} onApproved={() => undefined} onChanged={() => undefined} /><Needs /></>);
   await screen.findByTestId("plan-questions");
   return posts;
@@ -457,7 +457,7 @@ test("the first answer settles the question as planned, with no planning run", a
 test("a yolo plan that holds nothing for its owner draws no decision box, and one that asks does", async () => {
   const { forgetNeeds } = await import("../overview/needsYou");
   const { PlanBody } = await import("./PlanPage");
-  const goal = { id: "g-1", status: "planning", tracker: "none", autonomy: "yolo" } as unknown as Goal;
+  const goal = { id: "g-1", status: "planning", tracker: "none", autonomy: "yolo", moves: ["cancel", "change", "follow_up"] } as unknown as Goal;
   const waits: PlanAsk = { state: "improving", says: "A second model is checking the plan for problems.", buttons: [], planning: true, review_button: null, review_again: null };
   serve([], {}, { ...waits, quiet: true });
   forgetNeeds();
@@ -537,7 +537,7 @@ test("keeping the new tasks out of the tracker stays chosen when the configurati
     return json({});
   });
   const { PlanBody } = await import("./PlanPage");
-  const goal = { id: "g-1", status: "planning", tracker: "github" } as unknown as Goal;
+  const goal = { id: "g-1", status: "planning", tracker: "github", moves: ["cancel", "change", "follow_up"] } as unknown as Goal;
   shown(<PlanBody goal={goal} onApproved={() => undefined} onChanged={() => undefined} />);
   const track = () => screen.getByTestId("approve-track") as HTMLInputElement;
   await screen.findByTestId("approve-track");
@@ -559,7 +559,7 @@ async function drawPlan(gaps: string[], choices: Record<string, string[]> = {}, 
   const { forgetNeeds } = await import("../overview/needsYou");
   const { PlanBody } = await import("./PlanPage");
   forgetNeeds();
-  const goal = { id: "g-1", status: "planning", tracker: "none" } as unknown as Goal;
+  const goal = { id: "g-1", status: "planning", tracker: "none", moves: ["cancel", "change", "follow_up"] } as unknown as Goal;
   shown(<PlanBody goal={goal} onApproved={() => undefined} onChanged={() => undefined} />);
   await screen.findByTestId("plan-decision");
   return posts;
@@ -573,7 +573,7 @@ const fixable = (ids: string[]): [PlanAsk, Record<string, unknown>] => [
 ];
 
 test("Undo the fix is busy from the press, and a refusal shows beside it", async () => {
-  shown(<WhatChanged plan={PLAN} />);
+  shown(<WhatChanged plan={PLAN} undoes />);
   const { sent } = await pressRefused(screen.getByRole("button", { name: "Undo the fix" }), { doing: "Undoing…" });
   expect(sent).toEqual(["POST /v1/goals/g-1/plan/undo-fix"]);
 });
@@ -658,4 +658,30 @@ test("while one control's press runs, the plan's other controls wait, and only t
   }
   held.refuse();
   expect(await screen.findAllByTestId("action-failed")).toHaveLength(1);
+});
+
+// A sysadmin reads another user's plan: the goal is served with no move the reader may make (planner/goal_moves.py),
+// so the plan shows its decision's sentence and open questions with none of their buttons.
+test("a plan whose goal is served with no move shows its decision and questions with no control", async () => {
+  const review = reviewed([finding("r1-1"), finding("r1-2")]) as unknown as { review: unknown; review_usd: string };
+  const draft = { draft_id: "api", repo: "o/r", title: "Build the export API", body: "Add it.", labels: [], depends_on: [] };
+  const posts = serve(QUESTIONS, {}, READY, {
+    review: review.review,
+    review_usd: review.review_usd,
+    plan: { version: 3, drafts: [draft], gaps: QUESTIONS, gap_choices: {}, invalid: [], source: "planned", task_id: null, note: null, created: {}, created_by: "x", created_at: "2025-01-01T00:00:00Z" },
+  });
+  const { PlanBody } = await import("./PlanPage");
+  const goal = { id: "g-1", status: "planning", tracker: "none", adversarial_review: true, mine: false, moves: [] } as unknown as Goal;
+  shown(<PlanBody goal={goal} onApproved={() => undefined} onChanged={() => undefined} />);
+  expect((await screen.findByTestId("plan-questions")).textContent).toContain(QUESTIONS[0]);
+  expect(screen.getAllByText(READY.says).length).toBeGreaterThan(0);
+  for (const name of ["Approve and start", "Plan again (up to $4)", "Fine as planned", "Change it", "All fine as planned", "Add a task", "Not a problem", "None of these is a problem", "Fix it"]) {
+    expect(screen.queryAllByRole("button", { name }), name).toHaveLength(0);
+  }
+  expect(screen.getAllByText("Build the export API").length).toBeGreaterThan(0);
+  expect(screen.queryAllByRole("button", { name: /^Edit / })).toHaveLength(0);
+  expect(screen.queryAllByRole("button", { name: /^Remove/ })).toHaveLength(0);
+  expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  expect(screen.queryByTestId("plan-review-setting")).toBeNull();
+  expect(posts).toEqual([]);
 });

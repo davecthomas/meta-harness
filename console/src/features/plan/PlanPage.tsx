@@ -19,6 +19,7 @@ import { Said } from "../../components/Said";
 import { PartlyDone, useAction, type Action, type Run } from "../../action";
 import type { Send } from "../../client";
 import { useData } from "../../data";
+import { may } from "../goals/moves";
 import { usdShort } from "../../money";
 import { FindingCard, ReviewFindings, SHOWN_BEFORE_COUNTING } from "./ReviewFindings";
 
@@ -84,14 +85,15 @@ async function each(run: Run, sends: Send<unknown>[], again: string): Promise<vo
 // recommended one. The service decides what it says and offers; this draws it. It stays in view as the page
 // scrolls, so the decision is never more than a glance away. action: the plan's one press at a time, shared by
 // every control in the box, so the one pressed shows it is busy and why it failed, and the others wait.
-export function DecisionBar({ decision, onAct, action, gaps = [], extra, onSend, onDismissGap, onDismissAllGaps, planningUsd, choices, choose }: { decision: PlanAsk; choose?: ReactNode; onAct: (chosen: PlanAsk["buttons"][number]["action"], run: Run) => Promise<unknown> | unknown; action?: Action; gaps?: string[]; extra?: ReactNode; onSend?: (gap: string, answer: string, run: Run) => Promise<unknown>; onDismissGap?: (gap: string, run: Run) => Promise<unknown>; onDismissAllGaps?: (gaps: string[], run: Run) => Promise<unknown>; planningUsd?: string | null; choices?: Record<string, string[]> }) {
+// readOnly: the reader may not change the goal (moves.ts), so the decision and what to weigh show with no button.
+export function DecisionBar({ decision, onAct, action, gaps = [], extra, onSend, onDismissGap, onDismissAllGaps, planningUsd, choices, choose, readOnly = false }: { decision: PlanAsk; choose?: ReactNode; onAct: (chosen: PlanAsk["buttons"][number]["action"], run: Run) => Promise<unknown> | unknown; action?: Action; gaps?: string[]; extra?: ReactNode; onSend?: (gap: string, answer: string, run: Run) => Promise<unknown>; onDismissGap?: (gap: string, run: Run) => Promise<unknown>; onDismissAllGaps?: (gaps: string[], run: Run) => Promise<unknown>; planningUsd?: string | null; choices?: Record<string, string[]>; readOnly?: boolean }) {
   const working = decision.state === "drafting" || decision.state === "improving" || !!decision.acts;
   // A plan that waits on a question shows it, with its answers, though it offers no button of its own.
   const weigh = decision.buttons.length > 0 || decision.state === "asks" ? gaps : [];
   const weighFirst = weigh.length > 0 || !!extra;
   // The sentence that nothing needs the reader is left out when the ask already says it.
   const waits = /nothing (else )?needs you|no (answer|decision) is needed/i.test(decision.says) ? "" : "Nothing needs you until this finishes.";
-  const buttons = (
+  const buttons = readOnly ? null : (
     <Group gap="xs">
       {decision.buttons.map((button, i) => (
         <ActionButton key={button.action + button.label} color={i === 0 ? "teal" : undefined} variant={i === 0 ? "filled" : "default"} action={action} doing={DOING[button.action]} run={(run) => onAct(button.action, run)}>
@@ -192,8 +194,9 @@ export function LaterWork({ lines }: { lines: string[] }) {
 }
 
 // What changed about the plan and why: the reasons first, then a count for each kind of change. A count opens
-// to its tasks. Never a line for each task, which is what nobody reads.
-export function WhatChanged({ plan }: { plan: Plan }) {
+// to its tasks. Never a line for each task, which is what nobody reads. undoes: the person may change the goal
+// (moves.ts), so a fix the planner applied offers its undo.
+export function WhatChanged({ plan, undoes }: { plan: Plan; undoes: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   // A fix that waits is shown by what accepting it would change. With none, the plan is shown against the
   // version it is compared with, and a fix the planner applied gives the reasons.
@@ -232,7 +235,7 @@ export function WhatChanged({ plan }: { plan: Plan }) {
               {(open ? diff[open] ?? [] : []).map((task) => <List.Item key={task.id}>{task.title}</List.Item>)}
             </List>
           </Collapse>
-          {plan.applied_fix && (
+          {plan.applied_fix && undoes && (
             <Group>
               <UndoFix goalId={plan.goal_id} />
             </Group>
@@ -254,6 +257,8 @@ const REVIEW_SETTING = "review-setting";
 // its button and its state beside its title, and what it found drawn as every review's is (ReviewFindings).
 export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { plan: Plan; goal: Goal; onChanged: () => void; openInDecision?: boolean }) {
   const action = useAction();
+  // A person who may not change the goal (moves.ts), such as a sysadmin reading another user's, reads the review.
+  const changes = may(goal, "change");
   const review = plan.review ?? null;
   // Which findings are which is the review's (review.groups, planner/review_run.py); what the section offers is the
   // plan's decision's (planner/actions.py).
@@ -272,7 +277,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
     <div data-testid="plan-review">
       <SectionTitle
         right={
-          planning && (
+          planning && changes && (
             <Group gap="md">
               <Stack gap={2} data-testid="plan-review-setting">
                 <Switch
@@ -310,7 +315,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
           says={`${review.says ?? ""}${review.state === "done" || review.state === "partial" ? changedByReview(plan) : ""}`}
           hideOpen={openInDecision}
           action={action}
-          onDismiss={(id) => (run) => change(run, planApi.dismissPlanFinding(goal.id, id))}
+          onDismiss={changes ? (id) => (run) => change(run, planApi.dismissPlanFinding(goal.id, id)) : undefined}
         />
       ) : (
         <Text size="sm" data-testid="review-says">This plan has not been reviewed by a second model.</Text>
@@ -421,6 +426,9 @@ export function History({ versions }: { versions: PlanVersion[] }) {
 // approved, and the goal is running its tasks now. onChanged: the goal changed (a review, a fix).
 export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApproved: () => void; onChanged: () => void }) {
   const goalId = goal.id;
+  // Whether the person may change the goal (moves.ts): anyone else, such as a sysadmin reading another user's goal,
+  // reads the plan and its decision's sentence with none of its controls.
+  const changes = may(goal, "change");
   const navigate = useNavigate();
   const planRead = useData(planApi.goalPlan(goalId));
   const plan = planRead.data ?? null;
@@ -475,7 +483,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
   // is part of what approving does. Its default is the deployment's (Configuration, Planning).
   const newTasks = plan?.plan?.drafts?.length ?? 0;
   const tracked = (goal.tracker ?? "github") !== OWN;
-  const approving = !!decision?.buttons.some((b) => b.action === "approve_plan");
+  const approving = changes && !!decision?.buttons.some((b) => b.action === "approve_plan");
   const trackChoice = planning && approving && tracked && newTasks > 0 ? (
     <Switch
       data-testid="approve-track"
@@ -486,7 +494,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
   ) : undefined;
   const blocking = plan?.review?.groups?.blocking ?? [];
   const openFindings = (plan?.review?.findings ?? []).filter((f) => blocking.includes(f.id));
-  const aboutFindings = !!decision?.buttons.some((b) => b.action === "fix_findings") && openFindings.length > 0;
+  const aboutFindings = changes && !!decision?.buttons.some((b) => b.action === "fix_findings") && openFindings.length > 0;
   const reviewFirst = !!decision?.review_first;
   const review = plan?.plan ? (
     <ReviewPart
@@ -498,7 +506,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
   ) : null;
   // A review the goal asked for that did not finish is part of the decision: said in its box, over Approve,
   // with the button that runs it again.
-  const again = decision?.review_again ?? null;
+  const again = changes ? decision?.review_again ?? null : null;
   const reviewAgain = again ? (
     <Alert color="yellow" variant="light" p="sm" data-testid="plan-review-failed">
       <Group justify="space-between" wrap="wrap" gap="sm">
@@ -532,7 +540,11 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
     <Stack gap="xs" mb="md" data-testid="plan-body">
       <ErrorAlert error={error} />
       {/* A yolo goal's plan that holds nothing for its owner draws no decision: Muxxy takes each step itself. */}
-      {decision && !decision.quiet && <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={act} action={action} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={sendAnswer} onDismissGap={dismissGap} onDismissAllGaps={dismissAllGaps} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />}
+      {decision && !decision.quiet && (changes ? (
+        <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={act} action={action} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={sendAnswer} onDismissGap={dismissGap} onDismissAllGaps={dismissAllGaps} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />
+      ) : (
+        <DecisionBar decision={decision} onAct={act} gaps={planning ? plan?.plan?.gaps ?? [] : []} planningUsd={plan?.planning_usd} readOnly />
+      ))}
       {/* The figures once: not under a decision whose sentence already says what the plan may spend. */}
       {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(usdShort(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
       {/* A review that still asks something (it is running, or left a problem open) comes before the tasks.
@@ -552,7 +564,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       <LaterWork lines={plan?.plan?.later ?? []} />
       {!reviewFirst && review}
       {/* When the changes are the review's own fixes, the review has said them. */}
-      {plan && !reviewMadeTheChanges(plan) && <WhatChanged plan={plan} />}
+      {plan && !reviewMadeTheChanges(plan) && <WhatChanged plan={plan} undoes={changes} />}
     </Stack>
   );
 }

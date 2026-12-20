@@ -513,15 +513,20 @@ def test_a_github_permission_need_is_served_only_to_the_person_whose_connection_
     the person who presses it, so for anyone else it changed nothing and the need stayed."""
     from meta_harness import work
 
-    goal = {"id": "g-1", "acts_as": "Dave@example.com"}
+    goal = {"id": "g-1", "acts_as": "Dave@example.com", "owner": "dave@example.com"}
     grant = {"action": "grant_github", "ref": "", "task_id": "", "signature": "github_scope:dave@example.com:workflow"}
     budget = {"action": "raise_budget", "ref": "", "task_id": ""}
 
     with work.Work.as_user("dave@example.com").run():
         assert needs.for_reader(goal, [grant, budget]) == [grant, budget]
-    for other in (work.Work.as_user("ana@example.com"), work.Work.as_user("root@example.com", admin=True)):
+    # Ana's goal that acts as Dave's connection, and a sysadmin goal that does.
+    hers, system = {**goal, "owner": "ana@example.com"}, {**goal, "owner": "system", "audience": "sysadmin"}
+    for other, goal_of in (
+        (work.Work.as_user("ana@example.com"), hers),
+        (work.Work.as_user("root@example.com", admin=True), system),
+    ):
         with other.run():
-            assert needs.for_reader(goal, [grant, budget]) == [budget]
+            assert needs.for_reader(goal_of, [grant, budget]) == [budget]
     # Work that names nobody, such as the planner's watch, reads every need.
     assert needs.for_reader(goal, [grant, budget]) == [grant, budget]
 

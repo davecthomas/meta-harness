@@ -244,7 +244,7 @@ def test_a_goal_that_stops_after_its_plan_creates_its_issues_on_approval_then_st
     # Its issues are the goal's, and it waits, paused and never started, for Build this plan.
     assert after["status"] == "paused" and after["plan_approved_at"] and not after["started_at"]
     assert {i["ref"] for i in after["issues"]} == {i.ref for i in tracker.created}
-    assert after["moves"] == ["build", "cancel"]
+    assert after["moves"] == ["build", "cancel", "change", "follow_up"]
     # A paused goal is not swept: it starts no task for the issues it planned.
     assert client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 409
     assert [t for t in tasks.tasks.values() if t["task_type"] != "plan"] == []

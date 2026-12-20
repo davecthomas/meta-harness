@@ -23,18 +23,18 @@ function labelStep(goal: Goal): ChangeStep {
   return offers(source, "more") && source !== "issues" ? 4 : 3;
 }
 
-// One row's value, with the pencil that opens the Change goal page at its step. A goal that has ended has none.
-function Editable({ goalId, step, what, field, open, children }: { goalId: string; step: ChangeStep; what: string; field?: string; open: boolean; children: ReactNode }) {
+// One row's value, with the pencil that opens the Change goal page at its step, while the viewer may change the goal.
+function Editable({ goalId, step, what, field, changes, children }: { goalId: string; step: ChangeStep; what: string; field?: string; changes: boolean; children: ReactNode }) {
   return (
     <Group gap="xs" wrap="nowrap" align="flex-start" justify="space-between">
       <div style={{ minWidth: 0 }}>{children}</div>
-      {open && <ChangePencil goalId={goalId} step={step} what={what} field={field} />}
+      {changes && <ChangePencil goalId={goalId} step={step} what={what} field={field} />}
     </Group>
   );
 }
 
 // About this goal: what the goal is now, read-only. Each row's pencil opens the Change goal page at its step.
-export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
+export function GoalSummary({ goal, changes }: { goal: Goal; changes: boolean }) {
   const byLabel = useTakesByLabel(goal);
   const label = goal.label ? (
     <Badge variant="outline" tt="none" radius="sm">{goal.label}</Badge>
@@ -53,7 +53,7 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
           [
             "Repos",
             <div id="goal-repos">
-              <Editable goalId={goal.id} step={2} what="repos" open={open}>
+              <Editable goalId={goal.id} step={2} what="repos" changes={changes}>
                 <Stack gap={2}>
                   {goal.repos.map((r) => (
                     <Stack key={r} gap={0}>
@@ -77,7 +77,7 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
                 {tracker}
               </Text>
               <Text size="sm" c="dimmed">{LOCKED_SENTENCE}</Text>
-              <Editable goalId={goal.id} step={labelStep(goal)} what="label" field={labelStep(goal) === 4 ? "label" : undefined} open={open}>
+              <Editable goalId={goal.id} step={labelStep(goal)} what="label" field={labelStep(goal) === 4 ? "label" : undefined} changes={changes}>
                 {label}
               </Editable>
               {goal.label && !goal.watch && byLabel && (
@@ -88,7 +88,7 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
           ],
           [
             "How much Muxxy does without asking",
-            <Editable goalId={goal.id} step={4} what="how much Muxxy does without asking" field="autonomy" open={open}>
+            <Editable goalId={goal.id} step={4} what="how much Muxxy does without asking" field="autonomy" changes={changes}>
               <Text size="sm">{AUTONOMY[autonomyOf(goal)].label}: {AUTONOMY[autonomyOf(goal)].says}</Text>
             </Editable>,
             TIPS.autonomy,
@@ -97,7 +97,7 @@ export function GoalSummary({ goal, open }: { goal: Goal; open: boolean }) {
             "Budget",
             <Stack gap={2}>
               <Text size="sm">Spent {usd(spentOf(goal))}</Text>
-              <BudgetRow goal={goal} readOnly={!open} />
+              <BudgetRow goal={goal} readOnly={!changes} />
             </Stack>,
             TIPS.budget,
           ],
