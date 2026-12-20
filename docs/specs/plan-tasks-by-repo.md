@@ -20,10 +20,12 @@ at a glance what each repo gets, and no group says what it may spend.
 
 ## Where
 
-Paths: console/src/features/goals, console/src/features/plan, src/meta_harness/planner/plan_api.py, src/meta_harness/planner/plan_view.py
+Paths: console/src/features/goals, console/src/features/plan, src/meta_harness/planner/plan_api.py, src/meta_harness/planner/plan_view.py, docs/technical-design.md
 
 ## Checks
 
 - A console test: the switch shows only for a plan in more than one repo; by repo, each task is in its repo's
   group with its stage; each group's amount is the sum of its tasks' limits, and no amount with an unsized task.
-- `npm test` in `console/` passes.
+- A planner test: the plan read serves each task's size and limit from `plan_api._limits`, the owner's own limit
+  included. A task whose size has no limit gets none.
+- `npm test` in `console/` and `uv run pytest -q tests/planner/test_plan_view.py` pass.
