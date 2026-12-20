@@ -789,6 +789,21 @@ test.each([
   expect(await summaryHeading(source as string[] | null | undefined)).toBe(heading);
 });
 
+test("a document goal in Review names the document's path once, on Overview", async () => {
+  const path = "docs/exports.md";
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.startsWith("/v1/needs")) return respond({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 });
+    if (url.startsWith("/v1/goals/g-1/document-review")) return respond({ review: null });
+    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "reviewing", plan: null, decision: { state: "drafting", says: "", buttons: [], planning: false } });
+    return respond({ ...goal("reviewing"), source: [path], spec: { name: path, chars: 100 }, stages: ["review", "plan", "build"], stage: "review", planned: false, issues: [] });
+  });
+  const { container } = renderAt("/goals/g-1?tab=overview", <GoalPage />);
+  expect((await screen.findByTestId("goal-summary-heading")).textContent).toBe("Goal summary - Created from the document");
+  expect((await screen.findByTestId("goal-spec")).textContent).toContain(path);
+  expect(container.textContent!.split(path).length - 1).toBe(1);
+});
+
 // The selected tab is in the address as ?tab=<id>.
 function renderTabs(path: string, status = "paused") {
   vi.stubGlobal("fetch", (url: string) => {

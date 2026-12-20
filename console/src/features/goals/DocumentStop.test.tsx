@@ -71,10 +71,19 @@ test("a label goal keeps its label line", async () => {
 
 test("the document line of a goal before its plan says it reads the document, not that it was planned", () => {
   serve();
-  wrap(<SpecView goalId="g-1" spec={{ name: "prd.md", chars: 10 }} beforePlan />);
+  wrap(<SpecView goalId="g-1" spec={{ name: "prd.md", chars: 10 }} />);
   const text = screen.getByTestId("goal-spec").textContent ?? "";
   expect(text).toContain("Reads the document");
   expect(text).not.toContain("Planned");
+  expect(text).not.toContain("specification");
+});
+
+test("the document line says planned only for a goal that has a plan", () => {
+  serve();
+  wrap(<SpecView goalId="g-1" spec={{ name: "prd.md", chars: 10 }} planned />);
+  const text = screen.getByTestId("goal-spec").textContent ?? "";
+  expect(text).toContain("Planned from the document");
+  expect(text).not.toContain("specification");
 });
 
 test("the empty sidebar of a document goal says no label and no issues", async () => {

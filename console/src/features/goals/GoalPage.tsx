@@ -253,7 +253,8 @@ export function GoalPage() {
   // (spentNow: read with the board, newer than the figure the goal came with.)
 
   // What the goal was created from, joined as "a and b" or "a, b and c". Empty when none is recorded.
-  const sources = (goal.source ?? []).map((x) => x.trim()).filter(Boolean);
+  // A document goal's source is the document's name: Overview names that path once, as the link that opens it.
+  const sources = (goal.source ?? []).map((x) => x.trim()).filter(Boolean).map((x) => (goal.spec && x === goal.spec.name.trim() ? "the document" : x));
   const sourceText = sources.length > 1 ? sources.slice(0, -1).join(", ") + " and " + sources[sources.length - 1] : (sources[0] ?? "");
 
   // The header's action buttons, best first. On a phone the first few stay in a row and the rest go in a menu. A move
@@ -367,7 +368,7 @@ export function GoalPage() {
               {sourceText && (
                 <>
                   {" - Created from "}
-                  {/* The source is shown as it was recorded: a label or spec name keeps its case. */}
+                  {/* The source is shown as it was recorded: a label keeps its case. */}
                   <span style={{ textTransform: "none" }}>{sourceText}</span>
                 </>
               )}
