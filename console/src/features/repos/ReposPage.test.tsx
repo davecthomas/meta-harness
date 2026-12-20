@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { AdminProvider } from "../../components/Role";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -274,4 +274,28 @@ test("beside a failed default branch check, a stopped one is listed apart and on
   expect(stopped.getByText("Stopped at its 10-minute time limit.")).toBeTruthy();
   expect(box.getByTestId("repo-base").textContent).toBe("1 check fails on the default branch, a fix is running");
   expect((await screen.findByTestId("repos-failing")).textContent).toBe("1 failing");
+});
+
+test("a fix that has not started says it waits, and its button opens the issue", async () => {
+  serve([{ ...RED, fix: { asked: false, goal_id: "g-1", ref: "github:acme/api#7", task_id: "", open: true } }]);
+  show();
+  const red = within(await screen.findByTestId("repo-health-acme/api"));
+  expect(red.getByTestId("repo-base").textContent).toMatch(/, a fix is waiting to start$/);
+  const link = red.getByRole("link", { name: "Open the fix issue" });
+  expect(link.getAttribute("href")).toBe("https://github.com/acme/api/issues/7");
+  expect(link.getAttribute("target")).toBe("_blank");
+});
+
+test("a fix with a task says it runs, and a fix asked of the operator links to the goal", async () => {
+  serve([RED]);
+  show();
+  let red = within(await screen.findByTestId("repo-health-acme/api"));
+  expect(red.getByTestId("repo-base").textContent).toMatch(/, a fix is running$/);
+  expect(red.getByRole("link", { name: "Open the fix task" }).getAttribute("href")).toBe("/tasks/t-fix");
+  cleanup();
+  forgetRepoHealth();
+  serve([{ ...RED, fix: { asked: true, goal_id: "g-1", ref: "mh:1", task_id: "", open: true } }]);
+  show();
+  red = within(await screen.findByTestId("repo-health-acme/api"));
+  expect(red.getByRole("link", { name: "Fix it on the goal's page" }).getAttribute("href")).toBe("/goals/g-1");
 });
