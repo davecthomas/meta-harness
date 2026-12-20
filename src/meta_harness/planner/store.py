@@ -769,7 +769,10 @@ def links(conn: psycopg.Connection, goal_id: str) -> list[dict]:
     """The issues the goal holds, oldest first. One an operator removed from the goal is not among them."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            f"SELECT {LINK_COLUMNS} FROM planner.issue_link WHERE goal_id = %s AND NOT dropped ORDER BY first_seen_at",
+            f"SELECT {LINK_COLUMNS}, "
+            "(EXISTS (SELECT 1 FROM planner.filing WHERE filing.ref = issue_link.ref) "
+            "OR EXISTS (SELECT 1 FROM planner.base_fix WHERE base_fix.ref = issue_link.ref)) AS self_filed "
+            "FROM planner.issue_link WHERE goal_id = %s AND NOT dropped ORDER BY first_seen_at",
             (goal_id,),
         )
         return [_link(row) for row in cur.fetchall()]

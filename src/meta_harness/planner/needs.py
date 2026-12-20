@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import access_levels, db, github_user, kept, outside, owners
 from meta_harness import said as plain_words
+from meta_harness.health import destination
 from meta_harness.planner import membership
 from meta_harness.planner import (
     actions,
@@ -77,6 +78,24 @@ def missing_scopes(goal: dict) -> list[str]:
     return github_user.missing_scopes(row["scopes"] or "")
 
 
+def app_page(goal: dict) -> str:
+    """The GitHub App's permission page for the goal's repos, read at most once an hour (destination.app_pages).
+    Empty for a goal that names a person's connection, when no App is configured or when its page cannot be read."""
+    from meta_harness import github_app
+
+    if not actions.acts_as_app(goal):
+        return ""
+    try:
+        if not github_app.apps_from_env():
+            return ""
+    except ValueError:
+        return ""
+    apps = github_app.GitHubApps()
+    # The read runs in a thread that has no event loop, so it blocks nothing else.
+    pages = destination.app_pages(lambda: asyncio.run(apps.pages()))
+    return destination.app_page(pages, " ".join(goal.get("repos") or []))
+
+
 def answers(goal: dict) -> bool:
     """Whether whoever is asking may answer any of the goal's needs: they may change it, or approve its changes
     (owners.py). A person who may only read a goal, such as a Muxxy dev reading a goal Muxxy runs on itself or a
@@ -107,7 +126,8 @@ def for_reader(goal: dict, found: list[dict], tasks: list[dict] | None = None) -
         found = [need for need in found if need["action"] != actions.CHOOSE_PICKUP]
     if str(goal.get("acts_as") or "").strip().lower() == reader.strip().lower():
         return found
-    return [need for need in found if need["action"] != "grant_github"]
+    # The GitHub App's permission page (a `link`) is the same for every reader.
+    return [need for need in found if need["action"] != "grant_github" or need.get("link")]
 
 
 def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
@@ -152,6 +172,7 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
                 startable,
                 limits=check_limits.for_goal(goal),
                 stage=stages.asks(goal),
+                app_page=app_page(goal),
             ),
         ),
         tasks,

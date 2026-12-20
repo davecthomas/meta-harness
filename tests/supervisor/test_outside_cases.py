@@ -306,7 +306,8 @@ def test_case_14_workflow_access_that_could_not_be_read_is_a_wait_on_github_not_
         None,
         None,
     )
-    assert len(asked) == 1 and asked[0]["ref"] == link["ref"]
+    # The goal acts as the GitHub App: one need opens the App's permission page and names the issue.
+    assert [(n["action"], n["issues"]) for n in asked] == [("grant_github", [link["ref"]])]
 
 
 def test_case_15_a_tracker_that_is_down_when_a_base_fix_starts_is_waited_on_and_nobody_is_asked():
