@@ -186,7 +186,7 @@ function IssueCard(props: {
             title
           )}
         </Text>
-        {props.remove && canRemove(issue.task_id ? (task?.status ?? issue.task_status) : null) && (
+        {props.remove && !issue.stage && canRemove(issue.task_id ? (task?.status ?? issue.task_status) : null) && (
           <RemoveIssue goalId={props.remove.goalId} issueRef={issue.ref} effect={issue.remove_effect} onRemoved={props.remove.onRemoved} />
         )}
         </Group>
@@ -574,7 +574,7 @@ function Graph(props: GraphProps) {
                   face
                 )}
                 {/* Beside the link, not in it: a button inside a link is not allowed. */}
-                {props.goalId && !split && canRemove(i.task_id ? (task?.status ?? i.task_status) : null) && (
+                {props.goalId && !split && !i.stage && canRemove(i.task_id ? (task?.status ?? i.task_status) : null) && (
                   <foreignObject x={NODE_W - 28} y={4} width={24} height={24}>
                     <RemoveIssue goalId={props.goalId} issueRef={i.ref} effect={i.remove_effect} onRemoved={props.onRemoved ?? (() => undefined)} />
                   </foreignObject>
