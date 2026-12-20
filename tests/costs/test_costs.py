@@ -44,6 +44,28 @@ def test_days_fall_into_buckets_of_a_day_a_week_or_a_month_with_none_left_out():
     ]
 
 
+def test_a_span_runs_from_its_first_day_to_the_last_and_folds_each_days_value_into_its_bucket():
+    last = date(2026, 11, 30)
+    span = series.span_of([date(2026, 11, 28), date(2026, 12, 1), date(2026, 11, 29)], last)
+    assert (span.first, span.last, span.bucket) == (date(2026, 11, 28), last, "day")
+    assert span.served() == {
+        "bucket": "day",
+        "from": "2026-11-28",
+        "to": "2026-11-30",
+        "buckets": ["2026-11-28", "2026-11-29", "2026-11-30"],
+    }
+    # A day outside the span is left out, and whole numbers add up to whole numbers.
+    folded = span.fold({date(2026, 11, 28): 2, date(2026, 11, 30): 1, date(2026, 12, 1): 5, date(2026, 11, 27): 4})
+    assert folded == [2, 0, 1] and all(isinstance(v, int) for v in folded)
+    assert span.fold({date(2026, 11, 29): 0.25}) == [0, 0.25, 0]
+
+    weeks = series.span_of([last - timedelta(days=100)], last)
+    assert weeks.bucket == "week" and weeks.fold({last - timedelta(days=100): 1, last: 2})[::15] == [1, 2]
+
+    nothing = series.span_of([date(2026, 12, 1)], last)
+    assert (nothing.first, nothing.starts, nothing.fold({last: 1})) == (last, [], [])
+
+
 def test_the_trend_is_the_least_squares_line_through_the_buckets_totals():
     assert series.trend([1.0, 2.0, 3.0, 4.0]) == {"slope": 1.0, "start": 1.0, "end": 4.0}
     flat = series.trend([5.0, 5.0, 5.0])

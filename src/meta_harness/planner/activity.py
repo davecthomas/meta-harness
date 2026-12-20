@@ -54,37 +54,47 @@ TASKS_PER_READ = 100
 EVENTS_PER_READ = 5000
 
 
-def _events(reader: EventReader, task_ids: list[str], types: tuple[str, ...] = EVENT_TYPES) -> dict[str, list[dict]]:
-    """Each task's events of these types, in position order: by default its attempts and pull request events."""
-    by_task: dict[str, list[dict]] = {}
-    for start in range(0, len(task_ids), TASKS_PER_READ):
-        chunk = ",".join(task_ids[start : start + TASKS_PER_READ])
-        position = 0
-        while True:
-            page = reader.read(from_position=position, limit=EVENTS_PER_READ, task_id=chunk, event_type=",".join(types))
-            for event in page["events"]:
-                by_task.setdefault(event.get("task_id") or "", []).append(event)
-            if len(page["events"]) < EVENTS_PER_READ:
-                break
-            position = page["next_position"]
-    for events in by_task.values():
-        events.sort(key=lambda e: e["position"])
-    return by_task
-
-
-def _goal_met_events(reader: EventReader, goal_ids: list[str]) -> list[dict]:
-    """Every goal_met event of these goals."""
+def _read(reader: EventReader, types: tuple[str, ...], name: str, ids: list[str] | None) -> list[dict]:
+    """Every event of these types, page after page: of the tasks or goals with these ids (name says which), a
+    hundred ids to a read, or of every one when ids is None, which a read for the whole deployment asks."""
+    chunks = (
+        [None] if ids is None else [",".join(ids[n : n + TASKS_PER_READ]) for n in range(0, len(ids), TASKS_PER_READ)]
+    )
     found: list[dict] = []
-    for start in range(0, len(goal_ids), TASKS_PER_READ):
-        chunk = ",".join(goal_ids[start : start + TASKS_PER_READ])
+    for chunk in chunks:
+        filters: dict[str, Any] = {"event_type": ",".join(types), **({name: chunk} if chunk is not None else {})}
         position = 0
         while True:
-            page = reader.read(from_position=position, limit=EVENTS_PER_READ, goal_id=chunk, event_type="goal_met")
+            page = reader.read(from_position=position, limit=EVENTS_PER_READ, **filters)
             found += page["events"]
             if len(page["events"]) < EVENTS_PER_READ:
                 break
             position = page["next_position"]
     return found
+
+
+def task_events(
+    reader: EventReader, task_ids: list[str] | None, types: tuple[str, ...] = EVENT_TYPES
+) -> dict[str, list[dict]]:
+    """Each task's events of these types, in position order: by default its attempts and pull request events. With
+    task_ids None, every task's."""
+    by_task: dict[str, list[dict]] = {}
+    for event in _read(reader, types, "task_id", task_ids):
+        by_task.setdefault(event.get("task_id") or "", []).append(event)
+    for events in by_task.values():
+        events.sort(key=lambda e: e["position"])
+    return by_task
+
+
+def goal_events(reader: EventReader, goal_ids: list[str] | None, types: tuple[str, ...] = ("goal_met",)) -> list[dict]:
+    """Every event of these types of these goals: by default each time one was met. With goal_ids None, every
+    goal's."""
+    return _read(reader, types, "goal_id", goal_ids)
+
+
+def goal_of(event: dict) -> str:
+    """The goal an event is of: the one its payload names, else the one it is tagged with."""
+    return str((event.get("payload") or {}).get("goal_id") or event.get("goal_id") or "")
 
 
 def zone_of(name: str | None) -> tzinfo:
@@ -269,7 +279,7 @@ def activity(
         (datetime.fromisoformat(t["created_at"]).astimezone(zone).year for t in with_pr), default=today.year
     )
     recent = [t for t in with_pr if datetime.fromisoformat(t["created_at"]) < end]
-    events = _events(reader, [t["id"] for t in recent]) if recent else {}
+    events = task_events(reader, [t["id"] for t in recent]) if recent else {}
     prs = []
     contributed: dict[str, str] = {}
     counted: dict[str, dict[str, dict[str, int]]] = {}
@@ -296,8 +306,8 @@ def activity(
                 counted[repo].setdefault(day.isoformat(), dict.fromkeys(COUNTS, 0))["merged"] += count
     # A goal met counts in each repo where it has a pull request.
     seen: set[str] = set()
-    for event in _goal_met_events(reader, sorted(goal_repos)) if goal_repos else []:
-        goal = str((event.get("payload") or {}).get("goal_id") or event.get("goal_id") or "")
+    for event in goal_events(reader, sorted(goal_repos)) if goal_repos else []:
+        goal = goal_of(event)
         key = str(event.get("event_id") or event.get("position"))
         if goal in goal_repos and key not in seen:
             seen.add(key)
@@ -327,30 +337,15 @@ def merged(
     zone = zone_of(tz)
     today = (now or datetime.now(timezone.utc)).astimezone(zone).date()
     with_pr = sorted((t for t in tasks if t.get("pr_url")), key=lambda t: datetime.fromisoformat(t["created_at"]))
-    events = _events(reader, [t["id"] for t in with_pr], MERGE_TYPES) if with_pr else {}
-    by_repo = {
-        repo: {day: count for day, count in merges.items() if day <= today}
-        for repo, merges in merged_by_day(with_pr, events, zone, repo_of).items()
-    }
-    first = min((day for merges in by_repo.values() for day in merges), default=today)
-    bucket = series.bucket_for(first, today)
-    starts = series.buckets(first, today, bucket) if any(by_repo.values()) else []
-    index = {start: n for n, start in enumerate(starts)}
+    events = task_events(reader, [t["id"] for t in with_pr], MERGE_TYPES) if with_pr else {}
+    by_repo = merged_by_day(with_pr, events, zone, repo_of)
+    span = series.span_of((day for merges in by_repo.values() for day in merges), today)
     names = {repo_of(task): task["repo"] for task in with_pr}
     repos = []
     for repo, merges in by_repo.items():
-        counts = [0] * len(starts)
-        for day, count in merges.items():
-            counts[index[series.bucket_start(day, bucket)]] += count
+        counts = span.fold(merges)
         if any(counts):
             repos.append({"repo": names[repo], "total": sum(counts), "merged": counts})
     repos.sort(key=lambda r: r["repo"].lower())
     repos.sort(key=lambda r: r["total"], reverse=True)
-    return {
-        "total": sum(r["total"] for r in repos),
-        "bucket": bucket,
-        "from": first.isoformat(),
-        "to": today.isoformat(),
-        "buckets": [start.isoformat() for start in starts],
-        "repos": repos,
-    }
+    return {"total": sum(r["total"] for r in repos), **span.served(), "repos": repos}
