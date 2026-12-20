@@ -7,10 +7,17 @@ import { SpecView } from "../SpecView";
 import { DocumentReview } from "../DocumentReview";
 import { WhatsLeft } from "../WhatsLeft";
 import { Narrative } from "../../narratives/Narrative";
-import { trackerTitle } from "../../../api";
+import { trackerTitle, type Goal } from "../../../api";
 import type { GoalTabProps } from "./types";
 import { autonomyOf } from "../autonomy";
 import { planningOf } from "../watch";
+
+// Whether a plan exists: the goal is past its Plan stage, or in it with the planner done writing.
+function hasPlan(goal: Goal): boolean {
+  if (!goal.stage || !goal.stages) return false;
+  const at = goal.stages.indexOf(goal.stage) - goal.stages.indexOf("plan");
+  return at > 0 || (at === 0 && !goal.planning);
+}
 
 // The goal's introduction: its document's review, where it was planned from, the planner's word, the story of its work
 // and what comes next.
@@ -22,7 +29,7 @@ export function OverviewTab({ goal, open, progress }: GoalTabProps) {
           and what it asks, first, since it is what the goal is doing. */}
       {goal.stages?.includes("review") && <DocumentReview goal={goal} />}
       <GoalSummary goal={goal} open={open} />
-      {goal.spec && <SpecView goalId={goal.id} spec={goal.spec} beforePlan={!!goal.stage && !!goal.stages && goal.stages.indexOf(goal.stage) < goal.stages.indexOf("plan")} />}
+      {goal.spec && <SpecView goalId={goal.id} spec={goal.spec} planned={hasPlan(goal)} />}
       {/* A goal still being planned has no work to tell of, and its plan is in the Plan tab. */}
       {!planning && <Narrative title="Narrative so far" goalId={goal.id} />}
       {!planning && <PlannerUpdates goalId={goal.id} open={open} label={goal.label ?? null} />}

@@ -3441,11 +3441,12 @@ def create_app(
         )
         if current["status"] == "paused":
             await asyncio.to_thread(tell_running, goal_id, "resume", who)
-        if goal_types.stops_after_plan(goal):
+        builds_plan = goal_types.stops_after_plan(goal)
+        if builds_plan:
             # Build this plan: the goal that only planned now builds what it planned, and a later plan of it
             # builds too.
             goal = await asyncio.to_thread(change, goal_id, who, **goal_types.stop_fields(goal_types.BUILD))
-        if "started_at" in changed:
+        if "started_at" in changed or builds_plan:
             passes.once("sweep of one goal", sweep_one(goal))
         if watch.watching(goal) and current["status"] != "active":
             # What its label gained while the goal was stopped joins now.
