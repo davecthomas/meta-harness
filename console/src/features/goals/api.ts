@@ -757,7 +757,7 @@ export const goalsApi = {
     send<{ issues?: { closed: string[]; errors: string[] } }>(`/v1/goals/${id}/cancel`, {
       method: "POST",
       body: JSON.stringify({ close_issues: closeIssues }),
-    }, { changes: [{ kinds: ["goal", "task", "issue", "needs"], goal: id }] }),
+    }, { changes: [{ kinds: ["goal", "plan", "task", "issue", "needs"], goal: id }] }),
   // What canceling the goal would do to its tasks, by the rule the cancel applies.
   cancelEffects: (id: string) => read<CancelEffects>(`/v1/goals/${id}/cancel-effects`, { on: ["task", "goal"], goal: id }),
   // Close, as not planned, the open issues an ended goal created (each of its What's left issues with can_close).

@@ -52,7 +52,8 @@ def test_a_plan_waiting_for_approval_needs_the_operator_everywhere_at_once(world
     assert need["key"] == f"approve_plan:{goal['id']}"
     # The goal's own badge, its panel and the Overview's report rows say the same, from the same list.
     standing = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["standing"]
-    assert (standing["state"], standing["reason"]) == ("needs_you", "its plan waits for you")
+    assert (standing["state"], standing["reason"]) == ("needs_you", need["what"])
+    assert standing["need"] == {"action": "approve_plan", "key": need["key"]}, "the line draws its button"
     panel = client.get(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR).json()["needs"]
     assert [n["action"] for n in panel] == ["approve_plan"]
 

@@ -52,9 +52,12 @@ export function heldBy(thing: (Holdable & { task_id?: string | null }) | null | 
   return standing.owner === "outside" ? standing.system || UNNAMED : null;
 }
 
-// The status a goal's badge shows: one an outside system holds says that, whatever its own status.
+// The status a goal's badge shows: one an outside system holds says that, whatever its own status, and a planning
+// goal whose plan waits for its owner says that, as the line at the top of its page does (planner/goal_standing.py).
 export function goalBadge(goal: Pick<Goal, "status" | "started_at" | "standing" | "ending">): string {
-  return heldBy(goal) ? "waits_outside" : goalStatus(goal);
+  if (heldBy(goal)) return "waits_outside";
+  if (goal.status === "planning" && goal.standing?.state === "needs_you" && goal.standing.stage === "plan") return "plan_waits";
+  return goalStatus(goal);
 }
 
 // A system's name as a person knows it. One the reading does not hold is not named by its id.

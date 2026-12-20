@@ -159,10 +159,9 @@ test("every need comes with the button that resolves it, from the action it carr
   // The budget's need opens its tab, Spend, at the budget.
   fireEvent.click(within(rows[4]).getByRole("button", { name: "Raise the budget" }));
   expect(seen).toEqual(["raise_budget"]);
-  // The plan is approved on its own page: the button goes there, and its approval opens on arrival.
-  fireEvent.click(within(rows[0]).getByRole("button", { name: "Approve the plan" }));
-  expect(seen).toEqual(["raise_budget"]);
-  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1/plan?do=approve");
+  // On the goal's page the plan is read before it is approved: the button opens its Plan tab.
+  fireEvent.click(within(rows[0]).getByRole("button", { name: "Open the plan" }));
+  expect(seen).toEqual(["raise_budget", "approve_plan"]);
   expect((await within(rows[1]).findByRole("link", { name: "See the changes" })).getAttribute("href")).toBe("/tasks/t-1?tab=changes");
   expect(await within(rows[2]).findByRole("button", { name: "Merge as is" })).toBeTruthy();
   expect(within(rows[2]).getByRole("link", { name: "See the findings" }).getAttribute("href")).toBe("/tasks/t-2?tab=reviews");
@@ -181,7 +180,7 @@ test("every need comes with the button that resolves it, from the action it carr
   };
   fireEvent.click(await within((await again())[6]).findByRole("button", { name: "Retry" }));
   await waitFor(() => expect(posts).toContain("/v1/tasks/t-4/retry"));
-  fireEvent.click(await within((await again())[1]).findByRole("button", { name: "Merge" }));
+  fireEvent.click(await within((await again())[1]).findByRole("button", { name: "Merge pull request #9" }));
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Merge" }));
   await waitFor(() => expect(posts).toContain("/v1/tasks/t-1/merge"));
   expect(posts).toContain("/v1/goals/g-1/updates");

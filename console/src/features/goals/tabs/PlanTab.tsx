@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { useEffect, useRef } from "react";
 import { Group, Loader, Text } from "@mantine/core";
 import { api, type GoalPlan as Plan } from "../../../api";
 import { PlanBody } from "../../plan/PlanPage";
@@ -26,6 +27,20 @@ export function PlanTab(props: GoalTabProps) {
 function PlanParts({ goal, load, loadProgress, reload }: GoalTabProps) {
   const { data: read, error: unread } = useData(api.goalPlan(goal.id));
   const shown: Plan | null | undefined = read ?? (unread ? null : undefined);
+  // An approval outlasts the browser's wait for its answer, and the part that follows it (GoalPlan) goes as soon as
+  // the plan reads approved, before it could read the goal again: the page kept saying Planning until a reload.
+  // This part stays, so it reads the goal and its tasks again once the plan it shows moves from planning to approved.
+  const deciding = !!read?.decision?.planning;
+  const approved = !!read?.approved_at;
+  const was = useRef(deciding);
+  useEffect(() => {
+    const before = was.current;
+    was.current = deciding;
+    if (before && !deciding && approved) {
+      void load();
+      void loadProgress();
+    }
+  }, [deciding, approved, load, loadProgress]);
   const error = !read && unread ? `Could not read the plan: ${openText(unread)}.` : null;
   if (error) return <ErrorAlert error={error} />;
   if (shown === undefined) {

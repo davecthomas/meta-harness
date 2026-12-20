@@ -66,7 +66,13 @@ export function GrantGitHub({ issues = [] }: { issues?: string[] }) {
   );
 }
 
-export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; action: NeedAction | ""; onDone: () => void }) {
+// The number of the pull request at this address, or null for an address that names none.
+function pullNumber(url: string | null | undefined): string | null {
+  return url?.match(/\/pull\/(\d+)/)?.[1] ?? null;
+}
+
+// prUrl: the task's pull request, which a merge's button names.
+export function TaskNeedAction({ taskId, action, onDone, prUrl = "" }: { taskId: string; action: NeedAction | ""; onDone: () => void; prUrl?: string }) {
   // The task is read only for the spend limit a retry sends. Until the read lands a retry sends none, and the task
   // keeps the limit the server holds (retryLimit). Which buttons show is the need's action.
   const task = useData(tasksApi.task(taskId)).data;
@@ -91,9 +97,12 @@ export function TaskNeedAction({ taskId, action, onDone }: { taskId: string; act
         </>
       );
       break;
-    case "merge":
-      buttons = <>{merge("Merge")}<Button size="xs" variant="default" component={Link} to={reviewLink(taskId)}>See the changes</Button></>;
+    case "merge": {
+      // The button names the pull request it merges, wherever the need shows.
+      const number = pullNumber(prUrl);
+      buttons = <>{merge(number ? `Merge pull request #${number}` : "Merge")}<Button size="xs" variant="default" component={Link} to={reviewLink(taskId)}>See the changes</Button></>;
       break;
+    }
     case "retry":
       buttons = <>{retry("Retry")}{open}</>;
       break;
@@ -215,7 +224,7 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, sho
   if (!issue) return <>{fallback}</>;
   const served = heldButtons(issue).length > 0;
   const held = served && !shown ? <HeldActions goalId={goalId} label={label} issue={issue} onChanged={onDone} /> : null;
-  const task = issue.task_id ? <TaskNeedAction taskId={issue.task_id} action={action} onDone={onDone} /> : null;
+  const task = issue.task_id ? <TaskNeedAction taskId={issue.task_id} action={action} onDone={onDone} prUrl={issue.pr_url ?? ""} /> : null;
   if (held && task) {
     return (
       <Group gap="xs" wrap="wrap" align="flex-start">
@@ -322,6 +331,9 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
   const action = need.action || (planning && !need.ref ? "approve_plan" : "");
   switch (action) {
     case "approve_plan":
+      // On the goal's page the plan is read before it is approved: the button opens its Plan tab, where Approve and
+      // start is. Away from it, the button opens the plan's own page at its approval.
+      if (!away) return <Button size="xs" color="teal" onClick={openNeed("approve_plan")}>Open the plan</Button>;
       return <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} onClick={send(APPROVE_PLAN)}>Approve the plan</Button>;
     case "fix_plan":
       return <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} onClick={send(REPLAN)}>Plan again</Button>;
@@ -404,7 +416,7 @@ export function NeedButton({ need, planning, goalId, label, onDone, away = false
     case "retry":
     case "reopen_pull_request":
     case "open_task": {
-      const own = task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} /> : <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
+      const own = task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} prUrl={need.pr_url} /> : <Button size="xs" variant="default" onClick={send(SHOW_ISSUES)}>Show the goal's issues</Button>;
       // Where the page draws the served buttons itself, the task's are all that is left, with no read of the issue.
       return need.ref && !heldShown ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={own} onDone={onDone} /> : own;
     }

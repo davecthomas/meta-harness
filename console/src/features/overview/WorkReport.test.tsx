@@ -167,7 +167,7 @@ test("a row that needs the operator says what each step is and carries the butto
   const [approve] = within(rows[0]).getAllByTestId("report-action");
   expect(approve.textContent).toContain("The plan is ready, with 16 new tasks.");
   expect(within(approve).getByRole("button", { name: "Approve the plan" })).toBeTruthy();
-  expect(await within(rows[1]).findByRole("button", { name: "Merge" })).toBeTruthy();
+  expect(await within(rows[1]).findByRole("button", { name: "Merge pull request #9" })).toBeTruthy();
   expect(within(rows[1]).getByText("Imports: its pull request passed checks and review.")).toBeTruthy();
   // The need's served sentence is drawn once, and its raw text is not drawn again under Details.
   expect(within(rows[1]).queryByTestId("said-details")).toBeNull();

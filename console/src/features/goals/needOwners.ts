@@ -1,4 +1,4 @@
-import type { GoalMove, Stage } from "../../api";
+import type { GoalMove, GoalStanding, Stage } from "../../api";
 import type { Need } from "./needActions";
 
 // Which part of a goal's page draws each need, so each need's buttons show there once. The needs come from the one
@@ -6,7 +6,8 @@ import type { Need } from "./needActions";
 // a goal that stopped after Improve showed "Plan this document" in its header, its Document review section and the
 // planner's Needs you. needOwners.test.ts draws the page's parts and fails when a need shows twice.
 //   standing  the line at the top of the page (GoalStanding.tsx): what Muxxy does now and what comes next, with the
-//             buttons of a goal that stopped after a stage
+//             buttons of a goal that stopped after a stage, and the button of the one need its standing names (the
+//             merge of the pull request that fixes its document, a plan that waits for its owner)
 //   document  the Document review section (DocumentReview.tsx): a review or a fix that waits on a decision about the
 //             document
 //   planner   the planner's Needs you (PlannerUpdates.tsx): every other need
@@ -23,6 +24,14 @@ const OWNERS: Record<string, NeedOwner> = {
 // The part of the goal's page that draws a need, by its action.
 export function drawnBy(action: string | null | undefined): NeedOwner {
   return OWNERS[action ?? ""] ?? "planner";
+}
+
+// The part of the goal's page that draws this need: the line at the top for the need the goal's standing names
+// (planner/goal_standing.py), matched by its key, else the part its action gives it (drawnBy).
+export function ownerOf(need: Pick<Need, "action" | "key">, standing: Pick<GoalStanding, "need"> | null | undefined): NeedOwner {
+  const named = standing?.need;
+  if (named && (need.key ? need.key === named.key : need.action === named.action)) return "standing";
+  return drawnBy(need.action);
 }
 
 // The goal moves (the header's buttons, planner/goal_moves.py) that a need drawn on the page already offers: the

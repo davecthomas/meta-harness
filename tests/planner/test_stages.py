@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from meta_harness import db, said
-from meta_harness.planner import document_fix, goal_types, stages, store
+from meta_harness.planner import document_fix, document_flow, goal_types, stages, store
 
 from . import document_reviews
 from .document_reviews import BLOCKS, SPEC
@@ -152,6 +152,51 @@ def test_a_goal_in_its_improve_stage_shows_its_fix_and_says_it_is_fixing_its_doc
     fix = document_fix.newest(goal["id"])
     assert fix is not None and stages.shown(row)["document_fix"]["state"] == fix.state == document_fix.RUNNING
     assert stages.asks(row) == [], "its fix is under way: it asks nothing"
+
+
+@pytest.mark.db
+def test_a_review_that_leaves_a_fix_muxxy_starts_by_itself_asks_its_owner_nothing(world, host, monkeypatch):  # noqa: F811
+    # 2026-12-20: the first review's end recorded "Change the document where it lives and press Review again, or
+    # accept it as it is", while Muxxy was already fixing the document itself.
+    client, events, _, tasks = world
+    goal = document_reviews.goal(client)
+    host["files"]["docs/exports.md"] = SPEC
+
+    async def not_yet(*_: object) -> None:
+        return None
+
+    with monkeypatch.context() as held:
+        # The review ended, and the turn that moves the goal on to improve has not come yet.
+        held.setattr(document_flow, "review_ended", not_yet)
+        document_reviews.ends(client, events, tasks, goal, BLOCKS)
+        row = _row(goal)
+        stage = stages.of(row)
+        assert stage is not None and stage.name == goal_types.REVIEW
+        assert stages.asks(row) == [], "the fix starts by itself: nothing is asked"
+        assert document_reviews.needs(client, goal) == []
+
+    document_reviews.turn(client)
+
+    row = _row(goal)
+    stage = stages.of(row)
+    assert stage is not None and stage.name == goal_types.IMPROVE
+    fix = document_fix.newest(goal["id"])
+    assert fix is not None and fix.state in (document_fix.FILING, document_fix.RUNNING)
+    assert not [n for n in document_reviews.needs(client, goal) if n["action"] in ("review_document", "improve_again")]
+
+
+@pytest.mark.db
+def test_a_goal_being_planned_says_muxxy_writes_its_plan_at_its_top(world):  # noqa: F811
+    client, events, _, tasks = world
+    goal = document_reviews.goal(client)
+    document_reviews.passed(client, events, tasks, goal)
+
+    standing = stages.standing(_row(goal))
+
+    assert standing is not None and standing.name == goal_types.PLAN
+    assert standing.works == said.stage("plan", "works")
+    served = document_reviews.read(client, goal)["standing"]
+    assert (served["state"], served["stage"], served["reason"]) == ("held", "plan", "Muxxy is writing the plan")
 
 
 @pytest.mark.db
