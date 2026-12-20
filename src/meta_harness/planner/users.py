@@ -31,6 +31,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 from meta_harness import errors
 from meta_harness import work
+from meta_harness.events.client import stable_event_id
 
 ROLES = ("admin", "muxxy_dev", "user")
 Role = Literal["admin", "muxxy_dev", "user"]
@@ -261,16 +262,27 @@ def seed(conn: psycopg.Connection, users: list[tuple[str, str]], by: str) -> int
         return len(users)
 
 
-def signed_in(conn: psycopg.Connection, email: str, first_name: str | None = None) -> None:
+def signed_in(conn: psycopg.Connection, email: str, first_name: str | None = None) -> dict | None:
     """A user signed in: an invited one is active from now. The first name Google gave keeps the one known
-    before when Google gave none, since the invite email signs off with it."""
+    before when Google gave none, since the invite email signs off with it.
+
+    Returns the user's email, first name and when they were invited when this is their first sign-in since that
+    invite: their last sign-in was empty before it. None for any later sign-in, and for no such user. The read of
+    the last sign-in and its update are one statement, so of two reports of the same sign-in only one is first."""
     name = (first_name or "").strip() or None
-    with conn.transaction():
-        conn.execute(
-            "UPDATE planner.console_user SET status = 'active', last_sign_in_at = now(), updated_at = now(), "
-            "first_name = COALESCE(%s, first_name) WHERE email = %s AND status <> 'deprovisioned'",
-            (name, email.strip().lower()),
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "WITH before AS (SELECT email, last_sign_in_at FROM planner.console_user "
+            "WHERE email = %s AND status <> 'deprovisioned' FOR UPDATE) "
+            "UPDATE planner.console_user u SET status = 'active', last_sign_in_at = now(), updated_at = now(), "
+            "first_name = COALESCE(%s, u.first_name) FROM before WHERE u.email = before.email "
+            "RETURNING u.email, u.first_name, u.invited_at, before.last_sign_in_at IS NULL AS first",
+            (email.strip().lower(), name),
         )
+        row = cur.fetchone()
+    if row is None or not row["first"]:
+        return None
+    return {"email": row["email"], "first_name": row["first_name"], "invited_at": row["invited_at"]}
 
 
 def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
@@ -322,7 +334,16 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
     @app.post("/v1/admin/users/{email}/signed-in")
     def user_signed_in(email: str, body: SignedInIn | None = None, who: str = Depends(operator)) -> dict:
         with app.state.pool.connection() as conn:
-            signed_in(conn, email, body.first_name if body else None)
+            first = signed_in(conn, email, body.first_name if body else None)
+        if first:
+            # Every sysadmin's Inbox tells of it (planner/informs.py), and no one else is told: the event names no
+            # goal and no owner (owners.event_clause). Its id names the invite, so one sign-in is told once.
+            events.emit(
+                "user_first_sign_in",
+                {"email": first["email"], "first_name": first["first_name"]},
+                actor=who,
+                event_id=stable_event_id("user_first_sign_in", first["email"], since=first["invited_at"]),
+            )
         return {"email": email.lower()}
 
     @app.patch("/v1/admin/users/{email}", dependencies=[Depends(auth.admin_only)])

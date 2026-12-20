@@ -125,6 +125,32 @@ def test_a_read_older_than_an_item_is_listed_is_forgotten(world: World) -> None:
     assert kept == [("new",)]
 
 
+def test_a_first_sign_in_informs_each_sysadmin_at_once_with_the_users_page_and_no_other_user(world: World) -> None:
+    http, events, _ = world
+    # Read before it happened: the items worked out then are dropped by the event (kept.py), so it shows at once.
+    assert _served(http, ROOT)["informs"] == []
+    _event(events, "user_first_sign_in", {"email": "pat@example.com", "first_name": "Pat"})
+    _event(events, "user_first_sign_in", {"email": "lee@example.com", "first_name": None})
+    served = _served(http, ROOT)
+    assert [(i["kind"], i["title"], i["to"], i["href"], i["notify"]) for i in served["informs"]] == [
+        ("first_sign_in", "lee@example.com signed in to Muxxy for the first time.", "/sysadmin/users", "", True),
+        ("first_sign_in", "Pat (pat@example.com) signed in to Muxxy for the first time.", "/sysadmin/users", "", True),
+    ]
+    assert served["count"] == len(served["needs"]), "it is never counted with the needs"
+    assert _served(http, ANA)["informs"] == [], "a user who is not a sysadmin never gets it"
+    # Once each sysadmin opens it, it leaves their Inbox, and stays in another's.
+    key = served["informs"][1]["key"]
+    assert http.post("/v1/sysadmin/informs/read", json={"keys": [key]}, headers=ROOT).status_code == 200
+    assert key not in {i["key"] for i in _served(http, ROOT)["informs"]}
+    assert key in {i["key"] for i in _served(http, _as("ops@example.com", "admin"))["informs"]}
+
+
+def test_an_issue_filed_is_no_notification(world: World) -> None:
+    http, events, signature = world
+    _filed(events, signature)
+    assert [i["notify"] for i in _served(http, ROOT)["informs"]] == [False]
+
+
 def test_a_goal_system_health_started_before_the_self_healing_goal_informs_nobody(world: World) -> None:
     http, events, signature = world
     _event(events, "health_goal_started", {"signature": signature, "goal_id": "g-1", "by": "auto_start"})

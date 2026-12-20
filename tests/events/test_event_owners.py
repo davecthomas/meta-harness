@@ -208,3 +208,25 @@ def test_what_only_a_sysadmin_sees_is_told_to_a_sysadmin_alone():
     _record(new_event("health_problem_changed", "test", moved, run_id=run))
     assert [line["changes"] for line in _changed(run, _user("root"), admin=True)] == [["health", "needs"]]
     assert _changed(run, _user("ana")) == []
+
+
+def test_a_first_sign_in_is_told_to_a_sysadmin_alone_and_not_to_the_new_user():
+    """The edge reports the sign-in, and the planner records it (planner/users.py). Every sysadmin's console hears of
+    it and reads it; the new user, and any other user, hears and reads nothing of it."""
+    pat, run = _user("pat"), f"run-{uuid.uuid4().hex[:8]}"
+    _record(new_event("user_first_sign_in", "test", {"email": pat, "first_name": "Pat"}, run_id=run, actor="edge"))
+    assert [line["changes"] for line in _changed(run, _user("root"), admin=True)] == [["users", "needs"]]
+    assert [e["payload"]["email"] for e in _read(run, _user("root"), admin=True)] == [pat]
+    for user in (pat, _user("ana")):
+        assert _changed(run, user) == [] and _read(run, user) == []
+
+
+def test_a_notice_coming_due_is_told_to_its_person_alone():
+    """A notice names its person as owner (planner/notices.py), so their console alone reads its notices again: no
+    other user's, and no sysadmin's."""
+    ana, run = _user("ana"), f"run-{uuid.uuid4().hex[:8]}"
+    due = {"owner": ana, "kind": "first_merge", "key": "first_merge"}
+    _record(new_event("user_notice_due", "test", due, run_id=run, actor="planner"))
+    assert [line["changes"] for line in _changed(run, ana)] == [["notices"]]
+    assert _changed(run, _user("bo")) == []
+    assert _changed(run, _user("root"), admin=True) == []

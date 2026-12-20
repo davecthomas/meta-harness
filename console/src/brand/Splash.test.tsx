@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { NAME, nearBox, Splash, TAGLINE, NAME_AT, TAGLINE_AT } from "./Splash";
+import { NAME, Splash, TAGLINE, NAME_AT, TAGLINE_AT } from "./Splash";
+import { nearBox } from "./alive";
 import { armToward, createOctopus, energyAt, FLAIL_SECONDS, SETTLE_SECONDS, SPINES, SWIPE_BACK, SWIPE_HOLD, SWIPE_OUT, swipeAt } from "./octopus";
 import { EYES, lookAt, REACH, RESTS } from "./eyes";
 import symbol from "./octopus.svg?raw";

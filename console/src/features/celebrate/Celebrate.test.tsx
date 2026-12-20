@@ -1,0 +1,141 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { MantineProvider } from "@mantine/core";
+import { afterEach, expect, test, vi } from "vitest";
+import { changed, forget } from "../../data";
+import { theme } from "../../theme";
+import { Celebrate, CONFETTI } from "./Celebrate";
+import type { Notice } from "./api";
+
+// A milestone due is celebrated once: the octopus comes down and throws confetti over one line that links to it,
+// and a send marks it seen, so no page shows it again.
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  forget();
+});
+
+function respond(body: unknown, status = 200) {
+  return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+}
+
+function motion(reduced: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: reduced && query.includes("reduce"), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+}
+
+const merged: Notice = {
+  key: "first_merge",
+  kind: "first_merge",
+  says: "Your first pull request on Muxxy merged:",
+  label: "Add the CSV export",
+  link: "https://github.com/acme/app/pull/7",
+  celebrate: true,
+  due_at: "2026-12-20T10:00:00Z",
+};
+const met: Notice = { ...merged, key: "first_goal_met", kind: "first_goal_met", says: "You met your first goal on Muxxy:", label: "CSV export", link: "/goals/g-1" };
+
+// The planner's notices for the signed-in person: a send marks one seen and answers the rest.
+function planner(due: Notice[]) {
+  const marked: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/me/notices") return respond({ notices: due });
+    if (url === "/v1/me/notices/seen") {
+      const key: string = JSON.parse(String(init?.body)).key;
+      marked.push(key);
+      due = due.filter((n) => n.key !== key);
+      return respond({ notices: due });
+    }
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  return marked;
+}
+
+function page() {
+  return render(
+    <MantineProvider theme={theme} env="test">
+      <MemoryRouter>
+        <Celebrate />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+test("a due milestone is celebrated with the octopus, confetti and a line that links to it, and marked seen at once", async () => {
+  motion(false);
+  const marked = planner([merged]);
+  const first = page();
+
+  const shown = await screen.findByTestId("celebrate");
+  expect(shown.getAttribute("data-kind")).toBe("first_merge");
+  expect(within(shown).getByRole("img", { name: "Muxxy octopus" }).querySelector("svg path")).toBeTruthy();
+  expect(within(shown).getByTestId("celebrate-confetti").querySelectorAll(".celebrate-piece")).toHaveLength(CONFETTI.length);
+  expect(within(shown).getByRole("status").textContent).toContain("Your first pull request on Muxxy merged:");
+  const link = within(shown).getByRole("link", { name: "Add the CSV export" });
+  expect(link.getAttribute("href")).toBe("https://github.com/acme/app/pull/7");
+  await waitFor(() => expect(marked).toEqual(["first_merge"]));
+
+  // It stays until it is closed, and once marked seen, no page shows it again: not this one, and not the next.
+  await act(() => changed({ kinds: ["notices"] }));
+  expect(screen.getByTestId("celebrate")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByTestId("celebrate")).toBeNull();
+  await act(() => changed({ kinds: ["notices"] }));
+  expect(screen.queryByTestId("celebrate")).toBeNull();
+  first.unmount();
+  forget();
+  page();
+  await waitFor(() => expect(marked).toEqual(["first_merge"]));
+  expect(screen.queryByTestId("celebrate")).toBeNull();
+});
+
+test("two due milestones show one after the other, and Escape closes one", async () => {
+  motion(false);
+  const marked = planner([merged, met]);
+  page();
+  expect((await screen.findByTestId("celebrate")).getAttribute("data-kind")).toBe("first_merge");
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(screen.getByTestId("celebrate").getAttribute("data-kind")).toBe("first_goal_met"));
+  // A goal is a page of the console: its link opens it here.
+  expect(screen.getByRole("link", { name: "CSV export" }).getAttribute("href")).toBe("/goals/g-1");
+  await waitFor(() => expect(marked).toEqual(["first_merge", "first_goal_met"]));
+});
+
+test("a milestone that comes due while the page is open is celebrated when its person's console is told", async () => {
+  motion(false);
+  let due: Notice[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me/notices") return respond({ notices: due });
+    if (url === "/v1/me/notices/seen") return respond({ notices: [] });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  page();
+  await act(() => changed({ kinds: ["notices"] }));
+  expect(screen.queryByTestId("celebrate")).toBeNull();
+  due = [met];
+  await act(() => changed({ kinds: ["notices"] }));
+  expect((await screen.findByTestId("celebrate")).getAttribute("data-kind")).toBe("first_goal_met");
+});
+
+test("with reduced motion the octopus and the line show still, with no confetti", async () => {
+  motion(true);
+  const frames = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", frames);
+  planner([merged]);
+  page();
+  const shown = await screen.findByTestId("celebrate");
+  expect(shown.hasAttribute("data-still")).toBe(true);
+  expect(screen.queryByTestId("celebrate-confetti")).toBeNull();
+  expect(shown.querySelector(".celebrate-piece")).toBeNull();
+  expect(within(shown).getByRole("img", { name: "Muxxy octopus" }).querySelector("svg path")).toBeTruthy();
+  expect(within(shown).getByRole("link", { name: "Add the CSV export" })).toBeTruthy();
+  expect(frames).not.toHaveBeenCalled();
+});
+
+test("a notice that is not celebrated draws no celebration", async () => {
+  motion(false);
+  const marked = planner([{ ...merged, key: "goal_stopped:g-1", kind: "goal_stopped", celebrate: false }]);
+  page();
+  await act(() => changed({ kinds: ["notices"] }));
+  expect(screen.queryByTestId("celebrate")).toBeNull();
+  expect(marked).toEqual([]);
+});

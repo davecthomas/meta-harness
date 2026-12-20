@@ -1,0 +1,131 @@
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Link } from "react-router-dom";
+import { Anchor, CloseButton, Group, Paper, Text } from "@mantine/core";
+import { useAction } from "../../action";
+import { useData } from "../../data";
+import { bringToLife } from "../../brand/alive";
+import { seeded } from "../../brand/ink";
+import { reducedMotion } from "../../brand/motion";
+import { NAME } from "../../brand/Splash";
+import { celebrateApi, type Notice } from "./api";
+import "./celebrate.css";
+
+// The brand's colors, for the confetti.
+const COLORS = ["#670fdc", "#08e7f5", "#fb5b52", "#c402f5"];
+// When the octopus has come down and starts to throw, in seconds (celebrate.css, celebrate-drop).
+export const LANDS_SECONDS = 0.9;
+
+// The confetti the octopus throws once it has come down: how far across each piece flies and how high it goes
+// first (pixels), how far down the screen it falls (percent of the screen's height), how much it spins (degrees),
+// when it leaves after the octopus lands and how long it flies (seconds). Made from a fixed seed, so it is the
+// same on every visit and in every test.
+export const CONFETTI = (() => {
+  const random = seeded(16637);
+  return Array.from({ length: 48 }, (_, i) => ({
+    x: Math.round((random() - 0.5) * 900),
+    rise: Math.round(-80 - random() * 160),
+    fall: Math.round(70 + random() * 25),
+    spin: Math.round((random() - 0.5) * 1440),
+    delay: Number((random() * 0.5).toFixed(2)),
+    seconds: Number((2.2 + random() * 1.2).toFixed(2)),
+    color: COLORS[i % COLORS.length],
+    wide: random() > 0.5,
+  }));
+})();
+
+// A milestone the person reached, such as their first merged pull request, celebrated once: the octopus comes
+// down from the top of the screen and throws confetti, over one line that names the milestone and links to it.
+// It is marked seen the moment it shows, so no other page or device shows it again. A mark that fails leaves it
+// due, and the next page the person opens shows it then. It stays until the person closes it. With the system's
+// reduced-motion setting on, the octopus and the line show still, with no confetti. Each due one shows in turn.
+export function Celebrate() {
+  const { data } = useData(celebrateApi.notices());
+  const { act, busy } = useAction();
+  const [showing, setShowing] = useState<Notice | null>(null);
+  const close = useCallback(() => setShowing(null), []);
+  // Shown in this tab already: a mark that failed does not show the same one again until the next page.
+  const shown = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (showing) return;
+    const next = data?.notices.find((notice) => notice.celebrate && !shown.current.has(notice.key));
+    if (!next) return;
+    shown.current.add(next.key);
+    setShowing(next);
+    void act((run) => run(celebrateApi.markNoticeSeen(next.key)));
+  }, [data, showing, act]);
+
+  if (!showing) return null;
+  return <Celebration key={showing.key} notice={showing} busy={busy} close={close} />;
+}
+
+// One celebration on the screen, for the milestone it is given: the live one above, or a sysadmin's preview from
+// the View as strip (components/ViewAs.tsx). It sends nothing itself. A notice with no link names its milestone with
+// no link, as a preview's sample does.
+export function Celebration({ notice, busy = false, close }: { notice: Notice; busy?: boolean; close: () => void }) {
+  const [still] = useState(reducedMotion);
+  const host = useRef<HTMLDivElement>(null);
+
+  // Its arms flail as it comes down and throws, then settle into the splash's slow sway (brand/alive.ts).
+  useEffect(() => {
+    const node = host.current;
+    if (!node) return;
+    return bringToLife(node, { still }).stop;
+  }, [still]);
+
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [close]);
+
+  const label = notice.label || notice.link;
+  const outside = /^https?:/.test(notice.link);
+  return (
+    <div className="celebrate" data-testid="celebrate" data-kind={notice.kind} data-still={still || undefined} aria-busy={busy || undefined}>
+      {/* Decoration only, so no reader is told of it, and with reduced motion there is none. */}
+      {!still && (
+        <div className="celebrate-confetti" aria-hidden="true" data-testid="celebrate-confetti">
+          {CONFETTI.map((piece, i) => (
+            <span
+              key={i}
+              className={`celebrate-piece${piece.wide ? " wide" : ""}`}
+              style={
+                {
+                  "--x": `${piece.x}px`,
+                  "--rise": `${piece.rise}px`,
+                  "--fall": `${piece.fall}vh`,
+                  "--spin": `${piece.spin}deg`,
+                  background: piece.color,
+                  animationDelay: `${LANDS_SECONDS + piece.delay}s`,
+                  animationDuration: `${piece.seconds}s`,
+                } as CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
+      <div className="celebrate-drop">
+        {/* Empty to React: the effect above draws the octopus into it and moves its paths. */}
+        <div ref={host} className="celebrate-octopus" role="img" aria-label={`${NAME} octopus`} />
+        <Paper className="celebrate-card" withBorder shadow="md" radius="md" px="md" py="xs" role="status">
+          <Group gap="xs" wrap="nowrap">
+            <Text size="sm">
+              {notice.says}{" "}
+              {!notice.link ? (
+                <Text span size="sm" fw={500}>{label}</Text>
+              ) : outside ? (
+                <Anchor href={notice.link} target="_blank" rel="noopener noreferrer" fw={500}>{label}</Anchor>
+              ) : (
+                <Anchor component={Link} to={notice.link} fw={500} onClick={close}>{label}</Anchor>
+              )}
+            </Text>
+            <CloseButton size="sm" aria-label="Close" onClick={close} />
+          </Group>
+        </Paper>
+      </div>
+    </div>
+  );
+}

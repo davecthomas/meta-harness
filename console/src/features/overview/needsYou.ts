@@ -36,8 +36,9 @@ export interface ServerNeed extends Need {
   held_by?: string;
 }
 
-// One thing Muxxy did on its own, as the planner serves it: what it is about, what happened, where to read
-// more (a console path, or a page outside it), and when.
+// One thing that happened that a sysadmin should know, as the planner serves it: what it is about, what
+// happened (or nothing more), where to read more (a console path, or a page outside it), whether it shows as a
+// notification the moment it arrives, and when.
 export interface InformItem {
   key: string;
   kind: string;
@@ -46,6 +47,7 @@ export interface InformItem {
   said?: Partial<Served>;
   to: string;
   href: string;
+  notify?: boolean;
   at: string;
 }
 
@@ -121,7 +123,7 @@ export function needsYouNote(items: NeedsYouItem[] | null): string {
 
 // The list every page shares (data.ts): read once, and told to whoever is showing it.
 // items: what needs the operator. waiting: what would, were an outside system not holding it.
-// informs: what Muxxy did on its own, for a sysadmin, which asks nothing. Marking one read is a send
+// informs: what happened that a sysadmin should know, which asks nothing. Marking one read is a send
 // (api.markInformsRead) whose answer takes it out of this list.
 type Held = { items: NeedsYouItem[]; waiting: NeedsYouItem[]; informs: InformItem[] };
 

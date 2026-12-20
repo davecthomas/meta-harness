@@ -1254,6 +1254,23 @@ REGISTRY: list[EventType] = [
         _object({"email": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"}}, ["email", "to"]),
     ),
     EventType("user_deprovisioned", 1, _object({"email": {"type": "string"}}, ["email"])),
+    # A user signed in for the first time since they were invited (planner/users.py signed_in). Every sysadmin's
+    # Inbox tells of it (planner/informs.py). first_name: the one Google gave, or none.
+    EventType(
+        "user_first_sign_in",
+        1,
+        _object({"email": {"type": "string"}, "first_name": {"type": ["string", "null"]}}, ["email"]),
+    ),
+    # A notice came due for one person (planner/notices.py), such as the celebration of their first merged pull
+    # request. owner: the person, whose console alone is told (owners.event_clause); kind and key: which notice.
+    EventType(
+        "user_notice_due",
+        1,
+        _object(
+            {"owner": {"type": "string"}, "kind": {"type": "string"}, "key": {"type": "string"}},
+            ["owner", "kind", "key"],
+        ),
+    ),
     # A user set or removed their own model provider key. The key itself is never in an event
     EventType("user_key_set", 1, _object({"provider": {"type": "string"}}, ["provider"])),
     EventType("user_key_removed", 1, _object({"provider": {"type": "string"}}, ["provider"])),
@@ -2292,9 +2309,13 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "turn_finished": (),
     "turn_started": (),
     "user_deprovisioned": ("users",),
+    # A first sign-in shows on the Users page and in every sysadmin's Inbox (planner/informs.py).
+    "user_first_sign_in": ("users", "needs"),
     "user_invited": ("users",),
     "user_key_removed": ("account", "needs"),
     "user_key_set": ("account", "needs"),
+    # The person's notices due, which the console reads to celebrate a milestone (planner/notices.py).
+    "user_notice_due": ("notices",),
     "user_role_changed": ("users",),
     "user_settings_changed": ("account", "needs"),
     "user_tracker_removed": ("account",),
@@ -2328,6 +2349,8 @@ CHANGED = (
     "users",
     # System health's problems and what it did about them.
     "health",
+    # What the console tells the signed-in person once: a celebration of a milestone, or a notice.
+    "notices",
 )
 # The kinds every console shows, whoever owns the work. An event that names one reaches every stream that asks
 # for what changed, which is sent no payload (owners.event_clause).
