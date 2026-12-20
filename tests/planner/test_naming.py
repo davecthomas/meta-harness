@@ -74,15 +74,19 @@ def test_each_goals_unnamed_tasks_are_named_in_one_call_that_is_told_the_names_t
     assert events.events[2][1]["goal_id"] == ""
 
 
-def test_a_name_too_long_is_cut_to_fit_and_an_empty_one_leaves_the_task_for_the_next_try():
+def test_a_name_too_long_or_cut_mid_phrase_gets_no_name_and_an_empty_one_leaves_the_task_for_the_next_try():
     tasks = Tasks([_task("t-1"), _task("t-2")])
 
     async def namer(batch, taken):
         return {"t-1": "The very long descriptive name of this particular task", "t-2": " "}, "claude:m", "0"
 
-    assert asyncio.run(naming.name_unnamed(tasks, Events(), namer)) == 1
-    assert tasks.named == {"t-1": "The very long descriptive"}
+    assert asyncio.run(naming.name_unnamed(tasks, Events(), namer)) == 0
+    assert tasks.named == {}
     assert naming.fit("Hint text contrast.") == "Hint text contrast"
+    assert naming.fit("Group plan tasks by") is None
+    assert naming.fit("Show task size and") is None
+    assert naming.fit("One two three four five") is None
+    assert naming.fit("Plan view stage") == "Plan view stage"
     assert naming.fit("Supercalifragilisticexpialidocious-name") is None
 
 
@@ -158,3 +162,11 @@ def test_a_short_name_goes_through_the_writing_pass_like_a_title(monkeypatch):
 
     names, _, _ = asyncio.run(naming.write([_task("t-1")], [], httpx.MockTransport(handler)))
     assert names == {"t-1": "hint contrast"}
+
+
+def test_a_stored_name_that_ends_on_a_joining_word_is_found_for_a_new_name():
+    from meta_harness.tasks import store
+
+    assert store.ends_on_joining_word("Group plan tasks by.")
+    assert store.ends_on_joining_word("Plan view stage AND")
+    assert not store.ends_on_joining_word("Hint text contrast")

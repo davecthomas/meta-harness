@@ -98,13 +98,10 @@ async def write(
 
 
 def fit(name: str) -> str | None:
-    """A model's name made to fit: cut to the most words and characters a name may have. None when nothing
-    usable is left, so the task is asked about again."""
-    words = " ".join(str(name or "").split()).split()[: task_store.NAME_WORDS]
-    while words and len(" ".join(words)) > task_store.NAME_CHARS:
-        words.pop()
+    """A model's name as written, when it fits: within the most words and characters a name may have and not
+    ending on a joining word. None otherwise, and the task is asked about again. A name is never cut."""
     try:
-        return task_store.clean_name(" ".join(words))
+        return task_store.clean_name(name)
     except task_store.TaskError:
         return None
 
