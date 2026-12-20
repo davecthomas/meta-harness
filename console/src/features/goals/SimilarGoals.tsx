@@ -6,8 +6,9 @@ import { useAction } from "../../action";
 import { api, goalLabel, goalStatus, type GoalShown } from "../../api";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
-import { StatusBadge, SubTitle, when } from "../../components/ui";
+import { StatusBadge, SubTitle } from "../../components/ui";
 import { useLatestAction } from "./useLatestAction";
+import { dateTimeWithZone, share } from "../../display";
 
 // The open goals a new goal's description is close to (docs/technical-design.md), so an operator does not
 // start the same work twice. The planner compares; this shows the closest few under the description, each with
@@ -29,7 +30,7 @@ export const WAIT_MS = 2000;
 // A description shorter than this says too little to compare; the planner holds the same line.
 export const MIN_CHARS = 40;
 
-const percent = (score: number) => `${Math.round(score * 100)}% similar`;
+const similar = (score: number) => `${share(score)} similar`;
 
 export interface Similar {
   // The similar goals, for under the description. Null when there is nothing to show.
@@ -54,7 +55,7 @@ function SimilarRow({ goal, onNotDuplicate }: { goal: SimilarGoal; onNotDuplicat
           <Text size="sm" fw={500} style={{ overflowWrap: "anywhere" }}>{goal.title}</Text>
           <Group gap="xs">
             <StatusBadge status={goalStatus(goal)} label={goalLabel(goal)} />
-            <Text size="xs" c="dimmed">since {when(goal.since)} · {percent(goal.score)}</Text>
+            <Text size="xs" c="dimmed">since {dateTimeWithZone(goal.since)} · {similar(goal.score)}</Text>
           </Group>
         </Stack>
         <Group gap="xs">

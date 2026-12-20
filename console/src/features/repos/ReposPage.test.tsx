@@ -64,7 +64,7 @@ test("each repo shows its checks on the main branch, what last went live and its
   expect(red.getByTestId("repo-base").textContent).toBe("1 check fails on the default branch, a fix is running");
   expect(red.getByText("npm test")).toBeTruthy();
   expect(red.getByText('on commit 4c1e9d0, found while working on "Add CSV export"')).toBeTruthy();
-  expect(red.getByText("Usually 8m 20s")).toBeTruthy();
+  expect(red.getByText("Usually 8 min 20 s")).toBeTruthy();
   expect(red.getByText("integration tests was run again 4 times this week")).toBeTruthy();
   // The goals are a list of goals, each a link with its status, under a title that says what they are.
   const goals = within(red.getByTestId("repo-goals-acme/api"));

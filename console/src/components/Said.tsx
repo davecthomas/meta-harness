@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { formal, say, sayServed, type Ref, type Served } from "../said";
 import { TaskName } from "./TaskName";
 import { IssueLink, PrLink } from "./ui";
+import { timeWithZone } from "../display";
 
 // What a line says in place of a text the cleaning left nothing of, so it never ends at a colon. The text as written
 // is one click away, as for any other sentence.
@@ -165,7 +166,7 @@ function local(text: string, until?: string | null): string {
   const at = new Date(until);
   if (Number.isNaN(at.getTime())) return text;
   const utc = `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")} UTC`;
-  return text.replace(utc, at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" }));
+  return text.replace(utc, timeWithZone(at));
 }
 
 // The one fold for text as written: a recorded reason, a model's id, an error's message. Closed until opened.

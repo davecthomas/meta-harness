@@ -8,6 +8,7 @@ import { TAGLINE } from "../../brand/Splash";
 import { ActionButton } from "../../components/ActionButton";
 import { useAction } from "../../action";
 import { useMayChange } from "../../access";
+import { date } from "../../display";
 
 // The invite an admin sends a new user. This deployment sends no email itself, so the invite goes out from
 // the admin's own mailbox, from a person the invited user knows: the dialog shows the email as it will look,
@@ -303,7 +304,7 @@ export function InviteEmailEditor() {
           </Group>
           {done && <Text size="sm" data-testid="invite-email-saved">{done}</Text>}
           <Text size="xs" c="dimmed" data-testid="invite-email-source">
-            {saved.shipped ? "This is the text Muxxy came with." : `Last saved by ${saved.saved_by}${saved.saved_at ? ` on ${new Date(saved.saved_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : ""}.`}
+            {saved.shipped ? "This is the text Muxxy came with." : `Last saved by ${saved.saved_by}${saved.saved_at ? ` on ${date(saved.saved_at)}` : ""}.`}
           </Text>
         </Stack>
         <Stack gap={4}>

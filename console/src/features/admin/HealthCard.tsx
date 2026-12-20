@@ -10,14 +10,12 @@ import { ConfirmButton } from "../../components/ConfirmButton";
 import { Said } from "../../components/Said";
 import { StateLabel, type State } from "../../components/StateLabel";
 import { TaskName } from "../../components/TaskName";
-import { when } from "../../components/ui";
 import type { HealthList, HealthPlace, HealthProblem } from "./api";
 import { covered, sentences } from "../../covered";
-import { shortWhen } from "./healthTime";
 import { HealthTrend } from "./HealthTrend";
 import type { Run } from "../../action";
 import { ActionMenu } from "../../components/ActionMenu";
-import { usd } from "../../money";
+import { dateTimeWithZone, money, timeOrDay } from "../../display";
 import { HEALTH } from "./healthCommands";
 import { SELF_HEALING_START } from "../goals/steps/sources";
 import { useAccess } from "../../access";
@@ -98,7 +96,7 @@ function Standing({ problem }: { problem: HealthProblem }) {
   // The planner's badge for a suggested problem: Fix first is the loudest, Watching the quietest.
   const state: State = problem.standing === "Fix first" ? "attention" : problem.standing === "Watching" ? "info" : stateTone;
   const label = problem.dismissed
-    ? <span title={until ? when(until) : undefined}><StateLabel state="info">{until ? `Dismissed until ${shortWhen(until)}` : "Dismissed for good"}</StateLabel></span>
+    ? <span title={until ? dateTimeWithZone(until) : undefined}><StateLabel state="info">{until ? `Dismissed until ${timeOrDay(until)}` : "Dismissed for good"}</StateLabel></span>
     : problem.applies === false
     ? <StateLabel state="good">No longer applies</StateLabel>
     : <StateLabel state={state}>{issue && problem.state === "filed" ? "Filed as" : problem.standing || words}</StateLabel>;
@@ -270,7 +268,7 @@ function Place({ place, list, commit, logs, dimmed, counted }: { place: HealthPl
         {counted && (
           <Text size="xs" c="dimmed">
             {`${place.counts.week} in the last week · last seen `}
-            <span title={when(place.last_seen)}>{shortWhen(place.last_seen)}</span>
+            <span title={dateTimeWithZone(place.last_seen)}>{timeOrDay(place.last_seen)}</span>
           </Text>
         )}
       </Group>
@@ -285,16 +283,16 @@ function Seen({ problem }: { problem: HealthProblem }) {
   return (
     <Text size="xs" c="dimmed" data-testid="health-seen">
       {`${counts.week} in the last week · ${counts.day} in the last day · ${counts.hour} in the last hour · first seen `}
-      <span title={when(problem.first_seen)}>{shortWhen(problem.first_seen)}</span>
+      <span title={dateTimeWithZone(problem.first_seen)}>{timeOrDay(problem.first_seen)}</span>
       {" · last seen "}
-      <span title={when(problem.last_seen)}>{shortWhen(problem.last_seen)}</span>
+      <span title={dateTimeWithZone(problem.last_seen)}>{timeOrDay(problem.last_seen)}</span>
     </Text>
   );
 }
 
 // A time on one line, with its full date in the tooltip.
 function At({ iso }: { iso: string | null }) {
-  return iso ? <> <span title={when(iso)}>{shortWhen(iso)}</span></> : null;
+  return iso ? <> <span title={dateTimeWithZone(iso)}>{timeOrDay(iso)}</span></> : null;
 }
 
 // A merged fix on one line: its pull request and the task that merged it, its deploy or what that waits for, and its
@@ -333,8 +331,8 @@ function Refiled({ problem }: { problem: HealthProblem }) {
   if (problem.refiled === "regressed") {
     const times = problem.regressed.seen === 1 ? "once" : `${problem.regressed.seen} times`;
     const at = problem.regressed.at;
-    const first = at ? `, first ${shortWhen(at)}` : "";
-    return <span title={at ? when(at) : undefined}><StateLabel state="attention">{`Came back ${times} after its fix was deployed${first}`}</StateLabel></span>;
+    const first = at ? `, first ${timeOrDay(at)}` : "";
+    return <span title={at ? dateTimeWithZone(at) : undefined}><StateLabel state="attention">{`Came back ${times} after its fix was deployed${first}`}</StateLabel></span>;
   }
   if (problem.refiled === "stale") return <StateLabel state="attention">Its fix merged and never deployed</StateLabel>;
   return null;
@@ -446,7 +444,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
             reader's own time, as the card's counts say it. */}
         {over && (
           <Text size="sm" data-testid="health-applies" style={BREAKS}>
-            {problem.applies_reason ? `${problem.applies_reason}.` : `Not seen since ${shortWhen(problem.last_seen)}.`}
+            {problem.applies_reason ? `${problem.applies_reason}.` : `Not seen since ${timeOrDay(problem.last_seen)}.`}
           </Text>
         )}
         {/* The planner's few plain sentences on it, first, when it wrote them: model text, drawn through Said. */}
@@ -474,7 +472,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         {problem.fix && <Fix fix={problem.fix} task={problem.task_id} error={problem.fix_error} />}
         {problem.tasks.length > 0 && Number(problem.tasks_usd ?? 0) > 0 && (
           <Text size="xs" c="dimmed" data-testid="health-tasks-usd">
-            {`${problem.tasks.length} ${problem.tasks.length === 1 ? "task" : "tasks"} named here spent ${usd(problem.tasks_usd)}`}
+            {`${problem.tasks.length} ${problem.tasks.length === 1 ? "task" : "tasks"} named here spent ${money(problem.tasks_usd)}`}
           </Text>
         )}
         <Names ids={[...problem.tasks, ...problem.goals]} />

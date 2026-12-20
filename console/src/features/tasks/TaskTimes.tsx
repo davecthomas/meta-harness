@@ -4,7 +4,7 @@ import { TIPS } from "../help/tips";
 import { Text } from "@mantine/core";
 import type { ReactNode } from "react";
 import type { MhEvent, Task } from "../../api";
-import { when } from "../../components/ui";
+import { dateTimeWithZone } from "../../display";
 
 // When the task reached its status: the time of its newest status change, if that change was to this status. A
 // change the page has not read yet leaves it unknown rather than naming an older one. updated_at is not used: any
@@ -23,7 +23,7 @@ export function endedAt(events: MhEvent[], status: string): string | null {
 export function taskTimeFacts(task: Pick<Task, "created_at" | "status" | "ended">, events: MhEvent[]): ([string, ReactNode] | [string, ReactNode, string])[] {
   const at = task.ended ? endedAt(events, task.status) : null;
   return [
-    ["Created", <Text size="sm" data-testid="task-created">{when(task.created_at)}</Text>],
-    ["Completed", <Text size="sm" data-testid="task-completed" c={at ? undefined : "dimmed"}>{at ? when(at) : "Not yet"}</Text>, TIPS.completed],
+    ["Created", <Text size="sm" data-testid="task-created">{dateTimeWithZone(task.created_at)}</Text>],
+    ["Completed", <Text size="sm" data-testid="task-completed" c={at ? undefined : "dimmed"}>{at ? dateTimeWithZone(at) : "Not yet"}</Text>, TIPS.completed],
   ];
 }

@@ -5,7 +5,7 @@ import { useData } from "../../data";
 import { Anchor, Button, Group, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
-import { SubTitle, when } from "../../components/ui";
+import { SubTitle } from "../../components/ui";
 import { NeedButton } from "../goals/needActions";
 import { useGoalNeeds, useWaitingGoals } from "./needsYou";
 import { WaitsOnOutside } from "../../components/Outside";
@@ -15,6 +15,7 @@ import { SettingLink } from "../../components/SettingLink";
 import { ActionButton } from "../../components/ActionButton";
 import { useAction, type Run } from "../../action";
 import type { GoalAction, ReportItem, SuggestedAction, WorkAnswer } from "./api";
+import { dateTimeWithZone } from "../../display";
 
 const VISIT_KEY = "mh:overview:last-visit";
 // On a first visit, with no mark stored, the report covers the last day. The server writes a new report only
@@ -137,7 +138,7 @@ export function WorkReport() {
       <Stack gap="xs">
         <Group justify="space-between" align="baseline">
           <Title order={2} size="h4">Report on all goals</Title>
-          {report && <Text size="xs" c="dimmed" data-testid="work-report-written">Written {when(report.written_at)}</Text>}
+          {report && <Text size="xs" c="dimmed" data-testid="work-report-written">Written {dateTimeWithZone(report.written_at)}</Text>}
         </Group>
         {failed && <Text size="sm" c="red" role="alert">Could not refresh the report: {failed}.{report ? " The last report is still shown below." : ""}</Text>}
         {!found && !failed && <Text size="sm" c="dimmed">Loading…</Text>}

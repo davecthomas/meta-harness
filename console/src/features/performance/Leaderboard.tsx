@@ -3,7 +3,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Card, Group, Modal, Stack, Table, Text } from "@mantine/core";
 import symbol from "../../brand/muxxy-symbol-small.svg";
 import type { Board, BoardRow } from "./api";
-import { dollarHours } from "../../money";
+import { cssPercent, dollarHours, number } from "../../display";
 
 // Where Muxxy's dollar-hours per successful task stands among measured harness and model pairs: its rank as a
 // big number, the whole board in a dialog with Muxxy in its place, and every figure on one line, on a
@@ -65,12 +65,12 @@ export function BoardChart({ board, own = false }: { board: Board; own?: boolean
                 {!phone && name}
                 <div style={{ position: "relative", flex: 1, height: 16, borderLeft: "1px solid var(--mantine-color-default-border)" }}>
                   {ticks.slice(1).map((tick) => (
-                    <div key={tick} aria-hidden style={{ position: "absolute", left: `${along(tick, ticks) * 100}%`, top: 0, bottom: 0, borderLeft: "1px dashed var(--mantine-color-default-border)" }} />
+                    <div key={tick} aria-hidden style={{ position: "absolute", left: cssPercent(along(tick, ticks) * 100), top: 0, bottom: 0, borderLeft: "1px dashed var(--mantine-color-default-border)" }} />
                   ))}
                   <div
                     style={{
                       position: "absolute", left: 0, top: 3, height: 10, borderRadius: 2,
-                      width: `max(3px, ${along(row.value, ticks) * 100}%)`,
+                      width: `max(3px, ${cssPercent(along(row.value, ticks) * 100)})`,
                       background: row.muxxy ? "var(--mantine-color-violet-5)" : "var(--mantine-color-gray-6)",
                     }}
                   />
@@ -84,8 +84,8 @@ export function BoardChart({ board, own = false }: { board: Board; own?: boolean
           <div style={{ width: side, flex: "none" }} />
           <div style={{ position: "relative", flex: 1, height: 16 }}>
             {ticks.map((tick) => (
-              <Text key={tick} size="xs" c="dimmed" style={{ position: "absolute", left: `${along(tick, ticks) * 100}%`, transform: "translateX(-50%)" }}>
-                {tick >= 1 ? tick : tick.toString()}
+              <Text key={tick} size="xs" c="dimmed" style={{ position: "absolute", left: cssPercent(along(tick, ticks) * 100), transform: "translateX(-50%)" }}>
+                {number(tick)}
               </Text>
             ))}
           </div>
@@ -112,7 +112,7 @@ export function RankCard({ board, own = false }: { board: Board; own?: boolean }
         {mine && board.multiple_of_best !== null
           ? board.rank === 1
             ? `The cheapest, at ${dollarHours(mine.value)}`
-            : `${dollarHours(mine.value)}, ${board.multiple_of_best >= 10 ? Math.round(board.multiple_of_best) : board.multiple_of_best.toFixed(1)} times the cheapest`
+            : `${dollarHours(mine.value)}, ${number(board.multiple_of_best, board.multiple_of_best >= 10 ? 0 : 1)} times the cheapest`
           : own
             ? "None of your tasks finished in this range, so there is nothing to rank"
             : "No task finished in this range, so there is nothing to rank"}

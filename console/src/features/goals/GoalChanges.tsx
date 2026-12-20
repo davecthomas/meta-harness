@@ -2,7 +2,7 @@
 
 import { Stack, Text } from "@mantine/core";
 import type { GoalChange } from "../../api";
-import { when } from "../../components/ui";
+import { dateTimeWithZone } from "../../display";
 
 // What people asked to change on the goal, oldest first: who asked, when, and the plan version that took it in.
 export function GoalChanges({ changes }: { changes: GoalChange[] }) {
@@ -14,7 +14,7 @@ export function GoalChanges({ changes }: { changes: GoalChange[] }) {
         <Stack key={`${change.at}-${index}`} gap={2}>
           <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{change.text}</Text>
           <Text size="xs" c="dimmed">
-            {change.by}, {when(change.at)}.{" "}
+            {change.by}, {dateTimeWithZone(change.at)}.{" "}
             {change.plan_version === null ? "Waiting for the planning run" : `Plan version ${change.plan_version} took it in`}
           </Text>
         </Stack>

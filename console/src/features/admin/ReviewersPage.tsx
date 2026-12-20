@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { DataTable, Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
-import { usd } from "../../money";
+import { money, share } from "../../display";
 import { candidateName } from "../tasks/path";
 import type { ReviewerRow } from "./api";
 import { useData } from "../../data";
@@ -26,7 +26,7 @@ const RANGES = [
 // The share of a reviewer's judged findings that were fixed: what its findings were worth.
 function fixedShare(row: ReviewerRow): string {
   const judged = row.fixed + row.not_fixed + row.dismissed;
-  return judged ? `${Math.round((100 * row.fixed) / judged)}%` : "Not known yet";
+  return judged ? share(row.fixed / judged) : "Not known yet";
 }
 
 export function ReviewersPage() {
@@ -71,7 +71,7 @@ export function ReviewersPage() {
               <Table.Td>{row.dismissed}</Table.Td>
               <Table.Td>{row.never_judged}</Table.Td>
               <Table.Td>{fixedShare(row)}</Table.Td>
-              <Table.Td>{usd(Number(row.cost_usd))}</Table.Td>
+              <Table.Td>{money(Number(row.cost_usd))}</Table.Td>
             </Table.Tr>
           ))}
         </DataTable>

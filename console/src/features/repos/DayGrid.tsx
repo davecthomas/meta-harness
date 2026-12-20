@@ -2,6 +2,7 @@
 
 import { Box, Stack, Text, Tooltip } from "@mantine/core";
 import type { ActivityDay } from "./api";
+import { longDate } from "../../display";
 
 // The counts a day holds, each with the sentence a popup gives it.
 export const COUNT_LINES = [
@@ -30,14 +31,13 @@ const key = (d: Date): string =>
 const sum = (day: ActivityDay | undefined): number => (day ? COUNT_LINES.reduce((n, c) => n + day[c.key], 0) : 0);
 // 0 for a day with nothing, and 1 to 4 by how it compares with the busiest day.
 export const levelOf = (count: number, busiest: number): number => (count > 0 && busiest > 0 ? Math.ceil((4 * count) / busiest) : 0);
-const long = (d: Date): string => d.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 
 function Popup({ date, day }: { date: Date; day: ActivityDay | undefined }) {
   const lines = COUNT_LINES.filter((c) => day && day[c.key] > 0);
-  if (!lines.length) return <Text size="xs">No activity on {long(date)}</Text>;
+  if (!lines.length) return <Text size="xs">No activity on {longDate(date)}</Text>;
   return (
     <Stack gap={2}>
-      <Text size="xs" fw={600}>{long(date)}</Text>
+      <Text size="xs" fw={600}>{longDate(date)}</Text>
       {lines.map((c) => <Text key={c.key} size="xs">{c.label}: {day![c.key]}</Text>)}
     </Stack>
   );
@@ -82,7 +82,7 @@ export function DayGrid({ days, year, today }: { days: ActivityDay[]; year: numb
               <Box
                 tabIndex={0}
                 role="img"
-                aria-label={`${long(d)}: ${count} ${count === 1 ? "action" : "actions"}`}
+                aria-label={`${longDate(d)}: ${count} ${count === 1 ? "action" : "actions"}`}
                 data-testid={`day-${key(d)}`}
                 data-level={level}
                 style={{ ...place, background: `var(--day-${level})` }}

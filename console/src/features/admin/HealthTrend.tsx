@@ -1,5 +1,6 @@
 import { Box, Group, Text, VisuallyHidden } from "@mantine/core";
 import type { HealthProblem } from "./api";
+import { decimal } from "../../display";
 
 // A problem's week on its card: a line with a shaded area in six-hour steps, a dashed mark where its fix deployed,
 // and the planner's one word on its course with the rates behind it (health/trend.py). The card decides nothing.
@@ -16,7 +17,7 @@ export function HealthTrend({ trend }: { trend: NonNullable<HealthProblem["trend
   const top = Math.max(1, ...points);
   const x = (i: number) => (points.length > 1 ? (i / (points.length - 1)) * WIDTH : 0);
   const y = (v: number) => HEIGHT - 2 - (v / top) * (HEIGHT - 4);
-  const line = points.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const line = points.map((v, i) => `${i ? "L" : "M"}${decimal(x(i), 1)},${decimal(y(v), 1)}`).join(" ");
   const area = `${line} L${WIDTH},${HEIGHT} L0,${HEIGHT} Z`;
   const fix = trend.fix_at === null || trend.fix_at === undefined ? null : x(trend.fix_at);
   return (

@@ -1,6 +1,6 @@
 import type { Goal } from "../../api";
 import { budgetOf } from "./budget";
-import { usd } from "../../money";
+import { money, percent } from "../../display";
 
 // A goal's cost against its budget, for the Goals page: what it has cost, how much of its budget that is, and
 // the words for where it stands, as its goal page would say them.
@@ -31,8 +31,8 @@ export function budgetLine(goal: CostRow): string {
   if (cost === null) return "used: unknown";
   if (budgetOf(goal).state === "blocked") return "stopped at its budget";
   const over = cost - Number(goal.max_usd);
-  if (over > 0) return `over by ${usd(over)}`;
-  return `${Math.round(usedPercent(goal) ?? 0)}% used`;
+  if (over > 0) return `over by ${money(over)}`;
+  return `${percent(usedPercent(goal) ?? 0)} used`;
 }
 
 export type SortKey = "newest" | "cost" | "used";

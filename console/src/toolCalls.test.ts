@@ -38,8 +38,8 @@ describe("tool calls", () => {
   });
 
   it("writes a model call short", () => {
-    expect(modelCallText({ model: "m", input_tokens: 74498, output_tokens: 520, usd: 0.02, latency_ms: 3801 })).toBe("74k in · 520 out · $0.02 · 4s");
-    expect(modelCallText({ model: "m", input_tokens: 1, output_tokens: 1, usd: 0.02, latency_ms: 300 })).toContain("<1s");
-    expect(modelCallText({ latency_ms: 40, error: "boom" })).toBe("model call failed after 40ms: boom");
+    expect(modelCallText({ model: "m", input_tokens: 74498, output_tokens: 520, usd: 0.02, latency_ms: 3801 })).toBe("74K in · 520 out · $0.02 · 4 s");
+    expect(modelCallText({ model: "m", input_tokens: 1, output_tokens: 1, usd: 0.02, latency_ms: 300 })).toContain("<1 s");
+    expect(modelCallText({ latency_ms: 40, error: "boom" })).toBe("model call failed after <1 s: boom");
   });
 });

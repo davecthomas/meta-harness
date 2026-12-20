@@ -33,7 +33,8 @@ export function SimilarGoalsSettings({ staging: s }: { staging: Staging }) {
             min={0}
             max={100}
             decimalScale={0}
-            suffix="% similar or more"
+            unit="percent"
+            suffix=" similar or more"
             changed={changed(s, ["similar_goals", "cutoff"])}
             reasons={s.reasons("similar_goals.cutoff")}
             readOnly={s.readOnly}

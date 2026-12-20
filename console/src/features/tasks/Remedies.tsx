@@ -8,7 +8,7 @@ import { described } from "../../commands";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ActionButton } from "../../components/ActionButton";
 import { PartlyDone, type Run } from "../../action";
-import { usd } from "../../money";
+import { money } from "../../display";
 import { TASK } from "./taskCommands";
 
 // The actions a diagnosis offers where its message covers tasks that failed the same way: Retry for all of
@@ -93,7 +93,7 @@ export function RetryAll({ plan, onChanged }: { plan: Retry[]; onChanged?: () =>
         leftSection={<IconArrowBackUp size={14} />}
         label={done ? "Sent back to the queue" : label}
         title={`${label}?`}
-        says={`Each task runs again with its own spend limit.${known ? ` Together they can spend at most ${usd(total)}.` : ""}`}
+        says={`Each task runs again with its own spend limit.${known ? ` Together they can spend at most ${money(total)}.` : ""}`}
         confirm={label}
         onConfirm={async (run) => {
           await retryEach(run, plan, onChanged);
@@ -127,7 +127,7 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, o
   };
 
   const one = plan[0]?.limit;
-  const label = tasks.length > 1 ? `Retry all ${tasks.length}` : more ? (one === undefined ? "Retry with double the limit" : `Retry with ${usd(one)}`) : "Retry";
+  const label = tasks.length > 1 ? `Retry all ${tasks.length}` : more ? (one === undefined ? "Retry with double the limit" : `Retry with ${money(one)}`) : "Retry";
   const raisesManyLimits = more && tasks.length > 1;
   const total = raisesManyLimits ? plan.reduce((sum, p) => sum + (p.limit ?? 0), 0) : 0;
   const config = CONFIG_TAB[diagnosis.kind] ?? ["ai_models", "AI models"];
@@ -142,7 +142,7 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, o
           leftSection={<IconArrowBackUp size={14} />}
           label={sent ? "Sent back to the queue" : label}
           title="Retry with higher spend limits?"
-          says={`Retry ${tasks.length} tasks with spend limits that add up to ${usd(total)}, double what they had.`}
+          says={`Retry ${tasks.length} tasks with spend limits that add up to ${money(total)}, double what they had.`}
           confirm={label}
           onConfirm={retry}
         />
@@ -161,7 +161,7 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, o
       {diagnosis.remedies.includes("issue") && url && (
         <Anchor href={url} target="_blank" size="sm">Edit the issue in {trackerTitle(issueRef ? issueRef.split(":")[0] : "github")}</Anchor>
       )}
-      {retries && tasks.length === 1 && !sent && one !== undefined && <Text size="xs" c="dimmed">Each retry can spend up to {usd(one)}.</Text>}
+      {retries && tasks.length === 1 && !sent && one !== undefined && <Text size="xs" c="dimmed">Each retry can spend up to {money(one)}.</Text>}
       {retries && waits && !sent && <Text size="xs" c="dimmed">{tasks.length > 1 ? "Retry waits for the tasks' spend limits to load." : "Retry waits for the task's spend limit to load."}</Text>}
     </Group>
   );

@@ -3,7 +3,7 @@ import { IconCloudOff } from "@tabler/icons-react";
 import { api, goalStatus, type Goal, type OutsideSystem } from "../api";
 import { forget as forgetData, readNow, useData } from "../data";
 import { say } from "../said";
-import { when } from "./ui";
+import { dateTimeWithZone } from "../display";
 
 // A system outside Muxxy that is down (GitHub Actions, a model provider): one notice over every page, and one
 // calm state for whatever waits on it. The scheduler's kill switch has the same shape (KillSwitch.tsx): one
@@ -87,7 +87,7 @@ export function heldWords(held: number): string {
 
 // One line for a system that is down: what that means here, since when, and where its own status is.
 export function noticeWords(system: OutsideSystem): string {
-  return `${say(system.says)} Since ${when(system.since)}.${system.held > 0 ? ` ${heldWords(system.held)}` : ""}`;
+  return `${say(system.says)} Since ${dateTimeWithZone(system.since)}.${system.held > 0 ? ` ${heldWords(system.held)}` : ""}`;
 }
 
 // Over every page while an outside system is down: one calm line for each. Nothing while all are up.

@@ -4,8 +4,8 @@ import { TIPS } from "../help/tips";
 import { type ReactNode } from "react";
 import { Badge, Group, Stack, Text, Title } from "@mantine/core";
 import { trackerTitle, type Goal } from "../../api";
-import { Facts, when } from "../../components/ui";
-import { usd } from "../../money";
+import { Facts } from "../../components/ui";
+import { dateTimeWithZone, money } from "../../display";
 import { RepoMarker } from "../repos/RepoMarker";
 import { AUTONOMY, autonomyOf } from "./autonomy";
 import { BudgetRow, spentOf } from "./budget";
@@ -101,13 +101,13 @@ export function GoalSummary({ goal, changes }: { goal: Goal; changes: boolean })
                 [
                   "Budget",
                   <Stack gap={2}>
-                    <Text size="sm">Spent {usd(spentOf(goal))}</Text>
+                    <Text size="sm">Spent {money(spentOf(goal))}</Text>
                     <BudgetRow goal={goal} readOnly={!changes} />
                   </Stack>,
                   TIPS.budget,
                 ],
               ] as [string, ReactNode, string][])),
-          ["Started", <Text size="sm">{goal.started_at ? when(goal.started_at) : "Not started"}</Text>],
+          ["Started", <Text size="sm">{goal.started_at ? dateTimeWithZone(goal.started_at) : "Not started"}</Text>],
         ]}
       />
     </Stack>

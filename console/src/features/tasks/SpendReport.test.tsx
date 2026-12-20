@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { TaskSpend } from "../../api";
 import { theme } from "../../theme";
-import { cachedShare, SpendReport, tokens } from "./SpendReport";
+import { cachedShare, SpendReport } from "./SpendReport";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -72,7 +72,6 @@ test("a task with no finished run says nothing is spent", async () => {
   expect(await screen.findByText("No run has finished yet. To see what a run in progress has cost so far, press Show details above.")).toBeTruthy();
 });
 
-test("token counts are shortened, and the cached share is a whole percent", () => {
-  expect([tokens(8_137_130), tokens(550_224), tokens(900), tokens(null)]).toEqual(["8.1M", "550k", "900", ""]);
+test("the cached share is a whole percent", () => {
   expect([cachedShare(1000, 250), cachedShare(0, 0), cachedShare(1000, null)]).toEqual(["25%", "", ""]);
 });

@@ -7,7 +7,8 @@ import { useData } from "../../../data";
 import { ActionButton } from "../../../components/ActionButton";
 import { ConfirmButton } from "../../../components/ConfirmButton";
 import { Refreshing } from "../../../components/Refreshing";
-import { DataTable, Empty, ErrorAlert, PageHeader, usePageTitle, when } from "../../../components/ui";
+import { DataTable, Empty, ErrorAlert, PageHeader, usePageTitle } from "../../../components/ui";
+import { dateTimeWithZone } from "../../../display";
 
 // The follow-up issues Muxxy filed that wait before their project's pick-up status (GET
 // /v1/trackers/stuck-follow-ups). Some are done or out of date, so nothing moves on its own: a person moves each
@@ -46,7 +47,7 @@ export function StuckFollowUpsPage() {
               </Table.Td>
               <Table.Td><Text size="sm">{issue.title}</Text></Table.Td>
               <Table.Td><Text size="sm">{issue.status || "Not known"}</Text></Table.Td>
-              <Table.Td><Text size="sm">{issue.filed_at ? when(issue.filed_at) : "Not known"}</Text></Table.Td>
+              <Table.Td><Text size="sm">{issue.filed_at ? dateTimeWithZone(issue.filed_at) : "Not known"}</Text></Table.Td>
               <Table.Td><Text size="sm">{issue.pickup_status}</Text></Table.Td>
               <Table.Td>
                 <Group gap="xs" wrap="nowrap">

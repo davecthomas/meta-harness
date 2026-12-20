@@ -9,12 +9,12 @@ import { issueUrl } from "../../api";
 import { useNow } from "../../clock";
 import { RowCards } from "../../components/RowCards";
 import { Said } from "../../components/Said";
-import { DataTable, IssueLink, NameCell, PrLink, StatusBadge, TitleLink, when } from "../../components/ui";
-import { formatRunning } from "../goals/RunningTimer";
+import { DataTable, IssueLink, NameCell, PrLink, StatusBadge, TitleLink } from "../../components/ui";
 import { statusOf } from "./shownStatus";
 import { waitReason } from "./WaitingToStart";
 import { WaitLine, drawsWaitLine } from "./WaitLine";
 import { Holds, rowLevel } from "../../access";
+import { dateTimeWithZone, stopwatch } from "../../display";
 
 // One row of a list of tasks: a task, or an issue that has no task yet.
 export type TaskRow = {
@@ -46,7 +46,7 @@ export function runningTime(t: { run_seconds?: number; running_since?: string | 
   const since = t.running_since ? Date.parse(t.running_since) : NaN;
   const live = Number.isNaN(since) ? 0 : Math.max(0, now - since) / 1000;
   const total = (t.run_seconds ?? 0) + live;
-  return total > 0 || !Number.isNaN(since) ? formatRunning(total) : "–";
+  return total > 0 || !Number.isNaN(since) ? stopwatch(total * 1000) : "–";
 }
 
 const isRunning = (t?: Task | null) => !!t?.running_since;
@@ -122,7 +122,7 @@ export function TaskList(props: {
       pr: t?.pr_url ? <PrLink url={t.pr_url} /> : null,
       ran: t ? <Text size="sm">{runningTime(t, now)}</Text> : null,
       waitsOn: <Stack gap={2}>{(r.dependsOn ?? []).map((d) => <IssueLink key={d} issueRef={d} />)}</Stack>,
-      updated: t ? <Text size="sm" c="dimmed">{when(t.updated_at)}</Text> : null,
+      updated: t ? <Text size="sm" c="dimmed">{dateTimeWithZone(t.updated_at)}</Text> : null,
     };
   }
 

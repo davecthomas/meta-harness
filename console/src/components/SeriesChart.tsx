@@ -3,6 +3,7 @@ import { Button, Group, SegmentedControl, Switch, Text, UnstyledButton } from "@
 import { useElementSize } from "@mantine/hooks";
 import { ChartTable, NumbersTable } from "./ChartTable";
 import { Empty } from "./ui";
+import { dayHour, decimal, hour, month, monthDay, number } from "../display";
 
 // The one chart of figures over time that every page draws: a value per bucket (an hour, a day, a week or a month)
 // for each series, as stacked areas, stacked columns or lines. Over the data go the guides the page asks for: the
@@ -59,15 +60,15 @@ export function axisTicks(max: number): number[] {
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 5, 10].map((m) => m * power).find((s) => s >= rough) ?? 10 * power;
   const ticks = [];
-  for (let t = 0; t < max + step - 1e-9; t += step) ticks.push(Number(t.toFixed(6)));
+  // Rounding each tick to six places keeps a sum such as 0.30000000000000004 off the axis.
+  for (let t = 0; t < max + step - 1e-9; t += step) ticks.push(Math.round(t * 1e6) / 1e6);
   return ticks;
 }
 
+// A bucket's name: its hour with its day, its month, or its day ("Dec 18"; a week by the day it starts).
 export function bucketLabel(iso: string, bucket: string): string {
-  if (bucket === "hour") return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric" });
-  const day = new Date(`${iso}T00:00:00`);
-  if (bucket === "month") return day.toLocaleDateString("en-US", { month: "short", year: "numeric" });
-  return day.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  if (bucket === "hour") return dayHour(iso);
+  return bucket === "month" ? month(iso.slice(0, 10)) : monthDay(iso.slice(0, 10));
 }
 
 // An hour on the axis, in the reader's own time: the day at its midnight, else the hour alone, since the labels
@@ -75,19 +76,13 @@ export function bucketLabel(iso: string, bucket: string): string {
 export function hourMark(iso: string, n: number): string | null {
   const at = new Date(iso);
   if (at.getHours() % (n > 48 ? 24 : 6) !== 0) return null;
-  if (at.getHours() === 0) return at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  return at.toLocaleTimeString("en-US", { hour: "numeric" });
-}
-
-// A day with its year, such as "Nov 28, 2026": where a chart's span starts.
-export function longDay(iso: string): string {
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return at.getHours() === 0 ? monthDay(at) : hour(at);
 }
 
 // A count as text, on the axis, in a popup or the table. The average and the median can fall between two whole
-// numbers.
+// numbers, so they keep one decimal place.
 export function countText(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  return number(value, Number.isInteger(value) ? 0 : 1);
 }
 
 const round = (n: number) => Math.round(n * 10_000) / 10_000;
@@ -183,7 +178,7 @@ function segments(values: (number | null)[], x: (i: number) => number, y: (v: nu
       open = false;
       return;
     }
-    d += `${open ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+    d += `${open ? "L" : "M"}${decimal(x(i), 1)},${decimal(y(v), 1)}`;
     open = true;
   });
   return d;

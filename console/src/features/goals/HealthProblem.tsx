@@ -2,7 +2,7 @@ import { Card, Group, Stack, Text } from "@mantine/core";
 import type { Goal } from "../../api";
 import { Said } from "../../components/Said";
 import { StateLabel } from "../../components/StateLabel";
-import { when } from "../../components/ui";
+import { dateTimeWithZone } from "../../display";
 
 // Where the problem stands, in words (docs/technical-design.md, State).
 const STATE: Record<string, string> = {
@@ -31,7 +31,7 @@ export function HealthProblem({ goal }: { goal: Pick<Goal, "health_problem"> }) 
         </Group>
         <Said raw={problem.message} />
         <Text size="sm" c="dimmed">
-          {`The ${problem.service} logged it ${times} this week, last on ${when(problem.last_seen)}. It is ${STATE[problem.state] ?? problem.state}.`}
+          {`The ${problem.service} logged it ${times} this week, last on ${dateTimeWithZone(problem.last_seen)}. It is ${STATE[problem.state] ?? problem.state}.`}
         </Text>
       </Stack>
     </Card>

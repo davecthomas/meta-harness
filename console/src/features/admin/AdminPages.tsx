@@ -2,10 +2,11 @@ import { useState } from "react";
 import { Alert, Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Decisions } from "./Decisions";
 import { api, type MhEvent } from "../../api";
-import { DataTable, ErrorAlert, Facts, PageHeader, when, usePageTitle } from "../../components/ui";
+import { DataTable, ErrorAlert, Facts, PageHeader, usePageTitle } from "../../components/ui";
 import { Details } from "../../components/Said";
 import { Refreshing } from "../../components/Refreshing";
 import { useData } from "../../data";
+import { dateTimeWithZone } from "../../display";
 
 const REPO_URL = "https://github.com/davecthomas/meta-harness";
 
@@ -54,7 +55,7 @@ export function AuditPage() {
         <DataTable head={["When", "Who", "What"]}>
           {events.map((e) => (
             <Table.Tr key={e.event_id}>
-              <Table.Td><Text size="sm" c="dimmed">{when(e.time_utc)}</Text></Table.Td>
+              <Table.Td><Text size="sm" c="dimmed">{dateTimeWithZone(e.time_utc)}</Text></Table.Td>
               <Table.Td><Text size="sm">{e.actor ?? "Muxxy"}</Text></Table.Td>
               <Table.Td>
                 <Text size="sm">{describeAudit(e)}</Text>

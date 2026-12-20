@@ -15,7 +15,7 @@ import { RaiseGoalBudget } from "../goals/budget";
 import type { BudgetResume } from "../goals/api";
 import { useBudgetAnswer } from "./budgetAnswer";
 import { offers } from "./TaskManagerPanel";
-import { usd } from "../../money";
+import { dollarInput, money } from "../../display";
 import { TASK } from "./taskCommands";
 
 // A running task held for budget says so at the top of its page and asks: raise the limit and carry on, or
@@ -76,7 +76,7 @@ export function BudgetHold({ task }: { task: Task }) {
     const answered = await run(max_usd ? described(TASK.raise_limit, { task: task.id, amount: max_usd }) : described(TASK.check_budget, { task: task.id }));
     send(
       max_usd
-        ? `You raised the limit to ${usd(max_usd)}. The task continues at its next step.`
+        ? `You raised the limit to ${money(max_usd)}. The task continues at its next step.`
         : "The task is checking the goal's budget again. It continues at its next step if the budget allows it.",
       answered.updated_at,
     );
@@ -90,7 +90,7 @@ export function BudgetHold({ task }: { task: Task }) {
   // (not in tasks_told) would wait for its own recheck, with no answer to write the hold again: this task is
   // then asked to look again itself, and the alert stays if that fails.
   const goalRaised = (resumed: BudgetResume) => async (run: Run) => {
-    const says = `You raised the goal's budget to ${usd(resumed.to)}. The task continues at its next step.`;
+    const says = `You raised the goal's budget to ${money(resumed.to)}. The task continues at its next step.`;
     if (resumed.tasks_told.includes(task.id)) {
       send(says, task.updated_at);
       reread();
@@ -101,14 +101,14 @@ export function BudgetHold({ task }: { task: Task }) {
       send(says, answered.updated_at);
     } catch (err) {
       // The goal's raise went through, so the failure says so and never that nothing changed (action.ts).
-      throw new PartlyDone(err, `You raised the goal's budget to ${usd(resumed.to)}, but Muxxy could not tell the task to check it again. Press Check the budget again.`);
+      throw new PartlyDone(err, `You raised the goal's budget to ${money(resumed.to)}, but Muxxy could not tell the task to check it again. Press Check the budget again.`);
     }
   };
 
   return (
     <Alert
       color="orange"
-      title={asked ? `Waiting on you: this task needs ${usd(asked.add_usd)} more` : "Waiting on you: this task is out of budget"}
+      title={asked ? `Waiting on you: this task needs ${money(asked.add_usd)} more` : "Waiting on you: this task is out of budget"}
       icon={<IconCoin size={18} />}
       mb="md"
       role="alert"
@@ -140,7 +140,7 @@ export function BudgetHold({ task }: { task: Task }) {
           // The run needs more than one task may spend, so a raise would be refused: say so, with what can be done.
           <Stack gap="sm" data-testid="over-ceiling">
             <Text size="sm">
-              The task needs {asked ? `a limit of ${usd(asked.to_usd)}` : "a higher limit"}. That is more than {asked?.ceiling_usd ? `the ${usd(asked.ceiling_usd)}` : "what"} a single task may spend, so you cannot raise it here.
+              The task needs {asked ? `a limit of ${money(asked.to_usd)}` : "a higher limit"}. That is more than {asked?.ceiling_usd ? `the ${money(asked.ceiling_usd)}` : "what"} a single task may spend, so you cannot raise it here.
               If you end the task, a pull request it opened stays open, and you can retry it later.
             </Text>
             <Group gap="sm" align="center">
@@ -153,13 +153,13 @@ export function BudgetHold({ task }: { task: Task }) {
             {asked && (
               // The request itself, granted in one click: enough for the run that cannot start, in whole dollars.
               <ActionButton action={granting} disabled={busy} data-testid="grant-request" doing="Adding…" run={answer(Number(asked.to_usd))}>
-                Add {usd(asked.add_usd)} (new limit {usd(asked.to_usd)})
+                Add {money(asked.add_usd)} (new limit {money(asked.to_usd)})
               </ActionButton>
             )}
             <NumberInput
               label={asked ? "Or set another limit" : "New spend limit"}
-              description={`The limit is ${usd(current)} now. It covers all of the task's runs.`}
-              prefix="$"
+              description={`The limit is ${money(current)} now. It covers all of the task's runs.`}
+              {...dollarInput()}
               min={0}
               decimalScale={2}
               value={limit}

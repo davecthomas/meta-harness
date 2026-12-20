@@ -1,3 +1,5 @@
+import { decimal } from "../display";
+
 // The octopus's eyes follow the pointer: a slit pupil in each glowing eye, kept inside it, turned toward
 // wherever the pointer is on the page. A small surprise on the splash screens.
 
@@ -77,7 +79,7 @@ export function createEyes(svg: SVGSVGElement): Eyes {
     const k = 1 - Math.exp(-FOLLOW * Math.max(0, dt));
     pupils.forEach((pupil, i) => {
       now[i] = [now[i][0] + (wanted[i][0] - now[i][0]) * k, now[i][1] + (wanted[i][1] - now[i][1]) * k];
-      pupil.setAttribute("transform", `translate(${now[i][0].toFixed(1)} ${now[i][1].toFixed(1)})`);
+      pupil.setAttribute("transform", `translate(${decimal(now[i][0], 1)} ${decimal(now[i][1], 1)})`);
     });
   }
 

@@ -7,8 +7,7 @@ import { buttonLabel, described, type Sends } from "../../commands";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ActionButton } from "../../components/ActionButton";
 import { VoicePanel } from "../../components/Voice";
-import { when } from "../../components/ui";
-import { usd } from "../../money";
+import { dateTimeWithZone, money } from "../../display";
 import { retryLimit } from "./Remedies";
 import { TASK } from "./taskCommands";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
@@ -60,7 +59,7 @@ export function cancelOnTop(task: Pick<Task, "standing">): boolean {
 
 function movesFor(task: Task): Record<string, Move> {
   const served = (move: string): string => task.standing?.labels?.[move] ?? "";
-  const limit = usd(retryLimit(task, false));
+  const limit = money(retryLimit(task, false));
   return {
     merge: {
       label: buttonLabel(TASK.merge),
@@ -178,7 +177,7 @@ export function TaskMoves({ task, moves, onChanged }: { task: Task; moves: strin
           );
         })}
       </Group>
-      {spends && !done && <Text size="xs" c="dimmed">A retry can spend up to {usd(retryLimit(task, false))}.</Text>}
+      {spends && !done && <Text size="xs" c="dimmed">A retry can spend up to {money(retryLimit(task, false))}.</Text>}
     </Stack>
     </Offered>
   );
@@ -202,7 +201,7 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
   const system = heldBy(task);
   if (system) {
     return (
-      <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
+      <VoicePanel who="manager" note={`last checked ${dateTimeWithZone(standing.checked_at)}`} testId="task-manager-panel">
         <WaitsOnOutside system={system} size="lg" />
         <Text size="sm" mt={2} data-owner={stepOwner(task)}><Said served={says} raw={written} inline /></Text>
       </VoicePanel>
@@ -212,11 +211,11 @@ export function TaskManagerPanel({ task, status, children, onChanged }: {
   const yours = standing.owner === "operator";
   const moves = offeredMoves(task).filter((move) => move !== "cancel" || !cancelOnTop(task));
   return (
-    <VoicePanel who="manager" note={`last checked ${when(standing.checked_at)}`} testId="task-manager-panel">
+    <VoicePanel who="manager" note={`last checked ${dateTimeWithZone(standing.checked_at)}`} testId="task-manager-panel">
       <Text fw={650} size={yours || mine ? "lg" : "sm"} lh={1.3} data-owner={stepOwner(task)}>{standing.panel?.opening ?? ""}</Text>
       <Text size="sm" mt={2}><Said served={says} raw={written} inline /></Text>
       {moves.length > 0 && <TaskMoves task={task} moves={moves} onChanged={onChanged} />}
-      {(yours || mine) && <Text size="xs" c="dimmed" mt={6}>It has been this way since {when(standing.since)}. <Anchor component={Link} to="/help#stuck-tasks" size="xs">How I decide</Anchor></Text>}
+      {(yours || mine) && <Text size="xs" c="dimmed" mt={6}>It has been this way since {dateTimeWithZone(standing.since)}. <Anchor component={Link} to="/help#stuck-tasks" size="xs">How I decide</Anchor></Text>}
       {children && <div style={{ marginTop: 12 }}>{children}</div>}
     </VoicePanel>
   );

@@ -11,6 +11,7 @@ import type { Served } from "../../said";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 import type { DescriptionsFound, FoundKey, IssueList } from "./issueFinder";
 import type { SimilarAnswer, SimilarGoal } from "./SimilarGoals";
+import { decimal } from "../../display";
 
 export interface LabelCount {
   label: string;
@@ -803,7 +804,7 @@ export const goalsApi = {
   resumeBudget: (id: string, toUsd?: number) =>
     send<BudgetResume>(`/v1/goals/${id}/resume-budget`, {
       method: "POST",
-      body: JSON.stringify(toUsd === undefined ? {} : { to_usd: toUsd.toFixed(2) }),
+      body: JSON.stringify(toUsd === undefined ? {} : { to_usd: decimal(toUsd, 2) }),
     }, { changes: [{ kinds: ["goal", "task", "spend", "needs"], goal: id }] }),
   // The review of the goal's document; null before its first. Review again reads the document where it lives and
   // reviews it; Accept as it is leaves the open findings open and moves the goal on, and answers the goal's row. Its

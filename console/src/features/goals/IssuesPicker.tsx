@@ -12,15 +12,11 @@ import { close, index, keyOf, keysIn, linksIn, match, namesIssue } from "./findI
 import { PAUSE_MS, finder, useDescriptions, useOpenIssues, useReadKeys, type FoundIssue, type FoundKey } from "./issueFinder";
 import { holderLabel, holderName, isSystemHolder } from "./holder";
 import { READS_AGAIN, useData } from "../../data";
+import { ago } from "../../display";
 
 const PAGE = 50;
 // How many issues the field suggests at once. The table has the rest.
 const SUGGESTED = 20;
-
-function ageText(seconds: number): string {
-  const minutes = Math.max(1, Math.round(seconds / 60));
-  return minutes < 120 ? `${minutes} minute${minutes === 1 ? "" : "s"} ago` : `${Math.round(minutes / 60)} hours ago`;
-}
 
 // What the goal's sizing marks on one of its issues in the list, and Fix with AI for it.
 // It stays mounted once fixed, to say what the fix added.
@@ -345,7 +341,7 @@ export function IssuesPicker(props: {
           <Alert color="yellow" title="The issues could not be read">
             <Stack gap="xs" align="flex-start">
               <Text size="sm">{failed}</Text>
-              {list && <Text size="sm">{`These were read ${ageText(list.age_seconds)}.`}</Text>}
+              {list && <Text size="sm">{`These were read ${ago(Date.now() - list.age_seconds * 1000)}.`}</Text>}
               <Button size="xs" variant="default" onClick={again}>Try again</Button>
             </Stack>
           </Alert>

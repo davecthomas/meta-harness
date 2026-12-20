@@ -9,6 +9,7 @@ import { needsOfGoal, useNeedsYou } from "../overview/needsYou";
 import { NeedButton } from "./needActions";
 import { issueUrl } from "../trackers/refs";
 import { ReviewFindings } from "../plan/ReviewFindings";
+import { number } from "../../display";
 
 // The needs that wait on a decision about the document, drawn in orange; the others are a next stage's button.
 const DECIDE = new Set(["review_document", "improve_again"]);
@@ -68,7 +69,7 @@ export function DocumentReview({ goal }: { goal: Goal }) {
     <>
       {review?.shown_chars ? (
         <Text size="xs" c="dimmed">
-          The document is longer than a review can read, so the review read only its first {review.shown_chars.toLocaleString("en-US")} characters.
+          The document is longer than a review can read, so the review read only its first {number(review.shown_chars)} characters.
         </Text>
       ) : null}
       {story && story.pulls.length > 0 && (

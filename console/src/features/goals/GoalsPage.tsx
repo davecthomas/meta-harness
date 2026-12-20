@@ -15,10 +15,10 @@ import { useRowKeys } from "../../components/rowKeys";
 import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
 import { budgetLine, costOf, sortGoals, spendHidden, totals, usedPercent, type SortKey } from "./goalCost";
-import { usd } from "../../money";
+import { dateTimeWithZone, money } from "../../display";
 import { RowCards } from "../../components/RowCards";
 import { may } from "./moves";
-import { type Head, DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, when, NameCell, usePageTitle } from "../../components/ui";
+import { type Head, DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, NameCell, usePageTitle } from "../../components/ui";
 import { useAccess } from "../../access";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
@@ -64,11 +64,11 @@ function goalCells(g: Goal) {
         <Text size="sm" c="dimmed" td="underline">unknown</Text>
       </Tooltip>
     ) : (
-      <Text size="sm" ff="monospace">{usd(costOf(g)!)}</Text>
+      <Text size="sm" ff="monospace">{money(costOf(g)!)}</Text>
     ),
     budget: spendHidden(g) ? null : g.max_usd ? (
       <Stack gap={3}>
-        <Text size="sm" ff="monospace">{usd(g.max_usd)}</Text>
+        <Text size="sm" ff="monospace">{money(g.max_usd)}</Text>
         {usedPercent(g) !== null && (
           <Progress size="sm" value={Math.min(100, usedPercent(g)!)} color={budgetColor(budgetOf(g).state)} aria-label="Budget used" />
         )}
@@ -82,7 +82,7 @@ function goalCells(g: Goal) {
     source: <Text size="sm">{issueSourceLabel(g.modality)}</Text>,
     label: g.label ? <Badge variant="outline" tt="none" radius="sm">{g.label}</Badge> : <Text size="xs" c="dimmed">Picked issues</Text>,
     repos: <>{g.repos.map((r) => <Text ff="monospace" size="xs" key={r}>{r}</Text>)}</>,
-    created: <Text size="sm" c="dimmed">{when(g.created_at)}</Text>,
+    created: <Text size="sm" c="dimmed">{dateTimeWithZone(g.created_at)}</Text>,
   };
 }
 
@@ -223,8 +223,8 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
           })}
         />
         <Text size="sm" mt="xs" data-testid="goal-totals">
-          {shown.length} goal{shown.length === 1 ? "" : "s"} listed: {usd(sum.cost)} spent
-          {sum.budget !== null ? ` of ${usd(sum.budget)} budgeted` : ""}.
+          {shown.length} goal{shown.length === 1 ? "" : "s"} listed: {money(sum.cost)} spent
+          {sum.budget !== null ? ` of ${money(sum.budget)} budgeted` : ""}.
           {sum.unknown ? ` The cost of ${sum.unknown} could not be read. Reload to try again.` : ""}
           {sum.hidden === 1 ? " This leaves out a teammate's goal, whose spend only its owner sees." : sum.hidden ? ` This leaves out ${sum.hidden} teammates' goals, whose spend only their owners see.` : ""}
         </Text>

@@ -4,6 +4,7 @@ import { IconPencil } from "@tabler/icons-react";
 import { useMayChange } from "../access";
 import { failureText, useAction, type Run } from "../action";
 import { Details } from "./Said";
+import { dollarInput, money, number, numberInput, percent, percentInput } from "../display";
 
 // What a commit answers: nothing when the value is taken, or the reasons it is refused. A thrown error refuses too.
 export type CommitResult = void | null | undefined | string | string[];
@@ -52,7 +53,9 @@ type Kinds =
       decimalScale?: number;
       // Whether the value may be emptied; an empty value commits null.
       allowEmpty?: boolean;
-      prefix?: string;
+      // A dollar amount or a percent: the field writes its sign where the locale puts it.
+      unit?: "dollars" | "percent";
+      // What the field says after the number, such as " turns".
       suffix?: string;
     }
   | { kind: "select"; value: string | null; data: FieldOption[]; onCommit: Commit<string | null>; clearable?: boolean; searchable?: boolean }
@@ -401,8 +404,7 @@ export function InlineField(given: InlineFieldProps) {
           step={props.step}
           decimalScale={props.decimalScale}
           allowDecimal={props.decimalScale !== 0}
-          prefix={props.prefix}
-          suffix={props.suffix}
+          {...signs(props.unit, props.suffix)}
           placeholder={props.placeholder}
           clampBehavior="none"
           onChange={(v) => setDraft(v)}
@@ -529,6 +531,11 @@ function Empty({ children }: { children?: ReactNode }) {
   return <Text size="sm" c="dimmed">{children ?? "None"}</Text>;
 }
 
+// A number input's separators and signs in the locale, and its words after the number.
+function signs(unit: "dollars" | "percent" | undefined, words = "") {
+  return unit === "dollars" ? dollarInput(words) : unit === "percent" ? percentInput(words) : numberInput(words);
+}
+
 function DefaultDisplay(props: InlineFieldProps) {
   if (props.kind === "tags") {
     if (!props.value.length) return <Empty>{props.empty}</Empty>;
@@ -544,7 +551,8 @@ function DefaultDisplay(props: InlineFieldProps) {
   }
   if (props.kind === "number") {
     if (props.value === null || props.value === undefined) return <Empty>{props.empty}</Empty>;
-    return <Text size="sm">{props.prefix ?? ""}{props.value}{props.suffix ?? ""}</Text>;
+    const shown = props.unit === "dollars" ? money(props.value, props.decimalScale ?? 2) : props.unit === "percent" ? percent(props.value) : number(props.value);
+    return <Text size="sm">{shown}{props.suffix ?? ""}</Text>;
   }
   if (props.kind === "text" || props.kind === "textarea") {
     if (!props.value) return <Empty>{props.empty}</Empty>;

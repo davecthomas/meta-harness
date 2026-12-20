@@ -1,5 +1,5 @@
-import { when } from "../../components/ui";
 import type { SizeMark } from "./api";
+import { dateTimeWithZone } from "../../display";
 
 // A line on a cost chart at each change of the VM's size (GET /v1/costs `marks`, costs/machine.py), labeled at
 // the top with the new size and, on hover or focus, the change. The labels sit in rows above the lines, so no line
@@ -76,7 +76,7 @@ export function SizeMarks({
   return (
     <g data-testid="size-marks">
       {labeled.map(({ mark, at, text, flip, row }) => {
-        const said = `${when(mark.at)}: ${mark.change}`;
+        const said = `${dateTimeWithZone(mark.at)}: ${mark.change}`;
         return (
           <g key={mark.at} data-mark={mark.machine_type} role="img" tabIndex={0} aria-label={said} style={{ outline: "none" }}>
             <title>{said}</title>

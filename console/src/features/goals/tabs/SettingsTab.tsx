@@ -9,9 +9,10 @@ import { AssigneeField, ParentField } from "../GoalFields";
 import { ChangePencil } from "../ChangePencil";
 import { parallelLabel } from "../parallel";
 import { api, type Goal } from "../../../api";
-import { Facts, when } from "../../../components/ui";
+import { Facts } from "../../../components/ui";
 import type { GoalTabProps } from "./types";
 import { useData } from "../../../data";
+import { dateTimeWithZone } from "../../../display";
 
 // A value shown as text, with the pencil that opens Change goal at step 4, while the viewer may change the goal.
 function Pencilled({ goalId, what, field, changes, children }: { goalId: string; what: string; field: string; changes: boolean; children: ReactNode }) {
@@ -48,8 +49,8 @@ export function SettingsTab({ goal, changes, saveField }: GoalTabProps) {
           )],
           [STRICT_LABEL, <StrictIssuesEdit goal={goal} readOnly={!changes} save={(fields) => saveField(fields as Partial<Goal>)} />],
           ["Mark new files with their run", <ProvenanceEdit goal={goal} readOnly={!changes} save={(fields) => saveField(fields as Partial<Goal>)} />],
-          ["Created", <Text size="sm">{goal.created_by}, {when(goal.created_at)}</Text>],
-          ...(goal.closed_at ? [[goal.status === "met" ? "Met" : "Ended", <Text size="sm">{when(goal.closed_at)}</Text>] as [string, ReactNode]] : []),
+          ["Created", <Text size="sm">{goal.created_by}, {dateTimeWithZone(goal.created_at)}</Text>],
+          ...(goal.closed_at ? [[goal.status === "met" ? "Met" : "Ended", <Text size="sm">{dateTimeWithZone(goal.closed_at)}</Text>] as [string, ReactNode]] : []),
         ]}
       />
     </div>

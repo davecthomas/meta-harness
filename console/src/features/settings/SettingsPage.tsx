@@ -14,7 +14,7 @@ import { Failed } from "../../components/Failed";
 import { Refreshing } from "../../components/Refreshing";
 import { fresh, useData } from "../../data";
 import { NotSent, useAction, type Run } from "../../action";
-import { usd } from "../../money";
+import { money } from "../../display";
 import { SettingLink } from "../../components/SettingLink";
 
 const APPEARANCES = [
@@ -109,20 +109,20 @@ export function SettingsPage() {
       const now = s.overrides ?? NO_OVERRIDES;
       return { ...s, overrides: { ...now, [part]: { ...now[part], ...fields } } };
     }, run);
-  const asDefault = (value: string | undefined) => (value === undefined ? "the default" : `${usd(value)}, the default`);
+  const asDefault = (value: string | undefined) => (value === undefined ? "the default" : `${money(value)}, the default`);
   // A choice with the sysadmin's default as its first option, which stores no value of the user's own.
   const choice = (values: string[], fallback: string | undefined) => [
     { value: "", label: fallback ? `${fallback[0].toUpperCase()}${fallback.slice(1)}, the default` : "The default" },
     ...values.map((v) => ({ value: v, label: `${v[0].toUpperCase()}${v.slice(1)}` })),
   ];
   const limit = (label: string, value: string | null, fallback: string | undefined, onSave: (v: string | null, run: Run) => Promise<void>) => (
-    <InlineField kind="number" label={label} value={value === null ? null : Number(value)} min={0} decimalScale={2} prefix="$" allowEmpty empty={asDefault(fallback)} showSaved onCommit={(v, run) => onSave(v === null ? null : String(v), run)} />
+    <InlineField kind="number" label={label} value={value === null ? null : Number(value)} min={0} decimalScale={2} unit="dollars" allowEmpty empty={asDefault(fallback)} showSaved onCommit={(v, run) => onSave(v === null ? null : String(v), run)} />
   );
   // A task's spend limit by size: the user's own, else the sysadmin's, from Task spend limit by size on Advanced, which
   // the row says and a sysadmin's row links to.
   const sizeLimit = (label: string, value: string | null, fallback: string | undefined, onSave: (v: string | null, run: Run) => Promise<void>) => (
     <Stack gap={2}>
-      <InlineField kind="number" label={label} value={value === null ? null : Number(value)} min={0} decimalScale={2} prefix="$" allowEmpty empty={bySysadmin(fallback === undefined ? undefined : usd(fallback))} showSaved onCommit={(v, run) => onSave(v === null ? null : String(v), run)} />
+      <InlineField kind="number" label={label} value={value === null ? null : Number(value)} min={0} decimalScale={2} unit="dollars" allowEmpty empty={bySysadmin(fallback === undefined ? undefined : money(fallback))} showSaved onCommit={(v, run) => onSave(v === null ? null : String(v), run)} />
       <SettingLink field="max_usd_by_size" />
     </Stack>
   );
@@ -171,7 +171,7 @@ export function SettingsPage() {
             ["Repositories", <InlineField kind="checkboxes" label="Repositories" value={planner.repos} data={repos} empty="No repositories yet. An admin adds one on the Repos page." showSaved onCommit={(v, run) => savePlanner({ repos: v }, run)} />, "The repositories a new goal works in."],
             [
               "Budget for a goal",
-              <InlineField kind="number" label="Budget" value={planner.max_usd === null ? null : Number(planner.max_usd)} min={0} decimalScale={2} prefix="$" allowEmpty empty="Not set" showSaved onCommit={(v, run) => savePlanner({ max_usd: v === null ? null : String(v) }, run)} />,
+              <InlineField kind="number" label="Budget" value={planner.max_usd === null ? null : Number(planner.max_usd)} min={0} decimalScale={2} unit="dollars" allowEmpty empty="Not set" showSaved onCommit={(v, run) => savePlanner({ max_usd: v === null ? null : String(v) }, run)} />,
               "The most a new goal may spend in total.",
             ],
             [

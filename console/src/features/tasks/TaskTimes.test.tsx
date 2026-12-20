@@ -4,7 +4,8 @@ import { render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { MhEvent } from "../../api";
-import { Facts, when } from "../../components/ui";
+import { Facts } from "../../components/ui";
+import { dateTimeWithZone } from "../../display";
 import { theme } from "../../theme";
 import { taskTimeFacts } from "./TaskTimes";
 
@@ -18,21 +19,21 @@ const show = (events: MhEvent[], ended: boolean) =>
 
 test("an ended task shows its created and completed date, time and zone", () => {
   show([change(1, "running", "2025-03-04T10:05:00Z"), change(2, "closed", "2025-03-04T11:30:00Z")], true);
-  expect(screen.getByTestId("task-created").textContent).toBe(when(CREATED));
-  expect(screen.getByTestId("task-completed").textContent).toBe(when("2025-03-04T11:30:00Z"));
+  expect(screen.getByTestId("task-created").textContent).toBe(dateTimeWithZone(CREATED));
+  expect(screen.getByTestId("task-completed").textContent).toBe(dateTimeWithZone("2025-03-04T11:30:00Z"));
   expect(screen.getByTestId("task-completed").textContent).toMatch(/2025/);
 });
 
 test("a running task shows Created and Not yet", () => {
   show([change(1, "running", "2025-03-04T10:05:00Z")], false);
-  expect(screen.getByTestId("task-created").textContent).toBe(when(CREATED));
+  expect(screen.getByTestId("task-created").textContent).toBe(dateTimeWithZone(CREATED));
   expect(screen.getByTestId("task-completed").textContent).toBe("Not yet");
 });
 
 test("a task retried after it failed shows its last end, or Not yet while it runs again", () => {
   const history = [change(1, "failed", "2025-03-04T10:30:00Z"), change(2, "queued", "2025-03-04T10:40:00Z"), change(3, "running", "2025-03-04T10:41:00Z")];
   const { unmount } = show([...history, change(4, "failed", "2025-03-04T12:00:00Z")], true);
-  expect(screen.getByTestId("task-completed").textContent).toBe(when("2025-03-04T12:00:00Z"));
+  expect(screen.getByTestId("task-completed").textContent).toBe(dateTimeWithZone("2025-03-04T12:00:00Z"));
   unmount();
   show(history, false);
   expect(screen.getByTestId("task-completed").textContent).toBe("Not yet");

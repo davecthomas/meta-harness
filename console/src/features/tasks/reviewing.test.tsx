@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import type { MhEvent, Task } from "../../api";
 import { reviewNotes } from "../../components/Inbox";
 import { theme } from "../../theme";
-import { ReviewBanner, ago, reviewsInProgress } from "./reviewing";
+import { ReviewBanner, reviewsInProgress } from "./reviewing";
 
 let n = 0;
 const ev = (event_type: string, run_id: string, payload: Record<string, unknown> = {}, task_id = "t-1"): MhEvent => ({
@@ -27,7 +27,6 @@ test("a review run that has started and not ended is in progress, and only the t
     ev("attempt_finished", "t-2:run-2", {}, "t-2"),
   ];
   expect(reviewsInProgress(events)).toEqual([{ task_id: "t-1", run_id: "t-1:run-4", since: "2026-11-11T14:00:00Z" }]);
-  expect(ago("2026-11-11T14:00:00Z", Date.parse("2026-11-11T14:07:10Z"))).toBe("7 minutes ago");
 });
 
 test("a task's page says an agent is reviewing its pull request, and offers the diff to review it too", () => {

@@ -10,7 +10,7 @@ import { VoiceMark } from "../../components/Voice";
 import { api, type GoalStanding } from "../../api";
 import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
-import { SubTitle, when } from "../../components/ui";
+import { SubTitle } from "../../components/ui";
 import { NeedButton, type Need } from "./needActions";
 import { ownerOf } from "./needOwners";
 import { useWaitingNeeds } from "../overview/needsYou";
@@ -18,6 +18,7 @@ import { WaitsOnOutside } from "../../components/Outside";
 import { AiTyping } from "../../components/AiWriting";
 import { useData } from "../../data";
 import { useAction } from "../../action";
+import { ago, dateTimeWithZone } from "../../display";
 
 // The need's shape, its actions and the events a need's button sends live with the buttons (needActions.tsx).
 // They are named here too, for the pages that have always read them from the planner's panel.
@@ -58,16 +59,6 @@ export interface PlannerUpdatesRead {
   // The panel's own sentences about its updates, by name (said.py UPDATES): first, moved, acted, replaced,
   // replanning and capped.
   says?: Record<string, Served>;
-}
-
-// How long ago, in the words a person would use.
-export function since(iso: string, now = Date.now()): string {
-  const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return minutes === 1 ? "1 minute ago" : `${minutes} minutes ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
-  return when(iso);
 }
 
 // The actions that are about the plan itself.
@@ -186,7 +177,7 @@ export function PlannerUpdates({ goalId, open, changes, planning = false, label 
           <VoiceMark who="planner" size={38} />
           <Stack gap={2}>
             <Text size="xs" tt="uppercase" fw={700} c="indigo" style={{ letterSpacing: 0.4 }}>
-              Goal Planner{latest ? ` · ${since(latest.created_at, now)}` : ""}
+              Goal Planner{latest ? ` · ${ago(latest.created_at, now)}` : ""}
             </Text>
             {latest && moved ? (
               <Stack gap={4} data-testid="planner-moved">
@@ -286,7 +277,7 @@ export function PlannerUpdates({ goalId, open, changes, planning = false, label 
               {before.map((update) => (
                 <Timeline.Item key={update.number} title={<Text size="sm" fw={600}>{update.headline}</Text>}>
                   <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{update.body}</Text>
-                  <Text size="xs" c="dimmed">{when(update.created_at)}</Text>
+                  <Text size="xs" c="dimmed">{dateTimeWithZone(update.created_at)}</Text>
                 </Timeline.Item>
               ))}
             </Timeline>

@@ -4,13 +4,14 @@ import { offers } from "./TaskManagerPanel";
 import { Alert, Anchor, Badge, Button, Card, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type ReviewRound, type Task } from "../../api";
-import { Empty, when } from "../../components/ui";
+import { Empty } from "../../components/ui";
 import { CandidateName, OutcomeBadge, VerdictBadge } from "./words";
 import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
 import { TASK } from "./taskCommands";
 import type { Run } from "../../action";
 import { Offered } from "../../access";
+import { dateTimeWithZone } from "../../display";
 
 function repoOf(prUrl: string | null): string | null {
   const m = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(prUrl ?? "");
@@ -92,7 +93,7 @@ export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] })
                 <Text fw={650}>Round {r.round}</Text>
                 <VerdictBadge verdict={r.verdict} />
                 <CandidateName pair={r.reviewer} />
-                {r.reviewed_at && <Text size="xs" c="dimmed">{when(r.reviewed_at)}</Text>}
+                {r.reviewed_at && <Text size="xs" c="dimmed">{dateTimeWithZone(r.reviewed_at)}</Text>}
               </Group>
               {r.head_sha && repo && (
                 <Text size="xs" c="dimmed">at commit <Anchor href={`https://github.com/${repo}/commit/${r.head_sha}`} target="_blank" ff="monospace" size="xs">{r.head_sha.slice(0, 7)}</Anchor></Text>

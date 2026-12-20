@@ -8,6 +8,10 @@ import { describe, type Line } from "../../terminal";
 import { theme } from "../../theme";
 import { Timeline, entries } from "./Timeline";
 import { TaskPage, merge } from "./TaskPage";
+import { timeWithSeconds } from "../../display";
+
+// Each terminal line's stamp: the events' time in the viewer's own time zone.
+const AT = timeWithSeconds("2026-11-10T10:00:00Z");
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -121,7 +125,7 @@ test("the task page's Terminal merges an older prompt in position order, each pr
   await waitFor(() => expect(log.textContent).toContain("prompt (repo-task-v1)"));
   // run-1's prompt, read with every prompt, sits above run-2's, which came in both reads but shows once.
   const summaries = [...log.querySelectorAll("summary")].map((s) => s.textContent);
-  expect(summaries).toEqual(["10:00:00 prompt (repo-task-v1)", "10:00:00 prompt (review-v1)"]);
+  expect(summaries).toEqual([`${AT} prompt (repo-task-v1)`, `${AT} prompt (review-v1)`]);
   expect([...log.children].map((c) => c.textContent).at(-1)).toContain("turn 1");
 });
 
@@ -174,14 +178,14 @@ test("the terminal shows each run's prompt expanded, and collapses it to one lin
   window.localStorage.clear();
   const lines = EVENTS.map(describe).filter((l): l is Line => l !== null);
   render(<Terminal lines={lines} />);
-  const summary = screen.getByText("10:00:00 prompt (repo-task-v1)");
+  const summary = screen.getByText(`${AT} prompt (repo-task-v1)`);
   const details = summary.closest("details")!;
   expect(details.open).toBe(true);
   expect(details.querySelector("pre")!.textContent).toBe(PROMPT);
   fireEvent.click(summary);
   expect(details.open).toBe(false);
   // The review run's prompt is its own, and stays expanded.
-  expect(screen.getByText("10:00:00 prompt (review-v1)").closest("details")!.open).toBe(true);
+  expect(screen.getByText(`${AT} prompt (review-v1)`).closest("details")!.open).toBe(true);
   window.localStorage.clear();
 });
 

@@ -3,7 +3,7 @@ import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { InlineField } from "../../components/InlineField";
 import { DataTable, Facts } from "../../components/ui";
 import { changed, type Staging } from "./ConfigViews";
-import { usdAsSet } from "../../money";
+import { decimal, moneyAsSet } from "../../display";
 
 // Machine prices: the machine types Muxxy's VM can run on and what each costs per hour (config/machine_prices.json,
 // costs/scale.py). The Scale and cost page models each one from its memory and its price.
@@ -87,12 +87,12 @@ export function MachinePricesView({ staging: s }: { staging: Staging }) {
                   value={m.usd_per_hour === undefined || m.usd_per_hour === "" ? null : Number(m.usd_per_hour)}
                   min={0}
                   decimalScale={4}
-                  prefix="$"
-                  display={<Text size="sm">{m.usd_per_hour ? `${usdAsSet(m.usd_per_hour)} per hour` : "Not set"}</Text>}
+                  unit="dollars"
+                  display={<Text size="sm">{m.usd_per_hour ? `${moneyAsSet(m.usd_per_hour)} per hour` : "Not set"}</Text>}
                   changed={changed(s, ["machines", at, "usd_per_hour"])}
                   reasons={s.reasons(`${place}.usd_per_hour`)}
                   readOnly={s.readOnly}
-                  onCommit={(v) => put(at, { usd_per_hour: v === null ? undefined : v.toFixed(4) })}
+                  onCommit={(v) => put(at, { usd_per_hour: v === null ? undefined : decimal(v, 4) })}
                 />
               </Table.Td>
               <Table.Td>
