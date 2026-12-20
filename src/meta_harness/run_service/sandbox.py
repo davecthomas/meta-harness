@@ -40,7 +40,7 @@ from pathlib import Path
 
 import httpx
 
-from meta_harness import capacity, fallback
+from meta_harness import capacity, display, fallback
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import environment
@@ -513,7 +513,7 @@ async def _ensure_database(run_id: str, ref: str, network: str) -> None:
             if again == 0:
                 return
         await asyncio.sleep(1)
-    raise SandboxError(f"the run's database {name} was not ready in {DATABASE_READY_SECONDS:g} seconds")
+    raise SandboxError(f"the run's database {name} was not ready in {display.number(DATABASE_READY_SECONDS)} seconds")
 
 
 async def save_log(name: str, ref: str, run_id: str) -> bool:
@@ -660,7 +660,9 @@ async def _wait_ready(sandbox: Sandbox, run_id: str, ref: str) -> None:
                 last = str(err) or "no detail"
             await asyncio.sleep(0.5)
     await destroy(run_id, ref)
-    raise SandboxError(f"the harness server in {sandbox.name} was not ready within {READY_SECONDS:.0f}s: {last}")
+    raise SandboxError(
+        f"the harness server in {sandbox.name} was not ready within {display.duration(READY_SECONDS)}: {last}"
+    )
 
 
 async def _docker(*args: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:

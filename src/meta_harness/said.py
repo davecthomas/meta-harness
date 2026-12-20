@@ -23,7 +23,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 
-from meta_harness import errors
+from meta_harness import display, errors
 from fastapi.exception_handlers import http_exception_handler
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -1280,15 +1280,6 @@ def stop_said(stop: str, reason: str = "") -> str:
     return f"{first} {rest}" if rest else first
 
 
-def duration(seconds: int, before_noun: bool = False) -> str:
-    """A check's time limit or usual time in words: whole minutes from a minute up, else seconds. before_noun: the
-    form that goes before a noun, as in "its 10-minute time limit"."""
-    unit, count = ("minute", max(1, round(seconds / 60))) if seconds >= 60 else ("second", max(0, int(seconds)))
-    if before_noun:
-        return f"{count}-{unit}"
-    return f"{count} {unit}{'' if count == 1 else 's'}"
-
-
 def _seconds(facts: dict[str, Any], key: str) -> int:
     """A number of seconds a record holds, as a sentence's facts carry it (a string); 0 when it holds none."""
     try:
@@ -1315,9 +1306,13 @@ def times(started: str) -> str:
 # again at that commit (`times`).
 CHECK_WORDS: dict[str, Callable[[dict[str, Any]], str]] = {
     "why": lambda f: stop_said(str(f.get("check_stop") or ""), str(f.get("reason") or "")) or "GitHub did not say why",
-    "limit": lambda f: duration(_seconds(f, "limit_seconds"), before_noun=True) if _seconds(f, "limit_seconds") else "",
+    "limit": lambda f: (
+        display.duration(_seconds(f, "limit_seconds"), before_noun=True) if _seconds(f, "limit_seconds") else ""
+    ),
     "usual": lambda f: (
-        duration(_seconds(f, "usual_seconds")) if _seconds(f, "usual_seconds") else "more than half that long"
+        display.duration(_seconds(f, "usual_seconds"), words=True)
+        if _seconds(f, "usual_seconds")
+        else "more than half that long"
     ),
     "times": lambda f: times(str(f.get("started") or "")),
     "in_step": lambda f: f', in the step "{f["step"]}"' if f.get("step") else "",
@@ -2196,7 +2191,7 @@ def supervisor_failed(raw: str | None, failed_at: str | None, every_seconds: flo
     if started.tzinfo is None:
         started = started.replace(tzinfo=UTC)
     nxt = (started + timedelta(seconds=every_seconds)).astimezone(UTC)
-    return served(raw, "supervisor_check_failed", {"at": f"{nxt:%H:%M} UTC", "until": nxt.isoformat()})
+    return served(raw, "supervisor_check_failed", {"at": display.utc_time(nxt), "until": nxt.isoformat()})
 
 
 def _plan_awaited(stop: str | None, approves_itself: bool) -> str:
@@ -2230,7 +2225,7 @@ def awaited(
     except ValueError:
         when = None
     if when and interval > 0 and when > datetime.now(UTC):
-        facts = {"sweep": f"{when:%H:%M} UTC", "until": when.isoformat()}
+        facts = {"sweep": display.utc_time(when), "until": when.isoformat()}
     return {
         # Approving the plan sweeps the goal at once (service.activate), so its tasks wait on no sweep's time.
         "tasks": served("", _plan_awaited(stop, approves_itself))

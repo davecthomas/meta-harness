@@ -17,7 +17,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, outbound
+from meta_harness import db, display, outbound
 from meta_harness.config import kinds
 from meta_harness.costs import model_source
 from meta_harness.planner import overview, planning, updates
@@ -512,7 +512,8 @@ def test_past_max_usd_a_question_answers_429_and_calls_no_model(world, monkeypat
 
     assert limited.status_code == 429 and len(gateway.calls) == 1, "past the day's limit no model is called"
     tomorrow = datetime.combine(datetime.now(UTC).date() + timedelta(days=1), datetime.min.time(), UTC)
-    assert "$0.50 limit" in limited.json()["detail"] and tomorrow.isoformat() in limited.json()["detail"]
+    resets = f"resets at {display.date_time(tomorrow, zone_name=True)} (midnight UTC)"
+    assert "$0.50 limit" in limited.json()["detail"] and resets in limited.json()["detail"]
     assert 0 < int(limited.headers["Retry-After"]) <= 86401
 
     # The answers' spend is in the event log, so a restarted planner keeps to the limit too.
@@ -790,7 +791,7 @@ def test_the_line_put_in_place_names_every_goal_over_or_stopped_at_its_budget():
     written = overview.Written(headline="Three goals.", spend="No spend yet, but Goal 1 is over its budget.")
     overview.spend_true(written, found)
     assert "Goal 1" in written.spend and "Goal 3" in written.spend and "Goal 2" not in written.spend
-    assert "Spent today: $0.5." in written.spend and "$3 of $30 in budgets" in written.spend
+    assert "Spent today: $0.50." in written.spend and "$3.00 of $30.00 in budgets" in written.spend
     assert not overview.NO_SPEND.search(written.spend)
 
 

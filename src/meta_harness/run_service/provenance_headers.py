@@ -84,7 +84,7 @@ def text_problems(text: Any, styles: dict[str, Any] | None = None) -> list[str]:
         return ["has a $ that names no placeholder; write $$ for a dollar sign"]
     unknown = [key for key in template.get_identifiers() if key not in PLACEHOLDERS]
     if unknown:
-        return [f"names {', '.join('$' + key for key in unknown)}; it may name {PLACEHOLDERS}"]
+        return [f"names {', '.join(Template.delimiter + key for key in unknown)}; it may name {PLACEHOLDERS}"]
     if styles is None:
         try:
             styles = settings().get("styles")

@@ -37,7 +37,7 @@ import json
 from decimal import Decimal
 from typing import Any
 
-from meta_harness import access_levels, auth, db, errors, owners, shown
+from meta_harness import access_levels, auth, db, display, errors, owners, shown
 from meta_harness.events.client import Events
 from meta_harness.planner import goal_types, notices, store
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
@@ -105,10 +105,6 @@ def record_change(events: Events, goal: dict, changed: dict, who: str, **extra: 
     )
 
 
-def _usd(value: Any) -> str:
-    return f"${Decimal(str(value or 0)):.2f}"
-
-
 def spent(goal: dict) -> Decimal:
     """What the goal has spent: its runs' cost (goal_costs), else what the planner recorded at its last look."""
     figure = goal.get("cost_usd")
@@ -147,7 +143,9 @@ def budget_alert(goal: dict) -> dict[str, Any]:
         words = "stopped by its budget"
         after = "No new task starts, and running tasks pause before their next run."
     else:
-        words = f"over budget, stops at {_usd(line)}" if line is not None else "over budget, and it keeps going"
+        words = (
+            f"over budget, stops at {display.money(line)}" if line is not None else "over budget, and it keeps going"
+        )
         after = (
             "The budget policy only tracks spend, so nothing is stopped."
             if goal.get("budget_policy") == "track"
@@ -155,7 +153,7 @@ def budget_alert(goal: dict) -> dict[str, Any]:
             if stops(goal)
             else "Its budget only warns, so nothing is stopped."
         )
-    says = f"{_usd(spent(goal))} spent of {_usd(goal['max_usd'])}: {words}. {after}"
+    says = f"{display.money(spent(goal))} spent of {display.money(goal['max_usd'])}: {words}. {after}"
     title = "Stopped by its budget" if state == "blocked" else "Over budget"
     return {"state": state, "words": words, "title": title, "says": says}
 

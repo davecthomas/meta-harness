@@ -16,7 +16,7 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from meta_harness import budget_request
+from meta_harness import budget_request, display
 
 if TYPE_CHECKING:
     from meta_harness.supervisor.failures import Read
@@ -31,10 +31,6 @@ def _unwrap(reason: str) -> str:
     text = re.sub(r"^run \d+ on \S+ ended for good:\s*", "", text)
     text = re.sub(r"^run_harness failed \((\w+)\):\s*(?:\1:\s*)?", "", text)
     return text
-
-
-def _usd(amount: str) -> str:
-    return f"${float(amount):,.2f}"
 
 
 def _said(summary: str, cause: str, fix: str, remedies: list[str]) -> Diagnosis:
@@ -121,7 +117,7 @@ def _checked(found: "_Found", _detail: str) -> dict[str, str]:
 # Each diagnosis, in the order failures.DIAGNOSES checks their words: (kind, its card). A card's words are said.py's
 # (STOPS); here are only the facts it reads from what the words carried (failures.Read.found) and the remedies it offers.
 RULES: list[tuple[str, Callable[["_Found", str], Diagnosis]]] = [
-    ("grant_spend_limit", _card("grant_spend_limit", ["retry"], lambda m, _: {"usd": _usd(m[1])})),
+    ("grant_spend_limit", _card("grant_spend_limit", ["retry"], lambda m, _: {"usd": display.money(m[1])})),
     ("grant_refused", _card("grant_refused", ["retry", "config"], lambda m, _: {"status": m[1]})),
     ("config", _card("config", ["config", "retry"])),
     ("spend_limit", _card("spend_limit", ["retry_more", "task"], lambda m, _: {"limit": m[1] or "spend limit"})),

@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import access_levels, auth, owners, said, shown
 from meta_harness.supervisor import failures
 from meta_harness.tasks import kinds
-from meta_harness.money import usd
+from meta_harness import display
 from meta_harness import errors
 
 TASK_TYPES = {"bug", "feature", "refactor", "dependency", "test", "security", "docs", "plan", "review", "fix", "smoke"}
@@ -1058,7 +1058,7 @@ def decide_budget(conn: psycopg.Connection, task_id: str, action: str, max_usd: 
         body = action
         if action == "raise" and max_usd is not None:
             if row["max_usd"] is not None and max_usd <= row["max_usd"]:
-                raise TaskError(f"the new limit must be above the task's {usd(row['max_usd'])}")
+                raise TaskError(f"the new limit must be above the task's {display.money(row['max_usd'])}")
             cur.execute("UPDATE tasks.task SET max_usd = %s, updated_at = now() WHERE id = %s", (max_usd, task_id))
             # The workflow counts only what its own runs spent, against a limit that had the earlier runs'
             # spend taken off when it started. Its new limit has the same taken off, so the task as a whole

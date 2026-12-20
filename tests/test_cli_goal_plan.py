@@ -139,7 +139,7 @@ def test_approved_and_awaiting_headings_differ(run):
     awaiting_head = awaiting.output.splitlines()[0]
     assert approved_head != awaiting_head
     assert "v3" in approved_head and "active" in approved_head
-    assert "approved 2026-05-01T10:00:00+00:00" in approved_head
+    assert "approved May 1, 2026, 5:00 AM CDT" in approved_head, "in the display setting's time zone, named"
     assert "awaiting approval" in awaiting_head
     assert "still drafting" in awaiting.output and "t-42" in awaiting.output
     assert "still drafting" not in approved.output

@@ -16,7 +16,7 @@ from decimal import Decimal
 
 from meta_harness import budget_request
 from meta_harness.config.kinds import remedy_tries
-from meta_harness.money import usd
+from meta_harness import display
 from meta_harness.planner.store import MERGES_ITSELF, autonomy_of
 from meta_harness.run_service import routing
 from meta_harness.supervisor import ledger, moves
@@ -141,7 +141,7 @@ class RaiseLimit(Remedy):
             raise
         return Outcome(
             "started",
-            f"raised its spend limit from {usd(was)} to {usd(to)}",
+            f"raised its spend limit from {display.money(was)} to {display.money(to)}",
             "it keeps going; if it reaches this limit too, "
             + (
                 "I end its wait and take its next step"

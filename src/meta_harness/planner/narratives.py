@@ -35,7 +35,7 @@ import httpx
 from fastapi import Depends, FastAPI, Query
 
 from meta_harness.config import ai_models
-from meta_harness import db, outbound, owners
+from meta_harness import db, display, outbound, owners
 from meta_harness import prompts
 from meta_harness.events.client import stable_event_id
 from meta_harness.planner import assignees, drafting, overview, planning, plans, store, updates, voice
@@ -427,7 +427,7 @@ class Narratives:
         elif not config["enabled"]:
             why, field = OFF_SAID, SWITCH
         elif await asyncio.to_thread(over_limit):
-            why, field = CAP_SAID.format(usd=f"${Decimal(str(config['max_usd'])):.2f}"), CAP
+            why, field = CAP_SAID.format(usd=display.money(config["max_usd"])), CAP
         elif failed := self._failed.why(key, digest):
             why = failed
         else:

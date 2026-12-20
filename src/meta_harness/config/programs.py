@@ -27,7 +27,7 @@ import sys
 import time
 from pathlib import Path
 
-from meta_harness import fallback, retrying
+from meta_harness import display, fallback, retrying
 from meta_harness.config import images
 from meta_harness import errors
 from meta_harness import environment
@@ -72,7 +72,7 @@ def _docker(*args: str) -> tuple[int, str, str]:
     except FileNotFoundError as err:
         raise ProgramsUnreadable("the docker command is not installed on this machine") from err
     except subprocess.TimeoutExpired:
-        return 124, "", f"docker {args[0]} did not finish within {TIMEOUT_SECONDS:.0f}s"
+        return 124, "", f"docker {args[0]} did not finish within {display.duration(TIMEOUT_SECONDS)}"
     return done.returncode, done.stdout, done.stderr
 
 

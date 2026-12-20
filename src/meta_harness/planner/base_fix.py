@@ -36,7 +36,7 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import access_levels, db, issue_text, outbound, outside
+from meta_harness import access_levels, db, display, issue_text, outbound, outside
 from meta_harness.planner import aside, check_limits, goal_issue, goal_moves, store, watch
 from meta_harness import said
 from meta_harness.said import capped
@@ -329,9 +329,13 @@ def _host_said(check: dict) -> str:
     since the code most likely makes that step hang (supervisor/failures.py of_check)."""
     where = f" ({check['url']})" if check.get("url") else ""
     if check.get("stop") == code_hosts.TIME_LIMIT and check.get("limit_seconds"):
-        limit = said.duration(int(check["limit_seconds"]), before_noun=True)
+        limit = display.duration(int(check["limit_seconds"]), before_noun=True)
         times = said.times(str(check.get("started") or ""))
-        usual = f" It usually takes {said.duration(int(check['usual_seconds']))}." if check.get("usual_seconds") else ""
+        usual = (
+            f" It usually takes {display.duration(int(check['usual_seconds']), words=True)}."
+            if check.get("usual_seconds")
+            else ""
+        )
         step = f' When it stopped, it was running the step "{check["step"]}".' if check.get("step") else ""
         return (
             f"{check['command']} stopped at its {limit} time limit{f' {times}' if times else ''}{where}.{usual}{step} "

@@ -409,4 +409,5 @@ def test_the_texts_say_when_and_how_often() -> None:
     problem = {"fix_sha": SHA, "fix_pr_url": "", "fix_merged_at": NOW, "deployed_at": NOW, "deploy_check": "Deploy"}
     assert f"commit {SHA[:12]}" in verifying.verified_text(problem)
     said = verifying.regressed_text(problem, 1, NOW, NOW)
-    assert "Logged once since, first 2026-12-04 12:00 UTC" in said
+    # In the display setting's time zone, named, since a tracker's reader may be in any time zone.
+    assert "Logged once since, first Dec 4, 2026, 6:00 AM CST" in said
