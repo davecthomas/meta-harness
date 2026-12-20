@@ -6,6 +6,7 @@ test("money reads as dollars and cents, alone and inside a sentence", () => {
   expect(usd("30.0000")).toBe("$30.00");
   expect(usd(0.8271)).toBe("$0.83");
   expect(usd(null)).toBe("$0.00");
+  expect(usd(2512.5)).toBe("$2,512.50");
   expect(
     moneyText("run 2 needs about $3.1140076, and goal g-7bd41fcd41c3 has spent $31.3457854 of its $30.0000 budget, which leaves $0.8271 for each of its 2 running tasks"),
   ).toBe("run 2 needs about $3.11, and goal g-7bd41fcd41c3 has spent $31.35 of its $30.00 budget, which leaves $0.83 for each of its 2 running tasks");
@@ -20,6 +21,9 @@ test("a whole amount drops its cents, a month's cost rounds to the dollar, and a
   expect(usdShort("")).toBe("$0");
   expect(usdWhole(1234.4)).toBe("$1,234");
   expect(usdAsSet("0.7231")).toBe("$0.7231");
+  expect(usdAsSet("1250.5")).toBe("$1,250.5");
+  expect(usdShort("1250")).toBe("$1,250");
+  expect(dollarHours(1234.5)).toBe("1,235");
   expect(usdTick(20, 40)).toBe("$20");
   expect(usdTick(0.5, 2)).toBe("$0.50");
   expect(dollarHours(123.4)).toBe("123");

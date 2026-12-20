@@ -6,6 +6,8 @@
                                           as_deployment, what a harness profile or a repo that leaves its own
                                           setting out gets: Database beside every run, and each repo's File
                                           headers and theme labels
+    GET  /v1/display                      how numbers, money, dates and times read: the locale and the time zone
+                                          the services write in, defaults included, for every signed-in person
     GET  /v1/config/models                the models a tier candidate can name, for the tier form
     GET  /v1/config/classifiers           the router classifier's engines, each with its models, for the tier form
     GET  /v1/config/images                the harness images the deployment builds, for a profile's image; 422
@@ -163,6 +165,13 @@ def router(
             "advanced": settings,
             "as_deployment": deployment,
         }
+
+    @api.get("/v1/display")
+    def display_settings(who: str = Depends(operator)) -> dict:
+        """The Advanced settings locale and time_zone as the services read them now, defaults included
+        (display.py), for every signed-in person: the console writes numbers and money in the same locale, and
+        dates and times in the viewer's own time zone."""
+        return {"locale": advanced.value("locale"), "time_zone": advanced.value("time_zone")}
 
     @api.get("/v1/config/models")
     def models(who: str = Depends(operator)) -> dict:

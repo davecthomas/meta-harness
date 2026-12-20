@@ -22,6 +22,10 @@ export type PickedNameProps = {
   testId: string;
   changed?: boolean;
   readOnly?: boolean;
+  // Reasons about the value from elsewhere, such as a refused save, shown under it.
+  reasons?: string[];
+  // Opens the field when it is first shown, as a link to the setting asks.
+  opened?: boolean;
   // A list that was read refuses every name it lacks, even when it is empty. Without strict an empty list
   // takes any name.
   strict?: boolean;
@@ -43,6 +47,8 @@ export function PickedName(props: PickedNameProps) {
         display={props.value ? <Text size="sm">{props.value}</Text> : <Text size="sm" c="dimmed">{props.empty}</Text>}
         changed={props.changed}
         readOnly={props.readOnly}
+        reasons={props.reasons}
+        opened={props.opened}
         check={(draft: string) =>
           listed && draft.trim() && !onList(known, draft) ? `${props.where} has no ${props.what} named ${draft.trim()}: pick one from the list, or leave it empty for the default` : null
         }

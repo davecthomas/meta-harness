@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { Autocomplete, Badge, Button, Group, Loader, Stack, Text, TextInput, Textarea } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { InlineField, type DraftProps } from "../../components/InlineField";
+import { PickedName } from "../../components/PickedName";
 import { Facts, SectionTitle } from "../../components/ui";
 import { usd, usdWhole } from "../../money";
 import { LabelOption, useLabelSuggestions } from "../goals/LabelField";
@@ -119,6 +120,7 @@ function row(s: Staging, setting: AdvancedSetting, known: AdvancedServed | undef
     : setting.type === "switch" ? switchField(s, setting, known)
     : setting.type === "text" ? textField(s, setting, known, open)
     : setting.type === "label" ? labelField(s, setting, known, open)
+    : setting.type === "choice" ? choiceField(s, setting, known, open)
     : <ReadersField s={s} setting={setting} known={known} />;
   return [
     setting.label,
@@ -277,6 +279,34 @@ function textField(s: Staging, setting: AdvancedSetting, known: AdvancedServed |
       changed={changed(s, [setting.key])}
       reasons={s.reasons(setting.key)}
       readOnly={s.readOnly}
+      onCommit={(v) => s.stage([setting.key], v === "" ? undefined : v)}
+    />
+  );
+}
+
+// What a choice field says when the service sent no list: its value is still taken as typed.
+export const CHOICES_UNLISTED = "Muxxy did not send the list, so type the value exactly.";
+
+// A value picked from the list the service serves (choices), as every field whose values a service lists is: a name
+// off the list is refused, and a saved one the list no longer holds is marked. Emptied, the value goes, and the
+// default applies.
+function choiceField(s: Staging, setting: AdvancedSetting, known: AdvancedServed | undefined, open: boolean): ReactNode {
+  const set = s.document[setting.key];
+  return (
+    <PickedName
+      label={setting.label}
+      what={setting.what ?? "value"}
+      where="Muxxy"
+      value={typeof set === "string" ? set : ""}
+      empty={typeof known?.default === "string" ? `${known.default}, the default` : "The default"}
+      known={known?.choices ?? null}
+      unreadable={known && !known.choices ? CHOICES_UNLISTED : null}
+      strict
+      testId={`${advancedRowId(setting.key)}-unlisted`}
+      changed={changed(s, [setting.key])}
+      reasons={s.reasons(setting.key)}
+      readOnly={s.readOnly}
+      opened={open}
       onCommit={(v) => s.stage([setting.key], v === "" ? undefined : v)}
     />
   );

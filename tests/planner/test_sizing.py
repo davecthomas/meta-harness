@@ -107,6 +107,7 @@ def test_a_sizing_stored_before_doubts_still_reads():
 def test_an_issue_names_its_own_spend_limit_on_a_line():
     assert sizing.issue_limit("Fix it.\n\nSpend limit: $4.50\n") == "4.50"
     assert sizing.issue_limit("spend limit: 12") == "12"
+    assert sizing.issue_limit("Spend limit: $1,500.00") == "1500.00", "an amount with separators"
     assert sizing.issue_limit("Spend limit: none") is None
     assert sizing.issue_limit("") is None
 

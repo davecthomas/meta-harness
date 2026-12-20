@@ -110,7 +110,7 @@ async def test_a_task_short_of_its_limit_holds_and_carries_on_when_the_limit_is_
     assert result.outcome == "clean", "it went on to the review it was held before"
     held, resumed = world.holds
     assert held.waiting and "a review of the pull request (review run 4) needs about $1.00" in held.reason
-    assert "the task has $-0.50 left of its $2.50 spend limit" in held.reason
+    assert "the task has -$0.50 left of its $2.50 spend limit" in held.reason
     assert "Raise the task's spend limit, or end the task" in held.reason
     assert (
         not resumed.waiting
@@ -138,7 +138,7 @@ async def test_a_raise_that_is_not_enough_holds_the_task_again_with_what_is_shor
 
     assert result.outcome == "clean"
     first, again, resumed = world.holds
-    assert first.waiting and "the task has $-0.50 left of its $2.50 spend limit" in first.reason
+    assert first.waiting and "the task has -$0.50 left of its $2.50 spend limit" in first.reason
     assert again.waiting and "(review run 4) needs about $1.00" in again.reason
     assert "the task has $0.50 left of its $3.50 spend limit" in again.reason, "the reason as the raise left it"
     assert not resumed.waiting and "carrying on with a review of the pull request (review run 4)" in resumed.reason

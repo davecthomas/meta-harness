@@ -111,3 +111,37 @@ def test_which_budget_a_hold_asks_to_raise_is_read_from_its_reason():
     assert budget_request.held_for(parallel) == "goal"
     # A reason no hold wrote names the goal's budget, which the Task Manager never raises or ends by itself.
     assert budget_request.held_for("held") == "goal"
+
+
+def test_an_amount_of_a_thousand_dollars_or_more_is_written_with_its_comma_and_reads_back():
+    why = budget_request.task_why(Decimal("-12.5"), Decimal("1200"))
+    reason = budget_request.hold_reason("fix run 2", Decimal("1500"), why)
+    assert "needs about $1,500.00, and the task has -$12.50 left of its $1,200.00 spend limit" in reason
+    assert budget_request.parse(reason) == {
+        "for": "task",
+        "what": "fix run 2",
+        "needs_usd": "1500.00",
+        "left_usd": "-12.50",
+        "limit_usd": "1200.00",
+        "add_usd": "1513",
+        "to_usd": "2713.00",
+    }
+    goal = budget_request.hold_reason("the first run", "2", budget_request.goal_left_why("g-1", "5000", "1234.5"))
+    assert budget_request.parse(goal)["goal_left_usd"] == "1234.50"
+
+
+def test_a_reason_written_before_amounts_had_commas_still_reads_back():
+    reason = "fix run 2 needs about $1500.00, and the task has $-12.50 left of its $1200.00 spend limit. " + (
+        "Raise the task's spend limit, or end the task"
+    )
+    assert budget_request.parse(reason)["left_usd"] == "-12.50"
+    assert budget_request.parse(reason)["to_usd"] == "2713.00"
+
+
+def test_a_hold_is_written_in_en_us_whatever_the_locale_so_it_always_reads_back(monkeypatch):
+    from meta_harness import display
+
+    monkeypatch.setattr(display, "settings", lambda: ("de-DE", "Europe/Berlin"))
+    assert display.money(1500) == "1.500,00\xa0$"
+    reason = budget_request.hold_reason("fix run 2", "1500", budget_request.task_why("0", "1200"))
+    assert "needs about $1,500.00" in reason and budget_request.parse(reason)["needs_usd"] == "1500.00"
