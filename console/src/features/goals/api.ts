@@ -789,8 +789,9 @@ export const goalsApi = {
       body: JSON.stringify(toUsd === undefined ? {} : { to_usd: toUsd.toFixed(2) }),
     }, { changes: [{ kinds: ["goal", "task", "spend", "needs"], goal: id }] }),
   // The review of the goal's document; null before its first. Review again reads the document where it lives and
-  // reviews it; Accept as it is leaves the open findings open and moves the goal on, and answers the goal's row.
-  documentReview: (id: string) => read<{ review: ReviewShown | null; story?: DocumentStory | null }>(`/v1/goals/${id}/document-review`, { on: ["goal"], goal: id }),
+  // reviews it; Accept as it is leaves the open findings open and moves the goal on, and answers the goal's row. Its
+  // story reads the fix's task and the needs list, so a change to either reads it again.
+  documentReview: (id: string) => read<{ review: ReviewShown | null; story?: DocumentStory | null }>(`/v1/goals/${id}/document-review`, { on: ["goal", "task", "needs"], goal: id }),
   reviewDocument: (id: string) =>
     send<{ review: ReviewShown | null }>(`/v1/goals/${id}/document-review`, { method: "POST" }, {
       shows: shows(goalsApi.documentReview(id), (answer: { review: ReviewShown | null }) => answer),
