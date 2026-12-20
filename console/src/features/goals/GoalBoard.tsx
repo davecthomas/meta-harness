@@ -24,6 +24,7 @@ import { Said } from "../../components/Said";
 import { SetAsideWhy } from "./SetAside";
 import { SetAsideButton } from "./SetAsideButton";
 import { usd } from "../../money";
+import { day } from "../../display";
 import { IssueOpensProvider, opensPanel, opensTask, useIssueOpens } from "./IssueOpens";
 
 // The board's columns, in order, each with its color in the board and the graph.
@@ -200,6 +201,7 @@ function IssueCard(props: {
           <SizeBadge issue={issue} />
           {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">{usd(props.usd)}</Text>}
         </Group>
+        {issue.changed_at && <Text size="xs" c="dimmed" data-testid="card-changed">{day(issue.changed_at)}</Text>}
         {/* Why a task that has not started waits: which tasks are changing the same files, or what else. The card
             says it here once, as every list of tasks does. */}
         {task && <WaitLine task={task} />}
@@ -311,6 +313,12 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
   );
 }
 
+// Newest change first; a card with no date goes last.
+function newestFirst(a: IssueProgress, b: IssueProgress): number {
+  const at = (i: IssueProgress) => (i.changed_at ? new Date(i.changed_at).getTime() : -Infinity);
+  return at(b) === at(a) ? 0 : at(b) > at(a) ? 1 : -1;
+}
+
 // actions: what a card offers beyond opening its task, such as Run anyway and Split on an issue the planner held.
 export function GoalBoard(props: {
   issues: IssueProgress[];
@@ -348,7 +356,7 @@ export function GoalBoard(props: {
     <SplitWindows>
       <SimpleGrid cols={{ base: 1, sm: 3, lg: 5 }} spacing="sm" mb="lg">
         {COLUMNS.map((c) => {
-          const cards = withCards.filter((i) => column.get(i.ref) === c.key);
+          const cards = withCards.filter((i) => column.get(i.ref) === c.key).sort(newestFirst);
           if (c.key === "stopped" && !cards.length) return null;
           return (
             <Stack key={c.key} gap="xs" data-testid={`column-${c.key}`}>

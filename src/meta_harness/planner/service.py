@@ -3235,6 +3235,9 @@ def create_app(
             # The issues whose failed task outgrew one run and that a person may split now.
             outgrown = auto_split.offers_split(links, found, events) if task_ids else set()
         rows = progress.issues_progress(links, found, recorded, outgrown, goal)
+        for row, link in zip(rows, links, strict=True):
+            # When the card last changed, for an issue with no task (board.place gives one with a task its own).
+            row["changed_at"] = link.get("last_seen_at")
         if goal is None:
             return rows, []
         try:

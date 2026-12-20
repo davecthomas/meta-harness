@@ -327,6 +327,8 @@ export interface IssueProgress {
   refused_reason: string | null;
   task_id: string | null;
   task_status: string | null;
+  // When its card last changed: its task's last status change, else its issue link's last sighting (planner/board.py).
+  changed_at?: string | null;
   // The one status its card, node and row show (planner/board.py shown_of); null when its card says a hold in words.
   shown?: string | null;
   task_status_reason: string | null;
