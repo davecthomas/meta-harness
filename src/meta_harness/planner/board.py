@@ -503,6 +503,13 @@ def remove_effect(row: dict, task: dict | None) -> dict[str, Any]:
     return {"text": "Its task has not started: it is canceled.", "leaves_pull_request": False}
 
 
+def removable(row: dict, task: dict | None) -> bool:
+    """Whether the issue's box offers the X: it has no task yet, or its task is one the Task API can cancel
+    (shown.CANCELABLE). The console keeps no list of statuses of its own."""
+    status = (task or {}).get("status") or row.get("task_status")
+    return not row.get("task_id") or not status or status in shown.CANCELABLE
+
+
 def set_aside_retry(row: dict, goal_status: str, held: str | None) -> bool:
     """Whether a set-aside issue offers its button (actions.set_aside_button): the goal goes on without it, and Muxxy never takes it back by
     itself at any autonomy, so trying it again is its owner's. Not while an outside system holds it, and not for an
@@ -541,7 +548,7 @@ def opens(row: dict, by_ref: dict[str, dict], why: str) -> dict[str, Any]:
 
 def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) -> list[dict]:
     """Give each of the goal's issue rows (progress.issues_progress) its decisions: column, says, says_shown, need_ref,
-    need_key, at_work, split_in_place, card, opens, held_by_system, fixable, remove_effect, set_aside_retry,
+    need_key, at_work, split_in_place, card, opens, held_by_system, fixable, remove_effect, removable, set_aside_retry,
     set_aside_button, already_done and undo_split. needs:
     the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same. A row
     in Needs attention loses its `set_aside`, so no page lists it as set aside too."""
@@ -631,6 +638,7 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                 "held_by_system": system,
                 "fixable": fixable,
                 "remove_effect": remove_effect(row, task),
+                "removable": removable(row, task),
                 "set_aside_retry": set_aside_retry(row, goal.get("status") or "", system),
                 "set_aside_button": all_actions.set_aside_button(row),
                 "already_done": already_done(row, task),

@@ -16,7 +16,7 @@ import { NotReadyIssues } from "../NotReady";
 import { SetAsideIssues } from "../SetAside";
 import { RemovedIssues } from "../RemovedIssues";
 import { HeldActions } from "../sizing";
-import { RemoveIssue, canRemove } from "../RemoveIssue";
+import { RemoveIssue } from "../RemoveIssue";
 import { UndoSplit, UndoSplits } from "../UndoSplit";
 import { SplitNote } from "../SplitNote";
 import { IssueOpensProvider, opensPanel } from "../IssueOpens";
@@ -215,7 +215,7 @@ export function WorkTab(props: GoalTabProps) {
             return (
               <>
                 {changes && read && <UndoSplit goalId={goal.id} issue={read} onChanged={() => reload()} />}
-                {changes && (!read || hasCard(read)) && canRemove(row.task?.status) && <RemoveIssue goalId={goal.id} issueRef={row.key} effect={read?.remove_effect} onRemoved={() => reload()} />}
+                {changes && read && hasCard(read) && read.removable && <RemoveIssue goalId={goal.id} issueRef={row.key} effect={read?.remove_effect} onRemoved={() => reload()} />}
               </>
             );
           }}
