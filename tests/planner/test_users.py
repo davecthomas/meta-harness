@@ -115,7 +115,9 @@ def test_roles_change_and_a_deprovisioned_user_can_be_invited_again(world):
 
     back = client.post("/v1/admin/users", json={"email": "pat@example.com", "role": "user"}, headers=OPERATOR)
     assert back.status_code == 201 and (back.json()["status"], back.json()["role"]) == ("invited", "user")
-    kinds = [t for t, _ in events.events]
+    # Deprovisioning also pauses the user's running goals, and a goal another test left in this database may be
+    # theirs: only the users' own events are this test's.
+    kinds = [t for t, _ in events.events if t.startswith("user_")]
     assert kinds == ["user_invited", "user_role_changed", "user_deprovisioned", "user_invited"]
 
 
