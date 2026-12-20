@@ -31,6 +31,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from meta_harness import display
 from meta_harness.events import pages
 
 # What planning may spend on a goal without asking, when the planning configuration does not say.
@@ -191,7 +192,7 @@ def refusal(
     spent = unasked(goal["id"], tasks, events, _intake_start(goal), from_later=budgeted, planning=planning)
     if spent >= most:
         return (
-            f"planning has spent ${spent.quantize(Decimal('0.01'))} of the ${most} it may spend on this goal "
+            f"planning has spent {display.money(spent)} of the {display.money(most)} it may spend on this goal "
             f"without asking. {again} starts the count again"
         )
     return over_budget(goal)
@@ -201,7 +202,7 @@ def over_budget(goal: dict) -> str | None:
     """Why the goal's budget allows no more planning; None when it does. Also asked before an intake starts."""
     budget, used = goal.get("max_usd"), goal.get("spent_usd")
     if budget is not None and used is not None and Decimal(str(used)) >= Decimal(str(budget)):
-        return f"the goal has spent its ${budget} budget. Raise the budget on the goal's page to plan further"
+        return f"the goal has spent its {display.money(budget)} budget. Raise the budget on the goal's page to plan further"
     return None
 
 

@@ -13,7 +13,7 @@ import logging
 import shutil
 from pathlib import Path
 
-from meta_harness import remote
+from meta_harness import display, remote
 from meta_harness.run_service import run_folders, sandbox
 
 log = logging.getLogger("meta_harness.run_service.disk_watch")
@@ -65,7 +65,7 @@ def over(files: int, layer: int, limit: int) -> str:
     """Why the run is over its limit, or "" while it is under: what was used, where, and the limit."""
     for size, where in ((files, "its files and the repos it reads"), (layer, "what its container wrote")):
         if size > limit:
-            return f"{where} hold {size / GB:.1f} GB, over the limit of {limit / GB:g} GB"
+            return f"{where} hold {display.number(size / GB, 1)} GB, over the limit of {display.number(limit / GB)} GB"
     return ""
 
 

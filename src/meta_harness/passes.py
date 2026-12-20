@@ -37,7 +37,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any, TypeVar, overload
 
-from meta_harness import db, errors, said
+from meta_harness import db, display, errors, said
 from meta_harness.work import Work
 
 A = TypeVar("A")
@@ -383,7 +383,7 @@ async def settled(seconds: float = SETTLE_SECONDS, since: int = 0) -> None:
         left = deadline - loop.time()
         if left <= 0:
             names = ", ".join(sorted({task.get_name() for task in waiting}))
-            raise TimeoutError(f"work behind a request was still running after {seconds:.0f}s: {names}")
+            raise TimeoutError(f"work behind a request was still running after {display.duration(seconds)}: {names}")
         await asyncio.wait(waiting, timeout=left)
 
 

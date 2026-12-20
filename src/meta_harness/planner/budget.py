@@ -25,6 +25,8 @@ budget_api.py does that.
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any
 
+from meta_harness import display
+
 
 MODES = ("block", "warn")
 DEFAULT_MODE = "block"
@@ -111,16 +113,19 @@ def resume_to(spent: Decimal, finished_costs: list[Decimal], issues_left: int, d
     task spend limit when none has finished. Returns the budget and how it was worked out."""
     if finished_costs:
         each = (sum(finished_costs, Decimal(0)) / len(finished_costs)).quantize(CENT)
-        basis = f"its {len(finished_costs)} finished tasks cost ${each} each on average"
+        basis = f"its {len(finished_costs)} finished tasks cost {display.money(each)} each on average"
     else:
         each = Decimal(default_task_usd).quantize(CENT)
-        basis = f"none of its tasks has finished, so Muxxy counts each at the default task limit, ${each}"
+        basis = f"none of its tasks has finished, so Muxxy counts each at the default task limit, {display.money(each)}"
     budget = (spent + each * issues_left).to_integral_value(rounding=ROUND_CEILING)
     if budget <= spent:
         # A whole-dollar spend with no issue left: the budget must still be above what is spent.
         budget += 1
     spent = spent.quantize(CENT)
-    how = f"${spent} spent, plus {issues_left} issues not yet done at ${each} each ({basis}), rounded up"
+    how = (
+        f"{display.money(spent)} spent, plus {issues_left} issues not yet done at {display.money(each)} each ({basis}), "
+        "rounded up"
+    )
     return {"to": str(budget), "spent_usd": str(spent), "issues_left": issues_left, "each_usd": str(each), "how": how}
 
 

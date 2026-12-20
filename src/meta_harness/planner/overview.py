@@ -52,7 +52,7 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel, Field
 
 from meta_harness.config import ai_models
-from meta_harness import access_levels, db, outbound, owners, spend
+from meta_harness import access_levels, db, display, outbound, owners, spend
 from meta_harness import said as plain_words
 from meta_harness.events import pages
 from meta_harness.outbound import rules as writing_rules
@@ -226,8 +226,9 @@ class OverLimit(errors.SettingError, RuntimeError):
     def __init__(self, spent: Decimal, limit: Decimal) -> None:
         self.resets_at = datetime.combine(datetime.now(UTC).date() + timedelta(days=1), time(), UTC)
         super().__init__(
-            f"Today's Overview reports and answers have spent ${spent} of their ${limit} limit, so no question is "
-            f"answered until the limit resets at {self.resets_at.isoformat()} (midnight UTC). {RAISE_CAP}"
+            f"Today's Overview reports and answers have spent {display.money(spent)} of their "
+            f"{display.money(limit)} limit, so no question is answered until the limit resets at "
+            f"{display.date_time(self.resets_at, zone_name=True)} (midnight UTC). {RAISE_CAP}"
         )
 
     def retry_after(self) -> int:
@@ -753,10 +754,6 @@ NO_SPEND = re.compile(
 )
 
 
-def _money(value: Any) -> str:
-    return f"${Decimal(str(value)).normalize():f}"
-
-
 # What a goal's budget_state says in a spend line built from the facts. A goal whose budget is ok is not named.
 BUDGET_SAID = {"over": "Over budget", "blocked": "Stopped at budget"}
 
@@ -781,11 +778,11 @@ def spend_line(found: dict[str, Any]) -> str:
     against their budgets, and each goal over or stopped at its budget, so no such goal drops out of the line."""
     parts = []
     if (today := _figure(found, "spent_today_usd")) > 0:
-        parts.append(f"Spent today: {_money(today)}.")
+        parts.append(f"Spent today: {display.money(today)}.")
     if found.get("goals"):
         budget = (found.get("spend") or {}).get("budget_usd")
-        of = f" of {_money(budget)} in budgets" if budget is not None else ""
-        parts.append(f"The running goals have spent {_money(_figure(found, 'spent_usd'))}{of}.")
+        of = f" of {display.money(budget)} in budgets" if budget is not None else ""
+        parts.append(f"The running goals have spent {display.money(_figure(found, 'spent_usd'))}{of}.")
     named: dict[str, list[str]] = {}
     for goal in found.get("goals") or []:
         state = str((goal.get("spend") or {}).get("budget_state") or "ok")
@@ -1143,8 +1140,8 @@ class Overview:
         limit = Decimal(str(config["max_usd"]))
         if self.spent_today() >= limit:
             return self.view(
-                note=f"Today's reports have spent ${self.spent_today()} of their ${limit} limit, so no new one "
-                f"is written until tomorrow (UTC). {RAISE_CAP}",
+                note=f"Today's reports have spent {display.money(self.spent_today())} of their "
+                f"{display.money(limit)} limit, so no new one is written until tomorrow (UTC). {RAISE_CAP}",
                 stale=before is not None,
                 fix_field=CAP,
             )

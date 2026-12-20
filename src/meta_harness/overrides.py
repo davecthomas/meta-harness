@@ -24,7 +24,7 @@ import time
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from meta_harness import db, user_keys
+from meta_harness import db, display, user_keys
 
 SIZES = ("small", "medium", "large")
 REPO_NAME = re.compile(r"^[\w.-]+/[\w.-]+$")
@@ -179,8 +179,8 @@ def check(
             reasons.append(f"the spend limit for a {size} task must be more than $0. Leave it empty to use the default")
         elif most_task is not None and wanted > most_task:
             reasons.append(
-                f"the spend limit for a {size} task is ${wanted:.2f}, above ${most_task:.2f}, the most one task may "
-                f"spend here. Set ${most_task:.2f} or less"
+                f"the spend limit for a {size} task is {display.money(wanted)}, above {display.money(most_task)}, "
+                f"the most one task may spend here. Set {display.money(most_task)} or less"
             )
     names = {"max_usd": "one planning run", "max_unasked_usd": "planning the planner starts by itself"}
     for key, name in names.items():
@@ -192,7 +192,7 @@ def check(
             reasons.append(f"the spend limit for {name} must be more than $0. Leave it empty to use the default")
         elif most is not None and wanted > most:
             reasons.append(
-                f"the spend limit for {name} is ${wanted:.2f}, above the deployment's ${most:.2f}. "
-                f"Set ${most:.2f} or less"
+                f"the spend limit for {name} is {display.money(wanted)}, above the deployment's "
+                f"{display.money(most)}. Set {display.money(most)} or less"
             )
     return reasons

@@ -24,7 +24,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from meta_harness.tasks.workflow_changes import MAX_DIFF_CHARS, plainly
-from meta_harness import errors, prompts
+from meta_harness import display, errors, prompts
 
 TEMPLATE = "security-v2"
 # How many fix runs a task gets for what a security review refused, until a person acts on the task. A second
@@ -119,8 +119,8 @@ def prompt(repo: str, title: str, description: str, change: str, held: dict[str,
         raise ReviewError("there is no change to review")
     if len(shown) > MAX_DIFF_CHARS:
         raise ReviewError(
-            f"the change is {len(shown):,} characters, and a review reads all of it: {MAX_DIFF_CHARS:,} at most. "
-            "Split the task"
+            f"the change is {display.number(len(shown))} characters, and a review reads all of it: "
+            f"{display.number(MAX_DIFF_CHARS)} at most. Split the task"
         )
     task = plainly(f"{title}\n\n{description}")[:20_000]
     controls = "\n".join(f"- {path}: {what}." for path, what in held.items())
@@ -148,7 +148,7 @@ def pull_change(files: list[dict[str, Any]], held: tuple[str, ...]) -> tuple[str
         ReviewError: A held file's change is not shown whole, or the list of files may be cut short.
     """
     if len(files) >= MAX_FILES:
-        raise ReviewError(f"it changes {MAX_FILES:,} files or more, and GitHub lists no more than that")
+        raise ReviewError(f"it changes {display.number(MAX_FILES)} files or more, and GitHub lists no more than that")
 
     def is_held(f: dict[str, Any]) -> bool:
         return any(p.startswith(held) for p in (f["path"], f.get("previous_path")) if p)

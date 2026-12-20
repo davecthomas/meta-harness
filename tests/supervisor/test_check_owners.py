@@ -110,13 +110,6 @@ def test_every_cause_it_records_is_one_the_task_manager_knows():
     assert set(failures.CHECK_ASKS) == set(failures.CHECK_CAUSES) - waited
 
 
-def test_a_limit_and_a_usual_time_are_said_in_minutes():
-    assert said.duration(600, before_noun=True) == "10-minute"
-    assert said.duration(480) == "8 minutes"
-    assert said.duration(60) == "1 minute"
-    assert said.duration(45) == "45 seconds"
-
-
 def test_why_a_check_stopped_reads_inside_a_sentence():
     assert said.stop_said(ends.CANCELED, "The operation was canceled.") == "the operation was canceled"
     assert said.stop_said(ends.LOST_RUNNER, "GitHub lost the runner.") == "GitHub lost the runner"

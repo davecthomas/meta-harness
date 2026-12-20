@@ -52,7 +52,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import spend
-from meta_harness import db, goal_repos, outbound, owners
+from meta_harness import db, display, goal_repos, outbound, owners
 from meta_harness.events.client import stable_event_id
 from meta_harness.planner import goal_types, narratives, overview, plan_api, specs, started_items, store, updates
 from meta_harness.planner import whats_left
@@ -420,7 +420,7 @@ class NextSteps:
         if not config["enabled"]:
             why, field = OFF_SAID, narratives.SWITCH
         elif await asyncio.to_thread(narratives.over_limit):
-            why, field = CAP_SAID.format(usd=f"${Decimal(str(config['max_usd'])):.2f}"), narratives.CAP
+            why, field = CAP_SAID.format(usd=display.money(config["max_usd"])), narratives.CAP
         elif failed := self._failed.why(goal_id, digest):
             why = failed
         else:

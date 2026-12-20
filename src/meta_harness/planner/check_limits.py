@@ -31,7 +31,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
-from meta_harness import access_levels, code_hosts, db, errors, issue_text, said, work
+from meta_harness import access_levels, code_hosts, db, display, errors, issue_text, said, work
 from meta_harness.planner import filings, goal_moves, store
 from meta_harness.supervisor import failures
 from meta_harness.trackers.base import TrackerError
@@ -285,7 +285,7 @@ def body(repo: str, checks: list[Check], waiting: int = 0) -> str:
     for check in checks:
         lines.append(
             f"- {said.limit_too_low(check.name, check.limit_seconds, check.usual_seconds)}. Raise its limit to at "
-            f"least {said.duration(check.least_minutes * 60)}: twice its usual time."
+            f"least {display.duration(check.least_minutes * 60, words=True)}: twice its usual time."
         )
     lines += [
         "",
