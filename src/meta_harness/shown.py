@@ -28,6 +28,9 @@ OVER = ("closed", "canceled", "failed")
 # Task API's statuses that are not in OVER; tests/test_shown.py keeps the two in step, since this module cannot
 # import the Task API's store, which imports it.
 NOT_OVER = ("queued", "blocked", "running", "taken_over", "ready", "review_unresolved")
+# Statuses a person may cancel from: every status but closed and canceled. A failed task is here too, since the Task
+# Manager may run it again. The one set every check of whether a cancel is possible reads.
+CANCELABLE = (*NOT_OVER, "failed")
 # Statuses of a task whose workflow runs: a cancel flags it, and the scheduler stops the workflow of each one flagged
 # (tasks/store.py request_cancel, scheduler/admission.py). A cancel ends any other task that is not over at once.
 LIVE = ("running", "taken_over")

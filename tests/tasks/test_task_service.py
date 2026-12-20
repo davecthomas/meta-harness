@@ -238,6 +238,22 @@ def test_cancel_ends_a_queued_task_and_flags_a_running_one(api, events):
     assert again["cancel_requested"] is True
 
 
+def test_cancel_ends_a_failed_task_and_refuses_a_closed_or_canceled_one(api):
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    for status in ("running", "failed"):
+        api.post(f"/v1/tasks/{task['id']}/status", json={"status": status}, headers=_as(SERVICE_KEY))
+    ended = api.post(f"/v1/tasks/{task['id']}/cancel", headers=_as(CALLER_KEY)).json()
+    assert ended["status"] == "canceled"
+    again = api.post(f"/v1/tasks/{task['id']}/cancel", headers=_as(CALLER_KEY))
+    assert again.status_code == 409 and "the task is already canceled" in again.json()["detail"]
+
+    done = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    for status in ("running", "closed"):
+        api.post(f"/v1/tasks/{done['id']}/status", json={"status": status}, headers=_as(SERVICE_KEY))
+    refused = api.post(f"/v1/tasks/{done['id']}/cancel", headers=_as(CALLER_KEY))
+    assert refused.status_code == 409 and "the task is already closed" in refused.json()["detail"]
+
+
 def test_cancel_flags_a_taken_over_task_for_the_scheduler_to_stop(api):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     for status in ("running", "taken_over"):

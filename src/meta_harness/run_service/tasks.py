@@ -85,10 +85,20 @@ async def watch(client: Client, ref: str) -> int:
 
 
 async def cancel(client: Client, ref: str) -> int:
-    handle = _handle(client, ref)
-    print(f"[cancel] canceling workflow {handle.id}")
-    await handle.cancel()
-    return await _print_outcome(handle, ref)
+    """Cancels the task through the Task API, as `mh task cancel` does: the API ends it, or flags a running one for\n    the scheduler to stop."""
+    from meta_harness import clients
+    from meta_harness.tasks.client import TaskApiError
+
+    print(f"[cancel] canceling task {ref}")
+    try:
+        ended = await asyncio.to_thread(
+            clients.operator_tasks().cancel, ref, "canceled from the run service's command line"
+        )
+    except TaskApiError as err:
+        print(f"[status] {ref}: could not cancel: {err}")
+        return 1
+    print(f"[status] {ref}: {ended['status']}" + ("  (cancel requested)" if ended.get("cancel_requested") else ""))
+    return 0
 
 
 def _handle(client: Client, ref: str) -> WorkflowHandle[Any, RunTaskResult]:

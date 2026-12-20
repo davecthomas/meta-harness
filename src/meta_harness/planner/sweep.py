@@ -1197,7 +1197,7 @@ async def _cancel_for_closed_issues(goal: dict, tasks: TaskClient, result: Sweep
     if not closed:
         return
     try:
-        unfinished = await asyncio.to_thread(tasks.list, list(shown.NOT_OVER), goal["id"], None)
+        unfinished = await asyncio.to_thread(tasks.list, list(shown.CANCELABLE), goal["id"], None)
     except TaskApiError as err:
         result.errors.append(f"{goal['id']}: {err}")
         return

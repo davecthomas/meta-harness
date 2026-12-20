@@ -1676,7 +1676,7 @@ tracker](#issue-trackers).
   Muxxy files to it ([Filing an issue](#filing-an-issue)).
 - An issue leaves its goal through one module, `planner/membership.py`. Removing it, Change goal's save, a change of
   the goal's repos, an undone split and the tracker closing it all end its task by one rule (`membership.end_task`):
-  a task that has not ended is canceled, and one that has ended keeps its status for spend and history. If the task
+  every task that is not closed or canceled is canceled, a failed one included, and a closed or canceled one keeps its status for spend and history. If the task
   has an open pull request, removal needs `force` and leaves the pull request open. `membership.left` sends
   `issue_dropped`, once, and `store.mark_removed` is the one write.
 - A goal's current work leaves out the tasks whose issue left it (`membership.current`, which `membership.gone` reads
@@ -2488,7 +2488,7 @@ history. A task in any other status is refused with 409. Spending starts again a
 
 Sweeps cover `active` and `budget_exhausted` goals every `MH_PLANNER_SWEEP_SECONDS` (60).
 
-- If an issue closes another way, its unfinished task is canceled, unless the task has a pull request.
+- If an issue closes another way, its task is canceled (a failed one too, since the Task Manager may run it again), unless the task has a pull request.
 - **`WithOwn` drops progress comments and statuses for GitHub issues, and Muxxy records them as skipped**
   (`trackers/router.py`). A `done` status still reaches GitHub, so epics and issues whose work already existed close.
 - An hourly follow-up covers other goals, except those in `planning`. It starts no work, but **it can end a `ready` or
@@ -2514,7 +2514,7 @@ nothing done isn't met automatically. A goal whose newest plan names later work 
 (Planning, Later work).
 
 Canceling takes the goal's sweep lock, so no later sweep makes a task. It asks running tasks to stop, and cancels
-`queued` and `blocked` tasks with no pull request. Pull requests stay open, and other tasks with one are left for the
+`queued`, `blocked` and `failed` tasks, `queued` and `blocked` ones only when they have no pull request. Pull requests stay open, and other tasks with one are left for the
 operator. With `close_issues`, Muxxy also closes issues the goal created, except those of tasks whose pull request is
 still open, a stopped running task's included. `POST /v1/goals/{id}/close-left-open` and the list beside it
 (`left-open`) keep to the same rule: such an issue stays open until the sweep records its pull request's end. The

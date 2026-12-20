@@ -39,7 +39,8 @@ TRANSITIONS: dict[str, set[str]] = {
     "review_unresolved": {"closed", "canceled", "queued"},
     "closed": set(),
     # closed: a failed task whose work other merged work covers (the planner's covered.py).
-    "failed": {"queued", "closed"},
+    # canceled: a person ended a failed task the Task Manager would run again (request_cancel).
+    "failed": {"queued", "closed", "canceled"},
     "canceled": {"queued"},
 }
 # Statuses a task does not leave by itself, and a cancel has nothing to stop in.
@@ -622,7 +623,7 @@ def request_cancel(conn: psycopg.Connection, task_id: str, reason: str) -> tuple
         if row is None:
             raise NotFound(task_id)
         status = row["status"]
-        if status in TERMINAL:
+        if status not in shown.CANCELABLE:
             raise TaskError(f"the task is already {status}. Reload the page to see it")
         if status not in shown.LIVE:
             return set_status(conn, task_id, "canceled", reason, reason_author="person")

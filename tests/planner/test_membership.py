@@ -21,14 +21,14 @@ class Tasks:
         return {"id": task_id, "status": "canceled"}
 
 
-@pytest.mark.parametrize("status", shown.NOT_OVER)
+@pytest.mark.parametrize("status", shown.CANCELABLE)
 def test_a_task_that_has_not_ended_is_canceled_with_why_its_issue_left(status):
     tasks = Tasks()
     ended = membership.end_task(tasks, {"id": "t-1", "status": status}, "its issue was removed", "ops")
     assert ended == "t-1" and tasks.canceled == [("t-1", "its issue was removed", "ops")]
 
 
-@pytest.mark.parametrize("status", shown.OVER)
+@pytest.mark.parametrize("status", ("closed", "canceled"))
 def test_a_task_that_has_ended_keeps_its_status(status):
     tasks = Tasks()
     assert membership.end_task(tasks, {"id": "t-1", "status": status}, "why", "ops", "cancel") is None

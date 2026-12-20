@@ -207,6 +207,8 @@ def on_cancel(task: dict) -> str | None:
     status = task.get("status")
     if status in shown.LIVE:
         return "stopped"
+    if status == "failed":
+        return "canceled"
     if status not in (*NOT_STARTED, *AT_PULL_REQUEST):
         return None
     if task.get("pr_url"):
