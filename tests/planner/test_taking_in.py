@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from meta_harness import db
+from meta_harness import db, display
 from meta_harness.planner import completing, issue_builder, splits, store
 from meta_harness.supervisor import ledger
 
@@ -130,9 +130,10 @@ def test_a_failed_draft_holds_the_issue_with_when_muxxy_tries_again_and_an_edit_
     link = _link(ref)
     assert link["held_kind"] == "gaps" and link["task_id"] is None and tracker.sections == []
     assert link["held_reason"].startswith("Muxxy could not fill in what it lacks: The model did not finish (length).")
-    at = re.search(r"It tries again at (\d{2}:\d{2}) UTC, or you can add it yourself$", link["held_reason"])
+    # The issue's tracker is told, so the time is in the display setting's time zone, which it names.
+    at = re.search(r"It tries again at (.+), or you can add it yourself$", link["held_reason"])
     due = before + issue_builder.COMPLETE_WAIT
-    assert at and at[1] in {f"{due:%H:%M}", f"{due + timedelta(minutes=1):%H:%M}"}
+    assert at and at[1] in {display.time(due, zone_name=True), display.time(due + timedelta(minutes=1), zone_name=True)}
     assert sizer.calls == [], "nothing is sized before it is complete"
     # Muxxy tries again itself, so no one is asked, and its card offers no Fix with AI. Its author may edit it.
     assert ref not in _asked(client)
@@ -162,7 +163,7 @@ def test_an_issue_that_cannot_be_sized_waits_and_is_sized_once_it_can(world, unp
 
     link = _link(ref)
     assert link["held_kind"] == "gaps" and link["held_reason"].startswith("Muxxy could not check its size")
-    assert re.search(r"It tries again at \d{2}:\d{2} UTC$", link["held_reason"])
+    assert re.search(r"It tries again at \d{1,2}:\d{2} [AP]M [A-Z]{3}$", link["held_reason"])
     sizer.fail = False
     _sweep(client, goal)
     assert sizer.calls == [ref], "not paid for again within its wait"

@@ -53,7 +53,7 @@ from meta_harness import db, local_repos, outside, shown
 from meta_harness.tasks import kinds
 from meta_harness.tasks import spend as spend_sum
 from meta_harness.events.client import stable_event_id
-from meta_harness.money import usd
+from meta_harness import display
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import pulls
 from meta_harness.scheduler.holds import Hold
@@ -556,7 +556,7 @@ class Admission:
         if spent >= line:
             return Hold(
                 "goal_budget",
-                f"goal {goal_id} spent {usd(spent)} of its {usd(goal['max_usd'])} budget, and stops at {usd(line)}",
+                f"goal {goal_id} spent {display.money(spent)} of its {display.money(goal['max_usd'])} budget, and stops at {display.money(line)}",
                 detail,
             )
         # Nothing is left to grant a new task's run: it would start only to wait. It is admitted once a run
@@ -564,8 +564,8 @@ class Admission:
         if spent + granted >= line:
             return Hold(
                 "goal_budget",
-                f"goal {goal_id} spent {usd(spent)} of its {usd(goal['max_usd'])} budget and has set aside "
-                f"{usd(granted)} for the runs under way. Together that reaches {usd(line)}, where the goal stops. This "
+                f"goal {goal_id} spent {display.money(spent)} of its {display.money(goal['max_usd'])} budget and has set aside "
+                f"{display.money(granted)} for the runs under way. Together that reaches {display.money(line)}, where the goal stops. This "
                 "task starts when one of those runs ends having spent less, or when you raise the goal's budget",
                 detail | {"granted_usd": str(granted)},
             )

@@ -17,7 +17,7 @@ from meta_harness import retrying
 from meta_harness.said import capped
 from meta_harness import errors
 from meta_harness import environment
-from meta_harness import money
+from meta_harness import display
 from meta_harness import remote
 from meta_harness import user_keys
 
@@ -98,9 +98,12 @@ def log_filter(
         source = f'{vm} AND jsonPayload._SYSTEMD_UNIT=~"^{unit}(@[^.]+)?[.]service$"'
     else:
         source = f'(({vm} AND jsonPayload._SYSTEMD_UNIT=~"^mh-") OR ({edge}))'
-    parts = [source, f'timestamp>="{since.astimezone(timezone.utc).isoformat()}"']
+    # Cloud Logging reads a time in a filter as RFC 3339, in UTC.
+    start = since.astimezone(timezone.utc).isoformat()
+    parts = [source, f'timestamp>="{start}"']
     if until:
-        parts.append(f'timestamp<"{until.astimezone(timezone.utc).isoformat()}"')
+        end = until.astimezone(timezone.utc).isoformat()
+        parts.append(f'timestamp<"{end}"')
     if severity and unit == MODEL_CALLS:
         # A model call's record has no severity of its own: one that failed reads as a warning (entry_row).
         if SEVERITIES.index(severity) >= SEVERITIES.index("WARNING"):
@@ -195,7 +198,7 @@ def model_call_line(payload: dict[str, Any], people: dict[str, str]) -> str:
         who,
         str(payload.get("tag_project") or "no repo"),
         str(payload.get("served_by") or "no model answered"),
-        money.usd_small(payload.get("total_usd")),
+        display.money_small(payload.get("total_usd")),
     ]
     status = str(payload.get("status") or "ok")
     if status != "ok":

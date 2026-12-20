@@ -4,7 +4,8 @@ Two Advanced settings decide how they read (config/advanced.py): `locale`, a BCP
 separators, where "$" goes and how a date is laid out; `time_zone`, an IANA name such as America/Chicago, sets the
 day and the hour a date or a time is written in. The currency is always US dollars: de-DE writes "1.234,50 $".
 Muxxy's own words, such as "Today" or "5 minutes ago", stay English. The console writes the same values the same way
-with console/src/display.ts, in the viewer's own time zone.
+with console/src/display.ts, in the viewer's own time zone. Text read where the reader's time zone is unknown, such as
+a tracker's issue or a pull request, names the zone after each time (zone_name): "Dec 18, 2026, 3:04 PM CST".
 
 The two settings are read through `advanced.value`, as every reader of an Advanced setting reads them, so a stored
 value that no longer works reads as the default and is listed in what needs the operator. They are read settled: the
@@ -201,22 +202,48 @@ def date(value: dt.datetime | dt.date | str, *, locale: str | None = None, zone:
     return babel_dates.format_date(_day_of(value, zone), format="medium", locale=_locale(locale))
 
 
-def _time(value: dt.datetime | str, locale: str | None, zone: str | None) -> str:
+def _zone_name(local: dt.datetime, known: Locale) -> str:
+    """A moment's time zone as the locale names it: its abbreviation where the locale has one, "CST" in en-US and
+    "MEZ" in de-DE, else its offset from GMT, "GMT+01:00"."""
+    name = babel_dates.format_time(local, "z", locale=known)
+    return babel_dates.format_time(local, "OOOO", locale=known) if name[:1] in "+-" else name
+
+
+def _time(value: dt.datetime | str, locale: str | None, zone: str | None, zone_name: bool) -> str:
     local = _local(value, zone)
     if not isinstance(local, dt.datetime):
         raise ValueError(f"a time needs a moment, not the day {local.isoformat()}")
-    return _plain_spaces(babel_dates.format_time(local, format="short", locale=_locale(locale)))
+    known = _locale(locale)
+    shown = _plain_spaces(babel_dates.format_time(local, format="short", locale=known))
+    return f"{shown} {_zone_name(local, known)}" if zone_name else shown
 
 
-def time(value: dt.datetime | str, *, locale: str | None = None, zone: str | None = None) -> str:
-    """A time of day, in the time zone: "3:04 PM"; de-DE "15:04"."""
-    return _time(value, locale, zone)
+def time(
+    value: dt.datetime | str, *, locale: str | None = None, zone: str | None = None, zone_name: bool = False
+) -> str:
+    """A time of day, in the time zone: "3:04 PM"; de-DE "15:04". zone_name: the time zone named after it, "3:04 PM
+    CST", for text whose reader's own time zone is unknown, such as a tracker's issue or a pull request."""
+    return _time(value, locale, zone, zone_name)
 
 
-def date_time(value: dt.datetime | str, *, locale: str | None = None, zone: str | None = None) -> str:
-    """A day and a time, in the time zone: "Dec 18, 2026, 3:04 PM"; de-DE "18.12.2026, 15:04"."""
+def utc_time(value: dt.datetime | str) -> str:
+    """A time of day in UTC on the 24-hour clock, "21:04 UTC", whatever the settings: the form a sentence names a
+    time in when it also serves that time as `until`. The console finds the time by this form and shows the reader's
+    own time in its place (console/src/components/Said.tsx), so it never changes with the locale."""
+    local = _local(value, "UTC")
+    if not isinstance(local, dt.datetime):
+        raise ValueError(f"a time needs a moment, not the day {local.isoformat()}")
+    return f"{local.hour:02d}:{local.minute:02d} UTC"
+
+
+def date_time(
+    value: dt.datetime | str, *, locale: str | None = None, zone: str | None = None, zone_name: bool = False
+) -> str:
+    """A day and a time, in the time zone: "Dec 18, 2026, 3:04 PM"; de-DE "18.12.2026, 15:04". zone_name: the time
+    zone named after it, "Dec 18, 2026, 3:04 PM CST", for text whose reader's own time zone is unknown."""
     joined = str(_locale(locale).datetime_formats["medium"])
-    return joined.replace("{1}", date(value, locale=locale, zone=zone)).replace("{0}", _time(value, locale, zone))
+    shown = _time(value, locale, zone, zone_name)
+    return joined.replace("{1}", date(value, locale=locale, zone=zone)).replace("{0}", shown)
 
 
 def _now(now: dt.datetime | str | None) -> dt.datetime:
@@ -271,10 +298,17 @@ def ago(value: dt.datetime | str, *, now: dt.datetime | str | None = None, local
     return f"{_counted(_half_up(hours / 24), 'day', locale)} ago"
 
 
-def duration(length: float | dt.timedelta, *, locale: str | None = None) -> str:
+def duration(
+    length: float | dt.timedelta, *, words: bool = False, before_noun: bool = False, locale: str | None = None
+) -> str:
     """A length of time in its two largest units, from seconds or a timedelta: "45 s", "2 min 30 s", "3 h 5 min",
-    "2 d 4 h"."""
+    "2 d 4 h". words: in one unit spelled out, as a sentence about a time limit says it: whole minutes from a minute
+    up, else seconds, "10 minutes", "45 seconds". before_noun: that unit in the form that goes before a noun,
+    "10-minute", as in "its 10-minute time limit"."""
     seconds = max(0, _half_up(length.total_seconds() if isinstance(length, dt.timedelta) else float(length)))
+    if words or before_noun:
+        unit, count = ("minute", max(1, _half_up(seconds / 60))) if seconds >= 60 else ("second", seconds)
+        return f"{number(count, locale=locale)}-{unit}" if before_noun else _counted(count, unit, locale)
 
     def two(big: int, big_unit: str, small: int, small_unit: str) -> str:
         first = f"{number(big, locale=locale)} {big_unit}"
@@ -296,7 +330,9 @@ def _load_defaults() -> None:
     """Writes each kind of value once in the default locale and time zone, so Babel and zoneinfo read their files
     now, outside any workflow. A workflow writes only in the defaults, and the Temporal sandbox refuses a file
     opened while a workflow runs, so a value it writes comes from what is loaded here. The worker passes babel
-    through the sandbox (run_service/worker.py), so a workflow uses this copy of it."""
+    through the sandbox (run_service/worker.py), so a workflow uses this copy of it. It also writes a time with its
+    zone named and a time in UTC, so the zone names and UTC load here. And it writes a time limit in words, as a
+    sentence about a check that stopped says it inside a workflow (said.py CHECK_WORDS)."""
     moment = dt.datetime(2000, 1, 2, 3, 4, tzinfo=dt.timezone.utc)
     for places in (0, 2, 4):
         money(1234.5, places, locale=DEFAULT_LOCALE)
@@ -305,6 +341,12 @@ def _load_defaults() -> None:
     percent(42, locale=DEFAULT_LOCALE)
     date_time(moment, locale=DEFAULT_LOCALE, zone=DEFAULT_TIME_ZONE)
     day(moment, now=moment + dt.timedelta(days=3), locale=DEFAULT_LOCALE, zone=DEFAULT_TIME_ZONE)
+    date_time(moment, locale=DEFAULT_LOCALE, zone=DEFAULT_TIME_ZONE, zone_name=True)
+    utc_time(moment)
+    for length in (45, 600, 4000):
+        duration(length, locale=DEFAULT_LOCALE)
+        duration(length, words=True, locale=DEFAULT_LOCALE)
+        duration(length, before_noun=True, locale=DEFAULT_LOCALE)
 
 
 _load_defaults()

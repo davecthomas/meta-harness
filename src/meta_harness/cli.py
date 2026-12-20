@@ -7,7 +7,7 @@ from typing import Any
 
 import click
 
-from meta_harness import __version__, clients, db, migrations
+from meta_harness import __version__, clients, db, display, migrations
 
 # How long a service that is told to stop gives its open requests to finish before it closes them. Without it a
 # stop waits on any connection a client keeps open, such as the console's live event stream, until systemd kills
@@ -417,7 +417,7 @@ def _plan_lines(shown: dict) -> list[str]:
         return [f"{shown['goal_id']} has no plan"]
     # A replanned goal keeps its old approval time while it is back in planning; its latest plan still needs approval.
     approved = shown.get("approved_at") and shown.get("status") != "planning"
-    state = f"approved {shown['approved_at']}" if approved else "awaiting approval"
+    state = f"approved {display.date_time(shown['approved_at'], zone_name=True)}" if approved else "awaiting approval"
     lines = [f"{shown['goal_id']}  plan v{plan['version']}  {shown['status']}  {state}"]
     if shown.get("planning_task_id"):
         lines.append(f"planning task {shown['planning_task_id']} is still drafting")
@@ -487,7 +487,7 @@ def goal_updates(goal_id: str, limit: int | None) -> None:
     if not rows:
         click.echo("This goal has no updates yet.")
     for row in rows:
-        click.echo(f"\n#{row['number']}  {row['created_at']}  {row['headline']}")
+        click.echo(f"\n#{row['number']}  {display.date_time(row['created_at'], zone_name=True)}  {row['headline']}")
         click.echo(row["body"])
         needs = row.get("needs_you") or []
         if needs:
@@ -666,9 +666,9 @@ def run_start(task_id: str, wait: bool) -> None:
     else:
         for a in result.attempts:
             click.echo(
-                f"run: run {a.attempt} on {a.candidate} (tier {a.tier or 'pinned'}): {a.decision}, ${a.spent_usd}"
+                f"run: run {a.attempt} on {a.candidate} (tier {a.tier or 'pinned'}): {a.decision}, {display.money(a.spent_usd)}"
             )
-        click.echo(f"run: spent ${result.spent_usd}")
+        click.echo(f"run: spent {display.money(result.spent_usd)}")
 
     t = _task_call(clients.tasks().get, task_id)
     click.echo(f"run: task {task_id} is {t['status']}" + (f", pull request {t['pr_url']}" if t["pr_url"] else ""))

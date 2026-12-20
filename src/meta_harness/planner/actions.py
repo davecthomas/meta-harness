@@ -15,8 +15,9 @@ import re
 import threading
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
-from meta_harness import fallback, github_user, outside, shown
+from meta_harness import display, fallback, github_user, outside, shown
 from meta_harness import said as plain_words
 from meta_harness.health import destination
 from meta_harness.health import store as health_store
@@ -389,9 +390,9 @@ def actionable(
 
 
 def _usd(amount: object) -> str:
-    """Dollars as a person says them: $62, $3.50."""
-    text = f"{float(amount):.2f}"
-    return "$" + (text[:-3] if text.endswith(".00") else text)
+    """Dollars as a person says them: $62, $3.50. Whole dollars drop their cents."""
+    cents = Decimal(str(amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return display.money_whole(cents) if cents == cents.to_integral_value() else display.money(cents)
 
 
 def _older(version: object, current: object) -> bool:
@@ -1872,7 +1873,7 @@ def asks(need: dict, goal: dict, task: dict | None) -> str:
     if need["action"] == "open_task" and waiting == "budget":
         request = (task or {}).get("budget_request") or {}
         if request.get("for") == "task" and request.get("add_usd"):
-            return f"Grant ${float(request['add_usd']):.2f} more"
+            return f"Grant {display.money(request['add_usd'])} more"
         return "Raise the goal's budget" if request.get("for") == "goal" else "Raise the spend limit"
     if need["action"] == "open_task" and waiting == "operator_review":
         return "Finish the review"
@@ -1941,7 +1942,7 @@ def _budget_said(goal: dict, watching: bool) -> str:
     """The sentence of a goal's budget need. A goal whose issues come in by a watch, on or stopped, keeps a monthly
     budget (goal_types.takes_in), so its work starts again next month. Stop watching takes no more issues and leaves that hold in place, so it
     is named only while the goal watches (watching: the need is WATCH_BUDGET)."""
-    budget = f"${goal.get('max_usd')}"
+    budget = display.money(goal.get("max_usd"))
     monthly = goal_types.takes_in(goal)
     month = " for this month" if monthly else ""
     if goal.get("status") != "budget_exhausted" and goal.get("budget_state") == "over":

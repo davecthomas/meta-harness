@@ -26,7 +26,7 @@ from meta_harness import access_levels, db
 from meta_harness.config import advanced
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
-from meta_harness.money import usd
+from meta_harness import display
 from meta_harness.planner import budget, goal_moves, goal_types, store
 from meta_harness.tasks import spend
 
@@ -196,18 +196,20 @@ def register(
         spent, old = found["spent"], Decimal(goal["max_usd"])
         mode, percent = goal["budget_mode"], goal["budget_overage_percent"]
         if budget.state(old, mode, percent, spent, goal["status"]) == "ok":
-            raise errors.NotNow(f"the goal has spent {usd(spent)} of its {usd(old)} budget: nothing to resume")
+            raise errors.NotNow(
+                f"the goal has spent {display.money(spent)} of its {display.money(old)} budget: nothing to resume"
+            )
         add = body.add_usd if body else None
         target = body.to_usd if body else None
         if target is not None:
             if target <= old:
                 raise errors.NotNow(
-                    f"the goal's budget is already {usd(old)}, so {usd(target)} is not a raise. Set an amount above "
-                    f"{usd(old)}"
+                    f"the goal's budget is already {display.money(old)}, so {display.money(target)} is not a raise. Set an amount above "
+                    f"{display.money(old)}"
                 )
-            new, how = target, f"set to the {usd(target)} asked for"
+            new, how = target, f"set to the {display.money(target)} asked for"
         elif add is not None:
-            new, how = old + add, f"{usd(old)} plus the {usd(add)} asked for"
+            new, how = old + add, f"{display.money(old)} plus the {display.money(add)} asked for"
         else:
             new, how = Decimal(found["resume"]["to"]), found["resume"]["how"]
         # No raise passes the most one goal may spend: the budget goes as far as the ceiling, and no further.
@@ -215,15 +217,15 @@ def register(
         if new > ceiling:
             if old >= ceiling:
                 raise errors.NotNow(
-                    f"the goal's budget is already {usd(old)}, the most one goal may spend. Raise that amount "
+                    f"the goal's budget is already {display.money(old)}, the most one goal may spend. Raise that amount "
                     "in the task policy (Configuration, Task policy) if it needs more, or start a new goal "
                     "for the work left"
                 )
-            new, how = ceiling, f"{how}, held to {usd(ceiling)}, the most one goal may spend"
+            new, how = ceiling, f"{how}, held to {display.money(ceiling)}, the most one goal may spend"
         line = budget.block_at(new, mode, percent)
         if spent >= line:
             raise errors.NotNow(
-                f"a budget of {usd(new)} stops the goal at {usd(line)}, and it has already spent {usd(spent)}. "
+                f"a budget of {display.money(new)} stops the goal at {display.money(line)}, and it has already spent {display.money(spent)}. "
                 "Set a higher budget"
             )
         fields: dict[str, Any] = {"max_usd": new}

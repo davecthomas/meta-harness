@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Callable
 
-from meta_harness import environment, fallback
+from meta_harness import display, environment, fallback
 from meta_harness.config.kinds import (
     ConfigError,
     DEFAULT_MAX_TURNS,
@@ -255,14 +255,10 @@ def _constant(found: Any) -> Callable[[], Any]:
 
 
 def _locales() -> list[str]:
-    from meta_harness import display
-
     return display.locales()
 
 
 def _time_zones() -> list[str]:
-    from meta_harness import display
-
     return display.time_zones()
 
 
@@ -598,20 +594,15 @@ MOVED: dict[str, tuple[str, str]] = {
 }
 
 
-def _dollars(amount: Decimal) -> str:
-    """An amount as a reason writes it: "$1,000.00"."""
-    return f"${amount:,.2f}"
-
-
 def _shown(kind: str, number: Decimal) -> str:
     """A number of a type as a reason writes it."""
     if kind == AMOUNT:
-        return _dollars(number)
+        return display.money(number)
     if kind == WHOLE_DOLLARS:
-        return f"${number:,.0f}"
+        return display.money_whole(number)
     if kind == PERCENT:
-        return f"{number}%"
-    return str(number)
+        return display.percent(number)
+    return display.number(number)
 
 
 def _number(kind: str, given: Any) -> Decimal | None:
@@ -805,7 +796,7 @@ def _said_default(setting: Setting, default: Any) -> str:
     if setting.type == SIZES and not default:
         return setting.said_default or "none"
     if setting.type == AMOUNT and isinstance(default, Decimal):
-        return _dollars(default)
+        return display.money(default)
     return json.dumps(default, default=str)
 
 

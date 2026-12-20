@@ -10,10 +10,9 @@ Code writes a cause's title and its remedy. A model writes no summary for it (st
 """
 
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
-from meta_harness import outside
+from meta_harness import display, outside
 from meta_harness.health import rules
 from meta_harness.health.destination import APP, CONFIG, ENVIRONMENT
 
@@ -185,11 +184,9 @@ def members(problems: list[dict[str, Any]], signature: str) -> list[str]:
 
 
 def _when(iso: str | None) -> str:
-    """A time as a card's sentence says it: December 9, 14:05 UTC. "" for none."""
-    if not iso:
-        return ""
-    at = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-    return f"{at.strftime('%B')} {at.day}, {at.strftime('%H:%M')} UTC"
+    """A time as a card's sentence says it, in the display setting's time zone, which it names: Dec 9, 2026, 8:05 AM
+    CST. "" for none."""
+    return display.date_time(iso.replace("Z", "+00:00"), zone_name=True) if iso else ""
 
 
 def _met(tasks: list[str], goals: list[str]) -> str:

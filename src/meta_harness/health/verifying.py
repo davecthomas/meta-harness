@@ -439,10 +439,6 @@ def _sightings_after(conn: psycopg.Connection, signature: str, after: datetime) 
     return sum(s.count for s in seen), min(s.at for s in seen), max(s.at for s in seen)
 
 
-def _when(at: datetime | None) -> str:
-    return at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC") if at else "unknown"
-
-
 def _fix_named(problem: dict[str, Any]) -> str:
     return str(problem.get("fix_pr_url") or "") or f"commit {str(problem['fix_sha'])[:12]}"
 
@@ -453,8 +449,8 @@ def verified_text(problem: dict[str, Any]) -> str:
         "System health verified this fix: nothing logged this problem in the 24 hours after its deploy, so it "
         "closes this issue.",
         "",
-        f"- Fix: {_fix_named(problem)}, merged {_when(problem.get('fix_merged_at'))}",
-        f"- Deployed: {_when(problem.get('deployed_at'))}"
+        f"- Fix: {_fix_named(problem)}, merged {filing.when(problem.get('fix_merged_at'))}",
+        f"- Deployed: {filing.when(problem.get('deployed_at'))}"
         + (f", when {problem['deploy_check']} passed" if problem.get("deploy_check") else ""),
     ]
     if problem.get("deploy_note"):
@@ -470,8 +466,8 @@ def regressed_text(problem: dict[str, Any], seen: int, first: datetime | None, l
             "This problem came back after its fix was deployed, so System health opened this issue again. A sysadmin "
             "decides whether to start another fix.",
             "",
-            f"- Fix: {_fix_named(problem)}, deployed {_when(problem.get('deployed_at'))}",
-            f"- Logged {times} since, first {_when(first)}, last {_when(last)}",
+            f"- Fix: {_fix_named(problem)}, deployed {filing.when(problem.get('deployed_at'))}",
+            f"- Logged {times} since, first {filing.when(first)}, last {filing.when(last)}",
         ]
     )
 
@@ -483,7 +479,7 @@ def stale_text(problem: dict[str, Any]) -> str:
             "This fix merged, but its deploy did not pass in the 7 days since, so System health opened this issue "
             "again. A sysadmin decides whether to start another fix.",
             "",
-            f"- Fix: {_fix_named(problem)}, merged {_when(problem.get('fix_merged_at'))}",
+            f"- Fix: {_fix_named(problem)}, merged {filing.when(problem.get('fix_merged_at'))}",
             f"- Deploy: {problem.get('deploy_note') or 'not seen'}",
         ]
     )

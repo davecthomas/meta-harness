@@ -34,7 +34,7 @@ from meta_harness.trackers import registry as tracker_registry
 from meta_harness.run_service.routing import replaced_engine_reason
 
 from meta_harness.run_service.paths import REPO_ROOT
-from meta_harness import errors
+from meta_harness import display, errors
 from meta_harness import environment
 from meta_harness import fallback
 
@@ -420,14 +420,14 @@ def _under_size_limits(ceiling: Decimal, advanced: dict[str, Any]) -> list[str]:
         return []
     if len(above) == 1:
         size, amount = above[0]
-        limits_said = f"the ${amount:,.2f} spend limit of a {size} task"
+        limits_said = f"the {display.money(amount)} spend limit of a {size} task"
     else:
-        sizes = [f"{size} (${amount:,.2f})" for size, amount in above]
+        sizes = [f"{size} ({display.money(amount)})" for size, amount in above]
         limits_said = f"the spend limits of {', '.join(sizes[:-1])} and {sizes[-1]} tasks"
     highest = max(amount for _, amount in above)
     return [
-        f"max_task_usd is ${ceiling:,.2f}, below {limits_said} on the Advanced tab. Lower Task spend limit by size "
-        f"there first, or keep max_task_usd at ${highest:,.2f} or more"
+        f"max_task_usd is {display.money(ceiling)}, below {limits_said} on the Advanced tab. Lower Task spend limit by size "
+        f"there first, or keep max_task_usd at {display.money(highest)} or more"
     ]
 
 

@@ -10,7 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import access_levels, auth, db, goal_repos, owners, work
+from meta_harness import access_levels, auth, db, display, goal_repos, owners, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import budget
 from meta_harness import errors
@@ -211,8 +211,8 @@ def check_budget(mode: str | None, overage_percent: int | None, max_usd: Any = N
     ceiling = config_store.goal_spend_ceiling()
     if max_usd is not None and Decimal(str(max_usd)) > ceiling:
         raise Invalid(
-            f"A budget of ${Decimal(str(max_usd)):.2f} is above the most one goal may spend, which is "
-            f"${ceiling:.2f}. Set a budget at or below that amount. If the goal needs more, raise 'The most one "
+            f"A budget of {display.money(max_usd)} is above the most one goal may spend, which is "
+            f"{display.money(ceiling)}. Set a budget at or below that amount. If the goal needs more, raise 'The most one "
             "goal may spend' under Configuration, Task policy."
         )
     if overage_percent is not None and overage_percent < 0:

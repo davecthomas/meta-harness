@@ -443,7 +443,7 @@ async def test_merge_pr_holds_a_change_to_ci_or_deploy_files_for_an_operator(mon
 async def test_a_change_to_the_file_the_deploy_runs_to_name_the_version_is_held_too():
     held = [
         p
-        for p in ("src/meta_harness/versioning.py", "src/meta_harness/money.py")
+        for p in ("src/meta_harness/versioning.py", "src/meta_harness/display.py")
         if p.startswith(activities.OPERATOR_MERGE_PATHS)
     ]
     assert held == ["src/meta_harness/versioning.py"]
