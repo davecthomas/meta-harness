@@ -4,7 +4,7 @@ import { adminApi } from "../admin/api";
 import { useData } from "../../data";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
+import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { IconArrowRight, IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
 import { api, type CostFilter, type Costs } from "../../api";
@@ -18,6 +18,7 @@ import { Said } from "../../components/Said";
 import { KeyNumbers } from "./KeyNumbers";
 import { RecordsStart } from "./RecordsStart";
 import { CostChart, seriesColor } from "./CostChart";
+import { withoutSeries } from "./hideSeries";
 import { usd } from "../../money";
 import { StatGrid, StatTile } from "../../components/StatTile";
 
@@ -56,6 +57,8 @@ const BREAKDOWNS: Record<Category, { value: string; label: string; group_by: str
   ai: [
     { value: "model", label: "Model", group_by: "model" },
     { value: "run", label: "Run type", group_by: "kind" },
+    // The job Muxxy was doing, named as the AI models page names its jobs. A cost from before it was recorded is Other.
+    { value: "activity", label: "Activity", group_by: "activity" },
     { value: "goal", label: "Goal", group_by: "goal" },
     { value: "repo", label: "Repository", group_by: "repo" },
     { value: "operator", label: "User", group_by: "operator" },
@@ -70,6 +73,7 @@ const FILTERS: Record<Category, { name: CostFilter; label: string }[]> = {
   ai: [
     { name: "model", label: "Model" },
     { name: "kind", label: "Run type" },
+    { name: "activity", label: "Activity" },
     { name: "goal", label: "Goal" },
     { name: "repo", label: "Repository" },
     { name: "label", label: "Label" },
@@ -121,6 +125,7 @@ export function costLabel(key: string, costs: Pick<Costs, "labels" | "group_by">
   if (costs.labels[key]) return costs.labels[key];
   if (costs.group_by === "outcome" && OUTCOME_NAMES[key]) return OUTCOME_NAMES[key];
   if (costs.group_by === "label" && key === "") return "No label";
+  if (costs.group_by === "activity" && key === "") return "Other";
   if (key === "" || key === "other") return NAMES[key];
   // A model named "task" would be a model: only the dimensions with fixed values are renamed.
   if (costs.group_by === "source" || (costs.group_by === "kind" && category !== "cloud")) return NAMES[key] ?? key;
@@ -202,6 +207,11 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   // loader, and `own` stays what the last answer said: the admin's parts below do not mount and read for a moment.
   const { data: costs, error, refreshing } = useData(api.costs({ ...span, bucket, group_by: breakdown.group_by, ...filters, ...(source ? { source } : {}), ...(user ? { operator: user } : {}) }), { keep: true });
   const own = costs?.scope === "own";
+  // The series the person hid with their legend chips, from the URL's comma-separated list. They belong to the
+  // breakdown in view, so a new breakdown or category clears them.
+  const hidden = (params.get("hide") ?? "").split(",").filter(Boolean);
+  const shownCosts = costs ? withoutSeries(costs, hidden) : costs;
+  const toggle = (key: string) => set({ hide: (hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key]).join(",") || null });
   // An outside system that is down now: the page says so, since its numbers take in the time it was down.
   const down = useOutside();
 
@@ -252,7 +262,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
                 size="xs"
                 aria-label="Cost category"
                 value={category}
-                onChange={(v) => set({ category: v === DEFAULT_CATEGORY ? null : v, by: null, ...Object.fromEntries(FILTER_NAMES.map((name) => [name, null])) })}
+                onChange={(v) => set({ category: v === DEFAULT_CATEGORY ? null : v, by: null, hide: null, ...Object.fromEntries(FILTER_NAMES.map((name) => [name, null])) })}
                 data={CATEGORIES.map((c) => ({ ...c, disabled: Boolean(user) && c.value !== "ai" }))}
               />
             )}
@@ -285,7 +295,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
                 aria-label="Break down by"
                 data={breakdowns.map((b) => ({ value: b.value, label: `By ${b.label.toLowerCase()}` }))}
                 value={by}
-                onChange={(e) => set({ by: e.currentTarget.value })}
+                onChange={(e) => set({ by: e.currentTarget.value, hide: null })}
               />
             ) : (
               <Text size="xs" c="dimmed">By {breakdown.label.toLowerCase()}</Text>
@@ -397,13 +407,24 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
           <Paper p="md" mb="lg" withBorder>
             <Group justify="flex-end" mb="xs" wrap="wrap">
               <Group gap="md" wrap="wrap" data-testid="cost-legend">
-                {costs.series.map((s) => (
-                  <Group key={s.key} gap={6} wrap="nowrap">
-                    <span style={{ width: 10, height: 10, borderRadius: 2, background: seriesColor(s.key, order) }} />
-                    <Text size="xs">{label(s.key)}</Text>
-                  </Group>
-                ))}
-                {trend && (
+                {costs.series.map((s) => {
+                  const off = hidden.includes(s.key);
+                  return (
+                    <UnstyledButton
+                      key={s.key}
+                      type="button"
+                      aria-pressed={!off}
+                      title={off ? "Show this series" : "Hide this series"}
+                      onClick={() => toggle(s.key)}
+                      style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 10px", borderRadius: 999, border: "1px solid var(--mantine-color-default-border)", opacity: off ? 0.5 : 1 }}
+                    >
+                      <span style={{ width: 10, height: 10, borderRadius: 2, background: off ? "transparent" : seriesColor(s.key, order), border: off ? "1px solid var(--mantine-color-dimmed)" : "none" }} />
+                      <Text size="xs" td={off ? "line-through" : undefined}>{label(s.key)}</Text>
+                    </UnstyledButton>
+                  );
+                })}
+                {hidden.length > 0 && <Button size="compact-xs" variant="subtle" onClick={() => set({ hide: null })}>Show all</Button>}
+                {shownCosts?.trend && (
                   <Group gap={6} wrap="nowrap">
                     <span style={{ width: 18, borderTop: "2px dashed var(--mantine-color-text)" }} />
                     <Text size="xs">Trend</Text>
@@ -411,14 +432,14 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
                 )}
               </Group>
             </Group>
-            {costs.total > 0 ? <CostChart costs={costs} order={order} label={label} /> : <Empty>Nothing was spent in this range{Object.keys(filters).length ? " with these filters" : ""}.</Empty>}
+            {shownCosts && hidden.length > 0 && shownCosts.series.length === 0 ? <Empty>Every series is hidden. Press Show all to see them.</Empty> : costs.total > 0 && shownCosts ? <CostChart costs={shownCosts} order={order} label={label} /> : <Empty>Nothing was spent in this range{Object.keys(filters).length ? " with these filters" : ""}.</Empty>}
           </Paper>
           </FoldSection>
 
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg" mb="lg">
             <FoldSection id="cost-breakdown" title="Where the money went">
               <Stack gap="xs" data-testid="cost-breakdown">
-                {costs.series.map((s) => (
+                {shownCosts?.series.map((s) => (
                   <div key={s.key}>
                     <Group justify="space-between" gap="sm" wrap="nowrap">
                       {breakdown.group_by === "goal" && s.key.startsWith("g-") ? (
@@ -427,19 +448,19 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
                         <Text size="sm" lineClamp={1}>{label(s.key)}</Text>
                       )}
                       <Text size="sm" fw={600} style={{ whiteSpace: "nowrap" }}>
-                        {usd(s.total)} <Text span size="xs" c="dimmed" fw={400}>{costs.total ? Math.round((100 * s.total) / costs.total) : 0}%</Text>
+                        {usd(s.total)} <Text span size="xs" c="dimmed" fw={400}>{shownCosts!.total ? Math.round((100 * s.total) / shownCosts!.total) : 0}%</Text>
                       </Text>
                     </Group>
                     <div style={{ height: 6, borderRadius: 3, background: "var(--mantine-color-default-border)", marginTop: 4 }}>
-                      <div style={{ height: 6, borderRadius: 3, width: `${costs.total ? (100 * s.total) / costs.total : 0}%`, background: seriesColor(s.key, order) }} />
+                      <div style={{ height: 6, borderRadius: 3, width: `${shownCosts!.total ? (100 * s.total) / shownCosts!.total : 0}%`, background: seriesColor(s.key, order) }} />
                     </div>
                   </div>
                 ))}
-                {costs.series.length === 0 && <Text size="sm" c="dimmed">Nothing was spent in this range.</Text>}
-                {costs.series.length > 0 && (
+                {shownCosts?.series.length === 0 && <Text size="sm" c="dimmed">{hidden.length > 0 && costs.series.length > 0 ? "Every series is hidden." : "Nothing was spent in this range."}</Text>}
+                {shownCosts && shownCosts.series.length > 0 && (
                   <Group justify="space-between" pt={6} style={{ borderTop: "1px solid var(--mantine-color-default-border)" }} data-testid="cost-breakdown-total">
                     <Text size="sm" fw={650}>Total</Text>
-                    <Text size="sm" fw={650}>{usd(costs.total)}</Text>
+                    <Text size="sm" fw={650}>{usd(shownCosts.total)}</Text>
                   </Group>
                 )}
               </Stack>

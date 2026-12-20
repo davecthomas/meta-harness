@@ -159,7 +159,7 @@ test("Performance has AI's breakdowns and filters, and no switch to the cloud bi
   expect(asked[0]).toContain("goal=g-a");
   expect(asked[0]).toContain("source=model");
   const breakdowns = [...(screen.getByLabelText("Break down by") as HTMLSelectElement).options].map((o) => o.textContent);
-  expect(breakdowns).toEqual(["By model", "By run type", "By goal", "By repository", "By user", "By label", "By pull request outcome"]);
+  expect(breakdowns).toEqual(["By model", "By run type", "By activity", "By goal", "By repository", "By user", "By label", "By pull request outcome"]);
   expect(screen.queryByText("Kind of work")).toBeNull();
   // A filter with a value stays, so it can be cleared, though it has one choice.
   expect(screen.getAllByLabelText("Goal").some((e) => e.tagName === "INPUT")).toBe(true);
@@ -184,7 +184,7 @@ test("a regular user is told they see their own model costs, with no sources and
   expect(screen.queryByTestId("cost-sources")).toBeNull();
   await waitFor(() => expect(screen.queryByRole("radio", { name: "Cloud" })).toBeNull());
   const options = [...(screen.getByLabelText("Break down by") as HTMLSelectElement).options].map((o) => o.value);
-  expect(options).toEqual(["model", "run", "goal", "repo", "operator", "label", "outcome"]);
+  expect(options).toEqual(["model", "run", "activity", "goal", "repo", "operator", "label", "outcome"]);
 });
 
 test("a regular user sees the key numbers and the goal costs of their own goals, for the range they pick", async () => {
@@ -486,4 +486,35 @@ test("the hour axis marks each local midnight with its day, and the hours betwee
   expect(hourMark(at(6), 72)).toBeNull();
   expect(hourMark(at(6), 48)).toBe("6 AM");
   expect(hourMark(at(7), 48)).toBeNull();
+});
+
+test("a legend chip hides its series in the chart and the list, and pressing it again shows it", async () => {
+  show({ ...COSTS, group_by: "activity", series: [{ key: "coding", usd: [0, 3.25, 1.26], total: 4.51 }, { key: "", usd: [0, 4.2, 0], total: 4.2 }], labels: { coding: "Write code" } }, "/performance?by=activity");
+  const legend = await screen.findByTestId("cost-legend");
+  const coding = within(legend).getByRole("button", { name: "Write code" });
+  expect(within(legend).getByRole("button", { name: "Other" })).toBeTruthy();
+  expect(coding.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(2);
+
+  fireEvent.click(coding);
+  await waitFor(() => expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(1));
+  expect(screen.getByTestId("cost-chart").querySelector('path[data-series="coding"]')).toBeNull();
+  expect(within(screen.getByTestId("cost-legend")).getByRole("button", { name: "Write code" }).getAttribute("aria-pressed")).toBe("false");
+  const list = screen.getByTestId("cost-breakdown");
+  expect(list.textContent).not.toContain("Write code");
+  expect(list.textContent).toContain("Other$4.20 100%");
+  expect(screen.getByTestId("cost-breakdown-total").textContent).toBe("Total$4.20");
+
+  fireEvent.click(within(screen.getByTestId("cost-legend")).getByRole("button", { name: "Write code" }));
+  await waitFor(() => expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(2));
+  expect(screen.getByTestId("cost-breakdown").textContent).toContain("Write code$4.51");
+});
+
+test("one control shows every hidden series again, and the chips come from the link", async () => {
+  show({ ...COSTS, group_by: "activity", series: [{ key: "coding", usd: [0, 3.25, 1.26], total: 4.51 }, { key: "", usd: [0, 4.2, 0], total: 4.2 }], labels: { coding: "Write code" } }, "/performance?by=activity&hide=coding,");
+  const legend = await screen.findByTestId("cost-legend");
+  expect(within(legend).getByRole("button", { name: "Write code" }).getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(within(legend).getByRole("button", { name: "Show all" }));
+  await waitFor(() => expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(2));
+  expect(within(screen.getByTestId("cost-legend")).queryByRole("button", { name: "Show all" })).toBeNull();
 });

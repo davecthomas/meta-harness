@@ -21,9 +21,10 @@ DIMENSIONS = {
     "model": "model",
     "engine": "engine",
     "operator": "operator",
+    "activity": "activity",
 }
-KEY = "day, source, item, goal_id, task_id, repo, model, engine, operator"
-HOUR_KEY = "hour, source, item, goal_id, task_id, repo, model, engine, operator"
+KEY = "day, source, item, goal_id, task_id, repo, model, engine, operator, activity"
+HOUR_KEY = "hour, source, item, goal_id, task_id, repo, model, engine, operator, activity"
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,8 @@ class Cost:
     model: str = ""
     engine: str = ""
     operator: str = ""
+    # The job the money did (costs/activity.py); empty for a cost with none, which counts as Other.
+    activity: str = ""
     # When it was spent, for the hourly table: the start of its hour is the row's. None for a cost known only by
     # its day, such as the cloud bill's.
     at: datetime | None = None
@@ -53,6 +56,7 @@ class Cost:
             self.model,
             self.engine,
             self.operator,
+            self.activity,
             self.usd,
         )
 
@@ -69,7 +73,7 @@ def _insert(conn: psycopg.Connection, cost: Cost, hourly: bool = False) -> None:
     """Add a cost to its day's row, or to its hour's in the hourly table: a row of the same values sums."""
     table, key = ("costs.hourly_cost", HOUR_KEY) if hourly else ("costs.daily_cost", KEY)
     conn.execute(
-        f"INSERT INTO {table} ({key}, usd) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+        f"INSERT INTO {table} ({key}, usd) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
         f"ON CONFLICT ({key}) DO UPDATE SET usd = {table}.usd + EXCLUDED.usd",
         cost.hour_values() if hourly else cost.values(),
     )

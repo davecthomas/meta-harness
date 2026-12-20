@@ -23,7 +23,7 @@ from typing import Any
 import psycopg
 
 from meta_harness import spend, user_keys
-from meta_harness.costs import model_source, store
+from meta_harness.costs import activity, model_source, store
 from meta_harness.costs.store import Cost
 
 log = logging.getLogger(__name__)
@@ -90,6 +90,7 @@ def cost_of(record: Mapping[str, Any], people: Mapping[str, str]) -> Cost:
         at=at,
         source=model_source.SOURCE,
         item=KINDS.get(workflow, workflow),
+        activity=activity.of_workflow(workflow),
         usd=_usd(record),
         repo=model_source.code_host_repo(record.get("tag_project")),
         model=model,

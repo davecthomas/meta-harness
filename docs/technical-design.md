@@ -4843,6 +4843,13 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   exports elsewhere shares a view of the deployment's costs instead (`deploy/README.md`, Cloud costs). A bad value,
   or an export named with no `MH_PROJECT`, stops the planner at startup. While no read of the bill has succeeded,
   the Costs page says why in place of the cloud numbers.
+- **Activity:** each model cost row records the job Muxxy was doing (`costs.daily_cost.activity`, and the hourly
+  table's), named as the AI models page names its jobs (`costs/activity.py`): a run is coding, a pull request
+  review, a plan, or a review or fix of a document; a single call is its event's job (sizing, writing, reporting);
+  a writing pass is clean up; a gateway record names its job as its workflow. A row harvested before the column has
+  none and counts as Other. `GET /v1/costs` takes `group_by=activity` and an `activity` filter, and `labels` names
+  each activity. The Performance page's legend entries are chips that hide or show their series in the chart and
+  in Where the money went. The hidden keys are the `hide` parameter of the page's URL, and Show all clears them.
 - **Costs by the hour:** model costs are kept by the hour too (`costs.hourly_cost`), filled by a harvest of the
   same events under its own position (`model_source.HOURS`). It began at the first event, so the hours of costs
   counted before the table existed are there. The cloud bill has days alone. `GET /v1/costs?bucket=hour` gives AI
