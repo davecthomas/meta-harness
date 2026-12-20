@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from meta_harness import acting, errors, github_app, local_repos, outbound, passes, remote
+from meta_harness import acting, display, errors, github_app, local_repos, outbound, passes, remote
 from meta_harness import work as _work
 from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.said import capped
@@ -251,7 +251,7 @@ async def _in_full(git_dir: Path, workspace: Path, commit: str, unchanged: list[
                 parts.append(part)
                 room -= len(workflow_changes.plainly(part))
                 continue
-        left.append(f"{_named(path)} ({int(size):,} bytes)" if size.isdigit() else _named(path))
+        left.append(f"{_named(path)} ({display.number(int(size))} bytes)" if size.isdigit() else _named(path))
     if left:
         parts.append(f"\n\n{NOT_SHOWN}\n" + "\n".join(left))
     return "".join(parts)

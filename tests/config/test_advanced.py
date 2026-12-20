@@ -374,7 +374,7 @@ def test_every_type_the_list_may_hold_is_checked(monkeypatch):
         [reason] = advanced.check({each.key: bad})
         assert reason.startswith(each.key), (kind, reason)
     assert advanced.check({"b": 21}) == ["b is 21, above 20. Lower it"]
-    assert advanced.check({"d": -1}) == ["d must be a percent from 0% to 1000%"]
+    assert advanced.check({"d": -1}) == ["d must be a percent from 0% to 1,000%"]
     assert advanced.check({"e": 0}) == ["e must be a whole number of seconds above 0"]
 
 

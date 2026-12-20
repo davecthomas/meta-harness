@@ -111,10 +111,6 @@ def size_of(folder: Path) -> int:
     return total
 
 
-def _readable(size: float) -> str:
-    return f"{size / 1e9:.1f} GB"
-
-
 def in_use(task: Mapping[str, Any] | None, limits: dict[str, float], now: float) -> bool:
     """Whether a task may still use its run folder, so no pass deletes it: the one place that decides.
 
@@ -225,15 +221,14 @@ def check_disk(root: Path, usage: Callable[[Any], Any] = shutil.disk_usage) -> b
     if not total or free / total >= LOW_FREE:
         return False
     sizes = sorted(((size_of(f), f.name) for f in root.iterdir() if f.is_dir()), reverse=True)[:LARGEST]
-    largest = ", ".join(f"{name} {_readable(size)}" for size, name in sizes) or "none"
     log.error(
         "the data disk has %s free of %s (%.0f%%, below %.0f%%), and a full disk stops Postgres. Largest run "
         "folders: %s. Delete what is not needed or enlarge the disk",
-        _readable(free),
-        _readable(total),
+        f"{free / 1e9:.1f} GB",
+        f"{total / 1e9:.1f} GB",
         100 * free / total,
         100 * LOW_FREE,
-        largest,
+        ", ".join(f"{name} {size / 1e9:.1f} GB" for size, name in sizes) or "none",
         extra={"problem": "setup", "fix_at": DISKS_PAGE},
     )
     return True

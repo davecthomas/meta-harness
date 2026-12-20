@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import Depends, FastAPI, Query
 
-from meta_harness import code_hosts, local_repos
+from meta_harness import code_hosts, display, local_repos
 from meta_harness.planner import document_lives, specs
 
 EXTENSIONS = specs.EXTENSIONS
@@ -109,13 +109,14 @@ def register(
             said_of = {
                 document_lives.FOLDER: f"{path} in {repo} is a folder, not a file: pick a file in it",
                 # GitHub leaves the content out of a file over a megabyte.
-                document_lives.TOO_LARGE: f"{path} is too large to be a specification ({specs.MAX_CHARS:,} characters at most): split it into one file per goal",
+                document_lives.TOO_LARGE: f"{path} is too large to be a specification ({display.number(specs.MAX_CHARS)} characters at most): split it into one file per goal",
                 document_lives.BINARY: f"{path} is not a text file: pick the Markdown or text file that holds the specification",
                 document_lives.EMPTY: f"{path} is empty: pick the file that holds the specification",
             }
             raise errors.YoursToFix(said_of[err.reason]) from err
         if len(text) > specs.MAX_CHARS:
             raise errors.YoursToFix(
-                f"{path} is {len(text):,} characters, and a specification holds {specs.MAX_CHARS:,} at most: split it into one file per goal"
+                f"{path} is {display.number(len(text))} characters, and a specification holds "
+                f"{display.number(specs.MAX_CHARS)} at most: split it into one file per goal"
             )
         return {"repo": repo, "path": path, "name": path.rsplit("/", 1)[-1], "text": text}

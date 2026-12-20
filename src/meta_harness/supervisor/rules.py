@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from meta_harness import errors, outside, said, shown
+from meta_harness import display, errors, outside, said, shown
 from meta_harness.supervisor import failures, moves, pulls
 
 OWNERS = ("workflow", "scheduler", "planner", "supervisor", "operator", "outside")
@@ -537,7 +537,7 @@ def _at(facts: Facts) -> dict[str, Any]:
     if not facts.retry_at:
         return {}
     when = datetime.fromisoformat(facts.retry_at).astimezone(UTC)
-    return {"at": f"{when:%H:%M} UTC", "until": when.isoformat()}
+    return {"at": display.utc_time(when), "until": when.isoformat()}
 
 
 def _named(facts: Facts) -> dict[str, Any]:

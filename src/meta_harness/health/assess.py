@@ -287,10 +287,6 @@ def digests(paths: Iterable[str]) -> dict[str, str]:
     return {path: digest(source(path)) for path in dict.fromkeys(paths) if path}
 
 
-def _when(at: datetime) -> str:
-    return at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
-
-
 def _shapes(problem: dict[str, Any], named: dict[str, str], now: datetime) -> str:
     """The week's messages by shape, the most logged first, each after how many times it was logged. A problem
     whose sightings were all read before shapes were kept shows its newest different messages' shapes alone."""
@@ -317,7 +313,7 @@ def evidence(
     if closed is not None:
         facts.append(
             f"- Its issue {row.get('issue_ref')} was closed as {row.get('issue_closed_as') or 'done'} at "
-            f"{_when(closed)}, and the problem was logged again since"
+            f"{filing.when(closed)}, and the problem was logged again since"
         )
     left = row.get("plan_left_out") if isinstance(row.get("plan_left_out"), dict) else {}
     text = source(path) or ""
@@ -463,8 +459,8 @@ async def checked(
     failed_at = row.get("check_failed_at")
     if failed_at is not None and now - failed_at < FAILURE_WAIT:
         raise filing.FilingError(
-            f"checking this problem failed at {_when(failed_at)}, so it is not checked again before "
-            f"{_when(failed_at + FAILURE_WAIT)}. Read the planner's log for why",
+            f"checking this problem failed at {filing.when(failed_at)}, so it is not checked again before "
+            f"{filing.when(failed_at + FAILURE_WAIT)}. Read the planner's log for why",
             sent=False,
         )
     if await asyncio.to_thread(_failed_today, now) >= FAILURES_PER_DAY:

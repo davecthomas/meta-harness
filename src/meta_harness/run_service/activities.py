@@ -54,7 +54,7 @@ from temporalio.exceptions import ApplicationError
 
 from meta_harness.events.types import HARNESS_EVENT_TYPES
 from meta_harness import spend
-from meta_harness import charter, db, outbound, outside, said
+from meta_harness import charter, db, display, outbound, outside, said
 from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
@@ -678,8 +678,9 @@ async def publish(request: PublishRequest) -> PublishResult:
         if len(change.diff) > workflow_changes.MAX_DIFF_CHARS:
             raise code_hosts.CodeHostError(
                 f"the change to {', '.join(change.files)} is too long for a person to approve "
-                f"({len(change.diff):,} characters, and the most is {workflow_changes.MAX_DIFF_CHARS:,}). Nothing "
-                "was pushed. Split the issue, or make the change by hand",
+                f"({display.number(len(change.diff))} characters, and the most is "
+                f"{display.number(workflow_changes.MAX_DIFF_CHARS)}). Nothing was pushed. Split the issue, or make the "
+                "change by hand",
                 retryable=False,
             )
 
@@ -1029,7 +1030,7 @@ def _run_lines(request: PublishRequest) -> list[str]:
     return [
         f"- Run: `{request.run_id}`",
         f"- Harness profile and model: `{request.candidate}`",
-        f"- Model spend for the task so far: ${request.spent_usd}",
+        f"- Model spend for the task so far: {display.money(request.spent_usd)}",
         *run_provenance.pr_lines(request.provenance),
     ]
 
@@ -1240,7 +1241,7 @@ async def _release(tag: str, run_id: str, ref: str) -> str:
         existed = await asyncio.wait_for(sandbox.destroy(run_id, ref), timeout=RELEASE_SECONDS)
     except Exception as err:  # noqa: BLE001 - logged, and the caller goes on with what it holds
         why = (
-            f"removing it did not finish within {RELEASE_SECONDS:g} seconds"
+            f"removing it did not finish within {display.number(RELEASE_SECONDS)} seconds"
             if isinstance(err, TimeoutError)
             else str(err) or RELEASE_FAILED
         )
@@ -3133,8 +3134,9 @@ def _failed_check_said(check: FailedCheck) -> str:
     stopped at its time limit twice, at twice its usual time or more, is told as that: the change makes it run too
     long, and the fix is in the change, never a higher limit."""
     if check.stop == code_hosts.TIME_LIMIT and check.limit_seconds and check.usual_seconds:
-        limit = said.duration(check.limit_seconds, before_noun=True)
-        usual = said.duration(check.usual_seconds)
+        # The fix run's prompt is English, so its times read in en-US whatever the display setting says.
+        limit = display.duration(check.limit_seconds, before_noun=True, locale=display.DEFAULT_LOCALE)
+        usual = display.duration(check.usual_seconds, words=True, locale=display.DEFAULT_LOCALE)
         if check.step:
             return prompts.render("fix-check-limit", name=check.name, limit=limit, usual=usual, step=check.step).text
         return prompts.render("fix-check-limit-no-step", name=check.name, limit=limit, usual=usual).text
