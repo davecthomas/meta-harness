@@ -7,6 +7,7 @@ import { api, goalLabel, goalStatus, type RepoHealth } from "../../api";
 import { ErrorAlert, PageHeader, StatusBadge, when, usePageTitle } from "../../components/ui";
 import { KindPanel } from "../config/ConfigPage";
 import { span } from "../tasks/path";
+import { issueUrl } from "../trackers/refs";
 import { Activity } from "./Activity";
 import { BaseBadge } from "./RepoMarker";
 import { useReposHealth } from "./health";
@@ -37,8 +38,11 @@ function FixAction({ repo }: { repo: RepoHealth }) {
   const fix = repo.fix;
   if (!fix || !fix.open || heldBy(repo)) return null;
   if (fix.task_id) return <Button component={Link} to={`/tasks/${fix.task_id}`} size="xs" color="teal">Open the fix task</Button>;
-  // Asked of the goal's operator, or started and not yet a task: the goal's page has the button and the issue.
-  return <Button component={Link} to={`/goals/${fix.goal_id}`} size="xs" color="teal">{fix.asked ? "Fix it on the goal's page" : "Open the goal"}</Button>;
+  if (fix.asked) return <Button component={Link} to={`/goals/${fix.goal_id}`} size="xs" color="teal">Fix it on the goal's page</Button>;
+  // Filed and not started: Muxxy asks nothing, so the button is plain and opens the issue.
+  const url = issueUrl(fix.ref);
+  if (url) return <Button component="a" href={url} target="_blank" rel="noreferrer" size="xs" color="teal" variant="light">Open the fix issue</Button>;
+  return <Button component={Link} to={`/goals/${fix.goal_id}`} size="xs" color="teal" variant="light">Open the goal</Button>;
 }
 
 // What the default branch's last deploy says, by how it stands. Only a failed one is red.

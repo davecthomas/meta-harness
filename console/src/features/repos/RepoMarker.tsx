@@ -31,7 +31,7 @@ export function BaseBadge({ repo, link = true }: { repo: RepoHealth | undefined;
       leftSection={failing ? <IconAlertTriangle size={12} aria-hidden /> : stopped ? <IconPlayerStop size={12} aria-hidden /> : <IconCheck size={12} aria-hidden />}
       style={link && routed ? { cursor: "pointer" } : undefined}
     >
-      {words}{fixing ? ", a fix is running" : ""}
+      {words}{fixing ? (repo.fix?.task_id ? ", a fix is running" : ", a fix is waiting to start") : ""}
     </Badge>
   );
   return link && routed ? <Link to="/repos" style={{ textDecoration: "none" }} onClick={(e) => e.stopPropagation()}>{badge}</Link> : badge;
