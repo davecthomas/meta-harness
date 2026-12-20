@@ -23,7 +23,7 @@ from fastapi import Depends, FastAPI
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from meta_harness import db, errors, inbound, outbound, passes, work
+from meta_harness import access_levels, db, errors, inbound, outbound, passes, work
 from meta_harness.planner import closing, membership, splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service.provenance import COMMENT, Provenance
@@ -168,7 +168,7 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    load: Callable[[str], dict],
+    load: store.Load,
     events: Any,
     tracker: Any,
     tasks: Any,
@@ -181,7 +181,7 @@ def register(
         """Take back an open split issue's parts that are not done, and run it as one issue. 404 for an issue
         the goal does not hold, 409 while a part is at work (naming it) or for an issue not split, 502 when a
         waiting part's task could not be canceled."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         link = await asyncio.to_thread(_link, body.ref)

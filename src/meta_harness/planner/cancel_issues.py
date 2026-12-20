@@ -33,7 +33,7 @@ from typing import Any, Callable
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db, outbound
+from meta_harness import access_levels, db, outbound
 from meta_harness.planner import board, closing, goal_moves, plans, store
 from meta_harness.run_service.provenance import COMMENT, ISSUE, Provenance
 from meta_harness.run_service.provenance import parse as parse_provenance
@@ -244,7 +244,7 @@ async def close_created(
 LISTED = ("ref", "title", "why", "suggested")
 
 
-def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], tracker: Any, tasks: Any) -> None:
+def register(app: FastAPI, operator: Callable[..., str], load: store.Load, tracker: Any, tasks: Any) -> None:
     """Adds the routes that list and close what an ended goal left open."""
     from meta_harness.planner.sweep import goal_tracker
     from meta_harness.tasks.client import TaskApiError
@@ -270,7 +270,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         `errors`, as a cancel with `close_issues` does, and keeps open the issue of each task whose pull
         request is still open (with_open_pull_request). 409 for a goal that is still open: cancel it first,
         since its issues are its work until then."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if goal["status"] not in ENDED:
             raise errors.NotNow(
                 f"the goal is {goal['status']}, so its open issues are still its work. Cancel the goal "

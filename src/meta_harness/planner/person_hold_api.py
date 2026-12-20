@@ -19,7 +19,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db, errors
+from meta_harness import access_levels, db, errors
 from meta_harness.planner import (
     goal_changes,
     goal_moves,
@@ -43,7 +43,7 @@ def note(ref: str) -> str:
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    load: Callable[[str], dict],
+    load: store.Load,
     events: Any,
     plan_again: Callable[..., Awaitable[dict]],
     apply_change: Callable[[str, str, str], Awaitable[list[str]]],
@@ -74,7 +74,7 @@ def register(
         """Lift the hold of an issue left for a person and plan the goal again. 404 for a goal or issue that is
         not there, 409 for an issue not held for a person in this goal, a goal that has ended, or one that
         cannot be planned again now. Answers the refs lifted and, when no planning run started, why."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if goal["status"] in goal_changes.CLOSED:
             raise errors.NotNow(
                 f"this goal is {goal['status']}, so nothing in it can be planned again. Reopen it first"

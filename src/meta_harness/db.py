@@ -110,38 +110,67 @@ def connect(url: str | None = None, *, autocommit: bool = False) -> psycopg.Conn
 
 
 # The session settings that say who a connection reads as: the user ("" for work that names nobody, which reads
-# everything), and whether they are an admin. The row rules of the users' tables read them (row_rules.py).
-ASKING = ("muxxy.for_user", "muxxy.admin")
+# everything), whether they are an admin, their role (access_levels.ROLES), and Muxxy's own repo as owner/name in
+# lower case (planner/muxxy_devs.py own_repo), on which the Muxxy devs share their goals. The row rules of the users'
+# tables read them (row_rules.py). The admin flag stays beside the role while a deploy runs code from before the
+# role beside the new code: the rules read the flag when a connection names no role.
+ASKING = ("muxxy.for_user", "muxxy.admin", "muxxy.role", "muxxy.own_repo")
 # Whether the connection's work reads widely ("1", inbound.reads_every_goal): a sysadmin's such work reads every
-# goal (owners.may_see). A change, and any other list, is held to the goals its user may change.
+# user's goal (access_levels.WHILE_READING). A change, and any other list, reads what their role reads without it.
 READING = "muxxy.reading"
+# Every setting a connection says, in the order SAY, READ_AS and SAY_IN_STEP take them.
+SAID = (*ASKING, READING)
 # The role a connection works as, so the row rules hold: the owner of the tables, who migrates them, is a superuser
 # in production, and Postgres applies no row rule to one. Until `mh migrate` has made it, a connection works as
 # the owner.
 APP_ROLE = "muxxy_app"
 SAY = (
     "SELECT set_config('role', CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s) THEN %s ELSE 'none' END,"
-    " false), set_config(%s, %s, false), set_config(%s, %s, false), set_config(%s, %s, false)"
+    " false), set_config(%s, %s, false), set_config(%s, %s, false), set_config(%s, %s, false),"
+    " set_config(%s, %s, false), set_config(%s, %s, false)"
 )
 FORGET = (
     "SELECT pg_advisory_unlock_all(), set_config('role', 'none', false), set_config('muxxy.for_user', '', false),"
-    " set_config('muxxy.admin', '', false), set_config('muxxy.reading', '', false)"
+    " set_config('muxxy.admin', '', false), set_config('muxxy.role', '', false),"
+    " set_config('muxxy.own_repo', '', false), set_config('muxxy.reading', '', false)"
+)
+
+# What db.step_as reads of the settings (SAID), and how it sets them inside its transaction: a setting made in a
+# transaction goes when the transaction, or the step's savepoint, is rolled back.
+READ_AS = (
+    "SELECT COALESCE(current_setting(%s, true), ''), COALESCE(current_setting(%s, true), ''),"
+    " COALESCE(current_setting(%s, true), ''), COALESCE(current_setting(%s, true), ''),"
+    " COALESCE(current_setting(%s, true), '')"
+)
+SAY_IN_STEP = (
+    "SELECT set_config(%s, %s, true), set_config(%s, %s, true), set_config(%s, %s, true), set_config(%s, %s, true),"
+    " set_config(%s, %s, true)"
 )
 
 
-def _settings(work: Any) -> tuple[str, str, str]:
-    """What the session settings say for this work: its user, whether they are an admin, and whether it only
-    reads. Work that names nobody says none of them."""
+def _asking(work: Any) -> list[str]:
+    """The values of the settings (SAID) for this work, in their order, each beside its name: its user, whether they
+    are an admin, their role, Muxxy's own repo, and whether the work reads widely. Work that names nobody says no
+    user, role or reading."""
+    # The planner knows Muxxy's own repo, which it reads once a process from the checkout (planner/muxxy_devs.py).
+    from meta_harness.planner import muxxy_devs
+
     user = (work.for_user or "").strip().lower()
-    return user, "1" if user and work.is_admin else "", "1" if user and work.reading else ""
+    said = [
+        user,
+        "1" if user and work.is_admin else "",
+        work.role if user else "",
+        muxxy_devs.own_repo(),
+        "1" if user and work.reading else "",
+    ]
+    return [value for pair in zip(SAID, said, strict=True) for value in pair]
 
 
 def _say(conn: psycopg.Connection, work: Any) -> None:
     """Tells the database who the connection reads as, outside any transaction so a rollback cannot undo it."""
     autocommit = conn.autocommit
     conn.autocommit = True
-    user, admin, reading = _settings(work)
-    conn.execute(SAY, (APP_ROLE, APP_ROLE, ASKING[0], user, ASKING[1], admin, READING, reading))
+    conn.execute(SAY, (APP_ROLE, APP_ROLE, *_asking(work)))
     conn.autocommit = autocommit
 
 
@@ -174,18 +203,11 @@ def step_as(conn: psycopg.Connection, work: Any) -> Iterator[None]:
     transaction wrote, and what it changes stays when the transaction fails. This step is part of the transaction
     and is undone with it. After it the connection reads as it did before, whether or not the step failed, and
     throughout it works as the role the row rules hold. work: a `Work`."""
-    names = (*ASKING, READING)
-    read_as = (
-        "SELECT COALESCE(current_setting(%s, true), ''), COALESCE(current_setting(%s, true), ''), "
-        "COALESCE(current_setting(%s, true), '')"
-    )
-    # A setting made in a transaction goes when the transaction, or the step's savepoint, is rolled back.
-    say = "SELECT set_config(%s, %s, true), set_config(%s, %s, true), set_config(%s, %s, true)"
     with conn.transaction():
-        before = cast("tuple[str, str, str]", conn.execute(read_as, names).fetchone())
-        conn.execute(say, [part for pair in zip(names, _settings(work), strict=True) for part in pair])
+        before = cast("tuple[str, ...]", conn.execute(READ_AS, SAID).fetchone())
+        conn.execute(SAY_IN_STEP, _asking(work))
         yield
-        conn.execute(say, [part for pair in zip(names, before, strict=True) for part in pair])
+        conn.execute(SAY_IN_STEP, [value for pair in zip(SAID, before, strict=True) for value in pair])
 
 
 def now(conn: psycopg.Connection) -> datetime:

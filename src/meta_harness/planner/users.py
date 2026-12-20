@@ -71,6 +71,16 @@ def _kept(role: str) -> tuple[str, bool]:
     return ("admin" if role == "admin" else "user"), role == "muxxy_dev"
 
 
+def role_of(conn: psycopg.Connection, email: str) -> Role:
+    """The role a user holds now (ROLES): a user for anyone who may no longer sign in, or is no user at all."""
+    found = conn.execute(
+        "SELECT CASE WHEN role = 'admin' THEN 'admin' WHEN muxxy_dev THEN 'muxxy_dev' ELSE 'user' END "
+        "FROM planner.console_user WHERE lower(email) = lower(%s) AND status <> 'deprovisioned'",
+        (email.strip(),),
+    ).fetchone()
+    return found[0] if found else "user"
+
+
 def is_muxxy_dev(conn: psycopg.Connection, email: str) -> bool:
     """Whether the email is a user who may still sign in and is an admin or a Muxxy dev."""
     found = conn.execute(

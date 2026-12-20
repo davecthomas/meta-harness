@@ -33,7 +33,7 @@ def checks_kept_for(found: list[dict]) -> float:
 def kept_for() -> str:
     """Who may be served a kept read of the code host: the caller's audience, and whose access read it."""
     seen = work.current()
-    return f"{kept.audience(seen.is_admin, seen.for_user or '')}:{seen.acts_as}"
+    return f"{kept.audience(seen.role, seen.for_user or '')}:{seen.acts_as}"
 
 
 async def head(repo: str) -> tuple[dict[str, int], list[dict[str, Any]], dict[str, str]]:

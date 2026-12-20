@@ -17,7 +17,7 @@ from typing import Any, Awaitable, Callable, Literal
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
-from meta_harness import code_hosts, db, errors, inbound, outbound, work
+from meta_harness import access_levels, code_hosts, db, errors, inbound, outbound, work
 from meta_harness.planner import (
     budget_api,
     cancel_issues,
@@ -47,7 +47,7 @@ class Hooks:
     goal_repos: Callable[..., Awaitable[Any]]
     mode_allowed: Callable[[str | None], None]
     parallel_reason: Callable[[int | None], str | None]
-    load: Callable[[str], dict]
+    load: store.Load
     change_with: Callable[..., tuple[dict, dict]]
     add: Callable[[dict, str, list[str], list[str]], list[str]]
     check_refs: Callable[..., Any]
@@ -238,7 +238,7 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
     async def save(goal_id: str, body: save_in, who: str = Depends(operator)) -> dict:  # type: ignore[valid-type]
         """Save the whole change under the goal's sweep lock, and plan the goal once when the change needs it.
         Refuses, and saves nothing, a change `what_happens` refuses. Answers the goal, `said` and `done`."""
-        goal = await asyncio.to_thread(hooks.load, goal_id)
+        goal = await asyncio.to_thread(hooks.load, goal_id, access_levels.CHANGE)
         fields, unreachable = await checked(goal, body, who)
         sent = body.fields
         done: dict[str, Any] = {"tasks_canceled": [], "pull_requests_closed": [], "issues_closed": [], "errors": []}

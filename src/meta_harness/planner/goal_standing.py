@@ -81,7 +81,7 @@ def of(
     pull request that fixes the document, or the plan that waits for its owner. None when it names none.
     sysadmin_stop: the reason a sysadmin gave when they stopped the goal (goal_moves.stop), which it keeps while it
     stays paused: the line says it in the sentence the owner's notice says too (said.sysadmin_stopped). resumes:
-    whether the reader may resume the goal; the line offers that step only to one who may (owners.changeable), so a
+    whether the reader may resume the goal; the line offers that step only to one who may (owners.may_change), so a
     sysadmin reading another user's goal is told no step they cannot take."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")

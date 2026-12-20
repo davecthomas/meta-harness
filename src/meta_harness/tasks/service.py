@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import inbound
 from meta_harness import said, shown
-from meta_harness import auth, budget_request, db, local_repos, owners, prompts
+from meta_harness import access_levels, auth, budget_request, db, local_repos, owners, prompts
 from meta_harness import code_hosts
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import explain, failures, ledger, moves, pulls, standing
@@ -379,12 +379,36 @@ def _choosable(task: dict, number: int) -> None:
         raise errors.YoursToFix(f"the task waits on attempts {listed}. Pick one of those")
 
 
+# The moves that approve a change the task holds: its merge, a held review's verdict, and its workflow change's push.
+# Their routes load the task to approve it (store.get_to_approve), so one who may approve its changes and not change
+# it is offered these alone (_for_reader).
+APPROVAL_MOVES = frozenset(
+    {
+        "merge",
+        "resolve_and_merge",
+        "merge_as_is",
+        "proceed_review",
+        "take_over_review",
+        "give_verdict",
+        "release_review",
+        "approve_workflow_change",
+    }
+)
+
+
 def _for_reader(standing: dict | None, task: dict) -> dict | None:
-    """The task's standing with the moves its reader may make. A reader who may not change it (`mine`) gets none,
-    such as a sysadmin reading another user's task, so its page draws none of its buttons. What it says stays."""
+    """The task's standing with the moves its reader may make, by their level for it (`access`): every move for one
+    who may change it (`mine`), only the moves that approve (APPROVAL_MOVES) for one who may approve its changes, and
+    none for anyone else, such as a sysadmin reading another user's task, so its page draws none of its buttons. What
+    it says stays."""
     if standing is None or task["mine"]:
         return standing
-    return {**standing, "moves": [], "recommended": None, "labels": {}}
+    kept = [move for move in standing.get("moves") or [] if move in APPROVAL_MOVES]
+    if task.get("access") != access_levels.APPROVE or not kept:
+        return {**standing, "moves": [], "recommended": None, "labels": {}}
+    labels = {move: label for move, label in (standing.get("labels") or {}).items() if move in kept}
+    recommended = standing.get("recommended") if standing.get("recommended") in kept else None
+    return {**standing, "moves": kept, "recommended": recommended, "labels": labels}
 
 
 def create_app(
@@ -578,21 +602,28 @@ def create_app(
             held = holds.for_tasks(conn, [t["id"] for t in tasks if t["status"] == "queued"])
             levels = shown.goal_autonomies(conn, [str(t.get("goal_id") or "") for t in tasks])
             level = {t["id"]: levels.get(str(t.get("goal_id") or "")) for t in tasks}
-            # Whether the reader may change each task: whoever may change its goal (owners.changeable). A task with
-            # no goal is the deployment's, and only an admin or a service reads it.
-            changeable = owners.changeable_goals(conn, [str(t.get("goal_id") or "") for t in tasks])
+            # What whoever asks may do with each task: change, approve or read, by its goal (owners.py), and whether
+            # they see what it spent. A task with no goal is the deployment's, and only an admin or a service reads it.
+            access = owners.accesses(conn, [str(t.get("goal_id") or "") for t in tasks])
+            loose = owners.loose()
             # Who has each task, from the supervisor's own record of it. A closed task is nobody's.
             standings = standing.for_tasks(
                 conn, [t["id"] for t in tasks if t["status"] != "closed"], {k: v for k, v in level.items() if v}
             )
             for task in tasks:
+                goal_id = str(task.get("goal_id") or "")
+                task["access"] = (
+                    (access[goal_id].level if goal_id in access else access_levels.READ) if goal_id else loose
+                )
                 task["held"] = held.get(task["id"])
                 task["starts"] = _starts(task)
                 _at_level(task, level[task["id"]])
                 # What the Task Manager says it is about to do comes first. Once such a step is 2 minutes late, the
                 # moves read these same answers and give the step back to the person (moves.claim_passed).
                 with_claims(task, standings.get(task["id"]))
-                task["mine"] = not task.get("goal_id") or str(task["goal_id"]) in changeable
+                # Whether the reader may change it: whoever may change its goal, and for a task of no goal whoever reads
+                # it, an admin or a service.
+                task["mine"] = task["access"] == access_levels.CHANGE
                 task["standing"] = _for_reader(moves.served(standings.get(task["id"]), task, level[task["id"]]), task)
                 # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
                 task["clearable"] = task["status"] in CLEARABLE
@@ -601,6 +632,9 @@ def create_app(
         ran = run_times.for_tasks(events, [t["id"] for t in tasks])
         for task in tasks:
             task.update(ran[task["id"]])
+        # A task of a goal whose spend stays its owner's shows anyone else none of it (access_levels.py).
+        hidden = {goal_id for goal_id, found in access.items() if not found.spend}
+        owners.hide_spend(tasks, hidden, key="goal_id")
         return tasks
 
     def row(task: dict) -> dict:
@@ -683,7 +717,7 @@ def create_app(
     def cancel(task_id: str, body: CancelIn | None = None, who: Caller = Depends(caller)) -> dict:
         reason = (body or CancelIn()).reason
         with app.state.pool.connection() as conn:
-            visible(store.get(conn, task_id), who)
+            visible(store.get_to_change(conn, task_id), who)
             task, previous = store.request_cancel(conn, task_id, reason)
         if task["status"] == "canceled":
             emit_status(task, previous, who.actor)
@@ -696,7 +730,7 @@ def create_app(
         """Run a task that has not started as several attempts at once, on its tier's candidates, for the operator
         to compare and pick one."""
         with app.state.pool.connection() as conn:
-            visible(store.get(conn, task_id), who)
+            visible(store.get_to_change(conn, task_id), who)
             task = store.set_attempts(conn, task_id, body.count)
         return row(task)
 
@@ -713,7 +747,7 @@ def create_app(
         if body.when == "choose" and not body.text.strip().isdigit():
             raise errors.YoursToFix("choose names the attempt's number")
         with app.state.pool.connection() as conn:
-            task = visible(store.get(conn, task_id), who)
+            task = visible(store.get_to_change(conn, task_id), who)
             if body.when == "choose":
                 _choosable(task, int(body.text.strip()))
         # Only a steer reads the run events, after the block above: pause, resume and choose reach the task while
@@ -749,7 +783,9 @@ def create_app(
                 "Send the task back with `POST /v1/tasks/{id}/drive`"
             )
         with app.state.pool.connection() as conn:
-            found = visible(store.get(conn, task_id), who)
+            # A person's merge approves the change its pull request holds; a retry or a start-over changes the task.
+            load = store.get_to_approve if action == "merge" else store.get_to_change
+            found = visible(load(conn, task_id), who)
             if action in ("retry", "restart") and _fix_left(found):
                 raise errors.NotNow(said.FIX_TASK_LEFT)
             task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity)
@@ -789,8 +825,11 @@ def create_app(
         return requeue(task_id, "merge", None, who)
 
     def review_word(task_id: str, word: str, who: Caller) -> dict:
+        """A person's decision on the review a task holds for them: dismiss a finding, or send the change to its fix
+        run now. A decision on the change its pull request holds, as its merge is, so whoever may approve the goal's
+        changes may make it (store.get_to_approve)."""
         with app.state.pool.connection() as conn:
-            visible(store.get(conn, task_id), who)
+            visible(store.get_to_approve(conn, task_id), who)
             return store.review_word(conn, task_id, word, who.actor)
 
     @app.post("/v1/tasks/{task_id}/reviews/{round_no}/findings/{finding}/dismiss", status_code=202)
@@ -808,8 +847,11 @@ def create_app(
         return row(task)
 
     def operator_review(task_id: str, who: Caller, change, event: str, payload: dict) -> dict:
+        """A person's review of the task's pull request in the agent's place: they take it over, give it back, or
+        send the change back to its fix run with their findings, or pass it. An approval of the change, so whoever
+        may approve it may do it (store.get_to_approve)."""
         with app.state.pool.connection() as conn:
-            visible(store.get(conn, task_id), who)
+            visible(store.get_to_approve(conn, task_id), who)
             task = change(conn)
         events.emit(event, payload, task_id=task_id, actor=who.actor)
         return row(task)
@@ -871,7 +913,7 @@ def create_app(
         budget was raised) or end it. The scheduler hands the answer to the task's workflow."""
         within_ceiling(body.max_usd)
         with app.state.pool.connection() as conn:
-            visible(store.get(conn, task_id), who)
+            visible(store.get_to_change(conn, task_id), who)
             task = store.decide_budget(conn, task_id, body.action, body.max_usd, who.actor)
         decided = {"action": body.action, "max_usd": str(body.max_usd) if body.max_usd is not None else None}
         events.emit("budget_decision", decided, task_id=task_id, actor=who.actor)
@@ -899,7 +941,7 @@ def create_app(
                 "only a person signed in to the console can approve a workflow change. Approve it on the task's page"
             )
         with app.state.pool.connection() as conn:
-            visible(store.get(conn, task_id), who)
+            visible(store.get_to_approve(conn, task_id), who)
             change = workflow_changes.approve(conn, task_id, body.digest, person)
             task = store.get(conn, task_id)
         approved = {"digest": body.digest, "files": change["files"]}
@@ -1011,9 +1053,9 @@ def create_app(
     @app.get("/v1/tasks/{task_id}/spend")
     def task_spend(task_id: str, who: Caller = Depends(caller)) -> dict:
         """Where the task's money went: each of its runs with its kind, turns, tokens and cost, oldest first,
-        and their totals against the task's spend limit."""
+        and their totals against the task's spend limit. Only for whoever sees its goal's spend (store.get_spend)."""
         with app.state.pool.connection() as conn:
-            task = visible(store.get(conn, task_id), who)
+            task = visible(store.get_spend(conn, task_id), who)
         with inbound.reading("the task's events", "Reload to try again"):
             recorded = pages.every(events.read, task_id=task_id, event_type=",".join(spend.SPEND_EVENT_TYPES))
         rows = spend.runs(recorded)
@@ -1030,7 +1072,7 @@ def create_app(
         merge's recorded event shows, else canceled. The pull request on GitHub is left as it is. Only a merge of
         the pull request it holds now counts: a reopened task's earlier one merged too (pulls.of_pull_request)."""
         with app.state.pool.connection() as conn:
-            task = visible(store.get(conn, task_id), who)
+            task = visible(store.get_to_change(conn, task_id), who)
         if task["status"] not in CLEARABLE:
             raise errors.NotNow(
                 f"the task is {task['status']}, and only a task waiting at its pull request can be cleared. Reload the page"

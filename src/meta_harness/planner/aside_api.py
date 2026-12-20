@@ -17,7 +17,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
 from meta_harness import passes
-from meta_harness import db
+from meta_harness import access_levels, db
 from meta_harness.planner import ready, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.supervisor import failures, rules
@@ -64,7 +64,7 @@ def restart(tasks: Any, task: dict[str, Any], who: str) -> str:
 def register(
     app: FastAPI,
     operator: Callable[..., Any],
-    load: Callable[[str], dict],
+    load: store.Load,
     move: Callable[[str, str, str, set[str]], dict],
     tasks: Any,
     events: Any,
@@ -78,7 +78,7 @@ def register(
     async def retry(goal_id: str, body: RetryIn, who: str = Depends(operator)) -> dict:
         """Work on an issue the goal set aside, as the module says. 409 when it is not set aside, when the goal
         is not running or met, and when there is nothing of its own to try."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
 
         def link_of() -> dict | None:
             with db.session(autocommit=True) as conn:

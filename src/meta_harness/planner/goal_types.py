@@ -407,9 +407,12 @@ def runs(goal: Mapping[str, Any], kept: Stored) -> list[str]:
 
 
 def as_served(goal: Mapping[str, Any]) -> dict[str, Any]:
-    """One goal row ready to serve (give), as a copy: for a route that answers with a goal row it read or changed."""
+    """One goal row ready to serve (give), as a copy: for a route that answers with a goal row it read or changed.
+    It carries what whoever asks may do with the goal (owners.give), as every goal row does."""
     served_row = dict(goal)
+    hidden = owners.give([served_row]) if "access" not in served_row else set()
     give([served_row])
+    owners.hide_spend([served_row], hidden)
     return served_row
 
 

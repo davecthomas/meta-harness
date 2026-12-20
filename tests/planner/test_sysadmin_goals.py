@@ -111,13 +111,19 @@ def test_a_sysadmin_goals_level_changes_as_any_goals_and_its_merging_follows(tra
         assert store.update(conn, goal["id"], autonomy="ask")[0]["auto_merge"] is False
 
 
-def test_only_a_sysadmin_may_see_a_sysadmin_goal_whoever_its_owner_is():
-    goal = {"owner": owners.SYSTEM, "audience": owners.SYSADMIN}
-    assert owners.may_see("ana@example.com", goal, admin=True)
-    assert not owners.may_see("ana@example.com", goal)
-    assert not owners.may_see(owners.SYSTEM, goal), "not even a caller who names itself system"
-    # A goal of a person's is its owner's, admin or not.
-    assert not owners.may_see("ana@example.com", {"owner": "bo@example.com"}, admin=True)
+def test_only_a_sysadmin_changes_a_sysadmin_goal_and_a_muxxy_dev_reads_it_whoever_its_owner_is():
+    goal = {"owner": owners.SYSTEM, "audience": owners.SYSADMIN, "repos": [REPO]}
+    with work.Work.as_user("ana@example.com", "admin").run():
+        assert owners.may_change(goal)
+    with work.Work.as_user("ana@example.com", "muxxy_dev").run():
+        assert owners.may_read(goal) and not owners.may_approve(goal) and not owners.may_change(goal)
+    with work.Work.as_user("ana@example.com").run():
+        assert not owners.may_read(goal)
+    with work.Work.as_user(owners.SYSTEM).run():
+        assert not owners.may_read(goal), "not even a caller who names itself system"
+    # A goal of a person's is its owner's, admin or not, when it is on another repo than Muxxy's own.
+    with work.Work.as_user("ana@example.com", "admin").run():
+        assert not owners.may_read({"owner": "bo@example.com", "repos": [REPO]})
 
 
 def test_no_route_of_the_planner_shows_a_sysadmin_goal_to_anyone_but_a_sysadmin(console, tracker):
@@ -229,10 +235,12 @@ def test_the_overview_reads_a_sysadmin_goal_only_for_an_owner_who_is_an_admin_no
             "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, 'admin', 'active', 't')",
             (admin,),
         )
-        assert overview._is_admin(admin)
-        conn.execute("UPDATE planner.console_user SET role = 'user' WHERE email = %s", (admin,))
-    assert not overview._is_admin(admin), "a demoted admin's report leaves the sysadmin goals out"
-    assert not overview._is_admin(None)
+        assert overview._role(admin) == "admin"
+        conn.execute("UPDATE planner.console_user SET role = 'user', muxxy_dev = true WHERE email = %s", (admin,))
+        assert overview._role(admin) == "muxxy_dev", "a Muxxy dev's report holds what a Muxxy dev reads"
+        conn.execute("UPDATE planner.console_user SET muxxy_dev = false WHERE email = %s", (admin,))
+    assert overview._role(admin) == "user", "a demoted admin's report leaves the sysadmin goals out"
+    assert overview._role(None) == "user"
 
 
 def test_the_deployments_keys_pay_for_a_sysadmin_goal(monkeypatch, tmp_path):

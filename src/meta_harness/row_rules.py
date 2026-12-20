@@ -1,12 +1,14 @@
 """Which rows of the users' tables a piece of work may read, held by the database (AGENTS.md).
 
-A console user reads their own goals only, and everything made for them: a goal's tasks, plans, runs, costs and
-the rest (owners.py says who may see a goal). A sysadmin also reads every other user's goal while their work only
-reads (`muxxy.reading`, a request whose method changes nothing). Each connection says who is asking (db.session),
-and works as the role `muxxy_app`, to which the row rules below apply, so a query that names no owner is held to
-them all the same. Work that names nobody, such as a service's own loop, reads every row, as before.
+A console user reads the goals the access table lets their role read, and everything made for them: a goal's
+tasks, plans, runs, costs and the rest (owners.py says which goals, access_levels.py holds the table). A sysadmin
+also reads every other user's goal while their work reads widely (`muxxy.reading`: a read about one goal or task,
+or of the list of every goal). Each connection says who is asking, in which role and whether it reads widely
+(db.session), and works as the role `muxxy_app`, to which the row rules below apply, so a query that names no owner
+is held to them all the same. Work that names nobody, such as a service's own loop, reads every row, as before.
 
-The rules hold reads only. A write in a user's request is theirs already, and a rule on writes would refuse an
+The rules hold reads only. A person may read goals they may not change, so a write is checked where it is made: its
+store's change load asks `owners.may_change` (or `may_approve` for an approval). A rule on writes would refuse an
 insert that reads back a row the writer may not read, such as an event about no goal. Postgres still holds an upsert
 (`ON CONFLICT DO UPDATE`) and a write that returns its row (`RETURNING`) to the read rule. So a write of a row its
 writer may not read, such as a cost of no goal, opens its session as `Work.for_deployment`. Postgres holds an update
@@ -32,14 +34,12 @@ from typing import LiteralString, cast
 import psycopg
 from psycopg import sql
 
-from meta_harness import db, migrations, owners
+from meta_harness import access_levels, db, migrations, owners
 
 GOAL = "planner.goal"
 TASK = "tasks.task"
 # The tables whose rows belong to a goal, by their goal_id. A row of no goal is shown to every reader, as before.
 BY_GOAL = (
-    "costs.daily_cost",
-    "costs.hourly_cost",
     "planner.base_fix",
     "planner.document_fix",
     "planner.document_review",
@@ -58,9 +58,12 @@ BY_GOAL = (
     "planner.started_item",
     "planner.yolo_step",
     "run_service.base_repair",
-    "run_service.goal_grant",
     "supervisor.remedy",
 )
+# The tables of what a goal spent or may spend, by their goal_id: a goal's rows go to those who see its spend, which
+# stays its owner's for a Muxxy dev reading a goal the devs share (access_levels.sees_spend). A row of no goal is
+# shown to every reader, as before.
+SPEND_BY_GOAL = ("costs.daily_cost", "costs.hourly_cost", "run_service.goal_grant")
 # The tables whose rows belong to a task, by their task_id.
 BY_TASK = (
     "planner.ended_pull_request",
@@ -83,6 +86,11 @@ BY_STORE = ("events.event",)
 
 READER = "planner.muxxy_user()"
 ADMIN = "planner.muxxy_admin()"
+# The reader's role (access_levels.ROLES). A connection from code before the role names none, and reads as an admin
+# or a user by its admin flag.
+ROLE = "planner.muxxy_role()"
+OWN_REPO = "planner.muxxy_own_repo()"
+# Whether the reader's work reads widely (db.READING), which an area of access_levels.WHILE_READING needs.
 READING = "planner.muxxy_reading()"
 FUNCTIONS = f"""
 CREATE OR REPLACE FUNCTION {READER} RETURNS text LANGUAGE sql STABLE AS
@@ -91,18 +99,51 @@ CREATE OR REPLACE FUNCTION {ADMIN} RETURNS boolean LANGUAGE sql STABLE AS
 $$ SELECT COALESCE(current_setting('{db.ASKING[1]}', true), '') = '1' $$;
 CREATE OR REPLACE FUNCTION {READING} RETURNS boolean LANGUAGE sql STABLE AS
 $$ SELECT COALESCE(current_setting('{db.READING}', true), '') = '1' $$;
+CREATE OR REPLACE FUNCTION {ROLE} RETURNS text LANGUAGE sql STABLE AS
+$$ SELECT COALESCE(NULLIF(current_setting('{db.ASKING[2]}', true), ''),
+   CASE WHEN {ADMIN} THEN '{access_levels.ADMIN}' ELSE '{access_levels.USER}' END) $$;
+CREATE OR REPLACE FUNCTION {OWN_REPO} RETURNS text LANGUAGE sql STABLE AS
+$$ SELECT COALESCE(current_setting('{db.ASKING[3]}', true), '') $$;
+CREATE OR REPLACE FUNCTION {owners.ON_MUXXY_REPO}(text[]) RETURNS boolean LANGUAGE sql STABLE AS
+$$ SELECT {OWN_REPO} <> '' AND EXISTS (SELECT 1 FROM unnest($1) AS repo WHERE lower(repo) = {OWN_REPO}) $$;
+CREATE OR REPLACE FUNCTION {owners.TEAMMATE}(text) RETURNS boolean LANGUAGE sql STABLE AS
+$$ SELECT EXISTS (SELECT 1 FROM planner.console_user u WHERE lower(u.email) = lower($1)
+   AND u.status <> 'deprovisioned' AND (u.role = 'admin' OR u.muxxy_dev)) $$;
 """
 EVERYTHING = f"{READER} = ''"
+
+
+def _readers(area: str, spend: bool = False) -> str:
+    """The roles that read a goal area, as a SQL condition on the reader's role, and for an area that holds only
+    while the work reads widely (access_levels.WHILE_READING), that it does. spend: only the roles that see its spend
+    too (access_levels.sees_spend)."""
+    roles = [role for role in access_levels.readers(area) if not spend or access_levels.sees_spend(role, area)]
+    found = f"{ROLE} IN ({', '.join(repr(role) for role in roles)})" if roles else "false"
+    return f"{found} AND {READING}" if area in access_levels.WHILE_READING else found
+
+
+def _goals(spend: bool = False) -> str:
+    """owners.may_read as a condition on planner.goal's own columns: a goal's owner, and each other area of the goals'
+    access table to the roles it lets read it. spend: only the goals whose spend those readers see too."""
+    return " OR ".join(
+        [
+            EVERYTHING,
+            owners.OWN_SQL.format(user=READER),
+            *(f"({owners.AREA_SQL[area]} AND {_readers(area, spend)})" for area in owners.AREA_SQL),
+        ]
+    )
+
+
 RULES: dict[str, str] = {
-    # owners.may_see: a goal's owner, for a sysadmin goal a sysadmin and nobody else, and every goal for a sysadmin
-    # whose work reads widely (inbound.reads_every_goal).
-    GOAL: (
-        f"{EVERYTHING} OR (audience IS DISTINCT FROM '{owners.SYSADMIN}' AND lower(COALESCE(owner, created_by)) = "
-        f"{READER}) OR (audience = '{owners.SYSADMIN}' AND {ADMIN}) OR ({ADMIN} AND {READING})"
-    ),
+    GOAL: _goals(),
     # owners.goal_clause: a task of no goal is an admin's, as the deployment's own.
     TASK: f"{EVERYTHING} OR goal_id IN (SELECT id FROM {GOAL}) OR (goal_id IS NULL AND {ADMIN})",
     **{table: f"{EVERYTHING} OR goal_id IS NULL OR goal_id IN (SELECT id FROM {GOAL})" for table in BY_GOAL},
+    # owners.shows_spend: of the goals a reader reads, those whose spend they see.
+    **{
+        table: f"{EVERYTHING} OR goal_id IS NULL OR goal_id IN (SELECT id FROM {GOAL} WHERE {_goals(spend=True)})"
+        for table in SPEND_BY_GOAL
+    },
     **{table: f"{EVERYTHING} OR task_id IS NULL OR task_id IN (SELECT id FROM {TASK})" for table in BY_TASK},
     **{table: f"{EVERYTHING} OR lower(owner) = {READER}" for table in BY_OWNER},
 }

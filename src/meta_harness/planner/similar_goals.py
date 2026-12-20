@@ -23,7 +23,7 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
-from meta_harness import db, owners
+from meta_harness import access_levels, db, owners
 from meta_harness.config import kinds
 from meta_harness.planner import goal_types, planning, store
 from meta_harness import ai, work
@@ -100,20 +100,23 @@ def _text(goal: dict) -> str:
 
 
 def open_goals() -> list[dict]:
-    """Each open goal whoever is asking may see, with its stored embedding when it has one: a user's own. It
-    once read every user's, and New goal showed one user the titles of another's goals."""
+    """Each open goal whoever is asking may change, with its stored embedding when it has one: a user's own. It
+    once read every user's, and New goal showed one user the titles of another's goals. A goal they may only read,
+    such as a goal Muxxy runs on itself for a Muxxy dev, is not compared: each goal shown gets an event in its
+    history, and its vector is kept on it."""
     mine = owners.goal_clause("g.id")
     where, values = (f" AND {mine[0]}", mine[1]) if mine else ("", [])
     with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         query = (
             f"SELECT g.id, g.title, g.statement, g.status, g.started_at, {goal_types.columns('g')}, g.created_at, "
-            "g.updated_at, e.model, e.vector, e.text_hash "
+            "g.updated_at, g.owner, g.created_by, g.repos, e.model, e.vector, e.text_hash "
             "FROM planner.goal g LEFT JOIN planner.goal_embedding e ON e.goal_id = g.id "
             f"WHERE g.status = ANY(%s){where} ORDER BY g.created_at"
         )
         # The owner's clause is this code's own text (owners.goal_clause); every value is a parameter.
         cur.execute(cast("LiteralString", query), (list(store.OPEN_GOAL_STATUSES), *values))
-        return cur.fetchall()
+        found = cur.fetchall()
+    return owners.held(found)
 
 
 def _keep(goal_id: str, model: str, vector: list[float], text_hash: str) -> None:
@@ -248,8 +251,11 @@ def _titles() -> list[dict]:
 
 
 def _sees(goal_id: str) -> bool:
-    """Whether whoever is asking may see the goal."""
-    return any(goal["id"] == goal_id for goal in _titles())
+    """Whether whoever is asking may change the goal, as every goal New goal shows them is (open_goals): an answer
+    puts an event in its history."""
+    with db.session(autocommit=True) as conn:
+        goal, found = owners.goal_level(conn, goal_id)
+    return goal is not None and found == access_levels.CHANGE
 
 
 def _record(events: Any, who: str, goal_id: str, score: float, answer: str, now: dict, new_goal_id: str = "") -> None:

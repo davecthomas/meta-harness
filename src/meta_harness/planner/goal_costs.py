@@ -54,7 +54,7 @@ class Cache:
         try:
             costs = self._answers.answer(
                 ("goal costs",),
-                kept.audience(seen.is_admin, seen.for_user or ""),
+                kept.audience(seen.role, seen.for_user or ""),
                 lambda: (by_goal(self.tasks, self.events), True),
                 kinds=("spend",),
             )

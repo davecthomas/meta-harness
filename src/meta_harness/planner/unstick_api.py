@@ -20,10 +20,10 @@ from typing import Any, Callable
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db
+from meta_harness import access_levels, db, owners
 from meta_harness.supervisor import moves, standing
 from meta_harness.tasks.client import TaskApiError
-from meta_harness.planner import membership, needs
+from meta_harness.planner import membership, needs, store
 
 # The moves this action takes, and what each does in a few words. Any other first move is the operator's own.
 STEPS = {
@@ -100,8 +100,9 @@ def take(tasks: Any, task: dict, step: str, who: str) -> None:
         raise ValueError(f"no step {step!r}")
 
 
-def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], tasks: Any) -> None:
-    """Adds the two routes. load(goal_id) reads the goal or answers 404."""
+def register(app: FastAPI, operator: Callable[..., str], load: store.Load, tasks: Any) -> None:
+    """Adds the two routes. load(goal_id, wanted) reads the goal or answers 404, and 403 for an Unstick of a goal the
+    caller may only read."""
 
     def stuck(goal: dict) -> list[dict]:
         """The goal's tasks its needs list asks about (needs.of_goal, the one list of what needs a person), each
@@ -116,13 +117,14 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
     @app.get("/v1/goals/{goal_id}/unstick")
     async def would_unstick(goal_id: str, who: str = Depends(operator)) -> dict:
         """What getting the goal's stuck tasks moving would do, with nothing done."""
-        return plan(await asyncio.to_thread(stuck, load(goal_id)))
+        goal = await asyncio.to_thread(load, goal_id)
+        return owners.spend_shown(goal, plan(await asyncio.to_thread(stuck, goal)))
 
     @app.post("/v1/goals/{goal_id}/unstick")
     async def unstick(goal_id: str, who: str = Depends(operator)) -> dict:
         """Take the recommended step for each of the goal's tasks that waits on a person. Answers with each
         task it moved and its step, each it could not move and the Task API's reason, and each it left."""
-        found = await asyncio.to_thread(stuck, load(goal_id))
+        found = await asyncio.to_thread(stuck, load(goal_id, access_levels.CHANGE))
         by_id = {task["id"]: task for task in found}
         planned = plan(found)
         done, failed = [], []

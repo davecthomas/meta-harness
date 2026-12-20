@@ -89,6 +89,7 @@ def identify(
         for_user: str | None = Header(default=None, alias=owners.FOR_USER),
         for_admin: str | None = Header(default=None, alias=owners.FOR_ADMIN),
         for_reading: str | None = Header(default=None, alias=owners.FOR_READING),
+        for_role: str | None = Header(default=None, alias=owners.FOR_ROLE),
     ) -> Caller:
         if own and (label := auth.label_for(key, own)):
             Work.from_request(None).begin()
@@ -103,7 +104,9 @@ def identify(
                 Work.from_request(actor, role if role is not None else "", reading=reads).begin()
             else:
                 auth.not_system(for_user)
-                Work.from_request(actor, role, for_user, for_admin, reading=reads, for_reading=for_reading).begin()
+                Work.from_request(
+                    actor, role, for_user, for_admin, reading=reads, for_reading=for_reading, for_role=for_role
+                ).begin()
             return Caller(label, service=True, actor=actor or label, role=role)
         raise UnknownKey(unknown)
 

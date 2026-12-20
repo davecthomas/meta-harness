@@ -34,9 +34,14 @@ def test_only_migrate_works_as_the_tables_owner() -> None:
 
 def _said(conn) -> tuple[str, str, str]:
     row = conn.execute(
-        "SELECT current_user, current_setting(%s, true), current_setting(%s, true)", db.ASKING
+        "SELECT current_user, current_setting(%s, true), current_setting(%s, true)", db.ASKING[:2]
     ).fetchone()
     return (row[0], row[1] or "", row[2] or "")
+
+
+def _role_and_repo(conn) -> tuple[str, str]:
+    row = conn.execute("SELECT current_setting(%s, true), current_setting(%s, true)", db.ASKING[2:]).fetchone()
+    return (row[0] or "", row[1] or "")
 
 
 @pytest.fixture
@@ -61,6 +66,33 @@ def test_a_session_says_who_is_asking_and_a_connection_given_back_forgets_it(mig
 
 def _reading(conn) -> str:
     return conn.execute("SELECT current_setting(%s, true)", (db.READING,)).fetchone()[0] or ""
+
+
+@pytest.mark.db
+def test_a_session_says_the_role_beside_the_admin_flag_and_muxxys_own_repo(migrated, monkeypatch) -> None:
+    """The role goes beside the admin flag, which code from before the role still reads, and the rules learn
+    Muxxy's own repo from the session (row_rules.py)."""
+    from meta_harness.planner import muxxy_devs
+
+    monkeypatch.setattr(muxxy_devs, "own_repo", lambda: "acme/muxxy")
+    with db.session(Work.from_request("dev@example.com", "muxxy_dev"), autocommit=True) as conn:
+        assert _said(conn)[1:] == ("dev@example.com", "")
+        assert _role_and_repo(conn) == ("muxxy_dev", "acme/muxxy")
+        assert conn.execute("SELECT planner.muxxy_role(), planner.muxxy_own_repo()").fetchone() == (
+            "muxxy_dev",
+            "acme/muxxy",
+        )
+    with db.session(Work.from_request("root@example.com", "admin"), autocommit=True) as conn:
+        assert _role_and_repo(conn) == ("admin", "acme/muxxy")
+    with db.session(Work.for_deployment("a test"), autocommit=True) as conn:
+        assert _role_and_repo(conn) == ("", "acme/muxxy"), "work that names nobody has no role"
+    with db.connect(autocommit=True) as conn:
+        assert _role_and_repo(conn) == ("", ""), "a connection given back forgets them"
+        # Code from before the role sets only the admin flag: the rules read its role from the flag.
+        conn.execute("SELECT set_config('muxxy.admin', '1', false)")
+        assert conn.execute("SELECT planner.muxxy_role()").fetchone() == ("admin",)
+        conn.execute("SELECT set_config('muxxy.admin', '', false)")
+        assert conn.execute("SELECT planner.muxxy_role()").fetchone() == ("user",)
 
 
 @pytest.mark.db
@@ -125,7 +157,7 @@ def test_a_user_reads_only_their_own_goals_and_what_was_made_for_them(conn, migr
 @pytest.mark.db
 def test_a_sysadmin_reads_every_goal_and_its_tasks_only_while_their_work_reads_widely(conn, migrated) -> None:
     """A sysadmin reads every user's goal, and what was made for it, in a read about one goal or task or of the
-    list of every goal (owners.may_see, inbound.reads_every_goal). A change and every other list read and write only
+    list of every goal (owners.may_read, inbound.reads_every_goal). A change and every other list read and write only
     the goals they may change, and a user reads as before."""
     root, ana = f"root-{uuid.uuid4().hex[:6]}@example.com", f"ana-{uuid.uuid4().hex[:6]}@example.com"
     mine, hers, system = _goal(conn, root), _goal(conn, ana), _goal(conn, "system", "sysadmin")
@@ -188,7 +220,12 @@ def test_every_users_table_has_a_rule() -> None:
     tables = {*row_rules.RULES, *row_rules.BY_STORE}
     assert row_rules.GOAL in tables and row_rules.TASK in tables
     assert len(tables) == (
-        len(row_rules.BY_GOAL) + len(row_rules.BY_TASK) + len(row_rules.BY_OWNER) + len(row_rules.BY_STORE) + 2
+        len(row_rules.BY_GOAL)
+        + len(row_rules.SPEND_BY_GOAL)
+        + len(row_rules.BY_TASK)
+        + len(row_rules.BY_OWNER)
+        + len(row_rules.BY_STORE)
+        + 2
     )
 
 

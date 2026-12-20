@@ -13,7 +13,8 @@ STALE_SECONDS, so it is never older than the store. The first read of the stream
 not be read, drops everything kept before it, since a change may have been missed.
 
 Who may see an answer is part of its key (`audience`): an answer kept for an admin is never served to a user,
-and one kept for a user is never served to another. An error is never kept, and a build that raises tells every
+one kept for a user is never served to another, and one kept for a person in one role is never served to them in
+another. An error is never kept, and a build that raises tells every
 caller that waited for it. A caller that asks for it (`last_good`) also keeps the last answer built as the last
 good one, which drops and clears leave in place for that many seconds. The error still reaches the caller, which
 may serve the last good answer in its place (`last`) when the failure is outside Muxxy, such as the code host's.
@@ -31,7 +32,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from meta_harness import owners
+from meta_harness import access_levels, owners
 from meta_harness.events.types import CHANGES
 
 log = logging.getLogger(__name__)
@@ -49,11 +50,15 @@ EVENTS_PER_READ = 500
 EVENT_KINDS = frozenset(kind for kinds in CHANGES.values() for kind in kinds)
 
 
-def audience(is_admin: bool, who: str) -> str:
-    """Who may see an answer: every user's work for an admin whose work reads widely (owners.reads_every_goal), and
-    for anyone else only what they see themselves. An admin's change sees only the goals they may change, so an
-    answer built for one is theirs alone, and never the one their reads are served."""
-    return "admin" if is_admin and owners.reading() else f"own:{who}"
+def audience(role: str, who: str) -> str:
+    """Who may see an answer, by the role of who asks (access_levels.ROLES): one answer for a sysadmin whose work
+    reads every goal (owners.reads_every_goal), and one for each other person in each role, since what each reads is
+    their own and what their role lets them read. A sysadmin's change or list reads less than their reads of one
+    goal, so it is theirs alone, never the answer their reads are served. A user made a Muxxy dev reads fresh answers
+    at once."""
+    if role == access_levels.ADMIN:
+        return "admin" if owners.reading() else f"admin:{who}"
+    return f"dev:{who}" if role == access_levels.MUXXY_DEV else f"own:{who}"
 
 
 @dataclass

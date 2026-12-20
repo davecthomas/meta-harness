@@ -258,14 +258,24 @@ def test_an_answer_kept_for_an_admin_is_not_served_to_a_user_nor_one_user_to_ano
     def built_for(name: str):
         return lambda: (f"for {name}", True)
 
-    admin = kept.audience(True, "dave@example.com")
-    pat = kept.audience(False, "pat@example.com")
-    sam = kept.audience(False, "sam@example.com")
+    admin = kept.audience("admin", "dave@example.com")
+    pat = kept.audience("user", "pat@example.com")
+    sam = kept.audience("user", "sam@example.com")
     assert answers.answer(("k",), admin, built_for("admin")) == "for admin"
     assert answers.answer(("k",), pat, built_for("pat")) == "for pat"
     assert answers.answer(("k",), sam, built_for("sam")) == "for sam"
     assert answers.answer(("k",), admin, built_for("nobody")) == "for admin"
     assert answers.answer(("k",), pat, built_for("nobody")) == "for pat"
+
+
+def test_a_user_made_a_muxxy_dev_is_not_served_what_was_kept_for_them_as_a_user():
+    """A Muxxy dev reads more than a user (access_levels.py), so their answers are kept apart, each dev's alone."""
+    answers = kept.Answers()
+    assert answers.answer(("k",), kept.audience("user", "pat@example.com"), lambda: ("as a user", True)) == "as a user"
+    as_dev = kept.audience("muxxy_dev", "pat@example.com")
+    assert answers.answer(("k",), as_dev, lambda: ("as a dev", True)) == "as a dev"
+    other_dev = kept.audience("muxxy_dev", "sam@example.com")
+    assert answers.answer(("k",), other_dev, lambda: ("for sam", True)) == "for sam"
 
 
 def test_a_build_that_raises_keeps_nothing():

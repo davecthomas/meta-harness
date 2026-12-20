@@ -220,8 +220,9 @@ async def _tail(
     shown: bool = False,
 ):
     """Server-sent events: each event once, in position order, then new ones as they commit. seen: the request's
-    work, which says whose events the stream reads: a console user's own goals' (and for a sysadmin who only reads,
-    every goal's), or every event for a service's own. shown: what changed, in place of the events themselves."""
+    work, which says whose events the stream reads: those of the goals a console user's role lets them read (and for
+    a sysadmin who only reads, every goal's), or every event for a service's own. shown: what changed, in place of
+    the events themselves."""
 
     def fetch(after: int, limit: int) -> list[dict[str, Any]]:
         with seen.run(), app.state.pool.connection() as conn:

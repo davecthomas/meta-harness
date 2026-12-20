@@ -196,6 +196,45 @@ def test_a_deprovisioned_users_next_request_is_refused_and_a_regular_user_opens_
     assert refused.status_code == 403 and "not on the console's access list" in refused.json()["detail"]
 
 
+def test_the_edge_tells_the_services_each_users_role_and_a_user_made_a_muxxy_dev_is_one_at_their_next_request(
+    tmp_path,
+):
+    """A service reads what a role lets the user read beyond their own work (access_levels.py), so the edge sends
+    the role the users' record gives: admin, muxxy_dev or user. A user made a Muxxy dev is one once the edge
+    reads the users again."""
+    planner = Planner(
+        [
+            {"email": "dave@example.com", "role": "admin", "status": "active"},
+            {"email": "mia@example.com", "role": "muxxy_dev", "status": "active"},
+            {"email": "pat@example.com", "role": "user", "status": "active"},
+        ]
+    )
+    seen: list[httpx.Request] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"users": planner.users})
+
+    def role_sent(identity: str) -> str:
+        app = create_app(
+            dist=tmp_path, identity=identity, operators=set(), service_key="key",
+            transport=httpx.MockTransport(upstream), directory=_directory(planner, operators=()),
+        )  # fmt: skip
+        seen.clear()
+        assert TestClient(app).get("/v1/goals").status_code == 200
+        return seen[-1].headers["x-mh-role"]
+
+    assert [role_sent(who) for who in ("dave@example.com", "mia@example.com", "pat@example.com")] == [
+        "admin",
+        "muxxy_dev",
+        "user",
+    ]
+    directory = _directory(planner, operators=())
+    assert directory.role("mia@example.com") == "muxxy_dev" and directory.role("nobody@example.com") == "user"
+    planner.users[2]["role"] = "muxxy_dev"
+    assert role_sent("pat@example.com") == "muxxy_dev"
+
+
 def test_a_path_with_dot_segments_or_a_service_only_call_is_refused_before_it_is_forwarded(tmp_path) -> None:
     """The role checks read the path as sent and the HTTP client collapses `..` when it forwards, so a regular
     user could reach an admin route as /v1/goals/../admin/users; and the edge forwards with its service key, so

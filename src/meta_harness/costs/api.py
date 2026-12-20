@@ -32,7 +32,7 @@ does, until the cost service has a process of its own.
 """
 
 from meta_harness import inbound
-from meta_harness import kept
+from meta_harness import access_levels, kept
 from meta_harness import owners
 from meta_harness import errors
 import asyncio
@@ -323,6 +323,12 @@ def _reading(is_admin: bool) -> AbstractContextManager[Any]:
     return Work.for_deployment("an admin's costs of every goal").run() if is_admin else nullcontext()
 
 
+def _audience(is_admin: bool, who: str) -> str:
+    """Who may see a cost answer (kept.audience): an admin, or an operator's key, sees every goal's; anyone else, by
+    their role."""
+    return kept.audience(access_levels.ADMIN if is_admin else owners.asking_role(), who)
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -419,7 +425,7 @@ def register(
             raise errors.YoursToFix(f"give a span of 1 to {MAX_DAYS} days")
         return answers.answer(
             _asked("goals", first=first, last=last),
-            kept.audience(is_admin, who),
+            _audience(is_admin, who),
             lambda: (_goal_costs(first, last, who, is_admin), True),
         )
 
@@ -511,7 +517,7 @@ def register(
         )  # fmt: skip
         return answers.answer(
             asked,
-            kept.audience(is_admin, who),
+            _audience(is_admin, who),
             lambda: _costs(first, last, bucket, group_by, filters, wanted, is_admin),
         )
 

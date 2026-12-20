@@ -430,7 +430,7 @@ def register(
         `failing` counts the repos whose base fails, so a stopped one is not counted."""
         return await answers.answer_async(
             ("repos",),
-            kept.audience(owners.asking_admin(), who),
+            kept.audience(owners.asking_role(), who),
             lambda: build(who),
             kinds=("repo",),
             seconds=KEPT_SECONDS,

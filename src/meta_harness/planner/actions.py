@@ -48,6 +48,21 @@ log = logging.getLogger("meta_harness.planner")
 ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_budget", "open_issue")
 # The need of a task whose pull request waits for its owner's merge: its button merges it.
 MERGE = "merge"
+# The needs a person answers by deciding on the change a task's pull request holds: merge it, or decide on its
+# review, which merges it as it is or sends it back to its fix run (tasks/service.py, store.get_to_approve). With a
+# task that waits on a person's review, or on a workflow change's approval, an Open the task need is one too. Whoever
+# may approve a goal's changes but not change it is asked these alone (needs.for_reader).
+APPROVALS = (MERGE, "review", "settle_review")
+APPROVAL_WAITS = ("workflow_change", "review", "operator_review")
+
+
+def approves(need: dict, task: dict | None) -> bool:
+    """Whether the need is answered by an approval of its task's change (APPROVALS), not by a change of the goal."""
+    if need.get("action") in APPROVALS:
+        return True
+    return need.get("action") == "open_task" and (task or {}).get("waiting_on") in APPROVAL_WAITS
+
+
 # The need of a task whose review loop ended on a pull request Muxxy closed to restart its checks and GitHub would not
 # reopen (failures.PULL_LEFT_CLOSED, whose lift it is): its button reopens it and sends the task back through its
 # checks (planner/restart_checks_api.py).

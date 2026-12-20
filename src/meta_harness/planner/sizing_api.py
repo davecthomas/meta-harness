@@ -37,7 +37,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import passes
-from meta_harness import db
+from meta_harness import access_levels, db
 from meta_harness.planner import actions, auto_split, fix_issue, ready, sizing, splits, store, undo_split
 from meta_harness.supervisor import failures
 from meta_harness.planner.split_issue import close_replaced, split_issue
@@ -63,7 +63,7 @@ class SplitIn(BaseModel):
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    load: Callable[[str], dict],
+    load: store.Load,
     events: Any,
     tracker: Any,
     swept: Callable[[dict], Any],
@@ -77,8 +77,9 @@ def register(
         undo_split.register(app, operator, load, events, tracker, tasks, swept)
 
     def open_link(goal_id: str, ref: str) -> tuple[dict, dict]:
-        """The open goal and its open link for ref. 404 when the goal does not hold it, 409 when it is closed."""
-        goal = load(goal_id)
+        """The open goal and its open link for ref, for whoever is asking to change it. 404 when the goal does not
+        hold it, 409 when it is closed."""
+        goal = load(goal_id, access_levels.CHANGE)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         with db.session(autocommit=True) as conn:

@@ -22,7 +22,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import db
+from meta_harness import access_levels, db
 from meta_harness.config import advanced
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
@@ -157,7 +157,7 @@ async def changed(goal: dict, tasks: Any, events: Any, who: str) -> None:
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    load: Callable[[str], dict],
+    load: store.Load,
     change_with: Callable[..., tuple[dict, dict]],
     events: Any,
     tasks: Any,
@@ -182,7 +182,7 @@ def register(
         budget, or by add_usd. A budget_exhausted goal becomes active, and its running tasks held for the
         goal's budget are told to look again at once. The answer says the old budget, the new one and how it
         was worked out."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if goal.get("budget_policy") == "track":
             raise errors.NotNow("the budget policy only tracks spend, so no goal is stopped: nothing to resume")
         if goal.get("max_usd") is None:

@@ -480,6 +480,14 @@ def create_app(
         page."""
         return is_admin(who) and not as_user(request)
 
+    def role_of(who: str, viewing_as_user: bool) -> str:
+        """The role a service is told the user has (X-MH-Role): admin for the sysadmin, muxxy_dev for a Muxxy dev,
+        and user for anyone else, a sysadmin viewing the console as a regular user included. A service reads what
+        else the role lets the user read and change (access_levels.py)."""
+        if is_admin(who):
+            return "user" if viewing_as_user else "admin"
+        return "muxxy_dev" if users.role(who) == "muxxy_dev" else "user"
+
     app = FastAPI(title="meta-harness edge", docs_url=None, redoc_url=None)
     said.install_scrubber(app)
     # A bad value falls back to 0.5 seconds and is logged (fallback.py).
@@ -633,7 +641,7 @@ def create_app(
             raise inbound.NotReady(NOT_READY)
         if not users.allowed(who):
             raise inbound.NotAllowed(NOT_LISTED.format(who=who))
-        role = "admin" if is_admin(who) and claims.get("view") != "user" else "user"
+        role = role_of(who, claims.get("view") == "user")
         return {"Authorization": f"Bearer {key}", "X-MH-Actor": who, "X-MH-Role": role}
 
     # The service that owns the conversation's path, as the route table says, for its socket. A handshake is
@@ -848,8 +856,8 @@ def create_app(
         params = httpx.QueryParams([(k, v) for k, v in request.query_params.multi_items() if k != "ticket"])
         headers["Authorization"] = f"Bearer {key}"
         headers["X-MH-Actor"] = who
-        # The role too, for a service that answers an admin and a regular user differently (costs).
-        headers["X-MH-Role"] = "admin" if admin_now(request, who) else "user"
+        # The role too, which decides what the user reads and changes beyond their own work (access_levels.py).
+        headers["X-MH-Role"] = role_of(who, as_user(request))
         content = await request.body()
         waited, pause = 0.0, 0.25
         while True:

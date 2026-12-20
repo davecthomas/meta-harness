@@ -22,7 +22,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, errors, inbound
-from meta_harness.planner import filings
+from meta_harness.planner import filings, store
 from meta_harness.trackers.base import MOVED, NOT_CHOSEN, THERE, TrackerError, read_each
 
 log = logging.getLogger("meta_harness.planner")
@@ -40,11 +40,19 @@ def _filings() -> list[dict]:
 
 
 def _filed(ref: str) -> bool:
+    """Whether whoever is asking reads a follow-up filing for ref and may change it: a filing of a goal they may only
+    read is refused with who can move or close it (store.get_to_change)."""
     with db.session(autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT 1 FROM planner.filing WHERE key LIKE 'follow-ups:%%' AND ref = %s LIMIT 1", (ref,)
-        ).fetchone()
-    return row is not None
+        goals = [
+            goal_id
+            for (goal_id,) in conn.execute(
+                "SELECT DISTINCT goal_id FROM planner.filing WHERE key LIKE 'follow-ups:%%' AND ref = %s", (ref,)
+            ).fetchall()
+        ]
+        for goal_id in goals:
+            if goal_id:
+                store.get_to_change(conn, goal_id)
+    return bool(goals)
 
 
 async def stuck(tracker: Any) -> dict:

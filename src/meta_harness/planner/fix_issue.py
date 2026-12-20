@@ -44,7 +44,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import passes
-from meta_harness import db, outbound
+from meta_harness import access_levels, db, outbound
 from meta_harness.planner import completing, issue_builder, issue_fix, plan_view, plans, sizing, store, taking_in
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.planner.tracker import Issue
@@ -208,7 +208,7 @@ class FixAcceptIn(BaseModel):
 def register(
     app: FastAPI,
     operator: Callable[..., str],
-    load: Callable[[str], dict],
+    load: store.Load,
     events: Any,
     tracker: Any,
     tasks: Any,
@@ -222,8 +222,9 @@ def register(
     running, open_issue, size_again = fixer.running, fixer.open_issue, fixer.size_again
 
     def held_link(goal_id: str, ref: str) -> tuple[dict, dict]:
-        """The open goal and its link for ref. 404 when the goal does not hold it, 409 when it is not open."""
-        goal = load(goal_id)
+        """The open goal and its link for ref, for whoever is asking to change it. 404 when the goal does not hold it,
+        409 when it is not open."""
+        goal = load(goal_id, access_levels.CHANGE)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         with db.session(autocommit=True) as conn:

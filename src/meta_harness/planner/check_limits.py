@@ -31,7 +31,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
-from meta_harness import code_hosts, db, errors, issue_text, said, work
+from meta_harness import access_levels, code_hosts, db, errors, issue_text, said, work
 from meta_harness.planner import filings, goal_moves, store
 from meta_harness.supervisor import failures
 from meta_harness.trackers.base import TrackerError
@@ -366,11 +366,11 @@ async def start(goal: dict, entry: TooLow, tracker: Any, events: Any, who: str) 
     return ref
 
 
-def register(app: FastAPI, operator: Any, load: Any, tracker: Any, events: Any) -> None:
+def register(app: FastAPI, operator: Any, load: store.Load, tracker: Any, events: Any) -> None:
     @app.post("/v1/goals/{goal_id}/check-limit")
     async def raise_check_limit(goal_id: str, who: str = Depends(operator)) -> dict:
         """Start the task that raises each repo's time limit this goal's need names (needs_of)."""
-        goal = await asyncio.to_thread(load, goal_id)
+        goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         found = await asyncio.to_thread(needs_of, goal)
         if not found:
             raise errors.NotNow(

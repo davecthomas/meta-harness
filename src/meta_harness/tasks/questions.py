@@ -129,9 +129,10 @@ def routes(app: FastAPI, events: Events, caller: Callable[..., Any], visible: Ca
     """Adds the questions route to the Task API."""
 
     def record(task_id: str, who: Caller) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        """The task and its newest MOST_EVENTS record events, oldest first, read once the task's row is read."""
+        """The task and its newest MOST_EVENTS record events, oldest first, read once the task's row is read. A
+        question is a change of the task: its goal's owner pays for the answer, and both go into its history."""
         with app.state.pool.connection() as conn:
-            task = visible(store.get(conn, task_id), who)
+            task = visible(store.get_to_change(conn, task_id), who)
         newest = events.read(
             0, MOST_EVENTS, before_position=NEWEST, task_id=task_id, event_type=",".join(RECORD_EVENT_TYPES)
         )
