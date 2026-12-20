@@ -8,7 +8,8 @@ kept in one file, config/theme_labels.json, never in code:
 - `repos`: for each repo, its `themes`, each a `label` and the `paths` it covers (a folder or a file, from the
   repo's root), and an optional `default`, the label of work none of them covers. A repo with no entry gets no
   theme label.
-- `security_alerts`: the label of every security alert's issue, in any repo; "" for none.
+- `security_alerts`: the label of every security alert's issue, in any repo; "" for none. It is the default of Theme
+  label of a security alert on the Advanced settings (config/advanced.py), which a sysadmin changes there.
 
 A path belongs to the theme that lists the longest path holding it, so `src/meta_harness/planner/security_alerts.py`
 can sit in another theme than the rest of `src/meta_harness/planner`. `check_settings` stops the planner at startup
@@ -17,7 +18,6 @@ when the file cannot be read or says something it cannot use.
 
 import json
 import re
-from functools import cache
 from typing import Any
 
 from meta_harness.run_service.paths import REPO_ROOT
@@ -27,8 +27,8 @@ PATH = REPO_ROOT / "config" / "theme_labels.json"
 LABEL = re.compile(r"^[^\s,]{1,50}$")
 
 
-@cache
 def settings() -> dict[str, Any]:
+    """config/theme_labels.json, read on each use."""
     return json.loads(PATH.read_text(encoding="utf-8"))
 
 
@@ -36,7 +36,7 @@ def _clean(path: str) -> str:
     return path.strip().removeprefix("./").strip("/")
 
 
-def _label_problem(where: str, label: Any) -> str:
+def label_problem(where: str, label: Any) -> str:
     if isinstance(label, str) and LABEL.match(label):
         return ""
     return f"{where} must be one label of up to 50 characters with no space or comma"
@@ -48,7 +48,7 @@ def problems(config: Any) -> list[str]:
         return ["it must be an object with repos and security_alerts"]
     found = []
     alerts = config.get("security_alerts")
-    if alerts != "" and (problem := _label_problem("security_alerts", alerts)):
+    if alerts != "" and (problem := label_problem("security_alerts", alerts)):
         found.append(f'{problem}, or "" for none')
     repos = config.get("repos")
     if not isinstance(repos, dict):
@@ -60,7 +60,7 @@ def problems(config: Any) -> list[str]:
         if not isinstance(entry, dict) or not isinstance(entry.get("themes"), list):
             found.append(f"repos.{repo} must have themes, a list of a label and the paths it covers")
             continue
-        if "default" in entry and (problem := _label_problem(f"repos.{repo}.default", entry["default"])):
+        if "default" in entry and (problem := label_problem(f"repos.{repo}.default", entry["default"])):
             found.append(problem)
         seen: dict[str, str] = {}
         for n, theme in enumerate(entry["themes"], 1):
@@ -68,7 +68,7 @@ def problems(config: Any) -> list[str]:
             if not isinstance(theme, dict):
                 found.append(f"{where} must be a label and the paths it covers")
                 continue
-            if problem := _label_problem(f"{where}'s label", theme.get("label")):
+            if problem := label_problem(f"{where}'s label", theme.get("label")):
                 found.append(problem)
             paths = theme.get("paths")
             if not isinstance(paths, list) or not paths:
@@ -95,8 +95,11 @@ def check_settings() -> None:
 
 
 def alerts_label() -> str:
-    """The label of a security alert's issue; "" for none."""
-    return str(settings().get("security_alerts") or "")
+    """The label of a security alert's issue; "" for none: Theme label of a security alert, on the Advanced settings,
+    whose default is the file's `security_alerts`."""
+    from meta_harness.config import advanced
+
+    return str(advanced.value("security_alert_label") or "")
 
 
 def _entry(repo: str) -> dict[str, Any]:

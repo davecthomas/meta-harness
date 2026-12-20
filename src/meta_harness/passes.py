@@ -412,12 +412,19 @@ def awaited(name: str, work: Coroutine[Any, Any, Any], everywhere: bool = False)
     return task
 
 
-def every(name: str, seconds: float, turn: Callable[[], Awaitable[Any]], everywhere: bool = False) -> asyncio.Task[Any]:
+def every(
+    name: str,
+    seconds: float | Callable[[], float],
+    turn: Callable[[], Awaitable[Any]],
+    everywhere: bool = False,
+) -> asyncio.Task[Any]:
     """Starts a service's own repeating work and returns its task, which the service cancels as it stops. `turn`
-    runs, then the pass waits `seconds`, for as long as the service runs. Each turn is the deployment's own work
-    by this name, and the turn's body names the goal it works for. A turn that fails is recorded and logged, and
-    the next still runs: a pass never stops for good without anyone knowing. Each turn waits until this process
-    leads its service (`lead`), unless the pass keeps this copy's own state (everywhere), such as a cache."""
+    runs, then the pass waits `seconds`, for as long as the service runs. seconds: a number, or a function asked
+    before each wait, so a setting saved while the service runs sets the pace with no restart. Each turn is the
+    deployment's own work by this name, and the turn's body names the goal it works for. A turn that fails is
+    recorded and logged, and the next still runs: a pass never stops for good without anyone knowing. Each turn
+    waits until this process leads its service (`lead`), unless the pass keeps this copy's own state (everywhere),
+    such as a cache."""
 
     async def kept() -> None:
         while True:
@@ -425,9 +432,33 @@ def every(name: str, seconds: float, turn: Callable[[], Awaitable[Any]], everywh
                 await leading()
             with Work.for_deployment(name).run():
                 await part(name, turn)
-            await asyncio.sleep(seconds)
+            await asyncio.sleep(await _pace(name, seconds))
 
     return _keep(asyncio.create_task(kept(), name=name))
+
+
+# How long a pass waits when its function for the pace fails: the next turn still comes.
+PACE_FAILED_SECONDS = 60.0
+
+
+async def _pace(name: str, seconds: float | Callable[[], float]) -> float:
+    """The seconds a pass waits before its next turn: the number it was given, or what its function answers now,
+    read off the event loop. A function that fails is logged under the pass's name, and the pass waits
+    PACE_FAILED_SECONDS."""
+    if not callable(seconds):
+        return seconds
+    try:
+        return float(await asyncio.to_thread(seconds))
+    except Exception as err:  # noqa: BLE001 - the pass goes on at a fixed pace; the next wait asks again
+        log.error(
+            "the pass %s could not read how long to wait: %s: %s. It waits %s seconds",
+            name,
+            type(err).__name__,
+            err,
+            PACE_FAILED_SECONDS,
+            extra={"problem": "defect"},
+        )
+        return PACE_FAILED_SECONDS
 
 
 def _claim(name: str, seconds: float) -> bool:

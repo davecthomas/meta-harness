@@ -138,8 +138,9 @@ function ceilingRow(s: Staging, key: keyof SpendCeilings, label: string, per: st
   ];
 }
 
-// The reviewers are under AI models.
-export function TaskPolicyView({ policy, maxSandboxes, staging, ceilings }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging; ceilings?: SpendCeilings | null }) {
+// The reviewers are under AI models. overage: Default overage for a new goal, on Advanced, in percent; null when it is
+// not known, and the budget policy's line then names the setting.
+export function TaskPolicyView({ policy, maxSandboxes, staging, ceilings, overage = null }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging; ceilings?: SpendCeilings | null; overage?: number | null }) {
   const s = droppingRemoved(staging ?? viewOnly(policy), TASK_POLICY_REMOVED);
   const doc = s.document;
   return (
@@ -198,7 +199,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, ceilings }: { po
             />
             <Text size="sm" c="dimmed">
               {doc.budget_policy !== "track"
-                ? "A task stops at its spend limit. A goal stops when it has spent its budget plus its allowed overage, which is 10% unless the goal sets another."
+                ? `A task stops at its spend limit. A goal stops when it has spent its budget plus its allowed overage, which is ${overage === null ? "the default overage on Advanced" : `${overage}%`} unless the goal sets another.`
                 : "Muxxy records spend but does not stop a goal at its budget or a task at its own spend limit. A task still stops at the most any one task may spend. This applies to tasks that start after you save. A running task keeps its limit."}
             </Text>
           </Stack>,

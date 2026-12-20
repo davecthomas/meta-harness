@@ -13,7 +13,7 @@ import logging
 import shutil
 from pathlib import Path
 
-from meta_harness import environment, fallback, remote
+from meta_harness import remote
 from meta_harness.run_service import run_folders, sandbox
 
 log = logging.getLogger("meta_harness.run_service.disk_watch")
@@ -22,12 +22,20 @@ log = logging.getLogger("meta_harness.run_service.disk_watch")
 DISK_LIMIT = "DiskLimit"
 
 GB = 1024**3
-DEFAULT_LIMIT_GB = 10
+
+
+def limit_gb() -> int:
+    """The most disk one run may use, in GB: Disk per run, on the Advanced settings, read now. Its default is
+    RUN_DISK_LIMIT_GB, else 10; a bad value there is recorded and 10 is used (config/advanced.py). A run reads it once,
+    as it takes its lease, and keeps it (activities.run_harness)."""
+    from meta_harness.config import advanced
+
+    return int(advanced.value("disk_per_run_gb"))
 
 
 def limit_bytes() -> int:
-    """The most disk one run may use, from RUN_DISK_LIMIT_GB. A bad value is recorded and the default is used."""
-    return fallback.count(environment.RUN_DISK_LIMIT_GB.name, DEFAULT_LIMIT_GB) * GB
+    """The most disk one run may use, in bytes (limit_gb)."""
+    return limit_gb() * GB
 
 
 def folders_of(ref: str, run_id: str) -> tuple[Path, ...]:
@@ -71,10 +79,11 @@ def free(ref: str, run_id: str) -> int:
     return freed
 
 
-async def watch(client: remote.Remote, tag: str, run_id: str, ref: str) -> str:
+async def watch(client: remote.Remote, tag: str, run_id: str, ref: str, gb: int | None = None) -> str:
     """Looks at the run's disk use until it is over the limit, then stops the run through the harness server
-    and returns why. A look that fails is logged and tried at the next interval: it never stops the run."""
-    limit = limit_bytes()
+    and returns why. A look that fails is logged and tried at the next interval: it never stops the run. gb: the
+    run's limit, as it read it at its lease; Disk per run now when left out."""
+    limit = (limit_gb() if gb is None else gb) * GB
     while True:
         await asyncio.sleep(sandbox.SERVICE_WATCH_SECONDS)
         try:

@@ -57,10 +57,20 @@ test("the budget policy is a switch: stop at budgets, or track spend only", asyn
       <Staged />
     </MantineProvider>,
   );
-  expect(screen.getByText("A task stops at its spend limit. A goal stops when it has spent its budget plus its allowed overage, which is 10% unless the goal sets another.")).toBeTruthy();
+  // Default overage for a new goal not known: the line names the setting.
+  expect(screen.getByText("A task stops at its spend limit. A goal stops when it has spent its budget plus its allowed overage, which is the default overage on Advanced unless the goal sets another.")).toBeTruthy();
   fireEvent.click(screen.getByRole("switch", { name: /Budget policy|Stop at budgets/ }));
   expect(await screen.findByText(/A task still stops at the most any one task may spend/)).toBeTruthy();
   expect(screen.getByText("Track spend only")).toBeTruthy();
+});
+
+test("the budget policy's line says Default overage for a new goal, as Advanced sets it", () => {
+  render(
+    <MantineProvider theme={theme}>
+      <TaskPolicyView policy={POLICY} maxSandboxes={8} overage={25} />
+    </MantineProvider>,
+  );
+  expect(screen.getByText("A task stops at its spend limit. A goal stops when it has spent its budget plus its allowed overage, which is 25% unless the goal sets another.")).toBeTruthy();
 });
 
 test("the writing pass is a switch, on unless the policy turns it off", async () => {

@@ -81,9 +81,6 @@ export function Narrative({ title, goalId = null }: {
       </Group>
       {opened && (
         <Stack gap="xs" mt="sm">
-          {personas && personas.length === 0 && (
-            <Text size="sm">No readers yet. An admin adds them under Configuration, Planning (narratives.personas).</Text>
-          )}
           {/* Closing the section and opening it again lists them again. */}
           {!personas && readers.error && <ErrorAlert error={`The readers could not be listed: ${openText(readers.error)}.`} next="Close this and open it again." />}
           {shown && loading && <Group gap="xs"><Loader size="xs" /><Text size="sm" c="dimmed">Reading the narrative.</Text></Group>}

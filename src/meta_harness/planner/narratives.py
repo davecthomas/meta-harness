@@ -7,17 +7,19 @@
 The planner's updates tell the operator where a goal stands as it moves. A narrative is for passing on: a few
 paragraphs on what the goal is for, what has been done and what is left, shaped toward its reader. A product
 manager is told what users get and what is at risk; a developer what changed in the code and what is open.
-The readers are the planning configuration's `narratives.personas`, so a deployment names its own.
+The readers are Narrative readers on the Advanced settings, so a deployment names its own.
 
 A narrative is written from facts, never from memory: the same facts an update is written from
 (updates.facts), by one call to a model of low cost. It is kept with the digest of those facts and read from
 storage until they change, so opening a page spends nothing. The Overview's summary is written from the goals'
 stored narratives, and kept the same way against their digests.
 
-Settings are the planning configuration's `narratives`: whether they are written, the model (goal drafting's
-when it names none), the token limit, the personas, and `max_usd`, what they may cost in a day (UTC). Past
-that, a narrative that is stored is served as it is, marked as older than the goal, and one that is not says
-so. A call that fails does the same. Each narrative written is a `narrative_written` event with what it cost.
+Settings are the planning configuration's `narratives` (the model, goal drafting's when it names none, and the token
+limit) and three on the Advanced settings (config/advanced.py): whether they are written (Narratives and What's left
+suggestions), the readers (Narrative readers), and what they may cost in a day, UTC (Daily cap on narratives and
+What's left suggestions). Past that, a narrative that is stored is served as it is, marked as older than the goal,
+and one that is not says so. A call that fails does the same. Each narrative written is a `narrative_written` event
+with what it cost.
 """
 
 import asyncio
@@ -49,10 +51,10 @@ log = logging.getLogger("meta_harness.planner")
 
 OVERVIEW = "overview"
 # What the planning configuration's `narratives` is when it leaves a setting out.
-DEFAULTS: dict[str, Any] = {"enabled": True, "model": "", "max_response_tokens": 900, "max_usd": "1.00", "personas": {}}
-# The readers of a deployment whose configuration names none. A deployment that keeps its configuration in the
-# database was seeded before narratives existed, so its document has no `narratives` at all: without these it
-# would have no reader to offer. One that names its own gets only those.
+DEFAULTS: dict[str, Any] = {"model": "", "max_response_tokens": 900}
+# The readers of a deployment whose Advanced settings name none: the default of Narrative readers. A deployment that
+# keeps its configuration in the database was seeded before narratives existed, so its planning document has no
+# `narratives` at all: without these it would have no reader to offer. One that names its own gets only those.
 READERS: dict[str, dict[str, str]] = {
     "product": {
         "label": "Product",
@@ -82,11 +84,15 @@ class NarrativeError(errors.OutsideError, RuntimeError):
 
 
 def settings() -> dict[str, Any]:
-    """The planning configuration's `narratives`, with what it leaves out. With no model of its own, they are
-    written by the model that drafts and names goals."""
+    """The planning configuration's `narratives`, with what it leaves out, and the three Advanced settings read now:
+    `enabled`, `max_usd` and `personas`. With no model of its own, they are written by the model that drafts and
+    names goals."""
+    from meta_harness.config import advanced
+
     config = {**DEFAULTS, **(planning.settings().get("narratives") or {})}
-    if not config.get("personas"):
-        config["personas"] = READERS
+    config["enabled"] = bool(advanced.value("narratives_enabled"))
+    config["max_usd"] = advanced.value("narratives_max_usd")
+    config["personas"] = advanced.value("narrative_readers") or READERS
     if not config.get("model"):
         drafter = drafting.settings()
         config["model"] = f"{drafter['engine']}:{drafter['model']}"
@@ -96,7 +102,8 @@ def settings() -> dict[str, Any]:
 
 
 def check(document: dict[str, Any]) -> list[str]:
-    """Problems with a planning configuration's `narratives`."""
+    """Problems with a planning configuration's `narratives`. Its `max_usd`, `enabled` and `personas` moved to the
+    Advanced settings, which hold their ranges: here they keep only their type, until a later change removes them."""
     found = document.get("narratives", {})
     if not isinstance(found, dict):
         return ["narratives must be an object: the settings of the narrative summaries"]
@@ -108,10 +115,12 @@ def check(document: dict[str, Any]) -> list[str]:
     if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 1:
         reasons.append("narratives.max_response_tokens must be a whole number above 0: the most tokens one may be")
     try:
-        if Decimal(str(found.get("max_usd", DEFAULTS["max_usd"]))) <= 0:
+        if not Decimal(str(found.get("max_usd", "1.00"))).is_finite():
             raise InvalidOperation
     except InvalidOperation:
-        reasons.append("narratives.max_usd must be an amount above 0: the most narratives may cost in a day")
+        reasons.append("narratives.max_usd must be an amount: the most narratives may cost in a day")
+    if not isinstance(found.get("enabled", True), bool):
+        reasons.append("narratives.enabled must be true or false: whether Muxxy writes narratives")
     personas = found.get("personas", {})
     if not isinstance(personas, dict):
         return reasons + ["narratives.personas must be an object: each reader by a short id"]
@@ -183,7 +192,8 @@ def _before(since: datetime) -> Decimal:
     return Decimal(row[0]) if row else Decimal(0)
 
 
-# What narratives and the suggestions in What's left (next_steps.py) may cost in a day (UTC): `narratives.max_usd`.
+# What narratives and the suggestions in What's left (next_steps.py) may cost in a day (UTC): Daily cap on narratives
+# and What's left suggestions, on the Advanced settings.
 spend.limit(
     spend.Limit(
         name="narratives",
@@ -192,10 +202,16 @@ spend.limit(
         raise_it="Raise it in Configuration, Planning, or read this again tomorrow.",
         purposes=(SPEND,),
         since=spend.day,
-        most=lambda: Decimal(str(settings()["max_usd"])),
+        most=lambda: _day_most(),
         before=_before,
     )
 )
+
+
+def _day_most() -> Decimal:
+    from meta_harness.config import advanced
+
+    return advanced.value("narratives_max_usd")
 
 
 def over_limit() -> bool:

@@ -66,9 +66,9 @@ def world():
 
 @pytest.fixture
 def at_once(monkeypatch):
-    """No wait between two updates of a goal."""
-    shipped = planning.settings()
-    monkeypatch.setattr(planning, "settings", lambda: {**shipped, "updates": {"min_seconds": 0}})
+    """No wait between two updates of a goal: below the Advanced setting's range, so set on the settings read."""
+    real = updates.settings
+    monkeypatch.setattr(updates, "settings", lambda: {**real(), "min_seconds": 0})
 
 
 def _write(goal: dict, tasks, events, writer, **more) -> dict | None:
@@ -123,8 +123,8 @@ def test_the_wait_between_two_updates_is_counted_by_the_database_clock(world, mo
     min_seconds, and no wait holds none back."""
     client, events, tasks, writer = world
     python_clock_off(monkeypatch, by, updates)
-    shipped = planning.settings()
-    monkeypatch.setattr(planning, "settings", lambda: {**shipped, "updates": {"min_seconds": wait}})
+    real = updates.settings
+    monkeypatch.setattr(updates, "settings", lambda: {**real(), "min_seconds": wait})
     goal = _feature(client)
     assert _write(goal, tasks, events, writer)["needs_you"] == [], "an update that asks something waits for no one"
 
@@ -448,7 +448,8 @@ def test_the_update_settings_are_checked_and_fall_back_to_goal_draftings_model(m
     assert reasons(enabled="no")[0].startswith("updates.enabled must be true or false")
     assert reasons(model="haiku")[0].startswith("updates.model must be <engine>:<model>")
     assert reasons(max_per_goal=0)[0].startswith("updates.max_per_goal must be a whole number above 0")
-    assert reasons(min_seconds=1.5)[0].startswith("updates.min_seconds must be a whole number above 0")
+    assert reasons(min_seconds=1.5)[0].startswith("updates.min_seconds must be a whole number")
+    assert reasons(min_seconds=0) == [], "moved to the Advanced settings, which hold its range: here only its type"
     assert kinds.check_planning({k: v for k, v in shipped.items() if k != "updates"}, None) == []
 
     monkeypatch.setattr(planning, "settings", lambda: {k: v for k, v in shipped.items() if k != "updates"})

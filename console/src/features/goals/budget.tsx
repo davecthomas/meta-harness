@@ -92,6 +92,8 @@ export function BudgetMark({ goal }: { goal: Pick<Goal, "budget_alert"> }) {
 // it, at or below the most one goal may spend (budget_ceiling). Its pencil opens Change goal at step 4, where the
 // budget is set and the overage sits under More. A goal that has ended has no pencil.
 export function BudgetRow({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
+  // A goal row with no overage of its own takes Default overage for a new goal, read only then.
+  const served = useData(goal.max_usd && goal.budget_overage_percent === undefined ? api.settingDefaults() : null).data?.default_overage_percent;
   const pencil = !readOnly && <ChangePencil goalId={goal.id} step={4} what="budget" field="budget" />;
   if (!goal.max_usd) {
     return (
@@ -101,7 +103,7 @@ export function BudgetRow({ goal, readOnly }: { goal: Goal; readOnly: boolean })
       </Group>
     );
   }
-  const percent = goal.budget_overage_percent ?? 10;
+  const percent = goal.budget_overage_percent ?? served;
   return (
     <Group gap="md" wrap="wrap" align="center" data-testid="budget-row">
       <Group gap="xs" wrap="nowrap" align="center">
@@ -112,7 +114,7 @@ export function BudgetRow({ goal, readOnly }: { goal: Goal; readOnly: boolean })
       <Group gap={6} wrap="nowrap" align="center">
         <Text size="xs" c="dimmed"><LabelTip label="Overage" info={TIPS.overage} /></Text>
         <Text size="sm">
-          {percent}% over{goal.budget_block_at ? `, stops at ${usd(goal.budget_block_at)}` : ""}
+          {percent === undefined ? "The default overage" : `${percent}% over`}{goal.budget_block_at ? `, stops at ${usd(goal.budget_block_at)}` : ""}
         </Text>
       </Group>
       {goal.budget_ceiling && (

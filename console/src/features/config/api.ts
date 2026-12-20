@@ -75,8 +75,9 @@ export type SpendCeilings = Record<"max_goal_usd" | "max_task_usd", { default: s
 
 // An Advanced setting's default and range, as GET /v1/config serves them by key (config/advanced.py `served`). A
 // number type's values are text: least, with above when a value must be above it, and most. A size setting serves
-// each size's default, and falls_to names the setting a size left empty takes. A service from before the Advanced
-// tab serves none, and each field then says "The default".
+// each size's default, and falls_to names the setting a size left empty takes. or_zero: 0 is taken too, below least.
+// switch_on: a whole number the tab shows as a switch, which stores this when turned on and 0 when turned off. A
+// service from before the Advanced tab serves none, and each field then says "The default".
 export interface AdvancedServed {
   type: string;
   section: string;
@@ -87,6 +88,8 @@ export interface AdvancedServed {
   each?: string;
   sizes?: string[];
   falls_to?: string;
+  or_zero?: boolean;
+  switch_on?: number;
 }
 
 // The config feature's calls; src/api.ts spreads them into `api`.

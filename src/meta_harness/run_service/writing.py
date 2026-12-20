@@ -26,8 +26,9 @@ Each text is cleaned by one skill, chosen by who reads it (`skill_for`):
 
 The pass never stops a post: a scanner that cannot run, a HTTP Gateway that does not answer, or a rewrite
 that fails its checks all leave the original text, with the reason in the outcome. The task policy's
-`writing_pass: false` turns the pass off, and `writing_pass.daily_max_usd` caps what a day's rewrites may
-cost. Only future text goes through it; nothing posted is changed.
+`writing_pass: false` turns the pass off, and Daily cap on the writing pass, on the Advanced settings, caps what a
+day's rewrites may cost (`writing_pass.daily_max_usd` is its default). Only future text goes through it; nothing
+posted is changed.
 """
 
 import asyncio
@@ -41,7 +42,6 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
-from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -158,8 +158,9 @@ def worth_recording(record: dict[str, Any] | None) -> bool:
     return bool(record and (record["findings"] or record["rewritten"] or record["reasons"]))
 
 
-@cache
-def _filed() -> dict[str, Any]:
+def filed() -> dict[str, Any]:
+    """config/planner.json's writing_pass, read on each use: its daily_max_usd is the default of Daily cap on the
+    writing pass on the Advanced settings (config/advanced.py)."""
     return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["writing_pass"]
 
 
@@ -168,7 +169,7 @@ def settings() -> dict[str, Any]:
     where services read configuration from the database (config/ai_models.py)."""
     from meta_harness.config import ai_models
 
-    return ai_models.with_model("clean_up", _filed())
+    return ai_models.with_model("clean_up", filed())
 
 
 def check_settings() -> None:
@@ -567,12 +568,15 @@ def _last_step(outcome: Outcome, original: str, reader: str) -> Outcome:
 SPEND = "writing"
 
 
-def _daily_most() -> Decimal | None:
-    limit = settings().get("daily_max_usd")
-    return Decimal(str(limit)) if limit is not None else None
+def _daily_most() -> Decimal:
+    """Daily cap on the writing pass, on the Advanced settings: config/planner.json's writing_pass.daily_max_usd
+    unless a sysadmin saved another."""
+    from meta_harness.config import advanced
+
+    return advanced.value("writing_pass_day_usd")
 
 
-# The day's limit on rewrites: `writing_pass.daily_max_usd`, when it is set.
+# The day's limit on rewrites: Daily cap on the writing pass.
 spend.limit(
     spend.Limit(
         name="writing pass",

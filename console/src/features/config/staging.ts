@@ -362,9 +362,10 @@ export function shapeProblems(kind: ConfigKind, document: Record<string, any>): 
     optional(document.review, isObject, "review must be an object");
     if (isObject(document.review)) optional(document.review.reviewers, isStrings, "review.reviewers must be a list of reviewers");
   } else if (kind === "advanced") {
-    // A size setting's row reads one value for each size.
-    for (const setting of ADVANCED_SECTIONS.flatMap((section) => section.settings).filter((each) => each.type === "sizes")) {
-      optional(document[setting.key], isObject, `${setting.key} must be an object from issue size to a value`);
+    // A size setting's row reads one value for each size, and a reader list's a row for each reader.
+    for (const setting of ADVANCED_SECTIONS.flatMap((section) => section.settings)) {
+      if (setting.type === "sizes") optional(document[setting.key], isObject, `${setting.key} must be an object from issue size to a value`);
+      if (setting.type === "readers") optional(document[setting.key], isObject, `${setting.key} must be an object of readers, by id`);
     }
   }
   return problems;

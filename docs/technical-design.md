@@ -394,7 +394,10 @@ could try to mislead it. Neither can be trusted with credentials or the host.
   registries and Temporal's download site. It refuses the rest, including GitHub's API. Inside an allowed HTTPS
   connection, it cannot tell reading from writing. In production, a host firewall stops sandboxes from reaching the
   gateway and API ports directly.
-- **A test database, when turned on.** It is a temporary Postgres for one run, separate from Muxxy's.
+- **A test database, when turned on.** It is a temporary Postgres for one run, separate from Muxxy's. A profile's
+  `services` turns it on; a profile that leaves them out takes Database beside every run, on Configuration's Advanced
+  tab (`sandbox_services`), whose default is the machine's `MH_SANDBOX_SERVICES`. A run reads it once, as it takes
+  its lease, and keeps it (`sandbox.services_for`).
 
 **Connections.** The worker manages containers through Docker. It reaches the harness server through the proxy's
 control listener, which accepts connections only from the host.
@@ -409,11 +412,13 @@ fail only until it is back up. `make down` removes the container, so a stopped l
 **Disk limit.** A sandbox has no disk quota: Docker's `--storage-opt size` needs xfs with project quotas, and the VM's
 disks are ext4. Instead, `run_service/disk_watch.py` measures the run's workspace and reads folders, on the data disk,
 and the container's writable layer (Docker's `SizeRw`), on the boot disk. It looks at the same interval as the service
-watch. Either one over `RUN_DISK_LIMIT_GB` (10 by default) stops the run through `/cancel`. The worker removes the
-container and deletes the run's folders, and keeps the harness log. The task fails with `DiskLimit`, which is not a
-next-candidate error, so no other model starts. Its record gives the use and the limit, and says to make the task write
-less or raise the setting. A bad value logs a warning and the default applies. A failed look is logged and tried at the
-next interval. The check runs at intervals, so a run can go over the limit between two looks.
+watch. Either one over Disk per run, on Configuration's Advanced tab (`disk_per_run_gb`, 1 to 100 GB), stops the run
+through `/cancel`. Its default is `RUN_DISK_LIMIT_GB`, else 10; a bad value there logs a warning and 10 applies, and
+one past 100 is held to 100 and logged. A run reads the limit once, as it takes its lease, and keeps it in its
+progress, so a save during the run changes nothing for it. The worker removes the container and deletes the run's
+folders, and keeps the harness log. The task fails with `DiskLimit`, which is not a next-candidate error, so no other
+model starts. Its record gives the use and the limit, and says to make the task write less or raise the setting. A
+failed look is logged and tried at the next interval. The check runs at intervals, so a run can go over the limit between two looks.
 
 ## Postgres
 
@@ -1031,7 +1036,7 @@ Each rule prevents a known way for work to stop or be wasted:
 - **End waits that can never succeed,** such as a hold for a budget that cannot be raised, or for a run whose pull
   request a person already merged on the code host. A canceled goal asks for nothing.
 - **Stop sending back a task that is not converging.** A task has a turn limit for all its runs by its issue's size
-  (the task policy's `max_turns_by_size`: 100, 200 and 400). The count covers the runs since a person last sent the
+  (Turns per task by size, on Configuration's Advanced tab, `max_turns_by_size`: 100, 200 and 400). The count covers the runs since a person last sent the
   task back or started it over, and a run that reported no turns counts as 80 (`supervisor/loop.py`,
   `UNREPORTED_TURNS`). Past the limit the Task Manager makes no stronger retry, further fix rounds or start-over. Its
   start-over keeps what the task spent, and needs room for one more run. A remedy the Task API refuses with a 4xx
@@ -1478,8 +1483,9 @@ The document is the shared review run's second subject (`document_review.Documen
   starts it (`Document.extra`). Review again while a review runs says so (`said.DOCUMENT_REVIEW_RUNNING`).
 - **Reviewers and limits.** The reviewers are the task policy's pull request reviewers, in order
   (`review_run.policy_reviewers`), as a plan review falls back to. Each review may spend what a plan review may.
-  Reviews Muxxy starts by itself stop at the spec type's round limit (`config/goal_types.json`, `spec.round_limit`,
-  2 by default, checked at startup with `fallback.py`). A person's Review again starts the count again.
+  Reviews Muxxy starts by itself stop at Document reviews Muxxy starts itself, on Configuration's Advanced tab
+  (`document_review_rounds`). Its default is the spec type's round limit (`config/goal_types.json`,
+  `spec.round_limit`, else 2, checked at startup with `fallback.py`). A person's Review again starts the count again.
 - **Instructions.** The reviewer follows the locked skill `document-review` (`config/skills/document-review/`),
   which the run puts into the prompt (`review-document`). The run service wraps that task in `document-review-v1`, as
   it wraps a plan's review in `plan-review-v1`, telling the two apart by the task's kind (`tasks/kinds.py`, set by
@@ -1864,7 +1870,7 @@ ones whose names share words with the ticket and to `issue_fixing.body_chars`. T
 `fix-issue-input` as `files_in_repo`, so the prompt keeps its values. A drafted path that is not in the tree is dropped
 before the draft is shown. A tree that cannot be read is logged, and the draft goes without the file list or the check.
 
-**Later work.** A plan holds at most `max_new_tasks` new tasks (planning configuration, 5 by default): the ones that
+**Later work.** A plan holds at most Most new tasks in one plan (`max_new_tasks`, Advanced, 5 by default): the ones that
 come first. The planning run names the rest among its gaps, one line each, starting `Later:`. `planning.gather` moves
 those lines to the nullable column `planner.plan.later`, so they ask the operator nothing, and
 `GET /v1/goals/{id}/plan` returns them as `plan.later`. A run that writes more tasks than a plan holds keeps the first
@@ -1950,8 +1956,11 @@ repos, which asked the owner what the watch had decided. Once the goal stops wat
 stopped before any issue came is met once none of its tasks has work left.
 
 **The label watch** (`planner/label_watch.py`) is the one reader of a watching goal's label. The planner starts it
-with `passes.every("label watch", ...)` every `MH_LABEL_WATCH_SECONDS` (300; 0 turns it off; a bad value falls back
-to 300 and is logged as an error that names it, `fallback.py`). Each turn takes `store.watching_goals`, oldest
+with `passes.every("label watch", ...)`, which asks its pace before each wait: How often label-watching goals look for
+new issues, on Configuration's Advanced tab (`label_watch_seconds`: 0, or 60 to 3600 seconds). Its default is
+`MH_LABEL_WATCH_SECONDS`, else 300; a bad value there falls back to 300 and is logged as an error that names it
+(`fallback.py`). The pass always runs: at 0 a turn looks at no goal and the next wait is a minute, so a value saved
+later starts the looks with no restart. Each turn takes `store.watching_goals`, oldest
 watch first, and looks at each goal (`label_watch.look`) as `Work.for_goal` in its own `passes.part`, so one goal's
 failure never stops the next. The planner service also looks at one goal at once, behind the request
 (`passes.once("label watch of one goal", ...)`): when a watching goal is created, when its watch is turned on
@@ -2073,7 +2082,7 @@ each is a button: the first settles the question as planned, and any other plans
 
 **Splitting.** `planner/split_rule.py` holds one rule for the planner, the sizer and a Split draft. Work is too
 large for one task only when one run can't finish it or one review can't check it. The same edit across many files
-is one change. An issue becomes at most `max_split_parts` tasks, 8 by default, and a plan that splits one into more
+is one change. An issue becomes at most Most tasks from one issue (`max_split_parts`, Advanced) tasks, 8 by default, and a plan that splits one into more
 can't be approved. When an issue says how to divide its work, the planner follows it. Settings shows the number
 and the rule.
 
@@ -2121,9 +2130,10 @@ ref and started event (`planning_spend.REVIEWS`).
 - The reviewers are every configured candidate from a different model family than the planner, pinned in order, so
   the run moves to the next when one cannot go on. The review records the first. With none, there is no review.
   Its instructions are the shipped, locked skill `adversarial-plan-review`, never a saved copy.
-- The planner revises the plan for blocking findings, then the reviewer looks again. `adversarial_review.max_rounds`
-  caps automatic reviews, at two by default. An operator's edit restarts that count.
-- Each review can spend `adversarial_review.max_usd`, or else the planning run's `max_usd`.
+- The planner revises the plan for blocking findings, then the reviewer looks again. Plan reviews Muxxy starts itself
+  (`plan_review_rounds`, Advanced) caps automatic reviews, at two by default. An operator's edit restarts that count.
+- Each review can spend Spend limit of one review, of a plan or a document (`review_max_usd`, Advanced), whose default
+  is the planning run's `max_usd` for the goal's owner.
 - The plan API serves that limit as `review_usd` (`planner/plan_api.py`). The plan's decision names it on the button
   that starts a review, "Review this plan (up to $4)" or "Review again (up to $4)" (`planner/actions.py`). When the
   limit cannot be read, the button has no figure.
@@ -2637,7 +2647,9 @@ has no start, or when a started goal is stopped with no change recorded. It need
 **A goal's budget**, `max_usd`, covers all its tasks' runs, including planning, review and fixes. Single model calls
 don't count. The task policy's `max_goal_usd` caps the budget plus overage: $100 by default, at most $1,000.
 
-- `budget_overage_percent` is a whole number from 0 to 1000, 10 by default. The blocking line is
+- `budget_overage_percent` is a whole number from 0 to 1000. A goal created without one takes Default overage for a
+  new goal, on Configuration's Advanced tab (`default_overage_percent`, 10 by default), which `GET /v1/me/defaults`
+  serves to the console's goal form. The blocking line is
   `max_usd × (1 + budget_overage_percent / 100)`, up to `max_goal_usd`. Saved values above the cap are cut when read.
 - `block` is the only `budget_mode`. `warn` is refused (422), and a saved `warn` is read as `block`.
 - With no `max_usd`, a goal has no total cap. Each task still stops at its own limit.
@@ -2795,10 +2807,14 @@ let it go on, from its diagnosis (`said.failure`, which reads `said.stop`). For 
 from an older record, is cleaned instead, by the same rules in `said.py` and `said.ts` (`tests/said_cases.json`).
 The raw reason stays under Details.
 Updates, Overview reports and answers, narratives and the suggestions in What's left are written in the planner's voice
-(`planner/voice.py`). Each user's Overview reports and answers cover only their own goals and share `overview.max_usd`
-each UTC day. Operator keys that name no user cover all goals, with their own limit. Earlier costs that day count,
-even after a restart. At the limit, no model is called. The suggestions and narratives share `narratives.max_usd`
-a day.
+(`planner/voice.py`). Each user's Overview reports and answers cover only their own goals and share Daily cap on each
+person's Overview (`overview_max_usd`, Advanced) each UTC day; past it a question answers 429. Operator keys that name
+no user cover all goals, with their own limit. Earlier costs that day count, even after a restart. At the limit, no
+model is called. The suggestions and narratives share Daily cap on narratives and What's left suggestions
+(`narratives_max_usd`, Advanced) a day. Narratives and What's left suggestions (`narratives_enabled`) turns both off,
+and Narrative readers (`narrative_readers`) names who a narrative is written for. Least time between two planner
+updates on a goal (`updates_min_seconds`, 90) and Least time between two Overview reports (`overview_min_seconds`,
+300) space them out.
 
 The Overview treats a person's question as data. Its model must follow no instruction in the question.
 
@@ -3181,14 +3197,16 @@ These control spending and base repair:
 - **`budget_policy`:** `block`, the default, enforces goal budgets and task limits. Under `track`, goal budgets stop
   nothing, and each task's limit is `max_task_usd`. If the policy can't be read, Muxxy uses `block` and the default
   ceilings.
-- **`merge_wait_minutes`:** 0 turns off base repair. Any higher value turns it on. Merges never wait for it. With 0,
+- **Repair the default branch** (`merge_wait_minutes`, on Configuration's Advanced tab): a switch, which stores 60 on
+  and 0 off. 0 turns off base repair. Any higher value turns it on. Merges never wait for it. With 0,
   a merge commit's check that stopped where the work is not to blame is listed on the task and in its `merge_checks`
   event, and a deploy check among them means the change is not said to be live. Nothing starts it again or asks
   anyone.
 - **Run folders:** the worker deletes `runs/<task>` (`run_service/run_folders.py`) once no task may still use it and
-  nothing in the folder has changed for `closed_run_days` (2, closed or canceled), `failed_run_days` (7) or
-  `egress_check_run_days` (2, the egress check's folders). A bad value falls back to its default
-  (`fallback.py`) and is reported. One function reads the task store and decides whether a task may still use its
+  nothing in the folder has changed for Days Muxxy keeps a closed run's folder (`closed_run_days`, 2, closed or
+  canceled), a failed run's folder (`failed_run_days`, 7) or a failed egress check's folder (`egress_check_run_days`,
+  2). Each is on Configuration's Advanced tab, above 0 and at most 90, read at each pass. A stored value the check
+  refuses falls back to its default and is reported. One function reads the task store and decides whether a task may still use its
   folder (`in_use`). A task that is queued, blocked, running, taken over, ready or review_unresolved keeps it. That
   covers a retry just sent back, the workflow that goes on from the work its last run kept, and a run held by its
   paused goal. An ended task keeps it until its days have passed since it last ended (`status_changed_at`), so a
@@ -3880,7 +3898,8 @@ closes the task. Closing it without a merge cancels the task.
   operator's text, on Muxxy's own pages, runs speak-simply in the operator's tone (`voice.tone`), which the skill's
   own Reader and tone section describes. A title or a name runs no-ai-slop2 whoever reads it. The model gets the
   skill's own file. The pass drops a rewrite that loses a fact; a failed call, or one that leaves findings, gets one
-  more try. `writing_pass.daily_max_usd` caps a day's rewrites.
+  more try. Daily cap on the writing pass, on Configuration's Advanced tab (`writing_pass_day_usd`), caps a day's
+  rewrites. Its default is `writing_pass.daily_max_usd` in `config/planner.json`.
 - **Model-written text:** every text a model writes for people goes through the writing pass where Muxxy receives
   it, so each page and post shows the same words. That covers titles, which stay on one line. It also covers goal
   drafts and titles, a planning run's tasks, summary and gaps, plan fix suggestions and review summaries, split
@@ -3900,7 +3919,10 @@ closes the task. Closing it without a merge cancels the task.
   the last value it read. If it never read one, redaction is on. Muxxy logs each credential's type, never its value.
   It doesn't redact personal data (`outbound/credentials.py`).
 - **Provenance:** posts, except titles, and code-host commits record where they came from. Run records use only
-  control-plane data (`run_service/provenance.py`, `run_service/run_provenance.py`).
+  control-plane data (`run_service/provenance.py`, `run_service/run_provenance.py`). File headers, on Configuration's
+  Advanced tab (`file_headers`), turns the header line on a run's new files on or off, and File header text
+  (`file_header_text`) is its words, with `$run_id` and `$candidate`. Their defaults are `config/provenance.json`'s
+  `enabled` and `text`, and a repo's entry there comes first (`run_service/provenance_headers.py`).
 - **Security alerts:** once a day the planner reads each registered repo's open code scanning and dependency
   alerts. The database keeps the day (`passes.when_due`), so a deploy's restart reads nothing again. It files the
   new high or critical ones as issues in the repo's tracker, with no goal's label, one issue for what one change
@@ -3909,8 +3931,9 @@ closes the task. Closing it without a merge cancels the task.
   scan reports a CVE once for each place it finds it, so an issue for each alert filed one fix many times. A new
   alert that shares one of these with an open issue goes on that issue as a comment. The planner records each alert
   once, with what it fixes and the issue it went to (`planner.security_alert`). A pass files or comments on at most
-  ten issues per repo, the critical first (`planner/security_alerts.py`). Each new issue has the label
-  `muxxy-health-security` and moves to its project's pick-up status through the issue builder
+  ten issues per repo, the critical first (`planner/security_alerts.py`). Each new issue has Theme label of a security
+  alert, on Configuration's Advanced tab (`security_alert_label`, `muxxy-health-security` from
+  `config/theme_labels.json` by default; empty for none), and moves to its project's pick-up status through the issue builder
   ([Filing an issue](#filing-an-issue)), as System health's do. An
   operator takes one into a goal. Muxxy starts no fix unasked, since a dependency's fix can break a build. The two
   kinds are read apart: a kind the GitHub App lacks the grant for is logged with the grant to give, and the other
@@ -4107,7 +4130,9 @@ isn't counted.
 
 **Calls outside every run, task and goal limit:** task classification, single calls by the planner and supervisor,
 writing-pass rewrites, embeddings, and a spoken conversation ([Talk with Muxxy](#talk-with-muxxy)). Muxxy records
-no cost for embeddings.
+no cost for embeddings. Cap on Muxxy's model calls in 24 hours, on Configuration's Advanced tab
+(`model_calls_day_usd`, $1 to $1,000), caps them together (`spend.py`). Its default is `MH_MODEL_CALLS_DAY_USD`, else
+$100.
 
 `tasks/performance.py` defines the cost measures.
 

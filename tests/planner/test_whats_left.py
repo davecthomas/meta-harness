@@ -28,6 +28,8 @@ from .test_planner import (  # noqa: F401 - the fixtures these tests run on
 )
 from .test_planning import WritingTracker, _feature
 
+import advanced_values
+
 pytestmark = pytest.mark.db
 
 PR = f"https://github.com/{REPO}/pull/71"
@@ -54,8 +56,7 @@ class Tracker(WritingTracker):
 def world(monkeypatch):
     from meta_harness.planner.service import create_app
 
-    real = planning.settings
-    monkeypatch.setattr(planning, "settings", lambda: {**real(), "narratives": {"max_usd": "1.00"}})
+    advanced_values.given(monkeypatch, narratives_max_usd="1.00")
     with db.connect(autocommit=True) as conn:
         conn.execute("TRUNCATE planner.narrative_spend")
     events, tracker, tasks, writer = Events(), Tracker(), FakeTasks(), Writer()
@@ -262,8 +263,7 @@ def test_with_suggestions_failed_over_their_limit_or_off_the_read_still_has_the_
     over = _shown(client, goal, write=True)
     assert has_both(over) and "Raise it in Configuration, Planning" in over["why"]
 
-    real = planning.settings
-    monkeypatch.setattr(planning, "settings", lambda: {**real(), "narratives": {"enabled": False}})
+    advanced_values.given(monkeypatch, narratives_enabled=False)
     off = _shown(client, goal, write=True)
     assert has_both(off) and off["why"].startswith("suggestions are turned off") and off["enabled"] is False
     assert writer.calls == []

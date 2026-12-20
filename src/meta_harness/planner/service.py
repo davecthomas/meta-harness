@@ -264,8 +264,9 @@ class GoalIn(BaseModel):
     adversarial_review: bool | None = None
     max_usd: Decimal | None = Field(default=None, gt=0)
     # What the budget does when it is reached, and how far past it a block goal may go, in percent (budget.py).
+    # None: Default overage for a new goal, on the Advanced settings.
     budget_mode: Literal["block", "warn"] = "block"
-    budget_overage_percent: int = Field(default=10, ge=0, le=1000)
+    budget_overage_percent: int | None = Field(default=None, ge=0, le=1000)
     # The most of its tasks that run at once, no more than the system's. None: the system's.
     max_parallel: int | None = Field(default=None, ge=1)
     priority: int = 0
@@ -1452,12 +1453,10 @@ def create_app(
                 return
             started.append(passes.every("sweep", interval, sweep_turn))
             started.append(passes.once("titling of goals", title_untitled()))
-            if label_watch.every_seconds() > 0:
-                started.append(
-                    passes.every(
-                        "label watch", label_watch.every_seconds(), lambda: label_watch.turn(app.state.label_watch)
-                    )
-                )
+            # Always started: its pace is read before each wait, and at 0 a turn looks at no goal (label_watch.pace).
+            started.append(
+                passes.every("label watch", label_watch.pace, lambda: label_watch.turn(app.state.label_watch))
+            )
             if costs_api.harvest_seconds() > 0:
                 started.append(passes.every("cost harvest", costs_api.harvest_seconds(), app.state.harvest_costs))
             # Which outside systems are down, and what needs the operator, read on a pace: each change no other
@@ -2226,7 +2225,7 @@ def create_app(
     def my_defaults(who: str = Depends(operator)) -> dict:
         """The sysadmin's defaults for what a user may override, for the Settings page to show beside each
         field: the planner's voice, the spend limit of a task of each size, the planning spend limits, and the
-        most one task may spend."""
+        most one task may spend; and a new goal's default overage, which New goal starts from."""
         from meta_harness.planner import voice as planner_voice
 
         planning_document, ceiling = sysadmin_defaults()
@@ -2240,9 +2239,11 @@ def create_app(
                 # The limit in force: a configuration that names none still has one (planning_spend.limit).
                 "max_unasked_usd": f"{planning_spend.limit(planning_document):.2f}",
             },
+            # A new goal's allowed overage when it sets none: Default overage for a new goal, on the Advanced settings.
+            "default_overage_percent": advanced.value("default_overage_percent"),
             # How many tasks one issue may become (split_rule.py), shown with the rule beside it.
-            "max_split_parts": split_rule.max_parts(planning_document),
-            "max_new_tasks": later_work.most(planning_document),
+            "max_split_parts": split_rule.max_parts(),
+            "max_new_tasks": later_work.most(),
             "max_task_usd": f"{ceiling:.2f}",
             # The levels of autonomy the sysadmin offers, least to most: the only ones a goal may take.
             "autonomy_modes": kinds.autonomy_modes(policy),
@@ -2725,6 +2726,12 @@ def create_app(
             "tracker": scheme,
             "tracker_settings": body.tracker_settings or None,
             "source": goal_source(body, assigned),
+            # Left out: Default overage for a new goal, read now.
+            "budget_overage_percent": (
+                advanced.value("default_overage_percent")
+                if body.budget_overage_percent is None
+                else body.budget_overage_percent
+            ),
         }
         new = store.NewGoal(**{**fields, "repos": names})
         if healing:

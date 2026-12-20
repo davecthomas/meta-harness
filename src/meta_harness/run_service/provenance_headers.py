@@ -33,7 +33,6 @@ import json
 import re
 from dataclasses import dataclass
 from fnmatch import fnmatch
-from functools import cache
 from pathlib import Path, PurePosixPath
 from string import Template
 from typing import Any
@@ -65,9 +64,36 @@ class Context:
     repo: str = ""
 
 
-@cache
 def settings() -> dict[str, Any]:
+    """config/provenance.json, read on each use. Its `enabled` and `text` are the defaults of File headers and File
+    header text on the Advanced settings (config/advanced.py)."""
     return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+
+
+def text_problems(text: Any, styles: dict[str, Any] | None = None) -> list[str]:
+    """What is wrong with a header's words, each said after "text": what the file's check and a save of File header
+    text both hold. styles: the comment syntaxes the words go in, the file's when left out."""
+    if not isinstance(text, str) or not text.strip():
+        return ["is missing or empty: write the header's words in it"]
+    if len(text) > MAX_TEXT_CHARS:
+        return [f"is longer than {MAX_TEXT_CHARS} characters"]
+    template = Template(text)
+    if not template.is_valid():
+        return ["has a $ that names no placeholder; write $$ for a dollar sign"]
+    unknown = [key for key in template.get_identifiers() if key not in PLACEHOLDERS]
+    if unknown:
+        return [f"names {', '.join('$' + key for key in unknown)}; it may name {PLACEHOLDERS}"]
+    if styles is None:
+        try:
+            styles = settings().get("styles")
+        except (OSError, ValueError):
+            styles = {}
+    pairs = [syntax.split() for syntax in (styles if isinstance(styles, dict) else {})]
+    return [
+        f"holds {pair[1]!r}, which would end a {' '.join(pair)!r} comment early"
+        for pair in pairs
+        if len(pair) == 2 and pair[1] in text
+    ]
 
 
 def check_settings(config: dict[str, Any] | None = None) -> None:
@@ -83,16 +109,9 @@ def check_settings(config: dict[str, Any] | None = None) -> None:
     if not isinstance(config.get("enabled"), bool):
         raise RuntimeError(f"{name}: enabled must be true or false")
     text = config.get("text")
-    if not isinstance(text, str) or not text.strip():
-        raise RuntimeError(f"{name}: text is missing or empty: write the header's words in it")
-    if len(text) > MAX_TEXT_CHARS:
-        raise RuntimeError(f"{name}: text is longer than {MAX_TEXT_CHARS} characters")
-    template = Template(text)
-    if not template.is_valid():
-        raise RuntimeError(f"{name}: text has a $ that names no placeholder; write $$ for a dollar sign")
-    unknown = [key for key in template.get_identifiers() if key not in PLACEHOLDERS]
-    if unknown:
-        raise RuntimeError(f"{name}: text names {', '.join('$' + key for key in unknown)}; it may name {PLACEHOLDERS}")
+    styles = config.get("styles")
+    if problems := text_problems(text, styles if isinstance(styles, dict) else {}):
+        raise RuntimeError(f"{name}: text {problems[0]}")
     repos = config.get("repos", {})
     if not isinstance(repos, dict) or not all(isinstance(on, bool) for on in repos.values()):
         raise RuntimeError(f"{name}: repos must map each repo to true or false")
@@ -107,8 +126,6 @@ def check_settings(config: dict[str, Any] | None = None) -> None:
         markers = syntax.split()
         if len(markers) not in (1, 2):
             raise RuntimeError(f"{name}: style {syntax!r} must be one line marker or an opening and closing pair")
-        if len(markers) == 2 and markers[1] in text:
-            raise RuntimeError(f"{name}: text holds {markers[1]!r}, which would end a {syntax!r} comment early")
         if not isinstance(files, list) or not all(isinstance(f, str) and f for f in files):
             raise RuntimeError(f"{name}: style {syntax!r} must list file names or extensions")
         for kind in files:
@@ -120,21 +137,31 @@ def check_settings(config: dict[str, Any] | None = None) -> None:
 
 def wanted(repo: str, goal_choice: bool | None = None, config: dict[str, Any] | None = None) -> bool:
     """Whether a run's new files in repo take a header: the goal's choice when it made one, else the repo's
-    in `repos`, else `enabled`."""
+    in `repos`, else File headers on the Advanced settings, whose default is the file's `enabled`. config: a
+    configuration to read in place of the file and the Advanced settings, `enabled` included."""
     if goal_choice is not None:
         return goal_choice
-    config = settings() if config is None else config
-    repos = config.get("repos") or {}
+    repos = (settings() if config is None else config).get("repos") or {}
     if repo in repos:
         return bool(repos[repo])
-    return bool(config.get("enabled"))
+    if config is not None:
+        return bool(config.get("enabled"))
+    from meta_harness.config import advanced
+
+    return bool(advanced.value("file_headers"))
 
 
 def render(context: Context, config: dict[str, Any] | None = None) -> str:
-    """The header's words for this run, placeholders filled in."""
-    config = settings() if config is None else config
+    """The header's words for this run, placeholders filled in: File header text on the Advanced settings, whose
+    default is the file's `text`, or config's `text` when a configuration is given."""
+    if config is None:
+        from meta_harness.config import advanced
+
+        text = str(advanced.value("file_header_text"))
+    else:
+        text = config["text"]
     values = {key: getattr(context, key) or MISSING for key in PLACEHOLDERS}
-    return Template(config["text"]).substitute(values).strip()
+    return Template(text).substitute(values).strip()
 
 
 def style_for(path: str, config: dict[str, Any] | None = None) -> tuple[str, str] | None:
@@ -220,8 +247,8 @@ def stamped(content: str, path: str, header: list[str]) -> str | None:
 def apply(workspace: Path, files: list[str], context: Context, config: dict[str, Any] | None = None) -> list[str]:
     """Adds the header to each of files, paths relative to workspace, that takes one. Returns the files that
     carry it afterwards, in order, ones that already did included."""
-    config = settings() if config is None else config
     text = render(context, config)
+    config = settings() if config is None else config
     root = workspace.resolve()
     carried: list[str] = []
     for name in files:

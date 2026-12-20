@@ -1,7 +1,7 @@
 {
   "version": "2026-11-20.1",
   "enabled": true,
-  "text": "Created by the meta-harness in run $run_id on $candidate.",
+  "text": "Created by Muxxy in run $run_id on $candidate.",
   "repos": {},
   "skip": ["*.min.js", "*.min.css", "*.generated.*"],
   "styles": {

@@ -174,7 +174,9 @@ function ChangeForm({ goal }: { goal: Goal }) {
     if (form.autonomy !== was.autonomy) fields.autonomy = form.autonomy;
     if (form.reviews !== was.reviews) fields.adversarial_review = form.reviews;
     if (String(form.budget) !== String(was.budget)) fields.max_usd = form.budget === "" ? null : String(form.budget);
-    if (String(form.overage) !== String(was.overage)) fields.budget_overage_percent = Number(form.overage) || 0;
+    // Emptied, the overage goes back to Default overage for a new goal, once that is read; until then it stays.
+    const overage = form.overage === "" ? form.overageDefault : Number(form.overage) || 0;
+    if (overage !== null && String(overage) !== String(was.overage)) fields.budget_overage_percent = overage;
     if (String(form.priority) !== String(was.priority)) fields.priority = Number(form.priority) || 0;
     if (String(form.parallel) !== String(was.parallel)) fields.max_parallel = form.parallel === "" ? null : Number(form.parallel);
     const body: GoalSave = {

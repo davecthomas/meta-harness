@@ -2,8 +2,9 @@
 
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Goal } from "../../../api";
+import { api, type Goal } from "../../../api";
 import { useGoalForm } from "./useGoalForm";
+import { useData } from "../../../data";
 import { stopAfterTip, TIPS } from "../../help/tips";
 
 const GOAL = {
@@ -129,6 +130,31 @@ test("a form that starts from a goal holds its values", () => {
   const { result } = renderHook(() => useGoalForm(GOAL));
   expect(result.current.priority).toBe(2);
   expect(result.current.chosen).toEqual(["o/a", "o/b"]);
+});
+
+test("a new goal's overage is Default overage for a new goal until the person sets one", async () => {
+  vi.stubGlobal("fetch", (url: string) =>
+    Promise.resolve(new Response(JSON.stringify(url === "/v1/me/defaults" ? { default_overage_percent: 25 } : { detail: "not stubbed" }), { status: url === "/v1/me/defaults" ? 200 : 404, headers: { "Content-Type": "application/json" } })),
+  );
+  const { result } = renderHook(() => useGoalForm());
+  // Not read yet: no number of the console's own.
+  expect(result.current.overage).toBe("");
+  await waitFor(() => expect(result.current.overage).toBe(25));
+  act(() => result.current.setOverage(40));
+  expect(result.current.overage).toBe(40);
+  // Emptied by the person, it stays empty, and New goal then sends none.
+  act(() => result.current.setOverage(""));
+  expect(result.current.overage).toBe("");
+});
+
+test("a goal's own overage wins over the default", async () => {
+  vi.stubGlobal("fetch", (url: string) =>
+    Promise.resolve(new Response(JSON.stringify(url === "/v1/me/defaults" ? { default_overage_percent: 25 } : { detail: "not stubbed" }), { status: url === "/v1/me/defaults" ? 200 : 404, headers: { "Content-Type": "application/json" } })),
+  );
+  // The form beside the read it takes the default from, to wait until that is answered.
+  const { result } = renderHook(() => ({ form: useGoalForm(GOAL), defaults: useData(api.settingDefaults()).data }));
+  await waitFor(() => expect(result.current.defaults?.default_overage_percent).toBe(25));
+  expect(result.current.form.overage).toBe(15);
 });
 
 test("a follow-on fills only the listed values, and the description starts with Follow on from", () => {

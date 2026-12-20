@@ -43,7 +43,7 @@ def test_a_retry_sent_back_during_the_walk_keeps_its_folder(api, conn, tmp_path)
     retried = _retry(api, task_id)
 
     assert (retried["status"], retried["resume"]) == ("queued", failures.GOES_ON)
-    assert run_folders.sweep(tmp_path, tasks=lambda: listed, policy=dict) == []
+    assert run_folders.sweep(tmp_path, tasks=lambda: listed) == []
     assert folder.exists(), "the retry goes on from the work in this folder"
 
 
@@ -53,7 +53,7 @@ def test_a_task_that_failed_again_after_a_retry_keeps_its_folder_for_its_days(ap
     _retry(api, task_id)
     _failed(api, SYSTEM_DOWN, task_id)
 
-    assert run_folders.sweep(tmp_path, tasks=lambda: listed, policy=dict) == []
+    assert run_folders.sweep(tmp_path, tasks=lambda: listed) == []
     assert folder.exists(), "its next retry goes on from the same work"
 
 
@@ -62,7 +62,7 @@ def test_a_task_failed_past_its_days_loses_its_folder_and_a_later_retry_starts_f
     found = run_folders.ended_tasks()
     assert found[task_id]["status"] == "failed"
 
-    assert run_folders.sweep(tmp_path, tasks=lambda: found, policy=dict) == [task_id]
+    assert run_folders.sweep(tmp_path, tasks=lambda: found) == [task_id]
     assert not folder.exists() and list(tmp_path.iterdir()) == []
     # The retry still says go on: its workflow finds no work kept and starts from the base (_kept_work).
     assert _retry(api, task_id)["resume"] == failures.GOES_ON
@@ -74,9 +74,9 @@ def test_a_send_back_under_way_keeps_the_folder(api, conn, tmp_path):  # noqa: F
 
     with db.session() as sending_back, sending_back.transaction():
         sending_back.execute("SELECT status FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
-        assert run_folders.sweep(tmp_path, tasks=lambda: listed, policy=dict) == []
+        assert run_folders.sweep(tmp_path, tasks=lambda: listed) == []
     assert folder.exists()
-    assert run_folders.sweep(tmp_path, tasks=lambda: listed, policy=dict) == [task_id], "the next pass decides again"
+    assert run_folders.sweep(tmp_path, tasks=lambda: listed) == [task_id], "the next pass decides again"
 
 
 def test_a_send_back_waits_while_the_sweep_moves_the_folder(api, conn, tmp_path, monkeypatch):  # noqa: F811
@@ -95,6 +95,6 @@ def test_a_send_back_waits_while_the_sweep_moves_the_folder(api, conn, tmp_path,
 
     monkeypatch.setattr(run_folders, "move_aside", moving)
 
-    assert run_folders.sweep(tmp_path, tasks=lambda: listed, policy=dict) == [task_id]
+    assert run_folders.sweep(tmp_path, tasks=lambda: listed) == [task_id]
     assert refused == [task_id], "the send-back waited for the move"
     assert not folder.exists()

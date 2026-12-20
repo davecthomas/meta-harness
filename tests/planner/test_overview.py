@@ -27,6 +27,8 @@ from meta_harness.run_service import writing
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker, _feature, _planned, draft
 
+import advanced_values
+
 SINCE = {"since": (datetime.now(UTC) - timedelta(days=1)).isoformat()}
 
 
@@ -79,8 +81,10 @@ def _only(monkeypatch, ids: list[str]) -> None:
 
 
 def _settings(monkeypatch, **changed) -> None:
-    shipped = planning.settings()
-    monkeypatch.setattr(planning, "settings", lambda: {**shipped, "overview": {**shipped["overview"], **changed}})
+    """Sets the Overview's daily cap (max_usd) and least time between reports (min_seconds), both on the Advanced
+    settings."""
+    moved = {"max_usd": "overview_max_usd", "min_seconds": "overview_min_seconds"}
+    advanced_values.given(monkeypatch, **{moved[key]: value for key, value in changed.items()})
 
 
 @pytest.fixture
@@ -541,7 +545,8 @@ def test_the_overview_settings_are_checked():
     assert reasons(model="haiku")[0].startswith("overview.model must be <engine>:<model>")
     assert reasons(max_response_tokens=0)[0].startswith("overview.max_response_tokens must be a whole number")
     assert reasons(min_seconds=1.5)[0].startswith("overview.min_seconds must be a whole number")
-    assert reasons(max_usd="0")[0].startswith("overview.max_usd must be an amount above 0")
+    assert reasons(max_usd="lots")[0].startswith("overview.max_usd must be an amount")
+    assert reasons(max_usd="0") == [], "moved to the Advanced settings, which hold its range: here only its type"
     assert kinds.check_planning({k: v for k, v in shipped.items() if k != "overview"}, None) == []
 
 

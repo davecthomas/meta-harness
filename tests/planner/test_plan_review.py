@@ -13,6 +13,8 @@ from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import _feature, _planned, draft
 from .test_planning import world  # noqa: F401
 
+import advanced_values
+
 
 async def _no_issues(goal: dict) -> list:
     return []
@@ -361,9 +363,9 @@ def test_the_review_button_shows_the_cap_the_review_runs_under(world, monkeypatc
     client, events, _, tasks = world
     config = dict(planning.settings())
     config.pop("adversarial_review", None)
-    if review_max:
-        config["adversarial_review"] = {"max_usd": review_max}
     monkeypatch.setattr(planning, "settings", lambda: config)
+    if review_max:
+        advanced_values.given(monkeypatch, review_max_usd=review_max)
     goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
 

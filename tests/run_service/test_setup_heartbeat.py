@@ -1,6 +1,7 @@
 # Created by the meta-harness in run t-5804ee4f7c74:run-2 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""run_harness heartbeats through all of its setup, and a re-attach does not read guidance again."""
+"""run_harness heartbeats through all of its setup, a re-attach does not read guidance again, and a run keeps the
+disk limit and database setting it read as it took its lease."""
 
 import asyncio
 import dataclasses
@@ -27,6 +28,7 @@ def setup(monkeypatch):
 
     async def lease(*args, **kwargs):
         calls.append("lease")
+        box.services = args[5]
         return box
 
     async def clone(*args, **kwargs):
@@ -126,3 +128,32 @@ async def test_a_box_leased_but_never_started_still_gets_the_guidance(setup, mon
     monkeypatch.setattr(activities, "_issue_grant", working)
     await _run([], saved)
     assert "guidance" in calls
+
+
+def _settings(monkeypatch, document: dict) -> None:
+    """Makes the run read this Advanced document, as it would read the active version."""
+    from meta_harness.config import store
+
+    monkeypatch.setattr(store, "current_document", lambda kind: document if kind == "advanced" else {})
+
+
+async def test_a_run_reads_its_disk_limit_and_database_at_its_lease_and_keeps_them_in_its_progress(setup, monkeypatch):
+    _, box = setup
+    _settings(monkeypatch, {"disk_per_run_gb": 25, "sandbox_services": True})
+    beats: list = []
+    await _run(beats)
+    assert box.services == ("postgres",), "a profile that names no services takes Database beside every run"
+    kept = beats[-1][-1]
+    assert (kept["disk_limit_gb"], kept["sandbox_services"]) == (25, True)
+
+
+async def test_a_save_during_the_run_changes_neither_value_it_leased_with(setup, monkeypatch):
+    _, box = setup
+    # The first attempt leased with 5 GB and no database; a sysadmin then saved others. The retried attempt keeps
+    # what the run read first.
+    _settings(monkeypatch, {"disk_per_run_gb": 25, "sandbox_services": True})
+    beats: list = []
+    await _run(beats, {"last_event_id": 0, "disk_limit_gb": 5, "sandbox_services": False})
+    assert box.services == ()
+    kept = beats[-1][-1]
+    assert (kept["disk_limit_gb"], kept["sandbox_services"]) == (5, False)

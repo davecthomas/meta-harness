@@ -202,30 +202,65 @@ def test_startup_reads_every_setting_and_never_stops_for_a_bad_one(monkeypatch):
     assert fallback.DEFAULTED == {}
 
 
+def _sizes(document: dict) -> dict:
+    """The size limits of a seed, without the other settings it copies from the task policy."""
+    return {key: value for key, value in document.items() if key == "max_usd_by_size"}
+
+
 def test_the_seed_copies_each_size_the_check_takes_and_leaves_out_and_logs_one_it_refuses(monkeypatch, caplog):
-    settled = {"task_policy": {**POLICY, "max_usd_by_size": {"small": "4.00", "medium": "9.00"}}}
+    settled = {"task_policy": {**POLICY, "max_usd_by_size": {"small": "4.00", "medium": "9.00"}}, "planning": {}}
     monkeypatch.setattr(store, "settled_document", lambda kind: settled[kind])
-    assert advanced.seed() == {"max_usd_by_size": {"small": "4.00", "medium": "9.00"}}
+    assert _sizes(advanced.seed()) == {"max_usd_by_size": {"small": "4.00", "medium": "9.00"}}
 
     settled["task_policy"] = {**POLICY, "max_task_usd": "30", "max_usd_by_size": {"small": "4.00", "large": "40"}}
     with caplog.at_level("WARNING", logger="meta_harness.settings"):
-        assert advanced.seed() == {"max_usd_by_size": {"small": "4.00"}}
-        assert advanced.seed() == {"max_usd_by_size": {"small": "4.00"}}
+        assert _sizes(advanced.seed()) == {"max_usd_by_size": {"small": "4.00"}}
+        assert _sizes(advanced.seed()) == {"max_usd_by_size": {"small": "4.00"}}
     [logged] = [r for r in caplog.records if "left out" in r.getMessage()]
     assert "max_usd_by_size" in logged.getMessage() and "Task spend limit by size" in logged.getMessage()
     assert '"large": "40"' in logged.getMessage() and '"small"' not in logged.getMessage()
     assert logged.levelno == logging.WARNING and logged.fix_at == "config:advanced"
 
     settled["task_policy"] = {**POLICY, "max_task_usd": "30", "max_usd_by_size": {"large": "40"}}
-    assert advanced.seed() == {}
+    assert _sizes(advanced.seed()) == {}
 
     settled["task_policy"] = {k: v for k, v in POLICY.items() if k != "max_usd_by_size"}
-    assert advanced.seed() == {}
+    assert _sizes(advanced.seed()) == {}
+
+
+def test_the_seed_copies_every_moved_value_from_where_it_lived_and_leaves_out_one_its_check_refuses(
+    monkeypatch, caplog
+):
+    planning = {
+        "max_split_parts": 5,
+        "max_new_tasks": 0,
+        "narratives": {"max_usd": "2.50", "enabled": False, "personas": {}},
+        "overview": {"max_usd": "3.00", "min_seconds": 600},
+        "adversarial_review": {"max_usd": "6.00", "max_rounds": 3},
+        "updates": {"min_seconds": 120},
+    }
+    policy = {**POLICY, "merge_wait_minutes": 0, "closed_run_days": 4, "max_turns_by_size": {"small": 50}}
+    settled = {"task_policy": policy, "planning": planning}
+    monkeypatch.setattr(store, "settled_document", lambda kind: settled[kind])
+    with caplog.at_level("WARNING", logger="meta_harness.settings"):
+        seeded = advanced.seed()
+    assert seeded["max_split_parts"] == 5 and seeded["narratives_max_usd"] == "2.50"
+    assert seeded["narratives_enabled"] is False and "narrative_readers" not in seeded, "an empty object: the default"
+    assert (seeded["overview_max_usd"], seeded["overview_min_seconds"]) == ("3.00", 600)
+    assert (seeded["review_max_usd"], seeded["plan_review_rounds"]) == ("6.00", 3)
+    assert seeded["updates_min_seconds"] == 120
+    assert (seeded["merge_wait_minutes"], seeded["closed_run_days"]) == (0, 4)
+    assert seeded["max_turns_by_size"] == {"small": 50}
+    assert "max_new_tasks" not in seeded, "0 is outside its range: left out, so the default applies"
+    assert any("max_new_tasks" in r.getMessage() and "left out" in r.getMessage() for r in caplog.records)
+    assert not advanced.check(seeded), "every value the seed copies, the check takes"
 
 
 def test_where_services_read_files_the_document_is_built_from_the_task_policy_file(monkeypatch):
     monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
-    assert store.current_document("advanced") == {"max_usd_by_size": SHIPPED_SIZES}
+    built = store.current_document("advanced")
+    assert built["max_usd_by_size"] == SHIPPED_SIZES
+    assert set(built) <= set(advanced.MOVED) and not advanced.check(built), "what moved, from config/ files"
     assert advanced.value("max_usd_by_size") == {size: Decimal(v) for size, v in SHIPPED_SIZES.items()}
     assert advanced.value("default_task_usd") == Decimal("10.00")
 
@@ -386,3 +421,185 @@ def test_a_save_of_a_kind_the_settings_read_checks_them_again(monkeypatch):
     assert "advanced.max_usd_by_size" in fallback.DEFAULTED
     advanced.saved("advanced")
     assert fallback.DEFAULTED == {}
+
+
+# A value each setting's check takes, and values it refuses, by key: a save of one changes what its reader gets on the
+# next use, with no restart.
+TAKEN = {
+    "model_calls_day_usd": (250, 250),
+    "narratives_max_usd": ("2.50", Decimal("2.50")),
+    "overview_max_usd": ("3", Decimal("3")),
+    "writing_pass_day_usd": ("12.00", Decimal("12.00")),
+    "review_max_usd": ("6.00", Decimal("6.00")),
+    "default_overage_percent": (25, 25),
+    "max_split_parts": (12, 12),
+    "max_new_tasks": (9, 9),
+    "plan_review_rounds": (4, 4),
+    "document_review_rounds": (3, 3),
+    "narratives_enabled": (False, False),
+    "narrative_readers": ({"exec": {"label": "Exec", "reader": "A leader."}},) * 2,
+    "max_turns_by_size": ({"small": 50}, {"small": 50, "medium": 200, "large": 400}),
+    "disk_per_run_gb": (20, 20),
+    "closed_run_days": (5, 5),
+    "failed_run_days": (0.5, Decimal("0.5")),
+    "egress_check_run_days": (90, 90),
+    "sandbox_services": (True, True),
+    "merge_wait_minutes": (0, 0),
+    "file_headers": (False, False),
+    "file_header_text": ("Made in $run_id by $candidate.", "Made in $run_id by $candidate."),
+    "security_alert_label": ("", ""),
+    "label_watch_seconds": (0, 0),
+    "updates_min_seconds": (30, 30),
+    "overview_min_seconds": (60, 60),
+}
+REFUSED = {
+    "model_calls_day_usd": (0, 1001, 2.5, "100"),
+    "narratives_max_usd": ("0", "1000.01", "lots"),
+    "overview_max_usd": ("-1", "2000"),
+    "writing_pass_day_usd": ("0", "1001"),
+    "review_max_usd": ("0", "1000.50"),
+    "default_overage_percent": (-1, 1001, 2.5),
+    "max_split_parts": (0, 21, 2.5, True),
+    "max_new_tasks": (0, -1, "5"),
+    "plan_review_rounds": (0, 1.5),
+    "document_review_rounds": (0, "2"),
+    "narratives_enabled": ("yes", 1),
+    "narrative_readers": ({}, {"x": {"label": "X"}}, "readers"),
+    "max_turns_by_size": ({"small": 0}, {"huge": 5}, [1]),
+    "disk_per_run_gb": (0, 101, 1.5),
+    "closed_run_days": (0, 91, "2", True),
+    "failed_run_days": (-1, 100),
+    "egress_check_run_days": (0, None),
+    "sandbox_services": ("on", 0),
+    "merge_wait_minutes": (-1, 1.5),
+    "file_headers": ("true", None),
+    "file_header_text": ("", "Made in $where.", "Cost $5", 5),
+    "security_alert_label": ("has space", 5),
+    "label_watch_seconds": (30, 3601, -1, 1.5),
+    "updates_min_seconds": (0, -5, 1.5),
+    "overview_min_seconds": (0, "300"),
+}
+
+
+def test_every_setting_of_this_slice_has_a_value_it_takes_and_values_it_refuses():
+    mine = set(advanced.SETTINGS) - {"max_usd_by_size", "default_task_usd"}
+    assert set(TAKEN) == set(REFUSED) == mine
+
+
+@pytest.mark.parametrize("key", sorted(TAKEN))
+def test_a_setting_reads_its_default_until_a_value_is_saved_then_the_value_on_the_next_use(key: str, monkeypatch):
+    documents: dict[str, dict] = {"advanced": {}}
+    _documents(monkeypatch, documents)
+    default, _ = advanced.default_of(advanced.SETTINGS[key])
+    assert advanced.value(key) == default
+    given, read = TAKEN[key]
+    documents["advanced"] = {key: given}
+    assert advanced.check({key: given}) == [], given
+    assert advanced.value(key) == read
+    assert fallback.DEFAULTED == {}
+
+
+@pytest.mark.parametrize("key", sorted(REFUSED))
+def test_a_save_refuses_a_value_outside_a_settings_range_and_a_stored_one_reads_as_the_default(key, monkeypatch):
+    documents: dict[str, dict] = {"advanced": {}}
+    _documents(monkeypatch, documents)
+    default, _ = advanced.default_of(advanced.SETTINGS[key])
+    for bad in REFUSED[key]:
+        reasons = advanced.check({key: bad})
+        assert reasons and all(r.startswith(key) for r in reasons), (bad, reasons)
+        documents["advanced"] = {key: bad}
+        assert advanced.value(key) == default, bad
+        assert f"advanced.{key}" in fallback.DEFAULTED
+
+
+def test_the_defaults_come_from_where_each_setting_lived(monkeypatch):
+    from meta_harness.planner import narratives, themes
+    from meta_harness.run_service import provenance_headers, writing
+
+    _documents(monkeypatch, {"advanced": {}})
+    monkeypatch.setenv("MH_MODEL_CALLS_DAY_USD", "40")
+    monkeypatch.setenv("RUN_DISK_LIMIT_GB", "7")
+    monkeypatch.setenv("MH_SANDBOX_SERVICES", "postgres")
+    monkeypatch.setenv("MH_LABEL_WATCH_SECONDS", "120")
+    assert advanced.value("model_calls_day_usd") == 40 and advanced.value("disk_per_run_gb") == 7
+    assert advanced.value("sandbox_services") is True and advanced.value("label_watch_seconds") == 120
+    monkeypatch.setenv("MH_SANDBOX_SERVICES", "")
+    assert advanced.value("sandbox_services") is False
+    assert advanced.value("writing_pass_day_usd") == Decimal(writing.filed()["daily_max_usd"])
+    assert advanced.value("file_headers") is bool(provenance_headers.settings()["enabled"])
+    assert advanced.value("file_header_text") == provenance_headers.settings()["text"]
+    assert advanced.value("security_alert_label") == themes.settings()["security_alerts"]
+    assert advanced.value("narrative_readers") == narratives.READERS
+    assert advanced.value("max_turns_by_size") == kinds.DEFAULT_MAX_TURNS
+    assert advanced.value("document_review_rounds") == 2 and advanced.value("merge_wait_minutes") == 60
+
+
+@pytest.mark.parametrize(
+    ("variable", "key", "given", "held"),
+    [
+        ("MH_MODEL_CALLS_DAY_USD", "model_calls_day_usd", "5000", 1000),
+        ("RUN_DISK_LIMIT_GB", "disk_per_run_gb", "500", 100),
+        ("MH_LABEL_WATCH_SECONDS", "label_watch_seconds", "7200", 3600),
+        ("MH_LABEL_WATCH_SECONDS", "label_watch_seconds", "20", 60),
+    ],
+)
+def test_a_default_from_the_environment_outside_the_range_is_held_to_its_nearest_end_and_logged(
+    variable, key, given, held, monkeypatch, caplog
+):
+    documents: dict[str, dict] = {"advanced": {}}
+    _documents(monkeypatch, documents)
+    monkeypatch.setenv(variable, given)
+    with caplog.at_level(logging.ERROR, logger="meta_harness.settings"):
+        assert advanced.value(key) == held
+        assert advanced.value(key) == held
+    [logged] = [r for r in caplog.records if key in r.getMessage()]
+    assert variable in logged.getMessage() and logged.fix_at == f"config:advanced.{key}"
+    assert advanced.served({}, {})[key]["default"] == held, "the field shows the held value"
+    # A value saved on Advanced is in force, so nothing is held any more.
+    documents["advanced"] = {key: TAKEN[key][0] or 300}
+    advanced.value(key)
+    assert f"advanced.{key}" not in fallback.DEFAULTED
+
+
+def test_a_default_from_a_file_outside_the_range_is_held_and_logged(monkeypatch, caplog):
+    from meta_harness.planner import goal_types
+    from meta_harness.run_service import writing
+
+    _documents(monkeypatch, {"advanced": {}})
+    shipped = writing.filed()
+    monkeypatch.setattr(writing, "filed", lambda: {**shipped, "daily_max_usd": "5000"})
+    monkeypatch.setattr(goal_types, "filed_round_limit", lambda: 0)
+    with caplog.at_level(logging.ERROR, logger="meta_harness.settings"):
+        assert advanced.value("writing_pass_day_usd") == Decimal("1000")
+        assert advanced.value("document_review_rounds") == 1
+    assert {"advanced.writing_pass_day_usd", "advanced.document_review_rounds"} <= set(fallback.DEFAULTED)
+
+
+def test_each_reader_takes_its_setting_on_its_next_use(monkeypatch):
+    from meta_harness import spend
+    from meta_harness.planner import goal_types, narratives, overview, plan_review, review_run, store as goals
+    from meta_harness.planner import themes, updates
+    from meta_harness.run_service import activities, disk_watch, provenance_headers, sandbox, writing
+
+    _documents(monkeypatch, {"advanced": {key: given for key, (given, _) in TAKEN.items()}, "task_policy": {}})
+    assert spend._model_calls_most() == Decimal(250)
+    assert narratives._day_most() == Decimal("2.50") and narratives.settings()["enabled"] is False
+    assert [p["id"] for p in narratives.personas()] == ["exec"]
+    assert overview.settings()["max_usd"] == Decimal("3") and overview.settings()["min_seconds"] == 60
+    assert writing._daily_most() == Decimal("12.00")
+    assert review_run.spend_limit() == Decimal("6.00") and plan_review.max_rounds() == 4
+    assert goal_types.round_limit() == 3 and goals._default_overage() == 25
+    assert updates.settings()["min_seconds"] == 30 and themes.alerts_label() == ""
+    assert activities.merge_wait_minutes() == 0 and disk_watch.limit_gb() == 20
+    assert sandbox.services_for({}) == ("postgres",) and sandbox.services_for({"services": []}) == ()
+    assert provenance_headers.wanted("acme/not-listed") is False
+    context = provenance_headers.Context(run_id="t-1:run-1", candidate="harness:x/y:z")
+    assert provenance_headers.render(context) == "Made in t-1:run-1 by harness:x/y:z."
+
+
+def test_the_tab_is_served_what_it_needs_for_a_number_shown_as_a_switch_and_a_range_that_takes_0(monkeypatch):
+    _documents(monkeypatch, {"advanced": {}})
+    served = advanced.served({}, {})
+    assert served["merge_wait_minutes"]["switch_on"] == 60
+    assert served["label_watch_seconds"]["or_zero"] is True and served["label_watch_seconds"]["least"] == "60"
+    assert served["default_overage_percent"]["default"] == 10

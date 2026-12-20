@@ -206,7 +206,7 @@ def check_prompts(config: dict[str, Any]) -> None:
         prompts.render("plan-goal-changes", changes="c")
         prompts.render("plan-goal-continues", title="t", statement="s", record="r")
         # What a goal built a few tasks at a time is told (later_work.py).
-        filled(config, "track", goal, None, None, [], later=later_work.rule(config))
+        filled(config, "track", goal, None, None, [], later=later_work.rule())
         # A repo with checks of its own: every other fill says the repo runs none.
         filled(config, "track", goal, None, None, [], own={"o/r": ["ci"]})
         prompts.render("plan-goal-later-named", later="l", opening=later_work.OPENING)
@@ -315,7 +315,7 @@ def filled(
         issues=_issues(issues or [], bool(spec), config) + "\n\n",
         leave_out=plans.LEAVE_OUT,
         person_prefix=person_steps.PREFIX,
-        split_rule="\n".join(f"- {line}" for line in split_rule.prompt_lines(split_rule.max_parts(config))),
+        split_rule="\n".join(f"- {line}" for line in split_rule.prompt_lines(split_rule.max_parts())),
         held=held(),
         guard_gap=plans.GUARD_GAP,
         plan_summary=PLAN_SUMMARY,
@@ -517,7 +517,7 @@ async def start(
         else None
     )
     changes = await asyncio.to_thread(goal_changes.changes_of, goal["id"])
-    told = await asyncio.to_thread(later_work.told, goal, config, latest)
+    told = await asyncio.to_thread(later_work.told, goal, latest)
     number = (latest["version"] if latest else 0) + 1
     try:
         task = await asyncio.to_thread(
@@ -785,7 +785,7 @@ async def _collect(
         base=await asyncio.to_thread(revises),
         newest=before,
         # A plan holds a few new tasks, and names the rest as later work (later_work.py).
-        most=later_work.most(settings()) if later_work.applies(goal) else None,
+        most=later_work.most() if later_work.applies(goal) else None,
     )
     drafts, items, summary, gaps, invalid = (found[k] for k in ("drafts", "items", "summary", "gaps", "invalid"))
     invalid_facts = dict(found.get("invalid_facts") or {})
@@ -1020,7 +1020,7 @@ async def gather(
             goal["repos"],
             items,
             issues,
-            split_rule.max_parts(settings()),
+            split_rule.max_parts(),
             bool(goal.get("intake_at")),
             # A later run that finds nothing left to build writes no task (later_work.nothing_left).
             may_be_empty=finished,
@@ -1068,7 +1068,7 @@ def _verdict(
         goal["repos"],
         items,
         issues,
-        split_rule.max_parts(settings()),
+        split_rule.max_parts(),
         bool(goal.get("intake_at")),
         may_be_empty=may_be_empty,
     )

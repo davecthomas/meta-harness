@@ -78,7 +78,8 @@ def test_on_a_fresh_database_the_first_save_seeds_every_kind_without_waiting(cli
     assert saved.status_code == 200, saved.text
     seeded = client.get("/v1/config/advanced").json()
     assert (seeded["version"], seeded["origin"]) == (1, "seed")
-    assert seeded["document"] == {"max_usd_by_size": POLICY["max_usd_by_size"]}
+    assert seeded["document"]["max_usd_by_size"] == POLICY["max_usd_by_size"]
+    assert set(seeded["document"]) <= set(advanced.MOVED), "only what moved, from the stored kinds"
 
 
 def test_the_seed_copies_the_stored_task_policys_limits_by_size():
@@ -86,7 +87,7 @@ def test_the_seed_copies_the_stored_task_policys_limits_by_size():
         policy = {**POLICY, "max_usd_by_size": {"small": "4.00", "medium": "9.00", "large": "30.00"}}
         store._insert(conn, "task_policy", policy, "op@example.com", "limits of our own", "edit", None)
         seeded = store.active(conn, "advanced")
-    assert seeded["document"] == {"max_usd_by_size": {"small": "4.00", "medium": "9.00", "large": "30.00"}}
+    assert seeded["document"]["max_usd_by_size"] == {"small": "4.00", "medium": "9.00", "large": "30.00"}
     assert advanced.value("max_usd_by_size") == {
         "small": Decimal("4.00"),
         "medium": Decimal("9.00"),
@@ -101,7 +102,7 @@ def test_the_seed_leaves_out_and_logs_a_stored_size_its_check_refuses(caplog):
         with caplog.at_level("WARNING", logger="meta_harness.settings"):
             seeded = store.active(conn, "advanced")
     # The size the check takes is copied; the one above the ceiling is left out and takes the limit with no size.
-    assert seeded["document"] == {"max_usd_by_size": {"small": "4.00"}}
+    assert seeded["document"]["max_usd_by_size"] == {"small": "4.00"}
     assert "left out" in caplog.text and "max_usd_by_size" in caplog.text
     assert advanced.value("max_usd_by_size") == {"small": Decimal("4.00")}
 
@@ -182,7 +183,7 @@ def test_a_release_adds_a_shipped_size_neither_advanced_nor_the_task_policy_ever
     with db.connect(autocommit=True) as conn:
         policy = {**POLICY, "max_usd_by_size": {"small": "10.00", "medium": "25.00"}}
         store._insert(conn, "task_policy", policy, "op@example.com", "no large limit", "edit", None)
-        assert store.active(conn, "advanced")["document"] == {"max_usd_by_size": {"small": "10.00", "medium": "25.00"}}
+        assert store.active(conn, "advanced")["document"]["max_usd_by_size"] == {"small": "10.00", "medium": "25.00"}
 
         saved = store.add_shipped(conn)
 

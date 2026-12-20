@@ -1155,10 +1155,10 @@ def _size(task: dict) -> str | None:
 
 
 def over_turns(events: Events, task: dict) -> bool:
-    """Whether the task has used more turns than the task policy lets a task of its size use. Past it the Task
+    """Whether the task has used more turns than Turns per task by size (Advanced) lets its size use. Past it the Task
     Manager sends the task back no more by itself: no stronger retry, further fix rounds or start over. A
     merge, a check restart, a retry after an outage and the one counted raise are none of those."""
-    most = max_turns_for(routing.task_policy(), _size(task))
+    most = max_turns_for(_size(task))
     return most is not None and turns_so_far(events, task["id"]) > most
 
 

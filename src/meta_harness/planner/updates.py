@@ -69,7 +69,6 @@ DEFAULTS = {
     "enabled": True,
     "max_response_tokens": 700,
     "max_per_goal": 60,
-    "min_seconds": 90,
 }
 # How many of a goal's issues an update is told of, each in a line.
 MAX_ISSUES = 60
@@ -184,9 +183,13 @@ Writer = Callable[[dict[str, Any], dict[str, Any] | None], Awaitable[Written]]
 
 
 def settings() -> dict[str, Any]:
-    """The planning configuration's `updates`, with what it leaves out. With no model of its own, an update
-    is written by the model that drafts and names goals (config/planner.json's goal_drafting)."""
+    """The planning configuration's `updates`, with what it leaves out, and `min_seconds`, Least time between two
+    planner updates on a goal on the Advanced settings (config/advanced.py), read now. With no model of its own, an
+    update is written by the model that drafts and names goals (config/planner.json's goal_drafting)."""
+    from meta_harness.config import advanced
+
     config = {**DEFAULTS, **(planning.settings().get("updates") or {})}
+    config["min_seconds"] = advanced.value("updates_min_seconds")
     if not config.get("model"):
         drafter = drafting.settings()
         config["model"] = f"{drafter['engine']}:{drafter['model']}"

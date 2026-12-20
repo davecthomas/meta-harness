@@ -52,6 +52,36 @@ async def test_a_turn_that_fails_is_recorded_and_logged_and_the_next_still_runs(
     assert turns[0].named and turns[0].payer_named and turns[0].payer is None
 
 
+async def test_a_pass_asks_its_function_for_the_pace_before_each_wait(caplog):
+    # A setting saved while the service runs sets the next wait, with no restart (the label watch's pace).
+    setting = {"seconds": 0.0}
+    asked: list[float] = []
+    turns: list[int] = []
+
+    def pace() -> float:
+        asked.append(setting["seconds"])
+        return setting["seconds"]
+
+    async def turn() -> None:
+        turns.append(len(turns))
+        if len(turns) == 2:
+            setting["seconds"] = 0.001
+
+    task = passes.every("paced", pace, turn)
+    while len(turns) < 3:
+        await asyncio.sleep(0.001)
+    passes.stop(task)
+    assert asked[:2] == [0.0, 0.001], "asked before each wait, so the second wait is the saved value"
+
+    def broken() -> float:
+        raise RuntimeError("the database is down")
+
+    with caplog.at_level(logging.ERROR):
+        assert await passes._pace("paced", broken) == passes.PACE_FAILED_SECONDS
+        assert await passes._pace("paced", 5) == 5
+    assert any("the pass paced could not read how long to wait" in r.getMessage() for r in caplog.records)
+
+
 async def test_a_pass_says_why_it_last_failed_until_a_turn_works():
     async def fails() -> None:
         raise RuntimeError("no room")

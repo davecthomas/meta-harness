@@ -174,16 +174,21 @@ DATABASE_READY_SECONDS = fallback.seconds("SANDBOX_DATABASE_READY_SECONDS", 60.0
 SERVICES = ("postgres",)
 
 
-def services_for(profile: dict) -> tuple[str, ...]:
+def services_for(profile: dict, every_run: bool | None = None) -> tuple[str, ...]:
     """The services a run on this harness profile gets beside its sandbox.
 
-    The profile's `services` when it names them (an empty list: none). Otherwise the machine's
-    MH_SANDBOX_SERVICES, a comma-separated list, so a deployment turns a service on for every profile that
-    does not say, without rewriting the profiles an operator keeps.
+    The profile's `services` when it names them (an empty list: none). Otherwise Database beside every run, on the
+    Advanced settings, so a deployment turns the database on for every profile that does not say, without rewriting
+    the profiles an operator keeps. Its default is the machine's MH_SANDBOX_SERVICES (config/advanced.py). every_run:
+    that setting as the run read it at its lease; read now when left out.
     """
     named = profile.get("services")
     if named is None:
-        named = [s.strip() for s in environment.MH_SANDBOX_SERVICES().split(",") if s.strip()]
+        if every_run is None:
+            from meta_harness.config import advanced
+
+            every_run = bool(advanced.value("sandbox_services"))
+        named = list(SERVICES) if every_run else []
     return tuple(s for s in named if s in SERVICES)
 
 

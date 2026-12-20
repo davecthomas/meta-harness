@@ -1,8 +1,11 @@
 """How finely the planner divides work: one rule for the planner, the sizer and a Split draft, and a cap on how
 many tasks one issue becomes."""
 
-from meta_harness.config import kinds
+from meta_harness import fallback
+from meta_harness.config import advanced, kinds
 from meta_harness.planner import planning, plans, sizing, split_rule
+
+import advanced_values
 
 ISSUE = [{"ref": "jira:VL-1", "repo": "o/r", "title": "Every page draws server text"}]
 
@@ -42,15 +45,27 @@ def test_a_split_up_to_the_limit_is_fine():
     assert plans.validate(drafts, ["o/r"], items, ISSUE, 8) == []
 
 
-def test_the_limit_falls_back_to_its_default_when_set_badly_and_the_check_names_it():
-    assert split_rule.max_parts({}) == split_rule.DEFAULT_MAX_PARTS
+def test_the_limit_is_read_from_the_advanced_settings_and_falls_back_to_its_default_when_set_badly(monkeypatch):
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", None)
+    document = advanced_values.given(monkeypatch)
+    document.pop("max_split_parts", None)
+    assert split_rule.max_parts() == split_rule.DEFAULT_MAX_PARTS
     for bad in (0, -1, 21, "8", True, 2.5):
-        assert split_rule.max_parts({"max_split_parts": bad}) == split_rule.DEFAULT_MAX_PARTS
+        document["max_split_parts"] = bad
+        assert split_rule.max_parts() == split_rule.DEFAULT_MAX_PARTS, bad
+        assert advanced.check({"max_split_parts": bad}), bad
+    document["max_split_parts"] = 5
+    assert split_rule.max_parts() == 5
+
+
+def test_the_planning_configurations_old_key_keeps_only_its_type():
+    for bad in ("8", True, 2.5):
         assert split_rule.check({"max_split_parts": bad}) == [
-            "max_split_parts must be a whole number from 1 to 20: how many tasks one issue may become"
+            "max_split_parts must be a whole number: how many tasks one issue may become"
         ]
-    assert split_rule.max_parts({"max_split_parts": 5}) == 5
-    assert split_rule.check({"max_split_parts": 5}) == []
+    for taken in (0, 21, 5):
+        assert split_rule.check({"max_split_parts": taken}) == [], "the Advanced settings hold its range"
 
 
 def test_the_shipped_planning_configuration_names_the_limit_and_passes_its_check():

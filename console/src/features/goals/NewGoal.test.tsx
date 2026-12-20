@@ -1280,6 +1280,41 @@ test("Budget and Adversarial plan review sit in More, and its closed line shows 
   expect(screen.getByTestId("more-line").textContent).toBe("Budget $25 · plan review on");
 });
 
+// To step 4 of a goal described in words, with More open and a budget of $40.
+async function toBudget() {
+  show();
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
+  await next(3);
+  fireEvent.click(await screen.findByTestId("more-settings"));
+  fireEvent.change(await screen.findByLabelText("Budget"), { target: { value: "40" } });
+}
+
+test("Allowed overage starts at Default overage for a new goal, and the goal is sent with it", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], (url) => (url === "/v1/me/defaults" ? respond({ voice: { tone: "casual", detail: "low" }, budgets: {}, planning: {}, max_task_usd: "100.00", default_overage_percent: 25 }) : null));
+  await toBudget();
+  await waitFor(() => expect((screen.getByLabelText("Allowed overage") as HTMLInputElement).value).toBe("25%"));
+  fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ max_usd: "40", budget_overage_percent: 25 });
+});
+
+test("while Default overage for a new goal cannot be read, the field is empty and the goal is sent without one", async () => {
+  const created: Record<string, unknown>[] = [];
+  stub(created);
+  await toBudget();
+  const field = (await screen.findByLabelText("Allowed overage")) as HTMLInputElement;
+  expect(field.value).toBe("");
+  expect(field.placeholder).toBe("The default");
+  fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ max_usd: "40" });
+  expect("budget_overage_percent" in created[0]).toBe(false);
+});
+
 test("a closed, answered step is compact and an open step has the full padding", async () => {
   stub([]);
   show();

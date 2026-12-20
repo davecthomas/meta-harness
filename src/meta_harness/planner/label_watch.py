@@ -2,9 +2,11 @@
 
 """The label watch (docs/technical-design.md, "The label watch"): the one reader of a watching goal's label.
 
-A repeating pass of the planner, every MH_LABEL_WATCH_SECONDS (300). Each turn takes the goals that watch and
-have not stopped, oldest watch first, and looks at each (`look`), as that goal's work and in a part of its own
-so one goal's failure never stops the next. The planner service also looks at one goal at once: when it starts
+A repeating pass of the planner, every How often label-watching goals look for new issues on the Advanced settings
+(`label_watch_seconds`, whose default is MH_LABEL_WATCH_SECONDS, else 300), read before each wait. The pass always
+runs: at 0 a turn looks at no goal and the pass waits a minute, so a value saved later starts the looks within 60
+seconds, with no restart. Each turn takes the goals that watch and have not stopped, oldest watch first, and looks
+at each (`look`), as that goal's work and in a part of its own so one goal's failure never stops the next. The planner service also looks at one goal at once: when it starts
 watching, when its watch is turned on again, when it resumes, and when its owner presses Check for new issues
 now. A goal is looked at by one look at a time. A look:
 
@@ -36,7 +38,7 @@ from datetime import UTC, datetime
 from dataclasses import dataclass, field
 from typing import Any
 
-from meta_harness import db, environment, fallback, github_user, goal_repos, owners, passes, work
+from meta_harness import db, github_user, goal_repos, owners, passes, work
 from meta_harness.events.client import Events
 from meta_harness.planner import epics, planning, reach, repo_pick, store, watch
 from meta_harness.planner import repos as registered
@@ -55,11 +57,22 @@ ONE_GOAL = "label watch of one goal"
 SOURCE = "label watch"
 
 
+# How long the pass waits while the watch is off, before it reads the setting again.
+OFF_SECONDS = 60.0
+
+
 def every_seconds() -> float:
-    """How often the watch looks, from MH_LABEL_WATCH_SECONDS: 300 when it is not set, 0 to turn it off. A bad
-    value falls back to 300 and says so (fallback.py): the default only decides how soon an issue is seen."""
-    setting = environment.MH_LABEL_WATCH_SECONDS
-    return fallback.seconds(setting.name, float(setting.default))
+    """How often the watch looks: How often label-watching goals look for new issues, on the Advanced settings, read
+    now. 0 turns every watch off."""
+    from meta_harness.config import advanced
+
+    return float(advanced.value("label_watch_seconds"))
+
+
+def pace() -> float:
+    """How long the pass waits before its next turn: every_seconds, or OFF_SECONDS while the watch is off, so a value
+    saved after 0 starts the looks within a minute."""
+    return every_seconds() or OFF_SECONDS
 
 
 @dataclass
@@ -98,8 +111,16 @@ class Looked:
 
 
 async def turn(hooks: Hooks) -> None:
-    """One turn of the pass: each goal that watches, oldest watch first, in a part of its own. A goal it no
-    longer reads loses what an earlier look could not do, since no look will replace it."""
+    """One turn of the pass: nothing while the watch is off (every_seconds is 0), else each goal that watches
+    (looks)."""
+    if not await asyncio.to_thread(every_seconds):
+        return
+    await looks(hooks)
+
+
+async def looks(hooks: Hooks) -> None:
+    """Each goal that watches, oldest watch first, in a part of its own. A goal it no longer reads loses what an
+    earlier look could not do, since no look will replace it."""
     goals = await asyncio.to_thread(_watching)
     hooks.read_only({goal["id"] for goal in goals if reads(goal)})
     for goal in goals:
