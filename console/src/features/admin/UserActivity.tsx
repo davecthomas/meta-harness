@@ -1,0 +1,114 @@
+import { useState } from "react";
+import { Box, Center, Loader, NativeSelect, Paper, Text } from "@mantine/core";
+import { api, type ActivityFigure, type UserFigures } from "../../api";
+import { useData } from "../../data";
+import { ReadFailed } from "../../components/ReadFailed";
+import { SeriesChart, countText, longDay, perBucket, seriesColor, summed, type ChartSeries } from "../../components/SeriesChart";
+import { StatGrid, StatTile } from "../../components/StatTile";
+import { usd, usdTick } from "../../money";
+
+// The views of a figure: all users as one series, one series for each user, or one for each goal type.
+const ALL = "all";
+const BY_USER = "user";
+const BY_TYPE = "type";
+// Muxxy's own goals, the sysadmin goals: the name no person may have (owners.SYSTEM).
+const SYSTEM = "system";
+
+const sum = (values: (number | null)[]) => values.reduce<number>((all, v) => all + (v ?? 0), 0);
+
+// How each user takes up Muxxy over time, for the sysadmin (GET /v1/sysadmin/users/activity): a tile for each figure
+// over the span, and a chart of the figure picked in each day, week or month from the first record to today. All
+// users draws one series, their sum; By user draws one for each user and System, with a chip that hides it, and the
+// tiles, the total and the trend count only the users shown. Goals started can be drawn by goal type too. Trend only
+// leaves the trend line, the average and the median. It names users and counts, and no goal, task or document.
+export function UserActivity() {
+  const { data: found, error, more } = useData(api.userActivity());
+  const [picked, setPicked] = useState<string | null>(null);
+  const [view, setView] = useState(ALL);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [trendOnly, setTrendOnly] = useState(false);
+  if (!found && !error) return <Center h={120}><Loader aria-label="Loading each user's activity" /></Center>;
+  const figures = found?.figures ?? [];
+  const figure = figures.find((f) => f.key === picked) ?? figures[0];
+  const users = found?.users ?? [];
+  const n = found?.buckets.length ?? 0;
+  // A figure with no goal types draws By user in place of By goal type.
+  const by = view === BY_TYPE && !figure?.by_type ? BY_USER : view;
+  const shownUsers = by === BY_USER ? users.filter((u) => !hidden.includes(u.user)) : users;
+  const types = found?.goal_types ?? [];
+  const typeLabel = Object.fromEntries(types.map((t) => [t.key, t.label]));
+
+  // A figure as one series for each user, or for each goal type, leaving out one with nothing to draw.
+  const eachUser = (f: ActivityFigure): ChartSeries[] => users.map((u) => ({ key: u.user, values: u.values[f.key] ?? [] }));
+  const eachType = (f: ActivityFigure, from: UserFigures[]): ChartSeries[] =>
+    types.map((t) => summed(t.key, from.map((u) => ({ key: u.user, values: u.by_type[f.key]?.[t.key] ?? [] })), n));
+  const drawn = (series: ChartSeries[]) => series.filter((s) => sum(s.values) > 0);
+  // A figure's total over the span for the users shown: users active in it count once each.
+  const total = (f: ActivityFigure): number => {
+    if (f.unit === "users") return shownUsers.filter((u) => (u.values[f.key] ?? []).some((v) => v > 0)).length;
+    if (by === BY_TYPE && f.by_type) return sum(eachType(f, shownUsers).filter((s) => !hidden.includes(s.key)).map((s) => sum(s.values)));
+    return sum(shownUsers.map((u) => sum(u.values[f.key] ?? [])));
+  };
+  const show = (f: ActivityFigure) => (f.unit === "usd" ? (value: number) => usd(value) : countText);
+
+  const per = found?.bucket ?? "day";
+  const views = [
+    { value: ALL, label: "All users" },
+    { value: BY_USER, label: "By user" },
+    ...(figure?.by_type ? [{ value: BY_TYPE, label: "By goal type" }] : []),
+  ];
+  const series = !figure ? [] : by === BY_USER ? drawn(eachUser(figure)) : by === BY_TYPE ? drawn(eachType(figure, users)) : [summed(ALL, eachUser(figure), n)];
+  // A user or a goal type keeps its color whatever is hidden: its place among every one.
+  const order = by === BY_TYPE ? types.map((t) => t.key) : users.map((u) => u.user);
+  const label = (key: string) => (key === ALL ? "All users" : key === SYSTEM ? "System" : (typeLabel[key] ?? key));
+  return (
+    <Box data-testid="user-activity">
+      {error && <ReadFailed what="each user's activity" error={error} more={more} />}
+      {found && users.length === 0 && (
+        <Paper withBorder p="lg" radius="md" data-testid="no-activity">
+          <Text fw={600}>No activity yet</Text>
+          <Text size="sm" c="dimmed">Each user's work and spend show here once they have some.</Text>
+        </Paper>
+      )}
+      {found && figure && users.length > 0 && (
+        <>
+          <StatGrid data-testid="activity-totals">
+            {figures.map((f) => (
+              <StatTile key={f.key} label={f.label} value={show(f)(total(f))} />
+            ))}
+          </StatGrid>
+          <Paper p="md" withBorder>
+            <NativeSelect
+              size="xs"
+              w={240}
+              mb="sm"
+              aria-label="Show"
+              data={figures.map((f) => ({ value: f.key, label: f.label }))}
+              value={figure.key}
+              onChange={(e) => setPicked(e.currentTarget.value)}
+            />
+            <SeriesChart
+              buckets={found.buckets}
+              bucket={found.bucket}
+              series={series}
+              look="bar"
+              label={label}
+              color={(key) => seriesColor(key, order)}
+              show={show(figure)}
+              tick={figure.unit === "usd" ? usdTick : undefined}
+              title={() => `${figure.label} per ${per} from ${longDay(found.from)} to ${longDay(found.to)}, ${show(figure)(total(figure))} in all`}
+              caption={`${figure.label} per ${per}`}
+              guides={perBucket(per)}
+              hide={by === ALL ? undefined : { hidden, onChange: setHidden }}
+              views={{ label: "Users", value: by, data: views, onChange: setView }}
+              trendOnly={{ on: trendOnly, onChange: setTrendOnly }}
+              nothing="None"
+              testId="activity-chart"
+              legendTestId="activity-legend"
+            />
+          </Paper>
+        </>
+      )}
+    </Box>
+  );
+}

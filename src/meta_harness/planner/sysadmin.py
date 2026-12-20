@@ -37,28 +37,30 @@ WHOSE = "CASE WHEN goal.audience = 'sysadmin' THEN 'system' ELSE lower(COALESCE(
 # What each one's work cost each day: the costs' operator, which names the user whose work it was or `system`.
 SPEND = "SELECT lower(operator) AS who, day, sum(usd) AS usd FROM costs.daily_cost WHERE operator <> '' GROUP BY 1, 2"
 
-# Each one's goals, open goals, tasks, running tasks and spend, by whose they are.
-COUNTS = (
-    """
-LEFT JOIN (
-    SELECT WHOSE AS email,
-           count(*) AS goals,
-           count(*) FILTER (WHERE goal.status = ANY(%(open)s)) AS open_goals
-    FROM planner.goal goal GROUP BY 1
-) g ON g.email = EMAIL
-LEFT JOIN (
-    SELECT WHOSE AS email,
-           count(*) AS tasks,
-           count(*) FILTER (WHERE RUNNING_STAGE) AS running
-    FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id GROUP BY 1
-) t ON t.email = EMAIL
-LEFT JOIN (SELECT who AS email, sum(usd) AS usd FROM (SPEND) spend GROUP BY 1) c ON c.email = EMAIL
+# Each one's goals and open goals, tasks and running tasks, and spend, by whose they are: what a user's line and
+# System's both count, joined on `email`.
+GOALS_BY = """
+SELECT WHOSE AS email, count(*) AS goals, count(*) FILTER (WHERE goal.status = ANY(%(open)s)) AS open_goals
+FROM planner.goal goal GROUP BY 1
 """.replace("WHOSE", WHOSE)
-    .replace("RUNNING_STAGE", RUNNING)
-    .replace("SPEND", SPEND)
-)
+TASKS_BY = """
+SELECT WHOSE AS email, count(*) AS tasks, count(*) FILTER (WHERE RUNNING_STAGE) AS running
+FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id GROUP BY 1
+""".replace("WHOSE", WHOSE).replace("RUNNING_STAGE", RUNNING)
+SPENT_BY = f"SELECT who AS email, sum(usd) AS usd FROM ({SPEND}) spend GROUP BY 1"
 
-STATS = """
+
+def _counted(sql: str, email: str) -> str:
+    """A query with each one's counts joined on the email it names, in place of COUNTS."""
+    joins = (
+        f"LEFT JOIN ({GOALS_BY}) g ON g.email = {email} LEFT JOIN ({TASKS_BY}) t ON t.email = {email} "
+        f"LEFT JOIN ({SPENT_BY}) c ON c.email = {email}"
+    )
+    return sql.replace("COUNTS", joins)
+
+
+STATS = _counted(
+    """
 SELECT u.email,
        CASE WHEN u.role = 'user' AND u.muxxy_dev THEN 'muxxy_dev' ELSE u.role END AS role,
        u.status,
@@ -78,7 +80,9 @@ LEFT JOIN (
 ) k ON k.email = u.email
 LEFT JOIN planner.github_connection gh ON lower(gh.identity) = u.email
 ORDER BY u.status = 'deprovisioned', COALESCE(c.usd, 0) DESC, u.email
-""".replace("COUNTS", COUNTS.replace("EMAIL", "u.email"))
+""",
+    "u.email",
+)
 
 
 def users(conn: Any) -> list[dict[str, Any]]:
@@ -107,7 +111,8 @@ def users(conn: Any) -> list[dict[str, Any]]:
 
 # The sysadmin goals' line: Muxxy's own work on its problems, which counts toward no user (owners.py), counted as
 # each user's is, for the one named `system`.
-SYSTEM_STATS = """
+SYSTEM_STATS = _counted(
+    """
 SELECT COALESCE(g.goals, 0) AS goals,
        COALESCE(g.open_goals, 0) AS open_goals,
        COALESCE(t.tasks, 0) AS tasks,
@@ -115,7 +120,9 @@ SELECT COALESCE(g.goals, 0) AS goals,
        COALESCE(c.usd, 0) AS spent_usd
 FROM (SELECT %(system)s::text AS email) s
 COUNTS
-""".replace("COUNTS", COUNTS.replace("EMAIL", "s.email"))
+""",
+    "s.email",
+)
 
 
 def system(conn: Any) -> dict[str, Any]:
@@ -170,9 +177,9 @@ def rows(conn: Any) -> user_activity.Rows:
     return user_activity.Rows(people, goals, tasks, spend)
 
 
-# The counts over time are kept until a goal, a task or a user changes, and a minute at most: the cost harvest that
-# adds a day's spend records no event.
-ACTIVITY_KINDS = ("goal", "task", "users")
+# The counts over time are kept until a goal, a task, a user or a run's spend changes, and a minute at most: the cost
+# harvest that adds a day's spend records no event.
+ACTIVITY_KINDS = ("goal", "task", "users", "spend")
 ACTIVITY_SECONDS = 60.0
 
 

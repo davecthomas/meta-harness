@@ -2,14 +2,21 @@
 (planner/user_activity.py)."""
 
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 from meta_harness.planner import goal_types, user_activity
 
 from .test_activity import Reader
+
+# The tab reads the planner's answer: the console's types and its source are checked against this module.
+pytestmark = pytest.mark.console_source
+ROOT = Path(__file__).resolve().parents[2]
+ADMIN = ROOT / "console" / "src" / "features" / "admin"
 
 NOW = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
 ANA, BO, CY, STRANGER = "ana@example.com", "bo@example.com", "cy@example.com", "op@example.com"
@@ -175,3 +182,14 @@ def test_days_are_the_viewers_and_the_bucket_follows_the_span():
 def test_with_no_record_there_is_nothing_to_draw(people: set[str]):
     found = user_activity.answer(user_activity.Rows(people, [], [], []), events(), NOW)
     assert (found["buckets"], found["users"], found["from"], found["to"]) == ([], [], "2026-11-30", "2026-11-30")
+
+
+def test_the_console_reads_each_figure_by_the_units_served_and_names_no_figure_itself():
+    api = (ADMIN / "api.ts").read_text()
+    declared = api[api.index("export interface ActivityFigure") :]
+    units = re.search(r"unit: ([^;]+);", declared)
+    assert units is not None
+    assert set(re.findall(r'"(\w+)"', units.group(1))) == {user_activity.COUNT, user_activity.USD, user_activity.USERS}
+    tab = (ADMIN / "UserActivity.tsx").read_text()
+    named = [f.key for f in user_activity.FIGURES if f'"{f.key}"' in tab]
+    assert not named, "the tab draws the figures the planner serves, by their units, and names none itself"

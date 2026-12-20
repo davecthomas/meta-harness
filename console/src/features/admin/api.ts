@@ -1,4 +1,5 @@
-import { SAVES_NOTHING, listed, query, read, send, shows } from "../../client";
+import { ApiError, SAVES_NOTHING, listed, query, read, send, shows } from "../../client";
+import { viewerZone } from "../../clock";
 import type { SizeMark } from "../performance/api";
 
 // One log entry, as the Logs page shows it, with the whole Cloud Logging entry.
@@ -340,6 +341,37 @@ export interface UserStatsAnswer {
   capacity?: { sandboxes_in_use: number; sandboxes: number | null; waiting_for_sandbox: number };
 }
 
+// One figure the User activity tab draws (planner/user_activity.py). unit: how its values read and add up: a count,
+// dollars, or users active in a bucket, whose total over a span counts each user once. by_type: it is served by goal
+// type too.
+export interface ActivityFigure {
+  key: string;
+  label: string;
+  unit: "count" | "usd" | "users";
+  by_type: boolean;
+}
+
+// One user's figures, or System's ("system", Muxxy's own goals): each figure's value in each bucket (values), and for
+// a figure served by goal type, each type's (by_type). Counts and sums only, never their work.
+export interface UserFigures {
+  user: string;
+  values: Record<string, number[]>;
+  by_type: Record<string, Record<string, number[]>>;
+}
+
+// GET /v1/sysadmin/users/activity: each user's use of Muxxy and System's, from the first record (from) to today (to),
+// a day, a week or a month to a bucket by how long that is. The figures and the goal types come in the order the tab
+// offers them, and the users by email with System last. One with nothing to count is left out.
+export interface UserActivityAnswer {
+  bucket: "day" | "week" | "month";
+  from: string;
+  to: string;
+  buckets: string[];
+  figures: ActivityFigure[];
+  goal_types: { key: string; label: string }[];
+  users: UserFigures[];
+}
+
 // The pages' answer with one page as a send answered it. Before the pages are read, one page makes no answer: they
 // are read whole.
 const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: number } | null) =>
@@ -387,6 +419,13 @@ export const adminApi = {
   deprovisionUser: (email: string) => send<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "DELETE" }, { changes: [{ kinds: ["users"] }] }),
   // How much each user uses Muxxy, for the sysadmin.
   userStats: () => read<UserStatsAnswer>("/v1/sysadmin/users", { on: ["users", "account", "goal", "task", "spend"] }),
+  // How each user's use of Muxxy goes over time, dated in the viewer's zone.
+  userActivity: () =>
+    read<UserActivityAnswer>("/v1/sysadmin/users/activity" + query({ tz: viewerZone() }), { on: ["users", "goal", "task", "spend"] }, (found: UserActivityAnswer) => {
+      // During a deploy, a planner from before this read answers with something else: a failed read, not a chart of nothing.
+      if (!Array.isArray(found?.users) || !Array.isArray(found?.buckets) || !Array.isArray(found?.figures)) throw new ApiError(502, "Muxxy is being updated");
+      return found;
+    }),
   // The invite email's words, and saving or resetting them.
   // Each send answers the words as they now stand, which the page shows at once.
   inviteEmail: () => read<InviteWords>("/v1/admin/invite-email", { on: ["users"] }),
