@@ -605,6 +605,8 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
         )
         row.update(
             {
+                # When the card last changed: its task's last status change, else (kept by the caller) its link's.
+                "changed_at": (task.get("status_changed_at") if task else None) or row.get("changed_at"),
                 "column": where,
                 "says": said.text,
                 # Whether its card shows that line under its status: only when it adds to the status.

@@ -18,6 +18,7 @@ deterministic, so a Temporal workflow writes with the defaults and never reads t
 """
 
 import datetime as dt
+import logging
 import re
 import threading
 from decimal import ROUND_HALF_UP, Decimal
@@ -30,6 +31,8 @@ from babel import Locale, UnknownLocaleError, localedata
 from babel import dates as babel_dates
 from babel import numbers as babel_numbers
 from temporalio import workflow
+
+log = logging.getLogger(__name__)
 
 DEFAULT_LOCALE = "en-US"
 DEFAULT_TIME_ZONE = "America/Chicago"
@@ -60,7 +63,9 @@ def time_zones() -> list[str]:
 
 def settings() -> tuple[str, str]:
     """The locale and the time zone in force: the Advanced settings, read at most once every HELD_SECONDS. A
-    workflow, and a value written while the settings are read, take the defaults."""
+    workflow, a value written while the settings are read, and one written when they cannot be read take the
+    defaults. A failed read is not held, so the next value reads them again: writing a value never fails because
+    its settings could not be read."""
     global _held
     if workflow.in_workflow():
         return DEFAULT_LOCALE, DEFAULT_TIME_ZONE
@@ -74,6 +79,13 @@ def settings() -> tuple[str, str]:
     _reading.on = True
     try:
         locale, zone = str(advanced.value("locale", settled=True)), str(advanced.value("time_zone", settled=True))
+    except Exception as err:  # noqa: BLE001 - a value is written whether or not its settings could be read
+        log.warning(
+            "The display settings could not be read, so values use the default locale and time zone: %r",
+            err,
+            extra={"problem": "defect"},
+        )
+        return DEFAULT_LOCALE, DEFAULT_TIME_ZONE
     finally:
         _reading.on = False
     _held = (now, locale, zone)

@@ -470,3 +470,22 @@ test("a queued own task has no Remove from goal button on its card or node, sinc
   renderIn(<GoalGraph issues={[own]} tasks={{}} needs={[]} goalId="g-1" />);
   expect(removable(screen.getByTestId("node-task:t-9"))).toBeNull();
 });
+
+test("a column lists its cards newest first, each saying when it changed", () => {
+  const now = new Date();
+  const yesterday = new Date(now.getTime() - 86_400_000);
+  const issues = [
+    issue(1, { column: "queued", changed_at: "2020-01-05T12:00:00Z" }),
+    issue(2, { column: "queued", changed_at: now.toISOString() }),
+    issue(3, { column: "queued", changed_at: yesterday.toISOString() }),
+  ];
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalBoard issues={issues} tasks={{}} spend={{}} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const cards = within(screen.getByTestId("column-queued")).getAllByTestId("issue-card");
+  expect(cards.map((c) => within(c).getByTestId("card-changed").textContent)).toEqual(["Today", "Yesterday", expect.stringContaining("2020")]);
+});
