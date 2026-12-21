@@ -1,6 +1,6 @@
 import { Said } from "../../components/Said";
 import { Alert, Group, Stack, Text } from "@mantine/core";
-import { IconFlag, IconHandStop, IconProgress } from "@tabler/icons-react";
+import { IconFlag, IconHandStop, IconHourglass, IconProgress } from "@tabler/icons-react";
 import type { GoalStanding as Standing } from "../../api";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { GOAL_BUDGET_NEEDS, NeedButton, type Need } from "./needActions";
@@ -13,6 +13,7 @@ import { ownerOf } from "./needOwners";
 // button for each later stop. When the standing names one need (the merge of the pull request that fixes the
 // document, a plan that waits for its owner), this line draws its button (needOwners.ts: no other part of the page
 // draws the needs this line draws). A goal a sysadmin stopped says why, in their words, until its owner resumes it.
+// One that waits for a sysadmin says that to a reader who is none.
 // Any other goal that is moving, held or done shows nothing here. One an outside system holds says that, calmly.
 
 // The needs another part of the page says in full: the budget's, in the budget alert.
@@ -58,6 +59,14 @@ export function GoalStanding({ standing, needs = [], goalId = "", label = null }
     if (!atStage && !mine.length && needs.length > 0 && needs.every((need) => SAID_ELSEWHERE.includes(need.action ?? ""))) return null;
     return (
       <Alert color="orange" title="This goal needs you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
+        {body}
+      </Alert>
+    );
+  }
+  if (standing?.state === "waits_sysadmin") {
+    // Nothing here is the reader's to do, so the line offers no button.
+    return (
+      <Alert color="gray" variant="light" icon={<IconHourglass size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
         {body}
       </Alert>
     );

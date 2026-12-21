@@ -8,7 +8,7 @@ import pytest
 
 from meta_harness import owners, said, work
 from meta_harness.config import trust as trust_settings
-from meta_harness.planner import trust
+from meta_harness.planner import muxxy_devs, trust
 from meta_harness.supervisor import failures
 from meta_harness.tasks import approval_api, approvals
 
@@ -132,6 +132,19 @@ def test_a_trusted_devs_approval_of_a_change_in_the_sysadmins_goal_answers_403(a
     mine = _waiting(world, owner=ROOT_USER, author=PAT)
     assert _press(api, mine, "merge", SAM).status_code in (403, 404)
     assert world.row(mine)["approved_at"] is None
+
+
+@pytest.mark.parametrize(
+    "author, shown",
+    [
+        ("github:x#42", "x on GitHub"),
+        ("github:x", "x on GitHub"),
+        (muxxy_devs.UNNAMED, "Someone Muxxy cannot name"),
+        (PAT, PAT),
+    ],
+)
+def test_a_page_names_an_author_by_their_login_and_never_by_a_number(author, shown):
+    assert approval_api.shown_author(author) == shown
 
 
 def test_a_service_and_a_button_that_asks_for_many_things_approve_no_change_that_waits(api, world):  # noqa: F811
@@ -489,6 +502,17 @@ def test_a_change_closed_or_started_over_while_it_waits_counts_as_not_approved(a
         world.conn.execute("DELETE FROM planner.trust_record")
         api.post(f"/v1/tasks/{world.task()}/{route}", json=body, headers=_by(PAT))
         assert world.entries() == [], route
+
+
+def test_a_change_closed_because_its_owners_role_ended_counts_for_nothing(api, world):  # noqa: F811
+    """Someone added back is New, with none of what they left waiting held against them."""
+    _record(world.conn, "ass")
+    task = _waiting(world)
+    world.conn.execute("UPDATE planner.console_user SET muxxy_dev = false WHERE email = %s", (PAT,))
+    trust.start_over(world.conn, PAT, ROOT_USER)
+    done = api.post(f"/v1/tasks/{task}/cancel", json={"reason": "its owner left"}, headers=_as(SERVICE_KEY))
+    assert done.status_code in (200, 202), done.text
+    assert world.entries()[-1] == ("started_over", False)
 
 
 # What ends an approval

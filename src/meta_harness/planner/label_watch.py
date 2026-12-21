@@ -38,9 +38,9 @@ from datetime import UTC, datetime
 from dataclasses import dataclass, field
 from typing import Any
 
-from meta_harness import db, github_user, goal_repos, owners, passes, work
+from meta_harness import db, github_user, goal_repos, owners, passes, said, work
 from meta_harness.events.client import Events
-from meta_harness.planner import epics, planning, reach, repo_pick, store, watch
+from meta_harness.planner import epics, muxxy_devs, planning, reach, repo_pick, store, watch
 from meta_harness.planner import repos as registered
 from meta_harness.planner.sweep import SweepResult, goal_tracker
 from meta_harness.planner.tracker import Issue, Tracker
@@ -94,11 +94,12 @@ class Hooks:
 @dataclass
 class Placed:
     """Where an issue goes: its repo, why it was picked when the planner picked it, and why it is held (None
-    when it is not)."""
+    when it is not), with the repo its work is in when the goal cannot add that one."""
 
     repo: str
     reason: str | None = None
     held: str | None = None
+    apart: str | None = None
 
 
 @dataclass
@@ -155,9 +156,15 @@ async def look(hooks: Hooks, goal: dict) -> Looked:
 
 async def _watch_goal(hooks: Hooks, goal: dict) -> Looked:
     limit = list((goal.get("watch") or {}).get("repos") or [])
+    listed = limit
+    if not limit and not work.current().acts_as and muxxy_devs.works_on_muxxy(goal):
+        # A Muxxy dev's goal on Muxxy's own repo acts as the GitHub App, which has no account to search as, so its
+        # repos are listed one by one. It gains no other (muxxy_devs.why_not_together).
+        if await asyncio.to_thread(muxxy_devs.bound, owners.owner_of(goal)):
+            listed = list(goal["repos"])
     tracker = goal_tracker(hooks.tracker, goal)
     try:
-        issues = await epics.without(await tracker.list_labeled(goal["label"], limit))
+        issues = await epics.without(await tracker.list_labeled(goal["label"], listed))
     except TrackerError as err:
         problem = f"{goal['label']}: the issues with the label could not be read: {err}"
         hooks.swept(goal["id"], [problem], source=SOURCE)
@@ -221,6 +228,8 @@ async def _route(hooks: Hooks, goal: dict, issue: Issue, limit: list[str], writa
     placed = await _place(goal, issue, limit, writable, again=how == PLACE)
     if placed is None:
         return False
+    if placed.held is None and await asyncio.to_thread(muxxy_devs.apart, goal, placed.repo):
+        placed = Placed("", held=said.held_text(store.NO_REPO, repo=placed.repo), apart=placed.repo)
     if placed.held is None and not _has(goal["repos"], placed.repo):
         try:
             goal, _ = await asyncio.to_thread(
@@ -283,7 +292,7 @@ def _add(goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
         if placed.reason:
             store.set_link_repo_reason(conn, ref, placed.reason)
         if placed.held:
-            store.set_link_held(conn, ref, placed.held, store.NO_REPO)
+            store.set_link_held(conn, ref, placed.held, store.NO_REPO, repo=placed.apart)
         return True
 
 
@@ -294,7 +303,7 @@ def _place_again(goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
     with db.session(autocommit=True) as conn:
         if placed.held:
             store.set_link_repo_reason(conn, ref, None)
-            store.set_link_held(conn, ref, placed.held, store.NO_REPO)
+            store.set_link_held(conn, ref, placed.held, store.NO_REPO, repo=placed.apart)
             return False
         return store.place_link(conn, goal_id, ref, repo, placed.reason)
 
@@ -369,7 +378,9 @@ async def _place(goal: dict, issue: Issue, limit: list[str], writable: _Writable
     held = "it names no repo, and none of the repos its owner can push to was picked for it"
     if again and len(works_in) == 1:
         return Placed(one) if one else Placed("", held=held)
-    picked = await repo_pick.place(goal, issue, [r for r in await writable.repos() if _has(pushable, str(r["name"]))])
+    # A repo the goal cannot add beside the ones it works in is not offered, so no pick is paid for and then refused.
+    fits = await asyncio.to_thread(muxxy_devs.fitting, owners.owner_of(goal), pushable, works_in)
+    picked = await repo_pick.place(goal, issue, [r for r in await writable.repos() if _has(fits, str(r["name"]))])
     if picked is not None:
         return Placed(picked[0], reason=picked[1])
     return Placed(one) if one else Placed("", held=held)

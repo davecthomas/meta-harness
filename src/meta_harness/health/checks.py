@@ -7,6 +7,9 @@
 
 Any other problem is judged by when it was last seen. A check that cannot be made answers "not known", and the
 problem's last answer stands.
+
+One cause is looked for before anything meets it: every permission the code asks of the App on Muxxy's own repo
+(`own_repo`). A Muxxy dev's goal has no other access there, so a permission the App lacks would stop its task halfway.
 """
 
 import logging
@@ -14,8 +17,10 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from meta_harness import code_hosts
 from meta_harness.health import causes, rules
 from meta_harness.health.destination import APP, CONFIG, ENVIRONMENT
+from meta_harness.trackers import github as issues
 
 log = logging.getLogger("meta_harness.health")
 
@@ -65,6 +70,44 @@ def lacks(wanted: dict[str, str], granted: dict[str, str]) -> bool:
     return any(
         granted.get(name) not in ((level, "write") if level == "read" else ("write",)) for name, level in wanted.items()
     )
+
+
+def asked() -> dict[str, str]:
+    """Every permission the code asks of the GitHub App, each at the highest level a call asks for, from the sets the
+    calls themselves send."""
+    wanted: dict[str, str] = {}
+    for asks in (*code_hosts.APP_ASKS, *issues.APP_ASKS):
+        for name, level in asks.items():
+            wanted[name] = "write" if "write" in (level, wanted.get(name)) else level
+    return wanted
+
+
+# What the App lacked on Muxxy's own repo when it was last looked at, so each lack is logged once while it lasts.
+_lacked: dict[str, str] = {}
+
+
+def own_repo(repo: str, grants: dict[str, dict[str, str]] | None) -> dict[str, str]:
+    """Logs each permission the App lacks on Muxxy's own repo as one setup problem, which names them and where they
+    are granted, and returns them. It is logged again only when what is missing changes, and `checker` says when the
+    cause is gone. repo: Muxxy's own repo. grants: what each App's installation grants, by owner (app_grants). Nothing
+    is said when GitHub could not be asked, or no App is set up for the repo's owner."""
+    global _lacked
+    owner = repo.split("/", 1)[0].lower()
+    granted = next((found for name, found in (grants or {}).items() if name.lower() == owner), None)
+    if not owner or granted is None:
+        return {}
+    missing = {name: level for name, level in asked().items() if lacks({name: level}, granted)}
+    if missing and missing != _lacked:
+        named = ", ".join(f"{name}: {level}" for name, level in sorted(missing.items()))
+        log.error(
+            "the GitHub App lacks permissions Muxxy needs on %s, its own repo: %s. A sysadmin grants them in the GitHub "
+            "App's settings, then accepts them on its installation",
+            repo,
+            named,
+            extra={"problem": "setup", "fix_at": code_hosts.app_place(missing)},
+        )
+    _lacked = missing
+    return missing
 
 
 def setting(problem: dict[str, Any]) -> str:

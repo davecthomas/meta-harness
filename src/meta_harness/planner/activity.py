@@ -193,8 +193,9 @@ def pr_state(task: dict, events: list[dict]) -> str:
     standing = task.get("standing")
     if standing and standing.get("over"):
         return "left_open"
-    if standing and not actions.waits_on_operator(task):
-        # Whether a person must act is the needs list's own check of a task (actions.waits_on_operator).
+    if standing and (not actions.waits_on_operator(task) or actions.left_to_sysadmin(task)):
+        # Whether this person must act is the needs list's own check of a task (actions.waits_on_operator), and what
+        # waits for a sysadmin is no one else's (needs.for_sysadmins).
         return "in_review"
     return state
 

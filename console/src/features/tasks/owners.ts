@@ -6,6 +6,7 @@ import type { Task } from "../../api";
 // the badge, the step list and the Task Manager's panel all read it from there and name the same one.
 const OWNERS: Record<string, string> = {
   operator: "You",
+  sysadmin: "A sysadmin",
   supervisor: "The Task Manager",
   scheduler: "The scheduler",
   planner: "The Goal Planner",

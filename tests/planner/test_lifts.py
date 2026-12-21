@@ -44,7 +44,7 @@ ASKED = {
     "access": "edit_issue",
 }
 # A goal that acts as a person's connection. One that acts as the GitHub App has no connection to reconnect.
-BY_CONNECTION = {**ACTIVE, "acts_as": "dave@example.com"}
+BY_CONNECTION = {**ACTIVE, "acts_as": "dave@example.com", "repos": ["o/r", "o/s"]}
 PAGE = "https://github.com/settings/apps/muxxy/permissions"
 
 

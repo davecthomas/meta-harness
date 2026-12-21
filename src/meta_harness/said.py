@@ -225,11 +225,11 @@ KINDS: dict[str, Kind] = {
     ),
     "needs_github_app": Kind(
         "Muxxy's GitHub App is not installed on this task's repository.",
-        "Install it on the repository from its page on GitHub, then retry the task.",
+        "The task waits for a sysadmin to install the App there, and can be retried after that.",
     ),
     "needs_github_app_permission": Kind(
         "Muxxy's GitHub App reaches this task's repository but lacks a permission the task needs.",
-        "A sysadmin grants it in the App's settings on GitHub, then retry the task.",
+        "The task waits for a sysadmin to give the App that permission on GitHub, and can be retried after that.",
     ),
     "needs_sandbox_change": Kind(
         "The task's run stopped: {what}",
@@ -247,6 +247,10 @@ KINDS: dict[str, Kind] = {
     "canceled_with_pull_request": Kind(
         "The task was canceled, and {pr} is still open.",
         "Merge it or close it on GitHub: Muxxy does neither for a canceled task.",
+    ),
+    "canceled_open_sysadmin": Kind(
+        "The task was canceled, and {pr} is still open.",
+        "It waits for a sysadmin to merge it or close it on GitHub: Muxxy does neither for a canceled task.",
     ),
     "canceled": Kind("The task was canceled.", "Nothing is left to do for it."),
     "failed_goal_ended": Kind("The task failed, and its goal {ended}.", "Nothing is left to do for it."),
@@ -498,6 +502,10 @@ KINDS: dict[str, Kind] = {
         "Every check {pr} needs passed, and GitHub still refuses the merge.",
         "Give what GitHub wants on the pull request, such as an approval, then press Merge.",
     ),
+    "merge_blocked_sysadmin": Kind(
+        "Every check {pr} needs passed, and GitHub still refuses the merge.",
+        "It waits for a sysadmin to give what GitHub wants on the pull request, such as an approval, and then press Merge.",
+    ),
     "merge_wait_stale": Kind(
         "The merge of {pr} has waited a day on {on}.", "Press Restart checks to run its checks again, or press Merge."
     ),
@@ -679,6 +687,10 @@ KINDS: dict[str, Kind] = {
     "run_config_error": Kind(
         "The task's run could not start: its harness profile or model is not set up.",
         "Once a sysadmin fixes the setting, retry the task.",
+    ),
+    "run_not_held": Kind(
+        "The task's run ended before its push or merge: only a Muxxy dev's goal changes Muxxy's own repo.",
+        "Once a sysadmin makes the goal's owner a Muxxy dev on the Users page, retry the task.",
     ),
     "run_system_down": Kind(
         "A system the task's run needs stopped answering.", "The Task Manager retries it once that system is back."
@@ -1077,6 +1089,11 @@ STOPS: dict[str, Kind] = {
         "The task's run could not start: a setting is wrong.",
         "Ask a sysadmin to fix the setting the error names, then retry the task.",
         "A setting the run needs is wrong: a profile, a tier or the worker's environment. The details name it.",
+    ),
+    "not_held": Kind(
+        "The task changes Muxxy's own repo, which only a Muxxy dev's goal may do.",
+        "Ask a sysadmin to make the goal's owner a Muxxy dev on the Users page, then retry the task.",
+        "The goal's owner has no Muxxy dev role now, so Muxxy pushed and merged nothing more of the task's work.",
     ),
     "spend_limit": Kind(
         "The task used up its spend limit.",
@@ -1947,6 +1964,13 @@ def _plan_problem(reason: str | None) -> str:
     return plan_holds.problem(reason)
 
 
+# What a hold for a repo (`no_repo`) says instead when the issue's repo is known and its goal cannot add it beside the
+# ones it has (planner/muxxy_devs.py apart). The issue is the goal's until a person removes it, and no other goal takes
+# it before.
+HELD_APART = Kind(
+    "This issue's work is in {repo}, and a goal on Muxxy's own repo works on no other repo.",
+    "Remove the issue from this goal, then pick it in a new goal for {repo}.",
+)
 # What a hold says instead on a goal that plans its new issues by an intake (planner/intake.py): its issue that
 # waits for a plan is being planned at every level, whether or not a plan was approved before.
 HELD_WATCHING: dict[str, Kind] = {
@@ -1954,13 +1978,21 @@ HELD_WATCHING: dict[str, Kind] = {
 }
 
 
-def held_text(hold: str, voice: dict[str, Any] | None = None, reason: str | None = None, watching: bool = False) -> str:
+def held_text(
+    hold: str,
+    voice: dict[str, Any] | None = None,
+    reason: str | None = None,
+    watching: bool = False,
+    repo: str | None = None,
+) -> str:
     """The sentence for a kind of hold at this voice; empty for a hold `HELD` does not know. A `person` hold names
     the step its `reason` holds, when it names one. watching: the issue's goal takes in its new issues by an
-    intake (HELD_WATCHING)."""
+    intake (HELD_WATCHING). repo: the repo a hold for one recorded, which the goal cannot add (HELD_APART)."""
     known = (HELD_WATCHING.get(hold) if watching else None) or HELD.get(hold)
     if known is None:
         return ""
+    if hold == "no_repo" and repo:
+        known = Kind(HELD_APART.what.format(repo=repo), HELD_APART.next.format(repo=repo))
     step = _person_step(reason) if hold == "person" else ""
     if step:
         return _tone(f"Only a person can do this: {step}.", voice_settings.of({"voice": voice or {}})["tone"])
@@ -1988,22 +2020,24 @@ def stated(text: str, raw: str | None = None, raw_by: str | None = None) -> dict
     }
 
 
-def held_served(raw: str | None, hold: str, raw_by: str | None = None, watching: bool = False) -> dict[str, Any] | None:
+def held_served(
+    raw: str | None, hold: str, raw_by: str | None = None, watching: bool = False, repo: str | None = None
+) -> dict[str, Any] | None:
     """What an issue's card draws for its hold, in `served`'s shape: the hold's sentence at every voice, and the
     recorded reason whole as `raw`, marked by `raw_by` (Muxxy's when none). A hold `HELD` does not know is the reason
-    cleaned. None when nothing holds it. watching: as `held_text` says."""
+    cleaned. None when nothing holds it. watching, repo: as `held_text` says."""
     raw = (raw or "").strip()
     if not raw:
         return None
     if hold not in HELD:
         return {**served(raw, raw_by=raw_by), "kind": None}
     every = {
-        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching)
+        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching, repo)
         for tone in voice_settings.TONES
         for detail in voice_settings.DETAILS
     }
     return {
-        "text": held_text(hold, None, raw, watching),
+        "text": held_text(hold, None, raw, watching, repo),
         "raw": raw,
         "raw_by": _author(raw_by),
         "kind": f"held_{hold}",
@@ -2218,6 +2252,8 @@ def not_plain(as_written: str | None = "") -> dict[str, Any]:
 # How the Task Manager's panel on a task opens, by who has the task: said before the standing's own sentence.
 PANEL_OPENS = {
     "operator": "I need you on this one.",
+    # Read by anyone else while a task waits for one (tasks/service.py).
+    "sysadmin": "A sysadmin has the next step.",
     "supervisor": "I have this one.",
     "workflow": "Nothing for you to do: the task is running.",
     "scheduler": "Nothing for you to do: the task is waiting its turn.",

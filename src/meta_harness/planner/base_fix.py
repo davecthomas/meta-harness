@@ -38,7 +38,7 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import access_levels, db, display, issue_text, outbound, outside
+from meta_harness import access_levels, acting, db, display, issue_text, outbound, outside
 from meta_harness.planner import (
     aside,
     check_limits,
@@ -638,7 +638,7 @@ def register(app: FastAPI, operator: Any, load: store.Load, tracker: Any, events
                 "pass again. Reload the page"
             )
         try:
-            with work.current().acting(goal.get("acts_as")).run():
+            with work.current().acting(await asyncio.to_thread(acting.of, goal)).run():
                 names = {row["repo"]: await base_repair.rerun(row["repo"]) for row in rows}
         except base_repair.RepairError as err:
             raise errors.NotNow(str(err)) from err

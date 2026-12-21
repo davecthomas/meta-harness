@@ -4,6 +4,19 @@ A goal an operator creates after connecting GitHub acts as them (`planner.goal.a
 says so in its `Work.acts_as`, and the code host (code_hosts/github.py) then uses the operator's token in place of
 an App installation's. Nothing named: the App.
 
+What a goal records is not always what it uses. `of` is the one rule that decides, and every reader of a goal's
+`acts_as` asks it (tests/test_acts_as_readers.py):
+
+- On Muxxy's own repo a goal acts as its owner only when its owner is a sysadmin. Everyone else's goal there acts as
+  the App, so a Muxxy dev needs no access of their own on GitHub and their token is never read.
+- Nobody but a sysadmin acts under a sysadmin's name. A goal someone else owns never uses a sysadmin's connection.
+
+`for_repo` holds the first rule again at each call to GitHub, for work that names a person and not a goal, such as a
+page a Muxxy dev reads.
+
+One call goes by neither: the merge of a change to Muxxy's own repo that a sysadmin approved is made as that sysadmin
+(`for_approved_merge`, run_service/merge_as.py).
+
 The token is read from the planner's store each time it is needed, never kept here, never logged and never put
 in an event.
 """
@@ -14,8 +27,9 @@ import time
 from typing import Any
 
 import httpx
+from psycopg.rows import dict_row
 
-from meta_harness import db, github_app, github_user
+from meta_harness import access_levels, db, github_app, github_user
 from meta_harness import errors
 
 # How long a goal's operator is remembered, so a loop over many tasks does not ask the database for each.
@@ -32,27 +46,117 @@ class ActingError(errors.OutsideError, RuntimeError):
         self.status = status
 
 
+def stored(goal: dict[str, Any]) -> str:
+    """The person a goal records that it acts as, for saying what a change of it changed. Whose access the goal uses
+    is `of`."""
+    return str(goal.get("acts_as") or "").strip()
+
+
+def _same(one: str, other: str) -> bool:
+    return one.strip().lower() == other.strip().lower()
+
+
+def _role(identity: str) -> str:
+    """The role this person holds now (users.role_of). Read each time, so a role taken away ends what it gave."""
+    from meta_harness.planner import users
+
+    with db.session(autocommit=True) as conn:
+        return users.role_of(conn, identity)
+
+
+def of(goal: dict[str, Any]) -> str:
+    """Whose GitHub connection the goal uses; "" for the GitHub App. The one read rule (the module says what it
+    holds). goal: its acts_as, its owner or created_by, and its repos. Reads the database for a goal on Muxxy's own
+    repo, and for one that records someone other than its owner."""
+    from meta_harness import owners
+    from meta_harness.planner import muxxy_devs
+
+    who = stored(goal)
+    if not who:
+        return ""
+    owner = owners.owner_of(goal)
+    theirs = _same(who, owner)
+    # A row read without its repos cannot say it is off Muxxy's own repo: a KeyError is a caller to fix.
+    if muxxy_devs.on_muxxy(goal["repos"]):
+        return who if theirs and _role(who) == access_levels.ADMIN else ""
+    if theirs or not owner or owners.is_system(owner) or _role(who) != access_levels.ADMIN:
+        return who
+    # A sysadmin's connection on another person's goal. It uses its owner's, which asks them to connect when they
+    # have none, and never the App in place of a person.
+    return owner
+
+
+def for_repo(identity: str, repo: str) -> str:
+    """Whose GitHub connection a call about this repo uses, for work that acts as this person; "" for the GitHub App.
+    A Muxxy dev's work on Muxxy's own repo uses the App whatever started it. Reads the database for Muxxy's own repo
+    alone."""
+    from meta_harness.planner import muxxy_devs
+
+    if not identity or not muxxy_devs.on_muxxy([repo]):
+        return identity
+    return "" if _role(identity) == access_levels.MUXXY_DEV else identity
+
+
+def for_approved_merge(who: str) -> str:
+    """The GitHub connection of the sysadmin who approved a change to Muxxy's own repo, for the one call that merges
+    it; "" when they are no sysadmin now, or have no connection that works. Only run_service/merge_as.py asks, once the
+    gate said whose approval lets the change merge. Every other call goes by `of` and `for_repo`."""
+    from meta_harness.planner import muxxy_devs
+
+    with db.session(autocommit=True) as conn:
+        if who.lower() not in muxxy_devs.sysadmins(conn):
+            return ""
+        # A connection is kept under the email the console signed them in with, in any case.
+        row = conn.execute(
+            "SELECT identity FROM planner.github_connection WHERE lower(identity) = lower(%s) AND state = 'connected'",
+            (who,),
+        ).fetchone()
+    return str(row[0]) if row and connected(str(row[0])) else ""
+
+
 def of_goal(goal_id: str | None) -> str:
-    """The operator the goal acts as; empty when it has none, or there is no goal."""
+    """Whose connection the goal uses (`of`); empty when it uses the App, or there is no goal."""
     if not goal_id:
         return ""
     held = _held.get(goal_id)
     if held and time.monotonic() - held[0] < HELD_SECONDS:
         return held[1]
-    with db.session(autocommit=True) as conn:
-        row = conn.execute("SELECT acts_as FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
-    who = (row[0] if row else "") or ""
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT acts_as, owner, created_by, repos FROM planner.goal WHERE id = %s", (goal_id,))
+        row = cur.fetchone()
+    who = of(row) if row else ""
     _held[goal_id] = (time.monotonic(), who)
     return who
 
 
+def of_label(label: str) -> str:
+    """Whose connection a task of no goal uses, from the label of the operator's key that made it: a sysadmin's, when
+    the label is a sysadmin's email and they have connected GitHub. A connection that no longer works is still named,
+    so the task asks them to connect again. Any other label, a service's name included, uses the App."""
+    from meta_harness.planner import github_api
+
+    if not label.strip() or _role(label) != access_levels.ADMIN:
+        return ""
+    # A connection is kept under the email the console signed them in with, and a key's label is typed by hand.
+    row = github_api.row_of(label) or github_api.row_of(label.strip().lower())
+    return row["identity"] if row is not None and row["state"] != "pending" else ""
+
+
+def of_task_row(task: dict[str, Any]) -> str:
+    """Whose connection a task uses, from its row: its goal's, or for a task of no goal its key's (`of_label`)."""
+    if task.get("goal_id"):
+        return of_goal(str(task["goal_id"]))
+    return of_label(str(task.get("caller") or ""))
+
+
 def of_task(task_id: str | None) -> str:
-    """The operator the task's goal acts as; empty when the task has no goal, or the goal has none."""
+    """Whose connection a task uses, by its id (`of_task_row`)."""
     if not task_id:
         return ""
-    with db.session(autocommit=True) as conn:
-        row = conn.execute("SELECT goal_id FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
-    return of_goal(row[0] if row else None)
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT goal_id, caller FROM tasks.task WHERE id = %s", (task_id,))
+        row = cur.fetchone()
+    return of_task_row(row) if row else ""
 
 
 def of_request(request: Any) -> str:
@@ -136,12 +240,12 @@ async def call(
 
 
 async def github(apps: Any, repo: str, permissions: dict[str, str], method: str, path: str, **kwargs: Any) -> Any:
-    """A REST call for the repo: as the operator the running work acts as, else on the GitHub App's
+    """A REST call for the repo: as the operator the running work acts as (`for_repo`), else on the GitHub App's
     installation token with these permissions. Either way a failure is a GitHubAppError, so a caller handles
     one kind."""
     from meta_harness import work
 
-    if not (who := work.current().acts_as):
+    if not (who := for_repo(work.current().acts_as, repo)):
         return await apps.call(repo, permissions, method, path, **kwargs)
     try:
         return await call(who, method, path, **kwargs)

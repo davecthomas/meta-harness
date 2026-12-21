@@ -117,7 +117,7 @@ class Work:
     @classmethod
     def for_goal(cls, goal: dict[str, Any]) -> Work:
         """A service's own work for one goal."""
-        return cls(payer=owners.owner_of(goal) or None, acts_as=str(goal.get("acts_as") or ""), repo=goal_repo(goal))
+        return cls(payer=owners.owner_of(goal) or None, acts_as=_acting.of(goal), repo=goal_repo(goal))
 
     @classmethod
     def for_task(cls, task_id: str | None, goal_id: str | None = None) -> Work:

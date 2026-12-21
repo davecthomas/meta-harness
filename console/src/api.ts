@@ -187,7 +187,7 @@ export interface HealthProblem {
 
 // A goal's moves (planner/goal_moves.MOVES). change: its fields, issues, plan and settings, while it is open.
 // follow_up: What's left's buttons. delete: a canceled goal's delete on the Goals page.
-export type GoalMove = "build" | "improve_document" | "plan_document" | "plan_build_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel" | "change" | "follow_up" | "delete" | "stop";
+export type GoalMove = "build" | "improve_document" | "plan_document" | "plan_build_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel" | "change" | "follow_up" | "delete" | "stop" | "cancel_tasks";
 
 // A goal's stages, in the order a goal from a document goes through them (planner/goal_types.py), and their names.
 export type Stage = "review" | "improve" | "plan" | "build";
@@ -395,7 +395,8 @@ export interface TaskHold {
 export interface GoalStanding {
   // stopped: the goal stopped after the stage its owner set it to stop after, and goes on to the later stop they pick.
   // sysadmin_stopped: a sysadmin stopped it, for the reason they wrote, and it stays paused until its owner resumes it.
-  state: "moving" | "needs_you" | "outside" | "held" | "stopped" | "sysadmin_stopped" | "idle" | "done";
+  // waits_sysadmin: nothing moves, and what is left waits for a sysadmin, such as a permission of the GitHub App.
+  state: "moving" | "needs_you" | "outside" | "held" | "stopped" | "sysadmin_stopped" | "waits_sysadmin" | "idle" | "done";
   reason: string;
   ask: string;
   yours: { task_id: string; title: string; reason: string; ask: string; since: string }[];

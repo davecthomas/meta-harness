@@ -36,7 +36,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, errors
+from meta_harness import access_levels, db, errors
 from meta_harness.config import trust as settings
 from meta_harness.config.trust import Numbers
 from meta_harness.events.client import stable_event_id
@@ -250,10 +250,17 @@ def decided(
 ) -> list[Added]:
     """Records what became of a change of the dev's that waited: approved, sent_back or withdrawn. A change has one
     such entry until the record is started over, so a second decision on it adds nothing. A spot check sent back
-    starts the record over. Returns the entries added."""
+    starts the record over. Someone who is no Muxxy dev now gets none: their record started over as their role ended,
+    and Muxxy closes what they left waiting because of that (former_devs.py), not for what is in it. Returns the
+    entries added."""
+    from meta_harness.planner import users
+
     dev = _name(dev)
     with conn.transaction():
         _held(conn, dev)
+        with db.step_as(conn, READS):
+            if users.role_of(conn, dev) != access_levels.MUXXY_DEV:
+                return []
         if any(e["outcome"] in DECISIONS and e["change"] == change for e in standing_entries(entries(conn, dev))):
             return []
         added = [_insert(conn, dev, outcome, by, task_id, change, why, reason, yolo)]

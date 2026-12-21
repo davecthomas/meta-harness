@@ -21,9 +21,10 @@ from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 #   held        the goal itself is not running: paused, reviewing, planning, stalled or stopped by its budget
 #   stopped     it stopped after the stage its owner set it to stop after, and goes on to the later stop they pick
 #   sysadmin_stopped  a sysadmin stopped it, for the reason they wrote, and it stays paused until its owner resumes it
+#   waits_sysadmin  nothing in it moves, and what is left waits for a permission of the GitHub App, which a sysadmin gives
 #   idle        it is active with nothing moving and nothing asked: its next sweep decides
 #   done        it is met or canceled
-STATES = ("moving", "needs_you", "outside", "held", "stopped", "sysadmin_stopped", "idle", "done")
+STATES = ("moving", "needs_you", "outside", "held", "stopped", "sysadmin_stopped", "waits_sysadmin", "idle", "done")
 
 HELD = {
     "paused": ("it is paused", "Resume the goal to let its tasks start."),
@@ -31,6 +32,18 @@ HELD = {
     "planning": ("it is planning", "Approve its plan, or ask for a new one, on its page."),
     "stalled": ("it is stalled", "Resume the goal."),
     "budget_exhausted": ("it is stopped by its budget", "Raise its budget on its page to let it go on."),
+}
+# What a goal says to a reader who cannot give what it waits for, by what that is (needs.left_to_sysadmin).
+WAITS_SYSADMIN = {
+    needs_list.WORKFLOWS: (
+        "it waits for a sysadmin to give the GitHub App the permission to change workflow files",
+        "It goes on by itself after that.",
+    ),
+    needs_list.THE_APP: (
+        "it waits for a sysadmin to give the GitHub App what a task needs",
+        "Retry the task after that.",
+    ),
+    needs_list.ON_GITHUB: ("it waits for a sysadmin's step on a pull request", "The task's page says which step."),
 }
 # What a goal that needs its owner for more than one thing asks.
 ASKS = "Each one says what to do. The goal goes on as soon as one of them is done."
@@ -69,6 +82,7 @@ def of(
     stopped: Stopped | None = None,
     sysadmin_stop: str | None = None,
     resumes: bool = True,
+    left_to_sysadmin: Callable[[], str] = lambda: "",
 ) -> dict[str, Any]:
     """The goal's standing: {state, reason, ask, moving, outside, stage, need, said}, from its status, its current
     tasks (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
@@ -82,7 +96,9 @@ def of(
     sysadmin_stop: the reason a sysadmin gave when they stopped the goal (goal_moves.stop), which it keeps while it
     stays paused: the line says it in the sentence the owner's notice says too (said.sysadmin_stopped). resumes:
     whether the reader may resume the goal; the line offers that step only to one who may (owners.may_change), so a
-    sysadmin reading another user's goal is told no step they cannot take."""
+    sysadmin reading another user's goal is told no step they cannot take. left_to_sysadmin: what the goal waits for a
+    sysadmin to give, whom its needs do not name to this reader (needs.left_to_sysadmin), read only when nothing moves
+    and nothing is asked."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")
     system = waits_on(tasks)
@@ -154,6 +170,8 @@ def of(
             0,
             system,
         )
+    if theirs := left_to_sysadmin():
+        return _standing("waits_sysadmin", *WAITS_SYSADMIN[theirs])
     return _standing("idle", "it has no task in progress and nothing waits on you", "", 0)
 
 

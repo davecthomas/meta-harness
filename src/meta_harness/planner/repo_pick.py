@@ -13,6 +13,11 @@ issues are in, first, whatever the model names: the store lets go of a picked is
 answer with no repo is `{}`, so the goal's owner is asked to choose (actions.py `no_repo_found`) and the model is
 not asked again.
 
+A pick never puts Muxxy's own repo beside another on a Muxxy dev's goal, which the save would refuse
+(muxxy_devs.why_not_together). What the goal's picked issues settle is settled before the model is paid: a repo that
+cannot stand beside theirs is not offered, and with nothing left to choose no model is asked. Between two repos both
+offered, the one the model names first decides, and the reason shown says to start another goal for the rest.
+
 An issue a label watch takes in from a tracker that holds no repos (Jira) needs one repo. `place` asks the same
 model which of the repos offered the issue's work is done in. Beside the repos it gets the goal's own repos, weighed first, and where the owner's
 earlier issues of the same tracker project did their work, since a repo's name and description alone sent
@@ -29,7 +34,7 @@ from typing import Any
 from meta_harness import db, errors, github_user, outbound, owners, prompts, work
 from meta_harness import ai
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import planning, reach, specs, store
+from meta_harness.planner import muxxy_devs, planning, reach, specs, store
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.paths import REPO_ROOT
 
@@ -66,6 +71,8 @@ PLACE_SCHEMA = {
 }
 # How much of an issue's text the model is given: where its work is done shows early.
 MOST_TEXT = 6000
+# What the model reads beside a repo that one goal cannot hold with another it is offered.
+ALONE = "A goal that works in this repo works in no other. Name it alone, or leave it out."
 # Why a goal keeps a repo the model did not name: the person picked issues there.
 HOLDS_PICKED = "The goal's picked issues are in this repo."
 
@@ -99,8 +106,9 @@ def check_settings() -> None:
             raise RuntimeError(f"{PLANNER_CONFIG_PATH.name}: repo_pick.{key} must be a positive whole number")
 
 
-async def _offered(goal: dict[str, Any], most: int) -> list[dict[str, Any]]:
-    """The owner's writable repos, most recently pushed first, at most `most`.
+async def _offered(goal: dict[str, Any], most: int, held: list[str]) -> list[dict[str, Any]]:
+    """The owner's writable repos the goal may take beside the ones it holds, most recently pushed first, at most
+    `most`.
 
     Raises:
         planning.PlanError: The owner's GitHub connection cannot be read.
@@ -113,6 +121,9 @@ async def _offered(goal: dict[str, Any], most: int) -> list[dict[str, Any]]:
             f"read: {err}. Connect GitHub in Settings, or choose the repos on the goal's page"
         ) from err
     writable = [r for r in found.get("repos") or [] if r.get("access") == "write"]
+    names = [str(r["name"]) for r in writable]
+    fits = set(await asyncio.to_thread(muxxy_devs.fitting, owners.owner_of(goal), names, held))
+    writable = [r for r in writable if str(r["name"]) in fits]
     writable.sort(key=lambda r: str(r.get("pushed_at") or ""), reverse=True)
     return writable[:most]
 
@@ -133,22 +144,31 @@ async def pick(goal: dict[str, Any], spec_text: str | None = None, request: work
     """
     config = settings()
     held = await asyncio.to_thread(_picked_repos, goal["id"]) if goal.get("id") else []
+    owner = owners.owner_of(goal)
+    if await asyncio.to_thread(muxxy_devs.why_not_together, owner, held):
+        # Its picked issues are in Muxxy's own repo and in another, which one goal cannot hold: its owner chooses.
+        return {}
     kept = dict.fromkeys(held, HOLDS_PICKED)
-    repos = await _offered(goal, int(config["max_repos"]))
-    if not repos:
+    repos = await _offered(goal, int(config["max_repos"]), held)
+    # A goal whose picked issues are in Muxxy's own repo has that repo alone to choose from.
+    settled = muxxy_devs.on_muxxy(held) and {str(r["name"]).lower() for r in repos} <= {name.lower() for name in held}
+    if not repos or settled:
         return kept
     spec = spec_text.strip() if spec_text is not None else await _spec_text(goal)
     named = f"goal {goal['id']}" if goal.get("id") else "the new goal"
+    listed = {str(r["name"]) for r in repos}
+    # Muxxy's own repo is marked for the model when the goal could not hold it with another it is offered.
+    alone = bool(await asyncio.to_thread(muxxy_devs.why_not_together, owner, listed, held))
     shown = [
         {
             "name": r["name"],
             "description": r.get("description") or "",
             "language": r.get("language") or "",
             "last_push": r.get("pushed_at") or "",
+            **({"note": ALONE} if alone and muxxy_devs.on_muxxy([str(r["name"])]) else {}),
         }
         for r in repos
     ]
-    listed = {str(r["name"]) for r in repos}
     block = f"--- specification ---\n{spec}\n--- end of specification ---\n" if spec else ""
     try:
         answer = await ai.ask(
@@ -175,11 +195,28 @@ async def pick(goal: dict[str, Any], spec_text: str | None = None, request: work
             chosen[name] = str(item.get("reason") or "").strip()
     if not chosen:
         return kept
+    chosen, left_out = await asyncio.to_thread(_one_side, owner, chosen, held)
     plain = await outbound.plain(list(chosen.values()))
     spelled = {name.lower(): name for name in kept}
     for (name, reason), made in zip(chosen.items(), plain, strict=True):
         kept[spelled.get(name.lower(), name)] = str(made).strip() or reason
+    if left_out:
+        first = spelled.get(next(iter(chosen)).lower(), next(iter(chosen)))
+        kept[first] = f"{kept[first]} {muxxy_devs.LEFT_OUT.format(adding=', '.join(left_out))}"
     return kept
+
+
+def _one_side(owner: str, chosen: dict[str, str], held: list[str]) -> tuple[dict[str, str], list[str]]:
+    """The model's repos that one goal of this owner may hold together, in its order, and the ones left out. The first
+    it named decides between Muxxy's own repo and the rest."""
+    if not muxxy_devs.why_not_together(owner, [*held, *chosen], held):
+        return chosen, []
+    keep: dict[str, str] = {}
+    for name, reason in chosen.items():
+        beside = [*held, *keep]
+        if not muxxy_devs.why_not_together(owner, [*beside, name], beside):
+            keep[name] = reason
+    return keep, [name for name in chosen if name not in keep]
 
 
 def _picked_repos(goal_id: str) -> list[str]:

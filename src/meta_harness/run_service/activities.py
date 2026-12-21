@@ -72,6 +72,9 @@ from meta_harness.run_service import (
     pr_summary,
     provenance,
     provenance_headers,
+    repo_holder,
+    merge_as,
+    merge_credit,
     routing,
     run_grants,
     run_provenance,
@@ -646,6 +649,7 @@ async def publish(request: PublishRequest) -> PublishResult:
 
     Returns an empty pr_url when pi changed nothing.
     """
+    await repo_holder.check(request.goal_id, request.task_id, request.repo, repo_holder.PUSHED)
     ref = ref_for(activity.info().workflow_id)
     workspace = sandbox.workspace_for(ref, request.run_id)
     signed = _signed(request)
@@ -3544,6 +3548,11 @@ HELD_PATHS: dict[str, str] = {
     "src/meta_harness/run_service/activities.py": "this list, and the merge that reads it",
     "src/meta_harness/code_hosts/": "the push gate and every write to the code host",
     "src/meta_harness/run_service/security_review.py": "the security review a held change needs at Assertive",
+    "src/meta_harness/run_service/repo_holder.py": "whose changes may reach Muxxy's own repo",
+    "src/meta_harness/run_service/merge_as.py": "whose GitHub access merges a change a sysadmin approved",
+    "src/meta_harness/run_service/merge_credit.py": "whom a merge to Muxxy's own repo credits",
+    "src/meta_harness/planner/former_devs.py": "what ends when a person stops being a Muxxy dev",
+    "src/meta_harness/logins.py": "which person a GitHub account is",
     "src/meta_harness/prompts.py": "where every prompt, the security review's among them, is read from",
     "src/meta_harness/tasks/workflow_changes.py": "a person's approval of a workflow change",
     "src/meta_harness/tasks/approvals.py": "a person's approval of a Muxxy dev's change to Muxxy's own repo",
@@ -3679,8 +3688,10 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     checks: code_hosts.ChecksState | None = None
     merged_by = provenance.Provenance(provenance.COMMIT, task=request.task_id)
     gate: change_gate.Decision | None = None
+    made: merge_as.Merge | None = None
     try:
         async with merge_lock(request.repo):
+            await repo_holder.check(request.goal_id, request.task_id, request.repo, repo_holder.MERGED)
             if not code_hosts.is_local(request.repo):
                 # A change to Muxxy's own repo merges as the gate says, whatever this request says of who asked.
                 gate = await change_gate.decide(request.task_id, request.pr_url)
@@ -3693,6 +3704,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                         held=failures.HELD_APPROVAL,
                         approval=gate.said,
                     )
+            merged_by = await merge_credit.signed(request.repo, request.task_id, gate.standing if gate else None)
             # A document's fix merges by itself only when it changes the document alone, at every level.
             only = (
                 None
@@ -3735,9 +3747,8 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                     pushed = f"{gate.change.head[:12]} was pushed after {request.head_sha[:12]}"
                     state, sha, head, detail = "head_changed", "", gate.change.head, pushed
                 else:
-                    state, sha, head, detail = await code_hosts.of().merge_pull_request(
-                        repo, number, request.head_sha, request.base, request.kind, provenance=merged_by
-                    )
+                    made = await merge_as.merge(request, gate, repo, number, merged_by)
+                    state, sha, head, detail = made.answer
                 if state == "head_changed" and head:
                     found = await code_hosts.of().moved_files(repo, request.base, request.head_sha, head)
                     same = found == []
@@ -3767,6 +3778,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
             # sweep makes the same id for a merge it finds (planner/sweep.py _emit_end).
             event_id=events.stable_id(request.task_id, "pull_request_merged", request.pr_url),
         )
+        merge_as.tell(made, request)
     activity.logger.info("merge_pr: %s at %s: %s %s", request.pr_url, request.head_sha[:12], state, detail)
     return MergeResult(
         state=state,

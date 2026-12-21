@@ -293,7 +293,7 @@ def readers(
     for goal in sorted(goals, key=lambda g: str(g.get("id") or "")):
         for name in goal.get("repos") or []:
             named.setdefault(name.lower(), name)
-            who = str(goal.get("acts_as") or "")
+            who = acting.of(goal)
             if who and who not in people.setdefault(name.lower(), []):
                 people[name.lower()].append(who)
 

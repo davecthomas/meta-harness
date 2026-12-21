@@ -7,6 +7,8 @@ import { theme } from "../../theme";
 import { TaskManagerPanel } from "./TaskManagerPanel";
 import { TaskFailure } from "./TaskFailure";
 import { saysOnce } from "../../saysOnce";
+import { forgetNeeds } from "../overview/needsYou";
+import { ownerName, stepOwner } from "./owners";
 import { leaks, sayServed, type Served } from "../../said";
 import PANEL from "../../../../tests/panel_cases.json";
 
@@ -39,14 +41,15 @@ function panelOf(s: TaskStanding, running?: string): TaskStanding["panel"] {
   return { opening, said: { ...(s.said ?? {}), raw: body, raw_by: s.said?.raw_by ?? "muxxy", text, wordings: { "casual.low": text } } as Served };
 }
 
-function show(over: Partial<TaskStanding>, status = "review_unresolved", failure = false) {
+function show(over: Partial<TaskStanding>, status = "review_unresolved", failure = false, needs: object[] = []) {
   const stood = standing(over);
   stood.panel = panelOf(stood, "the review loop used its 3 fix rounds");
   const task = { id: "t-1", status, status_reason: "the review loop used its 3 fix rounds", pr_url: PR, goal_id: "g-1", complexity: "high", max_usd: "20.00", external_ref: "jira:ABC-1", standing: stood } as unknown as Task;
   const sent: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     sent.push(`${init?.method ?? "GET"} ${url} ${init?.body ?? ""}`.trim());
-    return new Response(JSON.stringify(task), { status: 202, headers: { "content-type": "application/json" } });
+    const answer = url.endsWith("/v1/needs") ? { needs } : url.includes("/v1/goals") ? { goals: [] } : /\/v1\/tasks\?/.test(url) ? { tasks: [task], total: 1 } : task;
+    return new Response(JSON.stringify(answer), { status: 202, headers: { "content-type": "application/json" } });
   }));
   render(
     <MantineProvider theme={theme}>
@@ -211,7 +214,27 @@ test("what only the person's own account settles opens Settings at its section",
 
   expect(screen.getByRole("link", { name: "Reconnect GitHub (recommended)" }).getAttribute("href")).toBe("/settings#github");
   expect(screen.getByRole("link", { name: "Add a model key" }).getAttribute("href")).toBe("/settings#model-keys");
-  expect(screen.getByRole("link", { name: "Open the GitHub App" }).getAttribute("href")).toBe("/settings#github");
+  // The App is not the person's own account, and no page of it is known here.
+  expect(screen.queryByRole("link", { name: "Open the GitHub App" })).toBeNull();
+});
+
+test("what the GitHub App lacks opens the App's page, which the sysadmin's need names", async () => {
+  forgetNeeds();
+  const page = "https://github.com/organizations/acme/settings/apps/muxxy/permissions";
+  const need = { key: "github_app:task:t-1", action: "grant_github", asks: "Give a GitHub permission", task_id: "t-1", link: page, title: "Fix it", what: "It waits.", since: "", goal_id: "g-1", goal: "", label: "" };
+  show({ situation: "needs_github_app_permission", moves: ["install_app"], labels: { install_app: "Open the GitHub App" } }, "failed", false, [need]);
+
+  const link = await screen.findByRole("link", { name: "Open the GitHub App (recommended)" });
+  expect(link.getAttribute("href")).toBe(page);
+  expect(link.getAttribute("target")).toBe("_blank");
+  forgetNeeds();
+});
+
+test("a task that waits for a sysadmin says so to its owner, and recommends no step", () => {
+  show({ owner: "operator", situation: "needs_github_app_permission", moves: ["retry", "cancel"], recommended: null, panel: undefined }, "failed");
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.queryByText(/recommended/)).toBeNull();
+  expect(ownerName(stepOwner({ standing: { step: { owner: "sysadmin" } } } as unknown as Task))).toBe("A sysadmin");
 });
 
 test("a task waiting on its checks says so once, with the pull request a link and no Details control", () => {

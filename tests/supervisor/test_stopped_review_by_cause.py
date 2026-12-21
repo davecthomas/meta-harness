@@ -57,6 +57,7 @@ TABLE: dict[str, tuple[str, bool, str, str]] = {
     "spend_limit": ("fix_unfinished", False, ENDED, ENDED),
     "HarnessConfigError": ("fix_unfinished", False, ENDED, ENDED),
     "ImageMissing": ("fix_unfinished", False, ENDED, ENDED),
+    "NotAMuxxyDev": ("review_loop_stopped", False, ENDED, ENDED),
     failures.NO_GRANT: ("review_no_verdict", False, ENDED, ENDED),
     failures.GOAL_BUDGET_ENDED: ("review_no_verdict", False, ENDED, ENDED),
     # What only a person gives.
@@ -289,7 +290,8 @@ def test_the_task_managers_ask_and_the_needs_lists_name_the_same_cause_and_first
     elif lift in moves.MOVES:
         # A person's step a button takes, or a move that resolves a conflict: the need opens the task, whose first
         # move is that step, or is that step when the needs list offers it as one (the reopen of a pull request).
-        shown = lift if lift in actions.ASKS else "open_task"
+        # What the GitHub App lacks opens the App's page, for the sysadmin who gives it.
+        shown = "grant_github" if lift == "install_app" else lift if lift in actions.ASKS else "open_task"
         assert need["action"] == shown and first == rules.PARKED_MOVES.get(lift, lift), (need, decision.moves)
     else:
         # A person's step no button takes, such as raising a limit or fixing a setting: the need names it, and the

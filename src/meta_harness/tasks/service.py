@@ -36,7 +36,7 @@ from meta_harness import access_levels, auth, budget_request, db, display, local
 from meta_harness import code_hosts
 from meta_harness.planner import trust
 from meta_harness.scheduler import holds
-from meta_harness.supervisor import explain, failures, ledger, moves, pulls, standing
+from meta_harness.supervisor import explain, failures, ledger, moves, pulls, rules, standing
 from meta_harness.tasks import (
     approval_api,
     kinds,
@@ -421,6 +421,33 @@ def _for_reader(standing: dict | None, task: dict) -> dict | None:
     return {**standing, "moves": kept, "recommended": recommended, "labels": labels}
 
 
+# The moves that open the page where a sysadmin gives what a task waits for (rules.FOR_SYSADMIN).
+SYSADMINS_MOVES = ("install_app", "open_pull_request")
+# Who has the next step of such a task, as anyone else reads it.
+SYSADMIN = "sysadmin"
+
+
+def _sysadmins_step(kept: dict | None, served: dict | None) -> dict | None:
+    """The task's standing (`kept`, as its reader may act on it) when what it waits for is a sysadmin's to give. A
+    sysadmin gets the move that opens where, whoever owns the task. Anyone else reads that a sysadmin has the next
+    step. They keep the moves that work after it, such as Retry, and none is marked as the one to press. served: before
+    the reader's level took moves away."""
+    if kept is None or served is None or kept.get("situation") not in rules.FOR_SYSADMIN or owners.asking() is None:
+        return kept
+    if owners.asking_admin():
+        offered = [move for move in served["moves"] if move in kept["moves"] or move in SYSADMINS_MOVES]
+        recommended = served["recommended"] if served["recommended"] in offered else None
+        labels = {move: label for move, label in served["labels"].items() if move in offered}
+        return {**kept, "moves": offered, "recommended": recommended, "labels": labels}
+    return {
+        **kept,
+        "moves": [move for move in kept["moves"] if move != "install_app"],
+        "recommended": None,
+        "step": {**kept["step"], "owner": SYSADMIN},
+        "panel": said.panel(kept.get("said"), SYSADMIN),
+    }
+
+
 def _approvers_only(standing: dict | None, task: dict) -> dict | None:
     """The task's standing without its merges, for a reader who may not merge a change to Muxxy's own repo
     (`approval`): its author keeps every other move."""
@@ -667,7 +694,7 @@ def create_app(
                 task["mine"] = task["access"] == access_levels.CHANGE
                 task["approval"] = waits.get(task["id"])
                 served = moves.served(standings.get(task["id"]), task, level[task["id"]])
-                task["standing"] = _approvers_only(_for_reader(served, task), task)
+                task["standing"] = _approvers_only(_sysadmins_step(_for_reader(served, task), served), task)
                 # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
                 task["clearable"] = task["status"] in CLEARABLE
             # The one status each shows on every page (shown.py), from the fields above and its goal's status.

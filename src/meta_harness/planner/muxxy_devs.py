@@ -9,10 +9,14 @@ keys. So a goal on Muxxy's own repo is a Muxxy dev's:
 - Such a goal reads every issue no Muxxy dev wrote as an outsider's (`outsider`): the issue waits for a person to
   read it, including its raw text, and press Run as written, as an outsider's GitHub issue does on any repo. Every
   place that asks whether an issue is an outsider's asks here.
+- A Muxxy dev's goal there names no other repo (`why_not_together`), since it works there as the GitHub App and
+  elsewhere as the dev (acting.of). A sysadmin's uses their own connection on every repo, so it may name any.
+- What a person did there ends when they stop being one (former_devs.py), and nothing of theirs is pushed or merged
+  (`may_hold`, run_service/repo_holder.py).
 
 A sysadmin marks who is a Muxxy dev on the Users page (planner/users.py). Who wrote an issue is its author as its
-tracker says: a Jira issue's reporter by email, and a GitHub issue's author by the GitHub login a Muxxy dev
-connected. Muxxy's own tracker's issues are written by its goals' plans and their owners. An issue whose writer the
+tracker says: a Jira issue's reporter by email, and a GitHub issue's author by the GitHub account a Muxxy dev
+connected (logins.people). Muxxy's own tracker's issues are written by its goals' plans and their owners. An issue whose writer the
 tracker does not name is an outsider's.
 
 `authors` says more than whether some Muxxy dev wrote an issue: it names everyone who wrote it or changed its words,
@@ -31,7 +35,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from meta_harness import db, environment, errors
+from meta_harness import access_levels, db, environment, errors, logins
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import users
 from meta_harness.planner.tracker import Issue, outside_author
@@ -54,12 +58,18 @@ NOT_YOURS = (
     "Only a Muxxy dev can start or change a goal that works on {repo}, Muxxy's own repo. A sysadmin can make you "
     "one on the Users page"
 )
+# Why a Muxxy dev's goal cannot add these repos (`adding`): the goal works on Muxxy's own repo already, or it does not
+# and Muxxy's own is one of them. Each names only what is being added, never a repo the goal works on.
+WORKS_ON_OURS = "This goal works on Muxxy's own repo, so it works on no other repo. Start another goal for {adding}"
+ONE_REPO = "A goal that works on {repo}, Muxxy's own repo, works on no other repo. Start another goal for {adding}"
+# What Muxxy adds to its reason for the repos it picked, when the goal needed others it cannot have beside them.
+LEFT_OUT = "Start another goal for {adding}: a goal on Muxxy's own repo works on no other repo."
 
 
 # An author no tracker names, such as a Jira reporter whose profile hides their email, or whoever wrote an issue that is
 # gone. It also stands for the authors of an issue that could not be read, for as long as it cannot. Nobody trusts one.
 UNNAMED = "someone"
-# How an author is named who is known by a GitHub login alone, since no console user connected it.
+# How an author is named whose GitHub account no console user has connected: their login, then the account's number.
 ON_GITHUB = "github:"
 KEEPS = Work.for_deployment("who wrote an issue")
 # The tracker's answers for an issue that is not there any more: what Muxxy kept of its authors stands.
@@ -72,13 +82,11 @@ class Unread(errors.OutsideError):
 
 @dataclass(frozen=True)
 class Devs:
-    """The Muxxy devs and admins who may still sign in: their emails, and the GitHub logins they connected. filed:
-    the issues Muxxy filed for work on its own repo (planner.filing), such as System health's and the parts of a
-    Muxxy dev's issue it split: their words came from text that already passed this rule, or from Muxxy itself.
-    sysadmins: the admins among the emails."""
+    """The Muxxy devs and admins who may still sign in, by email. filed: the issues Muxxy filed for work on its own
+    repo (planner.filing), such as System health's and the parts of a Muxxy dev's issue it split: their words came
+    from text that already passed this rule, or from Muxxy itself. sysadmins: the admins among the emails."""
 
     emails: frozenset[str] = frozenset()
-    logins: frozenset[str] = frozenset()
     filed: frozenset[str] = frozenset()
     sysadmins: frozenset[str] = frozenset()
 
@@ -144,32 +152,24 @@ def devs() -> Devs:
             ).fetchall()
         }
         admins = sysadmins(conn)
-        logins = {
-            str(row[0]).lower()
-            for row in conn.execute(
-                "SELECT login FROM planner.github_connection WHERE login IS NOT NULL AND state = 'connected' "
-                "AND lower(identity) = ANY(%s)",
-                (sorted(emails),),
-            ).fetchall()
-        }
         filed = {
             str(row[0])
             for row in conn.execute(
                 "SELECT ref FROM planner.filing WHERE ref IS NOT NULL AND lower(repo) = %s", (own_repo(),)
             ).fetchall()
         }
-    return Devs(frozenset(emails), frozenset(logins), frozenset(filed), admins)
+    return Devs(frozenset(emails), frozenset(filed), admins)
 
 
 def wrote(issue: Issue, found: Devs) -> bool:
-    """Whether a Muxxy dev wrote the issue, as its tracker names its author."""
+    """Whether a Muxxy dev wrote the issue, as its tracker names its author. Reads the database for a GitHub issue."""
     scheme = issue.ref.partition(":")[0]
     if scheme == own.SCHEME or issue.ref in found.filed:
         return True
     if scheme == "jira":
         return bool(issue.author_email) and issue.author_email.lower() in found.emails
     if scheme == "github":
-        return bool(issue.author) and issue.author.lower() in found.logins
+        return any(email in found.emails for email in logins.people(issue.author, issue.author_number))
     return False
 
 
@@ -260,20 +260,24 @@ def people(names: Iterable[str]) -> tuple[str, ...]:
     return tuple(name for name in asked if name not in admins)
 
 
-def _writer(issue: Issue) -> str:
-    """Who the issue's tracker says wrote it: their email, or for GitHub the console user who connected their login,
-    else that login. UNNAMED when the tracker does not say."""
+def _writers(issue: Issue) -> list[str]:
+    """Who the issue's tracker says wrote it: their email, or for GitHub every console user who connected the account,
+    else the account (ON_GITHUB). UNNAMED when the tracker does not say."""
     if issue.author_email:
-        return issue.author_email.lower()
+        return [issue.author_email.lower()]
     if not issue.ref.startswith("github:") or not issue.author:
-        return UNNAMED
-    with db.session(KEEPS, autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT lower(identity) FROM planner.github_connection WHERE lower(login) = lower(%s) "
-            "AND state = 'connected'",
-            (issue.author,),
-        ).fetchone()
-    return str(row[0]) if row else f"{ON_GITHUB}{issue.author.lower()}"
+        return [UNNAMED]
+    number = f"#{issue.author_number}" if issue.author_number else ""
+    return logins.people(issue.author, issue.author_number) or [f"{ON_GITHUB}{issue.author.lower()}{number}"]
+
+
+def account_of(name: str) -> tuple[str, int | None] | None:
+    """The GitHub login and account number an author is named by (ON_GITHUB); None for one named another way. The
+    number is None on a name kept before Muxxy kept numbers."""
+    if not name.startswith(ON_GITHUB):
+        return None
+    login, _, number = name.removeprefix(ON_GITHUB).partition("#")
+    return login, int(number) if number else None
 
 
 async def authors(issue: Issue, source: Any | None, found: Devs | None = None) -> tuple[str, ...]:
@@ -301,7 +305,7 @@ async def authors(issue: Issue, source: Any | None, found: Devs | None = None) -
     # of its changes anyway (change_authors.py). A tracker names Muxxy as the writer of what Muxxy filed, so only what
     # Muxxy kept says whose words that holds.
     if scheme_of(issue.ref) != own.SCHEME and issue.ref not in found.filed:
-        names.add(await asyncio.to_thread(_writer, issue))
+        names.update(await asyncio.to_thread(_writers, issue))
         rest.discard(issue.ref)
     editors = await _editors(issue, source) if source is not None else ()
     if editors is None:
@@ -448,7 +452,7 @@ async def outsider(issue: Issue, goal: dict[str, Any], found: Devs | None = None
         await authors(issue, source, found)
     except Unread:
         return True
-    if not wrote(issue, found):
+    if not await asyncio.to_thread(wrote, issue, found):
         return True
     editors = await _editors(issue, source) if source is not None else ()
     return editors is None or any(email.lower() not in found.emails for email in editors)
@@ -467,6 +471,78 @@ def may_hold(conn: Any, owner: str, repos: Iterable[str]) -> bool:
     from meta_harness import owners
 
     return not on_muxxy(repos) or owners.is_system(owner) or users.is_muxxy_dev(conn, owner)
+
+
+def may_work(goal: dict[str, Any]) -> bool:
+    """Whether the goal may work now: its owner may hold its repos (may_hold). Reads the database for a goal on Muxxy's
+    own repo alone."""
+    from meta_harness import owners
+
+    if not works_on_muxxy(goal):
+        return True
+    with db.session(autocommit=True) as conn:
+        return may_hold(conn, owners.owner_of(goal), goal["repos"])
+
+
+def bound(owner: str, conn: Any = None) -> bool:
+    """Whether a goal with this owner works on Muxxy's own repo alone, or on none but others: its owner is a Muxxy dev,
+    whose goal has the App's access there and theirs elsewhere (acting.of). A sysadmin's has theirs on every repo, and
+    a goal Muxxy runs on itself has the App's on every repo. conn: the caller's connection, else one is opened."""
+    if conn is not None:
+        return users.role_of(conn, owner) == access_levels.MUXXY_DEV
+    with db.session(autocommit=True) as mine:
+        return users.role_of(mine, owner) == access_levels.MUXXY_DEV
+
+
+def _pair(repos: Iterable[str], held: Iterable[str]) -> tuple[str, list[str], list[str]] | None:
+    """Muxxy's own repo, the others and the new ones among these repos, when a new one stands beside Muxxy's own or is
+    it beside another; None when none does. held: the repos the goal has now."""
+    have = {name.lower() for name in held}
+    named = {name.lower(): name for name in repos}
+    adding = [name for key, name in named.items() if key not in have]
+    ours = [name for name in named.values() if on_muxxy([name])]
+    others = [name for name in named.values() if not on_muxxy([name])]
+    return (ours[0], others, adding) if adding and ours and others else None
+
+
+def why_not_together(owner: str, repos: Iterable[str], held: Iterable[str] = (), conn: Any = None) -> str:
+    """Why a goal with this owner may not take these repos: it is a Muxxy dev's (`bound`), and one it adds would stand
+    beside Muxxy's own repo, or is Muxxy's own and would stand beside another. What to do comes with it. "" when it
+    may. held: the repos the goal has now, so a list that adds none is never refused, whatever it holds. Reads the
+    database only for a list that makes such a pair."""
+    have = list(held)
+    if (pair := _pair(repos, have)) is None or not bound(owner, conn):
+        return ""
+    ours, others, adding = pair
+    if ours not in adding:
+        return WORKS_ON_OURS.format(adding=", ".join(adding))
+    # On a goal that works in another repo already, Muxxy's own is the one to start another goal for.
+    new = [ours] if any(name not in adding for name in others) else others
+    return ONE_REPO.format(repo=ours, adding=", ".join(new))
+
+
+def fitting(owner: str, repos: Iterable[str], held: Iterable[str]) -> list[str]:
+    """The repos among these that a goal with this owner, which has the held ones, may take, each by itself: a model is
+    paid to pick only from repos the save takes (`may_hold`, `why_not_together`). Reads the database only when Muxxy's
+    own repo is held or offered."""
+    have, names = list(held), list(repos)
+    if not on_muxxy([*have, *names]):
+        return names
+    with db.session(autocommit=True) as conn:
+        return [
+            name
+            for name in names
+            if may_hold(conn, owner, [name]) and not why_not_together(owner, [*have, name], have, conn)
+        ]
+
+
+def apart(goal: dict[str, Any], repo: str) -> bool:
+    """Whether an issue whose work is in this repo waits on the goal, which cannot add it (`why_not_together`). Its hold
+    records the repo (store.set_link_held), and its card says the step that moves the issue on (said.HELD_APART)."""
+    from meta_harness import owners
+
+    have = goal.get("repos") or []
+    return bool(why_not_together(owners.owner_of(goal), [*have, repo], have))
 
 
 def check_reader(conn: Any, goal_id: str) -> None:

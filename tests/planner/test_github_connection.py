@@ -38,7 +38,7 @@ class GitHub(httpx.AsyncBaseTransport):
             return httpx.Response(200, json={"access_token": "gho_secret_token", "scope": "repo,workflow"})
         if request.url.path == "/user":
             assert request.headers["authorization"] == "Bearer gho_secret_token"
-            return httpx.Response(200, json={"login": "octo-dave"})
+            return httpx.Response(200, json={"login": "octo-dave", "id": 583231})
         return httpx.Response(404, json={})
 
 
@@ -257,6 +257,30 @@ def test_an_operators_reachable_repos_are_githubs_answer_each_writable_or_read_o
     assert len(github.asked) == asked
     client.get("/v1/repos/reachable?refresh=1", headers=OPERATOR)
     assert len(github.asked) == asked + 1
+
+
+def _user_id() -> int | None:
+    row = github_api.row_of("dave")
+    assert row is not None
+    return row["user_id"]
+
+
+def test_the_accounts_number_is_kept_at_the_sign_in_and_later_for_a_connection_from_before(reaching):
+    """The address GitHub credits a co-author at names the account's number (meta_harness/logins.py)."""
+    from meta_harness import db
+
+    client, github = reaching
+    _connect(client)
+    assert _user_id() == 583231
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.github_connection SET user_id = NULL, login = 'its-old-login'")
+
+    client.get("/v1/repos/reachable?refresh=1", headers=OPERATOR)
+    row = github_api.row_of("dave")
+    assert _user_id() == 583231 and row is not None and row["login"] == "octo-dave"
+    asked = [url for _, url in github.asked if url.endswith("/user")]
+    client.get("/v1/repos/reachable?refresh=1", headers=OPERATOR)
+    assert [url for _, url in github.asked if url.endswith("/user")] == asked, "it is asked for once"
 
 
 def test_a_list_that_cannot_be_read_again_is_served_as_it_was_with_why(reaching):

@@ -313,7 +313,7 @@ def test_a_planning_goal_whose_task_has_not_started_says_it_waits_and_offers_not
 
 # A GitHub connection missing a permission Muxxy asks for (github_user.SCOPE) is one need.
 
-ACTIVE = {"status": "active", "auto_merge": False, "acts_as": "dave"}
+ACTIVE = {"status": "active", "auto_merge": False, "acts_as": "dave", "repos": ["acme/web"]}
 SAYS = "Muxxy needs one more GitHub permission: to change workflow files"
 
 
@@ -408,7 +408,7 @@ def test_issues_held_for_the_missing_permission_are_tried_again_at_the_next_swee
         links = store.links(conn, goal["id"])
     assert {link["held_kind"] for link in links} == {"access"}
     found = actions.for_goal(
-        {"id": goal["id"], "status": "active", "label": goal["label"], "acts_as": "dave@example.com"},
+        {"id": goal["id"], "status": "active", "label": goal["label"], "acts_as": "dave@example.com", "repos": [REPO]},
         links,
         [],
         missing=["workflow"],

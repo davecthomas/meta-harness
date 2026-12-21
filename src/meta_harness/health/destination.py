@@ -59,6 +59,12 @@ def app_page(pages: dict[str, str], message: str) -> str:
     return next(iter(pages.values())) if len(pages) == 1 else ""
 
 
+def install_page(app: str) -> str:
+    """The page that installs an App on more repos, from its permissions page (app_page): both are tabs of the App's
+    settings on GitHub. The general page for one that is not known."""
+    return app.removesuffix("/permissions") + "/installations" if app.endswith("/permissions") else GITHUB_APP
+
+
 def button(fix_at: str | None, app: str = "", field: str = "") -> dict[str, str] | None:
     """The button for a destination: its `label`, and `to` (a console path) or `href` (a page outside Muxxy).
     None when there is no destination, it is not one of problems.FIX_AT's, or it has no page to open. app: the

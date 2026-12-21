@@ -61,10 +61,10 @@ def test_a_services_request_is_for_the_user_it_calls_for_and_else_reads_everythi
 
 
 def test_work_for_a_goal_reads_everything_on_its_owners_keys_as_its_operator():
-    goal = {"id": "g-1", "owner": "Ana@Example.com", "acts_as": "ana-gh"}
+    goal = {"id": "g-1", "owner": "Ana@Example.com", "acts_as": "Ana@example.com", "repos": ["acme/web"]}
     with UNNAMED.run():
         with Work.for_goal(goal).run():
-            assert _state() == (None, False, True, "ana@example.com", True, "ana-gh")
+            assert _state() == (None, False, True, "ana@example.com", True, "Ana@example.com")
         assert _state() == (None, False, False, None, False, "")
 
 

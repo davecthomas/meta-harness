@@ -24,6 +24,8 @@ GOAL_STATUSES = {"reviewing", "planning", "active", "paused", "met", "stalled", 
 # A goal in one of these has not ended: it still holds its issues, so an issue it holds is not offered to another
 # goal, and a new goal may wait for it.
 OPEN_GOAL_STATUSES = ("reviewing", "planning", "active", "paused", "stalled", "budget_exhausted")
+# The statuses a goal works in: a move to one starts it, or starts it again.
+WORKING_GOAL_STATUSES = ("reviewing", "planning", "active")
 # An open goal that is not paused: Muxxy works on it now, or it waits for a person to unblock it.
 RUNNING_GOAL_STATUSES = tuple(status for status in OPEN_GOAL_STATUSES if status != "paused")
 GOAL_MOVES = {
@@ -113,8 +115,9 @@ LINK_COLUMNS = (
     "repo_reason, "
     # The closing comment the issue's tracker took before it refused the close (closing.py).
     "closing_said, "
-    # The repos a plan found the issue's code is not in (issue_repo.py).
-    "not_in_repos"
+    # The repos a plan found the issue's code is not in (issue_repo.py), and the one its work is in when its goal cannot
+    # add it (muxxy_devs.apart).
+    "not_in_repos, held_repo"
 )
 
 
@@ -240,18 +243,29 @@ def check_new(goal: NewGoal) -> None:
         raise Invalid("start_after names a goal more than once")
 
 
-def _check_holder(conn: psycopg.Connection, owner: str, repos: list[str]) -> None:
-    """Refuses repos the goal's owner may not hold: Muxxy's own, for an owner who is no Muxxy dev
-    (planner/muxxy_devs.py). Raises GoalError."""
+def _check_works(conn: psycopg.Connection, owner: str, repos: list[str]) -> None:
+    """Refuses a goal that holds a repo its owner may not (muxxy_devs.may_hold): at a save with repos, and at each
+    move to work, so the goal of a person who is no longer a Muxxy dev never starts again. Raises GoalError."""
     from meta_harness.planner import muxxy_devs
 
     if not muxxy_devs.may_hold(conn, owner, repos):
         raise GoalError(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
 
 
+def _check_holder(conn: psycopg.Connection, owner: str, repos: list[str], held: list[str]) -> None:
+    """Refuses repos the goal's owner may not hold: Muxxy's own, for an owner who is no Muxxy dev
+    (planner/muxxy_devs.py), and a new repo that puts Muxxy's own beside another on a Muxxy dev's goal. held: the repos
+    the goal has now. Raises GoalError."""
+    from meta_harness.planner import muxxy_devs
+
+    _check_works(conn, owner, repos)
+    if why := muxxy_devs.why_not_together(owner, repos, held, conn):
+        raise Invalid(why)
+
+
 def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
     check_new(goal)
-    _check_holder(conn, (goal.owner or created_by).strip().lower(), list(goal.repos))
+    _check_holder(conn, (goal.owner or created_by).strip().lower(), list(goal.repos), [])
     goal_id = new_goal_id()
     waits_for = goal.start_after or None
     if waits_for and goal_id in waits_for:
@@ -577,7 +591,7 @@ def update(
         if stage_was is not ANY_STAGE and row["stage"] != stage_was:
             return _goal(row), {}
         if "repos" in fields:
-            _check_holder(conn, owners.owner_of(row), list(fields["repos"] or []))
+            _check_holder(conn, owners.owner_of(row), list(fields["repos"] or []), list(row["repos"] or []))
         # autonomy and auto_merge say one thing between them: full is auto_merge on. Whichever is sent sets
         # the other, so an older caller that only knows auto_merge still moves the goal between the levels.
         row["autonomy"] = autonomy_of(row)
@@ -592,6 +606,8 @@ def update(
         if "status" in fields and fields["status"] != row["status"]:
             if fields["status"] not in GOAL_MOVES.get(row["status"], set()):
                 raise GoalError(f"a {row['status']} goal cannot become {fields['status']}")
+            if fields["status"] in WORKING_GOAL_STATUSES:
+                _check_works(conn, owners.owner_of(row), list(fields.get("repos") or row["repos"] or []))
             if fields["status"] == "active" and not row["plan_approved_at"]:
                 raise NoPlan(f"goal {goal_id} has no approved plan, so it cannot start work. Start it to plan it first")
         # A list column is compared as a read of the goal holds it (_lists), so clearing an empty one, or
@@ -1104,8 +1120,8 @@ def place_link(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, reas
     with conn.transaction():
         done = conn.execute(
             "UPDATE planner.issue_link SET repo = %s, repo_reason = %s, held_reason = NULL, held_kind = NULL, "
-            "held_system = NULL WHERE ref = %s AND goal_id = %s AND state = 'open' AND task_id IS NULL "
-            "AND NOT dropped AND held_kind = %s AND split_into IS NULL",
+            "held_system = NULL, held_repo = NULL WHERE ref = %s AND goal_id = %s AND state = 'open' "
+            "AND task_id IS NULL AND NOT dropped AND held_kind = %s AND split_into IS NULL",
             (repo, reason, ref, goal_id, NO_REPO),
         )
         return done.rowcount > 0
@@ -1128,7 +1144,7 @@ def hold_for_repo(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, r
             return False
         cur.execute(
             "UPDATE planner.issue_link SET held_reason = %s, held_kind = %s, held_system = NULL, held_fix_at = NULL, "
-            "planned_at = NULL, run_anyway = false, dropped = false, last_seen_at = now(), "
+            "held_repo = NULL, planned_at = NULL, run_anyway = false, dropped = false, last_seen_at = now(), "
             "not_in_repos = ARRAY(SELECT DISTINCT "
             "lower(name) FROM unnest(coalesce(not_in_repos, '{}') || %s::text[]) AS name ORDER BY 1) "
             "WHERE ref = %s AND goal_id = %s AND state = 'open' AND split_into IS NULL",
@@ -1193,18 +1209,24 @@ def earlier_copy(conn: psycopg.Connection, goal_id: str, ref: str, content: str)
 
 
 def set_link_held(
-    conn: psycopg.Connection, ref: str, reason: str | None, kind: str | None = None, system: str | None = None
+    conn: psycopg.Connection,
+    ref: str,
+    reason: str | None,
+    kind: str | None = None,
+    system: str | None = None,
+    repo: str | None = None,
 ) -> None:
     """Hold the issue for an operator, saying why and what holds it (failures.HOLDS), or with None let it go on
-    to be a task. system: the outside system a hold of kind `outside` waits on. An issue split, or being split,
+    to be a task. system: the outside system a hold of kind `outside` waits on. repo: the repo its work is in, for an
+    issue whose goal cannot add that repo (muxxy_devs.apart). An issue split, or being split,
     keeps the reason its split recorded. A hold clears a refusal from before: the card says one."""
     with conn.transaction():
         conn.execute(
             "UPDATE planner.issue_link SET held_reason = %s, held_kind = CASE WHEN %s::text IS NULL THEN NULL "
-            "ELSE %s END, held_system = CASE WHEN %s::text IS NULL THEN NULL ELSE %s END, "
+            "ELSE %s END, held_system = CASE WHEN %s::text IS NULL THEN NULL ELSE %s END, held_repo = %s, "
             "refused_reason = CASE WHEN %s::text IS NULL THEN refused_reason END "
             "WHERE ref = %s AND split_into IS NULL",
-            (reason, reason, kind, reason, system, reason, ref),
+            (reason, reason, kind, reason, system, repo if reason is not None else None, reason, ref),
         )
 
 

@@ -152,6 +152,9 @@ class Issue:
     # The email of who opened the issue, where the tracker gives it (Jira: its reporter's, unless their profile hides
     # it). Empty when the tracker does not say. Who may steer Muxxy's own code is decided by it (planner/muxxy_devs.py).
     author_email: str = ""
+    # The number of the account that opened the issue, where the tracker gives it (GitHub). It stays the account's when
+    # its login changes, and logins.people finds the person by it. None when the tracker does not say.
+    author_number: int | None = None
 
 
 @dataclass(frozen=True)

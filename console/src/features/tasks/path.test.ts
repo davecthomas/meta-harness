@@ -607,6 +607,16 @@ test("a merge commit's check that stopped is said once, on its checks step, in t
   expect(v1.map((s) => [s.title, s.tone, s.detail])).toEqual([["Merge commit's checks failed", "bad", "tests"], ["Closed", "ok", "merged"]]);
 });
 
+test("a merge says whose approval it landed on when that sysadmin's GitHub connection did not make it", () => {
+  const merged = (merged_as: string) => steps([
+    ...START(), ev("pull_request_merged", { pr_url: PR, merge_sha: "m1" }, 5),
+    ev("merged_on_approval", { pr_url: PR, approved_by: "root@example.com", merged_as }),
+  ]).find((s) => s.title === "Merged")!;
+  expect(merged("").notes).toEqual(["root@example.com approved this merge, and the GitHub App made it"]);
+  expect(merged("ada@example.com").notes).toEqual(["root@example.com approved this merge, and ada@example.com's GitHub connection made it"]);
+  expect(STEP_EVENTS).toContain("merged_on_approval");
+});
+
 test("a send-back for its review says review when a review followed it, and checks when only its checks ran", () => {
   const sendBack = (why: string) => [
     ev("task_standing", { owner: "supervisor", situation: "merge_check_stopped", reason: why, said: said("Console web app stopped on pull request #257 after its review. Muxxy runs Console web app again, and keeps the review that passed.", "merge_check_stopped") }, 60, { actor: "supervisor" }),
