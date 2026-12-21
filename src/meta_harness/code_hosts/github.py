@@ -1124,8 +1124,13 @@ class GitHub:
 
     @property
     def acts_as(self) -> str:
-        """Whose GitHub connection a call uses: the work's operator, or "" for the GitHub App."""
+        """Whose GitHub connection the work names: its operator, or "" for the GitHub App. A call asks `_who`."""
         return (self.work or _work.current()).acts_as
+
+    def _who(self, repo: str) -> str:
+        """Whose GitHub connection a call about the repo uses, or "" for the GitHub App: the work's operator, but
+        never a Muxxy dev's on Muxxy's own repo (acting.for_repo). Every call and every token asks it."""
+        return acting.for_repo(self.acts_as, repo)
 
     async def why_no_workflows(self, repo: str) -> str:
         """Why a goal's access may not push a change to the repo's workflow files, and what to do about it. "" when
@@ -1136,7 +1141,7 @@ class GitHub:
         """
         if is_local(repo):
             return ""
-        if who := self.acts_as:
+        if who := self._who(repo):
             if await asyncio.to_thread(acting.may_change_workflows, who):
                 return ""
             return f"{who}'s GitHub connection was made without that permission. Press Reconnect GitHub in Settings"
@@ -1159,7 +1164,7 @@ class GitHub:
             return
         if checkout_name(repo) is None:
             raise CodeHostError(f"REPO {repo!r} must be owner/name on GitHub, or the path of a bare git repo", False)
-        if self.acts_as:
+        if self._who(repo):
             # The goal acts as its operator, whose own access decides; the repo needs no App.
             return
         try:
@@ -1170,7 +1175,7 @@ class GitHub:
     async def _github(self, repo: str, permissions: dict[str, str], method: str, path: str, **kwargs):
         """A REST call for the repo: as the operator the running work acts as (meta_harness.acting), else on the
         App's installation token with these permissions."""
-        if who := self.acts_as:
+        if who := self._who(repo):
             try:
                 return await acting.call(who, method, path, **kwargs)
             except acting.ActingError as err:
@@ -1199,7 +1204,7 @@ class GitHub:
             page += 1
 
     async def _token(self, repo: str, permissions: dict[str, str]) -> str:
-        if who := self.acts_as:
+        if who := self._who(repo):
             try:
                 return await asyncio.to_thread(acting.token, who)
             except acting.ActingError as err:
@@ -1208,6 +1213,10 @@ class GitHub:
             return await apps().token(repo, permissions)
         except GitHubAppError as err:
             raise app_failed(err, permissions) from err
+
+    async def about(self, repo: str) -> dict[str, Any]:
+        """What GitHub says of the repo itself, such as its description, language and last push."""
+        return await self._github(repo, READ_CODE, "GET", f"/repos/{repo}") or {}
 
     async def tree(self, repo: str) -> dict[str, Any]:
         """The default branch's files as GitHub lists them: `tree` holds each entry's path and type, and `truncated`
@@ -1445,7 +1454,7 @@ class GitHub:
                 raise CodeHostSettingError(
                     f"the run changed {', '.join(change.files)}, and Muxxy may not change a workflow file: {why}. "
                     "Then retry the task",
-                    fix_at=None if self.acts_as else "github_app",
+                    fix_at=None if self._who(repo) else "github_app",
                 )
             if not await approved(change):
                 raise ApprovalNeeded(change, branch, base)

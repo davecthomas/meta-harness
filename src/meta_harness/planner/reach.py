@@ -6,7 +6,10 @@ A goal acts with what its operator can already do on GitHub, so this list is wha
 in: every repo they can push to, with no installation by an org owner and no entry in the repo registry. A
 repo they can only read is listed as read-only: it can be read, and no task may change it.
 
-The list is GitHub's own answer, read with the operator's token and held for a short time, since a picker asks
+A Muxxy dev's list also holds Muxxy's own repo, which their role opens to them and the GitHub App reads and writes
+for them (dev_repo.py). GitHub says nothing of their access to it.
+
+The rest of the list is GitHub's own answer, read with the operator's token and held for a short time, since a picker asks
 for it as the operator types. `?refresh=1` reads it again. A read that fails is retried by the HTTP client
 before anything is said; when it still fails, the last good list is served with its age, and the reason.
 """
@@ -21,7 +24,7 @@ import httpx
 from fastapi import Depends, FastAPI, Query
 
 from meta_harness import acting, fallback, github_user, owners, passes
-from meta_harness.planner import github_api
+from meta_harness.planner import dev_repo, github_api, muxxy_devs
 
 SETTING = "MH_REACHABLE_REPOS_SECONDS"
 DEFAULT_SECONDS = 600
@@ -85,7 +88,7 @@ async def reachable(
     """
     held = _held.get(identity)
     if held and not refresh and time.time() - held[0] < hold_seconds():
-        return _answer(identity, held, False, None)
+        return await _whole(identity, held, False, None)
     token = github_api.token_of(identity)
     if token is None:
         raise github_user.GitHubUserError("you have not connected GitHub. Connect it in Settings", reconnect=True)
@@ -97,10 +100,10 @@ async def reachable(
             _held.pop(identity, None)
             raise
         if held:
-            return _answer(identity, held, True, str(err))
+            return await _whole(identity, held, True, str(err))
         raise
     _held[identity] = (time.time(), repos)
-    answer = _answer(identity, _held[identity], False, None)
+    answer = await _whole(identity, _held[identity], False, None)
     await asyncio.to_thread(github_api.save_reached, identity, answer["owners"], repos)
     return answer
 
@@ -164,7 +167,7 @@ async def offered(identity: str, transport: httpx.AsyncBaseTransport | None = No
     if age >= hold_seconds() and identity not in _reading:
         _reading.add(identity)
         passes.once("reachable repos", _read_behind(identity, transport), everywhere=True)
-    return _answer(identity, held, False, None)
+    return await _whole(identity, held, False, None)
 
 
 def _owner(repo: dict[str, Any]) -> str:
@@ -197,6 +200,20 @@ def _answer(identity: str, held: tuple[float, list[dict[str, Any]]], stale: bool
     }
 
 
+async def _whole(
+    identity: str, held: tuple[float, list[dict[str, Any]]], stale: bool, why: str | None
+) -> dict[str, Any]:
+    """`_answer`, with Muxxy's own repo in it for a Muxxy dev (dev_repo.py), whatever owners they chose and whatever
+    GitHub says of their own access to it. It stands where its last push puts it."""
+    answer = _answer(identity, held, stale, why)
+    if not await asyncio.to_thread(dev_repo.given, identity):
+        return answer
+    own = await dev_repo.entry()
+    others = [repo for repo in answer["repos"] if repo["name"].lower() != own["name"].lower()]
+    before = next((i for i, repo in enumerate(others) if repo["pushed_at"] < own["pushed_at"]), len(others))
+    return {**answer, "repos": [*others[:before], own, *others[before:]]}
+
+
 def own_access() -> bool:
     """Whether the console user asking reads GitHub with their own access alone, so the registry opens no repo to
     them. An operator's key, and a deployment with no GitHub sign-in set up, read the registry as before."""
@@ -218,7 +235,10 @@ async def repos_of(
 
 
 def can_push(identity: str, repo: str) -> bool | None:
-    """Whether the operator's held list says they can push to the repo; None when no list is held."""
+    """Whether the operator's held list says they can push to the repo; None when no list is held. A Muxxy dev can
+    push to Muxxy's own repo by their role."""
+    if muxxy_devs.on_muxxy([repo]) and dev_repo.given(identity):
+        return True
     held = _held.get(identity)
     if not held:
         return None

@@ -240,13 +240,17 @@ def check_new(goal: NewGoal) -> None:
         raise Invalid("start_after names a goal more than once")
 
 
-def _check_holder(conn: psycopg.Connection, owner: str, repos: list[str]) -> None:
+def _check_holder(conn: psycopg.Connection, owner: str, repos: list[str], held: list[str] | None = None) -> None:
     """Refuses repos the goal's owner may not hold: Muxxy's own, for an owner who is no Muxxy dev
-    (planner/muxxy_devs.py). Raises GoalError."""
+    (planner/muxxy_devs.py), and Muxxy's own beside another for any person's goal. A goal Muxxy runs on itself works
+    as the GitHub App in every repo, so it may. held: the repos the goal has now, so sending them again as they are
+    is never refused for the pair. Raises GoalError."""
     from meta_harness.planner import muxxy_devs
 
     if not muxxy_devs.may_hold(conn, owner, repos):
         raise GoalError(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
+    if repos != held and not owners.is_system(owner) and (why := muxxy_devs.why_not_together(repos)):
+        raise Invalid(why)
 
 
 def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
@@ -577,7 +581,7 @@ def update(
         if stage_was is not ANY_STAGE and row["stage"] != stage_was:
             return _goal(row), {}
         if "repos" in fields:
-            _check_holder(conn, owners.owner_of(row), list(fields["repos"] or []))
+            _check_holder(conn, owners.owner_of(row), list(fields["repos"] or []), list(row["repos"] or []))
         # autonomy and auto_merge say one thing between them: full is auto_merge on. Whichever is sent sets
         # the other, so an older caller that only knows auto_merge still moves the goal between the levels.
         row["autonomy"] = autonomy_of(row)

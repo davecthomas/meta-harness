@@ -1728,13 +1728,17 @@ def create_app(
         "Press Connect GitHub, then create the goal again"
     )
 
-    async def goal_repos(names: list[str], who: str) -> list[str]:
+    async def goal_repos(names: list[str], who: str, together: bool = True) -> list[str]:
         """The repos a goal may name, each spelled as the registry or GitHub spells it: one in the registry, or
         one the operator can push to with their own GitHub connection. 422 names each other one and what to do.
         Muxxy's own repo is named only by a Muxxy dev or an admin (muxxy_devs.may_name): 403 for anyone else.
-        An operator's key is the deployment's own, and may name it."""
+        An operator's key is the deployment's own, and may name it. A goal that names it names no other
+        (muxxy_devs.why_not_together): 422, for whoever asks. together: False for a list that is no one goal's,
+        such as a person's default repos."""
         if owners.asking() is not None and not await asyncio.to_thread(muxxy_devs.may_name, names, who):
             raise inbound.NotAllowed(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
+        if together and (why := muxxy_devs.why_not_together(names)):
+            raise errors.YoursToFix(why)
         found: list[str] = []
         unknown: list[str] = []
         reachable: dict[str, str] | None = None
@@ -1966,7 +1970,7 @@ def create_app(
         except code_hosts.CodeHostError as err:
             raise errors.NotThere(str(err)) from err
         # The rest of this request reads and writes the pull request as the goal's operator, when it has one.
-        work.current().acting(await asyncio.to_thread(acting.of_goal, task.get("goal_id"))).begin()
+        work.current().acting(await asyncio.to_thread(acting.of_task_row, task)).begin()
         return task, repo, number
 
     async def retry_as(task_id: str, who: str) -> None:
@@ -2251,7 +2255,7 @@ def create_app(
     async def save_my_settings(body: settings.UserSettings, who: str = Depends(operator)) -> dict:
         """Save the signed-in user's own settings. Each user writes only their own row. A default repo is one a
         goal of theirs could name: in the registry, or one they can push to with their own connection."""
-        body.planner.repos = await goal_repos(body.planner.repos, who)
+        body.planner.repos = await goal_repos(body.planner.repos, who, together=False)
         # A repo's settings are kept by its name in lower case, as the registry reads names.
         body.overrides.repos = {name.strip().lower(): value for name, value in body.overrides.repos.items()}
         mine = body.overrides.model_dump(mode="json")
@@ -2499,7 +2503,7 @@ def create_app(
         labels = list(dict.fromkeys([name.strip() for name in [*body.labels, body.label or ""] if name.strip()]))
         if not labels and not body.refs:
             return {"needs": []}
-        missing = await asyncio.to_thread(needs.missing_scopes, {"acts_as": who})
+        missing = await asyncio.to_thread(needs.missing_scopes, {"acts_as": who, "owner": who, "repos": body.repos})
         if github_user.WORKFLOW_SCOPE not in missing:
             return {"needs": []}
         names = await readable(body.repos, who)

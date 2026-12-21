@@ -170,10 +170,10 @@ def test_a_goal_on_muxxys_own_repo_is_held_only_by_a_muxxy_dev_whatever_route_gi
         with pytest.raises(
             store.GoalError, match="Only a Muxxy dev can start or change a goal that works on acme/muxxy"
         ):
-            store.update(conn, goal["id"], repos=[REPO, OWN])
+            store.update(conn, goal["id"], repos=[OWN])
         conn.execute("UPDATE planner.goal SET owner = 'pat@example.com' WHERE id = %s", (goal["id"],))
-        changed, _ = store.update(conn, goal["id"], repos=[REPO, OWN])
-    assert OWN in changed["repos"]
+        changed, _ = store.update(conn, goal["id"], repos=[OWN])
+    assert changed["repos"] == [OWN]
 
 
 def test_only_a_muxxy_dev_runs_or_adds_an_issue_on_a_goal_on_muxxys_own_repo_though_they_own_it(world, monkeypatch):  # noqa: F811

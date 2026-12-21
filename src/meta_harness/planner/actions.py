@@ -17,7 +17,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from meta_harness import display, fallback, github_user, outside, shown
+from meta_harness import acting, display, fallback, github_user, outside, shown
 from meta_harness import said as plain_words
 from meta_harness.health import destination
 from meta_harness.health import store as health_store
@@ -904,11 +904,13 @@ def for_goal(
             wanted.append({"what": "", "ref": "", "action": "approve_plan"})
     by_id = {task["id"]: task for task in tasks}
     held = []
+    # Whose connection the goal uses, read once: the GitHub App when it is nobody's, so none can be reconnected.
+    acts_as = acting.of(goal)
     # The issues held for the workflow permission, which the connection lacks: the one need for it answers them.
     for_scope = [
         link["ref"]
         for link in links
-        if (github_user.WORKFLOW_SCOPE in (missing or []) or acts_as_app(goal))
+        if (github_user.WORKFLOW_SCOPE in (missing or []) or not acts_as)
         and link.get("state") == "open"
         and not link.get("task_id")
         and link.get("held_kind") == "access"
@@ -983,8 +985,8 @@ def for_goal(
         choose = {"what": statuses_said(undecided, goal, plan), "ref": "", "action": "choose_issues"}
         found.insert(0, {**choose, "task_id": "", "pr_url": ""})
     # A connection lacking a scope Muxxy asks for: one need for each, whatever the goal's autonomy.
-    found = for_scopes(missing or [], for_scope, goal) + found
-    if for_scope and acts_as_app(goal):
+    found = for_scopes(missing or [], for_scope, acts_as) + found
+    if for_scope and not acts_as:
         found.insert(0, for_app(for_scope, app_page if app_page is not None else destination.GITHUB_APP))
     # A base branch that fails its checks, which this goal's operator is asked to have fixed (base_fix.py).
     found += for_bases(bases or [])
@@ -1197,11 +1199,10 @@ def stuck_said(names: list[str]) -> str:
     return f"This goal is stuck: Muxxy has no next step for {which}. Muxxy logged this as its own error."
 
 
-def for_scopes(missing: list[str], held: list[str], goal: dict) -> list[dict]:
-    """One need for each scope the connection lacks, from the scopes (`github_user.missing_scopes`) and the refs
-    of the goal's issues held for the permission. Its button opens GitHub's approval page. `signature` names
+def for_scopes(missing: list[str], held: list[str], who: str) -> list[dict]:
+    """One need for each scope the connection of `who` lacks, from the scopes (`github_user.missing_scopes`) and the
+    refs of the goal's issues held for the permission. Its button opens GitHub's approval page. `signature` names
     the connection and the scope, so the same need of a person's several goals is one (needs.gather_both)."""
-    who = goal.get("acts_as") or ""
     found = []
     for scope in missing:
         issues = list(held) if scope == github_user.WORKFLOW_SCOPE else []
@@ -1218,11 +1219,6 @@ def for_scopes(missing: list[str], held: list[str], goal: dict) -> list[dict]:
             }
         )
     return found
-
-
-def acts_as_app(goal: dict) -> bool:
-    """Whether the goal acts as the GitHub App: no person's connection is named, so none can be reconnected."""
-    return not str(goal.get("acts_as") or "").strip()
 
 
 def for_app(held: list[str], page: str) -> dict:
@@ -1250,7 +1246,7 @@ def for_new_goal(paths: dict[str, list[str]], missing: list[str], who: str) -> l
     held = [ref for ref, found in paths.items() if code_hosts.workflow_files(found)]
     if not held:
         return []
-    [need] = for_scopes([github_user.WORKFLOW_SCOPE], held, {"acts_as": who})
+    [need] = for_scopes([github_user.WORKFLOW_SCOPE], held, who)
     return [
         {
             **need,

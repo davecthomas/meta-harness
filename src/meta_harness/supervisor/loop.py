@@ -244,7 +244,7 @@ class Supervisor:
         # The tasks whose issue left their goal: for each of them, its goal has ended (rules.GOALS "left").
         left = await asyncio.to_thread(membership.gone, found)
         for task in found:
-            work.current().acting(await asyncio.to_thread(acting.of_goal, task.get("goal_id"))).begin()
+            work.current().acting(await asyncio.to_thread(acting.of_task_row, task)).begin()
             result.looked_at += 1
             try:
                 goal = await self._goal(task.get("goal_id"), goals)

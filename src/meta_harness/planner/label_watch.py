@@ -40,7 +40,7 @@ from typing import Any
 
 from meta_harness import db, github_user, goal_repos, owners, passes, work
 from meta_harness.events.client import Events
-from meta_harness.planner import epics, planning, reach, repo_pick, store, watch
+from meta_harness.planner import epics, muxxy_devs, planning, reach, repo_pick, store, watch
 from meta_harness.planner import repos as registered
 from meta_harness.planner.sweep import SweepResult, goal_tracker
 from meta_harness.planner.tracker import Issue, Tracker
@@ -155,9 +155,11 @@ async def look(hooks: Hooks, goal: dict) -> Looked:
 
 async def _watch_goal(hooks: Hooks, goal: dict) -> Looked:
     limit = list((goal.get("watch") or {}).get("repos") or [])
+    # A goal on Muxxy's own repo that acts as the GitHub App has no account to search as. It works in no other repo.
+    alone = [] if work.current().acts_as else [name for name in goal["repos"] if muxxy_devs.on_muxxy([name])]
     tracker = goal_tracker(hooks.tracker, goal)
     try:
-        issues = await epics.without(await tracker.list_labeled(goal["label"], limit))
+        issues = await epics.without(await tracker.list_labeled(goal["label"], limit or alone))
     except TrackerError as err:
         problem = f"{goal['label']}: the issues with the label could not be read: {err}"
         hooks.swept(goal["id"], [problem], source=SOURCE)
@@ -369,7 +371,9 @@ async def _place(goal: dict, issue: Issue, limit: list[str], writable: _Writable
     held = "it names no repo, and none of the repos its owner can push to was picked for it"
     if again and len(works_in) == 1:
         return Placed(one) if one else Placed("", held=held)
-    picked = await repo_pick.place(goal, issue, [r for r in await writable.repos() if _has(pushable, str(r["name"]))])
+    # A repo the goal cannot add beside the ones it works in is not offered (muxxy_devs.why_not_together).
+    fits = [name for name in pushable if not muxxy_devs.why_not_together([*works_in, name])]
+    picked = await repo_pick.place(goal, issue, [r for r in await writable.repos() if _has(fits, str(r["name"]))])
     if picked is not None:
         return Placed(picked[0], reason=picked[1])
     return Placed(one) if one else Placed("", held=held)

@@ -105,7 +105,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from meta_harness import db, errors, goal_repos, outbound, outside, remote
+from meta_harness import acting, db, errors, goal_repos, outbound, outside, remote
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers import jira
@@ -219,7 +219,7 @@ async def sweep_goal(
 ) -> SweepResult:
     """One sweep of a goal, as the module says. sizer sizes each issue before it becomes a task; None: none is
     sized, and every issue runs as it did before sizing."""
-    work.current().acting(goal.get("acts_as")).begin()
+    work.current().acting(await asyncio.to_thread(acting.of, goal)).begin()
     # The goal's tracker, for its repos and what it told the tracker (its Jira project): every call below is its.
     tracker = goal_tracker(tracker, goal)
     result = SweepResult(goal["id"])
@@ -328,7 +328,7 @@ async def follow_up_goal(
     left open. A tracker that is told how tasks go is told what changed. An ended goal files the follow-ups of
     its merged pull requests that are not filed yet (_files_follow_ups). late: this is the day's look that files
     those of the goals that ended longer ago too. Nothing is taken in, and no task or goal changes status."""
-    work.current().acting(goal.get("acts_as")).begin()
+    work.current().acting(await asyncio.to_thread(acting.of, goal)).begin()
     # Every connected tracker: a finding raised again goes on the open follow-up that holds it, in any tracker.
     connected = tracker
     tracker = goal_tracker(tracker, goal)

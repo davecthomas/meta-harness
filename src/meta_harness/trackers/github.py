@@ -4,6 +4,7 @@ An issue's ref is `github:<owner>/<repo>#<number>`. Every call goes through the 
 `issues: read` to read and `issues: write` to create, comment or close.
 """
 
+import asyncio
 import logging
 import re
 from dataclasses import replace
@@ -180,7 +181,8 @@ class GitHubTracker:
         """The open issues with the label. With a limit of repos, one list call for each repo. With none, one
         search for each account of the repos the work's owner can push to, keeping only issues in those repos:
         an issue in a repo the owner cannot push to never reaches the goal. Searches are spaced by the turn's
-        spacer; list calls are not."""
+        spacer; list calls are not. Muxxy's own repo is listed by itself for a Muxxy dev, since the App reads it for
+        them and a search made as the App would leave out their other repos."""
         if repos:
             return [issue for repo in repos for issue in await self.list_open(repo, label)]
         from meta_harness import work
@@ -196,10 +198,13 @@ class GitHubTracker:
         pushable = {
             str(r["name"]).lower(): str(r["name"]) for r in offered.get("repos") or [] if r.get("access") == "write"
         }
+        by_app = [name for name in pushable.values() if not await asyncio.to_thread(acting.for_repo, who, name)]
+        for name in by_app:
+            del pushable[name.lower()]
         accounts: dict[str, str] = {}
         for name in pushable.values():
             accounts.setdefault(name.split("/")[0].lower(), name)
-        found: list[Issue] = []
+        found: list[Issue] = [issue for name in by_app for issue in await self.list_open(name, label)]
         for repo in accounts.values():
             account = repo.split("/")[0]
             for item in await self._search(

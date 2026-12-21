@@ -54,6 +54,8 @@ NOT_YOURS = (
     "Only a Muxxy dev can start or change a goal that works on {repo}, Muxxy's own repo. A sysadmin can make you "
     "one on the Users page"
 )
+# Why a goal that names Muxxy's own repo names no other.
+ONE_REPO = "A goal that works on {repo}, Muxxy's own repo, works on no other repo. Start another goal for {others}"
 
 
 # An author no tracker names, such as a Jira reporter whose profile hides their email, or whoever wrote an issue that is
@@ -467,6 +469,17 @@ def may_hold(conn: Any, owner: str, repos: Iterable[str]) -> bool:
     from meta_harness import owners
 
     return not on_muxxy(repos) or owners.is_system(owner) or users.is_muxxy_dev(conn, owner)
+
+
+def why_not_together(repos: Iterable[str]) -> str:
+    """Why a goal may not work in all of these repos: Muxxy's own is among them with another. What to do comes with
+    it. "" when it may. A goal has one GitHub access for all its repos (acting.of), and on Muxxy's own that is not
+    the one its owner has elsewhere."""
+    named = list(dict.fromkeys(repos))
+    others = [name for name in named if not on_muxxy([name])]
+    if not others or len(others) == len(named):
+        return ""
+    return ONE_REPO.format(repo=own_repo(), others=", ".join(others))
 
 
 def check_reader(conn: Any, goal_id: str) -> None:

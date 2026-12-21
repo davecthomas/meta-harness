@@ -500,12 +500,14 @@ def test_the_scopes_a_goals_connection_lacks_are_read_from_its_row(monkeypatch, 
     monkeypatch.setattr(github_user, "settings", lambda: github_user.Settings("cid", "shh", "key"))
     monkeypatch.setattr(github_api, "row_of", row_of)
 
-    assert needs.missing_scopes({"acts_as": "dave"}) == missing
+    assert needs.missing_scopes({"acts_as": "dave", "repos": ["acme/web"]}) == missing
     assert asked == ["dave"]
     # A goal that acts as the GitHub App has no connection to lack a scope, and no row is read for it.
-    assert needs.missing_scopes({"acts_as": None}) == [] and asked == ["dave"]
+    assert needs.missing_scopes({"acts_as": None, "repos": ["acme/web"]}) == [] and asked == ["dave"]
     monkeypatch.setattr(github_user, "settings", lambda: None)
-    assert needs.missing_scopes({"acts_as": "dave"}) == [], "a deployment with no GitHub connections"
+    assert needs.missing_scopes({"acts_as": "dave", "repos": ["acme/web"]}) == [], (
+        "a deployment with no GitHub connections"
+    )
 
 
 def test_a_github_permission_need_is_served_only_to_the_person_whose_connection_lacks_it():
@@ -513,7 +515,7 @@ def test_a_github_permission_need_is_served_only_to_the_person_whose_connection_
     the person who presses it, so for anyone else it changed nothing and the need stayed."""
     from meta_harness import work
 
-    goal = {"id": "g-1", "acts_as": "Dave@example.com", "owner": "dave@example.com"}
+    goal = {"id": "g-1", "acts_as": "Dave@example.com", "owner": "dave@example.com", "repos": ["acme/web"]}
     grant = {"action": "grant_github", "ref": "", "task_id": "", "signature": "github_scope:dave@example.com:workflow"}
     budget = {"action": "raise_budget", "ref": "", "task_id": ""}
 

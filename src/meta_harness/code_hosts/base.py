@@ -314,6 +314,10 @@ class CodeHost(Protocol):
     # Raises CodeHostError unless repo is owner/name with a GitHub App, or a local bare git repo the deployment allows.
     def check_repo(self, repo: str) -> None: ...
 
+    # What the host says of the repo itself: its full_name, description, private, default_branch, language and
+    # pushed_at.
+    async def about(self, repo: str) -> dict[str, Any]: ...
+
     # The default branch's files: `tree` holds each entry's path and type, and `truncated` says the list was cut.
     async def tree(self, repo: str) -> dict[str, Any]: ...
 

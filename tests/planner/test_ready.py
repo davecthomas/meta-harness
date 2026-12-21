@@ -294,7 +294,7 @@ def test_a_project_with_no_pickup_status_takes_in_nothing_and_needs_you_says_why
 def test_only_a_sysadmin_is_asked_to_choose_a_pickup_status():
     """Issue trackers is a sysadmin's page: anyone else is asked nothing they cannot do there."""
     choose, approve = {"action": actions.CHOOSE_PICKUP}, {"action": "approve_plan"}
-    goal = {"acts_as": "ana@example.com", "owner": "ana@example.com"}
+    goal = {"acts_as": "ana@example.com", "owner": "ana@example.com", "repos": ["acme/web"]}
 
     with Work.as_user("ana@example.com").run():
         assert needs.for_reader(goal, [choose, approve]) == [approve]

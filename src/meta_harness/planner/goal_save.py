@@ -26,6 +26,7 @@ from meta_harness.planner import (
     goal_edits,
     issue_repo,
     membership,
+    muxxy_devs,
     plan_review,
     self_healing,
     store,
@@ -150,6 +151,7 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
                     checked_new = await hooks.goal_repos(new, who)
                     kept = [name for name in fields["repos"] if name.lower() in have]
                     fields["repos"] = [*kept, *checked_new]
+                    unreachable = muxxy_devs.why_not_together(fields["repos"]) or None
                 except (errors.YoursToFix, errors.SettingError) as err:
                     unreachable = str(err)
         return fields, unreachable

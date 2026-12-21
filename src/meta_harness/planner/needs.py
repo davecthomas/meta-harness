@@ -36,7 +36,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import access_levels, db, github_user, kept, outside, owners
+from meta_harness import access_levels, acting, db, github_user, kept, outside, owners
 from meta_harness import said as plain_words
 from meta_harness.health import destination
 from meta_harness.planner import membership
@@ -68,7 +68,7 @@ def missing_scopes(goal: dict) -> list[str]:
     """The scopes in `github_user.SCOPE` that the GitHub connection the goal acts as lacks. None for a goal that
     acts as the GitHub App, for one whose operator has no working connection (that is another need), and for a
     deployment with no connection feature."""
-    who = goal.get("acts_as") or ""
+    who = acting.of(goal)
     if not who or github_user.settings() is None:
         return []
     from meta_harness.planner import github_api
@@ -84,7 +84,7 @@ def app_page(goal: dict) -> str:
     Empty for a goal that names a person's connection, when no App is configured or when its page cannot be read."""
     from meta_harness import github_app
 
-    if not actions.acts_as_app(goal):
+    if acting.of(goal):
         return ""
     try:
         if not github_app.apps_from_env():
@@ -109,7 +109,7 @@ def for_reader(goal: dict, found: list[dict], tasks: list[dict] | None = None) -
     """The goal's needs that the person reading them can answer. One who may only read the goal is asked nothing,
     such as a sysadmin reading another user's goal, whose needs are its owner's, and one who may approve its changes
     but not change it is asked only for those approvals (actions.approves, by the goal's tasks). A need for a GitHub
-    permission is theirs only when the goal acts as their connection (`acts_as`). Its button connects the GitHub
+    permission is theirs only when the goal acts as their connection (acting.of). Its button connects the GitHub
     account of whoever presses it. For anyone else that changes nothing, and the need stays (First principles 6). A
     project's pick-up status is chosen only by a sysadmin, in Issue trackers: the goal's plan tells anyone else why it
     waits (actions.PICKUP_SAID). Work that names nobody, such as the planner's watch, reads every need."""
@@ -125,7 +125,7 @@ def for_reader(goal: dict, found: list[dict], tasks: list[dict] | None = None) -
     # Choosing a pick-up status is a change of the trackers configuration.
     if not owners.changes_area("trackers"):
         found = [need for need in found if need["action"] != actions.CHOOSE_PICKUP]
-    if str(goal.get("acts_as") or "").strip().lower() == reader.strip().lower():
+    if acting.of(goal).strip().lower() == reader.strip().lower():
         return found
     # The GitHub App's permission page (a `link`) is the same for every reader.
     return [need for need in found if need["action"] != "grant_github" or need.get("link")]
