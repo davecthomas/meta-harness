@@ -14,7 +14,7 @@ import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { Said } from "../../components/Said";
 import type { Run } from "../../action";
-import { useNeedsYou } from "../overview/needsYou";
+import { useTaskLink } from "../overview/needsYou";
 import { Offered } from "../../access";
 
 // The Task Manager, at the head of a task's page: who has the task, what the Task Manager saw, and for a task
@@ -121,8 +121,7 @@ function movesFor(task: Task): Record<string, Move> {
 // need for this task opens, so nothing is drawn for a reader with no such need.
 const OPEN_APP = "install_app";
 function OpenApp({ task }: { task: Task }) {
-  const { items } = useNeedsYou();
-  const page = items?.find(({ need }) => need.task_id === task.id && need.action === "grant_github")?.need.link;
+  const page = useTaskLink(task.id);
   const label = task.standing?.labels?.[OPEN_APP];
   if (!page || !label) return null;
   const first = task.standing?.recommended === OPEN_APP;

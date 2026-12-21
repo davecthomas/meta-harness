@@ -26,6 +26,7 @@ be stuck. The planner's `watch` pass reads the whole list on a pace and tells ea
 
 import asyncio
 import contextvars
+import functools
 import json
 import logging
 import threading
@@ -134,21 +135,6 @@ def _held_for_access(conn: Any, goal_id: str | None = None) -> list[str]:
     return [str(found) for (found,) in rows]
 
 
-def _tasks_for_sysadmins(tasks: Any) -> set[str]:
-    """The goals with a task that waits for a sysadmin (rules.FOR_SYSADMIN), whoever owns them. None while the Task API
-    does not answer: the rest of the list is still the answer."""
-    try:
-        waiting = tasks.held_by("operator")
-    except Exception as err:  # noqa: BLE001 - the needs already read are still the answer
-        log.warning("could not read the tasks that wait for a sysadmin: %s", err, extra={"problem": "outside"})
-        return set()
-    return {
-        str(task["goal_id"])
-        for task in waiting
-        if task.get("goal_id") and (task.get("standing") or {}).get("situation") in rules.FOR_SYSADMIN
-    }
-
-
 def left_to_sysadmin(goal: dict, tasks: list[dict]) -> str:
     """What the goal has that waits for a sysadmin, or "" for nothing: an issue that waits until the GitHub App may
     change a workflow file (WORKFLOWS), a task that stopped on what the App lacks (THE_APP), or a pull request that
@@ -163,19 +149,24 @@ def left_to_sysadmin(goal: dict, tasks: list[dict]) -> str:
         return WORKFLOWS if _held_for_access(conn, goal["id"]) else ""
 
 
-def sysadmins_part(listed: set[str], tasks: Any) -> list[dict]:
+def sysadmins_part(listed: set[str], waiting: list[dict]) -> list[dict]:
     """What a sysadmin alone gives (for_sysadmins) in each open goal outside the sysadmin's own list (`listed`), such as
     one of a user who works through the GitHub App: its owner is not asked, so without this nobody would be. Read as
-    the deployment's own work, and only these needs of the goal's are kept."""
+    the deployment's own work, and only these needs of the goal's are kept. waiting: every task that waits on a person,
+    which the list has read already. A sysadmin's holds every user's, and no other task of a goal decides these needs,
+    so this asks the Task API nothing."""
+    stopped: dict[str, list[dict]] = {}
+    for task in waiting:
+        if task.get("goal_id") and (task.get("standing") or {}).get("situation") in rules.FOR_SYSADMIN:
+            stopped.setdefault(str(task["goal_id"]), []).append(task)
     found: list[dict] = []
     with FOR_SYSADMINS.run():
-        stopped = _tasks_for_sysadmins(tasks)
         with db.session(autocommit=True) as conn:
-            waiting = sorted({*_held_for_access(conn), *stopped} - listed)
-            goals = [store.get(conn, goal_id) for goal_id in waiting]
+            goals = [store.get(conn, goal_id) for goal_id in sorted({*_held_for_access(conn), *stopped} - listed)]
         for goal in goals:
             if asks_of(goal) and not acting.of(goal):
-                found += [need for need in _goal_part(goal, tasks)[0] if for_sysadmins(need)]
+                theirs, _ = _needs_part(goal, functools.partial(stopped.get, goal["id"], []))
+                found += [need for need in theirs if for_sysadmins(need)]
     return found
 
 
@@ -463,23 +454,25 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
                 its_needs, its_held = part.result()
                 found += its_needs
                 held += its_held
+    # Read once, for the tasks of no goal and for what waits for a sysadmin.
+    waiting: list[dict] = []
+    try:
+        waiting = tasks.held_by("operator")
+    except Exception as err:  # noqa: BLE001 - the goals' needs are still the answer
+        log.warning(
+            "could not read the tasks of no goal that wait on the operator: %s", err, extra={"problem": "outside"}
+        )
     if owners.asking_admin():
-        found += sysadmins_part({goal["id"] for goal in goals}, tasks)
+        found += sysadmins_part({goal["id"] for goal in goals}, waiting)
     try:
         for task in tasks.held_by("outside"):
             if not task.get("goal_id") and (system := held_by(task)):
                 held.append(_waits(system, "open_task", task.get("title") or task["id"], None, task_id=task["id"]))
     except Exception as err:  # noqa: BLE001 - the needs are still the answer
         log.info("the tasks of no goal that an outage holds could not be read, and are read again: %s", err)
-    try:
-        alone = [t for t in tasks.held_by("operator") if not t.get("goal_id")]
-    except Exception as err:  # noqa: BLE001 - the goals' needs are still the answer
-        log.warning(
-            "could not read the tasks of no goal that wait on the operator: %s", err, extra={"problem": "outside"}
-        )
-        alone = []
-    for task in alone:
-        found += [{**need, "goal": ""} for need in actions.for_task(task)]
+    for task in waiting:
+        if not task.get("goal_id"):
+            found += [{**need, "goal": ""} for need in actions.for_task(task)]
     if events is not None:
         try:
             found += [{**need, "goal": ""} for need in actions.for_settings(settings_reports(events))]
@@ -501,13 +494,14 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     return [{**need, "key": key_of(need), "said": actions.said_of(need)} for need in found], apart
 
 
-def _goal_part(goal: dict, tasks: Any) -> tuple[list[dict], list[dict]]:
-    """One goal's part of gather_both: its needs, each with the goal's title, and the work an outside system holds
-    of it. A goal that cannot be read is logged and has no part, so the other goals' needs are still listed."""
+def _needs_part(goal: dict, read: Callable[[], list[dict]]) -> tuple[list[dict], list[dict] | None]:
+    """One goal's needs, each with the goal's title, and the goal's current tasks they are worked out from. read: reads
+    those tasks. A goal that cannot be read is logged and has no needs and None, so the other goals' are still
+    listed."""
     title = goal.get("title") or (goal.get("statement") or "")[:120]
     try:
-        its_tasks = membership.current(tasks.list(None, goal["id"], None))
-        needs = of_goal(goal, its_tasks)
+        its_tasks = membership.current(read())
+        return [{**need, "goal": title} for need in of_goal(goal, its_tasks)], its_tasks
     except Exception as err:  # noqa: BLE001 - one goal's trouble does not hide the others' needs
         # Most often the task API did not answer.
         log.warning(
@@ -517,13 +511,21 @@ def _goal_part(goal: dict, tasks: Any) -> tuple[list[dict], list[dict]]:
             err,
             extra={"problem": "outside"},
         )
+        return [], None
+
+
+def _goal_part(goal: dict, tasks: Any) -> tuple[list[dict], list[dict]]:
+    """One goal's part of gather_both: its needs, and the work an outside system holds of it. A goal that cannot be read
+    has no part (_needs_part)."""
+    found, its_tasks = _needs_part(goal, functools.partial(tasks.list, None, goal["id"], None))
+    if its_tasks is None:
         return [], []
     held: list[dict] = []
     try:
         held = waiting_of_goal(goal, its_tasks)
     except Exception as err:  # noqa: BLE001 - the needs are still the answer
         log.info("goal %s: what an outage holds of it could not be read, and is read again: %s", goal["id"], err)
-    return [{**need, "goal": title} for need in needs], held
+    return found, held
 
 
 def unmoved_part(events: Any) -> list[dict]:
