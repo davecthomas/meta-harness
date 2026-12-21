@@ -232,14 +232,29 @@ def may_cancel_tasks(goal: dict) -> bool:
     return owners.may_stop(goal) and goal.get("status") not in ENDED and muxxy_devs.works_on_muxxy(goal)
 
 
-def moves(goal: dict) -> list[str]:
+# The moves that put a goal back to work: a goal that may not work now (muxxy_devs.may_work) offers none of them.
+PUTS_TO_WORK = frozenset(
+    {"start", "resume", "reopen", "raise_budget", "build", "improve_document", "plan_document", "plan_build_document"}
+)
+
+
+def moves(goal: dict, may_work: bool | None = None) -> list[str]:
     """The moves whoever is asking may make with the goal now, best first: every move its state allows for
     whoever may change it (owners.may_change), Stop for one who may stop it (stoppable) and the cancel of its tasks for
     one who may do that (may_cancel_tasks), and none for anyone else. A
     goal offers no approval: one who may approve its changes approves them on its tasks (tasks/service.py), and reads
-    the goal. The goal's `access`, when its row carries it (owners.give), is their level."""
+    the goal. The goal's `access`, when its row carries it (owners.give), is their level.
+
+    A goal that may not work now (muxxy_devs.may_work: its owner is no longer a Muxxy dev) offers no move that puts
+    it back to work (PUTS_TO_WORK), since the save refuses each. may_work: the answer, when the caller read it for
+    a list of goals (`give`); asked here when left out."""
     if owners.access_of(goal) == access_levels.CHANGE:
-        return for_goal(goal)
+        offered = for_goal(goal)
+        if not PUTS_TO_WORK.intersection(offered):
+            return offered
+        if may_work is None:
+            may_work = muxxy_devs.may_work(goal)
+        return offered if may_work else [move for move in offered if move not in PUTS_TO_WORK]
     halts = (("stop", stoppable), ("cancel_tasks", may_cancel_tasks))
     return [move for move, may in halts if may(goal)]
 
@@ -315,9 +330,10 @@ def give(goals: list[dict]) -> None:
     viewer may change it, which every list of their own goals holds to), `budget_alert`, and `ended`, which says the
     page shows an ended goal. Called after the goal's cost is on it (goal_costs), and after its `access` (owners.give),
     which both read. The planning phase is plan_pass.give's."""
+    working = muxxy_devs.may_work_each([goal for goal in goals if owners.access_of(goal) == access_levels.CHANGE])
     for goal in goals:
         goal["mine"] = owners.access_of(goal) == access_levels.CHANGE
-        goal["moves"] = moves(goal)
+        goal["moves"] = moves(goal, working.get(id(goal)))
         goal["budget_alert"] = budget_alert(goal)
         goal["ended"] = goal.get("status") in ENDED
 
