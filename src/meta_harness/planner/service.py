@@ -1742,17 +1742,20 @@ def create_app(
         "Press Connect GitHub, then create the goal again"
     )
 
-    async def goal_repos(names: list[str], who: str, together: bool = True) -> list[str]:
+    async def goal_repos(names: list[str], who: str, goal: dict | None = None, together: bool = True) -> list[str]:
         """The repos a goal may name, each spelled as the registry or GitHub spells it: one in the registry, or
         one the operator can push to with their own GitHub connection. 422 names each other one and what to do.
         Muxxy's own repo is named only by a Muxxy dev or an admin (muxxy_devs.may_name): 403 for anyone else.
-        An operator's key is the deployment's own, and may name it. A goal that names it names no other
-        (muxxy_devs.why_not_together): 422, for whoever asks. together: False for a list that is no one goal's,
-        such as a person's default repos."""
+        An operator's key is the deployment's own, and may name it. A Muxxy dev's goal adds no repo beside it
+        (muxxy_devs.why_not_together): 422, whoever asks. goal: the goal the repos are for, with its owner and the
+        repos it has; a new goal of the asker's when None. together: False for a list that is no one goal's, such as a
+        person's default repos."""
         if owners.asking() is not None and not await asyncio.to_thread(muxxy_devs.may_name, names, who):
             raise inbound.NotAllowed(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
-        if together and (why := muxxy_devs.why_not_together(names)):
-            raise errors.YoursToFix(why)
+        if together:
+            owner, held = (owners.owner_of(goal), list(goal["repos"])) if goal is not None else (who, [])
+            if why := await asyncio.to_thread(muxxy_devs.why_not_together, owner, names, held):
+                raise errors.YoursToFix(why)
         found: list[str] = []
         unknown: list[str] = []
         reachable: dict[str, str] | None = None
@@ -3475,9 +3478,8 @@ def create_app(
                 fields[clearable] = getattr(body, clearable)
         # The Self-healing system goal changes only its budget and level, and no other goal takes its label.
         sent = {*fields, *(["adversarial_review"] if review is not None else [])}
-        self_healing.refuse_change(
-            await asyncio.to_thread(load, goal_id, access_levels.CHANGE), sent, fields.get("label")
-        )
+        now = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
+        self_healing.refuse_change(now, sent, fields.get("label"))
         if "max_parallel" in fields and (why := parallel_reason(body.max_parallel)):
             raise errors.YoursToFix(why)
         # Turning merging on without naming a level moves the goal to full, so that is checked too.
@@ -3485,7 +3487,7 @@ def create_app(
         # A bad budget is the request's fault (422), not a clash with the goal's state.
         store.check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))
         if "repos" in fields:
-            fields["repos"] = await goal_repos(fields["repos"], who)
+            fields["repos"] = await goal_repos(fields["repos"], who, now)
         if fields:
             goal = await asyncio.to_thread(lambda: change(goal_id, who, **fields))
         else:

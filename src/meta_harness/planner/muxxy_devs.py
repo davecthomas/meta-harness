@@ -9,8 +9,8 @@ keys. So a goal on Muxxy's own repo is a Muxxy dev's:
 - Such a goal reads every issue no Muxxy dev wrote as an outsider's (`outsider`): the issue waits for a person to
   read it, including its raw text, and press Run as written, as an outsider's GitHub issue does on any repo. Every
   place that asks whether an issue is an outsider's asks here.
-- Such a goal names no other repo (`why_not_together`), since a Muxxy dev's works there as the GitHub App and elsewhere
-  as the dev (acting.of).
+- A Muxxy dev's goal there names no other repo (`why_not_together`), since it works there as the GitHub App and
+  elsewhere as the dev (acting.of). A sysadmin's uses their own connection on every repo, so it may name any.
 - What a person did there ends when they stop being one (former_devs.py), and nothing of theirs is pushed or merged
   (`may_hold`, run_service/repo_holder.py).
 
@@ -31,11 +31,12 @@ kept as still to be read, and each later look at the new issue, a merge's includ
 """
 
 import asyncio
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from meta_harness import db, environment, errors
+from meta_harness import access_levels, db, environment, errors
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import users
 from meta_harness.planner.tracker import Issue, outside_author
@@ -58,8 +59,19 @@ NOT_YOURS = (
     "Only a Muxxy dev can start or change a goal that works on {repo}, Muxxy's own repo. A sysadmin can make you "
     "one on the Users page"
 )
-# Why a goal that names Muxxy's own repo names no other.
-ONE_REPO = "A goal that works on {repo}, Muxxy's own repo, works on no other repo. Start another goal for {others}"
+# Why a Muxxy dev's goal cannot add these repos (`adding`): the goal works on Muxxy's own repo already, or it does not
+# and Muxxy's own is one of them. Each names only what is being added, never a repo the goal works on.
+WORKS_ON_OURS = "This goal works on Muxxy's own repo, so it works on no other repo. Start another goal for {adding}"
+ONE_REPO = "A goal that works on {repo}, Muxxy's own repo, works on no other repo. Start another goal for {adding}"
+# What Muxxy adds to its reason for the repos it picked, when the goal needed others it cannot have beside them.
+LEFT_OUT = "Start another goal for {adding}: a goal on Muxxy's own repo works on no other repo."
+# Why an issue a goal watches waits, when its work is in a repo the goal cannot add. The issue is the goal's until a
+# person removes it, and no other goal takes it before.
+APART = (
+    "This issue's work is in {repo}, and a goal on Muxxy's own repo works on no other repo. Remove the issue from this "
+    "goal, then pick it in a new goal for {repo}."
+)
+_APART = re.compile(re.escape(APART).replace(re.escape("{repo}"), r"\S+"))
 
 
 # An author no tracker names, such as a Jira reporter whose profile hides their email, or whoever wrote an issue that is
@@ -486,15 +498,70 @@ def may_work(goal: dict[str, Any]) -> bool:
         return may_hold(conn, owners.owner_of(goal), goal["repos"])
 
 
-def why_not_together(repos: Iterable[str]) -> str:
-    """Why a goal may not work in all of these repos: Muxxy's own is among them with another. What to do comes with
-    it. "" when it may. A goal has one GitHub access for all its repos (acting.of), and on Muxxy's own that is not
-    the one its owner has elsewhere."""
-    named = list(dict.fromkeys(repos))
-    others = [name for name in named if not on_muxxy([name])]
-    if not others or len(others) == len(named):
+def bound(owner: str, conn: Any = None) -> bool:
+    """Whether a goal with this owner works on Muxxy's own repo alone, or on none but others: its owner is a Muxxy dev,
+    whose goal has the App's access there and theirs elsewhere (acting.of). A sysadmin's has theirs on every repo, and
+    a goal Muxxy runs on itself has the App's on every repo. conn: the caller's connection, else one is opened."""
+    if conn is not None:
+        return users.role_of(conn, owner) == access_levels.MUXXY_DEV
+    with db.session(autocommit=True) as mine:
+        return users.role_of(mine, owner) == access_levels.MUXXY_DEV
+
+
+def _pair(repos: Iterable[str], held: Iterable[str]) -> tuple[str, list[str], list[str]] | None:
+    """Muxxy's own repo, the others and the new ones among these repos, when a new one stands beside Muxxy's own or is
+    it beside another; None when none does. held: the repos the goal has now."""
+    have = {name.lower() for name in held}
+    named = {name.lower(): name for name in repos}
+    adding = [name for key, name in named.items() if key not in have]
+    ours = [name for name in named.values() if on_muxxy([name])]
+    others = [name for name in named.values() if not on_muxxy([name])]
+    return (ours[0], others, adding) if adding and ours and others else None
+
+
+def why_not_together(owner: str, repos: Iterable[str], held: Iterable[str] = (), conn: Any = None) -> str:
+    """Why a goal with this owner may not take these repos: it is a Muxxy dev's (`bound`), and one it adds would stand
+    beside Muxxy's own repo, or is Muxxy's own and would stand beside another. What to do comes with it. "" when it
+    may. held: the repos the goal has now, so a list that adds none is never refused, whatever it holds. Reads the
+    database only for a list that makes such a pair."""
+    have = list(held)
+    if (pair := _pair(repos, have)) is None or not bound(owner, conn):
         return ""
-    return ONE_REPO.format(repo=own_repo(), others=", ".join(others))
+    ours, others, adding = pair
+    if ours not in adding:
+        return WORKS_ON_OURS.format(adding=", ".join(adding))
+    # On a goal that works in another repo already, Muxxy's own is the one to start another goal for.
+    new = [ours] if any(name not in adding for name in others) else others
+    return ONE_REPO.format(repo=ours, adding=", ".join(new))
+
+
+def fitting(owner: str, repos: Iterable[str], held: Iterable[str]) -> list[str]:
+    """The repos among these that a goal with this owner, which has the held ones, may take, each by itself: a model is
+    paid to pick only from repos the save takes (`may_hold`, `why_not_together`). Reads the database only when Muxxy's
+    own repo is held or offered."""
+    have, names = list(held), list(repos)
+    if not on_muxxy([*have, *names]):
+        return names
+    with db.session(autocommit=True) as conn:
+        return [
+            name
+            for name in names
+            if may_hold(conn, owner, [name]) and not why_not_together(owner, [*have, name], have, conn)
+        ]
+
+
+def why_apart(goal: dict[str, Any], repo: str) -> str:
+    """Why an issue whose work is in this repo waits on a goal that cannot add it, with the step that moves the issue
+    on (APART). "" when the goal may add it."""
+    from meta_harness import owners
+
+    have = goal.get("repos") or []
+    return APART.format(repo=repo) if why_not_together(owners.owner_of(goal), [*have, repo], have) else ""
+
+
+def is_apart(reason: str | None) -> bool:
+    """Whether an issue's recorded reason is `why_apart`'s, whose own words are the sentence a page shows (said.py)."""
+    return bool(_APART.fullmatch(reason or ""))
 
 
 def check_reader(conn: Any, goal_id: str) -> None:

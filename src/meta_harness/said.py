@@ -1956,6 +1956,13 @@ def _plan_problem(reason: str | None) -> str:
     return plan_holds.problem(reason)
 
 
+def _is_apart(reason: str | None) -> bool:
+    """Whether a no_repo hold is an issue whose repo its goal cannot add beside Muxxy's own (muxxy_devs.why_apart)."""
+    from meta_harness.planner import muxxy_devs
+
+    return muxxy_devs.is_apart(reason)
+
+
 # What a hold says instead on a goal that plans its new issues by an intake (planner/intake.py): its issue that
 # waits for a plan is being planned at every level, whether or not a plan was approved before.
 HELD_WATCHING: dict[str, Kind] = {
@@ -1970,6 +1977,9 @@ def held_text(hold: str, voice: dict[str, Any] | None = None, reason: str | None
     known = (HELD_WATCHING.get(hold) if watching else None) or HELD.get(hold)
     if known is None:
         return ""
+    if hold == "no_repo" and _is_apart(reason):
+        # The reason is the sentence: it names the repo and the step that moves this issue on.
+        return _tone(str(reason).strip(), voice_settings.of({"voice": voice or {}})["tone"])
     step = _person_step(reason) if hold == "person" else ""
     if step:
         return _tone(f"Only a person can do this: {step}.", voice_settings.of({"voice": voice or {}})["tone"])

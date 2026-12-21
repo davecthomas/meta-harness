@@ -315,20 +315,14 @@ async def test_a_labels_issues_in_muxxys_repo_are_listed_as_the_app_and_the_rest
     assert listed == [(OWN, "")] and searched == [OTHER]
 
 
-def test_a_goal_that_names_muxxys_repo_names_no_other_and_the_answer_says_what_to_do(client):
-    said = "A goal that works on acme/muxxy, Muxxy's own repo, works on no other repo. Start another goal for acme/api"
-    for who, headers in ((PAT, as_person(PAT)), (ROOT, as_person(ROOT, "admin")), ("the operator key", OPERATOR)):
-        both = {"statement": "Fix it", "repos": [OWN, OTHER], "label": "x"}
-        refused = client.post("/v1/goals", json=both, headers=headers)
-        assert refused.status_code == 422 and refused.json()["detail"] == said, who
-
-    made = goal_of(PAT, [OWN])
-    changed = client.patch(f"/v1/goals/{made['id']}", json={"repos": [OWN, OTHER]}, headers=as_person(PAT))
-    assert changed.status_code == 422 and changed.json()["detail"] == said
-    alone = client.patch(f"/v1/goals/{made['id']}", json={"repos": [OTHER]}, headers=as_person(PAT))
-    assert alone.status_code == 200, alone.text
-    added = client.patch(f"/v1/goals/{made['id']}", json={"repos": [OTHER, OWN]}, headers=as_person(PAT))
-    assert added.status_code == 422, "a repo added beside the ones it has is refused the same"
+def test_a_devs_new_goal_names_muxxys_repo_alone_and_the_answer_says_what_to_do(client):
+    """tests/planner/test_one_repo.py has every place a goal's repos change."""
+    both = {"statement": "Fix it", "repos": [OWN, OTHER], "label": "x"}
+    refused = client.post("/v1/goals", json=both, headers=as_person(PAT))
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == (
+        "A goal that works on acme/muxxy, Muxxy's own repo, works on no other repo. Start another goal for acme/api"
+    )
     # A person's default repos are no one goal's: each may be there.
     mine = client.get("/v1/me/settings", headers=as_person(PAT)).json()
     saved = client.put(
@@ -337,7 +331,7 @@ def test_a_goal_that_names_muxxys_repo_names_no_other_and_the_answer_says_what_t
     assert saved.status_code == 200, saved.text
 
 
-def test_the_goals_store_refuses_a_second_repo_from_any_save_but_not_from_muxxys_own_goals(team):
+def test_the_goals_store_holds_a_dev_to_one_side_from_any_save_and_no_sysadmin_or_goal_of_muxxys(team):
     """A model's pick and a label watch's save through the store alone."""
     made = goal_of(PAT, [OWN])
     with db.connect(autocommit=True) as conn:
@@ -345,13 +339,10 @@ def test_the_goals_store_refuses_a_second_repo_from_any_save_but_not_from_muxxys
             store.update(conn, made["id"], repos=[OWN, OTHER])
         assert refused.value.answers() == 422
         with pytest.raises(store.GoalError, match="works on no other repo"):
-            store.create(conn, ROOT, store.NewGoal(statement="Fix it", repos=[OTHER, OWN], label="y"))
-        ours = store.create(conn, owners.SYSTEM, store.NewGoal(statement="Fix it", repos=[OTHER, OWN], label="z"))
-        assert ours["repos"] == [OTHER, OWN]
-        # A goal that names both from before keeps them until its repos change, so its other settings still save.
-        conn.execute("UPDATE planner.goal SET repos = %s WHERE id = %s", ([OWN, OTHER], made["id"]))
-        kept, _ = store.update(conn, made["id"], repos=[OWN, OTHER], statement="Fix it all")
-        assert kept["statement"] == "Fix it all"
+            store.create(conn, PAT, store.NewGoal(statement="Fix it", repos=[OTHER, OWN], label="y"))
+        for owner in (ROOT, owners.SYSTEM):
+            ours = store.create(conn, owner, store.NewGoal(statement="Fix it", repos=[OTHER, OWN], label="z"))
+            assert ours["repos"] == [OTHER, OWN]
 
 
 def test_act_as_me_is_refused_for_a_muxxy_dev_on_muxxys_repo_and_offered_to_the_sysadmin_on_their_own(client):

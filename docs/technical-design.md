@@ -1809,10 +1809,11 @@ user's list is their own work only; a service's own call reads everyone's. No pi
 picker in the console is `RepoPick` (`console/src/features/goals/RepoPick.tsx`), which takes `one` for a single
 choice (Settings, Add repository, a specification's repo) and keeps the order it is given.
 
-A goal that names Muxxy's own repo names no other (`muxxy_devs.why_not_together`). A goal has one GitHub access for all
-its repos, and a Muxxy dev's is the App's there and their own elsewhere. A save with both answers 422, for a sysadmin
-too, and says to start another goal for the other repo. Goals Muxxy runs on itself are not held to it. Nor is a save
-that leaves a goal's repos as they were.
+A Muxxy dev's goal that names Muxxy's own repo names no other (`muxxy_devs.why_not_together`). A goal has one GitHub
+access for all its repos, and a Muxxy dev's is the App's there and their own elsewhere. The goal's owner decides this,
+whoever makes the change. A sysadmin's goal uses their connection on every repo, so it may name Muxxy's repo beside any
+other. Only a repo the change adds can be refused: a list that stays the same or loses repos always saves. The save
+answers 422, names the repo being added, and says to start another goal for it.
 
 A Muxxy dev's list of repos holds Muxxy's own repo by their role (`planner/dev_repo.py`), as one they can push to. The
 App reads what the list says of it. `reach.py` adds it, so every picker, the label watch and the pick of a goal's
@@ -1824,6 +1825,12 @@ needs. The model reads the goal's title, statement and specification text, and e
 language and last push, as data. The repos are those `reach.offered` lists for the owner with `write` access,
 most recently pushed first, at most `repo_pick.max_repos` of `config/planner.json`. A name not in that list is
 dropped, and each reason goes through `outbound.plain`.
+
+The save takes every pick for a Muxxy dev's goal. When its picked issues are in Muxxy's own repo, the goal gets that
+repo and `repo_pick.pick` asks no model. When they are in another repo, the model never sees Muxxy's. When they are in
+both, the pick names none, and Needs you asks the owner to choose. When the model names both, the one it named first
+decides, and that repo's reason says to start another goal for the rest. A goal whose owner may not work in Muxxy's own
+repo is never offered it, whatever their GitHub account can push to.
 
 `plan_one` saves the answer through `change_with` as the goal's `repos` and `repo_reasons`, so `goal_changed`
 records them, and then plans as it does for any goal. Every failure, including a GitHub connection that cannot
@@ -2057,7 +2064,9 @@ a goal that is not paused a look:
    description, which alone sent issues to the wrong repo. The repo and its reason are kept on the link
    (`issue_link.repo`, `issue_link.repo_reason`). No pick, or a named repo the owner cannot push to, joins the
    goal held as `no_repo`, with a reason that says which. An issue that is in or names a repo outside the limit is
-   left alone.
+   left alone. A repo a Muxxy dev's goal cannot add beside the ones it has (`muxxy_devs.why_apart`) is not offered to
+   the model. An issue that is in or names one is held as `no_repo` too, and its card says to remove it from this goal
+   and pick it in a new goal for that repo.
 4. Adds it. A repo new to the goal joins its `repos` through `change_with` (a `goal_changed` event). The issue joins
    through `store.add_refs`, with an `issue_added` event from the planner, and the goal is swept at once.
 

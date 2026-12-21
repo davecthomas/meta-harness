@@ -24,9 +24,9 @@ GOAL_STATUSES = {"reviewing", "planning", "active", "paused", "met", "stalled", 
 # A goal in one of these has not ended: it still holds its issues, so an issue it holds is not offered to another
 # goal, and a new goal may wait for it.
 OPEN_GOAL_STATUSES = ("reviewing", "planning", "active", "paused", "stalled", "budget_exhausted")
-# An open goal that is not paused: Muxxy works on it now, or it waits for a person to unblock it.
 # The statuses a goal works in: a move to one starts it, or starts it again.
 WORKING_GOAL_STATUSES = ("reviewing", "planning", "active")
+# An open goal that is not paused: Muxxy works on it now, or it waits for a person to unblock it.
 RUNNING_GOAL_STATUSES = tuple(status for status in OPEN_GOAL_STATUSES if status != "paused")
 GOAL_MOVES = {
     # A goal whose document is reviewed before it is planned (goal_types.REVIEW): once the review passes, or its
@@ -251,21 +251,20 @@ def _check_works(conn: psycopg.Connection, owner: str, repos: list[str]) -> None
         raise GoalError(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
 
 
-def _check_holder(conn: psycopg.Connection, owner: str, repos: list[str], held: list[str] | None = None) -> None:
+def _check_holder(conn: psycopg.Connection, owner: str, repos: list[str], held: list[str]) -> None:
     """Refuses repos the goal's owner may not hold: Muxxy's own, for an owner who is no Muxxy dev
-    (planner/muxxy_devs.py), and Muxxy's own beside another for any person's goal. A goal Muxxy runs on itself works
-    as the GitHub App in every repo, so it may. held: the repos the goal has now, so sending them again as they are
-    is never refused for the pair. Raises GoalError."""
+    (planner/muxxy_devs.py), and a new repo that puts Muxxy's own beside another on a Muxxy dev's goal. held: the repos
+    the goal has now. Raises GoalError."""
     from meta_harness.planner import muxxy_devs
 
     _check_works(conn, owner, repos)
-    if repos != held and not owners.is_system(owner) and (why := muxxy_devs.why_not_together(repos)):
+    if why := muxxy_devs.why_not_together(owner, repos, held, conn):
         raise Invalid(why)
 
 
 def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
     check_new(goal)
-    _check_holder(conn, (goal.owner or created_by).strip().lower(), list(goal.repos))
+    _check_holder(conn, (goal.owner or created_by).strip().lower(), list(goal.repos), [])
     goal_id = new_goal_id()
     waits_for = goal.start_after or None
     if waits_for and goal_id in waits_for:

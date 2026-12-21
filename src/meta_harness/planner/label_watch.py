@@ -155,11 +155,15 @@ async def look(hooks: Hooks, goal: dict) -> Looked:
 
 async def _watch_goal(hooks: Hooks, goal: dict) -> Looked:
     limit = list((goal.get("watch") or {}).get("repos") or [])
-    # A goal on Muxxy's own repo that acts as the GitHub App has no account to search as. It works in no other repo.
-    alone = [] if work.current().acts_as else [name for name in goal["repos"] if muxxy_devs.on_muxxy([name])]
+    listed = limit
+    if not limit and not work.current().acts_as and muxxy_devs.works_on_muxxy(goal):
+        # A Muxxy dev's goal on Muxxy's own repo acts as the GitHub App, which has no account to search as, so its
+        # repos are listed one by one. It gains no other (muxxy_devs.why_not_together).
+        if await asyncio.to_thread(muxxy_devs.bound, owners.owner_of(goal)):
+            listed = list(goal["repos"])
     tracker = goal_tracker(hooks.tracker, goal)
     try:
-        issues = await epics.without(await tracker.list_labeled(goal["label"], limit or alone))
+        issues = await epics.without(await tracker.list_labeled(goal["label"], listed))
     except TrackerError as err:
         problem = f"{goal['label']}: the issues with the label could not be read: {err}"
         hooks.swept(goal["id"], [problem], source=SOURCE)
@@ -223,6 +227,8 @@ async def _route(hooks: Hooks, goal: dict, issue: Issue, limit: list[str], writa
     placed = await _place(goal, issue, limit, writable, again=how == PLACE)
     if placed is None:
         return False
+    if placed.held is None and (apart := await asyncio.to_thread(muxxy_devs.why_apart, goal, placed.repo)):
+        placed = Placed("", held=apart)
     if placed.held is None and not _has(goal["repos"], placed.repo):
         try:
             goal, _ = await asyncio.to_thread(
@@ -371,8 +377,8 @@ async def _place(goal: dict, issue: Issue, limit: list[str], writable: _Writable
     held = "it names no repo, and none of the repos its owner can push to was picked for it"
     if again and len(works_in) == 1:
         return Placed(one) if one else Placed("", held=held)
-    # A repo the goal cannot add beside the ones it works in is not offered (muxxy_devs.why_not_together).
-    fits = [name for name in pushable if not muxxy_devs.why_not_together([*works_in, name])]
+    # A repo the goal cannot add beside the ones it works in is not offered, so no pick is paid for and then refused.
+    fits = await asyncio.to_thread(muxxy_devs.fitting, owners.owner_of(goal), pushable, works_in)
     picked = await repo_pick.place(goal, issue, [r for r in await writable.repos() if _has(fits, str(r["name"]))])
     if picked is not None:
         return Placed(picked[0], reason=picked[1])
