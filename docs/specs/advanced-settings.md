@@ -126,8 +126,8 @@ cap of twice a task's limit (`supervisor/remedies/raise_limit.py`), the most pla
 1. **One new kind holds the Advanced tab.** It is `advanced`, titled Advanced, with a check like every kind
    (`src/meta_harness/config/kinds.py`). Its tab sits after Task policy. Each group above is a section of the
    tab. Each value is an `InlineField`, as on Task policy: a size setting is one row with a field for each size,
-   and emptying one size removes only that size. The page's "Advanced: JSON" button becomes "Edit JSON", the
-   name the read-only spec gives it, so the tab and the button differ.
+   and emptying one size removes only that size. The page's "Advanced: JSON" button becomes "Edit JSON", so the
+   tab and the button differ.
 2. **One list declares each setting.** A new module, `src/meta_harness/config/advanced.py`, lists each setting:
    its key, its type (amount, whole dollars, whole number, days, percent, seconds, switch, text, label, size
    object or reader list), its range, and its default's source. A source is a constant, an environment setting,
@@ -224,13 +224,13 @@ cap of twice a task's limit (`supervisor/remedies/raise_limit.py`), the most pla
 
 ## Read-only access
 
-`docs/specs/read-only-access.md` gives each role a level for each area. Under it, every setting here reads for
+`docs/technical-design.md`, "Users", gives each role a level for each area. Under it, every setting here reads for
 a Muxxy dev and a user, as Task policy and Planning do:
 
-- The `advanced` kind is one area, Read for both, and the read-only spec's Configuration table holds its line.
+- The `advanced` kind is one area, read for both, and that section's table of areas holds its line.
   Each setting shapes a person's tasks or explains what they see: why a task stopped at a disk limit, why a
-  narrative did not come. None holds a credential, so rule 4 of that spec holds.
-- The per-profile and per-repo settings stay in the profiles and repos documents, which the read-only table
+  narrative did not come. None holds a credential, as that section asks of every configuration kind.
+- The per-profile and per-repo settings stay in the profiles and repos documents, which the same table
   gives both roles.
 - The Advanced tab honors staging's `readOnly`, as every view does. For a reader it draws no pencil, Use the
   default, Save, Rollback or Edit JSON, and shows the badge that says only a sysadmin can change it.
