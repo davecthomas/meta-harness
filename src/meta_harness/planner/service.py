@@ -65,7 +65,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from meta_harness import inbound
 from meta_harness import clients, kept, passes
-from meta_harness import said
+from meta_harness import said, sorting
 from meta_harness import fallback, outbound
 from meta_harness import charter, prompts
 from meta_harness import said as plain_words
@@ -2883,14 +2883,49 @@ def create_app(
         limit: int = Query(100, ge=1, le=1000),
         offset: int = Query(0, ge=0),
         mine: bool = False,
+        sort: Literal["title", "user", "status", "cost", "budget", "source", "label", "repos", "created"] | None = None,
+        descending: bool = False,
         who: str = Depends(operator),
     ) -> dict:
         """One page of the goals the asker may see, newest first: their own, and for a sysadmin every user's, the
         one list that reads so (inbound.lists_every_goal). mine: only the goals the asker may change (Only mine on
-        the Goals page, and every other list of goals in the console)."""
+        the Goals page, and every other list of goals in the console). sort: one of store.GOAL_SORT_NAMES, ordering
+        every goal the filters match before the page is cut."""
+        statuses = status.split(",") if status else None
         with app.state.pool.connection() as conn:
-            goals, total = store.page_goals(conn, status.split(",") if status else None, limit, offset, mine=mine)
+            if sort in store.WORKED_OUT_SORTS:
+                everyone, total = store.page_goals(conn, statuses, None, 0, mine=mine)
+                goals = worked_out_page(everyone, sort, descending, limit, offset)
+            else:
+                goals, total = store.page_goals(
+                    conn, statuses, limit, offset, mine=mine, sort=sort, descending=descending
+                )
         return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
+
+    def worked_out_page(everyone: list[dict], sort: str, descending: bool, limit: int, offset: int) -> list[dict]:
+        """The page of these goals (newest first) ordered by a value `rows` works out: the owner's name, the cost
+        or the share of the budget used. The values are the ones the page's rows show. A goal with none, and a goal
+        whose spend its reader may not see, goes last in either direction."""
+        by_id = {goal["id"]: goal for goal in everyone}
+        hidden = owners.give(everyone)
+        costs, _ = app.state.goal_costs.get()
+
+        def cost(goal_id: str) -> Decimal | None:
+            return None if goal_id in hidden else goal_costs.of(goal_id, costs)
+
+        def used(goal_id: str) -> Decimal | None:
+            spent, budget = cost(goal_id), by_id[goal_id].get("max_usd")
+            return spent / Decimal(budget) if spent is not None and budget and Decimal(budget) > 0 else None
+
+        if sort == "user":
+            owner_names(everyone)
+        value: dict[str, Callable[[str], Any]] = {
+            "user": lambda goal_id: by_id[goal_id]["owner_name"],
+            "cost": cost,
+            "budget": used,
+        }
+        ordered = sorting.by_value([goal["id"] for goal in everyone], value[sort], descending)
+        return [by_id[goal_id] for goal_id in ordered[offset : offset + limit]]
 
     def rows(goals: list[dict]) -> list[dict]:
         """Each goal as every page shows it, from its stored row. The goal list and a goal's own read both serve
