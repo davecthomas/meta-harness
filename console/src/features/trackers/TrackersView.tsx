@@ -11,6 +11,7 @@ import { openText } from "../../components/ReadFailed";
 import { useData } from "../../data";
 import { changed, Reasons, stageOptional, type Staging } from "../config/ConfigViews";
 import { OWN } from "./refs";
+import { dateTime, durationWords } from "../../display";
 
 // The Issue trackers configuration: every tracker the meta-harness supports, as its adapter describes it. One
 // is set up by filling in its settings, and one of those set up is the default, which a new goal uses unless it
@@ -137,10 +138,11 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
 }
 
 // Who Muxxy signs in to the tracker as, and what that account can't do there, from the planner's last check. A
-// tracker with no sign-in of Muxxy's own shows nothing.
+// tracker with no sign-in of Muxxy's own shows nothing. Only what the account lacks is something to grant: a place
+// that could not be checked says why, apart from it.
 function SignIn({ tracker }: { tracker: Tracker }) {
   const login = tracker.login;
-  if (!login || (!login.account && !login.failed && login.missing.length === 0)) return null;
+  if (!login || (!login.account && !login.failed && login.missing.length === 0 && login.unchecked.length === 0)) return null;
   return (
     <Stack gap={4} mt="sm" data-testid="tracker-login">
       {login.account && (
@@ -156,10 +158,17 @@ function SignIn({ tracker }: { tracker: Tracker }) {
             {login.missing.map((line) => (
               <Text key={line} size="sm">{line}</Text>
             ))}
-            <Text size="sm">A {tracker.title} admin grants these. Muxxy checks again every hour.</Text>
+            <Text size="sm">A {tracker.title} admin grants these.</Text>
           </Stack>
         </Alert>
       )}
+      {login.unchecked.map((line) => (
+        <Text key={line} size="sm" c="dimmed">{line}</Text>
+      ))}
+      <Text size="sm" c="dimmed">
+        Checked {dateTime(login.checked_at)}. Muxxy checks again every {durationWords(login.every_seconds * 1000)}, and
+        soon after you save this page.
+      </Text>
     </Stack>
   );
 }

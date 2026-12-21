@@ -207,13 +207,28 @@ ABILITIES = {
 
 
 @dataclass(frozen=True)
+class Unchecked:
+    """One place Muxxy could not check what its account may do there, such as a project, and the tracker's error
+    that says why: no answer, or a sign-in without the scope the question needs. Never something to grant."""
+
+    where: str
+    error: TrackerError
+
+    def said(self, title: str) -> str:
+        """The place and why, in a sentence, for the tracker named by title."""
+        return f"In {self.where}, Muxxy couldn't check what its {title} account may do: {self.error}"
+
+
+@dataclass(frozen=True)
 class Login:
-    """What a tracker says of the account Muxxy signs in with (`Tracker.login`): who it is, and each thing Muxxy
-    needs there that it can't do, in plain words. account is None for a tracker Muxxy has no sign-in of its own on:
-    GitHub, where Muxxy works with each goal's own access, and Muxxy's own tracker."""
+    """What a tracker says of the account Muxxy signs in with (`Tracker.login`): who it is, each place with the
+    abilities it lacks there, in plain words (`cannot`), which an admin of the tracker grants, and each place it
+    could not be checked, with why. account is None for a tracker Muxxy has no sign-in of its own on: GitHub, where
+    Muxxy works with each goal's own access, and Muxxy's own tracker."""
 
     account: Account | None = None
     missing: tuple[str, ...] = ()
+    unchecked: tuple[Unchecked, ...] = ()
 
 
 def cannot(title: str, where: str, abilities: Sequence[str]) -> str:

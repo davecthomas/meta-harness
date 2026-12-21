@@ -9,6 +9,7 @@ import { GoalTrackerFields } from "./GoalTrackerFields";
 import { forget } from "../../data";
 import { reasonTarget } from "../config/staging";
 import { theme } from "../../theme";
+import { dateTime } from "../../display";
 
 // Issue trackers in the console: the configuration's view of every supported tracker, and refs of any tracker.
 
@@ -131,18 +132,27 @@ test("a tracker that is set up shows its settings, its missing sign-in by name, 
   expect(staged).toEqual([[["default"], "jira"]]);
 });
 
-test("a signed-in tracker says whose account Muxxy signs in as and each thing that account can't do", async () => {
+const CHECKED = { checked_at: "2026-12-21T15:00:00Z", every_seconds: 3600 };
+
+test("a signed-in tracker says whose account Muxxy signs in as, what it lacks, and what could not be checked", async () => {
   const document = { default: "jira", trackers: { github: {}, jira: { site: "https://example.atlassian.net", default_project: "VL", projects: { VL: {} } } } };
   const missing = "In the project VL, Muxxy's Jira account can't comment on issues.";
-  const person = { account: { id: "acc-1", name: "Dave Thomas", person: true }, missing: [missing], failed: "" };
-  const none = { account: null, missing: [], failed: "" };
+  const unchecked = "In the project OPS, Muxxy couldn't check what its Jira account may do: Jira did not answer.";
+  const person = { account: { id: "acc-1", name: "Dave Thomas", person: true }, missing: [missing], unchecked: [unchecked], failed: "", ...CHECKED };
+  const none = { account: null, missing: [], unchecked: [], failed: "", ...CHECKED };
   show(document, [], [], [{ ...GITHUB, login: none }, { ...JIRA, configured: true, signed_in: true, missing_credentials: [], login: person }]);
 
   const jira = within(await screen.findByTestId("tracker-jira"));
   const login = within(jira.getByTestId("tracker-login"));
   expect(login.getByText(/Muxxy signs in as Dave Thomas, a person's own account, so what Muxxy writes in Jira shows under their name/)).toBeTruthy();
-  expect(login.getByText(missing)).toBeTruthy();
-  expect(login.getByText(/A Jira admin grants these/)).toBeTruthy();
+  // Only what the account lacks is something to grant: what could not be checked stands apart, outside the alert.
+  const grant = within(login.getByRole("alert"));
+  expect(grant.getByText(missing)).toBeTruthy();
+  expect(grant.getByText("A Jira admin grants these.")).toBeTruthy();
+  expect(grant.queryByText(unchecked)).toBeNull();
+  expect(login.getByText(unchecked)).toBeTruthy();
+  // When it was checked and how often, as the planner says.
+  expect(login.getByText(new RegExp(`Checked ${escaped(dateTime(CHECKED.checked_at))}\\. Muxxy checks again every 1 hour`))).toBeTruthy();
   // GitHub has no sign-in of Muxxy's own, so it says nothing of one.
   expect(within(screen.getByTestId("tracker-github")).queryByTestId("tracker-login")).toBeNull();
 });
@@ -150,18 +160,23 @@ test("a signed-in tracker says whose account Muxxy signs in as and each thing th
 test("a service account reads as Muxxy's own, and a check that could not be made says why", async () => {
   cleanup();
   const document = { default: "jira", trackers: { jira: { site: "https://example.atlassian.net", default_project: "VL", projects: { VL: {} } } } };
-  const own = { account: { id: "svc-1", name: "Muxxy", person: false }, missing: [], failed: "" };
+  const own = { account: { id: "svc-1", name: "Muxxy", person: false }, missing: [], unchecked: [], failed: "", ...CHECKED };
   show(document, [], [], [{ ...JIRA, configured: true, signed_in: true, missing_credentials: [], login: own }]);
   const login = within(await screen.findByTestId("tracker-login"));
   expect(login.getByText("Muxxy signs in as Muxxy.")).toBeTruthy();
   expect(login.queryByText(/a person's own account/)).toBeNull();
+  expect(login.queryByRole("alert")).toBeNull();
 
   cleanup();
   forget();
-  const failed = { account: null, missing: [], failed: "Jira did not answer after several tries." };
+  const failed = { account: null, missing: [], unchecked: [], failed: "Jira did not answer after several tries.", ...CHECKED };
   show(document, [], [], [{ ...JIRA, configured: true, signed_in: true, missing_credentials: [], login: failed }]);
   expect(await screen.findByText("Muxxy couldn't check its sign-in: Jira did not answer after several tries.")).toBeTruthy();
 });
+
+function escaped(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 test("a field's help is never at the smallest size and dimmed at once", async () => {
   show(WITH_JIRA({}));

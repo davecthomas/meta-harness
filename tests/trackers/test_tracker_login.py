@@ -1,57 +1,79 @@
 """The account Muxxy signs in to each tracker with (`Tracker.account`, `Tracker.login`), and Jira's two addresses for
-it: the site's own for an API token, Atlassian's gateway for a token with scopes, such as a service account's."""
+it: the site's own for an API token, Atlassian's gateway for a service account's token, decided once per sign-in."""
 
 import logging
 
 import httpx
 import pytest
 
+from meta_harness import problems
 from meta_harness.trackers import accounts, github, jira, own
-from meta_harness.trackers.base import ABILITIES, Account, Login, TrackerError, TrackerSettingError, cannot
+from meta_harness.trackers.base import (
+    ABILITIES,
+    Account,
+    Login,
+    TrackerError,
+    TrackerSettingError,
+    Unchecked,
+    cannot,
+)
 from meta_harness.trackers.router import WithOwn
 
 SITE = "https://example.atlassian.net"
 CLOUD = "dec922b4-54d8-4925-a2eb-ad038f811fb6"
 GATEWAY = f"https://api.atlassian.com/ex/jira/{CLOUD}"
+SERVICE = "muxxy-abc@serviceaccount.atlassian.com"
 REFUSED = httpx.Response(401, json={"errorMessages": ["Client must be authenticated to access this resource."]})
-
-
-class Atlassian:
-    """The site and the gateway, each answering by path, and every request asked, with its host."""
-
-    def __init__(self, site: dict | None = None, gateway: dict | None = None, tenant: dict | None = None) -> None:
-        self.site, self.gateway = site or {}, gateway or {}
-        self.tenant = {"cloudId": CLOUD} if tenant is None else tenant
-        self.asked: list[str] = []
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        url = str(request.url).split("?")[0]
-        self.asked.append(f"{request.method} {url}")
-        if url == f"{SITE}/_edge/tenant_info":
-            # A site names its cloud id to anyone, so no sign-in is sent for it.
-            assert "authorization" not in request.headers
-            return httpx.Response(200, json=self.tenant)
-        assert request.headers["authorization"].startswith("Basic "), "every other call signs in"
-        for base, answers in ((GATEWAY, self.gateway), (SITE, self.site)):
-            if url.startswith(base + jira.REST):
-                answer = answers.get(url[len(base + jira.REST) :], {})
-                return answer if isinstance(answer, httpx.Response) else httpx.Response(200, json=answer)
-        raise AssertionError(f"nothing answers {url}")
-
-
-def adapter(atlassian: Atlassian, email: str = "dave@example.com", projects: dict | None = None) -> jira.JiraTracker:
-    site = jira.Site(site=SITE, projects=projects or {})
-    return jira.JiraTracker(
-        email, "token", site=lambda: site, transport=httpx.MockTransport(atlassian), sign_ins=jira.SignIns()
-    )
-
-
 ME = {
     "accountId": "acc-1",
     "displayName": "Dave Thomas",
     "emailAddress": "dave@example.com",
     "accountType": "atlassian",
 }
+MUXXY = {"accountId": "svc-1", "displayName": "Muxxy", "accountType": "app"}
+GRANTED = {key: {"havePermission": True} for key in jira.PERMISSIONS.values()}
+
+
+class Atlassian:
+    """A site and Atlassian's gateway, each answering only the paths it is given, and every request asked, by its
+    method and its whole address. A path neither knows is refused (404)."""
+
+    def __init__(
+        self, site: dict | None = None, gateway: dict | None = None, tenant: object = None, host: str = SITE
+    ) -> None:
+        self.site, self.gateway, self.host = site or {}, gateway or {}, host
+        self.tenant = httpx.Response(200, json={"cloudId": CLOUD}) if tenant is None else tenant
+        self.asked: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        url = str(request.url).split("?")[0]
+        self.asked.append(f"{request.method} {url}")
+        if url == f"{self.host}/_edge/tenant_info":
+            # A site names its cloud id to anyone, so no sign-in is sent for it.
+            assert "authorization" not in request.headers
+            return self.tenant
+        assert request.headers["authorization"].startswith("Basic "), "every other call signs in"
+        for base, answers in ((GATEWAY, self.gateway), (self.host, self.site)):
+            path = url[len(base + jira.REST) :] if url.startswith(base + jira.REST) else None
+            if path is not None and path in answers:
+                answer = answers[path]
+                if callable(answer):
+                    answer = answer(request)
+                return answer if isinstance(answer, httpx.Response) else httpx.Response(200, json=answer)
+        return httpx.Response(404, json={"errorMessages": [f"nothing at {url}"]})
+
+
+def adapter(
+    atlassian: Atlassian, email: str = "dave@example.com", projects: dict | None = None, former: set | None = None
+) -> jira.JiraTracker:
+    site = jira.Site(site=atlassian.host, projects=projects or {})
+    return jira.JiraTracker(
+        email,
+        "token",
+        site=lambda: site,
+        transport=httpx.MockTransport(atlassian),
+        sign_ins=jira.SignIns(former=lambda: former or set()),
+    )
 
 
 async def test_an_api_token_works_at_the_site_as_before_and_the_account_is_a_persons():
@@ -60,114 +82,147 @@ async def test_an_api_token_works_at_the_site_as_before_and_the_account_is_a_per
 
     assert await tracker.account() == Account("acc-1", "Dave Thomas", person=True)
     await tracker.read("jira:VL-7")
-
-    assert site.asked == [f"GET {SITE}/rest/api/2/myself", f"GET {SITE}/rest/api/2/issue/VL-7"]
-    # Kept for the sign-in: asked once.
     await tracker.account()
-    assert len(site.asked) == 2
+
+    # Kept for the sign-in: asked once, and never through the gateway.
+    assert site.asked == [f"GET {SITE}/rest/api/2/myself", f"GET {SITE}/rest/api/2/issue/VL-7"]
 
 
-async def test_a_token_the_site_refuses_goes_through_the_gateway_from_then_on_and_a_service_account_is_no_person():
-    muxxy = {"accountId": "svc-1", "displayName": "Muxxy", "accountType": "app"}
-    answers = {"/myself": muxxy, "/issue/VL-7/comment": {"id": "10"}}
-    site = Atlassian(site={"/myself": REFUSED, "/issue/VL-7/comment": REFUSED, "/issue/VL-7": REFUSED}, gateway=answers)
-    tracker = adapter(site, email="muxxy-abc@serviceaccount.atlassian.com")
+async def test_a_refused_call_never_moves_an_api_token_to_the_gateway():
+    site = Atlassian(site={"/issue/VL-7": REFUSED, "/myself": ME})
+    tracker = adapter(site)
+    with pytest.raises(TrackerError, match="the token may have expired") as refused:
+        await tracker.read("jira:VL-7")
+    assert refused.value.status == 401
+    with pytest.raises(TrackerError):
+        await tracker.read("jira:VL-7")
+    assert site.asked == [f"GET {SITE}/rest/api/2/issue/VL-7"] * 2
+
+
+async def test_a_service_accounts_email_chooses_the_gateway_once_its_myself_names_the_account():
+    answers = {"/myself": MUXXY, "/issue/VL-7/comment": {"id": "10"}}
+    site = Atlassian(gateway=answers)
+    tracker = adapter(site, email=SERVICE)
 
     await tracker._call("POST", "/issue/VL-7/comment", json={"body": "hello"})
-    # The site refused the call, so it went again, once, where the token works.
     assert site.asked == [
-        f"POST {SITE}/rest/api/2/issue/VL-7/comment",
         f"GET {SITE}/_edge/tenant_info",
         f"GET {GATEWAY}/rest/api/2/myself",
         f"POST {GATEWAY}/rest/api/2/issue/VL-7/comment",
     ]
 
+    # Kept for the sign-in, for every adapter of it: the next call goes straight there, and the account is known.
     site.asked.clear()
     assert await tracker.account() == Account("svc-1", "Muxxy", person=False)
-    # And every call after it goes straight there, for every adapter of the same sign-in.
     bound = tracker.bound(jira.Source(repos=("o/r",), settings={"project": "VL"}))
     await bound._call("POST", "/issue/VL-7/comment", json={"body": "again"})
-    assert site.asked == [f"GET {GATEWAY}/rest/api/2/myself", f"POST {GATEWAY}/rest/api/2/issue/VL-7/comment"]
+    assert site.asked == [f"POST {GATEWAY}/rest/api/2/issue/VL-7/comment"]
 
 
-async def test_an_account_whose_email_is_a_service_accounts_is_no_person_whatever_its_type():
-    service = {"accountId": "svc-2", "displayName": "Muxxy", "accountType": "atlassian"}
-    tracker = adapter(Atlassian(site={"/myself": service}), email="muxxy-xyz@serviceaccount.atlassian.com")
-    assert not (await tracker.account()).person
-
-
-async def test_a_token_refused_at_both_says_what_to_check_and_the_gateway_is_not_asked_again_for_a_while():
-    site = Atlassian(site={"/issue/VL-7": REFUSED}, gateway={"/myself": REFUSED})
-    tracker = adapter(site)
-
-    with pytest.raises(TrackerError, match="the token may have expired") as refused:
-        await tracker.read("jira:VL-7")
-    assert refused.value.status == 401 and "a scope this call needs" in str(refused.value)
-
+async def test_the_gateway_is_kept_only_once_its_myself_answers_with_an_account():
+    site = Atlassian(gateway={"/myself": {"displayName": "no id"}})
+    tracker = adapter(site, email=SERVICE)
+    with pytest.raises(TrackerError, match="did not say which account"):
+        await tracker._call("GET", "/issue/VL-7")
+    site.gateway["/myself"] = MUXXY
+    site.gateway["/issue/VL-7"] = {"key": "VL-7", "fields": {}}
     site.asked.clear()
-    with pytest.raises(TrackerError):
-        await tracker.read("jira:VL-7")
-    assert site.asked == [f"GET {SITE}/rest/api/2/issue/VL-7"]
+    await tracker._call("GET", "/issue/VL-7")
+    assert site.asked[-2:] == [f"GET {GATEWAY}/rest/api/2/myself", f"GET {GATEWAY}/rest/api/2/issue/VL-7"]
 
 
-async def test_a_gateway_that_did_not_answer_is_asked_again_at_the_next_call():
-    busy = httpx.Response(503, text="try later")
-    site = Atlassian(site={"/issue/VL-7": REFUSED}, gateway={"/myself": busy})
-    tracker = adapter(site)
-    with pytest.raises(TrackerError, match="the token may have expired"):
-        await tracker.read("jira:VL-7")
+async def test_a_host_outside_atlassian_cloud_never_sends_a_service_accounts_token_to_the_gateway(monkeypatch):
+    monkeypatch.setenv("MH_JIRA_ALLOWED_HOSTS", "jira.example.com")
+    host = "https://jira.example.com"
+    site = Atlassian(site={"/myself": MUXXY}, host=host)
+    tracker = adapter(site, email=SERVICE)
 
-    site.gateway = {"/myself": ME, "/issue/VL-7": {"key": "VL-7", "fields": {"summary": "Fix it"}}}
-    assert (await tracker.read("jira:VL-7")).title == "Fix it"
-    assert site.asked[-1] == f"GET {GATEWAY}/rest/api/2/issue/VL-7"
+    assert (await tracker.account()).id == "svc-1"
+    assert site.asked == [f"GET {host}/rest/api/2/myself"]
 
 
-async def test_a_site_that_names_no_cloud_id_keeps_its_own_refusal():
-    site = Atlassian(site={"/issue/VL-7": REFUSED}, tenant={})
-    with pytest.raises(TrackerError, match="the token may have expired"):
-        await adapter(site).read("jira:VL-7")
+@pytest.mark.parametrize("tenant", [httpx.Response(200, text="<html>not json</html>"), httpx.Response(200, json=[])])
+async def test_a_site_whose_cloud_id_answer_is_not_an_object_says_so(tenant):
+    site = Atlassian(tenant=tenant)
+    with pytest.raises(TrackerError, match="did not name its cloud id"):
+        await adapter(site, email=SERVICE).read("jira:VL-7")
     assert not any(GATEWAY in asked for asked in site.asked)
 
 
-async def test_muxxys_own_changes_are_told_by_the_accounts_id_in_an_issues_history():
+async def test_a_sign_in_jira_refuses_at_myself_is_a_setting_to_fix_with_its_secret_named():
+    with pytest.raises(TrackerSettingError) as refused:
+        await adapter(Atlassian(site={"/myself": REFUSED})).account()
+    assert refused.value.fix_at == "environment:MH_JIRA_TOKEN" and refused.value.status == 401
+    assert "Check MH_JIRA_EMAIL and MH_JIRA_TOKEN" in str(refused.value)
+
+    # The same at the gateway.
+    with pytest.raises(TrackerSettingError):
+        await adapter(Atlassian(gateway={"/myself": REFUSED}), email=SERVICE).account()
+
+
+async def test_muxxys_own_changes_are_told_by_every_id_it_signed_in_with():
     history = {
         "values": [
             {"author": {"accountId": "p1", "emailAddress": "pat@example.com"}, "items": [{"field": "summary"}]},
             {"author": {"accountId": "acc-1"}, "items": [{"field": "description"}]},
+            # Made under the sign-in Muxxy had before this one.
+            {"author": {"accountId": "old-1", "emailAddress": "dave@example.com"}, "items": [{"field": "description"}]},
         ],
         "isLast": True,
     }
-    tracker = adapter(Atlassian(site={"/myself": ME, "/issue/VL-7/changelog": history}))
+    tracker = adapter(Atlassian(site={"/myself": ME, "/issue/VL-7/changelog": history}), former={"old-1"})
     assert await tracker.editors("jira:VL-7") == ["pat@example.com"]
 
 
-async def test_the_login_names_each_project_permission_the_account_lacks_in_plain_words():
-    granted = {key: {"havePermission": True} for key in jira.PERMISSIONS.values()}
-    lacking = {**granted, "ADD_COMMENTS": {"havePermission": False}, "TRANSITION_ISSUES": {"havePermission": False}}
+def permissions(lacking: dict[str, set[str]], refused: set[str] = frozenset()):
+    """Jira's /mypermissions for each project: every permission but the ones lacking, or a refusal."""
 
-    class Projects(Atlassian):
-        def __call__(self, request: httpx.Request) -> httpx.Response:
-            if request.url.path.endswith("/mypermissions"):
-                project = request.url.params["projectKey"]
-                self.asked.append(f"permissions {project} {request.url.params['permissions']}")
-                if project == "OPS":
-                    return REFUSED
-                return httpx.Response(200, json={"permissions": lacking if project == "VL" else granted})
-            return super().__call__(request)
+    def answer(request: httpx.Request) -> httpx.Response:
+        project = request.url.params["projectKey"]
+        assert request.url.params["permissions"] == ",".join(jira.PERMISSIONS.values())
+        if project in refused:
+            return httpx.Response(503, text="try later")
+        held = {key: {"havePermission": key not in lacking.get(project, set())} for key in jira.PERMISSIONS.values()}
+        return httpx.Response(200, json={"permissions": held})
 
-    site = Projects(site={"/myself": ME})
+    return answer
+
+
+async def test_the_login_names_what_the_account_lacks_apart_from_what_it_could_not_check():
+    answers = {"/myself": ME, "/mypermissions": permissions({"VL": {"ADD_COMMENTS", "TRANSITION_ISSUES"}}, {"OPS"})}
+    site = Atlassian(site=answers)
     found = await adapter(site, projects={"VL": {}, "DOC": {}, "OPS": {}}).login()
 
     assert found.account == Account("acc-1", "Dave Thomas")
-    assert (
-        found.missing[1]
-        == "In the project VL, Muxxy's Jira account can't comment on issues or change an issue's status."
+    assert found.missing == (
+        "In the project VL, Muxxy's Jira account can't comment on issues or change an issue's status.",
     )
-    assert found.missing[0].startswith(
-        "Muxxy couldn't read what its Jira account may do in the project OPS: Jira refused"
-    )
-    assert len(found.missing) == 2
-    assert f"permissions VL {','.join(jira.PERMISSIONS.values())}" in site.asked
+    [unchecked] = found.unchecked
+    assert unchecked.where == "the project OPS" and unchecked.error.retryable
+    assert unchecked.said("Jira").startswith("In the project OPS, Muxxy couldn't check what its Jira account may do:")
+    # Each permission read went to the site, which this sign-in works at.
+    reads = [asked for asked in site.asked if asked.endswith("/mypermissions")]
+    assert len(reads) >= 3 and set(reads) == {f"GET {SITE}/rest/api/2/mypermissions"}
+
+
+async def test_a_service_accounts_permissions_are_read_through_the_gateway():
+    site = Atlassian(gateway={"/myself": MUXXY, "/mypermissions": permissions({})})
+    found = await adapter(site, email=SERVICE, projects={"VL": {}}).login()
+    assert found == Login(Account("svc-1", "Muxxy", person=False))
+    assert f"GET {GATEWAY}/rest/api/2/mypermissions" in site.asked
+    assert not any(asked.startswith(f"GET {SITE}/rest") for asked in site.asked)
+
+
+async def test_the_login_reads_who_the_account_is_afresh_so_an_outage_is_no_missing_permission():
+    answers = {"/myself": ME, "/mypermissions": permissions({})}
+    site = Atlassian(site=answers)
+    tracker = adapter(site, projects={"VL": {}})
+    assert (await tracker.login()).missing == ()
+
+    site.site["/myself"] = httpx.Response(503, text="down")
+    with pytest.raises(TrackerError) as down:
+        await tracker.login()
+    assert down.value.retryable and not isinstance(down.value, TrackerSettingError)
 
 
 def test_every_ability_a_tracker_checks_has_its_words_and_a_list_reads_as_one_sentence():
@@ -204,52 +259,122 @@ class Planner:
         return One() if found is not None else None
 
 
-async def test_the_check_keeps_what_each_set_up_tracker_says_and_reports_what_is_missing(monkeypatch, caplog):
+class Events:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict]] = []
+
+    def emit(self, name: str, payload: dict, **_: object) -> None:
+        self.events.append((name, payload))
+
+
+@pytest.fixture
+def checks(monkeypatch):
+    """A check against a configuration of Jira and GitHub, keeping each account it finds in a list."""
     monkeypatch.setattr(accounts.registry, "document", lambda: {"trackers": {"jira": {}, "github": {}}})
     monkeypatch.setattr(accounts, "_found", {})
+    monkeypatch.setattr(accounts, "_last", [])
+    monkeypatch.setattr(accounts, "_asked", [False])
+    recorded: list[tuple[str, Account]] = []
+    monkeypatch.setattr(accounts, "record", lambda scheme, account: recorded.append((scheme, account)))
+    return recorded
+
+
+async def test_the_check_keeps_what_each_tracker_says_and_reports_only_what_is_missing_as_a_grant(checks, caplog):
+    events = Events()
+    unchecked = Unchecked("the project OPS", TrackerError("Jira did not answer"))
     short = Login(
-        Account("acc-1", "Dave Thomas"), ("In the project VL, Muxxy's Jira account can't comment on issues.",)
+        Account("acc-1", "Dave Thomas"),
+        ("In the project VL, Muxxy's Jira account can't comment on issues.",),
+        (unchecked,),
     )
 
-    with caplog.at_level(logging.ERROR, logger=accounts.__name__):
-        await accounts.check(Planner(jira=short, github=Login()))
+    with caplog.at_level(logging.WARNING, logger=accounts.__name__):
+        await accounts.check(Planner(jira=short, github=Login()), events)
 
-    assert accounts.kept("jira") == {
-        "account": {"id": "acc-1", "name": "Dave Thomas", "person": True},
-        "missing": list(short.missing),
-        "failed": "",
-    }
-    assert accounts.kept("github") == {"account": None, "missing": [], "failed": ""}
-    [report] = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert report.problem == "setup" and report.fix_at == "config:trackers"
-    assert "can't comment on issues" in report.getMessage() and "A Jira admin grants it" in report.getMessage()
-    # Muxxy signs in to Jira as a person here, so what it writes shows under their name.
-    assert accounts.posts_as_person("jira")
+    found = accounts.kept("jira")
+    assert found["account"] == {"id": "acc-1", "name": "Dave Thomas", "person": True}
+    assert found["missing"] == list(short.missing) and found["failed"] == ""
+    assert found["unchecked"] == [unchecked.said("Jira")]
+    assert found["every_seconds"] == accounts.CHECK_SECONDS and found["checked_at"]
+    assert accounts.kept("github")["account"] is None
+    assert checks == [("jira", short.account)]
+
+    [grant] = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert problems.mark(grant) == "setup" and problems.fix_at(grant) == "config:trackers"
+    assert "can't comment on issues" in grant.getMessage() and "OPS" not in grant.getMessage()
+    [not_checked] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert problems.mark(not_checked) == "outside" and "OPS" in not_checked.getMessage()
+
+    # Each console is told what it found, and told again only when that changes.
+    assert [name for name, _ in events.events] == ["tracker_login_checked"] * 2
+    await accounts.check(Planner(jira=short, github=Login()), events)
+    assert len(events.events) == 2
+    await accounts.check(Planner(jira=Login(Account("acc-1", "Dave Thomas")), github=Login()), events)
+    assert events.events[-1] == (
+        "tracker_login_checked",
+        {
+            "tracker": "jira",
+            "account": {"id": "acc-1", "name": "Dave Thomas", "person": True},
+            "missing": [],
+            "unchecked": [],
+            "failed": "",
+        },
+    )
 
 
-async def test_a_check_that_could_not_be_made_says_why_and_a_service_account_is_known_as_muxxys_own(
-    monkeypatch, caplog
-):
-    monkeypatch.setattr(accounts.registry, "document", lambda: {"trackers": {"jira": {}}})
-    monkeypatch.setattr(accounts, "_found", {})
+async def test_after_a_good_check_an_outage_or_a_refused_sign_in_is_no_missing_permission(checks, caplog):
+    good = Login(Account("acc-1", "Dave Thomas"))
+    await accounts.check(Planner(jira=good))
+    assert accounts.kept("jira")["missing"] == []
 
-    await accounts.check(Planner(jira=TrackerError("Jira did not answer after several tries")))
-    assert accounts.kept("jira")["failed"] == "Jira did not answer after several tries"
-    assert accounts.posts_as_person("jira")
-
-    await accounts.check(Planner(jira=Login(Account("svc-1", "Muxxy", person=False))))
-    assert accounts.kept("jira")["missing"] == [] and not accounts.posts_as_person("jira")
-
-    # A setting to fix is a setup problem, and a tracker that did not answer is an outside one.
-    unset = TrackerSettingError("Jira's site is not set", fix_at="config:trackers")
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger=accounts.__name__):
-        await accounts.check(Planner(jira=unset))
-        await accounts.check(Planner(jira=TrackerError("Jira did not answer")))
-    marks = [(r.problem, getattr(r, "fix_at", "")) for r in caplog.records if r.name == accounts.__name__]
-    assert marks == [("setup", "config:trackers"), ("outside", "")]
+        await accounts.check(Planner(jira=TrackerError("Jira did not answer after several tries")))
+        refused = TrackerSettingError("Jira refused Muxxy's sign-in", fix_at="environment:MH_JIRA_TOKEN", status=401)
+        await accounts.check(Planner(jira=refused))
+    assert accounts.kept("jira")["missing"] == [] and accounts.kept("jira")["failed"].startswith("Jira refused")
+    outage, setting = [r for r in caplog.records if r.name == accounts.__name__]
+    # One log call, marked by the error it carries.
+    assert problems.mark(outage) == "outside" and problems.fix_at(outage) is None
+    assert problems.mark(setting) == "setup" and problems.fix_at(setting) == "environment:MH_JIRA_TOKEN"
+
+
+async def test_whether_muxxy_writes_under_a_persons_name(checks, monkeypatch):
+    # A tracker with no sign-in of Muxxy's own writes under none.
+    assert not accounts.posts_as_person("github") and not accounts.posts_as_person(own.SCHEME)
+    # Jira before a check, or after one that could not be made: as a person, until a check says otherwise.
+    assert accounts.posts_as_person("jira")
+    await accounts.check(Planner(jira=TrackerError("Jira did not answer")))
+    assert accounts.posts_as_person("jira")
+    await accounts.check(Planner(jira=Login(Account("acc-1", "Dave Thomas"))))
+    assert accounts.posts_as_person("jira")
+    await accounts.check(Planner(jira=Login(Account("svc-1", "Muxxy", person=False))))
+    assert not accounts.posts_as_person("jira")
 
     # A tracker taken out of the configuration has nothing kept.
     monkeypatch.setattr(accounts.registry, "document", lambda: {"trackers": {}})
     await accounts.check(Planner(jira=Login()))
     assert accounts.kept("jira") is None and accounts.posts_as_person("jira")
+
+
+async def test_the_pass_checks_at_start_then_each_hour_or_soon_after_a_save_of_the_trackers(checks, monkeypatch):
+    asked: list[int] = []
+
+    async def check(trackers, events=None):
+        asked.append(1)
+
+    monkeypatch.setattr(accounts, "check", check)
+    await accounts.turn(Planner(), Events())
+    await accounts.turn(Planner(), Events())
+    assert len(asked) == 1, "checked as it starts, then not again before the hour"
+
+    accounts.saved("repos")
+    await accounts.turn(Planner(), Events())
+    assert len(asked) == 1, "a save of another kind asks nothing"
+    accounts.saved("trackers")
+    await accounts.turn(Planner(), Events())
+    assert len(asked) == 2
+
+    monkeypatch.setattr(accounts, "_last", [accounts._last[0] - accounts.CHECK_SECONDS])
+    await accounts.turn(Planner(), Events())
+    assert len(asked) == 3

@@ -262,9 +262,13 @@ async def test_a_devs_jira_issue_another_person_reworded_is_read_first_and_muxxy
 
 async def test_the_jira_history_names_who_changed_an_issues_words_and_leaves_muxxys_own_changes_out(monkeypatch):
     from meta_harness.trackers import jira
+    from meta_harness.trackers.base import Account
 
     tracker = jira.JiraTracker(
-        "muxxy@example.com", "t", site=lambda: jira.Site(site="https://example.atlassian.net"), sign_ins=jira.SignIns()
+        "muxxy@example.com",
+        "t",
+        site=lambda: jira.Site(site="https://example.atlassian.net"),
+        sign_ins=jira.SignIns(former=set),
     )
     # Muxxy's own account is told by its id: a service account's history shows no email to match.
     pages = [
@@ -280,10 +284,12 @@ async def test_the_jira_history_names_who_changed_an_issues_words_and_leaves_mux
     ]
 
     async def call(method, path, **kwargs):
-        if path == "/myself":
-            return {"accountId": "muxxy-1", "displayName": "Muxxy"}
         assert path == "/issue/VL-7/changelog"
         return pages.pop(0)
 
+    async def account():
+        return Account("muxxy-1", "Muxxy")
+
     monkeypatch.setattr(tracker, "_call", call)
+    monkeypatch.setattr(tracker, "account", account)
     assert await tracker.editors("jira:VL-7") == ["pat@example.com", ""]

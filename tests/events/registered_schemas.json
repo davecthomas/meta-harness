@@ -4930,5 +4930,38 @@
       "merged_as"
     ],
     "type": "object"
+  },
+  "tracker_login_checked v1": {
+    "type": "object",
+    "properties": {
+      "tracker": {
+        "type": "string"
+      },
+      "account": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "missing": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "unchecked": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "failed": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "tracker"
+    ],
+    "additionalProperties": true
   }
 }

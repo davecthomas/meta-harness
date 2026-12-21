@@ -492,10 +492,11 @@ def _deploy_state(run: code_hosts.CheckRun) -> str:
 def _config_saved(kind: str, document: dict[str, Any]) -> None:
     """What the planner does after each configuration save or rollback: drops the tracker moves the save gave a
     pick-up status, and reads the Advanced settings and the repos' own settings again when the save touched them, so
-    a fixed value leaves what needs the operator at once."""
+    a fixed value leaves what needs the operator at once. A save of the trackers checks their sign-ins again."""
     filings.pickup_saved(kind, document)
     advanced.saved(kind)
     repos.saved(kind)
+    tracker_accounts.saved(kind)
 
 
 def create_app(
@@ -1452,12 +1453,13 @@ def create_app(
             started.append(
                 passes.every("repo health", repo_health.RENEW_SECONDS, app.state.renew_repo_health, everywhere=True)
             )
-            # Whether each tracker's sign-in can do what Muxxy needs there, which this copy's configuration page shows.
+            # Whether each tracker's sign-in can do what Muxxy needs there, which this copy's configuration page shows:
+            # checked as it starts, every hour, and soon after a save of the trackers (trackers/accounts.py).
             started.append(
                 passes.every(
                     "tracker sign-in check",
-                    tracker_accounts.CHECK_SECONDS,
-                    lambda: tracker_accounts.check(tracker),
+                    tracker_accounts.TICK_SECONDS,
+                    lambda: tracker_accounts.turn(tracker, events),
                     everywhere=True,
                 )
             )

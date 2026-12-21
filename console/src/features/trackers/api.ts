@@ -21,12 +21,16 @@ export interface TrackerSetting {
 
 // What the planner's last check of a tracker's sign-in found (trackers/accounts.py). account: who Muxxy signs in as,
 // null for a tracker with no sign-in of Muxxy's own (GitHub, Muxxy's own); person: whether it is a person's own
-// account, so what Muxxy writes there shows under their name. missing: each thing Muxxy needs there that the account
-// can't do. failed: why the check could not be made, "" when it was.
+// account, so what Muxxy writes there shows under their name. missing: each place with what the account lacks
+// there, which the tracker's admin grants. unchecked: each place that could not be checked, with why. failed: why
+// the check could not be made at all, "" when it was. checked_at: when it ran; every_seconds: how often it runs.
 export interface TrackerLogin {
   account: { id: string; name: string; person: boolean } | null;
   missing: string[];
+  unchecked: string[];
   failed: string;
+  checked_at: string;
+  every_seconds: number;
 }
 
 // A tracker the meta-harness supports, from GET /v1/trackers.
@@ -86,6 +90,7 @@ export interface TrackerChoices {
 }
 
 export const trackersApi = {
+  // A new check of a tracker's sign-in that found something else (tracker_login_checked) changes "config".
   trackers: () => read<Trackers>("/v1/trackers", { on: ["account", "config"] }),
   // What the console offers for one of a tracker's settings: Jira's projects, by name, its issue types, and its
   // status names. group: what a choice belongs to, when the choices come in groups (a status's project).
