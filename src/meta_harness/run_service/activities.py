@@ -72,6 +72,7 @@ from meta_harness.run_service import (
     pr_summary,
     provenance,
     provenance_headers,
+    repo_holder,
     routing,
     run_grants,
     run_provenance,
@@ -646,6 +647,7 @@ async def publish(request: PublishRequest) -> PublishResult:
 
     Returns an empty pr_url when pi changed nothing.
     """
+    await repo_holder.check(request.goal_id, request.task_id, request.repo, repo_holder.PUSHED)
     ref = ref_for(activity.info().workflow_id)
     workspace = sandbox.workspace_for(ref, request.run_id)
     signed = _signed(request)
@@ -3544,6 +3546,7 @@ HELD_PATHS: dict[str, str] = {
     "src/meta_harness/run_service/activities.py": "this list, and the merge that reads it",
     "src/meta_harness/code_hosts/": "the push gate and every write to the code host",
     "src/meta_harness/run_service/security_review.py": "the security review a held change needs at Assertive",
+    "src/meta_harness/run_service/repo_holder.py": "whose changes may reach Muxxy's own repo",
     "src/meta_harness/prompts.py": "where every prompt, the security review's among them, is read from",
     "src/meta_harness/tasks/workflow_changes.py": "a person's approval of a workflow change",
     "src/meta_harness/tasks/approvals.py": "a person's approval of a Muxxy dev's change to Muxxy's own repo",
@@ -3681,6 +3684,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     gate: change_gate.Decision | None = None
     try:
         async with merge_lock(request.repo):
+            await repo_holder.check(request.goal_id, request.task_id, request.repo, repo_holder.MERGED)
             if not code_hosts.is_local(request.repo):
                 # A change to Muxxy's own repo merges as the gate says, whatever this request says of who asked.
                 gate = await change_gate.decide(request.task_id, request.pr_url)

@@ -486,6 +486,7 @@ def test_the_files_that_define_the_controls_are_held_with_the_controls():
         "src/meta_harness/run_service/activities.py",
         "src/meta_harness/code_hosts/",
         "src/meta_harness/run_service/security_review.py",
+        "src/meta_harness/run_service/repo_holder.py",
         "src/meta_harness/prompts.py",
         "src/meta_harness/tasks/workflow_changes.py",
         "src/meta_harness/tasks/approvals.py",

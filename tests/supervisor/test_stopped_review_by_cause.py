@@ -57,6 +57,7 @@ TABLE: dict[str, tuple[str, bool, str, str]] = {
     "spend_limit": ("fix_unfinished", False, ENDED, ENDED),
     "HarnessConfigError": ("fix_unfinished", False, ENDED, ENDED),
     "ImageMissing": ("fix_unfinished", False, ENDED, ENDED),
+    "NotAMuxxyDev": ("review_loop_stopped", False, ENDED, ENDED),
     failures.NO_GRANT: ("review_no_verdict", False, ENDED, ENDED),
     failures.GOAL_BUDGET_ENDED: ("review_no_verdict", False, ENDED, ENDED),
     # What only a person gives.

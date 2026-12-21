@@ -680,6 +680,10 @@ KINDS: dict[str, Kind] = {
         "The task's run could not start: its harness profile or model is not set up.",
         "Once a sysadmin fixes the setting, retry the task.",
     ),
+    "run_not_held": Kind(
+        "The task's run ended before its push or merge: only a Muxxy dev's goal changes Muxxy's own repo.",
+        "Once a sysadmin makes the goal's owner a Muxxy dev on the Users page, retry the task.",
+    ),
     "run_system_down": Kind(
         "A system the task's run needs stopped answering.", "The Task Manager retries it once that system is back."
     ),
@@ -1077,6 +1081,11 @@ STOPS: dict[str, Kind] = {
         "The task's run could not start: a setting is wrong.",
         "Ask a sysadmin to fix the setting the error names, then retry the task.",
         "A setting the run needs is wrong: a profile, a tier or the worker's environment. The details name it.",
+    ),
+    "not_held": Kind(
+        "The task changes Muxxy's own repo, which only a Muxxy dev's goal may do.",
+        "Ask a sysadmin to make the goal's owner a Muxxy dev on the Users page, then retry the task.",
+        "The goal's owner has no Muxxy dev role now, so Muxxy pushed and merged nothing more of the task's work.",
     ),
     "spend_limit": Kind(
         "The task used up its spend limit.",

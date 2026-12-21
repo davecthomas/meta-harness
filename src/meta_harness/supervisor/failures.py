@@ -264,6 +264,9 @@ CAUSES: dict[str, Cause] = {
     # A person fixes the setting, then retries: a profile's tier or model, or an image the machine lacks.
     "HarnessConfigError": Cause("none", "config", lift=PERSON),
     "ImageMissing": Cause("none", "config", lift=PERSON),
+    # The task's goal is no Muxxy dev's, and it changes Muxxy's own repo (run_service/repo_holder.py): only a sysadmin
+    # making its owner one lifts it.
+    "NotAMuxxyDev": Cause("none", "not_held", lift=PERSON),
     # --- the reason a run ended (the harness server's end_reason) ---
     # Muxxy tries a stronger model and a split first. After those, a person makes the issue smaller.
     "max_turns": Cause("none", "limit", out_of_run=True, lift="edit_issue", stronger_helps=True),
@@ -454,6 +457,7 @@ RECORDS_CAUSE = (
     "run_config_error",
     "run_system_down",
     "run_disk_limit",
+    "run_not_held",
     # A run that ended for good, by its end reason or its error's type.
     "run_ended_for_good",
     # A review loop an error stopped, by the error's type.
@@ -562,6 +566,7 @@ DIAGNOSES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     ("grant_refused", re.compile(r"refused the run grant \((\d+)\)")),
     ("config", re.compile(r"HarnessConfigError|ImageMissing")),
+    ("not_held", re.compile(r"NotAMuxxyDev")),
     ("spend_limit", re.compile(r"spent its (\$[0-9.,]+) spend limit|spend_limit")),
     ("cut_off", re.compile(r"\(cut_off\)")),
     ("no_change", re.compile(r"pi changed nothing")),
@@ -585,6 +590,7 @@ DIAGNOSES: tuple[tuple[str, re.Pattern[str]], ...] = (
 DIAGNOSIS_LIFTS = {
     "grant_refused": PERSON,
     "config": PERSON,
+    "not_held": PERSON,
     "spend_limit": PERSON,
     "no_change": "edit_issue",
     "limit": "edit_issue",

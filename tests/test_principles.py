@@ -464,6 +464,7 @@ DIAGNOSED = {
     "grant_spend_limit": "refused the run grant (422): spend_limit_usd 'input': '1000000.00'",
     "grant_refused": "refused the run grant (403)",
     "config": "HarnessConfigError: the profile names no model",
+    "not_held": "NotAMuxxyDev: nothing was pushed",
     "spend_limit": "the task spent its $5.00 spend limit after 3 runs",
     "cut_off": "run 1 on a candidate ended for good: ended ERROR (cut_off): the reply hit its limit",
     "no_change": "pi changed nothing",

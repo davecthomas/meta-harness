@@ -120,6 +120,7 @@ RULES: list[tuple[str, Callable[["_Found", str], Diagnosis]]] = [
     ("grant_spend_limit", _card("grant_spend_limit", ["retry"], lambda m, _: {"usd": display.money(m[1])})),
     ("grant_refused", _card("grant_refused", ["retry", "config"], lambda m, _: {"status": m[1]})),
     ("config", _card("config", ["config", "retry"])),
+    ("not_held", _card("not_held", ["retry", "task"])),
     ("spend_limit", _card("spend_limit", ["retry_more", "task"], lambda m, _: {"limit": m[1] or "spend limit"})),
     ("cut_off", _card("cut_off", ["retry", "task", "issue"])),
     ("no_change", _card("no_change", ["issue", "task", "retry"], _checked)),
@@ -141,6 +142,7 @@ FAILED = ("failed", "review_unresolved")
 # reason says. A spend limit's names its amount when the reason has it.
 WORDLESS = (
     "config",
+    "not_held",
     "cut_off",
     "no_change",
     "limit",
