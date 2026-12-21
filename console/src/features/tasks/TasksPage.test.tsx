@@ -35,6 +35,7 @@ const IN_REVIEW = {
   status_reason: "its pull request is open, waiting for its checks",
   created_at: "2026-11-08T20:40:00Z",
   updated_at: "2026-11-08T20:50:00Z",
+  status_changed_at: "2026-11-08T20:50:00Z",
 };
 
 const UNRESOLVED = { ...IN_REVIEW, id: "t-2", title: "Fix the crash", status: "review_unresolved", shown: "review_unresolved", stage: "stopped", clearable: true, pr_url: "https://github.com/o/r/pull/105" };
@@ -144,7 +145,7 @@ test("at phone width, each task has a card with its status, repo, issue, pull re
   const card = await screen.findByTestId("card-t-1");
   const c = within(card);
   expect(c.getByRole("link", { name: /Add a root README/ }).getAttribute("href")).toBe("/tasks/t-1");
-  for (const label of ["Status", "Repo", "Pull request", "Running time", "Updated"]) expect(c.getByText(label)).toBeTruthy();
+  for (const label of ["Status", "Repo", "Pull request", "Running time", "Last updated"]) expect(c.getByText(label)).toBeTruthy();
   expect(c.getByText("In review")).toBeTruthy();
   expect(c.getByText("o/r")).toBeTruthy();
   expect(c.getByRole("link", { name: "#104" }).getAttribute("href")).toBe("https://github.com/o/r/pull/104");
@@ -296,4 +297,12 @@ test("Clear is busy in its dialog from the press, and a task it could not clear 
   expect(failed.textContent).toContain("Nothing changed.");
   // The task stays checked, to clear again.
   expect((screen.getAllByRole("checkbox", { name: "Clear Ship the fix" })[0] as HTMLInputElement).checked).toBe(true);
+});
+
+test("the Tasks page heads its time column Last updated and keeps its server order", async () => {
+  renderAt("/tasks?show=review&view=list", []);
+  await screen.findByTestId("rows-table");
+  const heads = within(screen.getByTestId("rows-table")).getAllByRole("columnheader");
+  expect(heads.map((h) => h.textContent)).toContain("Last updated");
+  expect(within(screen.getByTestId("rows-table")).queryByRole("button", { name: "Last updated" })).toBeNull();
 });

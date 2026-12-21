@@ -23,11 +23,8 @@ import { IssueOpensProvider, opensPanel } from "../IssueOpens";
 import { originals } from "../splits";
 import { refLabel, trackerTitle } from "../../../api";
 import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle, when } from "../../../components/ui";
-import { useInfinite } from "../../../hooks";
 import { useNow } from "../../../clock";
-import type { IssueProgress } from "../../../api";
 import type { GoalTabProps } from "./types";
-import { newestFirst } from "../newestFirst";
 import { changeLink } from "../changeLink";
 import { noTasksSaid, useTakesByLabel } from "../noTasks";
 
@@ -71,29 +68,14 @@ export function WorkTab(props: GoalTabProps) {
   // What each issue is called and was split into or from, for the table, whose rows hold neither.
   const byRef = useMemo(() => new Map((progress ?? []).map((i) => [i.ref, i])), [progress]);
   const splitFrom = useMemo(() => originals(progress ?? []), [progress]);
-  // A goal's issues are all in one response; the table reads ahead through them 50 at a time.
+  // A goal's issues are all in one response; the table shows them 50 at a time.
   const issues = useMemo(() => withTasks(goal.issues ?? [], tasks) ?? [], [goal, tasks]);
   const drawn = issues.length + own.length;
-  // Issues and the goal's own tasks together, newest change first; a row with no time keeps its place at the end.
-  // Sorted before the slicing, so the first 50 rows are the 50 newest.
-  const ordered = useMemo(() => {
-    const at = (key: string) => byRef.get(key) ?? own.find((t) => t.ref === key);
-    const rows = [
-      ...issues.map((i) => ({ key: i.ref })),
-      ...own.map((t) => ({ key: t.ref })),
-    ];
-    const times = new Map(rows.map((r) => [r.key, at(r.key)]));
-    const blank = {} as IssueProgress;
-    return rows.sort((a, b) => newestFirst(times.get(a.key) ?? blank, times.get(b.key) ?? blank));
-  }, [issues, own, byRef]);
   // The table keeps only the row order; each row is read live from issues or own by key, so it never shows stale text.
   const issueByKey = useMemo(() => new Map(issues.map((i) => [i.ref, i])), [issues]);
   const ownByKey = useMemo(() => new Map(own.map((t) => [t.ref, t])), [own]);
-  const shown = useInfinite(
-    async (offset, limit) => ({ items: ordered.slice(offset, offset + limit), total: ordered.length }),
-    50,
-    `${goal.id}:${ordered.map((r) => r.key).join(",")}`,
-  );
+  // Issues and the goal's own tasks together, in the order the goal lists them. TaskList sorts every one of them.
+  const keys = useMemo(() => [...issues.map((i) => i.ref), ...own.map((t) => t.ref)], [issues, own]);
   return (
     <>
       {waiting && (
@@ -187,15 +169,18 @@ export function WorkTab(props: GoalTabProps) {
         {(opener) => (
         <TaskList
           needed={needed}
-          columns={{ issueState: true, waitsOn: true }}
-          rows={shown.items.flatMap((row): TaskRow[] => {
-            const t = ownByKey.get(row.key);
-            const i = issueByKey.get(row.key);
+          columns={{ issueState: true, waitsOn: true, updated: true }}
+          sort
+          pageSize={50}
+          rows={keys.flatMap((key): TaskRow[] => {
+            const t = ownByKey.get(key);
+            const i = issueByKey.get(key);
             if (!t && !i) return [];
             if (t) {
               // The goal's own task, which no issue holds: it opens its task, with its stage under the title.
               return [{
                 key: t.ref,
+                changedAt: t.changed_at,
                 testId: `issue-row-${t.ref}`,
                 task: t.task_id ? tasks[t.task_id] : undefined,
                 title: t.title ?? undefined,
@@ -210,6 +195,7 @@ export function WorkTab(props: GoalTabProps) {
             const mine = !read || hasCard(read);
             return [{
               key: i.ref,
+              changedAt: read?.changed_at,
               testId: `issue-row-${i.ref}`,
               task: mine && i.task_id ? tasks[i.task_id] : undefined,
               // The task's title, else the progress read's, else the label queue's, which has it before progress loads.
@@ -249,7 +235,6 @@ export function WorkTab(props: GoalTabProps) {
         <Empty>{noTasksSaid(goal, status, byLabel)}</Empty>
       )}
       </ListBox>
-      <div ref={shown.sentinel} />
       {/* What the goal goes on without, below the issues: they matter more. */}
       {progress && <SetAsideIssues goalId={goal.id} issues={progress} readOnly={!changes} onChanged={() => reload()} />}
       <RemovedIssues goalId={goal.id} readOnly={!changes} onChanged={() => reload()} />

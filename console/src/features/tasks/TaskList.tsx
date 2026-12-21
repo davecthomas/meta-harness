@@ -1,15 +1,16 @@
 // Created by the meta-harness in run t-e507d448f926:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { TIPS } from "../help/tips";
-import type { ReactNode } from "react";
-import { Anchor, Stack, Table, Text } from "@mantine/core";
+import { useMemo, useState, type ReactNode } from "react";
+import { Anchor, Stack, Table, Text, UnstyledButton } from "@mantine/core";
 import { useNavigate } from "react-router-dom";
-import type { Task } from "../../api";
+import type { Task, TaskStage } from "../../api";
 import { issueUrl } from "../../api";
 import { useNow } from "../../clock";
+import { useNearEnd } from "../../readPages";
 import { RowCards } from "../../components/RowCards";
 import { Said } from "../../components/Said";
-import { DataTable, IssueLink, NameCell, PrLink, StatusBadge, TitleLink, when } from "../../components/ui";
+import { DataTable, IssueLink, LabelTip, NameCell, PrLink, StatusBadge, TitleLink, when } from "../../components/ui";
 import { formatRunning } from "../goals/RunningTimer";
 import { statusOf } from "./shownStatus";
 import { waitReason } from "./WaitingToStart";
@@ -36,10 +37,74 @@ export type TaskRow = {
   // For an issue with no task: opens the panel in Muxxy that says what its box opens (goals/IssueOpens.tsx).
   opens?: { label: string; open: () => void };
   testId?: string;
+  // When the row last changed, as the page gives it. Else the task's status_changed_at.
+  changedAt?: string | null;
 };
+
+// The sortable columns, each with the direction its first press gives: 1 is low to high, -1 high to low.
+type SortColumn = "name" | "issueState" | "status" | "pr" | "ran" | "waitsOn" | "updated";
+const FIRST: Record<SortColumn, 1 | -1> = { name: 1, issueState: 1, status: 1, pr: -1, ran: -1, waitsOn: -1, updated: -1 };
+const STAGES: TaskStage[] = ["queued", "running", "review", "done", "stopped"];
+type Sort = { column: SortColumn; direction: 1 | -1 };
+
+// When the row last changed: the page's time for it, else its task's status_changed_at. Null when it has neither.
+export function changedOf(r: TaskRow): string | null {
+  return r.changedAt || r.task?.status_changed_at || null;
+}
+
+const timeOf = (r: TaskRow): number | null => {
+  const at = changedOf(r);
+  const ms = at ? Date.parse(at) : NaN;
+  return Number.isNaN(ms) ? null : ms;
+};
+
+// What a row holds in a column, to sort by; null when it holds nothing. Nothing here reads the clock, so a running
+// task's timer never moves its row.
+function valueOf(r: TaskRow, column: SortColumn): number | string | null {
+  const t = r.task;
+  switch (column) {
+    case "name":
+      return (t?.title || r.title || "").toLowerCase() || null;
+    case "issueState":
+      return r.issueState || null;
+    case "status": {
+      const stage = t?.stage ? STAGES.indexOf(t.stage) : -1;
+      return stage < 0 ? null : stage;
+    }
+    case "pr": {
+      const n = t?.pr_url?.match(/(\d+)\/?$/);
+      return n ? Number(n[1]) : null;
+    }
+    case "ran": {
+      const seconds = t?.run_seconds ?? 0;
+      return seconds > 0 || t?.running_since ? seconds : null;
+    }
+    case "waitsOn":
+      return r.dependsOn?.length || null;
+    case "updated":
+      return timeOf(r);
+  }
+}
+
+// The rows in the order the reader asked for. A row with nothing in the column goes last either way, and rows
+// that tie go newest change first.
+function sortRows(rows: TaskRow[], sort: Sort): TaskRow[] {
+  const keyed = rows.map((r) => ({ r, v: valueOf(r, sort.column), t: timeOf(r) ?? -Infinity, s: r.task?.status ?? "" }));
+  const order = (a: number | string, b: number | string) => (a < b ? -1 : a > b ? 1 : 0);
+  return keyed
+    .sort((a, b) => {
+      if (a.v === null || b.v === null) return a.v === b.v ? b.t - a.t || 0 : a.v === null ? 1 : -1;
+      const by = order(a.v, b.v) || (sort.column === "status" ? order(a.s, b.s) : 0);
+      return by * sort.direction || (b.t > a.t ? 1 : b.t < a.t ? -1 : 0);
+    })
+    .map((k) => k.r);
+}
 
 // The columns a page turns on. Task, Status, Pull request and Running time show in every list.
 export type TaskColumns = { repo?: boolean; issueState?: boolean; why?: boolean; waitsOn?: boolean; updated?: boolean };
+
+// A column's heading, and the column it sorts by when the page turns sorting on.
+type HeadSpec = { label: string; info?: string; column?: SortColumn };
 
 // The time a task has run: its finished runs plus the run going now. A dash when it never ran.
 export function runningTime(t: { run_seconds?: number; running_since?: string | null }, now: number): string {
@@ -67,11 +132,21 @@ export function TaskList(props: {
   statusExtra?: (row: TaskRow) => ReactNode;
   // The row the keyboard has picked.
   picked?: number;
+  // Sorting by the headings, from the newest change first. The Tasks page leaves it off and keeps its server order.
+  sort?: boolean;
+  // With sort: how many rows show at first, and how many more each time the reader nears the end.
+  pageSize?: number;
 }) {
   const navigate = useNavigate();
   const cols = props.columns ?? {};
+  const [sort, setSort] = useState<Sort>({ column: "updated", direction: -1 });
+  const sorted = useMemo(() => (props.sort ? sortRows(props.rows, sort) : props.rows), [props.rows, props.sort, sort]);
+  const [limit, setLimit] = useState(props.pageSize ?? Infinity);
+  const rows = sorted.slice(0, limit);
+  const more = rows.length < sorted.length;
+  const sentinel = useNearEnd(() => setLimit((w) => w + (props.pageSize ?? 0)), !!props.pageSize && more, rows.length);
   // One clock for every row, ticking only while a listed task is running.
-  const now = useNow(props.rows.some((r) => !!r.task?.running_since));
+  const now = useNow(rows.some((r) => !!r.task?.running_since));
 
   // A row with a task opens it: a click, Enter, or Ctrl- or Cmd-click for a new tab, as a link does.
   const to = (r: TaskRow) => (r.task ? `/tasks/${r.task.id}` : null);
@@ -122,29 +197,48 @@ export function TaskList(props: {
       pr: t?.pr_url ? <PrLink url={t.pr_url} /> : null,
       ran: t ? <Text size="sm">{runningTime(t, now)}</Text> : null,
       waitsOn: <Stack gap={2}>{(r.dependsOn ?? []).map((d) => <IssueLink key={d} issueRef={d} />)}</Stack>,
-      updated: t ? <Text size="sm" c="dimmed">{when(t.updated_at)}</Text> : null,
+      updated: changedOf(r) ? <Text size="sm" c="dimmed">{when(changedOf(r)!)}</Text> : null,
     };
   }
 
+  const specs: HeadSpec[] = [
+    { label: "Task", column: "name" },
+    ...(cols.issueState ? [{ label: "Issue state", info: TIPS.issueState, column: "issueState" as const }] : []),
+    { label: "Status", column: "status" },
+    ...(cols.why ? [{ label: "Why it is waiting" }] : []),
+    ...(cols.repo ? [{ label: "Repo" }] : []),
+    { label: "Pull request", column: "pr" },
+    { label: "Running time", info: TIPS.runningTime, column: "ran" },
+    ...(cols.waitsOn ? [{ label: "Waits on", info: TIPS.waitsOn, column: "waitsOn" as const }] : []),
+    ...(cols.updated ? [{ label: "Last updated", column: "updated" as const }] : []),
+  ];
+  // Pressing the sorted heading reverses it; any other heading sorts by its column in its first direction.
+  const press = (column: SortColumn) =>
+    setSort((s) => (s.column === column ? { column, direction: s.direction === 1 ? -1 : 1 } : { column, direction: FIRST[column] }));
+  const heading = (h: HeadSpec): ReactNode => {
+    if (!props.sort || !h.column) return h.info ? ([h.label, h.info] as const) : h.label;
+    const column = h.column;
+    const button = <UnstyledButton fw="inherit" fz="inherit" onClick={() => press(column)}>{h.label}</UnstyledButton>;
+    return h.info ? <LabelTip label={button} info={h.info} named={`What ${h.label} is`} /> : button;
+  };
   const head = [
     ...(props.select ? [""] : []),
-    "Task",
-    ...(cols.issueState ? [["Issue state", TIPS.issueState]] : []),
-    "Status",
-    ...(cols.why ? ["Why it is waiting"] : []),
-    ...(cols.repo ? ["Repo"] : []),
-    "Pull request",
-    ["Running time", TIPS.runningTime],
-    ...(cols.waitsOn ? [["Waits on", TIPS.waitsOn]] : []),
-    ...(cols.updated ? ["Updated"] : []),
+    ...specs.map(heading),
     ...(props.actions ? [""] : []),
   ];
+  const marks: ("ascending" | "descending" | "none" | undefined)[] | undefined = props.sort
+    ? [
+        ...(props.select ? [undefined] : []),
+        ...specs.map((h) => (!h.column ? undefined : sort.column === h.column ? sort.direction === 1 ? "ascending" : "descending" : "none")),
+      ]
+    : undefined;
 
   return (
+    <>
     <RowCards
       table={
-        <DataTable head={head}>
-          {props.rows.map((r, i) => {
+        <DataTable head={head} sorted={marks}>
+          {rows.map((r, i) => {
             const c = cells(r);
             const path = to(r);
             const panel = !path ? r.opens : undefined;
@@ -180,7 +274,7 @@ export function TaskList(props: {
           })}
         </DataTable>
       }
-      cards={props.rows.map((r, i) => {
+      cards={rows.map((r, i) => {
         const c = cells(r);
         const actions = [props.select?.(r), props.actions?.(r)].filter(Boolean).map((node) => held(r, node));
         return {
@@ -195,11 +289,13 @@ export function TaskList(props: {
             ["Pull request", c.pr],
             ["Running time", c.ran],
             ...(cols.waitsOn ? ([["Waits on", c.waitsOn]] as [string, ReactNode][]) : []),
-            ...(cols.updated ? ([["Updated", c.updated]] as [string, ReactNode][]) : []),
+            ...(cols.updated ? ([["Last updated", c.updated]] as [string, ReactNode][]) : []),
           ],
           actions: actions.length ? actions : undefined,
         };
       })}
     />
+    {props.pageSize ? <div ref={sentinel} /> : null}
+    </>
   );
 }

@@ -40,7 +40,7 @@ test("the goal's Table view shows Running time, and keeps Issue state, Waits on,
   );
   const table = within(await screen.findByTestId("rows-table"));
   const heads = table.getAllByRole("columnheader").map((h) => h.textContent);
-  expect(heads).toEqual(["Task", "Issue state", "Status", "Pull request", "Running time", "Waits on", ""]);
+  expect(heads).toEqual(["Task", "Issue state", "Status", "Pull request", "Running time", "Waits on", "Last updated", ""]);
   expect(table.getByText("1h 02m 00s")).toBeTruthy();
   expect(table.getByTestId("waits-on").textContent).toContain("#7");
   expect(table.getByRole("button", { name: /Remove/ })).toBeTruthy();
@@ -265,4 +265,60 @@ test("the Table lists issues and the goal's own tasks newest change first, and a
   await screen.findByTestId("rows-table");
   const order = screen.getAllByTestId(/^issue-row-/).map((r) => r.getAttribute("data-testid"));
   expect(order).toEqual(["issue-row-github:o/r#3", "issue-row-task:t-9", "issue-row-github:o/r#1", "issue-row-github:o/r#2"]);
+});
+
+function tableOf(count: number) {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const issue = (n: number) => ({ ref: `github:o/r#${n}`, task_id: null, state: "open", depends_on: n === count ? ["github:o/r#1", "github:o/r#2"] : [], refused_reason: null });
+  const numbers = Array.from({ length: count }, (_, n) => n + 1);
+  // Issue n changed n days into January, so the last issue is the newest; issue 1 has no time.
+  const read = (n: number) => ({ ...issue(n), repo: "o/r", title: `Issue ${n}`, card: true, changed_at: n === 1 ? null : `2026-01-${String(n % 28 + 1).padStart(2, "0")}T00:00:00Z` });
+  const props = {
+    goal: { id: "g-1", status: "met", ended: false, tracker: "github", issues: numbers.map(issue) },
+    tasks: {}, open: true, changes: true, followUp: true, status: "met", spend: {}, taskSteps: {}, waiting: null, states: null,
+    progress: numbers.map(read), ownTasks: [], refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
+  } as unknown as GoalTabProps;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WorkTab {...props} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+
+test("the Table has a Last updated column after Waits on, with each row's time, and opens on the newest", async () => {
+  tableOf(3);
+  fireEvent.click(await screen.findByText("Table"));
+  const table = within(await screen.findByTestId("rows-table"));
+  const heads = table.getAllByRole("columnheader").map((h) => h.textContent);
+  expect(heads.slice(-3, -1)).toEqual(["Waits on", "Last updated"]);
+  expect(table.getByRole("columnheader", { name: /Last updated/ }).getAttribute("aria-sort")).toBe("descending");
+  const rows = screen.getAllByTestId(/^issue-row-/);
+  expect(rows[0].getAttribute("data-testid")).toBe("issue-row-github:o/r#3");
+  expect(within(rows[0]).getByText(/2026|ago|Jan/)).toBeTruthy();
+});
+
+test("a sort covers every row, past the first 50", async () => {
+  tableOf(60);
+  fireEvent.click(await screen.findByText("Table"));
+  const table = within(await screen.findByTestId("rows-table"));
+  expect(screen.getAllByTestId(/^issue-row-/)).toHaveLength(50);
+  // Only issue 60 waits on anything, and it is among the 60 rows, not the first 50 shown.
+  const waits = () => fireEvent.click(table.getByRole("button", { name: "Waits on" }));
+  waits();
+  expect(screen.getAllByTestId(/^issue-row-/)[0].getAttribute("data-testid")).toBe("issue-row-github:o/r#60");
+  // Pressed again, the one row with waits still leads: the rows with none go last either way.
+  waits();
+  expect(screen.getAllByTestId(/^issue-row-/)[0].getAttribute("data-testid")).toBe("issue-row-github:o/r#60");
+});
+
+test("a row with no time is last when Last updated sorts either way", async () => {
+  tableOf(3);
+  fireEvent.click(await screen.findByText("Table"));
+  const table = within(await screen.findByTestId("rows-table"));
+  const last = () => screen.getAllByTestId(/^issue-row-/).at(-1)!.getAttribute("data-testid");
+  expect(last()).toBe("issue-row-github:o/r#1");
+  fireEvent.click(table.getByRole("button", { name: "Last updated" }));
+  expect(last()).toBe("issue-row-github:o/r#1");
 });
