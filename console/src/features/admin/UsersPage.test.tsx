@@ -90,6 +90,8 @@ test("picking Regular user for an admin asks first, and Cancel sends nothing and
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain("Make this user a regular user?");
   expect(dialog.textContent).toContain("sam@example.com will no longer be able to change the configuration");
+  // An admin works on Muxxy's own repo too, and that work ends with the role.
+  expect(dialog.textContent).toContain("Muxxy pauses their goals on its own repo, cancels their tasks there and closes their open pull requests there.");
   expect(asked).toHaveLength(0);
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Make regular user" })).toBeNull());
@@ -117,13 +119,24 @@ test("a sysadmin makes a user a Muxxy dev, and the dialog says what they may the
   await waitFor(() => expect(asked).toEqual([{ method: "PATCH", url: "/v1/admin/users/pat%40example.com", body: { role: "muxxy_dev" } }]));
 });
 
-test("a Muxxy dev made a regular user is told their issues on Muxxy's repo will wait", async () => {
+test("before a Muxxy dev becomes a regular user, the dialog says what ends on Muxxy's repo and that their issues wait", async () => {
   show([USERS[0], { ...USERS[1], role: "muxxy_dev" }]);
   await screen.findByTestId("user-pat@example.com");
   expect((screen.getByLabelText("Role of pat@example.com") as HTMLSelectElement).value).toBe("muxxy_dev");
   fireEvent.change(screen.getByLabelText("Role of pat@example.com"), { target: { value: "user" } });
   const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Muxxy pauses their goals on that repo, cancels their tasks there and closes their open pull requests there.");
   expect(dialog.textContent).toContain("will wait for a Muxxy dev to read them");
+  expect(dialog.textContent).toContain("Their trust starts over.");
+});
+
+test("an admin who becomes a Muxxy dev keeps their work on Muxxy's repo, so the dialog says nothing ends", async () => {
+  show(TWO_ADMINS);
+  await screen.findByTestId("user-sam@example.com");
+  fireEvent.change(screen.getByLabelText("Role of sam@example.com"), { target: { value: "muxxy_dev" } });
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("They can still start goals that change Muxxy's own code");
+  expect(dialog.textContent).not.toContain("Muxxy pauses");
 });
 
 test("an admin who makes themselves a regular user is told they lose this page", async () => {
@@ -132,6 +145,7 @@ test("an admin who makes themselves a regular user is told they lose this page",
   fireEvent.change(screen.getByLabelText("Role of dave@example.com"), { target: { value: "user" } });
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain("You will no longer be able to change the configuration");
+  expect(dialog.textContent).toContain("Muxxy pauses your goals on its own repo, cancels your tasks there and closes your open pull requests there.");
   expect(dialog.textContent).toContain("You lose this page");
 });
 

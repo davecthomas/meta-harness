@@ -22,6 +22,15 @@ function event(event_type: string, payload: Record<string, unknown>, extra: Part
 }
 
 suite("terminal lines", () => {
+  it("says that a change waits for an approval, and what each person decided on it", () => {
+    const words = (type: string, payload: Record<string, unknown> = {}) => describe(event(type, payload, { actor: "dave@example.com" }))?.text.slice(AT.length + 1);
+    expect(words("approval_waits", { ended: "" })).toBe("waits for an approval");
+    expect(words("approval_given", { yolo: true })).toBe("dave@example.com approved the change, by YOLO");
+    expect(words("approval_review_asked")).toBe("dave@example.com asked for another review");
+    expect(words("approval_sent_back")).toBe("dave@example.com sent the change back");
+    expect(words("approval_ended", { why: "The change got a new commit." })).toBe("the approval ended: The change got a new commit.");
+  });
+
   it("shows a tool call as a person reads it: a command as typed, a file tool with its file", () => {
     expect(describe(event("tool_call", { tool: "write", args: { path: "hello.txt" } }))?.text).toBe(`${AT} write hello.txt`);
     expect(describe(event("tool_call", { tool: "bash", args: { command: "cd console && npm test" } }))?.text).toBe(`${AT} $ cd console && npm test`);

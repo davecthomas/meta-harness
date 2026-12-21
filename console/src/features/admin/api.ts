@@ -1,6 +1,7 @@
-import { ApiError, SAVES_NOTHING, listed, query, read, send, shows } from "../../client";
+import { ApiError, SAVES_NOTHING, listed, query, read, send, type SendAbout, shows } from "../../client";
 import type { SizeMark } from "../performance/api";
 import { viewerZone } from "../../display";
+import type { TrustLevelName } from "../settings/api";
 
 // One log entry, as the Logs page shows it, with the whole Cloud Logging entry.
 export interface LogEntry {
@@ -30,6 +31,50 @@ export interface ConsoleUser {
   first_name?: string | null;
   invited_at: string;
   last_sign_in_at: string | null;
+  // For a Muxxy dev only: their trust level, and their score, the percent of their reviewed changes that were
+  // approved, once enough of them were reviewed. Null for anyone else.
+  trust_level?: TrustLevelName | null;
+  trust_share?: number | null;
+}
+
+// One decision on a Muxxy dev's change (planner/trust.py). outcome: approved, sent_back, withdrawn, reverted,
+// mark_removed or started_over. task_id, title and change (its pull request) are null for one about no change, and
+// title once its task is gone. why: why it was reviewed (features/tasks/approvalWords.ts). reason: what a revert, a mark or a
+// start over was for. counts: whether it counts toward their score now.
+export interface TrustEntry {
+  id: number;
+  outcome: string;
+  task_id: string | null;
+  title: string | null;
+  change: string | null;
+  why: string | null;
+  reason: string;
+  decided_by: string;
+  yolo: boolean;
+  at: string;
+  counts: boolean;
+}
+
+// A Muxxy dev's merged change. reviewed_by: who approved it, null when nobody read it first. reverted: whether it is
+// marked as reverted.
+export interface TrustChange {
+  change: string;
+  task_id: string;
+  title: string | null;
+  reviewed_by: string | null;
+  merged_at: string;
+  reverted: boolean;
+}
+
+// A Muxxy dev's trust record, newest first in both lists. share: their score in percent, null until enough of their
+// changes were reviewed. bar: the percent that makes them trusted.
+export interface TrustRecordAnswer {
+  email: string;
+  level: TrustLevelName;
+  share: number | null;
+  bar: number;
+  entries: TrustEntry[];
+  changes: TrustChange[];
 }
 
 // One reviewer's row on the Reviewers page (GET /v1/reviewers).
@@ -370,12 +415,23 @@ export interface UserActivityAnswer {
   figures: ActivityFigure[];
   goal_types: { key: string; label: string }[];
   users: UserFigures[];
+  // The Muxxy devs' trust scores in percent (planner/trust_over_time.py). bar: the score that makes a dev trusted.
+  // trusted: how many are now. shares: each dev's score at the end of each bucket, null before they had one.
+  trust?: { bar: number; trusted: number; devs: { user: string; level: TrustLevelName; shares: (number | null)[] }[] };
 }
 
 // The pages' answer with one page as a send answered it. Before the pages are read, one page makes no answer: they
 // are read whole.
 const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: number } | null) =>
   found && { ...found, pages: found.pages.map((p) => (p.name === page.name ? page : p)) };
+
+// A Muxxy dev's trust record, and the sends that change it. Each answers the whole record, which shows at once.
+const trustRecord = (email: string) => read<TrustRecordAnswer>(`/v1/admin/users/${encodeURIComponent(email)}/trust`, { on: ["users"] });
+const changesTrust = (email: string, path: string, method: "POST" | "DELETE"): [string, RequestInit, SendAbout] => [
+  `/v1/admin/users/${encodeURIComponent(email)}/trust/${path}`,
+  { method },
+  { changes: [{ kinds: ["users"] }], shows: shows(trustRecord(email), (now: TrustRecordAnswer) => now) },
+];
 
 // The admin feature's calls; src/api.ts spreads them into `api`.
 export const adminApi = {
@@ -417,6 +473,12 @@ export const adminApi = {
   setUserRole: (email: string, role: string) =>
     send<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "PATCH", body: JSON.stringify({ role }) }, { changes: [{ kinds: ["users"] }] }),
   deprovisionUser: (email: string) => send<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "DELETE" }, { changes: [{ kinds: ["users"] }] }),
+  trustRecord,
+  // No entry made before now counts toward their score, so their level is New.
+  trustStartOver: (email: string) => send<TrustRecordAnswer>(...changesTrust(email, "start-over", "POST")),
+  // Marks a merged change of theirs as reverted, by its task, or takes the mark off again.
+  trustMarkReverted: (email: string, taskId: string) => send<TrustRecordAnswer>(...changesTrust(email, `reverts/${encodeURIComponent(taskId)}`, "POST")),
+  trustRemoveMark: (email: string, taskId: string) => send<TrustRecordAnswer>(...changesTrust(email, `reverts/${encodeURIComponent(taskId)}`, "DELETE")),
   // How much each user uses Muxxy, for the sysadmin.
   userStats: () => read<UserStatsAnswer>("/v1/sysadmin/users", { on: ["users", "account", "goal", "task", "spend"] }),
   // How each user's use of Muxxy goes over time, dated in the viewer's zone.

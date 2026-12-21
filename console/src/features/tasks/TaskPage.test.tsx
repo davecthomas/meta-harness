@@ -2,7 +2,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { changed } from "../../data";
@@ -23,7 +23,8 @@ const standing = (over: object) => ({
 });
 
 // task: what each read of the task answers, or a function that gives it. other: an answer of the test's own.
-function open(task: object | (() => object), events: object[] = [], other: (url: string) => Promise<Response> | null = () => null) {
+// links: other tasks the open page can go to.
+function open(task: object | (() => object), events: object[] = [], other: (url: string) => Promise<Response> | null = () => null, links: string[] = []) {
   vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
   vi.stubGlobal("fetch", (url: string) => {
     const own = other(url);
@@ -34,6 +35,7 @@ function open(task: object | (() => object), events: object[] = [], other: (url:
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/tasks/t"]}>
+        {links.map((id) => <Link key={id} to={`/tasks/${id}`}>to {id}</Link>)}
         <Routes><Route path="/tasks/:taskId" element={<TaskPage />} /></Routes>
       </MemoryRouter>
     </MantineProvider>,
@@ -70,6 +72,43 @@ test("a canceled task offered retry shows one Retry", async () => {
   open({ ...BASE, status: "canceled", standing: standing({ situation: "canceled", moves: ["retry"], recommended: null }) });
   await screen.findByTestId("task-manager-panel");
   expect(retries()).toHaveLength(1);
+});
+
+test("what one waiting change's page showed does not stay on the next task's page", async () => {
+  // One page serves every task, so going from one task to another, as a search or a link does, draws no new page.
+  const approval = { waits: true, sent_back: false, needs: "sysadmin", why: "new_dev", yolo: false, presses: ["send_back"], merges: true };
+  const row = (id: string) => ({ ...BASE, id, title: `Task ${id}`, status: "ready", pr_url: `https://github.com/o/r/pull/${id}`, approval, standing: standing({ situation: "merge_needs_approval", moves: ["cancel"], recommended: null }) });
+  const shown = (id: string) => ({ task_id: id, state: "waits", needs: "sysadmin", why: "new_dev", authors: ["ana@example.com"], pr_url: null, head_sha: `head-of-${id}`, read_now: true, files: [], lines_added: 1, lines_removed: 0, protected_files: [], checks: null, waits_since: null, approved: null, sent_back: null, review: null, security_review: null, presses: ["send_back"] });
+  const json = (body: object) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+  open(row("t"), [], (url) => {
+    const [, id, rest] = url.match(/^\/v1\/tasks\/([ab])(.*)$/) ?? [];
+    return !id ? null : rest === "" ? json(row(id)) : rest === "/approval" ? json(shown(id)) : null;
+  }, ["a", "b"]);
+  // The comment as Send back's dialog opens with it, then the dialog closes with nothing sent.
+  const comment = async (typed?: string) => {
+    fireEvent.click(within(screen.getByTestId("approval-presses")).getByRole("button", { name: "Send back" }));
+    const dialog = await screen.findByRole("dialog");
+    const field = within(dialog).getByRole<HTMLTextAreaElement>("textbox");
+    const { value } = field;
+    if (typed) fireEvent.change(field, { target: { value: typed } });
+    fireEvent.click(within(dialog).getAllByRole("button").find((button) => !/^Send back$/.test(button.textContent ?? ""))!);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    return value;
+  };
+  const on = async (id: string) => {
+    fireEvent.click(screen.getByText(`to ${id}`));
+    await screen.findByRole("heading", { name: `Task ${id}` });
+    await screen.findByTestId("approval-presses");
+  };
+  await on("a");
+  await on("b");
+  await comment("Task b needs a test.");
+  expect(await comment(), "the page keeps what was typed for its own task").toBe("Task b needs a test.");
+  await on("a");
+  expect(screen.queryByText(/got a new commit/)).toBeNull();
+  expect(await comment()).toBe("");
+  await on("b");
+  expect(screen.queryByText(/got a new commit/)).toBeNull();
 });
 
 const cancels = () => screen.queryAllByRole("button", { name: /^Cancel (the )?task/ });

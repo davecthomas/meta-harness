@@ -78,6 +78,7 @@ def record_of(conn: psycopg.Connection, dev: str) -> dict[str, Any]:
                 "id": entry["id"],
                 "outcome": entry["outcome"],
                 "task_id": entry["task_id"],
+                "title": entry["title"],
                 "change": entry["change"],
                 "why": entry["why"],
                 "reason": entry["reason"],
@@ -144,11 +145,13 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any, tracker: T
     @app.get("/v1/me/trust")
     def my_level(who: str = Depends(operator)) -> dict:
         """The caller's own trust level, for Settings: New, Reviewed or Trusted for a Muxxy dev, and None for anyone
-        else. Nothing else of the record is served to them."""
+        else. A sysadmin viewing Muxxy as a Muxxy dev reads New, whatever record they have from before. Nothing else of
+        the record is served to them."""
         if owners.asking_role() != access_levels.MUXXY_DEV:
             return {"level": None}
+        dev = owners.asking() or ""
         with app.state.pool.connection() as conn:
-            return {"level": trust.level(owners.asking() or "", conn)}
+            return {"level": trust.level(dev, conn) if users.role_of(conn, dev) == "muxxy_dev" else trust.NEW}
 
     @app.get("/v1/trust/changes/{task_id}")
     async def change_standing(task_id: str, who: str = Depends(operator)) -> dict:

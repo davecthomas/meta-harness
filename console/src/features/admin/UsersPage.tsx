@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { InviteDialog } from "./InviteEmail";
 import { UserActivity } from "./UserActivity";
 import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
@@ -9,10 +9,12 @@ import { DataTable, Empty, ErrorAlert, PageHeader, NameCell, usePageTitle } from
 import { Refreshing } from "../../components/Refreshing";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
+import { Address } from "../../components/Address";
 import { RowCards } from "../../components/RowCards";
 import { useData } from "../../data";
 import { useAction } from "../../action";
 import { dateTimeWithZone } from "../../display";
+import { TrustButton, TrustRecord } from "./TrustRecord";
 
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
 // admin: the last one's row says why it cannot be changed, and the server refuses it too. Who may be invited, and the
@@ -52,6 +54,8 @@ export function UsersPage() {
   const change = useAction();
 
   const [inviting, setInviting] = useState<ConsoleUser | null>(null);
+  // The Muxxy dev whose trust record is open.
+  const [trusting, setTrusting] = useState<string | null>(null);
   const admins = (users ?? []).filter((u) => u.role === "admin" && u.status !== "deprovisioned").length;
   // The cells of one user's row, shared by the table and the phone cards. The suffix keeps labels apart.
   const parts = (u: ConsoleUser, suffix: string) => {
@@ -67,7 +71,7 @@ export function UsersPage() {
           <NativeSelect
             aria-label={`Role of ${u.email}${suffix}`}
             size="xs"
-            w={150}
+            w={124}
             data={ROLES}
             value={u.role}
             disabled={lastAdmin}
@@ -79,8 +83,10 @@ export function UsersPage() {
           {lastAdmin && <Text size="sm" c="dimmed">The only admin: make someone else an admin first.</Text>}
         </Stack>
       ),
+      // Empty for anyone but a Muxxy dev.
+      trust: u.trust_level ? <TrustButton email={`${u.email}${suffix}`} level={u.trust_level} share={u.trust_share} onOpen={() => setTrusting(u.email)} /> : null,
       status: <Badge color={STATUS_COLOR[u.status] ?? "gray"} variant="light" tt="none">{STATUS_NAME[u.status] ?? u.status}</Badge>,
-      by: <Text size="sm" c="dimmed">{u.invited_by}, {dateTimeWithZone(u.invited_at)}</Text>,
+      by: <Text size="sm" c="dimmed"><Address of={u.invited_by} />, {dateTimeWithZone(u.invited_at)}</Text>,
       last: <Text size="sm" c="dimmed">{u.last_sign_in_at ? dateTimeWithZone(u.last_sign_in_at) : "Never"}</Text>,
       actions: (
         <>
@@ -118,8 +124,9 @@ export function UsersPage() {
           <Tabs.Tab value="activity">User activity</Tabs.Tab>
         </Tabs.List>
       </Tabs>
-      {tab === "activity" && <UserActivity />}
+      {tab === "activity" && <UserActivity devs={users?.filter((u) => u.role === "muxxy_dev" && u.status !== "deprovisioned").length} />}
       {tab === "users" && <ErrorAlert error={error} />}
+      <TrustRecord email={trusting} onClose={() => setTrusting(null)} />
       {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} byName={(users ?? []).find((u) => u.email === inviting.invited_by)?.first_name} onClose={() => setInviting(null)} />}
       <Modal opened={changing !== null} onClose={() => !change.busy && setChanging(null)} title={asking?.title} centered>
         <Stack>
@@ -155,7 +162,7 @@ export function UsersPage() {
           }}
         >
           <Group gap="sm" align="flex-end">
-            <TextInput label="Invite a user" placeholder={`name@${saved[0] ?? "example.com"}`} value={email} onChange={(e) => setEmail(e.currentTarget.value)} style={{ flex: 1 }} />
+            <TextInput label="Invite a user" placeholder={`name@${saved[0] ?? "example.com"}`} value={email} onChange={(e) => setEmail(e.currentTarget.value)} style={{ flex: "1 1 220px" }} />
             <NativeSelect label="Role" data={ROLES} value={role} onChange={(e) => setRole(e.currentTarget.value)} />
             <Button
               type="submit"
@@ -175,28 +182,29 @@ export function UsersPage() {
       {users && users.length > 0 && (
         <RowCards
           table={
-            <DataTable head={["User", "Role", "Status", "Invited by", "Last sign-in", ""]}>
+            <DataTable head={["User", "Role", "Trust", "Status", "Invited by", "Last sign-in", ""]}>
               {users.map((u) => {
-                const { gone, name, role, status, by, last, actions } = parts(u, "");
+                const { gone, name, role, trust, status, by, last, actions } = parts(u, "");
                 return (
                   <Table.Tr key={u.email} data-testid={`user-${u.email}`} opacity={gone ? 0.6 : 1}>
                     <NameCell>{name}</NameCell>
                     <Table.Td>{role}</Table.Td>
+                    <Table.Td>{trust}</Table.Td>
                     <Table.Td>{status}</Table.Td>
                     <Table.Td>{by}</Table.Td>
-                    <Table.Td>{last}</Table.Td>
-                    <Table.Td><Group gap="xs" justify="flex-end" wrap="nowrap">{actions}</Group></Table.Td>
+                    <Table.Td miw={116}>{last}</Table.Td>
+                    <Table.Td><Group gap="xs" justify="flex-end">{actions}</Group></Table.Td>
                   </Table.Tr>
                 );
               })}
             </DataTable>
           }
           cards={users.map((u) => {
-            const { name, role, status, by, last, actions } = parts(u, " (card)");
+            const { name, role, trust, status, by, last, actions } = parts(u, " (card)");
             return {
               key: `user-${u.email}`,
               name,
-              fields: [["Role", role], ["Status", status], ["Invited by", by], ["Last sign-in", last]],
+              fields: [["Role", role], ...(trust ? [["Trust", trust] as [string, ReactNode]] : []), ["Status", status], ["Invited by", by], ["Last sign-in", last]],
               actions,
             };
           })}
@@ -206,6 +214,11 @@ export function UsersPage() {
       )}
     </>
   );
+}
+
+// What ends on Muxxy's own repo when someone who may work there becomes a regular user (planner/former_devs.py).
+function workEnds(their: string, repo: string): string {
+  return `Muxxy pauses ${their} goals on ${repo}, cancels ${their} tasks there and closes ${their} open pull requests there.`;
 }
 
 // What the dialog asks before a role changes: what the user gains or loses. Either way a slip of the select
@@ -228,30 +241,31 @@ function roleChange(
   const dev = "start goals that change Muxxy's own code, and Muxxy works on the issues they write there";
   if (was === "admin") {
     const loses = "no longer be able to change the configuration, use the kill switch or open the sysadmin pages.";
-    const keeps = role === "muxxy_dev" ? ` They can still ${dev}.` : "";
+    const their = email === me ? "your" : "their";
+    const then = role === "muxxy_dev" ? ` They can still ${dev}.` : ` ${workEnds(their, "its own repo")}`;
     const confirm = role === "muxxy_dev" ? "Make Muxxy dev" : "Make regular user";
     if (email === me) {
       return {
         title: role === "muxxy_dev" ? "Make yourself a Muxxy dev?" : "Make yourself a regular user?",
-        says: `You will ${loses}${keeps} You lose this page, and only another admin can make you an admin again.`,
+        says: `You will ${loses}${then} You lose this page, and only another admin can make you an admin again.`,
         confirm,
         loses: true,
       };
     }
     const title = role === "muxxy_dev" ? "Make this admin a Muxxy dev?" : "Make this user a regular user?";
-    return { title, says: `${email} will ${loses}${keeps}`, confirm, loses: true };
+    return { title, says: `${email} will ${loses}${then}`, confirm, loses: true };
   }
   if (role === "muxxy_dev") {
     return {
       title: "Make this user a Muxxy dev?",
-      says: `${email} will be able to ${dev} without anyone reading them first.`,
+      says: `${email} will be able to ${dev} without anyone reading them first. Once trusted, they can approve other Muxxy devs' changes, and their own changes can go live with no second person.`,
       confirm: "Make Muxxy dev",
       loses: false,
     };
   }
   return {
     title: "Make this Muxxy dev a regular user?",
-    says: `${email} will no longer be able to start goals on Muxxy's own repo. Issues they write there will wait for a Muxxy dev to read them.`,
+    says: `${email} will no longer be able to start goals on Muxxy's own repo. ${workEnds("their", "that repo")} Issues they write there will wait for a Muxxy dev to read them. Their trust starts over.`,
     confirm: "Make regular user",
     loses: true,
   };

@@ -1,4 +1,4 @@
-import { listed, query, read, type Read, type Rows, send } from "../../client";
+import { listed, query, read, type Read, type Rows, send, type SendAbout } from "../../client";
 import { rowsAre } from "../../data";
 import type { MhEvent, Page, Task, TaskStage } from "../../api";
 import type { Served } from "../../said";
@@ -110,6 +110,35 @@ export interface SummaryPayload {
 
 // A change to a repo's workflow files that waits for approval. digest names it exactly; diff is all of it.
 export interface WorkflowChange { digest: string; files: string[]; diff: string }
+
+// A change to Muxxy's own repo as its approver reads it, from GET /v1/tasks/{id}/approval (tasks/approval_api.py).
+// needs and why: who may approve it, and why it waits. authors: everyone who steered it, as a page names them.
+// head_sha: the commit these facts are for, which each press names. read_now: false when GitHub did not answer, so
+// the facts are the last ones Muxxy read. protected_files: the files it touches that always wait for a sysadmin.
+// approved: the last approval, with why it ended and the files that changed since. security_review.current: whether
+// that review read the change as it is now, null when Muxxy cannot tell. presses: the buttons its reader has, in the
+// order they show, and none while there is no head_sha.
+export interface ChangeApproval {
+  task_id: string;
+  state: string;
+  needs: string;
+  why?: string;
+  authors?: string[];
+  pr_url?: string;
+  head_sha?: string;
+  read_now?: boolean;
+  files?: { path: string; previous_path?: string | null; status?: string; additions: number | null; deletions: number | null }[];
+  lines_added?: number;
+  lines_removed?: number;
+  protected_files?: string[];
+  checks?: { state: string; failed: string[]; missing: string[] } | null;
+  waits_since?: string | null;
+  approved?: { by: string; yolo: boolean; at: string; head_sha: string; ended: string; changed_since: string[] } | null;
+  sent_back?: { by: string; at: string; comment: string } | null;
+  review?: ReviewRound | null;
+  security_review?: { passed: boolean; summary: string; findings: { path?: string | null; line?: number | null; body?: string }[]; reviewer: string; reviewed_at: string; current?: boolean | null } | null;
+  presses: string[];
+}
 
 // A task's pull request: the files it changes with their patches, from GET /v1/pulls/{task_id}/diff.
 export interface PullDiff {
@@ -251,6 +280,8 @@ export const MANAGER_CLAIM_MS = 10_000;
 // How often a pull request's checks are read again: while one still runs, and once all have ended.
 export const CHECKS_GOING_MS = 5000;
 export const CHECKS_ENDED_MS = 30_000;
+// How often a change that waits for an approval is read again while its checks run.
+export const APPROVAL_CHECKS_MS = 30_000;
 
 // A page's rows, with one dropped or replaced: the total moves with a row that left.
 export function pageWith<T>(page: Page<T>, items: unknown[]): Page<T> {
@@ -273,6 +304,13 @@ function taskRows(params: { statuses?: string[]; stages?: TaskStage[]; goalId?: 
     put: pageWith,
   };
 }
+
+// One press on a change that waits for an approval, for the commit the page showed. The answer is the task's row.
+const press = (id: string, name: "yolo" | "review" | "send-back", body: { head: string; comment?: string }): [string, RequestInit, SendAbout] => [
+  `/v1/tasks/${id}/approval/${name}`,
+  { method: "POST", body: JSON.stringify(body) },
+  { row: { kind: "task", id }, changes: [{ kinds: ["task"], task: id }, { kinds: ["needs"] }] },
+];
 
 export const tasksApi = {
   tasks: (
@@ -364,8 +402,24 @@ export const tasksApi = {
   // Closes and reopens the task's pull request, so the code host starts its checks again from nothing. For a pull
   // request Muxxy closed and GitHub would not reopen, it reopens it and sends the task back through its checks.
   restartChecks: (id: string) => send<{ task_id: string; restarted: boolean }>(`/v1/tasks/${id}/restart-checks`, { method: "POST" }, { changes: [{ kinds: ["task"], task: id }, { kinds: ["needs"] }] }),
-  // Asks for the task's pull request to be merged through the merge queue.
-  mergeTask: (id: string) => send<Task>(`/v1/tasks/${id}/merge`, { method: "POST" }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
+  // Asks for the task's pull request to be merged through the merge queue. head: the commit the page showed, for a
+  // change that waits for this person's approval: the merge is refused when the pull request got a commit since.
+  mergeTask: (id: string, head?: string) =>
+    send<Task>(`/v1/tasks/${id}/merge`, { method: "POST", ...(head ? { body: JSON.stringify({ head }) } : {}) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
+  // What the approver of a change to Muxxy's own repo reads, and their other presses. going: whether its checks
+  // still run, or GitHub has not answered, which this read follows.
+  taskApproval: (id: string, going = false) =>
+    read<ChangeApproval>(`/v1/tasks/${id}/approval`, {
+      on: ["task"],
+      task: id,
+      every: going ? { ms: APPROVAL_CHECKS_MS, why: "the checks run on GitHub, and no event says how they stand while the change waits, or that GitHub answers again" } : undefined,
+    }),
+  // One more review with its fixes, and then the merge.
+  approveYolo: (id: string, head: string) => send<Task>(...press(id, "yolo", { head })),
+  // A new review, and then it waits again.
+  reviewAgain: (id: string, head: string) => send<Task>(...press(id, "review", { head })),
+  // Back to its author, with why.
+  sendChangeBack: (id: string, head: string, comment: string) => send<Task>(...press(id, "send-back", { head, comment })),
   // An operator's answer to a task held for budget: raise (with a new limit, or none to look again) or end.
   // The change to the repo's workflow files a task's push waits with, and the approval of exactly that change.
   workflowChange: (id: string) => read<WorkflowChange>(`/v1/tasks/${id}/workflow-change`, { on: ["task"], task: id }),

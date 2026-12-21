@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
+import { forget } from "../data";
 import { forgetNeeds } from "../features/overview/needsYou";
 import { talk } from "../features/speech/talk";
 import { theme } from "../theme";
@@ -265,6 +266,24 @@ test("a task its reader may not change offers none of its commands, as its page 
   renderPalette({ at: "/tasks/t-1", task: { id: "t-1", title: "CSV export", status: "running", mine: false } });
   await waitFor(async () => expect((await labels()).some((label) => label.includes("the task"))).toBe(false));
   expect(await labels()).not.toContain("Retry the taskActions");
+});
+
+test("a change that a person approves is not merged from the palette, which opens its page to approve it", async () => {
+  const may = { waits: false, sent_back: false, needs: "", why: "", yolo: false, presses: [], merges: true };
+  const row = { id: "t-1", title: "CSV export", status: "ready" };
+  const merge = "Merge the task's pull requestActions";
+  // It waits, it was sent back, a merge of it would be the approval, or only someone else may merge it.
+  for (const held of [{ waits: true }, { sent_back: true }, { needs: "sysadmin" }, { merges: false }]) {
+    renderPalette({ at: "/tasks/t-1", task: { ...row, approval: { ...may, ...held } } });
+    await screen.findByText("Retry the task");
+    const mine = await labels();
+    expect(mine, JSON.stringify(held)).not.toContain(merge);
+    expect(mine).toContain("Approve the task's changeActions");
+    cleanup();
+    forget();
+  }
+  renderPalette({ at: "/tasks/t-1", task: { ...row, approval: may } });
+  await waitFor(async () => expect(await labels(), "approved already, so a merge approves nothing").toContain(merge));
 });
 
 test("a task's command whose button asks first asks in the palette, with its own way out, and sends only on the answer", async () => {

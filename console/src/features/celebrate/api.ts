@@ -31,7 +31,7 @@ export const SAMPLES: { name: string; notice: Notice }[] = [
   },
   {
     name: "Trusted Muxxy dev",
-    notice: { key: "sample:trusted", kind: "trusted", says: "You are a trusted Muxxy dev. Your changes to Muxxy now merge on their own at YOLO.", label: "", link: "", celebrate: true, due_at: "" },
+    notice: { key: "sample:trusted", kind: "trusted", says: "You are a trusted Muxxy dev. Your changes to Muxxy now merge on their own at YOLO.", label: "Your trust level", link: "", celebrate: true, due_at: "" },
   },
 ];
 

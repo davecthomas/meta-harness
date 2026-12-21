@@ -3,13 +3,9 @@ import { IconGitMerge } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
 import { CommandButton } from "../../components/CommandButton";
 import { useData } from "../../data";
-import { offeredMoves } from "./TaskManagerPanel";
+import { MERGES, offeredMoves } from "./TaskManagerPanel";
+import { useShownCommit } from "./shownChange";
 import { MERGE_SAYS, TASK } from "./taskCommands";
-
-// The supervisor's moves (supervisor/moves.py) each button here stands for. A button shows when the task's
-// served standing offers one of its moves to a person (moves.served): a step Muxxy takes itself is never among
-// them, and a task an outside system holds has none. Cancel is the Task Manager's panel's.
-const MERGES = ["merge", "resolve_and_merge", "merge_as_is"];
 
 // What each action does, said on the button's tooltip and in its dialog, so none has to be guessed.
 export function describe(action: "retry" | "merge" | "cancel" | "done", task: Task): string {
@@ -36,7 +32,8 @@ function useRetryRule(task: Task): string {
   return rule?.coming ? rule.says : "";
 }
 
-// Merge, saying what it does, when the task's served moves offer it: the task's command (taskCommands.ts). Retry is
+// Merge, saying what it does, when the task's served moves offer one that merges (MERGES), so never for a step Muxxy
+// takes itself: the task's command (taskCommands.ts). Retry is
 // the Task Manager's move, drawn once in its panel. A merged task's end is Muxxy's to record (the supervisor's
 // pull_request_ended), so none offers Mark done. The merge's answer is the task, which every page shows at once
 // (action.ts).
@@ -46,12 +43,13 @@ export function TaskActions({ task, merged }: {
   merged: boolean;
 }) {
   const says = useRetryRule(task);
+  const commit = useShownCommit(task);
   const offered = offeredMoves(task);
-  const canMerge = offered.some((move) => MERGES.includes(move)) && !merged;
+  const canMerge = offered.some((move) => MERGES.includes(move)) && !merged && commit !== null;
   return (
     <>
       {says && <Text size="sm" c="dimmed">{says}</Text>}
-      {canMerge && <CommandButton command={TASK.merge} given={{ task: task.id }} color="teal" variant="light" leftSection={<IconGitMerge size={16} />} />}
+      {canMerge && <CommandButton command={TASK.merge} given={{ task: task.id, commit }} color="teal" variant="light" leftSection={<IconGitMerge size={16} />} />}
     </>
   );
 }

@@ -742,7 +742,9 @@ and Stopped is `failed`, `canceled` or `review_unresolved`. A fix round stays In
 works on the task now: it runs, holds for nothing, and its kind is no wait (`WAITING_KINDS`). The Task API serves both
 on each task, with `clearable`, and filters by `stage`; the SQL is built from the same table. The goal Board's columns,
 its cards' Working line (`at_work`), the Tasks page's tabs, the Overview's Running count and the sysadmin's running
-counts all read the stage. The stored status is the run workflow's state, and the scheduler, the supervisor and the run
+counts all read the stage. The status a page shows comes from the same module (`shown.of_task`, served as `shown`). A
+change that waits for an approval shows Waits for a person's approval and one its approver sent back shows Sent back,
+whatever its stored status. The stored status is the run workflow's state, and the scheduler, the supervisor and the run
 service read it. `tests/test_shown.py` fails a status with no stage, a kind the workflow writes that is neither working
 nor waiting, and a page that reads a task's status as `running` to place it.
 
@@ -2891,7 +2893,8 @@ itself.
   goal, such as a page a dev reads.
 - One call goes by neither (`run_service/merge_as.py`): the merge of a dev's change that a sysadmin approved. It uses
   that sysadmin's connection, so GitHub shows the merge as theirs. When a trusted dev approved the change, or nobody
-  had to, the App merges it. GitHub lets a sysadmin merge past the repo's rules. So Muxxy first asks GitHub, as the
+  had to, the App merges it. GitHub lets a sysadmin merge past the repo's rules, for an emergency merge by hand. The App
+  must hold every one of them, so it is never a bypass actor in the repo's ruleset. So Muxxy first asks GitHub, as the
   App, whether the rules and required checks hold. While they do not, the App asks for the merge, and GitHub refuses
   it as for any change. The App also merges it when the sysadmin has no connection that works, and the task's timeline
   names who approved it (`merged_on_approval`). When GitHub itself fails, Muxxy tries the merge again.
@@ -3083,7 +3086,9 @@ so a second stop is told too. Its line is `said.sysadmin_stopped` with the sysad
 goal under its title. A kind's line can be made from the notice's facts (`Kind.line`).
 
 The first two kinds are milestones (`planner/milestones.py`): a person's first merged pull request on Muxxy and
-their first goal met. Muxxy's own events decide them: `pull_request_merged`, which the Activity tab counts merges
+their first goal met. A third celebrated kind, `trusted`, is a Muxxy dev's first time at Trusted: `trust.tell` adds
+it with a link to their level in Settings, and its key makes it once for each person. Muxxy's own events decide the
+milestones: `pull_request_merged`, which the Activity tab counts merges
 from, and `goal_met`. A goal's milestones are its owner's, and a sysadmin goal is nobody's. A pass (`milestones`,
 every 15 seconds, on the leader) reads those events after where it last read, kept in `planner.milestone_read`.
 It reads again the last 1,000 positions, as the event service's tail does, for an event that commits late. A
@@ -3100,9 +3105,9 @@ due, so the next page shows it. A notice that is not celebrated shows plainly
 at the top of every page, from the same read (`features/celebrate/Notices.tsx`): what it links to, its line and a
 Close button. Showing it marks nothing, so it shows on every page and device until the person closes it. Close marks
 it seen through the same send, and a close that fails says so beside it. With reduced motion on, the octopus and the
-line show still, with no confetti, and fade out when it leaves. A sysadmin who views the console as a regular user can play either celebration
-from the strip's Show celebration menu (`components/ViewAs.tsx`). It is the same component with a sample line that
-links nowhere, and it sends nothing, so it marks no notice seen. The samples copy the planner's lines, and
+line show still, with no confetti, and fade out when it leaves. A sysadmin who views the console as another role can
+play each celebration from the strip's Show celebration menu (`components/ViewAs.tsx`). It is the same component with
+a sample line that links nowhere, and it sends nothing, so it marks no notice seen. The samples copy the planner's lines, and
 `tests/planner/test_notice_lines.py` holds the two to the same words.
 
 ### Talk with Muxxy
@@ -3283,9 +3288,9 @@ The edge passes the conversation on (`edge/talk.py`). Firebase Hosting passes no
   of the console's addresses (`MH_CONSOLE_ORIGIN`). It then checks the person the ticket names against the access
   list, as on every request. The page's content policy names the address as a WebSocket's too.
 - **Passing it on.** The edge opens the planner's `WS /v1/me/talk` through `remote`, with the service key, the
-  person and their role, as it forwards a request. A sysadmin who is viewing the console as a regular user talks
-  as one: the ticket carries that view. The planner never sees the ticket. Every frame then passes both ways
-  until either side closes, and the edge closes the other (`passes.first`).
+  person and their role, as it forwards a request. A sysadmin who is viewing the console as another role talks
+  with that role's access: the ticket holds that view. The planner never sees the ticket. Every frame then passes
+  both ways until either side closes, and the edge closes the other (`passes.first`).
 - **A socket it does not pass on** ends as a conversation does, with one `ended` frame
   (`talk_frames.ended`, which the planner sends too) and then the close: `off` with what to do when the ticket
   opens nothing, the person is off the access list or the planner refused the socket. When the planner goes
@@ -5366,7 +5371,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   most, since a cost harvest sends no event. The tab draws the picked figure with `SeriesChart`. All users, the
   default, draws one series, their sum. By user draws one series per user and one for System, and a chip hides its
   series from the tiles, the total and the trend. Goals started also draws By goal type. A tile for each figure gives
-  its total over the span for the users shown. Trend only leaves the trend, the average and the median.
+  its total over the span for the users shown. Trend only leaves the trend, the average and the median. Trust score
+  draws a line per Muxxy dev from the day they have a score, and a line at the score that makes a dev trusted
+  (`TrustChart.tsx`). A Trusted devs tile counts them. Each read works both out from the trust record
+  (`planner/trust_over_time.py`), so Muxxy stores nothing more.
 
 ### Goal page tabs
 
@@ -5386,8 +5394,8 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   own repo they get Cancel tasks too. Each one's dialog asks for the reason (`StopGoal.tsx`).
   Each control on the page and its tabs draws only when the row lists its move: the header's buttons by their own
   move, every field, pencil, plan control and issue control by `change`, and What's left's buttons by `follow_up`.
-  On a goal the viewer can only read, one line under its summary says who can change it, as the server's 403 says
-  it: a sysadmin for a goal Muxxy runs on itself, and its owner for any other (`GoalReadOnly.tsx`). Change goal says
+  On a goal the viewer can only read, the read-only label under its title says who can change it ([Users](#users)), as
+  the server's 403 says it: a sysadmin for a goal Muxxy runs on itself, and its owner for any other. Change goal says
   the same. A teammate's goal whose spend is its owner's alone (`access_levels.SPEND_HIDDEN`) comes with no spend
   field, so its page has no Spend tab, no Budget row and no spend line, and the Goals page leaves its cost and
   budget blank and out of the totals (`goalCost.ts` `spendHidden`). The server holds each
@@ -5397,7 +5405,8 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
 - **A task's page:** each task row says whether its reader may change it (`mine`: whoever may change its goal, from
   its `access`, `owners.accesses`). For a reader who may not, the task serves no move (`tasks/service.py`
   `_for_reader`), so the page draws none of its move buttons: Cancel, Retry, Merge, the hold's and the review's
-  answers. One who may approve its changes gets only the moves that approve them. The controls
+  answers. One who may approve its changes gets only the moves that approve them. A change that waits for an approval is
+  approved from one panel, `ChangeApproval.tsx` ([Muxxy devs](#muxxy-devs)). The controls
   that are no move read `mine` too: the Steer and question box, the attempts to set and pick, line comments, and
   the palette's task commands. The task service holds each change to the same rule.
 
@@ -5424,9 +5433,9 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   A send that can change needs names `needs` among the kinds it changes, and the store reads the list again.
 - **Access:** what the viewer may do comes from the server, never from a role (`console/src/access.ts`). App reads
   `/v1/me`'s `areas` and provides them to every page (`AccessProvider`, `useAccess`). A route, a menu entry and a
-  command name the area they show (`features/types.ts` `area`, `commands.ts` `allowed`): the menu lists an entry for
-  anyone who reads its area, and a route the viewer cannot read says so. The palette and Talk offer a command that
-  changes its area only to whoever changes it, and a goal's move only when the goal's row lists it. When `/v1/me` has no `areas`, as from an edge from
+  command name the area they show (`features/types.ts` `area`, `commands.ts` `allowed`), and so may a Help topic. The
+  menu lists an entry for anyone who reads its area, and a route the viewer cannot read says so. The palette and Talk offer a
+  command that changes its area only to whoever changes it, and a goal's move only when the goal's row lists it. When `/v1/me` has no `areas`, as from an edge from
   before them, an admin in `roles` holds every area at change and anyone else none, the rule from before. A part of
   a page says the viewer's level for what it shows with `Holds`: the goal's and the task's page by the row's
   `access`, each row of `TaskList` by its task's, a configuration kind by its area, and Muxxy Health, Invites and
@@ -5617,11 +5626,14 @@ gets only what its run needs. Local development doesn't have the VM's separate L
 - **Admins:** they need the `admin` role. If `MH_SYSADMINS` isn't empty, it must also name them.
 - **Read-only label and menu name:** a page the viewer can read and not change says so in one strip under its
   title, "Read only. Only an admin can change this", or for another person's goal "Only its owner, NAME, can change
-  this". A task says what its goal says. `Holds` in `console/src/access.ts` writes the words and `PageHeader` draws
+  this". A task says what its goal says, and nothing to a reader its row serves a button, such as one who may approve
+  its change. `Holds` in `console/src/access.ts` writes the words and `PageHeader` draws
   them. The menu of the admin pages is named by `useAccess().adminMenu`: "Sysadmin" for whoever changes the `users`
   area, and "System settings" for everyone else, with no role checked. The pages keep their addresses.
 - **Roles:** each user is an `admin` (the sysadmin), a `muxxy_dev` or a `user` (`planner/users.py`). The edge sends
-  the role as `X-MH-Role` on every request, and sends `user` for a sysadmin viewing the console as a regular user.
+  the role as `X-MH-Role` on every request. A sysadmin may view the console as a regular user or a Muxxy dev, from the
+  account menu. Their signed session holds the view (`edge/app.py` `VIEWS`), and the edge sends that role until they
+  go back. A view gives nobody else another role, and a Muxxy dev's view shows the trust level New.
   A service passes the role on: `X-MH-For-Admin` for an admin, `X-MH-For-Role` for a Muxxy dev, and neither for a
   user. A connection says it in `muxxy.role`. Services keep cached answers per role, and per person for anyone but
   a sysadmin who reads every goal (`kept.audience`), so a new role takes effect on the next request.
@@ -5648,7 +5660,10 @@ gets only what its run needs. Local development doesn't have the VM's separate L
 
   The same table gives each role a level for every other area. An admin reads each one and changes each that has
   a change. The deployment's credentials are none to everyone: no answer holds one, and no configuration kind
-  stores one.
+  stores one. An area is none to a role when it shows other people, maps the deployment for an attacker, serves only
+  another area the role can't read, asks for steps only a sysadmin can take, or sets a bar Muxxy measures the reader
+  against, as `trust` does. Each role reads every other area, since a setting that shapes someone's work explains what
+  they see. A Muxxy dev also reads Muxxy Health's problems, which may name other people, to steer the agents that fix them.
 
   | Area | `muxxy_dev` | `user` |
   |---|---|---|
@@ -5660,7 +5675,7 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   | Invite domains and invite email, privacy and terms (`/v1/admin/pages`) | read | read |
   | Audit's configuration and kill switch changes | read | read |
   | Logs, `/v1/admin/deploys`, Getting started, Users, User statistics and activity, the Inbox's informs | none | none |
-  | Audit's user invited, role changed and access ended | none | none |
+  | Audit's user invited, role changed, access ended and trust record changed | none | none |
   | Costs, Scale and cost, the comparison with other harnesses, `/v1/repos/available` | none | none |
 
   A request names its area by its path, and its method names the level it needs: read for a GET and change for
@@ -5685,8 +5700,8 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   spent. Performance, the Overview and Spent today count only the goals a person runs (`owners.held`,
   `owners.held_tasks`).
 - **Answers:** `GET /v1/me` answers the asker's `role` and their level for each area (`areas`,
-  `access_levels.levels_of`), beside the `roles` list older consoles read. A sysadmin viewing the console as a
-  regular user gets a user's. An area that mixes rows gives each reader theirs: Audit's configuration changes reach
+  `access_levels.levels_of`), beside the `roles` list older consoles read. A sysadmin viewing the console as
+  another role gets that role's. An area that mixes rows gives each reader theirs: Audit's configuration changes reach
   only a reader of their kind (`owners.event_clause`), and Reviewer findings count only the tasks the asker reads,
   with their spend (`tasks/store.py` `readable_figures`). Each goal and task row has `access`, the asker's level for
   it, and `mine`, whether that level is change. Its moves come from the same level: every move for change, none for read, and for approve only the task
@@ -5748,12 +5763,24 @@ nobody knows. An issue that is gone from its tracker stays so.
 | Every author Trusted | nobody |
 
 **Trust** (`planner/trust.py`). Each decision on a dev's change that deploys is an entry of `planner.trust_record`: an
-approval of the change as first shown, or a change sent back, withdrawn while it waited, or reverted later. The level is
-the share approved among the newest entries: New until a sysadmin decided the first few, Reviewed below the bar and
-Trusted at it. The four numbers are the `trust` configuration kind. A spot check is drawn once for each task from a
-secret of the deployment's, so a restart draws the same. A sysadmin reads the record at
+approval of the change as first shown, or a change sent back, withdrawn while it waited, or reverted later. A change
+counts once, and for its goal's owner alone, whoever else is an author. A YOLO is an approval when its review passes the
+change as it is, and adds nothing when a fix came first. A change is reverted when a later merge gives every file it
+changed its old lines back (`undoes`), or when a sysadmin marks it. The level is the share approved among the newest
+entries: New until a sysadmin decided the first few, Reviewed below the bar and Trusted at it. The four numbers are the
+`trust` configuration kind. A spot check is drawn once for each task from a secret of the deployment's, so a restart
+draws the same. One sent back starts the dev's record over. A sysadmin reads the record at
 `/v1/admin/users/{email}/trust`, starts it over and marks a merge as reverted (`planner/trust_api.py`). A dev reads
 their own level, and nothing it is worked out from, at `GET /v1/me/trust`.
+
+**Where trust shows.** The Users page has a Trust column with each Muxxy dev's level and score. Pressing it opens the
+dev's record (`features/admin/TrustRecord.tsx`): each entry with its outcome, the reason for its review and who decided,
+and the merges nobody reviewed. Mark as reverted, Remove the mark and Start over are there, and Audit lists each one
+beside the role changes. User activity charts each score over time. A dev's Settings show their level and what it means
+for their changes (`MyTrust.tsx`, `components/TrustLevel.tsx`). No page they can open gives a number, a count or the
+rule behind the level. Nor does their Help: the topic on scores and their numbers shows only to who reads the Users
+page. Both pages change as the record does: a new entry's event, `trust_entry_added`, reaches sysadmins alone, and
+`trust_level_changed` reaches only the dev whose level moved and says no more than that.
 
 **The gate** (`run_service/change_gate.py`). `merge_pr` asks it at the commit it is about to merge, for every task on
 the repo and every kind of merge: a person's press, a goal's own, the Task Manager's, a document's fix and the repair
@@ -5776,8 +5803,21 @@ and the change waits again with what changed, when:
   Muxxy's last push is not;
 - the approver may no longer approve it, which each merge checks again.
 
-**The presses** (`tasks/approval_api.py`) are on the task's page, whose facts come from `GET /v1/tasks/{id}/approval`.
-Each works out again who may make it, and is for the commit the person was shown: another commit answers 409.
+**The presses** (`tasks/approval_api.py`) are on the task's page, whose facts come from `GET /v1/tasks/{id}/approval`:
+the authors, why the change waits, its files and lines, each held path it touches, its checks and what changed since an
+earlier approval. Muxxy's code works these out, and no model does. The latest review stands beside them.
+Each works out again who may make it, and is for the commit the person was shown: another commit answers 409. A press
+that names no commit is for the last one Muxxy kept of the change, and answers 409 when it kept none. So while GitHub
+does not answer for a change Muxxy has not read yet, the page offers no press and reads again on a pace. A security
+review is shown with whether it read the change as it is now, by the digest of the files it was about
+(`security_review.for_page`).
+The panel there (`features/tasks/ChangeApproval.tsx`) draws the buttons the answer's `presses` lists, in that order,
+and works out none itself. While the change waits, no other control on the page merges it
+(`TaskManagerPanel.tsx` `offeredMoves`). A merge before it waits, or after GitHub refused an approved one, is an
+approval too, so those controls name the commit as well (`shownChange.ts`). Nothing away from the page merges a change
+that needs an approval: the command palette offers to open the page, a spoken merge opens it, Needs you opens it for a
+review left unsettled, and Unstick leaves the task and says why. Whoever may not approve it reads why it waits and who
+can. A press that is refused reads the task and the change again, so the page shows where it stands.
 
 - **YOLO** (`POST /v1/tasks/{id}/approval/yolo`), a sysadmin's alone: one new review round with its fixes, a security
   review for a held path, then the merge. When the fix rounds run out, or the security review refuses twice, the
@@ -5789,7 +5829,8 @@ Each works out again who may make it, and is for the commit the person was shown
   task. No agent's prompt and no event holds it, so an approver writes no part of what they approve. It answers 409
   when the change doesn't wait any more, as when someone pressed Merge now while this press read GitHub.
 
-Each press takes the task's row and then its approval's, so two at once go one after the other.
+Each press takes the task's row and then its approval's, so two at once go one after the other. A press is a person's, so
+its review uses none of the task's `drives`.
 
 While an approval stands, only the approver decides on the change's reviews.
 

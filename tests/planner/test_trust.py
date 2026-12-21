@@ -246,8 +246,15 @@ def test_the_record_lists_every_entry_and_every_merge_and_a_mark_is_added_once_a
     assert (listed[SAM]["trust_level"], listed[SAM]["trust_share"]) == ("new", None)
     assert listed["ana@example.com"]["trust_level"] is None and listed[ROOT_USER]["trust_level"] is None
 
+    conn.execute("DELETE FROM tasks.task WHERE id = 't-pat1'")
+    conn.execute(
+        "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, priority, title, description, "
+        "acceptance_checks, status) VALUES ('t-pat1', 't-pat1', 'github:acme/muxxy#1', 'acme/muxxy', 'bug', 0, "
+        "'Sort the Goals table', 'Do it.', '[]', 'closed')"
+    )
     record = client.get(f"/v1/admin/users/{PAT}/trust", headers=OPERATOR).json()
     assert (record["level"], record["share"], record["bar"], len(record["entries"])) == ("trusted", 100, 80, 3)
+    assert [e["title"] for e in record["entries"]] == [None, None, "Sort the Goals table"], "newest first"
     assert [(c["task_id"], c["reviewed_by"], c["reverted"]) for c in record["changes"]] == [("t-9", None, False)]
 
     marked = client.post(f"/v1/admin/users/{PAT}/trust/reverts/t-9", headers=OPERATOR).json()
@@ -279,6 +286,12 @@ def test_a_dev_is_served_their_level_and_nothing_else(world):
     assert client.get("/v1/me/trust", headers=_as(SAM, "muxxy_dev")).json() == {"level": "new"}
     assert client.get("/v1/me/trust", headers=_as("ana@example.com", "user")).json() == {"level": None}
     assert client.get("/v1/me/trust", headers=_as(ROOT_USER, "admin")).json() == {"level": None}
+    # A sysadmin viewing Muxxy as a Muxxy dev reads New, with no record or with one from when they were a dev.
+    assert client.get("/v1/me/trust", headers=_as(ROOT_USER, "muxxy_dev")).json() == {"level": "new"}
+    _record(conn, "aaa", dev=SAM)
+    conn.execute("UPDATE planner.console_user SET role = 'admin', muxxy_dev = false WHERE email = %s", (SAM,))
+    assert trust.level(SAM) == trust.TRUSTED
+    assert client.get("/v1/me/trust", headers=_as(SAM, "muxxy_dev")).json() == {"level": "new"}
 
 
 def test_only_muxxys_services_read_who_must_approve_a_change(world):
@@ -314,6 +327,8 @@ def test_reaching_trusted_is_recorded_once_ever(people):
     assert notes() == 0
     trust.tell(events, _record(people, "a", start=3))
     assert trust.level(PAT) == trust.TRUSTED and notes() == 1
+    told = next(note for note in notices.due(Work.as_user(PAT)) if note["kind"] == notices.TRUSTED)
+    assert (told["link"], told["label"]) == ("/settings#trust", "Your trust level")
     trust.tell(events, trust.start_over(people, PAT, ROOT_USER))
     trust.tell(events, _record(people, "aaa", start=10))
     assert trust.level(PAT) == trust.TRUSTED and notes() == 1

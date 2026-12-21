@@ -125,13 +125,14 @@ def test_a_conversation_passes_both_ways_as_the_person_its_ticket_names(tmp_path
     assert planner.wire.closed == (remote.DONE, "")
 
 
-def test_a_sysadmin_viewing_the_console_as_a_user_talks_as_a_user(tmp_path):
+@pytest.mark.parametrize("role", ["user", "muxxy_dev"])
+def test_a_sysadmin_viewing_the_console_as_another_role_talks_as_that_role(tmp_path, role):
     planner = Planner()
     client = _edge(tmp_path, planner)
-    with _open(client, _ticket(as_user=True)) as opened:
+    with _open(client, _ticket(view=role)) as opened:
         opened.send_json({"type": "end"})
         assert opened.receive_text() == ENDED
-    assert planner.handshakes[0].headers["x-mh-role"] == "user"
+    assert planner.handshakes[0].headers["x-mh-role"] == role
 
 
 @pytest.mark.parametrize(

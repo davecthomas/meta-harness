@@ -80,7 +80,7 @@ export const NEED = {
   show_issues: forNeed("show_issues", "Show the goal's issues", "Opens the goal at its issues.", opens((given) => `/goals/${goal(given)}?do=issues`)),
   choose_issues: forNeed("choose_issues", "Choose issues", "Opens the goal, where you choose which issues that are not ready to include.", opens(atNeed("choose_issues"))),
   grant_github: forNeed("grant_github", "Give the permission", "Opens the goal, where you give Muxxy the GitHub permission it asks for.", opens(atNeed("grant_github"))),
-  open_github_app: forNeed("open_github_app", "Open the GitHub App", "Opens the GitHub App's permission page on GitHub.", opens((given) => need(given).link ?? "")),
+  open_github_app: forNeed("open_github_app", "Open the GitHub App", "Opens the GitHub App's page on GitHub.", opens((given) => need(given).link ?? "")),
   choose_repos: forNeed("choose_repos", "Choose the repos", "Opens the page where you change the goal's repos.", opens((given) => changeLink(goal(given), 2))),
   raise_budget: forNeed("raise_budget", "Raise the budget", "Opens the goal's spend, where you raise its budget.", opens(atNeed("raise_budget"))),
   rerun_base: forGoal("rerun_base", GOAL.rerun_base),

@@ -38,11 +38,16 @@ export interface SettingDefaults {
   repos?: Record<string, { default_checks: string[]; deploy_check: string }>;
 }
 
+// How far a Muxxy dev's changes to Muxxy are trusted (planner/trust.py).
+export type TrustLevelName = "new" | "reviewed" | "trusted";
+
 // The settings feature's calls; src/api.ts spreads them into `api`.
 const settings = () => read<UserSettings>("/v1/me/settings", { on: ["account"] });
 
 export const settingsApi = {
   settings,
+  // The reader's own trust level, null for anyone who is no Muxxy dev. The level is all it answers.
+  myTrust: () => read<{ level: TrustLevelName | null }>("/v1/me/trust", { on: ["account", "users"] }),
   settingDefaults: () => read<SettingDefaults>("/v1/me/defaults", { on: ["account", "config"] }),
   // The answer is the settings as stored: every part showing them shows it at once, with no read to confirm it.
   saveSettings: (next: UserSettings) => send<UserSettings>("/v1/me/settings", { method: "PUT", body: JSON.stringify(next) }, { shows: shows(settings(), (stored: UserSettings) => stored) }),

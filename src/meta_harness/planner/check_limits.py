@@ -269,7 +269,7 @@ def for_goal(goal: dict) -> list[dict]:
 def title(repo: str, checks: list[Check]) -> str:
     """The issue's title: each check whose limit it raises, said as the need says it."""
     lines = "; ".join(said.limit_too_low(check.name, check.limit_seconds, check.usual_seconds) for check in checks)
-    return (lines[:1].upper() + lines[1:])[:200]
+    return said.capitalized(lines)[:200]
 
 
 def body(repo: str, checks: list[Check], waiting: int = 0) -> str:

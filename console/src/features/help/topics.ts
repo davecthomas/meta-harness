@@ -1,5 +1,8 @@
+import type { Area } from "../../access";
+
 // What Help says, topic by topic, in reading order on its one page: what Muxxy does, then setting it up, then
-// each thing a person does with it, in the order they do it. The topics for the sysadmin come last and say so.
+// each thing a person does with it, in the order they do it. The topic for Muxxy devs, and then the topics for the
+// sysadmin, come last and say so.
 // A topic says only what the code does today, and names each button, field and page as the screen does. A
 // change to one of those, or to what Muxxy does, updates its topic here.
 //
@@ -16,6 +19,8 @@ export type Block =
 export interface Topic {
   slug: string;
   title: string;
+  // The area of the access table whose readers see the topic (access.ts). Left out, everyone does.
+  area?: Area;
   blocks: Block[];
 }
 
@@ -680,6 +685,44 @@ export const TOPICS: Topic[] = [
     ],
   },
   {
+    slug: "muxxy-devs",
+    title: "For Muxxy devs: work on Muxxy itself",
+    area: "team_goal",
+    blocks: [
+      { kind: "text", text: "A Muxxy dev can start goals on Muxxy's own repo. Almost every change that merges there goes live for everyone who uses Muxxy, so another person checks your changes until you are trusted." },
+      { kind: "heading", text: "What you can do" },
+      {
+        kind: "list",
+        items: [
+          "Start a goal on Muxxy's repo. Pick the repo as you pick any other. The goal works in that repo alone.",
+          "Work without access to the repo on GitHub. Connect your GitHub account in [Settings](/settings), and Muxxy opens the pull requests and credits you by your GitHub login.",
+          "Read other Muxxy devs' goals on that repo, the [System Health Goals](/sysadmin/health-goals) and [Muxxy Health](/sysadmin/health).",
+          "Approve other Muxxy devs' changes, once you are trusted. They come to your Inbox.",
+        ],
+      },
+      { kind: "heading", text: "Your trust level" },
+      { kind: "text", text: "Your level says who has to approve your changes. See it in [Settings](/settings#trust)." },
+      {
+        kind: "terms",
+        items: [
+          ["New", "A sysadmin approves each of your first changes before it merges."],
+          ["Reviewed", "A sysadmin or a trusted Muxxy dev approves each of your changes before it merges."],
+          ["Trusted", "Your changes merge the way their goal says, so at YOLO they merge on their own. A sysadmin still spot-checks some of them first."],
+        ],
+      },
+      { kind: "heading", text: "What you are responsible for" },
+      {
+        kind: "list",
+        items: [
+          "Your changes. Muxxy writes the code, and you answer for it. Read what your goal built before someone else has to.",
+          "A change that is sent back. Read the comment on the task's page, edit the issue, then start the task over. Or cancel the task.",
+          "The changes you approve. Read Muxxy's review and the diff. Press Review again to have Muxxy take another look. The decision is yours.",
+          "The safety checks. A change to a workflow, or to the files that decide who may merge, always waits for a sysadmin.",
+        ],
+      },
+    ],
+  },
+  {
     slug: "sysadmin-set-up",
     title: "For the sysadmin: set up Muxxy",
     blocks: [
@@ -717,14 +760,35 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["Regular user", "Creates and runs their own goals."],
-          ["Muxxy dev", "A regular user who can also start goals on Muxxy's own repository. Muxxy works on the issues they write there right away. An issue anyone else writes there waits until a Muxxy dev reads it and presses Run as written."],
+          ["Muxxy dev", "A regular user who can also start goals on Muxxy's own repository. Muxxy works on the issues they write there right away. An issue anyone else writes there waits until a Muxxy dev reads it and presses Run as written. A sysadmin or a trusted Muxxy dev approves their changes there until they are trusted."],
           ["Admin", "Can also change configuration and the other sysadmin pages, and use the kill switch. Everyone else can read some of those pages. They are under System settings. An admin can do what a Muxxy dev does. When `MH_SYSADMINS` is set, it must list their account too."],
-          ["End access", "The person can no longer use Muxxy. It also pauses their goals that are planning or active, and removes their model keys and GitHub connection. Before someone first signs in, the button is Remove. Muxxy asks you to confirm."],
+          ["End access", "The person can no longer use Muxxy. It also pauses their goals that are planning or active, and removes their model keys and GitHub connection. On Muxxy's own repository, it cancels their tasks and closes their open pull requests too. Before someone first signs in, the button is Remove. Muxxy asks you to confirm."],
         ],
       },
+      { kind: "text", text: "Making a Muxxy dev or an admin a regular user ends their work on Muxxy's own repository. Muxxy pauses their goals there, cancels their tasks and closes their open pull requests." },
       { kind: "text", text: "The last Admin keeps that role and their access. To let someone back in, press Invite again." },
       { kind: "text", text: "[User statistics](/sysadmin) shows each user's last sign-in, goals, tasks, spending, keys and GitHub connection. The System row shows what System Health Goals spent on the deployment's keys. The tiles at the top show sandboxes in use and tasks waiting for a sandbox." },
-      { kind: "text", text: "To see Muxxy as a regular user, press your initials and choose View as a regular user. To see what a new user sees first, press New user setup at the top. To return, press Back to sysadmin view." },
+      { kind: "text", text: "The User activity tab on [Users](/sysadmin/users?tab=activity) shows each user's work and spending over time." },
+      { kind: "text", text: "To see Muxxy as someone else does, press your initials and choose View as a regular user or View as a Muxxy dev. To see what a new user sees first, press New user setup at the top. To return, press Back to sysadmin view." },
+    ],
+  },
+  {
+    // Muxxy devs read the topics above, and are never told their score or what decides their level.
+    slug: "sysadmin-trust",
+    title: "For the sysadmin: how far a Muxxy dev is trusted",
+    area: "users",
+    blocks: [
+      { kind: "text", text: "On [Users](/sysadmin/users), a Muxxy dev's row shows their trust level, and their score once enough of their changes were reviewed. Press it to open their trust record. It lists the changes that count, who decided on each one, and the changes that merged with no review." },
+      {
+        kind: "terms",
+        items: [
+          ["Mark as reverted", "Counts a merged change against the dev's score. Remove the mark takes it off again."],
+          ["Start over", "Sets the dev back to New. Nothing on the record counts any more."],
+        ],
+      },
+      { kind: "text", text: "[Audit](/sysadmin/audit) lists who pressed each of these, and when." },
+      { kind: "text", text: "To see how each dev's score moved, choose Trust score on the [User activity](/sysadmin/users?tab=activity) tab of Users." },
+      { kind: "text", text: "[Trust](/config?kind=trust) in Configuration holds the numbers that decide a level, and how often a trusted dev's change waits for you as a spot check." },
     ],
   },
   {
@@ -837,6 +901,8 @@ export const TOPICS: Topic[] = [
         ],
       },
       { kind: "text", text: "Queued tasks then start as there is room. Retry the coding tasks the kill switch stopped. If it stopped planning, use Plan again on the goal's page." },
+      { kind: "heading", text: "Stop one person's goal" },
+      { kind: "text", text: "Open the goal and press Stop. It pauses until its owner resumes it. On Muxxy's own repository you can also press Cancel tasks, which ends every unfinished task. The pull requests stay open. Write a reason each time: the owner gets it in a notice." },
       { kind: "heading", text: "Sysadmin pages" },
       {
         kind: "terms",

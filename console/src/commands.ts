@@ -15,17 +15,17 @@ import type { Feature } from "./features/types";
 
 // What a command takes before it can run: the goal or the task it is about, an amount in dollars, words, an
 // item of the needs list, an issue of the goal or several, canceled goals, items of a goal's What's left and how
-// a goal started from them begins, a count, one of a task's attempts, a round of a task's review, or a System
-// health problem. The open page gives a goal or a task (givenBy); the needs list gives a need; a row gives the
-// rest.
-export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "items" | "stops_after" | "count" | "attempt" | "round" | "problem";
+// a goal started from them begins, a count, one of a task's attempts, a round of a task's review, a System
+// health problem, or a pull request's commit. The open page gives a goal or a task (givenBy); the needs list gives
+// a need; a row gives the rest.
+export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "items" | "stops_after" | "count" | "attempt" | "round" | "problem" | "commit";
 
 // What a caller gives a command. goal, task: an id. amount: dollars. need: the need as the planner serves it, with
 // the goal it is about. issue: an issue's ref, such as github:owner/repo#7; issues: several. goals: ids. items:
 // the keys of items of a goal's What's left, each a suggestion's id or an issue's ref. stops_after: the stage a goal
 // started from them stops after: plan for "Plan it first", build for "Plan and build". count: how many, such as
 // attempts at once.
-// attempt, round: their numbers. problem: a System health problem's signature.
+// attempt, round: their numbers. problem: a System health problem's signature. commit: the one a page showed.
 export interface Given {
   goal?: string;
   task?: string;
@@ -41,6 +41,7 @@ export interface Given {
   attempt?: number;
   round?: number;
   problem?: string;
+  commit?: string;
 }
 
 // What the caller gave for one of the things a command takes. A command run without it is the caller's mistake:
@@ -129,6 +130,9 @@ export interface Command {
   // Set when it is one of a goal's moves (planner/goal_moves.py MOVES), under the move's name. The goal's row
   // lists the moves the goal offers now, and the command is offered only for a goal that lists this one.
   move?: string;
+  // Set when it merges a task's pull request. A change that a person approves is merged on its task's page, where they
+  // read it first (features/tasks/shownChange.ts approvedOnItsPage), so no caller away from that page runs it there.
+  merges?: boolean;
   runs: Runs;
 }
 
@@ -221,10 +225,12 @@ export function allowed(command: Command, access: Access): boolean {
 
 // The commands a caller may run now: the ones whose every argument it gives, and that its access allows (allowed).
 // moves: what the row of the goal given says the goal offers now. A command that is one of a goal's moves is
-// offered only when the row lists it, so not before the row is read.
-export function offered(commands: readonly Command[], given: Given, access: Access, moves: readonly string[] = []): Command[] {
+// offered only when the row lists it, so not before the row is read. merges: whether the task given may be merged from
+// here, so not before its row is read either (Command.merges).
+export function offered(commands: readonly Command[], given: Given, access: Access, moves: readonly string[] = [], merges = false): Command[] {
   return commands.filter(
-    (command) => allowed(command, access) && command.takes.every((argument) => given[argument] !== undefined) && (!command.move || moves.includes(command.move)),
+    (command) =>
+      allowed(command, access) && command.takes.every((argument) => given[argument] !== undefined) && (!command.move || moves.includes(command.move)) && (!command.merges || merges),
   );
 }
 

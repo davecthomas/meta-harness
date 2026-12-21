@@ -9,11 +9,12 @@ import { ReadFailed } from "../../components/ReadFailed";
 import type { LeftOut } from "./api";
 import { NeedButton } from "./needActions";
 import { useData } from "../../data";
+import { cap } from "../../said";
 import { SetAsideButton } from "./SetAsideButton";
 
 // A planner's reason as a sentence of its own.
 const sentence = (text: string): string => {
-  const said = text.charAt(0).toUpperCase() + text.slice(1);
+  const said = cap(text);
   return /[.!?]$/.test(said) ? said : `${said}.`;
 };
 

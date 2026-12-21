@@ -165,6 +165,45 @@ test("Trend only draws the trend, the median and the average and none of the dat
   expect(drawn()).toEqual(new Set(["all"]));
 });
 
+// Two of three Muxxy devs have a score: Cy has none yet, so the planner sends no line for them.
+const TRUST = { bar: 75, trusted: 1, devs: [{ user: "ana@example.com", level: "trusted" as const, shares: [null, 67, 80] }, { user: "dee@example.com", level: "reviewed" as const, shares: [50, 60, 60] }] };
+
+test("Trust score draws a line per Muxxy dev who has one, and one at the score the service says makes a dev trusted", async () => {
+  vi.stubGlobal("fetch", () => json({ ...ACTIVITY, trust: TRUST }));
+  render(<MantineProvider theme={theme}><MemoryRouter><UserActivity devs={3} /></MemoryRouter></MantineProvider>);
+  await screen.findByTestId("activity-chart");
+  expect(tile("Trusted devs")).toBe("1 of 3");
+  fireEvent.change(screen.getByLabelText("Show"), { target: { value: "trust" } });
+
+  const scores = screen.getByTestId("trust-chart");
+  const lines = () => new Set([...scores.querySelectorAll("path[data-series]")].map((path) => path.getAttribute("data-series")));
+  expect(lines()).toEqual(new Set(["ana@example.com", "dee@example.com"]));
+  // The line lies as far between Dee's 60 and Ana's 80 as the served 75 does.
+  const height = (user: string) => Number(scores.querySelector(`path[data-series="${user}"]`)!.getAttribute("d")!.trim().split(/[\s,LM]+/).at(-1));
+  const [low, high] = [height("dee@example.com"), height("ana@example.com")];
+  const guide = scores.querySelector('[data-guide="average"]')!;
+  expect(Number(guide.getAttribute("y1"))).toBeCloseTo(low + (high - low) * 0.75, 1);
+  expect(guide.getAttribute("y2")).toBe(guide.getAttribute("y1"));
+  expect(screen.getByTestId("trust-legend").textContent).toContain("Trusted at 75%");
+  // Scores do not add up: the table gives each one, and no total.
+  fireEvent.click(screen.getByRole("button", { name: "Show as a table" }));
+  const table = within(screen.getByRole("table"));
+  expect(table.getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Day", "ana@example.com", "dee@example.com"]);
+  expect(table.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(expect.arrayContaining(["No score yet", "67%", "80%", "50%"]));
+
+  fireEvent.click(within(screen.getByTestId("trust-legend")).getByRole("button", { name: "dee@example.com" }));
+  expect(lines()).toEqual(new Set(["ana@example.com"]));
+  expect(tile("Pull requests merged"), "hiding a dev's line leaves the tiles as they were").toBe("7");
+});
+
+test("with no Muxxy dev scored yet, Trust score says so", async () => {
+  show(() => json({ ...ACTIVITY, trust: { bar: 75, trusted: 0, devs: [] } }));
+  await screen.findByTestId("activity-chart");
+  fireEvent.change(screen.getByLabelText("Show"), { target: { value: "trust" } });
+  expect(screen.getByText("No Muxxy dev has a score yet.")).toBeTruthy();
+  expect(tile("Trusted devs")).toBe("0");
+});
+
 test("with no activity yet it says so and draws no chart, and a failed read says what to do and keeps what was shown", async () => {
   let answer = () => json({ ...ACTIVITY, buckets: [], users: [] });
   show(() => answer());

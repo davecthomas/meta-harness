@@ -27,7 +27,7 @@ import {
 import { useDisclosure, useHotkeys } from "@mantine/hooks";
 import { IconEye, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconMoon, IconPlus, IconSettings, IconSun } from "@tabler/icons-react";
 import { AccessProvider, useServedAccess, type Access } from "./access";
-import { api } from "./api";
+import { api, type View } from "./api";
 import { SIGNED_OUT } from "./client";
 import { SignIn, signOut } from "./features/auth/SignIn";
 import { Inbox } from "./components/Inbox";
@@ -42,7 +42,7 @@ import { OutsideNotice } from "./components/Outside";
 import { NavResizeHandle, useNavWidth } from "./components/NavResize";
 import { TreeItem } from "./components/NavTree";
 import { NewVersion } from "./components/NewVersion";
-import { switchView, ViewAsBanner, VIEW_BANNER_HEIGHT, type View } from "./components/ViewAs";
+import { OTHER_VIEWS, switchView, ViewAsBanner, VIEWED_AS, VIEW_BANNER_HEIGHT, type OtherView } from "./components/ViewAs";
 import { Announcer } from "./components/Announcer";
 import { Celebrate } from "./features/celebrate/Celebrate";
 import { Footer } from "./components/Footer";
@@ -129,8 +129,9 @@ export function App() {
   const identity = me.data?.identity ?? null;
   // What the person may do: each area's level, as GET /v1/me serves it. Every page reads it (access.ts).
   const access = useServedAccess();
-  // A sysadmin's view: their own, or the console as a regular user sees it. Null for everyone else.
+  // A sysadmin's view: their own, or the console as another role sees it (viewing). Null for everyone else.
   const view = me.data?.view ?? null;
+  const viewing = view === "sysadmin" ? null : view;
   // Refused (403) is not the same as unreachable: each says what to do. A read that fails once someone is
   // signed in leaves the page as it is. Nobody signed in (401) is the sign-in screen's.
   const refused = me.data === null && me.error !== null && me.status !== 401 ? me.error : null;
@@ -210,11 +211,11 @@ export function App() {
   return (
     <DisplayLocale signedIn={identity !== null}>
     <AccessProvider value={access}>
-    <AppShell header={{ height: HEADER_HEIGHT + (view === "user" ? VIEW_BANNER_HEIGHT : 0) }} navbar={{ width: navWidth, breakpoint: "sm", collapsed: { mobile: !opened, desktop: hidden } }} padding="lg">
+    <AppShell header={{ height: viewing ? { base: HEADER_HEIGHT + VIEW_BANNER_HEIGHT.base, sm: HEADER_HEIGHT + VIEW_BANNER_HEIGHT.sm } : HEADER_HEIGHT }} navbar={{ width: navWidth, breakpoint: "sm", collapsed: { mobile: !opened, desktop: hidden } }} padding="lg">
       <SkipLink />
       <RouteFocus />
       <AppShell.Header>
-        {view === "user" && <ViewAsBanner />}
+        {viewing && <ViewAsBanner view={viewing} />}
         <Group h={HEADER_HEIGHT} px="md" justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
@@ -314,7 +315,7 @@ export function App() {
           <OutsideNotice />
           <Routes>
             {FEATURES.flatMap((f) => f.routes).map((r) => (
-              <Route key={r.path} path={r.path} element={r.area && !access.reads(r.area) ? <AdminOnly viewing={view === "user"} /> : r.element} />
+              <Route key={r.path} path={r.path} element={r.area && !access.reads(r.area) ? <AdminOnly viewing={viewing} /> : r.element} />
             ))}
             <Route path="*" element={<NoSuchRecord kind="page" id={location.pathname} />} />
           </Routes>
@@ -332,13 +333,13 @@ export function App() {
 }
 
 // A page opened by someone who reads none of its areas now: the page is not drawn, since every call it makes would be
-// refused. A sysadmin viewing as a regular user is offered the way back.
-function AdminOnly({ viewing }: { viewing: boolean }) {
+// refused. A sysadmin viewing the console as another role is offered the way back.
+function AdminOnly({ viewing }: { viewing: OtherView | null }) {
   return (
     <Alert color="yellow" title="This page is for admins" maw={640} data-testid="admin-only">
       {viewing ? (
         <Group gap="sm">
-          <Text size="sm">You are viewing Muxxy as a regular user, who cannot open this page.</Text>
+          <Text size="sm">You are viewing Muxxy as {VIEWED_AS[viewing]}, who cannot open this page.</Text>
           <ActionButton size="compact-sm" variant="white" color="dark" doing="Switching…" run={(run) => switchView(run, "sysadmin")}>Back to sysadmin view</ActionButton>
         </Group>
       ) : (
@@ -400,8 +401,8 @@ function UserMenu({ who, view }: { who: string; view: View | null }) {
           <Menu.Item disabled>{who}</Menu.Item>
           <Menu.Divider />
           <Menu.Item component={RouterLink} to="/settings" leftSection={<IconSettings size={16} />}>Settings</Menu.Item>
-          {view === "sysadmin" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => pick((run) => switchView(run, "user"))}>View as a regular user</Menu.Item>}
-          {view === "user" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => pick((run) => switchView(run, "sysadmin"))}>Back to sysadmin view</Menu.Item>}
+          {view === "sysadmin" && OTHER_VIEWS.map((other) => <Menu.Item key={other} leftSection={<IconEye size={16} />} onClick={() => pick((run) => switchView(run, other))}>View as {VIEWED_AS[other]}</Menu.Item>)}
+          {view && view !== "sysadmin" && <Menu.Item leftSection={<IconEye size={16} />} onClick={() => pick((run) => switchView(run, "sysadmin"))}>Back to sysadmin view</Menu.Item>}
           <Menu.Item onClick={() => pick(signOut)}>Sign out</Menu.Item>
         </>
       )}

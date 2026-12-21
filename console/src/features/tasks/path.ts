@@ -1,6 +1,6 @@
 import type { MhEvent } from "../../api";
 import { money, moneyText } from "../../display";
-import { say, sayInline, sayServed, type Served } from "../../said";
+import { cap, say, sayInline, sayServed, type Served } from "../../said";
 import type { ChecksPayload, DrivenPayload, MergeChecksPayload, RemedyPayload, StatusPayload } from "./api";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
@@ -103,6 +103,7 @@ export const STEP_EVENTS = [
   "merge_checks", "shipped_version", "task_retried", "task_driven", "task_recovered", "task_standing", "task_held", "task_admitted",
   "task_unblocked", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "finding_dismissed",
   "workflow_change_held", "workflow_change_approved", "security_reviewed",
+  "approval_waits", "approval_given", "approval_review_asked", "approval_sent_back", "approval_ended",
   "operator_review_claimed", "operator_review_released", "operator_review_submitted", "operator_message", "attempt_chosen", "writing_checked",
   "provenance_added",
   "pull_request_summary",
@@ -154,8 +155,7 @@ const checksAgain = (e: MhEvent, p: RemedyPayload): boolean => CHECKS_AGAIN.incl
 export function checksAgainWords(e: MhEvent): string | null {
   const p = (e.payload ?? {}) as RemedyPayload;
   // A remedy's words are clauses, each a sentence here, starting with a capital.
-  const capital = (part: string) => part.charAt(0).toUpperCase() + part.slice(1);
-  return checksAgain(e, p) ? joinSentences(capital(String(p.because ?? "")), capital(String(p.did ?? ""))) : null;
+  return checksAgain(e, p) ? joinSentences(cap(String(p.because ?? "")), cap(String(p.did ?? ""))) : null;
 }
 // The title of such a step: the checks run again, whatever stopped or failed them, which its words say.
 export const CHECKS_AGAIN_TITLE = "Checks started again";
@@ -399,6 +399,7 @@ export function steps(events: MhEvent[]): Step[] {
           endedNext = to === "failed" ? next : "";
           if (ended && endedNext) ended.detail = joinSentences(ended.detail, endedNext);
         }
+        else if (status.reason_kind === "held_for_approval") waitFor({ key: `p${e.position}`, column: 4, title: "Waiting for approval", detail: served, served: words, tone: "warn", start: time, url: pull || undefined }, "parked");
         // A review loop that stopped with no review's findings standing is titled from its cause, as its card is
         // (summary): only one whose review left findings is "Review unresolved".
         else waitFor({ key: `p${e.position}`, column: 4, title: `${(to === "review_unresolved" && status.summary) || (PARKED[to] ?? to)}${to === "ready" && pullNumber(pull) ? ` pull request #${pullNumber(pull)}` : ""}`, detail: reason, tone: "warn", start: time, url: pull || undefined }, "parked");
@@ -577,6 +578,23 @@ export function steps(events: MhEvent[]): Step[] {
       case "workflow_change_approved":
         note(`${who} approved the change to ${((p.files as string[]) ?? []).join(", ")}`);
         endWait(time);
+        break;
+      // A change to Muxxy's own repo that a person approves (tasks/approval_api.py): what each person decided, and
+      // why an approval no longer stands, on the step it waits at. The status it parks with says that it waits.
+      case "approval_waits":
+        if (p.ended) note(String(p.ended));
+        break;
+      case "approval_given":
+        note(`${who} approved it${p.yolo ? ", by YOLO" : ""}`);
+        break;
+      case "approval_review_asked":
+        note(`${who} asked for another review`);
+        break;
+      case "approval_sent_back":
+        note(`${who} sent it back`);
+        break;
+      case "approval_ended":
+        note(String(p.why ?? ""));
         break;
       case "security_reviewed": {
         const step = runs.get(runId);

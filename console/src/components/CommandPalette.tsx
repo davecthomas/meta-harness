@@ -8,6 +8,7 @@ import { bind, givenBy, heldKey, keysShown, offered, type Command } from "../com
 import { COMMANDS, FEATURES } from "../features";
 import { needCommand } from "../features/goals/needCommands";
 import { useNeedsYou } from "../features/overview/needsYou";
+import { approvedOnItsPage } from "../features/tasks/shownChange";
 import { ConfirmDialog } from "./ConfirmButton";
 import { Failed } from "./Failed";
 import { ReadFailed } from "./ReadFailed";
@@ -68,10 +69,13 @@ export function CommandPalette() {
   // A task its reader may not change (its row's `mine`, as a sysadmin reads another user's) offers none of its
   // commands, as its page draws none of its buttons.
   const named = useMemo(() => givenBy(FEATURES, pathname), [pathname]);
-  const held = useData(named.task ? api.task(named.task) : null).data?.mine === false;
+  const task = useData(named.task ? api.task(named.task) : null).data;
+  const held = task?.mine === false;
+  // A change a person approves is merged on its page alone. The command that opens the page to approve it stays.
+  const merges = !!task && !approvedOnItsPage(task);
   const given = useMemo(() => (held ? { ...named, task: undefined } : named), [named, held]);
   const moves = useData(given.goal ? api.goal(given.goal) : null).data?.moves;
-  const mine = useMemo(() => offered(COMMANDS, given, access, moves).map((command) => bind(command, given)), [given, access, moves]);
+  const mine = useMemo(() => offered(COMMANDS, given, access, moves, merges).map((command) => bind(command, given)), [given, access, moves, merges]);
   const asked = useMemo(() => (needs ?? []).flatMap((item) => needCommand(item) ?? []), [needs]);
 
   const shut = () => {

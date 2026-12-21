@@ -4,9 +4,11 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, matchPath, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { AccessProvider, accessOf, type Access } from "../../access";
 import { theme } from "../../theme";
 import { buttonLabel } from "../../commands";
 import { COMMANDS, FEATURES } from "..";
+import { TRUST_LEVELS } from "../../components/TrustLevel";
 import { linksIn } from "./HelpPage";
 import { feature } from "./index";
 import { MOVED, TOPICS, type Block } from "./topics";
@@ -16,13 +18,16 @@ function Where() {
   return <span data-testid="where">{pathname}{hash}</span>;
 }
 
-function show(path: string) {
+// Shown to a sysadmin unless the test says who reads: a sysadmin reads every topic.
+function show(path: string, access: Access = accessOf({ roles: ["admin"] })) {
   render(
     <MantineProvider theme={theme}>
-      <MemoryRouter initialEntries={[path]}>
-        <Where />
-        <Routes>{feature.routes.map((r) => <Route key={r.path} path={r.path} element={r.element} />)}</Routes>
-      </MemoryRouter>
+      <AccessProvider value={access}>
+        <MemoryRouter initialEntries={[path]}>
+          <Where />
+          <Routes>{feature.routes.map((r) => <Route key={r.path} path={r.path} element={r.element} />)}</Routes>
+        </MemoryRouter>
+      </AccessProvider>
     </MantineProvider>,
   );
 }
@@ -51,6 +56,7 @@ test("Help is one page in the order a new user needs it, with the sysadmin's top
   const first = titles.findIndex((title) => title?.startsWith("For the sysadmin"));
   expect(first).toBeGreaterThan(0);
   expect(titles.slice(first).every((title) => title?.startsWith("For the sysadmin"))).toBe(true);
+  expect(titles[first - 1]).toBe("For Muxxy devs: work on Muxxy itself");
 });
 
 test("the page links to each of its topics, and each topic can be linked to", () => {
@@ -60,6 +66,47 @@ test("the page links to each of its topics, and each topic can be linked to", ()
   expect(links.map((a) => a.getAttribute("href"))).toEqual(TOPICS.map((t) => `/help#${t.slug}`));
   expect(SLUGS.size).toBe(TOPICS.length);
   for (const t of TOPICS) expect(document.getElementById(t.slug)).toBeTruthy();
+});
+
+// The areas each role is served (planner/access_levels.py), of those Help reads.
+const DEV = accessOf({ areas: { own_goal: "change", team_goal: "read" } });
+const USER = accessOf({ areas: { own_goal: "change", team_goal: "none" } });
+
+test.each([["a Muxxy dev", DEV, true], ["a sysadmin", accessOf({ roles: ["admin"] }), true], ["a regular user", USER, false]] as const)("the topic for Muxxy devs shows to who reads the team's goals: %s", (_who, access, shown) => {
+  show("/help", access);
+  expect(document.getElementById("muxxy-devs") !== null).toBe(shown);
+  expect(within(screen.getByTestId("help-sections")).queryByRole("link", { name: "For Muxxy devs: work on Muxxy itself" }) !== null).toBe(shown);
+  expect(screen.queryByText("What you are responsible for") !== null).toBe(shown);
+  // Every other topic shows to everyone, but the one on how a dev's level is worked out.
+  const sysadmin = access.reads("users");
+  expect(document.getElementById("sysadmin-trust") !== null).toBe(sysadmin);
+  expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(TOPICS.length - (shown ? 0 : 1) - (sysadmin ? 0 : 1));
+});
+
+test.each([["a Muxxy dev", DEV], ["a regular user", USER]] as const)("the whole Help of %s says nothing of a score or of how a trust level is worked out", (_who, access) => {
+  show("/help", access);
+  const text = [...document.querySelectorAll("nav, section")].map((part) => part.textContent).join("\n");
+  expect(text).toContain("For the sysadmin: users and invitations");
+  // The words of the sysadmin's own topic on it, which a sysadmin does read.
+  expect(text).not.toMatch(/\bscores?\b|trust record|numbers (that|behind)[^.]*(trust|level)|how often a trusted|mark(ed)? as reverted|back to New/i);
+  expect(text).not.toMatch(/spot[- ]check[^.]*\d|\d[^.]*spot[- ]check/i);
+  // No link they see leads to a topic they do not.
+  const topics = [...document.querySelectorAll('a[href^="/help#"]')].map((a) => a.getAttribute("href")!.split("#")[1]);
+  expect(topics.length).toBeGreaterThan(0);
+  expect(topics.filter((slug) => !document.getElementById(slug))).toEqual([]);
+});
+
+test("a sysadmin's Help says where a dev's score, record and numbers are", () => {
+  show("/help");
+  const text = document.getElementById("sysadmin-trust")!.textContent ?? "";
+  for (const said of ["score", "trust record", "Mark as reverted", "Start over", "numbers that decide a level", "spot check"]) expect(text).toContain(said);
+});
+
+test("the topic for Muxxy devs names each level and gives no number, no score and no rule for one", () => {
+  const topic = TOPICS.find((t) => t.slug === "muxxy-devs")!;
+  const text = [topic.title, ...topic.blocks.flatMap(words)].join("\n");
+  for (const { name } of Object.values(TRUST_LEVELS)) expect(text).toContain(name);
+  expect(text).not.toMatch(/\d|%|\b(score|share|percent|record)\b|\b(one|two|three|five|ten|half) (in|of|change)/i);
 });
 
 test("every link from a topic leads to a topic or to a page of the console", () => {

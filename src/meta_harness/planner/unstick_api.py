@@ -33,6 +33,9 @@ STEPS = {
     "retry": "retries it",
     "start_over": "starts it over from the current default branch",
 }
+# The steps that merge. A change to Muxxy's own repo that needs an approval is approved one at a time, where the
+# person reads it (tasks/approval_api.py), so none of these is taken for one.
+MERGES = ("merge", "resolve_and_merge")
 RAISE = "raise"
 END_HOLD = "end_hold"
 STEPS_FOR_HOLDS = {RAISE: "raises its spend limit for its next run", END_HOLD: "ends its wait for budget"}
@@ -62,6 +65,8 @@ def step_for(task: dict) -> tuple[str, str]:
         return (END_HOLD, "") if request.get("over_ceiling") else (RAISE, "")
     # Cancel is always open to a person (moves.served): it is never the step that gets a stuck task moving.
     for move in [m for m in stood.get("moves") or [] if m not in ALWAYS_OPEN]:
+        if move in MERGES and (task.get("approval") or {}).get("needs"):
+            return "", "you merge a change to Muxxy on its own page, where you read it first"
         if move in STEPS:
             return move, ""
         return "", LEFT_FOR.get(move, f"its next step ({move}) is yours to take on its page")
@@ -85,7 +90,7 @@ def plan(tasks: list[dict]) -> dict:
 def take(tasks: Any, task: dict, step: str, who: str) -> None:
     """Take one task's step through the Task API, as the operator pressing its button would."""
     task_id = task["id"]
-    if step in ("merge", "resolve_and_merge"):
+    if step in MERGES:
         tasks.merge(task_id, actor=who)
     elif step == "retry":
         tasks.retry(task_id, actor=who)

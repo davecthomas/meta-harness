@@ -105,6 +105,11 @@ export function describe(e: MhEvent): Line | null {
     }
     case "pull_request_reviewed": return line("status", `review round ${p.round}: ${p.verdict === "clean" ? "clean" : `${p.findings} finding${p.findings === 1 ? "" : "s"}, changes asked`}`);
     case "security_reviewed": return line(p.passed ? "status" : "error", `security review ${p.passed ? "passed" : "did not pass"}: ${p.summary ?? ""}`);
+    case "approval_waits": return line("warn", `waits for an approval${p.ended ? `: ${p.ended}` : ""}`);
+    case "approval_given": return line("info", `${e.actor ?? "operator"} approved the change${p.yolo ? ", by YOLO" : ""}`);
+    case "approval_review_asked": return line("info", `${e.actor ?? "operator"} asked for another review`);
+    case "approval_sent_back": return line("warn", `${e.actor ?? "operator"} sent the change back`);
+    case "approval_ended": return line("warn", `the approval ended: ${p.why}`);
     case "pull_request_merged": return line("status", `merged as ${String(p.merge_sha ?? "").slice(0, 7)}. Waiting for the merge commit's checks`);
     case "merged_on_approval": return line("status", mergedOnApproval(p));
     case "merge_checks": return line(p.state === "failed" ? "error" : "status", `merge commit's checks ${p.state}${checksFound(p as MergeChecksPayload)}`);

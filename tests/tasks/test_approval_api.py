@@ -9,6 +9,7 @@ import pytest
 from meta_harness import owners, said, work
 from meta_harness.config import trust as trust_settings
 from meta_harness.planner import muxxy_devs, trust
+from meta_harness.run_service import security_review
 from meta_harness.supervisor import failures
 from meta_harness.tasks import approval_api, approvals
 
@@ -186,6 +187,36 @@ def test_a_press_is_for_the_commit_the_person_was_shown(api, world):  # noqa: F8
     assert world.row(task)["approved_head"] == head
 
 
+@pytest.mark.parametrize("press", PRESSES)
+def test_a_change_muxxy_has_not_read_offers_no_press_and_no_press_approves_it_unnamed(api, world, press):  # noqa: F811
+    """Its merge has not found it waiting yet, so Muxxy keeps no commit of it, and GitHub does not answer: the page has
+    nothing to show, and a press from it must not approve whatever the pull request holds by then."""
+    task = world.task()
+    world.host.fails = "the pull request"
+    page = api.get(f"/v1/tasks/{task}/approval", headers=_by(ROOT_USER)).json()
+    assert (page["head_sha"], page["read_now"], page["needs"], page["presses"]) == ("", False, "sysadmin", [])
+    world.host.fails = None
+    unnamed = _press(api, task, press, ROOT_USER)
+    assert unnamed.status_code == 409 and unnamed.json()["detail"] == (
+        "Muxxy could not tell which commit you read. Reload the page, read the change, then press again"
+    )
+    assert approvals.get(world.conn, task) is None and _stored(world, task, "status") == "ready"
+    page = api.get(f"/v1/tasks/{task}/approval", headers=_by(ROOT_USER)).json()
+    assert page["head_sha"] == world.host.head and page["presses"] == ["yolo", "merge", "review", "send_back"]
+    assert _press(api, task, press, ROOT_USER, head=page["head_sha"]).status_code == 202
+
+
+def test_a_press_that_names_no_commit_on_an_approved_change_is_for_the_one_that_was_shown(api, world):  # noqa: F811
+    task = _waiting(world)
+    assert _press(api, task, "merge", ROOT_USER).status_code == 202
+    _park(world, task, {}, kind="merge_refused_by_github")
+    shown = world.host.head
+    world.host.push({READ: "+a way in"})
+    refused = _press(api, task, "merge", ROOT_USER)
+    assert refused.status_code == 409 and "got a new commit after this page loaded" in refused.text
+    assert world.row(task)["approved_head"] == shown and _stored(world, task, "status") == "ready"
+
+
 def test_nothing_is_approved_when_what_decides_it_cannot_be_read(api, world):  # noqa: F811
     task = _waiting(world)
     world.planner_fails = RuntimeError("the planner is restarting")
@@ -288,7 +319,7 @@ def test_a_sysadmins_press_before_the_change_waits_puts_it_to_wait_first(api, wo
     _record(world.conn, "aaa")
     _drawn(monkeypatch, True)
     task = world.task()
-    assert _press(api, task, "approval/review", ROOT_USER).status_code == 202
+    assert _press(api, task, "approval/review", ROOT_USER, head=world.host.head).status_code == 202
     row = world.row(task)
     assert (row["state"], row["why"]) == (approvals.WAITING, trust.SPOT_CHECK) and row["waits_since"] is not None
     _park(world, task, {})
@@ -636,6 +667,34 @@ def test_the_page_shows_the_facts_an_approver_decides_by_and_no_devs_trust(api, 
     assert page["approved"]["by"] == ROOT_USER and PROTECTED in page["approved"]["changed_since"]
     for secret in ("percent", "levels", "score", "reviewed", "spot_check"):
         assert secret not in json.dumps(page), secret
+
+
+def test_the_page_says_whether_the_security_review_read_the_change_as_it_is_now(api, world):  # noqa: F811
+    task = _waiting(world)
+
+    def judged(passed: bool, subject: str = "") -> None:
+        files = asyncio.run(world.host.pull_request_files(OWN, 1))
+        verdict = security_review.Verdict(passed, "It read it.", reviewer="x")
+        security_review.keep(world.conn, task, subject or security_review.pull_subject(files), verdict)
+
+    def shown() -> tuple | None:
+        found = api.get(f"/v1/tasks/{task}/approval", headers=_by(ROOT_USER)).json()["security_review"]
+        return found and (found["passed"], found["current"])
+
+    assert shown() is None
+    judged(True, subject="0f3a")
+    assert shown() == (True, None), "it read a workflow change before the push, which nothing here compares"
+    judged(True)
+    assert shown() == (True, True)
+    world.fix(task, {READ: "+one", PROTECTED: "+let me in"})
+    assert shown() == (True, False), "what it passed is not what would merge"
+    judged(False)
+    assert shown() == (False, True)
+    # A fix that takes the change back to what the first review read has that review's word, not the newest one.
+    world.fix(task, {READ: "+one"})
+    assert shown() == (True, True)
+    world.host.fails = "the pull request"
+    assert shown() == (False, None), "GitHub did not answer, so nothing says which change this is"
 
 
 def test_the_page_says_when_github_could_not_be_read_and_shows_what_muxxy_last_read(api, world):  # noqa: F811

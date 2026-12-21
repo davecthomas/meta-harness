@@ -136,6 +136,21 @@ def test_each_stuck_task_takes_its_first_recommended_step_and_the_rest_are_left_
     assert len(did["done"]) == 5 and did["failed"] == [] and len(did["left"]) == 2
 
 
+def test_a_change_that_a_merge_would_approve_is_left_for_its_page(world):
+    """Unstick takes many tasks' steps with one press, and nobody has read any of their changes."""
+    client, tasks = world
+    goal_id = _goal(client, _label())["id"]
+    pull = {"status": "ready", "pr_url": "https://github.com/o/r/pull/1"}
+    held = {"waits": False, "sent_back": False, "needs": "sysadmin", "why": "new_dev", "merges": True, "presses": []}
+    unread = _task(tasks, goal_id, "unread", moves=("merge", "cancel"), approval=held, **pull)
+    conflicted = _task(tasks, goal_id, "conflicted", moves=("resolve_and_merge",), approval=held, **pull)
+    free = _task(tasks, goal_id, "needs nobody", moves=("merge",), approval=held | {"needs": ""}, **pull)
+    did = client.post(f"/v1/goals/{goal_id}/unstick", headers=OPERATOR).json()
+    assert tasks.took == [(free, "merge", "dave")]
+    why = "you merge a change to Muxxy on its own page, where you read it first"
+    assert {left["task_id"]: left["why"] for left in did["left"]} == {unread: why, conflicted: why}
+
+
 def test_one_tasks_refusal_is_said_and_does_not_stop_the_others(world):
     client, tasks = world
     goal_id = _goal(client, _label())["id"]

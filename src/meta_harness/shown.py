@@ -49,6 +49,7 @@ NAMES = (
     "needs_budget",
     "merged",
     "in_review",
+    "sent_back",
     *WAITS.values(),
 )
 
@@ -160,9 +161,10 @@ def of_task(task: dict[str, Any], goal_status: str | None = None) -> str:
     """The status the task shows. goal_status: its goal's, None for a task with no goal or a goal not read.
 
     In order: work an outside system holds says that; a task that is over says how it ended; one holding for its
-    goal's pause is Paused; in a paused goal one that has not started is Paused too; a running task says what it
-    waits for, then that its pull request merged, then that it is in review; a coding run in a paused goal is
-    Pausing, since it stops after its step; anything else shows its own status."""
+    goal's pause is Paused; in a paused goal one that has not started is Paused too; one whose change waits for an
+    approval, or was sent back by whoever could give it, says so; a running task says what it waits for, then that
+    its pull request merged, then that it is in review; a coding run in a paused goal is Pausing, since it stops after
+    its step; anything else shows its own status."""
     status = str(task.get("status") or "")
     if held_outside(task):
         return "waits_outside"
@@ -173,6 +175,11 @@ def of_task(task: dict[str, Any], goal_status: str | None = None) -> str:
     paused = goal_status == "paused"
     if paused and status in ("queued", "blocked"):
         return "paused_with_goal"
+    approval = task.get("approval") or {}
+    if approval.get("waits"):
+        return "needs_approval"
+    if approval.get("sent_back"):
+        return "sent_back"
     if status != "running":
         return status
     if waits := waiting(task):

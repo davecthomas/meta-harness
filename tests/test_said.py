@@ -20,6 +20,14 @@ def test_a_log_reason_becomes_plain_words_at_the_voice_asked_for(case: dict) -> 
     assert said.leaks(result.text) == []
 
 
+def test_a_sentence_that_starts_with_an_address_keeps_it_as_written() -> None:
+    """Every writer that raises a sentence's first letter: a kind's words, a goal's standing and a reason's."""
+    facts = {"who": "ana@example.com", "pr": "pull request #30", "number": 30}
+    assert said.happened("change_sent_back", facts).startswith("ana@example.com sent ")
+    assert said.standing_served("ana@example.com paused it")["text"] == "ana@example.com paused it."
+    assert said.capitalized("the goal is paused") == "The goal is paused" and said.capitalized("") == ""
+
+
 RAW = [
     'GitHub PUT /repos/o/r/pulls/9/merge answered 405: {"message":"nope"} (mergeable_state blocked)',
     "run 3 on harness:pi/claude:claude-sonnet-5-5 ended for good at 0123456789ab",

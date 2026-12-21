@@ -118,7 +118,9 @@ export function Holds({ children, ...shown }: Shown & { children: ReactNode }) {
   if (shown.area !== undefined) level = access.level(shown.area);
   else if (shown.task) {
     level = rowLevel(shown.task);
-    if (shown.goal) says = whoChanges(shown.goal);
+    // One who may approve its change has buttons on its page, so it is not read only to them.
+    if (shown.task.approval?.presses?.length || shown.task.standing?.moves?.length) says = "";
+    else if (shown.goal) says = whoChanges(shown.goal);
     // Its goal is still being read: say nothing until its owner is known.
     else if (shown.task.goal_id) says = "";
   } else if (shown.goal) {

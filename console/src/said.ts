@@ -138,8 +138,12 @@ function words(text: string, most: number): string {
   return end > Math.floor(cut.length / 3) ? cut.slice(0, end + 1) : `${cut.replace(/[,;:.]+$/, "")}…`;
 }
 
-function cap(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
+// A first word that is written one way only: an address, a path or a code name (said.py capitalized). \x60: a backtick.
+const WRITTEN_ONE_WAY = /^\S*(?:[@/\\_\x60]|\w[.:#]\w|[a-z][A-Z])/;
+
+// The text with a capital first, unless its first word is an address, a path or a code name, which stays as it is.
+export function cap(text: string): string {
+  return WRITTEN_ONE_WAY.test(text) ? text : text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function toned(text: string, tone: Tone): string {

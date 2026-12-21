@@ -12,7 +12,7 @@ button (docs/technical-design.md, "Creating a goal").
 
 import re
 
-from meta_harness import problems
+from meta_harness import problems, said
 from meta_harness.run_service.shared import NEEDS_PERSON_REASON, needs_person
 
 # What a plan's reason, or a run's check, starts with (run_service/shared.py).
@@ -51,5 +51,4 @@ def step(reason: str) -> tuple[str, str | None]:
 
 def told(reason: str) -> str:
     """What the issue's readers are told of a step only a person can take: the step, from the held reason."""
-    said = step(reason)[0]
-    return f"No code change can do this. {said[:1].upper()}{said[1:]}"
+    return f"No code change can do this. {said.capitalized(step(reason)[0])}"

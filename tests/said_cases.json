@@ -167,5 +167,53 @@
       "detail": "low"
     },
     "text": "The model didn't finish."
+  },
+  {
+    "raw": "ana@example.com sent pull request #30 back.",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "ana@example.com sent pull request #30 back."
+  },
+  {
+    "raw": "src/app.py is not in the repo",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "src/app.py isn't in the repo."
+  },
+  {
+    "raw": "config.json did not load",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "config.json didn't load."
+  },
+  {
+    "raw": "useAction is called twice",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "useAction is called twice."
+  },
+  {
+    "raw": "auto-merge is off for the goal",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "Auto-merge is off for the goal."
+  },
+  {
+    "raw": "checks: none of them ran",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "Checks: none of them ran."
   }
 ]

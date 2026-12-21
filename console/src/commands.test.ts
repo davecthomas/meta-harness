@@ -137,14 +137,20 @@ test("a command reads what it may also be given, and runs without it", () => {
   expect(may.map((command) => `${command.id}:${command.may?.join(",")}`).sort()).toEqual([
     "goals.raise_budget:amount",
     "goals.replan:words",
+    "needs.merge:commit",
+    "needs.merge_as_is:commit",
     "needs.retry:amount",
+    "tasks.merge:commit",
     "tasks.restart:amount",
     "tasks.retry:amount",
     "tasks.retry_stronger:amount",
   ]);
   expect(may.filter((command) => command.may?.some((argument) => command.takes.includes(argument))).map((command) => command.id), "an argument is taken or may be given, not both").toEqual([]);
-  // A caller that gives none is offered the command all the same.
-  expect(offered(may, { task: "t-1" }, USER).map((command) => command.id).sort()).toEqual(["tasks.restart", "tasks.retry", "tasks.retry_stronger"]);
+  // A caller that gives none is offered the command all the same. A merge is offered once the task's row says it may be.
+  expect(offered(may, { task: "t-1" }, USER).map((command) => command.id)).not.toContain("tasks.merge");
+  expect(offered(may, { task: "t-1" }, USER, [], true).map((command) => command.id).sort()).toEqual(["tasks.merge", "tasks.restart", "tasks.retry", "tasks.retry_stronger"]);
+  expect(bodyOf(find("tasks.merge"), { task: "t-1" })).toEqual({});
+  expect(bodyOf(find("tasks.merge"), { task: "t-1", commit: "9f3c1ab" })).toEqual({ head: "9f3c1ab" });
   expect(bodyOf(find("tasks.retry"), { task: "t-1" })).toEqual({});
   expect(bodyOf(find("tasks.retry"), { task: "t-1", amount: 20 })).toEqual({ max_usd: 20 });
   expect(bodyOf(find("tasks.retry_stronger"), { task: "t-1", amount: 20 })).toEqual({ max_usd: 20, complexity: "high" });
