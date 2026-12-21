@@ -126,19 +126,32 @@ async def on_repo(repo: str, value: Any) -> Any:
     return _renamed(value, await asyncio.to_thread(_everyone))
 
 
-def people(login: str, number: int | None) -> list[str]:
+def people(login: str, number: int | None, conn: Any = None) -> list[str]:
     """The console users this GitHub account is, by email in lower case: the ones whose connection holds its number.
     An account keeps its number when it is renamed, and its old login may be another's by then, so a login names
-    someone only while their connection has no number yet (planner/github_api.py keep_account stores it)."""
-    with db.session(WORK, autocommit=True) as conn:
-        rows = conn.execute(
-            "SELECT DISTINCT lower(u.email) FROM planner.console_user u "
-            "JOIN planner.github_connection c ON lower(c.identity) = lower(u.email) "
-            "WHERE c.state = 'connected' AND (c.user_id = %s OR (c.user_id IS NULL AND lower(c.login) = lower(%s))) "
-            "ORDER BY 1",
-            (number, login),
-        ).fetchall()
+    someone only while their connection has no number yet (planner/github_api.py keep_account stores it). A connection
+    that stopped working still says whose account it is. conn: the deployment's own connection, else one is opened."""
+    rows = _read(
+        "SELECT DISTINCT lower(u.email) FROM planner.console_user u "
+        "JOIN planner.github_connection c ON lower(c.identity) = lower(u.email) "
+        "WHERE c.user_id = %s OR (c.user_id IS NULL AND lower(c.login) = lower(%s)) ORDER BY 1",
+        (number, login),
+        conn,
+    )
     return [str(email) for (email,) in rows]
+
+
+def taken(login: str, conn: Any = None) -> bool:
+    """Whether a console user connected a GitHub account that had this login then. conn: as `people` takes it."""
+    query = "SELECT 1 FROM planner.github_connection WHERE lower(login) = lower(%s) LIMIT 1"
+    return bool(_read(query, (login,), conn))
+
+
+def _read(query: str, params: tuple[Any, ...], conn: Any) -> list[Any]:
+    if conn is not None:
+        return conn.execute(query, params).fetchall()
+    with db.session(WORK, autocommit=True) as mine:
+        return mine.execute(query, params).fetchall()
 
 
 def noreply(login: str, user_id: int | None) -> str:

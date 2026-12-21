@@ -136,8 +136,9 @@ def test_a_renamed_accounts_old_login_is_nobodys(people):
     # A connection from before the number was kept.
     assert logins.people("Pat-GH", 7) == [PAT] and logins.people("someone", 7) == []
     with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.github_connection SET state = 'disconnected' WHERE identity = %s", (SAM,))
-    assert logins.people("sam-new", 42) == []
+        conn.execute("UPDATE planner.github_connection SET state = 'broken' WHERE identity = %s", (SAM,))
+    assert logins.people("sam-new", 42) == [SAM], "GitHub refused their token, and the account is still theirs"
+    assert logins.people("", None) == [] and logins.people("", 0) == []
 
 
 async def test_a_text_whose_people_cannot_be_looked_up_is_not_written(sent, monkeypatch):

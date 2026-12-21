@@ -119,8 +119,8 @@ def shown_author(author: str) -> str:
     """An author as a page names them."""
     if author == muxxy_devs.UNNAMED:
         return "Someone Muxxy cannot name"
-    if author.startswith(muxxy_devs.ON_GITHUB):
-        return f"{author.removeprefix(muxxy_devs.ON_GITHUB)} on GitHub"
+    if (account := muxxy_devs.account_of(author)) is not None:
+        return f"{account[0]} on GitHub"
     return author
 
 

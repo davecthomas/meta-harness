@@ -15,8 +15,8 @@ keys. So a goal on Muxxy's own repo is a Muxxy dev's:
   (`may_hold`, run_service/repo_holder.py).
 
 A sysadmin marks who is a Muxxy dev on the Users page (planner/users.py). Who wrote an issue is its author as its
-tracker says: a Jira issue's reporter by email, and a GitHub issue's author by the GitHub login a Muxxy dev
-connected. Muxxy's own tracker's issues are written by its goals' plans and their owners. An issue whose writer the
+tracker says: a Jira issue's reporter by email, and a GitHub issue's author by the GitHub account a Muxxy dev
+connected (logins.people). Muxxy's own tracker's issues are written by its goals' plans and their owners. An issue whose writer the
 tracker does not name is an outsider's.
 
 `authors` says more than whether some Muxxy dev wrote an issue: it names everyone who wrote it or changed its words,
@@ -35,7 +35,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from meta_harness import access_levels, db, environment, errors
+from meta_harness import access_levels, db, environment, errors, logins
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import users
 from meta_harness.planner.tracker import Issue, outside_author
@@ -69,7 +69,7 @@ LEFT_OUT = "Start another goal for {adding}: a goal on Muxxy's own repo works on
 # An author no tracker names, such as a Jira reporter whose profile hides their email, or whoever wrote an issue that is
 # gone. It also stands for the authors of an issue that could not be read, for as long as it cannot. Nobody trusts one.
 UNNAMED = "someone"
-# How an author is named who is known by a GitHub login alone, since no console user connected it.
+# How an author is named whose GitHub account no console user has connected: their login, then the account's number.
 ON_GITHUB = "github:"
 KEEPS = Work.for_deployment("who wrote an issue")
 # The tracker's answers for an issue that is not there any more: what Muxxy kept of its authors stands.
@@ -82,13 +82,11 @@ class Unread(errors.OutsideError):
 
 @dataclass(frozen=True)
 class Devs:
-    """The Muxxy devs and admins who may still sign in: their emails, and the GitHub logins they connected. filed:
-    the issues Muxxy filed for work on its own repo (planner.filing), such as System health's and the parts of a
-    Muxxy dev's issue it split: their words came from text that already passed this rule, or from Muxxy itself.
-    sysadmins: the admins among the emails."""
+    """The Muxxy devs and admins who may still sign in, by email. filed: the issues Muxxy filed for work on its own
+    repo (planner.filing), such as System health's and the parts of a Muxxy dev's issue it split: their words came
+    from text that already passed this rule, or from Muxxy itself. sysadmins: the admins among the emails."""
 
     emails: frozenset[str] = frozenset()
-    logins: frozenset[str] = frozenset()
     filed: frozenset[str] = frozenset()
     sysadmins: frozenset[str] = frozenset()
 
@@ -154,32 +152,24 @@ def devs() -> Devs:
             ).fetchall()
         }
         admins = sysadmins(conn)
-        logins = {
-            str(row[0]).lower()
-            for row in conn.execute(
-                "SELECT login FROM planner.github_connection WHERE login IS NOT NULL AND state = 'connected' "
-                "AND lower(identity) = ANY(%s)",
-                (sorted(emails),),
-            ).fetchall()
-        }
         filed = {
             str(row[0])
             for row in conn.execute(
                 "SELECT ref FROM planner.filing WHERE ref IS NOT NULL AND lower(repo) = %s", (own_repo(),)
             ).fetchall()
         }
-    return Devs(frozenset(emails), frozenset(logins), frozenset(filed), admins)
+    return Devs(frozenset(emails), frozenset(filed), admins)
 
 
 def wrote(issue: Issue, found: Devs) -> bool:
-    """Whether a Muxxy dev wrote the issue, as its tracker names its author."""
+    """Whether a Muxxy dev wrote the issue, as its tracker names its author. Reads the database for a GitHub issue."""
     scheme = issue.ref.partition(":")[0]
     if scheme == own.SCHEME or issue.ref in found.filed:
         return True
     if scheme == "jira":
         return bool(issue.author_email) and issue.author_email.lower() in found.emails
     if scheme == "github":
-        return bool(issue.author) and issue.author.lower() in found.logins
+        return any(email in found.emails for email in logins.people(issue.author, issue.author_number))
     return False
 
 
@@ -270,20 +260,24 @@ def people(names: Iterable[str]) -> tuple[str, ...]:
     return tuple(name for name in asked if name not in admins)
 
 
-def _writer(issue: Issue) -> str:
-    """Who the issue's tracker says wrote it: their email, or for GitHub the console user who connected their login,
-    else that login. UNNAMED when the tracker does not say."""
+def _writers(issue: Issue) -> list[str]:
+    """Who the issue's tracker says wrote it: their email, or for GitHub every console user who connected the account,
+    else the account (ON_GITHUB). UNNAMED when the tracker does not say."""
     if issue.author_email:
-        return issue.author_email.lower()
+        return [issue.author_email.lower()]
     if not issue.ref.startswith("github:") or not issue.author:
-        return UNNAMED
-    with db.session(KEEPS, autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT lower(identity) FROM planner.github_connection WHERE lower(login) = lower(%s) "
-            "AND state = 'connected'",
-            (issue.author,),
-        ).fetchone()
-    return str(row[0]) if row else f"{ON_GITHUB}{issue.author.lower()}"
+        return [UNNAMED]
+    number = f"#{issue.author_number}" if issue.author_number else ""
+    return logins.people(issue.author, issue.author_number) or [f"{ON_GITHUB}{issue.author.lower()}{number}"]
+
+
+def account_of(name: str) -> tuple[str, int | None] | None:
+    """The GitHub login and account number an author is named by (ON_GITHUB); None for one named another way. The
+    number is None on a name kept before Muxxy kept numbers."""
+    if not name.startswith(ON_GITHUB):
+        return None
+    login, _, number = name.removeprefix(ON_GITHUB).partition("#")
+    return login, int(number) if number else None
 
 
 async def authors(issue: Issue, source: Any | None, found: Devs | None = None) -> tuple[str, ...]:
@@ -311,7 +305,7 @@ async def authors(issue: Issue, source: Any | None, found: Devs | None = None) -
     # of its changes anyway (change_authors.py). A tracker names Muxxy as the writer of what Muxxy filed, so only what
     # Muxxy kept says whose words that holds.
     if scheme_of(issue.ref) != own.SCHEME and issue.ref not in found.filed:
-        names.add(await asyncio.to_thread(_writer, issue))
+        names.update(await asyncio.to_thread(_writers, issue))
         rest.discard(issue.ref)
     editors = await _editors(issue, source) if source is not None else ()
     if editors is None:
@@ -458,7 +452,7 @@ async def outsider(issue: Issue, goal: dict[str, Any], found: Devs | None = None
         await authors(issue, source, found)
     except Unread:
         return True
-    if not wrote(issue, found):
+    if not await asyncio.to_thread(wrote, issue, found):
         return True
     editors = await _editors(issue, source) if source is not None else ()
     return editors is None or any(email.lower() not in found.emails for email in editors)
