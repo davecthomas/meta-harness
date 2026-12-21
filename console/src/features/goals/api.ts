@@ -117,6 +117,31 @@ export interface PlanAsk {
   // A goal not yet at its Plan stage has no plan: its stages up to its stop, each with where it stands
   // (planner/plan_steps.py).
   steps?: PlanStep[];
+  // What the plan asks before it is decided, each question with its buttons, and the label of the one that settles
+  // every question as planned ("" when none does). Absent from a planner older than them, whose plan has its gaps.
+  questions?: PlanQuestion[];
+  settle_all?: string;
+}
+
+// One question a plan asks its owner, with the buttons that settle it, the recommended one first. The service decides
+// them (planner/plan_questions.py): a page draws them.
+export interface PlanQuestion {
+  key: string;
+  // A gap the planner wrote, or an issue in no goal that the plan's tasks wait on.
+  kind: "gap" | "wait";
+  says: string;
+  // For a gap: its text, as every send about it names it.
+  gap?: string;
+  // For a wait: the issue.
+  ref?: string;
+  // The issues the sentence names, each by the name it has there.
+  links?: { ref: string; name: string }[];
+  // settle_gap: the plan stands on this point. answer_gap: the planner plans again with `answer`. write_answer: opens a
+  // field for an answer. add_waited: the issue joins the goal. start_without: the tasks start without the issue.
+  buttons: { action: "settle_gap" | "answer_gap" | "write_answer" | "add_waited" | "start_without"; label: string; answer?: string }[];
+  // The label of the button that sends a written answer, with what it may spend.
+  send?: string;
+  note?: string;
 }
 
 export interface PlanStep {
@@ -266,6 +291,8 @@ export interface GoalPlan {
   // The plan's state and the one thing it asks now, with its buttons, the recommended one first. The service
   // decides it (planner/actions.py): a page draws it and decides nothing.
   decision?: PlanAsk;
+  // What the plan waits on outside the goal that asks nobody, such as an issue another goal has, a sentence each.
+  waits?: { ref: string; says: string; links: { ref: string; name: string }[] }[];
   // The plan's adversarial review; null when it has had none.
   review?: ReviewShown | null;
   // A fix the planner drafted that waits to be accepted; null when none does.
@@ -289,6 +316,8 @@ export interface GoalPlan {
     gaps?: string[];
     // The work the plan leaves for later, one line each: Muxxy plans it when this plan's tasks have ended.
     later?: string[];
+    // The plan's points for after the release, one line each. They ask nobody anything.
+    notes?: string[];
     // The answers the planner offers for a gap that is a choice, by the gap's text: the first is what the plan does now.
     gap_choices?: Record<string, string[]>;
     // Where an approval put the new tasks: the goal's tracker (true) or the meta-harness alone.
@@ -842,6 +871,12 @@ export const goalsApi = {
   // Say one of the newest version's open questions is not a problem.
   dismissPlanGap: (id: string, version: number, gap: string) =>
     send<GoalPlan>(`/v1/goals/${id}/plan/gaps/dismiss`, { method: "POST", body: JSON.stringify({ version, gap }) }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
+  // An issue in no goal that the plan's tasks wait on: add it to the goal, which takes it in at once, or start the
+  // tasks without it. said: what could not be done to the issue, such as its move to the project's pick-up status.
+  addWaited: (id: string, ref: string) =>
+    send<GoalPlan & { said?: string[] }>(`/v1/goals/${id}/plan/waits/add`, { method: "POST", body: JSON.stringify({ ref }) }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "issue", "needs"], goal: id }] }),
+  startWithout: (id: string, ref: string) =>
+    send<GoalPlan & { said?: string[] }>(`/v1/goals/${id}/plan/waits/without`, { method: "POST", body: JSON.stringify({ ref }) }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   dismissPlanFinding: (id: string, finding: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review/findings/${encodeURIComponent(finding)}/dismiss`, { method: "POST" }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   setPlanReview: (id: string, on: boolean) => send<Goal>(`/v1/goals/${id}/plan/review-setting`, { method: "PUT", body: JSON.stringify({ on }) }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "plan"], goal: id }] }),
   planVersions: (id: string) => read<{ versions: PlanVersion[] }>(`/v1/goals/${id}/plan/versions`, { on: ["plan"], goal: id }),

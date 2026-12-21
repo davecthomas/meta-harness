@@ -61,8 +61,9 @@ Rules for a new task:
   checks of its own, never write its whole test suite as an acceptance check. The whole suite is those
   checks' to run, on every push.
 - Leave out of the tasks any step only a person can do, such as checking a page in a browser or
-  approving by hand: no code change can do it. Name each such step in the
-  plan's gaps instead. A task whose acceptance checks are all manual steps is refused.
+  approving by hand: no code change can do it. Name each step for after the work ships in
+  plan_summary's notes, and each step the work needs first in its gaps. A task whose acceptance
+  checks are all manual steps is refused.
 - Its body names the paths it changes on a 'Paths:' line: the files it changes, or the narrowest
   directories that hold them. Never a whole top-level directory such as tests, src or console: tasks
   whose paths overlap run one after another, so a broad path makes every other task wait for this one.
@@ -112,6 +113,10 @@ that no task covers, a choice only the operator can make, or a risk they would n
 have no gaps: pass an empty list then. A gap is not a note on how the tasks fit together, a reassurance
 that something is safe, or anything the summary already says. Write each gap as what is missing or
 undecided and what the operator can do about it.
+A point for after the work ships, such as a page to check once it is live, is a note and never a gap:
+pass those as plan_summary's notes, one step each. The operator reads a note and answers nothing.
+Write no gap about an issue a task waits on: name the wait in depends_on. Muxxy reads that issue itself,
+and asks the operator only when nothing else will do it.
 When a gap is a choice between a few answers, pass them as plan_summary's choices: the gap's exact text
 and two to four answers of a few words each, the first the one the plan takes now. The operator answers
 with one press. Offer none for a gap no short list covers.

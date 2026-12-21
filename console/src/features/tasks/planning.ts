@@ -45,12 +45,12 @@ export function drafted(events: MhEvent[]): DraftCard[] {
   return [...cards.values()].map((c) => ({ ...c, waitsOn: c.waitsOn.map((w) => titles.get(w) ?? w) }));
 }
 
-// How the plan reaches the goal and what it leaves out, as the run last wrote them. Null before it does.
-export function summarized(events: MhEvent[]): { summary: string; gaps: string[] } | null {
+// How the plan reaches the goal, what it leaves out and what is for after it ships, as the run last wrote them. Null before it does.
+export function summarized(events: MhEvent[]): { summary: string; gaps: string[]; notes: string[] } | null {
   const last = inOrder(events).filter((e) => e.event_type === "plan_summarized").at(-1);
   if (!last) return null;
   const p = last.payload ?? {};
-  return { summary: String(p.summary ?? ""), gaps: Array.isArray(p.gaps) ? p.gaps.map(String) : [] };
+  return { summary: String(p.summary ?? ""), gaps: Array.isArray(p.gaps) ? p.gaps.map(String) : [], notes: Array.isArray(p.notes) ? p.notes.map(String) : [] };
 }
 
 // The plan version Muxxy saved from this task's run. Null until it is saved.

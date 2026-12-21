@@ -195,7 +195,7 @@ from meta_harness.planner import (
 from meta_harness.planner import muxxy_devs
 from meta_harness.planner import milestones, notices
 from meta_harness.planner import refs as ref_rule
-from meta_harness.planner import pickup_api
+from meta_harness.planner import pickup_api, plan_waits
 from meta_harness.planner.watch import WatchIn
 from meta_harness.planner.sweep import (
     FOLLOW_UP_SECONDS,
@@ -1013,15 +1013,22 @@ def create_app(
         a plan nobody could approve."""
         if await asyncio.to_thread(has_newer_plan, goal):
             goal = await plan_again(goal["id"], "planner")
-        await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete)
+        await planning.collect(
+            goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete, look=look_at_waits
+        )
+
+    async def look_at_waits(goal_id: str) -> dict | None:
+        """Works out where the issues the goal's plan waits on stand (plan_waits.py). A look that failed leaves the
+        plan as it was, for the next pass to look again."""
+        return await passes.part("look at what a plan waits on", lambda: waited.look(goal_id))
 
     async def plan_turn(goal: dict) -> None:
         """A planning goal's turn in the planner's pass: the one thing it waits on (plan_pass.waits_on) is
         done, when it is the planner's to do. A goal with no plan gets its first planning run, once its owner
         has chosen among issues that are not ready. Any other goal has each step in turn, and each step does
         nothing for a goal that does not wait on it: an ended planning task becomes the plan, an ended review
-        is read, a review that is due starts, and a yolo goal takes its plan's recommended step
-        (planner/yolo.py). No step is skipped because an earlier one returned: a plan the page's read saved
+        is read, the issues the plan waits on are looked at (plan_waits.py), a review that is due starts, and a yolo
+        goal takes its plan's recommended step (planner/yolo.py). No step is skipped because an earlier one returned: a plan the page's read saved
         used to miss its review that way. An intake whose run is starting has nothing of its own to collect,
         review or approve yet (plan_pass.STARTING). A goal in `planning` whose fix issue's tracker is owed what its task
         says has its watch first, which no sweep does while it plans (watch_one): it hears what the goal's turns in
@@ -1035,11 +1042,17 @@ def create_app(
             return
         if waits == plan_pass.STARTING:
             return
-        await planning.collect(goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete)
+        await planning.collect(
+            goal, tasks, events, sizer=size, issues_of=issues_to_plan, complete_of=must_be_complete, look=look_at_waits
+        )
         if await cancel_empty(goal):
             return
         if await back_to_work(goal):
             return
+        await look_at_waits(goal["id"])
+        if goal.get("autonomy") == yolo.YOLO:
+            # Before its plan is approved, which would leave its tasks waiting on issues that no goal does.
+            await passes.part("adding what a plan waits on", lambda: waited.add_itself(goal["id"]))
         await suggest(goal)
         await review(goal)
         if goal.get("autonomy") == yolo.YOLO:
@@ -1638,6 +1651,20 @@ def create_app(
     # The label watch's way into this service: for its pass, for the looks at one goal, and for a test that
     # runs a turn. One object, so a goal is looked at by one look at a time whoever starts it.
     app.state.label_watch = label_watch.Hooks(tracker, events, change_with, sweep_one, swept, read_only)
+
+    # What each plan waits on outside it, with the rule Add issues asks (planner/refs.py).
+    waited = plan_waits.Waits(
+        tracker,
+        events,
+        lambda goal, given: ref_rule.answers(
+            given,
+            goal["repos"],
+            tracker,
+            bound_tracker,
+            goal.get("tracker") or "github",
+            goal.get("tracker_settings"),
+        ),
+    )
 
     def look_at_once(goal: dict) -> None:
         """Look at a watching goal's label now, behind the request, so its issues join without waiting for the
@@ -3725,6 +3752,8 @@ def create_app(
         served,
         sizer=size,
         complete_of=must_be_complete,
+        waits=waited,
+        look=look_at_waits,
     )
     apply_change = goal_changes_apply.applier(load, plan_again, issues_to_plan, tasks, events)
 

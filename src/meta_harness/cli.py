@@ -409,7 +409,8 @@ def goal_get(goal_id: str) -> None:
 
 def _plan_lines(shown: dict) -> list[str]:
     """A goal's plan as the lines `mh goal plan` prints: heading, summary, tasks in run order, the issues it
-    splits or leaves out, its gaps, and why it cannot be approved."""
+    splits or leaves out, its gaps, the issues outside the goal it asks about, its notes for after the release, and
+    why it cannot be approved."""
     from meta_harness.planner import plans
 
     plan = shown.get("plan")
@@ -458,6 +459,11 @@ def _plan_lines(shown: dict) -> list[str]:
 
     gaps = plan.get("gaps") or []
     lines += ["", "Gaps:"] + ([f"  - {gap}" for gap in gaps] or ["  none"])
+    questions = (shown.get("decision") or {}).get("questions") or []
+    if waits := [question["says"] for question in questions if question["kind"] == "wait"]:
+        lines += ["", "Waits for an issue outside this goal:"] + [f"  - {says}" for says in waits]
+    if notes := plan.get("notes") or []:
+        lines += ["", "After it ships:"] + [f"  - {note}" for note in notes]
     if invalid := plan.get("invalid") or []:
         lines += ["", "Cannot be approved:"] + [f"  - {reason}" for reason in invalid]
     return lines

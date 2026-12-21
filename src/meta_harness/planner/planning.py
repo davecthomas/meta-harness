@@ -622,10 +622,12 @@ async def collect(
     sizer: Any = None,
     issues_of: Any = None,
     complete_of: Any = None,
+    look: Any = None,
 ) -> dict | None:
     """Turns an ended planning task's drafts into the goal's next plan version. Returns the plan saved, or None
     when the goal has no planning task, the task still runs, its plan is saved already, or another collecting
-    of it is under way.
+    of it is under way. look(goal_id) works out where the issues the saved plan waits on stand
+    (plan_waits.Waits.look).
 
     One goal's plan is collected by one caller at a time. Collecting sizes every new task, a model call
     each, and both the sweep and each read of the plan's page ask for it: every read once started its own
@@ -636,7 +638,7 @@ async def collect(
         return None
     _collecting.add(goal["id"])
     try:
-        return await _collect(goal, tasks, events, sizer, issues_of, complete_of)
+        return await _collect(goal, tasks, events, sizer, issues_of, complete_of, look)
     finally:
         _collecting.discard(goal["id"])
         _steps.pop(goal["id"], None)
@@ -727,7 +729,13 @@ async def plain_plan(
 
 
 async def _collect(
-    goal: dict, tasks: TaskClient, events: Events, sizer: Any, issues_of: Any, complete_of: Any = None
+    goal: dict,
+    tasks: TaskClient,
+    events: Events,
+    sizer: Any,
+    issues_of: Any,
+    complete_of: Any = None,
+    look: Any = None,
 ) -> dict | None:
     """collect, for the one caller that has the goal.
 
@@ -811,6 +819,8 @@ async def _collect(
         goal["id"], drafts, summary, gaps, gap_choices, events, task_id, items
     )
     later = await later_work.plain(found["later"], list((before or {}).get("later") or []))
+    # Its notes for after the release have the pass its later work has.
+    notes = await later_work.plain(found["notes"], list((before or {}).get("notes") or []))
 
     def save() -> dict | None:
         # One commit: the plan, the changes it took in and the goal's cleared planning task show together.
@@ -837,6 +847,7 @@ async def _collect(
                 stopped_at=stopped,
                 invalid_facts=invalid_facts,
                 later=later,
+                notes=notes,
             )
             goal_changes.mark(conn, goal["id"], taken, plan["version"])
             plans.set_plan_task(conn, goal["id"], None)
@@ -854,6 +865,9 @@ async def _collect(
     emit_saved(events, plan, "planner")
     # An issue that left the goal while the run planned it leaves the plan the run wrote.
     plan = await asyncio.to_thread(follow, goal["id"], "planner", events) or plan
+    if look is not None:
+        # Before anyone is asked: an issue it waits on may be done, or the goal's already (plan_waits.py).
+        plan = await look(goal["id"]) or plan
     if issues_of is not None and await revise_for_waiting(goal, plan, tasks, events, issues_of):
         return plan
     if stopped and issues_of is not None and not _CONTINUES.search(str(task.get("external_ref") or "")):
@@ -954,9 +968,10 @@ async def gather(
     most: int | None = None,
 ) -> dict[str, Any]:
     """What an ended planning task recorded, as a plan: its drafts, its decisions on the issues it was given,
-    its summary and gaps, the work it leaves for later, and why the plan cannot be approved, if it cannot. base:
+    its summary, gaps and notes, the work it leaves for later, and why the plan cannot be approved, if it cannot. base:
     the plan the run revised, when it revised one; the result is then that plan with the run's changes over it
-    (plans.merge), and what the run did not record again (a decision, the summary, the gaps) is the base's.
+    (plans.merge), and what the run did not record again (a decision, the summary, the gaps) is the base's. A wait on
+    a task of the goal's earlier plans is on the issue that task became (plans.with_full_refs).
 
     newest: the goal's newest plan, whose later work stands when the run says nothing of it (later_work.kept).
     most: the most new tasks the plan holds. The first stay, and the others are named as later work
@@ -976,6 +991,8 @@ async def gather(
     # The later work the run named is the plan's own, kept apart from its gaps: it asks the operator nothing.
     wrote, gaps = later_work.lines(gaps) if later_work.applies(goal) else ([], gaps)
     choices = plans.latest_choices(of("plan_summarized"), gaps)
+    noted = plans.latest_notes(of("plan_summarized"))
+    notes = noted if noted is not None else list((base or {}).get("notes") or [])
     later_run = later_work.is_run(task)
     # A later run that ended well and said what it found: its word on what is left is the goal's.
     finished = later_run and task["status"] == "closed" and bool(of("plan_summarized"))
@@ -996,6 +1013,7 @@ async def gather(
     if most is not None:
         drafts, left = later_work.cut(drafts, items, most)
         later = list(dict.fromkeys([*later, *left]))
+    drafts, items = await asyncio.to_thread(named_before, goal, drafts, items, issues)
     if finished and not drafts and not any(i["decision"] == plans.KEEP for i in items):
         # A later run that planned nothing ends the chain: what it still named is said, and is planned by no run.
         gaps, later = [*gaps, *later_work.not_planned(later)], []
@@ -1033,6 +1051,7 @@ async def gather(
         "summary": summary,
         "later": later,
         "gaps": gaps,
+        "notes": notes,
         "gap_choices": choices,
         "invalid": invalid,
         "invalid_facts": invalid_facts,
@@ -1076,6 +1095,51 @@ def _verdict(
     )
 
 
+def named_before(
+    goal: dict, drafts: list[dict[str, Any]], items: list[dict[str, Any]], issues: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The plan's tasks and decisions with each wait on a task of the goal's earlier plans written as the issues
+    that task became (plans.with_full_refs). The earlier plans are read only when a wait names no task or issue."""
+    made: dict[str, list[str]] = {}
+    if plans.unknown_waits(drafts, items, issues):
+        with db.session(autocommit=True) as conn:
+            made = plans.made_before(conn, goal["id"])
+    return plans.with_full_refs(drafts, items, issues, made)
+
+
+def verdict_again(
+    goal: dict,
+    before: dict,
+    drafts: list[dict[str, Any]],
+    items: list[dict[str, Any]],
+    issues: list[dict[str, Any]],
+    may_be_empty: bool = False,
+) -> tuple[list[str], dict[str, dict[str, Any]]]:
+    """Why the plan `before` cannot be approved once its tasks, decisions and issues are these, with the facts of the
+    reasons its own validation did not make. Such a reason (a task's size, a run that stopped) stays while its task
+    does."""
+    ids = {d["draft_id"] for d in drafts}
+    carried = {
+        reason: facts
+        for reason, facts in dict(before.get("invalid_facts") or {}).items()
+        if reason in before["invalid"] and ("draft_id" not in facts or facts["draft_id"] in ids)
+    }
+    return [*_verdict(goal, drafts, items, issues, may_be_empty=may_be_empty), *carried], carried
+
+
+def waiting(conn: Any, goal_id: str) -> tuple[dict, dict] | None:
+    """The goal and its newest plan, while that plan waits for its owner: nothing writes a new version, no approval
+    creates its tasks, and it is not the plan approved before an intake whose run is starting. None otherwise."""
+    # plan_pass imports plan_review, which imports this module.
+    from meta_harness.planner import plan_pass
+
+    goal = store.get(conn, goal_id)
+    if not plan_pass.planning(goal) or goal.get("plan_task_id") or plans.approval(conn, goal_id)["approving"]:
+        return None
+    plan = plans.latest(conn, goal_id)
+    return None if plan is None or intake.starting(goal, plan) else (goal, plan)
+
+
 def edit(
     goal: dict,
     drafts: list[dict[str, Any]],
@@ -1101,12 +1165,13 @@ def edit(
         )
         cleaned, decided = plans.unsplit(before, cleaned, decided)
         cleaned, decided, issues = plans.left({"drafts": cleaned, "items": decided, "issues": over}, gone)
+        cleaned, decided = named_before(goal, cleaned, decided, issues)
         plan = plans.save(
             conn,
             goal["id"],
             cleaned,
             _verdict(goal, cleaned, decided, issues),
-            "edited",
+            plans.EDITED,
             who,
             items=decided,
             summary=str(before.get("summary") or ""),
@@ -1128,30 +1193,18 @@ def follow(goal_id: str, who: str, events: Events) -> dict | None:
     run that ends after one left (collect) and the sweep, which sees an issue close in its tracker. A plan
     once kept the verdict it was saved with, so its warning, its need in Needs you and the Inbox, and YOLO's
     stop stayed for an issue the goal no longer had."""
-    # plan_pass imports plan_review, which imports this module.
-    from meta_harness.planner import plan_pass
-
     with db.session(autocommit=True) as conn:
-        goal = store.get(conn, goal_id)
-        if not plan_pass.planning(goal) or goal.get("plan_task_id") or plans.approval(conn, goal_id)["approving"]:
+        found = waiting(conn, goal_id)
+        if found is None:
             return None
-        before = plans.latest(conn, goal_id)
-        if before is None or intake.starting(goal, before):
-            return None
+        goal, before = found
         gone = store.gone_refs(conn, goal_id)
     drafts, items, issues = plans.left(before, gone)
     if (drafts, items, issues) == (before["drafts"], before["items"], list(before.get("issues") or [])):
         return None
     # An intake whose every issue left has nothing to decide: it ends, and its plan is no one's to approve.
     emptied = intake.opened_at(goal) is not None and not issues and not drafts
-    ids = {d["draft_id"] for d in drafts}
-    # A reason the plan's own validation did not make (a task's size, a run that stopped) stays while its task does.
-    carried = {
-        reason: facts
-        for reason, facts in dict(before.get("invalid_facts") or {}).items()
-        if reason in before["invalid"] and ("draft_id" not in facts or facts["draft_id"] in ids)
-    }
-    invalid = [*_verdict(goal, drafts, items, issues, may_be_empty=emptied), *carried]
+    invalid, carried = verdict_again(goal, before, drafts, items, issues, may_be_empty=emptied)
     went = [plans.issue_name(i["ref"], before["issues"]) for i in before["issues"] if i not in issues]
     them = "them" if len(went) > 1 else "it"
     with db.session(autocommit=True) as conn:
@@ -1160,7 +1213,7 @@ def follow(goal_id: str, who: str, events: Events) -> dict | None:
             goal_id,
             drafts,
             invalid,
-            "edited",
+            plans.EDITED,
             who,
             note=f"{plans.listed(went)} left the goal, so this version takes {them} out, with any tasks that "
             f"replaced {them}."
@@ -1294,6 +1347,8 @@ async def approve(
         # One epic for the whole, when the goal asks for it, with its tasks created under it.
         parent = await _epic(goal, plan, writer, events, who, spec, label)
     created: dict[str, str] = dict(plan["created"])
+    # The issues a person chose to start its tasks without, which a task's own text may still name (plan_waits.py).
+    without = [w["ref"] for w in plan.get("starts_without") or []]
     # Each new task that takes the place of an issue the plan split, and that issue: its body says where it came from.
     origin = {
         draft_id: item["ref"]
@@ -1338,7 +1393,7 @@ async def approve(
                     for key in keys:
                         plans.record_created(conn, goal["id"], plan["version"], key, ref)
                     store.add_refs(conn, goal["id"], [(ref, draft["repo"])])
-                    store.plan_keep(conn, goal["id"], ref, draft["repo"], [w for w in waits if ":" in w])
+                    store.plan_keep(conn, goal["id"], ref, draft["repo"], [w for w in waits if ":" in w], without)
 
             await asyncio.to_thread(keep)
             events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
@@ -1422,7 +1477,8 @@ async def approve(
                         conn, goal["id"], ref, repo, into, splits.plan_reason(len(into), item["reason"] or "")
                     )
                 else:
-                    store.plan_keep(conn, goal["id"], ref, repo, [created.get(d, d) for d in item["depends_on"]])
+                    waits = [str(created.get(d, d)) for d in item["depends_on"]]
+                    store.plan_keep(conn, goal["id"], ref, repo, waits, without)
 
     try:
         await asyncio.to_thread(settle)

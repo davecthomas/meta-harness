@@ -457,6 +457,8 @@ export interface PlanSummary {
 	gaps: string[];
 	/** The answers offered for a gap that is a choice: the gap's text, and two to four short answers. */
 	choices: { gap: string; options: string[] }[];
+	/** What a person does or checks once the work has shipped. It asks nobody anything. */
+	notes: string[];
 }
 
 /** How many answers a gap may offer, and how long one may be: they are buttons. */
@@ -488,6 +490,12 @@ const PlanSummarySchema = Type.Object({
 			},
 		),
 	),
+	notes: Type.Optional(
+		Type.Array(Type.String({ minLength: 1 }), {
+			description:
+				"What a person does or checks once the work has shipped, such as a page to look at. One step per entry. A note asks nothing, so it is never in gaps.",
+		}),
+	),
 });
 
 /** The plan_summary tool, for a planning run. `onSummary` receives the summary; a later call replaces it. */
@@ -509,7 +517,8 @@ export function planSummaryTool(onSummary: (summary: PlanSummary) => void): Tool
 					options: [...new Set(c.options.map((o) => o.trim().slice(0, MAX_OPTION_CHARS)).filter(Boolean))].slice(0, MAX_OPTIONS),
 				}))
 				.filter((c) => gaps.includes(c.gap) && c.options.length >= 2);
-			const summary: PlanSummary = { summary: params.summary.trim(), gaps, choices };
+			const notes = [...new Set((params.notes ?? []).map((n) => n.trim()).filter(Boolean))];
+			const summary: PlanSummary = { summary: params.summary.trim(), gaps, choices, notes };
 			onSummary(summary);
 			return { content: [{ type: "text", text: "Recorded the plan's summary." }], details: undefined };
 		},

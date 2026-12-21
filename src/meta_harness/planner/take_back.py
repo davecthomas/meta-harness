@@ -18,11 +18,18 @@ from meta_harness.planner import ready, store
 
 
 def hold(
-    conn: psycopg.Connection, goal_id: str, who: str, pairs: list[tuple[str, str]], events: Events, said: list[str]
+    conn: psycopg.Connection,
+    goal_id: str,
+    who: str,
+    pairs: list[tuple[str, str]],
+    events: Events,
+    said: list[str],
+    picked: bool = True,
 ) -> list[str]:
     """Holds each (ref, repo) pair for the goal and records `issue_added` for each one held that it did not hold
-    before (`store.add_refs`). Returns those refs. `said` gets a sentence for each issue left out or moved."""
-    added = store.add_refs(conn, goal_id, pairs, said)
+    before (`store.add_refs`). Returns those refs. `said` gets a sentence for each issue left out or moved. picked:
+    whether a person read the issues, so none is held for one to read."""
+    added = store.add_refs(conn, goal_id, pairs, said, picked=picked)
     for ref in added:
         events.emit("issue_added", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
     return added

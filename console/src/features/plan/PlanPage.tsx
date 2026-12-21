@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Alert, Anchor, Badge, Button, Collapse, Group, List, Loader, Paper, Stack, Switch, Text, TextInput, Timeline, UnstyledButton } from "@mantine/core";
+import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { Alert, Anchor, Badge, Collapse, Group, List, Loader, Paper, Stack, Switch, Text, Timeline, UnstyledButton } from "@mantine/core";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { type Goal, type GoalPlan as Plan, type PlanAsk, type PlanGlance, type PlanVersion } from "../../api";
+import { type Goal, type GoalPlan as Plan, type PlanAsk, type PlanGlance, type PlanQuestion, type PlanVersion } from "../../api";
 import { planApi } from "./api";
 import { covered } from "../../covered";
 import { ErrorAlert, PageHeader, SectionTitle, usePageTitle } from "../../components/ui";
@@ -21,12 +21,14 @@ import type { Send } from "../../client";
 import { useData } from "../../data";
 import { may } from "../goals/moves";
 import { dateTimeWithZone, moneyShort } from "../../display";
-import { FindingCard, ReviewFindings, SHOWN_BEFORE_COUNTING } from "./ReviewFindings";
+import { WaitSays } from "../goals/WaitButtons";
+import { FindingCard, ReviewFindings } from "./ReviewFindings";
+import { Questions, questionsOf, type Answers } from "./questions";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
 // laid out for that decision: what is being asked, with its buttons; a few figures; what changed and why, as
-// counts; the questions still open; the tasks; and the versions it has had. Everything on it helps the
-// decision and costs as little reading as the decision allows.
+// counts; the questions still open, with their buttons (questions.tsx); the tasks; and the versions it has had.
+// Everything on it helps the decision and costs as little reading as the decision allows.
 
 // What each state of a plan is called on its chip.
 const STATE_NAMES: Record<PlanAsk["state"], string> = {
@@ -86,10 +88,10 @@ async function each(run: Run, sends: Send<unknown>[], again: string): Promise<vo
 // scrolls, so the decision is never more than a glance away. action: the plan's one press at a time, shared by
 // every control in the box, so the one pressed shows it is busy and why it failed, and the others wait.
 // readOnly: the reader may not change the goal (moves.ts), so the decision and what to weigh show with no button.
-export function DecisionBar({ decision, onAct, action, gaps = [], extra, onSend, onDismissGap, onDismissAllGaps, planningUsd, choices, choose, readOnly = false }: { decision: PlanAsk; choose?: ReactNode; onAct: (chosen: PlanAsk["buttons"][number]["action"], run: Run) => Promise<unknown> | unknown; action?: Action; gaps?: string[]; extra?: ReactNode; onSend?: (gap: string, answer: string, run: Run) => Promise<unknown>; onDismissGap?: (gap: string, run: Run) => Promise<unknown>; onDismissAllGaps?: (gaps: string[], run: Run) => Promise<unknown>; planningUsd?: string | null; choices?: Record<string, string[]>; readOnly?: boolean }) {
+export function DecisionBar({ decision, onAct, action, questions = [], settleAll, answers, extra, choose, readOnly = false }: { decision: PlanAsk; choose?: ReactNode; onAct: (chosen: PlanAsk["buttons"][number]["action"], run: Run) => Promise<unknown> | unknown; action?: Action; questions?: PlanQuestion[]; settleAll?: string; answers?: Answers; extra?: ReactNode; readOnly?: boolean }) {
   const working = decision.state === "drafting" || decision.state === "improving" || !!decision.acts;
   // A plan that waits on a question shows it, with its answers, though it offers no button of its own.
-  const weigh = decision.buttons.length > 0 || decision.state === "asks" ? gaps : [];
+  const weigh = decision.buttons.length > 0 || decision.state === "asks" ? questions : [];
   const weighFirst = weigh.length > 0 || !!extra;
   // The sentence that nothing needs the reader is left out when the ask already says it.
   const waits = /nothing (else )?needs you|no (answer|decision) is needed/i.test(decision.says) ? "" : "Nothing needs you until this finishes.";
@@ -131,7 +133,7 @@ export function DecisionBar({ decision, onAct, action, gaps = [], extra, onSend,
       ) : (
         <Stack gap="sm">
           {says}
-          {weigh.length > 0 && <OpenQuestions gaps={weigh} action={action} onSend={onSend} onDismiss={onDismissGap} onDismissAll={onDismissAllGaps} planningUsd={planningUsd} choices={choices} />}
+          {weigh.length > 0 && <Questions questions={weigh} settleAll={settleAll} action={action} answers={answers} />}
           {extra}
           <Group justify="flex-end">{buttons}</Group>
         </Stack>
@@ -180,13 +182,30 @@ export function changedByReview(plan: Plan): string {
 // reads a plan of five tasks for a large goal sees here that the rest is planned next. Nothing for a plan that
 // names none.
 export function LaterWork({ lines }: { lines: string[] }) {
-  if (!lines.length) return null;
+  return <Lines title="Planned after these tasks" testid="plan-later-work">{lines.map((line) => <Said key={line} raw={line} inline />)}</Lines>;
+}
+
+// The plan's points for after the release, such as a page to look at once it is live, one line each. They ask nothing,
+// so they have no buttons and are apart from the plan's questions.
+export function AfterItShips({ notes }: { notes: string[] }) {
+  return <Lines title="After it ships" testid="plan-notes">{notes.map((note) => <Said key={note} raw={note} inline />)}</Lines>;
+}
+
+// What the plan waits for outside the goal that asks nobody: an issue another goal has, with which goal, and one
+// Muxxy could not read.
+export function WaitsOutside({ waits }: { waits: NonNullable<Plan["waits"]> }) {
+  return <Lines title="Waits for issues outside this goal" testid="plan-waits">{waits.map((wait) => <WaitSays key={wait.ref} says={wait.says} links={wait.links} />)}</Lines>;
+}
+
+// A part of the plan that is a few lines to read, one under another. Nothing when it has none.
+function Lines({ title, testid, children }: { title: string; testid: string; children: ReactElement[] }) {
+  if (!children.length) return null;
   return (
-    <div data-testid="plan-later-work">
-      <SectionTitle>Planned after these tasks</SectionTitle>
+    <div data-testid={testid}>
+      <SectionTitle>{title}</SectionTitle>
       <Paper withBorder p="md" radius="md">
         <Stack gap={4}>
-          {lines.map((line) => <Text key={line} size="sm"><Said raw={line} inline /></Text>)}
+          {children.map((line) => <Text key={line.key} size="sm" component="div">{line}</Text>)}
         </Stack>
       </Paper>
     </div>
@@ -324,80 +343,6 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
   );
 }
 
-// What only the operator can settle, a few at most in view.
-// With onSend and onDismiss, each item has "Fine as planned" and "Change it", which opens an answer field.
-export function OpenQuestions({ gaps, action, onSend, onDismiss, onDismissAll, planningUsd, choices }: { gaps: string[]; action?: Action; onSend?: (gap: string, answer: string, run: Run) => Promise<unknown>; onDismiss?: (gap: string, run: Run) => Promise<unknown>; onDismissAll?: (gaps: string[], run: Run) => Promise<unknown>; planningUsd?: string | null; choices?: Record<string, string[]> }) {
-  const [all, setAll] = useState(false);
-  if (!gaps.length) return null;
-  const shown = all ? gaps : gaps.slice(0, SHOWN_BEFORE_COUNTING);
-  // What the planner says could change the decision, as a short list under one line, inside the decision's own
-  // box and over its buttons (DecisionBar). Not every one is a question, so it is not called that.
-  return (
-    <Alert color="yellow" variant="light" p="sm" title="Read these before you decide" data-testid="plan-questions">
-      <List size="sm" spacing={4}>
-        {/* Keyed by the question, so an answer typed on one stays when another is dismissed. */}
-        {shown.map((gap) => (
-          <List.Item key={gap}>
-            {gap}
-            {onSend && onDismiss && <QuestionActions gap={gap} action={action} onSend={onSend} onDismiss={onDismiss} planningUsd={planningUsd} options={choices?.[gap]} />}
-          </List.Item>
-        ))}
-      </List>
-      {gaps.length > shown.length && <Anchor component="button" size="sm" mt={4} onClick={() => setAll(true)}>Show the other {gaps.length - shown.length}</Anchor>}
-      {onDismissAll && gaps.length > 1 && (
-        <Group justify="flex-end" mt={6}>
-          <ActionButton size="xs" color="teal" variant="light" action={action} doing="Saving…" run={(run) => onDismissAll(gaps, run)}>All fine as planned</ActionButton>
-        </Group>
-      )}
-    </Alert>
-  );
-}
-
-// What an operator does about one open question. The planner has usually decided something and said so, so the
-// answer most often is yes: one press settles it. Typing is asked of nobody.
-// - When the planner offered answers (options), each is a button. The first is what the plan does now, and
-//   pressing it settles the question as planned. Any other plans again with that answer.
-// - With none offered, "Fine as planned" settles it.
-// "Something else" (or "Change it") opens the answer field for an operator who wants what no button says.
-function QuestionActions({ gap, action, onSend, onDismiss, planningUsd, options }: { gap: string; action?: Action; onSend: (gap: string, answer: string, run: Run) => Promise<unknown>; onDismiss: (gap: string, run: Run) => Promise<unknown>; planningUsd?: string | null; options?: string[] }) {
-  // While another of the plan's controls runs, the buttons that only open or close the answer field wait too.
-  const busy = !!action?.busy;
-  const [changing, setChanging] = useState(false);
-  const [answer, setAnswer] = useState("");
-  const text = answer.trim();
-  const offered = options && options.length >= 2 ? options : null;
-  const again = planningUsd ? ` (up to ${moneyShort(planningUsd)})` : "";
-  if (!changing) {
-    return (
-      <Stack gap={2} mt={4}>
-        <Group gap="xs" wrap="wrap" data-testid="question-answers">
-          {offered ? (
-            <>
-              <ActionButton size="xs" color="teal" variant="light" action={action} doing="Saving…" run={(run) => onDismiss(gap, run)}>{offered[0]}, as planned</ActionButton>
-              {offered.slice(1).map((option) => (
-                <ActionButton key={option} size="xs" variant="default" action={action} doing="Sending…" run={(run) => onSend(gap, option, run)}>{option}</ActionButton>
-              ))}
-            </>
-          ) : (
-            <ActionButton size="xs" color="teal" variant="light" action={action} doing="Saving…" run={(run) => onDismiss(gap, run)}>Fine as planned</ActionButton>
-          )}
-          <Button size="xs" variant="default" disabled={busy} onClick={() => setChanging(true)}>{offered ? "Something else" : "Change it"}</Button>
-        </Group>
-        {offered && <Text size="xs" c="dimmed">If you pick any answer but the first, the planner writes the plan again{again}.</Text>}
-      </Stack>
-    );
-  }
-  return (
-    <Group gap="xs" mt={4} wrap="wrap" align="flex-end">
-      <TextInput size="xs" style={{ flex: "1 1 220px" }} aria-label={`What to change: ${gap}`} placeholder="What you want instead" autoFocus value={answer} onChange={(event) => setAnswer(event.currentTarget.value)} />
-      <ActionButton size="xs" variant="default" action={action} disabled={!text} doing="Sending…" run={(run) => onSend(gap, text, run)}>
-        {`Send to the planner${again}`}
-      </ActionButton>
-      <Button size="xs" variant="subtle" color="gray" disabled={busy} onClick={() => { setChanging(false); setAnswer(""); }}>Cancel</Button>
-    </Group>
-  );
-}
-
 const MADE_BY: Record<string, string> = { planned: "The planner wrote it", suggested: "The planner fixed it", edited: "Edited" };
 
 // The plan's versions, newest first: who or what made each, and how many tasks it had.
@@ -479,6 +424,8 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
 
   const decision = plan?.decision;
   const planning = !!decision?.planning;
+  const { questions, settleAll } = questionsOf(plan);
+  const answers: Answers = { goalId, onSend: sendAnswer, onSettle: dismissGap, onSettleAll: dismissAllGaps };
   // Whether the plan's new tasks go to the goal's tracker: chosen in the decision box, over Approve, since it
   // is part of what approving does. Its default is the deployment's (Configuration, Planning).
   const newTasks = plan?.plan?.drafts?.length ?? 0;
@@ -541,9 +488,9 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       <ErrorAlert error={error} />
       {/* A yolo goal's plan that holds nothing for its owner draws no decision: Muxxy takes each step itself. */}
       {decision && !decision.quiet && (changes ? (
-        <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={act} action={action} gaps={planning ? plan?.plan?.gaps ?? [] : []} extra={inBox} onSend={sendAnswer} onDismissGap={dismissGap} onDismissAllGaps={dismissAllGaps} planningUsd={plan?.planning_usd} choices={plan?.plan?.gap_choices} />
+        <DecisionBar decision={decision} choose={<ChooseIssues goalId={goalId} onDone={onChanged} />} onAct={act} action={action} questions={questions} settleAll={settleAll} answers={answers} extra={inBox} />
       ) : (
-        <DecisionBar decision={decision} onAct={act} gaps={planning ? plan?.plan?.gaps ?? [] : []} planningUsd={plan?.planning_usd} readOnly />
+        <DecisionBar decision={decision} onAct={act} questions={questions} readOnly />
       ))}
       {/* The figures once: not under a decision whose sentence already says what the plan may spend. */}
       {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(moneyShort(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
@@ -561,7 +508,9 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       ) : (
         <ApprovedPlan goal={goal} />
       )}
+      <WaitsOutside waits={plan?.waits ?? []} />
       <LaterWork lines={plan?.plan?.later ?? []} />
+      <AfterItShips notes={plan?.plan?.notes ?? []} />
       {!reviewFirst && review}
       {/* When the changes are the review's own fixes, the review has said them. */}
       {plan && !reviewMadeTheChanges(plan) && <WhatChanged plan={plan} undoes={changes} />}

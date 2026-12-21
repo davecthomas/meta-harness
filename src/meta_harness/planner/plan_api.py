@@ -6,6 +6,8 @@
     POST /v1/goals/{id}/replan    start a new planning task, with a note; a running review goes on
     POST /v1/goals/{id}/approve   cancel a running review, create the plan's issues and make the goal active
     POST /v1/goals/{id}/plan/gaps/dismiss   say one of the newest version's open questions is not a problem
+    POST /v1/goals/{id}/plan/waits/add      add an issue the plan's tasks wait on to the goal
+    POST /v1/goals/{id}/plan/waits/without  start the plan's tasks without an issue they wait on
     POST /v1/goals/enrich, /v1/goals/{id}/enrich/accept   a richer statement, and saving it (enrich.py)
 
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
@@ -35,9 +37,11 @@ from meta_harness.planner import (
     goal_types,
     intake,
     plan_pass,
+    plan_questions,
     plan_review,
     plan_steps,
     plan_view,
+    plan_waits,
     planning,
     planning_spend,
     plans,
@@ -110,6 +114,11 @@ class GapDismissIn(BaseModel):
     # The plan version the operator read the gap on, and the gap as it was shown.
     version: int
     gap: str = Field(min_length=1, max_length=4000)
+
+
+class WaitIn(BaseModel):
+    # The issue outside the plan that its tasks wait on, as the plan's question names it.
+    ref: str = Field(min_length=1, max_length=300)
 
 
 def _limits(goal: dict) -> tuple[dict[str, str], int | None]:
@@ -194,13 +203,17 @@ def register(
     served: Callable[[str], Awaitable[dict]],
     sizer: Any = None,
     complete_of: Any = None,
+    *,
+    waits: plan_waits.Waits,
+    look: Callable[[str], Awaitable[dict | None]],
 ) -> None:
     """Adds the plan routes. activate(goal_id, who) makes a planning goal active and sweeps it. issues_of(goal)
     reads the issues the goal has that no task has started on, for its planning task to plan over.
     plan_again(goal_id, who) sends a goal whose approved plan may be planned again back to planning
     (goal_moves.replannable), and with back=True puts it back to work, or to waiting for Build this plan.
     served(goal_id) is the goal as its own read serves it (service.py), which a send that changes the goal's own
-    settings answers. complete_of(goal) says whether its new issues must be complete (ready.py)."""
+    settings answers. complete_of(goal) says whether its new issues must be complete (ready.py). waits: the work on the
+    issues outside a plan that its tasks wait on. look(goal_id) works out where they stand now, and never fails."""
     enrich.register(app, operator, load, events, served)
     # The collectings a read started and did not wait out, kept so they are not dropped half done.
     pending: set[asyncio.Task] = set()
@@ -257,6 +270,8 @@ def register(
             approval = plans.approval(conn, goal["id"])
             asked = plans.asked_at(conn, goal["id"])
             changed = plan_view.changes(conn, goal["id"], plan) if plan else None
+            outside = [wait["ref"] for wait in (plan or {}).get("waits") or []]
+            has_them = store.holding(conn, outside) if plan_pass.planning(goal) else {}
         goal, step = planning.as_read(goal, plan, taken)
         if plan:
             # Why it cannot be approved, for a person: `invalid` is written for the planning model.
@@ -305,6 +320,8 @@ def register(
             # and what it is doing (yolo.for_page). asks: the decision before that, which Muxxy acts on.
             "decision": yolo.for_page(goal, plan, asks, has_sound(goal, plan, asks)),
             "asks": asks,
+            # What the plan waits on that asks nobody: an issue another goal has, and which goal that is.
+            "waits": plan_questions.elsewhere(plan, has_them) if plan_pass.planning(goal) else [],
             # The plan's figures for a glance, and what it changes about the version it is compared with.
             "glance": glance,
             "changes": changed,
@@ -366,7 +383,9 @@ def register(
         if planning_ended and passes.leads() and owners.may_change(goal):
             collecting = passes.awaited(
                 "plan collecting",
-                planning.collect(goal, tasks, events, sizer=sizer, issues_of=issues_of, complete_of=complete_of),
+                planning.collect(
+                    goal, tasks, events, sizer=sizer, issues_of=issues_of, complete_of=complete_of, look=look
+                ),
             )
             pending.add(collecting)
             collecting.add_done_callback(_collected)
@@ -376,15 +395,20 @@ def register(
         return owners.spend_shown(goal, await asyncio.to_thread(shown, goal))
 
     @app.put("/v1/goals/{goal_id}/plan")
-    def save_plan(goal_id: str, body: PlanIn, who: str = Depends(operator)) -> dict:
-        goal = planning_goal(goal_id)
-        if goal.get("plan_task_id"):
-            raise errors.NotNow("the planning task is still drafting: wait for it, or cancel it")
-        items = [i.model_dump() for i in body.items] if body.items is not None else None
-        planning.edit(goal, [d.model_dump() for d in body.drafts], who, events, items)
-        # The review read the version before the edit: its findings are kept, and it stops spending.
-        stop_review(goal_id, who, "the operator edited the plan")
-        return shown_now(goal_id)
+    async def save_plan(goal_id: str, body: PlanIn, who: str = Depends(operator)) -> dict:
+        def save() -> None:
+            goal = planning_goal(goal_id)
+            if goal.get("plan_task_id"):
+                raise errors.NotNow("the planning task is still drafting: wait for it, or cancel it")
+            items = [i.model_dump() for i in body.items] if body.items is not None else None
+            planning.edit(goal, [d.model_dump() for d in body.drafts], who, events, items)
+            # The review read the version before the edit: its findings are kept, and it stops spending.
+            stop_review(goal_id, who, "the operator edited the plan")
+
+        await asyncio.to_thread(save)
+        # What the edit made its tasks wait on is worked out before the page asks about it.
+        await look(goal_id)
+        return await asyncio.to_thread(shown_now, goal_id)
 
     @app.post("/v1/goals/{goal_id}/replan", status_code=202)
     async def replan(goal_id: str, body: ReplanIn | None = None, who: str = Depends(operator)) -> dict:
@@ -530,6 +554,24 @@ def register(
         if fix_left:
             # The planner's fix was only for questions now dismissed: it goes with them, on the record.
             events.emit("plan_fix_dismissed", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
+        return shown_now(goal_id)
+
+    @app.post("/v1/goals/{goal_id}/plan/waits/add")
+    async def add_waited(goal_id: str, body: WaitIn, who: str = Depends(operator)) -> dict:
+        """Add an issue the plan's tasks wait on to the goal, which takes it in at once: its label goes on the issue,
+        and the plan runs it. No planning run starts. Answers with `said` when the issue could not be moved to its
+        project's pick-up status."""
+        await asyncio.to_thread(planning_goal, goal_id)
+        said = await waits.add(goal_id, body.ref, who)
+        answer = await asyncio.to_thread(shown_now, goal_id)
+        return {**answer, "said": said} if said else answer
+
+    @app.post("/v1/goals/{goal_id}/plan/waits/without")
+    def start_without(goal_id: str, body: WaitIn, who: str = Depends(operator)) -> dict:
+        """Start the plan's tasks without an issue they wait on, whatever their own text says. No planning run
+        starts."""
+        planning_goal(goal_id)
+        waits.without(goal_id, body.ref, who)
         return shown_now(goal_id)
 
     class ReviewSettingIn(BaseModel):

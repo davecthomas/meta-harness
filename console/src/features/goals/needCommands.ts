@@ -69,6 +69,8 @@ export const NEED = {
   start_now: forGoal("start_now", GOAL.start, { label: "Start now", says: "Starts the goal now, without the goal it waits for." }),
   open_awaited: forNeed("open_awaited", "Open the goal it waits for", "Opens the goal this one waits for, which has stopped.", opens((given) => `/goals/${need(given).awaited_id || goal(given)}`)),
   answer_plan: forNeed("answer_plan", "Answer the plan's question", "Opens the plan, where its question and the answers are.", opens((given) => `/goals/${goal(given)}/plan`)),
+  add_waited: asNeed("add_waited", PLAN.add_waited, (given) => ({ goal: goal(given), issue: need(given).ref }), {}),
+  start_without: asNeed("start_without", PLAN.start_without, (given) => ({ goal: goal(given), issue: need(given).ref }), {}),
   accept_fix: forGoal("accept_fix", PLAN.accept_fix),
   merge: forTask("merge", TASK.merge),
   merge_as_is: forTask("merge_as_is", TASK.merge, { label: "Merge as is", says: "Merges the task's pull request as it is, with what its fix rounds left unfixed." }),
@@ -130,6 +132,12 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.open_awaited);
     case "answer_plan":
       return named(NEED.answer_plan);
+    // Its buttons are the question's, served with it: Add it to the goal, unless it cannot join.
+    case "settle_wait": {
+      const first = asked.question?.buttons[0];
+      if (!first) return named(NEED.answer_plan);
+      return named(first.action === "add_waited" ? NEED.add_waited : NEED.start_without, first.label);
+    }
     case "accept_fix":
       return named(NEED.accept_fix);
     case "merge":

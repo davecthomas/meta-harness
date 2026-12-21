@@ -872,7 +872,7 @@ async def _take_in_one(
     # The issue's own limit, else the Advanced settings' for its size; neither: the task has none, as before sizing.
     max_usd = sizing.issue_limit(issue.body) or await asyncio.to_thread(config_store.max_usd_for_size, size)
     # What it waits on: what its own text names, and what its goal's plan says.
-    waits = list(dict.fromkeys([*issue.depends_on, *((existing or {}).get("plan_depends_on") or [])]))
+    waits = store.waits_of(issue.depends_on, existing)
     open_deps = [ref for ref in waits if await _is_open(ref, tracker)]
     # The link was read before the sizer's call: an operator may have split or removed the issue since, or another
     # goal taken it. Look again under the row's lock, so the original makes no task beside its smaller issues and

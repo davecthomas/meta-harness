@@ -17,7 +17,7 @@ export const GOAL_TABS: GoalTab[] = [
   // A document's review is drawn by the review's own part (DocumentReview), which marks each card. The later stops of
   // a goal that stopped after a stage, and Build this plan, are drawn at the top of the page, in no tab (needOwners.ts).
   { id: "overview", label: "Overview", component: OverviewTab, needs: ["no_repo_found", "review_document", "improve_again"], needAt: "goal-repos" },
-  { id: "plan", label: "Plan", component: PlanTab, needs: ["approve_plan", "fix_plan", "answer_plan", "accept_fix"], needAt: "goal-plan" },
+  { id: "plan", label: "Plan", component: PlanTab, needs: ["approve_plan", "fix_plan", "answer_plan", "accept_fix", "settle_wait"], needAt: "goal-plan" },
   {
     id: "work",
     label: "Work",
