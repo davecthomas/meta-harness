@@ -37,3 +37,11 @@ def test_a_stage_has_its_place_in_stages_in_sql():
     sql = shown.stage_place_sql("t")
     for place, name in enumerate(shown.STAGES):
         assert f"WHEN {shown.stage_sql([name], 't')} THEN {place}" in sql
+
+
+def test_the_goal_list_sorts_are_names_the_table_turns_into_an_order_by():
+    from meta_harness.planner import store
+
+    for name in store.GOAL_SORTS:
+        text = sorting.order_by(store.GOAL_SORTS, name, True, "created_at DESC, id")
+        assert text.endswith(", created_at DESC, id") and " DESC NULLS LAST" in text

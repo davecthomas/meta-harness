@@ -5310,7 +5310,13 @@ The Goals page (`GoalsPage.tsx`) lists `GET /v1/goals` by status tab, a page at 
 other people's goals (`others_goal` or `team_goal` in `/v1/me`'s `areas`) holds those goals too, with a User column:
 a sysadmin's holds every user's, and a Muxxy dev's the goals the devs share. It shows the owner's first name, or
 their email when no name is known, and the email on hover (`owner_name`, `owner`). Only mine (`?mine=1`, off by
-default) lists only the goals they may change (`mine=true`). Anyone else's list holds their own goals, with no User
+default) lists only the goals they may change (`mine=true`). `GET /v1/goals` takes `sort` (`title`, `user`, `status`, `cost`, `budget`,
+`source`, `label`, `repos` or `created`) and `descending`, and orders every goal the filters match before it takes a
+page; with no `sort` the list is newest first, and a name outside the list is a 422. Stored columns sort in SQL
+(`store.GOAL_SORTS`, through `sorting.py`). The owner's name, cost and share of budget used sort in
+`worked_out_page`, from the values the rows show (`owner_names`, `goal_costs.Cache`); only the page's goals get full
+rows. A goal with nothing to sort by, such as no budget, no label or an unreadable cost, and a goal whose spend its
+reader may not see (by `cost` and `budget`), go last in both directions. Goals that tie go newest first, then by id. Anyone else's list holds their own goals, with no User
 column and no Only mine. System Health Goals lists the goals Muxxy runs on itself: those its viewer changes, and for
 a Muxxy dev, who reads them, the ones they read. A canceled goal offers its delete checkbox only when its row lists
 `delete`.

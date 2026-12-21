@@ -64,11 +64,17 @@ class Cache:
         return costs, ""
 
 
+def of(goal_id: str, costs: dict[str, Decimal] | None) -> Decimal | None:
+    """One goal's cost from the cache's reading: zero for a goal with no runs, None when the reading failed."""
+    return None if costs is None else costs.get(goal_id, Decimal(0))
+
+
 def give(goals: list[dict], costs: dict[str, Decimal] | None, why: str) -> None:
     """Put each goal's cost on it: `cost_usd` (a string, "0" for a goal with no runs), or None with
     `cost_unknown` saying why."""
     for goal in goals:
-        if costs is None:
+        cost = of(goal["id"], costs)
+        if cost is None:
             goal["cost_usd"], goal["cost_unknown"] = None, why or "the cost could not be read"
         else:
-            goal["cost_usd"], goal["cost_unknown"] = str(costs.get(goal["id"], Decimal(0))), None
+            goal["cost_usd"], goal["cost_unknown"] = str(cost), None

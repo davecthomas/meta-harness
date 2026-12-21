@@ -10,7 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import access_levels, auth, db, display, goal_repos, owners, work
+from meta_harness import access_levels, auth, db, display, goal_repos, owners, sorting, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import budget
 from meta_harness import errors
@@ -440,6 +440,30 @@ def restore(conn: psycopg.Connection, owner: str, goal_ids: list[str]) -> list[s
     return [row[0] for row in rows]
 
 
+_SHOWN_TITLE = "regexp_replace(btrim(statement), '\\s+', ' ', 'g')"
+_STATUS_ORDER = (
+    "CASE status "
+    + " ".join(f"WHEN '{name}' THEN {n}" for n, name in enumerate([*OPEN_GOAL_STATUSES, "met", "canceled"]))
+    + " END"
+)
+# The Goals page's columns SQL can order by, each with what it orders by. The title is the one the page shows
+# (the title, else the statement cut to 80 characters, as the console's goalTitle does).
+GOAL_SORTS: dict[str, sorting.Column] = {
+    "title": (
+        f"lower(CASE WHEN coalesce(title, '') <> '' THEN title WHEN length({_SHOWN_TITLE}) > 80 "
+        f"THEN left({_SHOWN_TITLE}, 79) || '\u2026' ELSE {_SHOWN_TITLE} END)"
+    ),
+    "status": _STATUS_ORDER,
+    "source": "modality",
+    "label": "nullif(label, '')",
+    "repos": "repos[1]",
+    "created": "created_at",
+}
+# The columns the service orders, as their values are not stored: the owner's name, the cost and the budget used.
+WORKED_OUT_SORTS = ("user", "cost", "budget")
+GOAL_SORT_NAMES = (*GOAL_SORTS, *WORKED_OUT_SORTS)
+
+
 def list_goals(conn: psycopg.Connection, statuses: list[str] | None = None) -> list[dict]:
     """Every goal, deleted ones too: the planner's own passes read them (a deleted goal's spend still counts)."""
     return page_goals(conn, statuses, limit=10_000, offset=0, deleted=True)[0]
@@ -448,21 +472,26 @@ def list_goals(conn: psycopg.Connection, statuses: list[str] | None = None) -> l
 def page_goals(
     conn: psycopg.Connection,
     statuses: list[str] | None,
-    limit: int,
+    limit: int | None,
     offset: int,
     deleted: bool = False,
     mine: bool = False,
+    sort: str | None = None,
+    descending: bool = False,
 ) -> tuple[list[dict], int]:
-    """One page of goals, newest first, and how many match in all. A goal its owner deleted (goal_cleanup.py) is
+    """One page of goals, newest first, and how many match in all. limit None: every goal that matches. sort: one
+    of GOAL_SORTS, ordering the whole list before the page is cut; the goals that tie, and a blank, keep newest first. A goal its owner deleted (goal_cleanup.py) is
     left out unless deleted is set. mine: only the goals whoever is asking may change (owners.may_change), as the
     Goals page's Only mine lists them; a sysadmin's list holds every user's goal without it."""
     conditions = (["status = ANY(%s)"] if statuses else []) + ([] if deleted else ["deleted_at IS NULL"])
     where, params = _seen(
         f"WHERE {' AND '.join(conditions)}" if conditions else "", [statuses] if statuses else [], mine
     )
+    tie = "created_at DESC, id"
+    order = sorting.order_by(GOAL_SORTS, sort, descending, tie) if sort in GOAL_SORTS else tie
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            f"SELECT {ROW_COLUMNS} FROM planner.goal {where} ORDER BY created_at DESC, id LIMIT %s OFFSET %s",
+            f"SELECT {ROW_COLUMNS} FROM planner.goal {where} ORDER BY {order} LIMIT %s OFFSET %s",
             [*params, limit, offset],
         )
         rows = [_goal(row) for row in cur.fetchall()]
