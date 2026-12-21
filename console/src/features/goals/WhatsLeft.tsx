@@ -294,7 +294,7 @@ function LeftIssues({ goalId, issues, tracker, starts, follow }: { goalId: strin
       {count > 0 && (
         <Group>
           <ConfirmButton
-            color="yellow"
+            color="orange"
             variant="filled"
             size="sm"
             styles={WRAPS}

@@ -99,7 +99,7 @@ export function DecisionBar({ decision, onAct, action, questions = [], settleAll
   const buttons = readOnly ? null : (
     <Group gap="xs">
       {decision.buttons.map((button, i) => (
-        <ActionButton key={button.action + button.label} color={i === 0 ? "teal" : undefined} variant={i === 0 ? "filled" : "default"} action={action} doing={DOING[button.action]} run={(run) => onAct(button.action, run)}>
+        <ActionButton key={button.action + button.label} variant={i === 0 ? "filled" : "default"} action={action} doing={DOING[button.action]} run={(run) => onAct(button.action, run)}>
           {button.label}
         </ActionButton>
       ))}

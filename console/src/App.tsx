@@ -340,7 +340,7 @@ function AdminOnly({ viewing }: { viewing: OtherView | null }) {
       {viewing ? (
         <Group gap="sm">
           <Text size="sm">You are viewing Muxxy as {VIEWED_AS[viewing]}, who cannot open this page.</Text>
-          <ActionButton size="compact-sm" variant="white" color="dark" doing="Switching…" run={(run) => switchView(run, "sysadmin")}>Back to sysadmin view</ActionButton>
+          <ActionButton size="compact-sm" variant="white" color="gray" doing="Switching…" run={(run) => switchView(run, "sysadmin")}>Back to sysadmin view</ActionButton>
         </Group>
       ) : (
         <>
