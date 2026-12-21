@@ -17,6 +17,7 @@ push and the merge themselves.
 import hashlib
 import json
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,6 +32,8 @@ TEMPLATE = "security-v2"
 # refusal is a person's: sent back again and again, one task was refused through 13 runs on 2026-12-05.
 FIX_RUNS = 1
 MAX_FINDINGS = 10
+# How the subject of a whole pull request's review starts. A workflow change's is its digest (workflow_changes.py).
+PULL = "pull:"
 # GitHub lists this many of a pull request's files at most, so a longer list may be cut short.
 MAX_FILES = 3000
 
@@ -64,14 +67,27 @@ def kept(conn: psycopg.Connection, task_id: str, subject: str) -> Verdict | None
 
 
 def verdicts(conn: psycopg.Connection, task_id: str) -> list[dict[str, Any]]:
-    """Every verdict kept for the task, oldest first, for its page."""
+    """Every verdict kept for the task, oldest first, each with what it read (its subject)."""
     rows = conn.execute(
-        "SELECT passed, summary, findings, reviewer, reviewed_at FROM tasks.security_review WHERE task_id = %s "
-        "ORDER BY reviewed_at",
+        "SELECT subject, passed, summary, findings, reviewer, reviewed_at FROM tasks.security_review "
+        "WHERE task_id = %s ORDER BY reviewed_at",
         (task_id,),
     ).fetchall()
-    names = ("passed", "summary", "findings", "reviewer", "reviewed_at")
+    names = ("subject", "passed", "summary", "findings", "reviewer", "reviewed_at")
     return [dict(zip(names, row, strict=True)) for row in rows]
+
+
+def for_page(verdicts: list[dict[str, Any]], files: Sequence[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """The verdict a task's page shows: the one on the pull request as it is now, or else the newest. `current` says
+    whether it is about the pull request as it is now. It is None when nothing says: GitHub did not answer (files is
+    None), or the review read a workflow change before it was pushed."""
+    if not verdicts:
+        return None
+    now = pull_subject(files) if files is not None else ""
+    found = next((verdict for verdict in verdicts if now and verdict["subject"] == now), verdicts[-1])
+    comparable = bool(now) and found["subject"].startswith(PULL)
+    shown = {name: value for name, value in found.items() if name != "subject"}
+    return shown | {"current": found["subject"] == now if comparable else None}
 
 
 def keep(conn: psycopg.Connection, task_id: str, subject: str, verdict: Verdict) -> None:
@@ -148,12 +164,20 @@ def _whole(f: dict[str, Any]) -> bool:
     return shown == counted and (bool(f.get("patch")) or f.get("status") == "renamed")
 
 
-def pull_change(files: list[dict[str, Any]], held: tuple[str, ...]) -> tuple[str, str]:
-    """A pull request's change as (subject, text): a digest of every file's name and contents, and the text a
-    review reads. What is under held comes first and is always whole. Every other file comes after, since what
-    is held may run it. One that cannot be shown, or does not fit, is named.
+def pull_subject(files: Sequence[dict[str, Any]]) -> str:
+    """What a review of this pull request is about: a digest of every file's name and contents. It is of the contents,
+    so it stands when the base comes in and changes none of these files."""
+    exact = [
+        [f["path"], f.get("previous_path"), f.get("status"), f.get("sha"), f.get("patch")]
+        for f in sorted(files, key=lambda f: f["path"])
+    ]
+    return PULL + hashlib.sha256(json.dumps(exact).encode()).hexdigest()
 
-    The subject is of the contents, so it stands when the base comes in and changes none of these files.
+
+def pull_change(files: list[dict[str, Any]], held: tuple[str, ...]) -> tuple[str, str]:
+    """A pull request's change as (subject, text): what the review is about (pull_subject), and the text it reads. What
+    is under held comes first and is always whole. Every other file comes after, since what is held may run it. One
+    that cannot be shown, or does not fit, is named.
 
     Raises:
         ReviewError: A held file's change is not shown whole, or the list of files may be cut short.
@@ -179,8 +203,4 @@ def pull_change(files: list[dict[str, Any]], held: tuple[str, ...]) -> tuple[str
         size += length
     if left_out:
         parts.append("=== changed, and not shown ===\n" + "\n".join(left_out))
-    exact = [
-        [f["path"], f.get("previous_path"), f.get("status"), f.get("sha"), f.get("patch")]
-        for f in sorted(files, key=lambda f: f["path"])
-    ]
-    return "pull:" + hashlib.sha256(json.dumps(exact).encode()).hexdigest(), "\n\n".join(parts)
+    return pull_subject(files), "\n\n".join(parts)

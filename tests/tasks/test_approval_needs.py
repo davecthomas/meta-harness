@@ -88,6 +88,22 @@ def test_an_approved_change_asks_nobody_to_approve_it_again(api, world):  # noqa
     assert row["approval"]["waits"] is False
 
 
+def test_no_need_away_from_the_page_merges_a_change_that_a_merge_would_approve(api, world):  # noqa: F811
+    """The review of a change to Muxxy's own repo is unsettled, and the change has not waited yet: a merge as it is would
+    approve it unread. A change that needs nobody's approval, and one on any other repo, are merged as before."""
+    task = world.task()
+    world.conn.execute("UPDATE tasks.task SET status = 'review_unresolved' WHERE id = %s", (task,))
+    for who in (ROOT_USER, PAT):
+        assert actions.for_approver("settle_review", _row(api, task, who)) == "open_task", who
+    for approval in (None, {"waits": False, "sent_back": False, "needs": "", "merges": True}):
+        assert actions.for_approver("settle_review", {"approval": approval}) == "settle_review"
+
+
+def _row(api, task: str, who: str) -> dict:  # noqa: F811
+    """The task's row as this person is served it."""
+    return api.get(f"/v1/tasks/{task}", headers=_by(who)).json()
+
+
 def test_the_task_managers_record_offers_the_merge_to_its_approver_and_not_to_its_author(api, world):  # noqa: F811
     task = _waiting(world)
     _seen(world, task)

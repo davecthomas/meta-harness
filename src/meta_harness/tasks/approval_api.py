@@ -40,7 +40,7 @@ RELOAD = "Reload the page, read the change, then press again"
 
 
 class PressIn(BaseModel):
-    # The pull request's commit the page showed. Left out: the one the change waits at.
+    # The pull request's commit the page showed. Left out: the last one Muxxy showed of it.
     head: str = Field(default="", max_length=64)
 
 
@@ -197,7 +197,7 @@ class Approvals:
         pressing = approver if shown_it or not need.who else None
         await asyncio.to_thread(self._held, press, pressing, standing, need, waited)
         if standing.authors:
-            await asyncio.to_thread(self._same, task_id, row, change, head)
+            await asyncio.to_thread(self._same, task_id, row, change, head, who.service and bool(need.who))
         return Press(task_id, approver, standing, need, change)
 
     def _may(self, approver: Approver | None, standing: Standing, need: Need) -> bool:
@@ -234,13 +234,19 @@ class Approvals:
         )
         raise inbound.NotAllowed(f"{wrote} cannot approve it.", f"Ask {who_may(need)}. It {listed}.")
 
-    def _same(self, task_id: str, row: dict[str, Any] | None, change: Change, head: str) -> None:
-        """Refuses a press for another commit than the pull request has now, and shows its new one from then on."""
-        waits = row is not None and row["state"] == approvals.WAITING and row["pr_url"] == change.shown.pr_url
-        read = head or (str(row["head_sha"]) if waits and row is not None else "")
+    def _same(self, task_id: str, row: dict[str, Any] | None, change: Change, head: str, approves: bool) -> None:
+        """Refuses a press for another commit than the pull request has now, and shows its new one from then on.
+        approves: the press is a person's approval of the change, so it is for a commit they were shown: one that
+        names none is for the last one Muxxy kept, and is refused when Muxxy kept none."""
+        kept = row if row is not None and row["pr_url"] == change.shown.pr_url else None
+        if kept is not None and not approves and kept["state"] != approvals.WAITING:
+            kept = None
+        read = head or (str(kept["head_sha"] or "") if kept is not None else "")
+        if not read and approves:
+            raise ApprovalError(f"Muxxy could not tell which commit you read. {RELOAD}")
         if not read or read == change.head:
             return
-        if waits:
+        if kept is not None:
             with self.app.state.pool.connection() as conn:
                 approvals.refresh(conn, task_id, change.shown)
         raise ApprovalError(f"The pull request got a new commit after this page loaded. {RELOAD}")
@@ -404,12 +410,12 @@ class Approvals:
         shown = approvals.Shown(task["pr_url"], "")
         if row is not None and row["pr_url"] == task["pr_url"]:
             shown = approvals.Shown(row["pr_url"], row["head_sha"], row["files"], row["protected_files"])
-        checks, read_now = None, False
+        checks, read_now, files = None, False, None
         need = standing.need(bool(shown.protected))
         try:
             change = await _read(task_id, task["pr_url"])
             need = await change_gate.need_of(task_id, standing, change)
-            shown, read_now = change.shown, True
+            shown, read_now, files = change.shown, True, change.shown.files
             found = await code_hosts.of().head_checks(change.repo, change.head, change.base)
             checks = {"state": found.state, "failed": found.failed, "missing": found.missing}
         except code_hosts.CodeHostError:
@@ -449,8 +455,9 @@ class Approvals:
             "approved": _approved(row),
             "sent_back": _sent_back(row),
             "review": rounds[-1] if rounds else None,
-            "security_review": verdicts[-1] if verdicts else None,
-            "presses": may if told.who and task["status"] in store.MERGEABLE else [],
+            "security_review": security_review.for_page(verdicts, files),
+            # A press names the commit it is for, so none is offered on a change Muxxy has not read yet.
+            "presses": may if told.who and shown.head_sha and task["status"] in store.MERGEABLE else [],
         }
 
 

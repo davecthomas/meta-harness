@@ -342,7 +342,9 @@ def for_approver(action: str, task: dict | None) -> str:
         return action
     if approval.get("waits") or action == MERGE:
         return APPROVE_CHANGE if approval.get("merges") and approval.get("needs") else ""
-    return "open_task" if action == "settle_review" and not approval.get("merges") else action
+    # A merge as it is would approve the change, which its approver does where they read it.
+    settles = action == "settle_review" and (approval.get("needs") or not approval.get("merges"))
+    return "open_task" if settles else action
 
 
 def actionable(
