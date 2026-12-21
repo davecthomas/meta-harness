@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { AccessProvider, accessOf, type Level } from "../../access";
 import { theme } from "../../theme";
-import { InvitesPage } from "./InvitesPage";
+import { InvitesTab } from "./InvitesTab";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -30,7 +30,7 @@ function show(level: Level = "change", answer: (url: string, init?: RequestInit)
     <MantineProvider theme={theme}>
       <MemoryRouter>
         <AccessProvider value={accessOf({ roles: ["operator"], areas: { invites: level } })}>
-          <InvitesPage />
+          <InvitesTab />
         </AccessProvider>
       </MemoryRouter>
     </MantineProvider>,
