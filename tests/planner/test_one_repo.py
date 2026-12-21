@@ -178,7 +178,7 @@ def test_a_watched_issue_in_a_repo_a_devs_goal_cannot_add_waits_and_says_a_step_
 
     with db.connect(autocommit=True) as conn:
         link = store.link(conn, ref)
-    assert link["goal_id"] == goal["id"] and link["held_kind"] == store.NO_REPO
+    assert link is not None and link["goal_id"] == goal["id"] and link["held_kind"] == store.NO_REPO
     shown = actions.held_view(link)["held_said"]
     said = (
         f"This issue's work is in {named}, and a goal on Muxxy's own repo works on no other repo. Remove the issue "
@@ -195,7 +195,8 @@ def test_a_watched_issue_in_a_repo_a_devs_goal_cannot_add_waits_and_says_a_step_
         assert store.add_refs(conn, new["id"], [(ref, named)]) == [ref]
     _turn(app)
     with db.connect(autocommit=True) as conn:
-        assert store.link(conn, ref)["goal_id"] == new["id"], "the first goal's watch leaves it there"
+        link = store.link(conn, ref)
+    assert link is not None and link["goal_id"] == new["id"], "the first goal's watch leaves it there"
 
 
 def test_a_devs_watch_pays_for_no_pick_its_goal_cannot_take_and_a_sysadmins_is_offered_every_repo(
