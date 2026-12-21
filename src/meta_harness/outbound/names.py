@@ -12,17 +12,16 @@ log = logging.getLogger(__name__)
 
 # The comment is about a task or a goal Muxxy posts for, whoever owns it, so the read sees every user's rows.
 READS = work.Work.for_deployment("name a task or a goal in a tracker comment")
-QUERIES = {
-    "task": "SELECT id, name, title FROM tasks.task WHERE id = %s",
-    "goal": "SELECT title, statement FROM planner.goal WHERE id = %s",
-}
 
 
 def _read(what: str, ident: str) -> str:
     from meta_harness.planner import store
 
     with db.session(READS, autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(QUERIES[what], (ident,))
+        if what == "task":
+            cur.execute("SELECT id, name, title FROM tasks.task WHERE id = %s", (ident,))
+        else:
+            cur.execute("SELECT title, statement FROM planner.goal WHERE id = %s", (ident,))
         row = cur.fetchone()
     if not row:
         return ""
