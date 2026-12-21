@@ -5395,6 +5395,12 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   `usePageTitle` (`components/ui.tsx`): "Tasks · Muxxy" for a list, "<name> · Goal · Muxxy" or "<name> · Task · Muxxy"
   for one goal or task. `console/src/everyRoute.test.tsx` fails a route in the route table with no `h1`, two, a skipped
   level, or the title "Muxxy" alone.
+- **Tickets in text:** `ticketsIn` (`features/trackers/refs.ts`) splits a text into words and tickets: a full ref
+  (`jira:VL-12`), `owner/repo#12`, and a bare key (`VL-12`) only when its project is in a tracker's `project_keys`
+  from `GET /v1/trackers` (the keys of the tracker's `projects` setting), so `UTF-8` stays a word. `TicketText`
+  (`components/TicketText.tsx`) draws each ticket as an `IssueLink` that opens in a new tab; `Said` and `Markdown`
+  draw their text through it. Inside a button, link, menu option, tooltip or drawing, or with `links={false}`, a
+  ticket stays text. `issueUrl` stays the only place that builds an address; a `mh:` ticket has none.
 - **Choices:** if a service can list valid values, offer that list and refuse unknown names. Mark saved values that no
   longer match. If the list can't be read, say why and allow typing.
 - **Updates:** a read is described once, in its feature's `api.ts`, with `read(path, about)` (`client.ts`):

@@ -4,6 +4,7 @@ import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type R
 import { Link } from "react-router-dom";
 import { formal, say, sayServed, type Ref, type Served } from "../said";
 import { TaskName } from "./TaskName";
+import { CONTROLS, TicketText } from "./TicketText";
 import { IssueLink, PrLink } from "./ui";
 import { timeWithZone } from "../display";
 
@@ -97,10 +98,6 @@ function Unfolded({ served, cause, rest }: { served?: Partial<Served> | null; ca
   );
 }
 
-// What a person presses. A button cannot go inside one (HTML's rule, and axe's nested-interactive), so a sentence
-// drawn inside one leaves the text as written to what that control opens: a step's own words, a log entry.
-const CONTROLS = "a, button, summary, label, [role=button], [role=link], [role=option], [role=menuitem], [role=tab]";
-
 // The fold for a sentence inside a line: a small button after its words that opens the text as written in a popover,
 // which fits inside a paragraph where a Details fold cannot. Whether it sits inside a control is read from the page
 // before the first paint, so no caller has to say so.
@@ -157,7 +154,7 @@ function withRefs(text: string, refs?: Ref[]): ReactNode {
       return [part.slice(0, at), <RefLink key={`${r.type}-${r.label}-${i}`} r={r} />, part.slice(at + r.label.length)];
     });
   }
-  return parts.map((part, i) => <Fragment key={i}>{part}</Fragment>);
+  return parts.map((part, i) => <Fragment key={i}>{typeof part === "string" ? <TicketText>{part}</TicketText> : part}</Fragment>);
 }
 
 // The sentence with the time it names in UTC (rules._at) shown in the reader's own time zone.

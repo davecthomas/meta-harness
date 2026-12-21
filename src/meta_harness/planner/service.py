@@ -2402,6 +2402,9 @@ def create_app(
                     # The start of an issue's address, when the tracker's issues have one place: the console
                     # adds the issue's key. Null for a tracker whose address depends on the repo.
                     "issue_url_prefix": getattr(adapter, "issue_url_prefix", lambda: None)(),
+                    # The keys of the projects it lists, so the console links a bare key such as VL-12 only
+                    # when its project is one of them.
+                    "project_keys": sorted(((set_up.get(scheme) or {}).get("projects") or {})),
                 }
             )
         return {"default": tracker_registry.default(), "trackers": found}
