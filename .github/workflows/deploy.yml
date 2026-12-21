@@ -143,7 +143,7 @@ jobs:
           # going through tee would hide.
           set -o pipefail
           source deploy/vm_ssh.sh
-          BOOT=$(vm_report)
+          BOOT=$(vm_read)
           IMAGE=$(gcloud run services describe mh-edge --region "$REGION" --project "$PROJECT" \
             --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || true)
           RUNS=$(gh api "repos/${{ github.repository }}/actions/workflows/deploy.yml/runs?branch=main&status=completed&per_page=100" \
@@ -158,8 +158,10 @@ jobs:
     needs: [version, production]
     if: ${{ !cancelled() && needs.version.result == 'success' && needs.production.outputs.needed != 'false' }}
     runs-on: ubuntu-24.04
-    # A deploy whose smoke task fails also puts the VM back on the commit it ran before, inside this job.
-    timeout-minutes: 100
+    # Every step that can run long has a limit of its own, and the drain stops waiting at 30 minutes, so the smoke
+    # task, putting the VM back and the issue still run inside this one: a job that runs out is canceled, and a
+    # canceled job runs no step after.
+    timeout-minutes: 180
     env:
       # From the version job. Read from the environment, never written into a script, and checked before use.
       MH_VERSION: ${{ needs.version.outputs.version }}
@@ -206,6 +208,8 @@ jobs:
         # Main skips a check that has nothing left to prove, most often since it passed on the pull request on the
         # same files. So this waits only for what main has to run (deploy/main_checks.py).
         id: checks
+        # main_checks.py stops looking after 30 minutes.
+        timeout-minutes: 35
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 deploy/main_checks.py "$GITHUB_SHA"
@@ -220,6 +224,7 @@ jobs:
           terraform_wrapper: false
       - name: apply the platform stack when it changed
         id: platform
+        timeout-minutes: 20
         working-directory: deploy/terraform/platform
         run: |
           if [ -z "$TF_VAR_operators" ]; then
@@ -240,11 +245,14 @@ jobs:
             0) echo "the platform stack matches the cloud: nothing to apply" ;;
             2)
               terraform show -json platform.tfplan | python3 "$GITHUB_WORKSPACE/deploy/platform_guard.py"
+              # Going back after a failed smoke task does not undo this, so the issue for a failed deploy says so.
+              echo "applied=true" >>"$GITHUB_OUTPUT"
               terraform apply -input=false platform.tfplan
               ;;
             *) exit "$code" ;;
           esac
       - name: build the edge image and push it to Artifact Registry
+        timeout-minutes: 20
         run: |
           gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
           docker build -f deploy/edge.Dockerfile --build-arg "MH_VERSION=$MH_VERSION" -t "$EDGE_IMAGE" .
@@ -255,6 +263,7 @@ jobs:
         # ask, which counts one of its tries (deploy/vm/size.sh); a VM that cannot be asked keeps its size. With no
         # VM yet, the release stack's default is the first VM's size.
         id: size
+        timeout-minutes: 20
         env:
           GIVEN: ${{ inputs.machine_type }}
         run: |
@@ -293,19 +302,27 @@ jobs:
           else
             echo "the VM stays at $runs"
           fi
-      - name: read the commit the VM runs before this deploy
-        # The commit a failed smoke task puts the VM back on: the one its last report says it runs, which it booted,
-        # updated to, or rolled back to (deploy/production_needs.py ran). Read before the VM moves, from the VM a
-        # replacement deletes. Nothing when there is no VM yet, or its report names no commit for certain.
+      - name: read the commit to go back to if this deploy fails
+        # The edge moves only once the VM's commit has passed its smoke task, so the edge runs the last commit that
+        # did. When the VM's report names another, the edge's wins, and the log says so (deploy/production_needs.py
+        # back). Read before anything moves, and from the VM a replacement deletes. Each read is tried three times.
         id: before
+        timeout-minutes: 5
         run: |
           source deploy/vm_ssh.sh
-          boot=$(vm_report)
-          commit=$(BOOT="$boot" python3 deploy/production_needs.py ran || true)
-          echo "commit=$commit" >>"$GITHUB_OUTPUT"
-          echo "before this deploy the VM runs ${commit:-no commit it names for certain} (its report: ${boot:-nothing})"
+          boot=$(vm_read)
+          image=
+          for try in 1 2 3; do
+            image=$(gcloud run services describe mh-edge --region "$REGION" --project "$PROJECT" \
+              --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || true)
+            [ -n "$image" ] && break
+            [ "$try" = 3 ] || sleep 10
+          done
+          BOOT="$boot" IMAGE="$image" python3 deploy/production_needs.py back | tee back.txt
+          grep '^commit=' back.txt >>"$GITHUB_OUTPUT" || echo "commit=" >>"$GITHUB_OUTPUT"
       - name: plan the VM's move to the commit
         id: release_plan
+        timeout-minutes: 10
         working-directory: deploy/terraform/release
         env:
           MACHINE_TYPE: ${{ steps.size.outputs.machine_type }}
@@ -336,13 +353,18 @@ jobs:
           echo "the VM is $([ "$deleted" = true ] && echo replaced || ([ "$resized" = true ] && echo "stopped, resized and started" || ([ "$created" = true ] && echo created || echo updated in place)))"
       - name: drain running tasks before the VM is replaced
         # Replacing or restarting the VM stops every sandbox on it. So no new task starts, and the deploy waits
-        # for running ones to finish, up to the longest harness profile's max_minutes plus ten. Past that it
-        # applies anyway and names the tasks it interrupts. The new VM's boot ends the drain.
+        # for running ones to finish, up to the longest harness profile's max_minutes plus ten, and never more than
+        # 30 minutes, so the smoke task and going back still fit in the job. Past that it applies anyway and names the
+        # tasks it interrupts. The new VM's boot ends the drain.
         if: steps.release_plan.outputs.replaced == 'true'
+        timeout-minutes: 35
+        # A drain that runs out of time goes on to the apply, as one past its ceiling does.
+        continue-on-error: true
         run: |
           source deploy/vm_ssh.sh
           ssh() { vm_ssh "$1" 120; }
           ceiling=$(( $(jq '[.profiles[].max_minutes] | max' config/harness_profiles.json) + 10 ))
+          [ "$ceiling" -le 30 ] || ceiling=30
           if ! ssh "sudo bash /opt/meta-harness/deploy/vm/drain.sh on"; then
             echo "could not reach the VM to drain it; it may already be down, so the apply goes ahead"
             exit 0
@@ -361,6 +383,7 @@ jobs:
           done
       - name: move the VM to the commit
         id: apply
+        timeout-minutes: 25
         working-directory: deploy/terraform/release
         run: terraform apply -input=false vm.tfplan
       - name: start the VM if a failed apply left it stopped
@@ -368,6 +391,7 @@ jobs:
         # the zone has none of the new type, the VM stays stopped, and the next deploy finds nothing to update.
         # So start it, and if it will not start on the new type, put the plan's old type back and start that.
         if: failure() && steps.apply.outcome == 'failure'
+        timeout-minutes: 10
         working-directory: deploy/terraform/release
         run: |
           state=$(gcloud compute instances describe mh-vm --zone "$ZONE" --project "$PROJECT" --format='value(status)')
@@ -381,77 +405,144 @@ jobs:
           gcloud compute instances start mh-vm --zone "$ZONE" --project "$PROJECT"
       - name: update the running VM in place
         if: steps.release_plan.outputs.boots == 'false'
+        timeout-minutes: 30
         run: |
           source deploy/vm_ssh.sh
           vm_login
           # The startup script, from the metadata the apply just set: it checks the commit out and swaps the services
-          # onto it one at a time.
-          vm_startup "mh-update-${GITHUB_RUN_ID}" update
+          # onto it one at a time, in a unit of its own. A dropped or timed-out connection leaves it running, and the
+          # next step reads how it went from the VM's report either way, so the checks after it still run.
+          vm_startup "mh-update-${GITHUB_RUN_ID}" update ||
+            echo "::warning::The SSH connection ended before the update did. The next step reads how it went from the VM's report."
       - name: wait for the VM to boot the commit
+        id: wait
+        timeout-minutes: 35
         run: |
           source deploy/vm_ssh.sh
-          for i in $(seq 1 120); do
-            result=$(vm_report)
-            case "$result" in
-              "ok ${{ github.sha }}") echo "the VM runs ${{ github.sha }}"; exit 0 ;;
-              "failed ${{ github.sha }}"*) echo "the VM's boot failed ($result); read /var/log/mh-boot.log over IAP SSH"; exit 1 ;;
-            esac
-            sleep 15
-          done
-          echo "the VM did not report in 30 minutes (last: ${result:-nothing})"
-          exit 1
+          result=$(vm_await 1800 "ok $GITHUB_SHA" "failed $GITHUB_SHA*") || true
+          echo "result=$result" >>"$GITHUB_OUTPUT"
+          case "$result" in
+            "ok $GITHUB_SHA") echo "the VM runs $GITHUB_SHA" ;;
+            "failed $GITHUB_SHA"*) echo "the VM's boot failed ($result); read /var/log/mh-boot.log over IAP SSH"; exit 1 ;;
+            *) echo "the VM did not report in 30 minutes (last: ${result:-nothing})"; exit 1 ;;
+          esac
       - name: run a smoke task through the deployed system
         # One small task on the cheapest model, through the Task API, the scheduler, a sandbox and the gateway:
         # a deploy that broke task runs fails here, not at the next task someone needs (src/meta_harness/smoke.py).
-        # It runs on the VM before the edge and the console move, so a commit that fails it never reaches them: the
-        # next step puts the VM back, and all stay on the commit before.
+        # It runs on the VM before the edge and the console move, so a commit that fails it never reaches them. The
+        # result says what happened: passed; failed, when the smoke task ran and failed, which puts the VM back;
+        # skipped, when no task may start; unreachable or unknown, when nothing says whether task runs work, which
+        # fails the deploy and puts nothing back.
         id: smoke
+        timeout-minutes: 28
+        env:
+          BOOTED: ${{ steps.release_plan.outputs.boots }}
         run: |
-          # The step fails when the smoke command does, not when tee does: tee always succeeds.
-          set -o pipefail
           source deploy/vm_ssh.sh
-          vm_login
-          vm_ssh "sudo bash /opt/meta-harness/deploy/vm/smoke.sh ${{ github.sha }}" | tee smoke.txt
-      - name: put the VM back on the commit it ran before
-        # A failed smoke task means the commit breaks task runs, so the VM goes back to the commit it ran before this
-        # deploy, the way it goes to any commit: an update to it, each service started beside the one that failed
-        # (deploy/vm/startup.sh, rollback). Its report then ends "rolled back to <commit>". The VM's metadata names
-        # that commit again, so a reboot boots it, not the one that failed. The deploy still fails, and its issue
-        # says so.
+          # say LEVEL MESSAGE: an annotation in the log, and the message in smoke.txt, which the issue quotes.
+          say() {
+            echo "::$1::$2"
+            echo "$2" >>smoke.txt
+          }
+          if ! vm_login; then
+            echo "result=unreachable" >>"$GITHUB_OUTPUT"
+            say error "The deploy could not log in to the VM to run the smoke task, so task runs on ${GITHUB_SHA::7} were never checked. The VM stays on it, and the edge and the console stay on the commit before."
+            exit 1
+          fi
+          # The smoke script's own exit status, on its last line: the connection's status can be the SSH client's.
+          vm_ssh "sudo bash /opt/meta-harness/deploy/vm/smoke.sh $GITHUB_SHA; echo \"[smoke] exit \$?\"" | tee -a smoke.txt || true
+          code=$(tr -d '\r' <smoke.txt | sed -n 's/^\[smoke\] exit \([0-9][0-9]*\)$/\1/p' | tail -n 1)
+          case "$code" in
+            0) echo "result=passed" >>"$GITHUB_OUTPUT" ;;
+            1)
+              echo "result=failed" >>"$GITHUB_OUTPUT"
+              exit 1
+              ;;
+            11)
+              echo "result=skipped" >>"$GITHUB_OUTPUT"
+              if [ "$BOOTED" = true ]; then
+                say error "No smoke task ran: the scheduler still drains after the VM booted ${GITHUB_SHA::7}, so its task runs were not checked. The edge and the console stay on the commit before. End the drain with deploy/vm/drain.sh off and deploy again."
+                exit 1
+              fi
+              say warning "No smoke task ran: the scheduler is draining, so task runs on ${GITHUB_SHA::7} were not checked."
+              echo "No smoke task ran: the scheduler is draining, so task runs on ${GITHUB_SHA::7} were not checked." >>"$GITHUB_STEP_SUMMARY"
+              ;;
+            10)
+              echo "result=skipped" >>"$GITHUB_OUTPUT"
+              say warning "No smoke task ran: the kill switch is on, so task runs on ${GITHUB_SHA::7} were not checked."
+              echo "No smoke task ran: the kill switch is on, so task runs on ${GITHUB_SHA::7} were not checked." >>"$GITHUB_STEP_SUMMARY"
+              ;;
+            *)
+              echo "result=unknown" >>"$GITHUB_OUTPUT"
+              say error "The smoke task's result is unknown (exit status ${code:-none}: the connection may have dropped), so task runs on ${GITHUB_SHA::7} were not checked. The VM stays on it, and the edge and the console stay on the commit before."
+              exit 1
+              ;;
+          esac
+      - name: put the VM back on the commit before
+        # Task runs on the commit failed their smoke task, or a VM that booted it did not start every service: the VM
+        # goes back to the commit the step before the plan read, the way it goes to any commit, as an update to it,
+        # each service started beside the one that failed (deploy/vm/startup.sh, rollback). Whether it got there is
+        # what its report says: the connection may drop, and the unit goes on without it. A reason it does not go
+        # back goes in rollback.txt, for the issue. A login that failed, or a smoke task that could not run, checked
+        # nothing, and changes nothing here.
         id: rollback
-        if: failure() && steps.smoke.outcome == 'failure'
+        if: >-
+          failure() && (steps.smoke.outputs.result == 'failed' ||
+          (steps.release_plan.outputs.boots == 'true' && startsWith(steps.wait.outputs.result, format('failed {0}', github.sha))))
+        timeout-minutes: 40
         env:
           BACK: ${{ steps.before.outputs.commit }}
+          FOR: ${{ steps.smoke.outputs.result == 'failed' && 'smoke' || 'boot' }}
         run: |
-          if ! [[ "$BACK" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::The smoke task failed, and the VM ran no known commit before this deploy, so it stays on ${GITHUB_SHA::7}: fix the change and deploy again."
+          stays() {
+            echo "::error::$1"
+            echo "$1 The VM still runs ${GITHUB_SHA::7}, the commit that failed." >rollback.txt
             exit 1
-          fi
-          if [ "$BACK" = "$GITHUB_SHA" ]; then
-            echo "::error::The smoke task failed on ${GITHUB_SHA::7}, which the VM already ran before this deploy, so there is nothing to go back to."
-            exit 1
-          fi
+          }
+          [[ "$BACK" =~ ^[0-9a-f]{40}$ ]] || stays "No earlier commit is known to have passed its smoke task. There is none to go back to."
+          [ "$BACK" != "$GITHUB_SHA" ] || stays "The last commit to pass its smoke task is ${GITHUB_SHA::7} itself. There is nothing to go back to."
           source deploy/vm_ssh.sh
-          vm_login
-          vm_startup "mh-rollback-${GITHUB_RUN_ID}" rollback "MH_ROLLBACK_TO=$BACK" || true
-          # The unit goes on when the SSH connection drops, so wait for its report, up to 15 minutes more.
-          for i in $(seq 1 60); do
-            result=$(vm_report)
-            [ "$result" != running ] && break
-            sleep 15
-          done
+          vm_login || stays "The deploy could not log in to the VM to put it back on ${BACK::7}."
+          VM_STARTUP_SECONDS=1200 vm_startup "mh-rollback-${GITHUB_RUN_ID}" rollback "MH_ROLLBACK_TO=$BACK" "MH_ROLLBACK_FOR=$FOR" || true
+          result=$(vm_await 900 "failed $GITHUB_SHA*back to $BACK*") || true
           echo "the VM reported: ${result:-nothing}"
-          if [[ "$result" != *"rolled back to $BACK" ]]; then
-            echo "::error::The smoke task failed, and the VM did not go back to ${BACK::7}. Read /var/log/mh-boot.log on mh-vm."
-            exit 1
+          [[ "$result" == *"rolled back to $BACK" ]] || stays "Going back to ${BACK::7} did not finish (the VM's report: ${result:-nothing}). Read /var/log/mh-boot.log on mh-vm."
+          echo "the VM runs ${BACK::7} again; the edge and the console never left it"
+      - name: name the commit the VM went back to in its metadata
+        # A VM that went back, by its update's own rollback or by the step before, runs another commit than its
+        # metadata names, and a reboot would boot the one that failed. So mh-ref names the commit it runs, and the
+        # startup script is that commit's. The step tries each change to the metadata three times.
+        if: failure()
+        timeout-minutes: 10
+        run: |
+          source deploy/vm_ssh.sh
+          result=$(vm_read)
+          if ! [[ "$result" =~ ^failed\ $GITHUB_SHA.*rolled\ back\ to\ ([0-9a-f]{40})$ ]]; then
+            echo "the VM did not go back (its report: ${result:-nothing}), so its metadata stays"
+            exit 0
           fi
-          gcloud compute instances add-metadata mh-vm --zone "$ZONE" --project "$PROJECT" --metadata "mh-ref=$BACK"
-          echo "the VM runs ${BACK::7} again, and boots it; the edge and the console never left it"
+          back=${BASH_REMATCH[1]}
+          git fetch -q --depth=1 origin "$back"
+          git show "$back:deploy/vm/startup.sh" >startup-back.sh
+          for try in 1 2 3; do
+            if gcloud compute instances add-metadata mh-vm --zone "$ZONE" --project "$PROJECT" \
+              --metadata "mh-ref=$back" --metadata-from-file "startup-script=startup-back.sh"; then
+              echo "the VM's metadata names ${back::7}, so a reboot boots it"
+              exit 0
+            fi
+            [ "$try" = 3 ] && break
+            echo "::warning::could not set the VM's metadata (try $try of 3); trying again in $((try * 20)) seconds"
+            sleep $((try * 20))
+          done
+          echo "::error::The VM runs ${back::7}, but its metadata still names ${GITHUB_SHA::7}, so a reboot would boot the commit that failed. Set it by hand: gcloud compute instances add-metadata mh-vm --metadata mh-ref=$back"
+          echo "The VM runs ${back::7}, but its metadata still names ${GITHUB_SHA::7}: a reboot would boot the commit that failed." >>rollback.txt
+          exit 1
       - name: move the edge and the console to the commit
         # Once the VM runs the commit and has passed the smoke task: an edge or a console that moved first called
         # routes the old services lacked. A VM that failed its update or its smoke task went back, and this step
         # never runs, so all stay on the old commit.
         id: edge
+        timeout-minutes: 20
         working-directory: deploy/terraform/release
         env:
           MACHINE_TYPE: ${{ steps.size.outputs.machine_type }}
@@ -468,6 +559,7 @@ jobs:
       - name: publish the deployed version as a release
         # The version running in production, as a tag and a release: the README's version badge reads it. A
         # deploy run again for the same version leaves the existing release as it is.
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -493,6 +585,7 @@ jobs:
       - name: open an issue for the failed deploy
         # A failed deploy is work: the issue's label lets a goal pick it up and fix it.
         if: failure()
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -516,12 +609,21 @@ jobs:
             exit 0
           fi
           source deploy/vm_ssh.sh
-          result=$(vm_report)
+          result=$(vm_read)
+          # Going back puts the VM on a commit that passed its smoke task before, and checks nothing again.
+          after=
+          if [[ "$result" == *"rolled back to "* ]]; then
+            after="Task runs were not checked again after the VM went back. "
+          fi
+          if [ "${{ steps.platform.outputs.applied }}" = true ]; then
+            after+="This deploy changed the platform stack, and going back does not undo that: read the platform step's log. "
+          fi
           file_issue \
             --title "Deploy of ${GITHUB_SHA::7} failed" \
             --body "The deploy of ${{ github.sha }} failed: $RUN_URL
 
-          The platform stack step: ${{ steps.platform.outcome || 'not reached' }}. The VM step: ${{ steps.apply.outcome || 'not reached' }}. The smoke task: ${{ steps.smoke.outcome || 'not reached' }}. Putting the VM back after a failed smoke task: ${{ steps.rollback.outcome || 'not reached' }}. The edge step: ${{ steps.edge.outcome || 'not reached' }}. A platform step that failed with \"refused\" lines met deploy/platform_guard.py: the change destroys something a deploy must keep.
+          The platform stack step: ${{ steps.platform.outcome || 'not reached' }}. The VM step: ${{ steps.apply.outcome || 'not reached' }}. The smoke task: ${{ steps.smoke.outcome || 'not reached' }}. Putting the VM back: ${{ steps.rollback.outcome || 'not reached' }}. The edge step: ${{ steps.edge.outcome || 'not reached' }}. A platform step that failed with \"refused\" lines met deploy/platform_guard.py: the change destroys something a deploy must keep.
 
           $( [ -s smoke.txt ] && { echo "The smoke task:"; echo; sed 's/^/    /' smoke.txt; echo; } )
-          The VM reported: \`${result:-nothing}\`. A result ending in \"rolled back to <commit>\" means the VM runs that commit again and every service is healthy, after a failed update or a failed smoke task, and the edge and the console never left it; the change in ${GITHUB_SHA::7} needs fixing before it can deploy. Its boot log is /var/log/mh-boot.log on mh-vm."
+          $( [ -s rollback.txt ] && { echo "Putting the VM back:"; echo; sed 's/^/    /' rollback.txt; echo; } )
+          ${after}The VM reported: \`${result:-nothing}\`. A result ending in \"rolled back to <commit>\" means the VM runs that commit again and every service is healthy, after a failed update, boot or smoke task, and the edge and the console never left it; the change in ${GITHUB_SHA::7} needs fixing before it can deploy. Its boot log is /var/log/mh-boot.log on mh-vm."

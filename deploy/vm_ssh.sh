@@ -24,12 +24,14 @@ vm_login() {
 
 # vm_startup UNIT MODE [NAME=VALUE...]: runs the VM's startup script (deploy/vm/startup.sh), from the metadata the
 # apply set, with MH_DEPLOY_MODE=MODE and each NAME=VALUE, as a unit of its own named UNIT, so a dropped SSH
-# connection cannot stop it. Called once, after vm_login: a retry would start it twice.
+# connection cannot stop it. Called once, after vm_login: a retry would start it twice. The connection lasts up to
+# VM_STARTUP_SECONDS (default 1500), and the unit goes on past it, so a caller that needs the result reads the report
+# with vm_await. This exit status says only how the connection ended.
 vm_startup() {
   local unit=$1 mode=$2 pair setenv=""
   shift 2
-  for pair in "$@"; do setenv+="--setenv=$pair "; done
-  vm_ssh "sudo systemd-run --wait --collect --unit $unit --setenv=MH_DEPLOY_MODE=$mode $setenv--setenv=HOME=/root bash -c 'curl -fs -H Metadata-Flavor:Google http://metadata.google.internal/computeMetadata/v1/instance/attributes/startup-script > /run/mh-update.sh && bash /run/mh-update.sh'"
+  for pair in "$@"; do setenv+="$(printf -- '--setenv=%q ' "$pair")"; done
+  vm_ssh "sudo systemd-run --wait --collect --unit $(printf %q "$unit") --setenv=MH_DEPLOY_MODE=$(printf %q "$mode") $setenv--setenv=HOME=/root bash -c 'curl -fs -H Metadata-Flavor:Google http://metadata.google.internal/computeMetadata/v1/instance/attributes/startup-script > /run/mh-update.sh && bash /run/mh-update.sh'" "${VM_STARTUP_SECONDS:-1500}"
 }
 
 # vm_report: the VM's last boot or update report, the guest attribute mh/boot that the startup script writes:
@@ -38,4 +40,37 @@ vm_startup() {
 vm_report() {
   gcloud compute instances get-guest-attributes mh-vm --zone "$ZONE" --project "$PROJECT" \
     --query-path mh/boot --format='value(value)' 2>/dev/null || true
+}
+
+# vm_read: the VM's report, read up to three times, ten seconds apart, while a read gives nothing: one failed read is
+# no answer. Nothing when there is no VM.
+vm_read() {
+  local try report
+  for try in 1 2 3; do
+    report=$(vm_report)
+    [ -n "$report" ] && break
+    [ "$try" = 3 ] || sleep 10
+  done
+  echo "$report"
+}
+
+# vm_await SECONDS PATTERN...: reads the VM's report every 15 seconds until it matches one of the glob PATTERNs, for
+# up to SECONDS, and prints the last one read on one line. A read that fails, "running" and every other report are
+# read again: one failed read is no result. Fails when none matched in time.
+vm_await() {
+  local until=$(($(date +%s) + $1)) report pattern
+  shift
+  while :; do
+    report=$(vm_report)
+    report=${report//$'\n'/ }
+    for pattern in "$@"; do
+      # shellcheck disable=SC2254 # the pattern is a glob on purpose
+      case "$report" in $pattern) echo "$report" && return 0 ;; esac
+    done
+    if [ "$(date +%s)" -ge "$until" ]; then
+      echo "$report"
+      return 1
+    fi
+    sleep 15
+  done
 }

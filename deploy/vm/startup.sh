@@ -6,8 +6,10 @@
 # attribute mh/boot, which the deploy waits for: "running", "ok <commit>", or "failed <commit>" with
 # what happened after it (ending "rolled back to <commit>" when the VM runs that commit again, healthy).
 #
-# A deploy whose smoke task failed on the commit in mh-ref runs it once more (MH_DEPLOY_MODE=rollback), to go
-# back to MH_ROLLBACK_TO, the commit the VM ran before: an update to that commit, the same one any deploy runs.
+# A deploy whose commit, the one in mh-ref, failed its smoke task or its boot runs it once more
+# (MH_DEPLOY_MODE=rollback, MH_ROLLBACK_FOR smoke or boot) to go back to MH_ROLLBACK_TO, the last commit whose smoke
+# task passed: an update to that commit, the same one any deploy runs. Its reports name the commit that failed, and
+# each says "back to <commit>", so the deploy tells them from the report before.
 exec >>/var/log/mh-boot.log 2>&1
 # One update at a time. A deploy whose SSH timed out leaves its update running here, and a second update would
 # remove the releases the first one rolls back to.
@@ -17,13 +19,17 @@ echo "[startup] $(date -u +%FT%TZ)"
 MD=http://metadata.google.internal/computeMetadata/v1/instance
 H="Metadata-Flavor: Google"
 REF=$(curl -fs -H "$H" "$MD/attributes/mh-ref")
-# A rollback goes to the commit the deploy names in MH_ROLLBACK_TO, and its report names the commit whose smoke
-# task failed.
 MODE=${MH_DEPLOY_MODE:-boot}
 FAILED=
+WHY=
 if [ "$MODE" = rollback ]; then
   FAILED=${REF:-the commit in mh-ref}
   REF=${MH_ROLLBACK_TO:-}
+  case ${MH_ROLLBACK_FOR:-} in
+    smoke) WHY="the smoke task failed" ;;
+    boot) WHY="its boot failed" ;;
+    *) WHY="it failed" ;;
+  esac
 fi
 report() { curl -fs -X PUT -H "$H" --data "$1" "$MD/guest-attributes/mh/boot" >/dev/null || echo "[startup] could not report: $1"; }
 # result STATUS: the report for boot.sh's exit STATUS: 0 done, 3 rolled back to the commit it replaced, 4 a
@@ -32,10 +38,10 @@ report() { curl -fs -X PUT -H "$H" --data "$1" "$MD/guest-attributes/mh/boot" >/
 result() {
   if [ "$MODE" = rollback ]; then
     case $1 in
-      0) echo "failed $FAILED: the smoke task failed; rolled back to $REF" ;;
-      3) echo "failed $FAILED: the smoke task failed, and going back to $REF failed, so the VM runs $FAILED again" ;;
-      4) echo "failed $FAILED: the smoke task failed, and going back to $REF left a service down" ;;
-      *) echo "failed $FAILED: the smoke task failed, and going back to ${REF:-a commit} failed" ;;
+      0) echo "failed $FAILED: $WHY; rolled back to $REF" ;;
+      3) echo "failed $FAILED: $WHY, and going back to $REF failed, so the VM runs $FAILED again" ;;
+      4) echo "failed $FAILED: $WHY, and going back to $REF left a service down" ;;
+      *) echo "failed $FAILED: $WHY, and going back to ${REF:-no commit} failed" ;;
     esac
     return
   fi
@@ -90,7 +96,7 @@ git -C /opt/meta-harness checkout -q -f FETCH_HEAD
 bash /opt/meta-harness/deploy/vm/boot.sh "$REF"
 status=$?
 case $status in
-  0) [ "$MODE" != rollback ] || echo "[startup] the smoke task failed on $FAILED: back on $REF" ;;
+  0) [ "$MODE" != rollback ] || echo "[startup] $FAILED failed ($WHY): back on $REF" ;;
   3) echo "[startup] boot.sh failed and rolled back to $MH_PREVIOUS_COMMIT" ;;
   4) echo "[startup] boot.sh failed and could not roll back to ${MH_PREVIOUS_COMMIT:-a previous commit}" ;;
   *) echo "[startup] boot.sh failed" ;;

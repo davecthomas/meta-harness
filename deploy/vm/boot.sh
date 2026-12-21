@@ -358,7 +358,7 @@ if [ "$MODE" = boot ]; then
   prune_releases || log "could not remove the old releases: the next update tries again"
   prune_gateway_releases || log "could not remove the old gateway releases: the next update tries again"
 else
-  update_services "$([ "$MODE" = rollback ] && echo rolled_back || echo updated)"
+  update_services "$MODE"
 fi
 # After the code is checked out, so the config is this commit's. In a || list, a failure stops nothing.
 ops_agent || log "ops agent: not installed or not configured; logs stay in the VM's journal"

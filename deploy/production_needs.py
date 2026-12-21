@@ -15,8 +15,8 @@ A deploy is skipped only when every answer is known and says so:
 
 Anything else deploys: when in doubt, it deploys. `docs` reads changed paths on stdin and prints `true` when
 all of them are documentation. `needed COMMIT` reads what production runs from the environment (BOOT, IMAGE,
-RUNS) and prints `needed=` and `why=` as a job's outputs. `ran` prints the commit the VM's report (BOOT) says it
-runs, for the deploy to go back to when its smoke task fails.
+RUNS) and prints `needed=` and `why=` as a job's outputs. `back` prints, the same way, `commit=` and `why=`: the
+commit a deploy goes back to when its commit fails its smoke task or its boot (BOOT and IMAGE, read before it moved).
 """
 
 import json
@@ -57,6 +57,23 @@ def vm_runs(boot: str) -> str:
         return rest if SHA.fullmatch(rest) else ""
     back = ROLLED_BACK.search(rest) if status == "failed" else None
     return back.group(1) if back else ""
+
+
+def back_to(boot: str, image: str) -> tuple[str, str]:
+    """The commit to go back to when a deploy's commit fails, and why. The edge moves only once the VM's commit has
+    passed its smoke task, so the edge's commit is the last one that did. The VM's is used only when the edge's is not
+    known. ("", why) when neither is."""
+    edge = image.strip().rpartition(":")[2]
+    edge = edge if SHA.fullmatch(edge) else ""
+    vm = vm_runs(boot)
+    if edge and vm and vm != edge:
+        return edge, f"the VM ran {vm[:8]} and the edge {edge[:8]}: back to the edge's, the last to pass its smoke task"
+    if edge:
+        ran = "the edge and the VM ran" if vm else "the edge ran"
+        return edge, f"back to {edge[:8]}, which {ran}, the last to pass its smoke task"
+    if vm:
+        return vm, f"the edge's commit could not be read, so back to {vm[:8]}, which the VM ran"
+    return "", "neither the edge nor the VM names a commit to go back to"
 
 
 def deployed(commit: str, runs: list[dict]) -> bool:
@@ -100,8 +117,9 @@ def main(args: list[str]) -> None:
     if args[:1] == ["docs"]:
         print("true" if only_docs(sys.stdin.read().splitlines()) else "false")
         return
-    if args[:1] == ["ran"]:
-        print(vm_runs(os.environ.get("BOOT", "")))
+    if args[:1] == ["back"]:
+        commit, why = back_to(os.environ.get("BOOT", ""), os.environ.get("IMAGE", ""))
+        print(f"commit={commit}\nwhy={why}")
         return
     try:
         runs = json.loads(os.environ.get("RUNS") or "[]")

@@ -15,7 +15,8 @@ gets no review, and the console's lists leave it out. A task that does not end c
 tried once more, since one model call can fail by chance; two failures fail the deploy.
 
 Nothing is tested while the kill switch is on or the scheduler drains: no task may start then, by an
-operator's choice, and that is not the deploy's failure.
+operator's choice, and that is not the deploy's failure. Each ends with a code of its own, so the deploy can say
+that nothing was checked: after a VM boot, a scheduler that still drains means the boot did not end the drain.
 """
 
 import subprocess
@@ -33,6 +34,12 @@ SPEND_LIMIT_USD = Decimal("0.25")
 WAIT_SECONDS = 600
 POLL_SECONDS = 5
 ENDED = set(shown.RUN_ENDED)
+# How `mh deploy smoke` ends, for the deploy workflow (.github/workflows/deploy.yml): the task passed, it failed, or
+# none could start, and why.
+PASSED, FAILED = 0, 1
+KILL_SWITCH_ON = "the kill switch is on"
+DRAINING = "the scheduler is draining"
+SKIPPED = {KILL_SWITCH_ON: 10, DRAINING: 11}
 
 
 def scratch_repo(path: Path) -> Path:
@@ -110,20 +117,21 @@ def run_once(
 def run(
     tasks: Any, tiers: dict[str, Any], repo_path: Path, commit: str, say: Callable[[str], None], held: str = ""
 ) -> int:
-    """The smoke check, tried twice. Returns the exit code: 0 when a task ended closed, or none may start."""
+    """The smoke check, tried twice. Returns the exit code: PASSED when a task ended closed, FAILED when two did not,
+    and the code SKIPPED gives the reason no task may start."""
     if held:
         say(f"no smoke task: {held}, so no task may start")
-        return 0
+        return SKIPPED[held]
     repo = str(scratch_repo(repo_path))
     pin = cheapest_candidate(tiers)
     for attempt in (1, 2):
         ok, what = run_once(tasks, repo, pin, commit, say)
         say(f"{'passed' if ok else 'failed'}: {what}")
         if ok:
-            return 0
+            return PASSED
         if attempt == 1:
             say("trying once more: one failure can be chance")
-    return 1
+    return FAILED
 
 
 def main(say: Callable[[str], None] = print) -> int:
@@ -133,7 +141,7 @@ def main(say: Callable[[str], None] = print) -> int:
     from meta_harness.scheduler.admission import kill_switch_state
 
     engaged, draining = kill_switch_state()
-    held = "the kill switch is on" if engaged else "the scheduler is draining" if draining else ""
+    held = KILL_SWITCH_ON if engaged else DRAINING if draining else ""
     commit = environment.MH_DEPLOYED_COMMIT() or "unknown"
     repo_path = local_repos.smoke_repo()
     tasks = clients.tasks()

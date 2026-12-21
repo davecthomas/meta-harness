@@ -272,8 +272,9 @@ EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV=
 HEALTH_TRIES=2
 source {SERVICES}
 {STUBS}
+apply_migrations() {{ echo migrate >>"$CALLS"; }}
 trap rollback ERR
-update_services rolled_back
+update_services rollback
 """
     run = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     return run.returncode, calls.read_text().splitlines(), _git("rev-parse", "HEAD", cwd=mh), good, failed
@@ -291,7 +292,13 @@ def test_a_failed_smoke_task_goes_back_to_the_commit_before_as_an_update_with_no
             f"{name} on the commit before serves before the one that failed stops"
         )
     assert calls[0] == "window started" and calls[-1] == "window ended rolled_back"
+    assert "migrate" not in calls, "the older commit's row rules and functions never replace the newer ones"
     assert sorted(p.name for p in (tmp_path / "releases").iterdir()) == sorted([good, failed])
+
+
+def test_an_update_that_is_no_rollback_applies_its_migrations(tmp_path):
+    code, calls, *_ = _update(tmp_path, extra='apply_migrations() { echo migrate >>"$CALLS"; }')
+    assert code == 0 and calls.count("migrate") == 1
 
 
 def test_going_back_that_fails_puts_the_failed_commit_back_and_says_so(tmp_path):
